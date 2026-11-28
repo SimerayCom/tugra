@@ -186,6 +186,9 @@ export const TAKEOVER_ISSUES = [
   // the login Tugra's database container starts with must be the one Coolify's has (the data only knows that one): not readable, or not alignable
   "db_login_unreadable",
   "db_login_unaligned",
+  // Tugra's container must run exactly what Coolify's ran (command, settings, env): not readable, or not recordable
+  "db_spec_unreadable",
+  "db_spec_unaligned",
   // services (every container of a Coolify compose service is mapped to a Tugra container on the same image, data reused in place)
   "service_member_unmapped",
   "service_member_absent",
@@ -198,7 +201,7 @@ export const TAKEOVER_ISSUES = [
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
 /** Why a takeover step failed (the takeover itself, not one app). */
-export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost"] as const;
+export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost", "database_persistence_differs"] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */
@@ -209,11 +212,19 @@ export type TakeoverItemKind = "app" | "database" | "service";
  * the container's own environment: the redis family, mongo).
  */
 export type TakeoverDbVerifyLevel = "counts" | "alive";
-/** Why a database did not look the same after the switch: it never became ready, its login was refused, or it answered but its data differs. */
-export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs"] as const;
+/**
+ * Why a database did not look the same after the switch: it never became ready, its login was refused, it answered but its data differs (rows
+ * or keys), or it does not persist the way Coolify's container did (a Redis without its append-only file would load older data).
+ */
+export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs"] as const;
 export type TakeoverDbVerifyReason = (typeof TAKEOVER_DB_VERIFY_REASONS)[number];
 /** The login Tugra's database container would start with, compared with Coolify's (hashes only, never a value): the same, not the same, or Coolify's could not be read. */
 export type TakeoverDbLoginState = "same" | "differs" | "unreadable";
+/**
+ * Does the container Tugra will create for a database run exactly what Coolify's runs (command, settings, env, user, health check, mounts)?
+ * `same`, `differs` (NAMES of what differs, e.g. `--appendonly`, never a value) or `unreadable` (Coolify's container could not be read).
+ */
+export type TakeoverDbSpecState = "same" | "differs" | "unreadable";
 /** What differs when the logins are not the same: field NAMES only. */
 export const TAKEOVER_DB_LOGIN_FIELDS = ["user", "password", "database", "root_password"] as const;
 export type TakeoverDbLoginField = (typeof TAKEOVER_DB_LOGIN_FIELDS)[number];
@@ -261,6 +272,8 @@ export interface TakeoverItemView {
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   /** Databases only: does Tugra's container start with the same login as Coolify's (compared by hash)? Absent until it was compared. */
   login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
+  /** Databases only: does the container Tugra creates run exactly what Coolify's runs (command, settings, env)? Option and variable NAMES when not. Absent until it was compared. */
+  spec?: { state: TakeoverDbSpecState; flags?: string[] };
   /** Services only: every container of the service, in start order (dependencies first), with whether it came up ready and, for a database-like one, whether it answered the same. */
   members?: TakeoverMemberView[];
   buildMode: TakeoverBuildMode;

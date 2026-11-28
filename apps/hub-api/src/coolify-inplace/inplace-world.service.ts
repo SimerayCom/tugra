@@ -14,6 +14,7 @@ import { isLiveRunStatus } from "../migration-runs/core/run-contract";
 import { exactImageFor } from "../importer/exact-image";
 import { writeExactImage } from "../importer/exact-record";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
+import type { DbRunSpec } from "../databases/db-run-spec";
 import type { AlignResult, CarryResult, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
@@ -168,6 +169,20 @@ export class InPlaceWorldService implements InPlaceWorld {
     // a failed earlier try can have left Tugra's container up with the old login: it is stopped (and proved stopped) before the record changes
     if (!same && (row.status === "RUNNING" || row.status === "PROVISIONING")) await this.stopDatabase(userId, databaseId);
     return this.importer.alignDatabaseLogin(userId, opId, databaseId, login);
+  }
+
+  async alignDatabaseRunSpec(userId: string, databaseId: string, spec: DbRunSpec): Promise<{ result: "same" | "set" | "refused"; differs: string[] }> {
+    let r = await this.databases.alignRunSpec(userId, databaseId, spec);
+    if (r.result === "running") {
+      // a failed earlier try can have left Tugra's container up with another spec: it is stopped (and proved stopped) before the record changes
+      try {
+        await this.stopDatabase(userId, databaseId);
+      } catch {
+        return { result: "refused", differs: [] };
+      }
+      r = await this.databases.alignRunSpec(userId, databaseId, spec);
+    }
+    return r.result === "running" ? { result: "refused", differs: [] } : { result: r.result, differs: r.differs };
   }
 
   async carryBackfill(userId: string, runId: string, opId: string): Promise<CarryResult> {

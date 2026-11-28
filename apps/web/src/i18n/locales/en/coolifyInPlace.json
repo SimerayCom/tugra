@@ -84,6 +84,8 @@
     "db_verify_failed": "This database did not look the same through Tugra.",
     "db_login_unreadable": "The login of Coolify's container for this database could not be read, so Tugra cannot keep it. Check that the container runs, then plan again.",
     "db_login_unaligned": "Tugra's record of this database does not have the login Coolify's container has, and it could not be set. Nothing was changed on the server.",
+    "db_spec_unreadable": "What Coolify's container runs for this database (its command and settings) could not be read, so Tugra cannot run it the same. Check that the container runs, then plan again.",
+    "db_spec_unaligned": "Tugra could not be set to run this database exactly like Coolify's container (same command and settings). Nothing was changed on the server.",
     "service_member_unmapped": "Coolify runs a container for this service that Tugra's copy of the service has no part for. Add the part to the service first.",
     "service_member_absent": "Tugra's copy of this service has a part Coolify runs no container for. A service is taken over whole or not at all.",
     "service_member_ambiguous": "Coolify runs more than one container for a part of this service.",
@@ -107,6 +109,7 @@
     "database_not_ready": "A database did not become ready after Tugra started it on its data (it did not accept connections in time). Everything was put back.",
     "database_login_failed": "A database refused the login it has under Coolify when Tugra started it on its data. Everything was put back.",
     "database_rows_differ": "A database answered with other tables or row counts than before. Everything was put back.",
+    "database_persistence_differs": "A database does not keep its data the way Coolify's did (its append-only file differs), so it could have started from older data. Everything was put back.",
     "service_not_ready": "A service's containers did not come up ready under Tugra. If this shows after the switch, one container stopped or is not healthy. Give the server back, or check the service.",
     "app_not_ready": "An app with no domain did not come up ready under Tugra after the switch. Everything was put back.",
     "service_verify_failed": "A database inside a service did not look the same after Tugra took it over. Everything was put back.",
@@ -186,13 +189,20 @@
     "reason": {
       "login_failed": "its login was refused",
       "not_ready": "it did not become ready",
-      "differs": "its data differs"
+      "differs": "its data differs",
+      "persistence_differs": "it does not persist the way Coolify's did"
     },
     "login": {
       "same": "Same login as Coolify",
       "differs": "Not the same login as Coolify",
       "unreadable": "Coolify's login could not be read"
-    }
+    },
+    "spec": {
+      "same": "Runs exactly like Coolify's",
+      "differs": "Does not run exactly like Coolify's",
+      "unreadable": "What Coolify's container runs could not be read"
+    },
+    "specFlags": "Differs from Coolify's: {flags}"
   },
   "afterSwitch": "Starts after its database",
   "worker": "No domain: switched with the others",

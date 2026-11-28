@@ -1114,3 +1114,71 @@ describe("DatabasesService.setLogin: the login Coolify's container has", () => {
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+describe("DatabasesService.alignRunSpec: Tugra's container runs what the source's ran", () => {
+  const spec = {
+    v: 1 as const,
+    image: "redis:7.2-alpine",
+    env: ["REDIS_PASSWORD=coolify-pw"],
+    exec: { entrypoint: ["docker-entrypoint.sh"], cmd: ["redis-server", "--requirepass", "coolify-pw", "--appendonly", "yes"] },
+  };
+  const rowOf = (over: Record<string, unknown> = {}) => ({
+    ...db,
+    engine: "REDIS",
+    image: "redis:7.2-alpine",
+    status: "NEW",
+    credentials: `enc:${JSON.stringify({ username: "default", password: "coolify-pw", database: "0" })}`,
+    ...over,
+  });
+  const run = (row: Record<string, unknown>) => {
+    const update = jest.fn().mockResolvedValue(row);
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "Up" });
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue(row), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("OWNER") } as unknown as TeamAccessService;
+    return { svc: make(prisma, access, { sendCommand } as unknown as Partial<AgentWsServer>), update, sendCommand };
+  };
+
+  it("records the spec encrypted, names nothing but a digest in the audit row, and answers that the container will run exactly the same", async () => {
+    const { svc, update } = run(rowOf());
+    (audit.log as jest.Mock).mockClear();
+    await expect(svc.alignRunSpec("u1", "db1", spec)).resolves.toEqual({ result: "set", differs: [] });
+    expect(String(update.mock.calls[0][0].data.runSpecEnc)).toMatch(/^enc:/);
+    expect(JSON.parse(String(update.mock.calls[0][0].data.runSpecEnc).replace(/^enc:/, ""))).toEqual(spec);
+    expect((audit.log as jest.Mock).mock.calls[0][0]).toMatchObject({ action: "database.runspec.align" });
+    expect(JSON.stringify((audit.log as jest.Mock).mock.calls)).not.toMatch(/coolify-pw|appendonly/);
+  });
+
+  it("the same spec again writes nothing; a changed one while a container may be up is `running` (the caller stops it first)", async () => {
+    const same = run(rowOf({ runSpecEnc: `enc:${JSON.stringify(spec)}` }));
+    await expect(same.svc.alignRunSpec("u1", "db1", spec)).resolves.toMatchObject({ result: "same", differs: [] });
+    expect(same.update).not.toHaveBeenCalled();
+    const up = run(rowOf({ runSpecEnc: `enc:${JSON.stringify(spec)}`, status: "RUNNING" }));
+    await expect(up.svc.alignRunSpec("u1", "db1", { ...spec, env: [] })).resolves.toEqual({ result: "running", differs: [] });
+    expect(up.update).not.toHaveBeenCalled();
+  });
+
+  it("a spec recorded on another image is refused: another image's command never runs on this one", async () => {
+    const { svc, update } = run(rowOf({ image: "redis:6" }));
+    await expect(svc.alignRunSpec("u1", "db1", spec)).resolves.toEqual({ result: "refused", differs: [] });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("the container is created from the recorded spec on every (re)provision, and not once the image is another", async () => {
+    const withSpec = run(rowOf({ runSpecEnc: `enc:${JSON.stringify(spec)}` }));
+    await withSpec.svc.provision("u1", "db1");
+    const script = String(withSpec.sendCommand.mock.calls[0][1]);
+    expect(script).toContain("'--appendonly' 'yes'");
+    expect(script).toContain("--entrypoint 'docker-entrypoint.sh'");
+    const moved = run(rowOf({ image: "redis:8", runSpecEnc: `enc:${JSON.stringify(spec)}` }));
+    await moved.svc.provision("u1", "db1");
+    expect(String(moved.sendCommand.mock.calls[0][1])).not.toContain("--appendonly");
+  });
+
+  it("a password changed in Tugra later still wins over the recorded command line", async () => {
+    const { svc, sendCommand } = run(rowOf({ runSpecEnc: `enc:${JSON.stringify(spec)}`, credentials: `enc:${JSON.stringify({ username: "default", password: "rotated", database: "0" })}` }));
+    await svc.provision("u1", "db1");
+    const script = String(sendCommand.mock.calls[0][1]);
+    expect(script).toContain("'--requirepass' 'rotated' '--appendonly' 'yes'");
+    expect(script).not.toContain("coolify-pw");
+  });
+});

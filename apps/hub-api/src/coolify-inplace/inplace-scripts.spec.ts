@@ -440,7 +440,7 @@ describe("the database fingerprint script", () => {
   const identBin = `
 case "$1" in
   inspect) case "$2" in -f) case "$3" in *State.Running*) echo true;; *) echo "/\${CTR_NAME:-abc-20261125T101010}|\${CTR_IMAGE:-abc:1234}";; esac;; *) exit 0;; esac;;
-  exec) shift; [ "$1" = -i ] && shift; shift; exec "$@";;
+  exec) shift; while :; do case "$1" in -i) shift;; -e) shift 2;; *) break;; esac; done; shift; exec "$@";;
 esac
 `;
   const fakePsql = `
@@ -470,7 +470,7 @@ esac
   it("is read-only: it removes nothing, writes no file, and never asks docker for an environment", () => {
     const s = buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }, { engine: "REDIS", ref: { kind: "name", name: "tugra_db_x" } }]);
     expect(s).not.toMatch(/docker\s+(rm|kill|prune|rmi|system|volume|update|stop|start|run)\b/);
-    expect(s).not.toMatch(/\.Config\.Env|printenv|--env|\s-e\s/);
+    expect(s).not.toMatch(/\.Config\.Env|printenv|--env|\s-e\s+\S*=/);
     expect(s).not.toMatch(/rm\s+-[a-z]*r|>\s*\/(?!dev\/null)|>>/);
     expect(spawnSync("/bin/sh", ["-n", "-c", s]).status).toBe(0);
   });
@@ -501,7 +501,7 @@ esac
     const my = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "MYSQL", ref: rec }]), { MYSQL_ROOT_PASSWORD: "x" }).stdout, [ID])!.get(ID)!;
     expect(my).toMatchObject({ level: "counts", state: "ok", tables: 1, rows: 3 });
     const alive = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }, { engine: "MONGO", ref: { kind: "name", name: "tugra_db_m" } }]), { REDIS_PASSWORD: "rp", REDIS_PW_OK: "rp" }).stdout, [ID, "tugra_db_m"])!;
-    expect(alive.get(ID)).toMatchObject({ level: "alive", state: "ok", tables: null, rows: null, hash: null });
+    expect(alive.get(ID)).toMatchObject({ level: "alive", state: "ok", tables: null, rows: null });
     expect(alive.get("tugra_db_m")).toMatchObject({ level: "alive", state: "ok" });
   });
   it("a wrong or missing password is login_failed, never alive: NOAUTH proves nothing", () => {
@@ -573,6 +573,56 @@ esac
     expect(dbVerifyReason(fp("login_failed"), fp("ok"))).toBe("login_failed");
     expect(dbVerifyReason(fp("ok"), fp("ok"))).toBe("differs");
     expect(dbVerifyReason(fp("ok"), fp("failed"))).toBe("differs");
+  });
+  // a redis-cli that answers PONG for the password in REDISCLI_AUTH and tells INFO persistence / keyspace like a real server
+  const fakeRedis = `case "$1" in
+  ping) if [ -n "\${REDISCLI_AUTH:-}" ] && [ "$REDISCLI_AUTH" = "\${REDIS_PW_OK:-}" ]; then echo PONG; else echo "NOAUTH Authentication required."; fi;;
+  info) case "$2" in persistence) printf '# Persistence\\r\\nloading:0\\r\\naof_enabled:%s\\r\\n' "\${AOF:-1}";; keyspace) printf '# Keyspace\\r\\ndb0:keys=%s,expires=%s,avg_ttl=0\\r\\ndb1:keys=2,expires=0,avg_ttl=0\\r\\n' "\${KEYS:-10}" "\${EXPIRES:-4}";; esac;;
+esac`;
+  it("the redis family: reads whether the append-only file is on and how many keys it holds (and how many never expire), and prints no value", () => {
+    setup();
+    writeBin("redis-cli", fakeRedis);
+    const one = (env: Record<string, string>) => parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }]), { REDIS_PASSWORD: "rp-canary", REDIS_PW_OK: "rp-canary", ...env }).stdout, [ID])!.get(ID)!;
+    const on = one({});
+    expect(on).toMatchObject({ level: "alive", state: "ok", tables: 8, rows: 12 });
+    expect(on.hash).toBe(createHash("sha256").update("aof=1").digest("hex"));
+    expect(one({ AOF: "0" }).hash).toBe(createHash("sha256").update("aof=0").digest("hex"));
+    const raw = run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }]), { REDIS_PASSWORD: "rp-canary", REDIS_PW_OK: "rp-canary" });
+    expect(raw.stdout + raw.stderr).not.toMatch(/rp-canary/);
+  });
+  it("the redis family: an append-only file that is off where it was on, or fewer keys than can have expired, never passes", () => {
+    const fp = (aof: string, keys: number, never: number, state: DbFingerprint["state"] = "ok"): DbFingerprint => ({ level: "alive", state, tables: never, rows: keys, hash: createHash("sha256").update(`aof=${aof}`).digest("hex") });
+    const before = fp("1", 12, 8);
+    expect(sameDatabase(before, fp("1", 12, 8))).toBe(true);
+    // keys that had a TTL may be gone
+    expect(sameDatabase(before, fp("1", 9, 8))).toBe(true);
+    // a key that never expires is gone: an older snapshot was loaded
+    expect(sameDatabase(before, fp("1", 9, 5))).toBe(false);
+    // no append-only file where Coolify had one
+    expect(sameDatabase(before, fp("0", 12, 8))).toBe(false);
+    expect(dbVerifyReason(before, fp("0", 12, 8))).toBe("persistence_differs");
+    expect(dbVerifyReason(before, fp("1", 9, 5))).toBe("differs");
+    // keys were counted at Coolify and cannot be read at Tugra: not a pass
+    expect(sameDatabase(before, { level: "alive", state: "ok", tables: null, rows: null, hash: null })).toBe(false);
+    // Coolify's side showed no numbers: nothing to compare, the engine answering is all there is
+    expect(sameDatabase({ level: "alive", state: "ok", tables: null, rows: null, hash: null }, fp("1", 3, 3))).toBe(true);
+  });
+  it("Tugra's own container is probed with the password Tugra knows, not with a variable the container may not have; the password is never printed", () => {
+    setup();
+    writeBin("redis-cli", fakeRedis);
+    const named = (login?: { password: string }): Parameters<typeof buildDbFingerprintScript>[0] => [{ engine: "REDIS", ref: { kind: "name", name: "tugra_db_r", ...(login ? { login } : {}) } }];
+    // no REDIS_PASSWORD in the container (Tugra's redis has none): without the record's login it cannot be proven, with it it is
+    expect(parseDbFingerprint(run(buildDbFingerprintScript(named()), { REDIS_PW_OK: "known-pw" }).stdout, ["tugra_db_r"])!.get("tugra_db_r")!.state).toBe("login_failed");
+    const r = run(buildDbFingerprintScript(named({ password: "known-pw" })), { REDIS_PW_OK: "known-pw" });
+    expect(parseDbFingerprint(r.stdout, ["tugra_db_r"])!.get("tugra_db_r")).toMatchObject({ state: "ok", level: "alive", rows: 12 });
+    expect(r.stdout + r.stderr).not.toMatch(/known-pw/);
+    // a wrong password of the record is a refused login
+    expect(parseDbFingerprint(run(buildDbFingerprintScript(named({ password: "other" })), { REDIS_PW_OK: "known-pw" }).stdout, ["tugra_db_r"])!.get("tugra_db_r")!.state).toBe("login_failed");
+    // the record's password never lands on a command line: only the variable NAMES are passed to docker
+    expect(buildDbFingerprintScript(named({ password: "known-pw" }))).not.toContain("known-pw");
+    writeBin("psql", `case "$*" in *"select 1"*) if [ "$PGPASSWORD" = rec-pw ] && echo "$*" | grep -q -- "-U rec-user"; then echo 1; else echo 'FATAL:  password authentication failed for user "x"' >&2; exit 2; fi;; *) echo 'public.t|1';; esac`);
+    const pg = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "POSTGRES", ref: { kind: "name", name: "tugra_db_p", login: { user: "rec-user", password: "rec-pw", database: "d" } } }])).stdout, ["tugra_db_p"])!.get("tugra_db_p")!;
+    expect(pg.state).toBe("ok");
   });
   it("a container that is gone or that is not the recorded one is never read, and a login that fails is `failed`, not a pass", () => {
     setup();

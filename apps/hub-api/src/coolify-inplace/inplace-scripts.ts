@@ -533,7 +533,26 @@ const CTR_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const PG_LIST = "select format('select %L, count(*) from %I.%I;', n.nspname || '.' || c.relname, n.nspname, c.relname) from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg_toast%' order by n.nspname, c.relname limit 500;";
 const MY_LIST = "select concat('select \\'', table_schema, '.', table_name, '\\', count(*) from `', table_schema, '`.`', table_name, '`;') from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('mysql', 'information_schema', 'performance_schema', 'sys') order by table_schema, table_name limit 500;";
 
-export type DbTarget = { engine: FingerprintEngine; ref: { kind: "recorded"; ctr: RecordedCtr } | { kind: "name"; name: string } };
+/**
+ * The login Tugra's record starts a container with, handed to the probe of Tugra's OWN container (named target): the probe logs in with the
+ * password Tugra knows, never with a variable the container may not have. It reaches the probe's environment base64-encoded in the script text
+ * (the same agent channel as the run script that created the container) and is never echoed, printed or written to a file.
+ */
+export interface DbProbeLogin {
+  user?: string;
+  password: string;
+  database?: string;
+  rootPassword?: string;
+}
+export type DbTarget = { engine: FingerprintEngine; ref: { kind: "recorded"; ctr: RecordedCtr } | { kind: "name"; name: string; login?: DbProbeLogin } };
+
+const b64 = (v: string | undefined): string => (v ? Buffer.from(v, "utf8").toString("base64") : "");
+/** The record's login as the four base64 words `one_named` takes (empty = not given). A MySQL / MariaDB root login is the root password (else the password). */
+function probeLoginArgs(engine: FingerprintEngine, l: DbProbeLogin | undefined): string {
+  if (!l) return "'' '' '' ''";
+  const sql = engine === "MYSQL" || engine === "MARIADB";
+  return [sql ? "" : b64(l.user), sql ? "" : b64(l.password), sql ? "" : b64(l.database), sql ? b64(l.rootPassword ?? l.password) : ""].map(shq).join(" ");
+}
 
 /**
  * For each container (a RECORDED id with its identity checked, or the name Tugra gave its own): can the database be logged in to the way an app
@@ -561,19 +580,25 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
   const wait = Number.isInteger(opts.waitSecs) ? Math.min(300, Math.max(0, opts.waitSecs as number)) : 0;
   // the container's own address: not the loopback, which the stock pg_hba trusts
   const pgHost = `set -- $(hostname -i 2>/dev/null); H="\${1:-$(hostname)}"`;
-  const pgcli = `${pgHost}; PGPASSWORD="\${POSTGRES_PASSWORD:-}"; if [ -z "$PGPASSWORD" ] && [ -n "\${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE" 2>/dev/null); fi; export PGPASSWORD; exec psql -X -q -At -F "|" -h "$H" -U "\${POSTGRES_USER:-postgres}" -d "\${POSTGRES_DB:-\${POSTGRES_USER:-postgres}}" -v ON_ERROR_STOP=1`;
-  const mycli = `C=$(command -v mariadb || command -v mysql) || exit 127; MP="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; if [ -z "$MP" ]; then F="\${MARIADB_ROOT_PASSWORD_FILE:-\${MYSQL_ROOT_PASSWORD_FILE:-}}"; [ -n "$F" ] && MP=$(cat "$F" 2>/dev/null); fi; exec "$C" -uroot -p"$MP" -N -B`;
+  // TUGRA_PROBE_* (set only for Tugra's own container, from the record's login) come first: the container's own variables are the fallback
+  const pgcli = `${pgHost}; PGPASSWORD="\${TUGRA_PROBE_PW:-\${POSTGRES_PASSWORD:-}}"; if [ -z "$PGPASSWORD" ] && [ -n "\${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE" 2>/dev/null); fi; export PGPASSWORD; PGU="\${TUGRA_PROBE_USER:-\${POSTGRES_USER:-postgres}}"; exec psql -X -q -At -F "|" -h "$H" -U "$PGU" -d "\${TUGRA_PROBE_DB:-\${POSTGRES_DB:-$PGU}}" -v ON_ERROR_STOP=1`;
+  const mycli = `C=$(command -v mariadb || command -v mysql) || exit 127; MP="\${TUGRA_PROBE_ROOT_PW:-\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}}"; if [ -z "$MP" ]; then F="\${MARIADB_ROOT_PASSWORD_FILE:-\${MYSQL_ROOT_PASSWORD_FILE:-}}"; [ -n "$F" ] && MP=$(cat "$F" 2>/dev/null); fi; exec "$C" -uroot -p"$MP" -N -B`;
   // the password a redis-family server asks for: its env (Coolify sets REDIS_PASSWORD), else the argument after --requirepass of its own command line
   const redisPw = [
-    'p="${REDIS_PASSWORD:-${KEYDB_PASSWORD:-${DRAGONFLY_PASSWORD:-}}}"',
+    'p="${TUGRA_PROBE_PW:-${REDIS_PASSWORD:-${KEYDB_PASSWORD:-${DRAGONFLY_PASSWORD:-}}}}"',
     'if [ -z "$p" ]; then p=$(tr "\\0" "\\n" </proc/1/cmdline 2>/dev/null | { prev=; while IFS= read -r a; do if [ "$prev" = --requirepass ]; then echo "$a"; break; fi; if [ "${a#--requirepass=}" != "$a" ]; then echo "${a#--requirepass=}"; break; fi; prev=$a; done; }); fi',
   ].join("; ");
   const redisProbe = `${redisPw}; export REDISCLI_AUTH="$p"; redis-cli ping 2>&1 || keydb-cli ping 2>&1`;
+  // what the redis family persists and holds: INFO persistence (is the append-only file on?) and INFO keyspace (keys, and how many of them expire).
+  // Printed as `<aof>|<keys without a TTL>|<all keys>`; the numbers are `-` when the keyspace could not be read.
+  const redisInfo = `${redisPw}; export REDISCLI_AUTH="$p"; C=$(command -v redis-cli || command -v keydb-cli) || exit 127; a=$("$C" info persistence 2>/dev/null | tr -d "\\r" | sed -n "s/^aof_enabled:\\([0-9]\\).*/\\1/p" | head -n 1); k=$("$C" info keyspace 2>/dev/null | tr -d "\\r"); case "$k" in "# Keyspace"*) t=0; e=0; bad=0; for l in $(printf "%s\\n" "$k" | grep "^db[0-9]"); do kk=\${l#*keys=}; kk=\${kk%%,*}; ee=\${l#*expires=}; ee=\${ee%%,*}; case "$kk$ee" in ""|*[!0-9]*) bad=1 ;; *) t=$((t+kk)); e=$((e+ee)) ;; esac; done; if [ "$bad" = 0 ]; then printf "%s|%s|%s\\n" "\${a:-na}" "$((t-e))" "$t"; else printf "%s|-|-\\n" "\${a:-na}"; fi ;; *) printf "%s|-|-\\n" "\${a:-na}" ;; esac`;
   // the arguments are kept as separate words ("$@"), so a password with spaces or glob characters reaches the client as it is
-  const mongoProbe = `set --; if [ -n "$MONGO_INITDB_ROOT_PASSWORD" ]; then set -- -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin; fi; mongosh --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1 || mongo --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1`;
+  const mongoProbe = `set --; if [ -n "\${TUGRA_PROBE_PW:-}" ]; then set -- -u "$TUGRA_PROBE_USER" -p "$TUGRA_PROBE_PW" --authenticationDatabase admin; elif [ -n "$MONGO_INITDB_ROOT_PASSWORD" ]; then set -- -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin; fi; mongosh --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1 || mongo --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1`;
   return [
     "set -u",
     ...IDENT,
+    // the login Tugra knows reaches the probe through the environment of the docker CLI (`-e NAME` without a value: it is never on a command line)
+    `DX="docker exec -e TUGRA_PROBE_PW -e TUGRA_PROBE_USER -e TUGRA_PROBE_DB -e TUGRA_PROBE_ROOT_PW"`,
     "hashstdin() {",
     '  if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d" " -f1',
     '  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d" " -f1',
@@ -583,22 +608,22 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
     `  awk -F'|' 'NF>=2 { t++; r+=$NF } END { printf "%d|%d\\n", t+0, r+0 }'`,
     "}",
     "pgcounts() {",
-    `  docker exec -i "$1" sh -c '${pgcli}' <<'SQL' | docker exec -i "$1" sh -c '${pgcli}'`,
+    `  $DX -i "$1" sh -c '${pgcli}' <<'SQL' | $DX -i "$1" sh -c '${pgcli}'`,
     PG_LIST,
     "SQL",
     "}",
     "mycounts() {",
-    `  docker exec -i "$1" sh -c '${mycli}' <<'SQL' | docker exec -i "$1" sh -c '${mycli}'`,
+    `  $DX -i "$1" sh -c '${mycli}' <<'SQL' | $DX -i "$1" sh -c '${mycli}'`,
     MY_LIST,
     "SQL",
     "}",
     // one login-proving command per engine; prints ok, login_failed, not_ready or failed. Only the CLASS of the engine's answer is looked at: the text never leaves this function.
     "probe() {",
     '  case "$2" in',
-    `    POSTGRES) o=$(docker exec "$1" sh -c '${pgcli} -c "select 1"' 2>&1); want=1 ;;`,
-    `    MYSQL|MARIADB) o=$(echo "select 1" | docker exec -i "$1" sh -c '${mycli}' 2>&1); want=1 ;;`,
-    `    REDIS|KEYDB|DRAGONFLY) o=$(docker exec "$1" sh -c '${redisProbe}' 2>&1); want=PONG ;;`,
-    `    MONGO) o=$(docker exec "$1" sh -c '${mongoProbe}' 2>&1); want=1 ;;`,
+    `    POSTGRES) o=$($DX "$1" sh -c '${pgcli} -c "select 1"' 2>&1); want=1 ;;`,
+    `    MYSQL|MARIADB) o=$(echo "select 1" | $DX -i "$1" sh -c '${mycli}' 2>&1); want=1 ;;`,
+    `    REDIS|KEYDB|DRAGONFLY) o=$($DX "$1" sh -c '${redisProbe}' 2>&1); want=PONG ;;`,
+    `    MONGO) o=$($DX "$1" sh -c '${mongoProbe}' 2>&1); want=1 ;;`,
     '    *) o=""; want=none ;;',
     "  esac",
     '  case "$o" in',
@@ -636,6 +661,10 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
     '  if [ "$lv" = counts ] && [ "$st" = ok ]; then',
     `    sum=$(printf '%s\\n' "$out" | summarize); h=$(printf '%s\\n' "$out" | sort | hashstdin)`,
     `    printf '${M}|%s|%s|%s|%s|%s\\n' "$3" "$lv" "$st" "$sum" "$h"`,
+    // the redis family: how many keys it holds and whether it persists them (the hash stands for the persistence settings alone)
+    '  elif [ "$st" = ok ] && [ "$lv" = alive ] && case "$2" in REDIS|KEYDB|DRAGONFLY) true ;; *) false ;; esac; then',
+    `    ri=$($DX "$1" sh -c '${redisInfo}' 2>/dev/null) || ri=""`,
+    `    case "$ri" in [01na]*"|"*"|"*) a=\${ri%%|*}; n=\${ri#*|}; if [ "$n" = "-|-" ]; then printf '${M}|%s|%s|%s|-|-|%s\\n' "$3" "$lv" "$st" "$(printf 'aof=%s' "$a" | hashstdin)"; else printf '${M}|%s|%s|%s|%s|%s\\n' "$3" "$lv" "$st" "$n" "$(printf 'aof=%s' "$a" | hashstdin)"; fi ;; *) printf '${M}|%s|%s|%s|-|-|-\\n' "$3" "$lv" "$st" ;; esac`,
     "  else",
     `    printf '${M}|%s|%s|%s|-|-|-\\n' "$3" "$lv" "$st"`,
     "  fi",
@@ -648,9 +677,15 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
     "}",
     "one_named() {",
     `  docker inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|-|absent|-|-|-\\n' "$1"; return; }`,
+    // $3..$6 = user, password, database, root password of the record (base64); empty = the container's own variables are used
+    '  [ -n "${3:-}" ] && export TUGRA_PROBE_USER="$(printf %s "$3" | base64 -d)"',
+    '  [ -n "${4:-}" ] && export TUGRA_PROBE_PW="$(printf %s "$4" | base64 -d)"',
+    '  [ -n "${5:-}" ] && export TUGRA_PROBE_DB="$(printf %s "$5" | base64 -d)"',
+    '  [ -n "${6:-}" ] && export TUGRA_PROBE_ROOT_PW="$(printf %s "$6" | base64 -d)"',
     '  fp "$1" "$2" "$1"',
+    "  unset TUGRA_PROBE_USER TUGRA_PROBE_PW TUGRA_PROBE_DB TUGRA_PROBE_ROOT_PW",
     "}",
-    ...targets.map((t) => (t.ref.kind === "recorded" ? `one_recorded ${shq(t.ref.ctr.id)} ${shq(t.ref.ctr.name)} ${shq(t.ref.ctr.image)} ${shq(t.engine)}` : `one_named ${shq(t.ref.name)} ${shq(t.engine)}`)),
+    ...targets.map((t) => (t.ref.kind === "recorded" ? `one_recorded ${shq(t.ref.ctr.id)} ${shq(t.ref.ctr.name)} ${shq(t.ref.ctr.image)} ${shq(t.engine)}` : `one_named ${shq(t.ref.name)} ${shq(t.engine)} ${probeLoginArgs(t.engine, t.ref.login)}`)),
     "",
   ].join("\n");
 }
@@ -661,12 +696,18 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
  */
 export type DbFingerprintState = "ok" | "failed" | "absent" | "mismatch" | "not_ready" | "login_failed";
 /** Why a database does not look the same: its fixed reason (see {@link TakeoverDbVerifyReason}), from what was read on both sides. */
-export function dbVerifyReason(before: DbFingerprint | null | undefined, after: DbFingerprint | null | undefined): "login_failed" | "not_ready" | "differs" {
+export function dbVerifyReason(before: DbFingerprint | null | undefined, after: DbFingerprint | null | undefined): "login_failed" | "not_ready" | "differs" | "persistence_differs" {
   if (after?.state === "login_failed") return "login_failed";
   if (!after || after.state === "not_ready" || after.state === "absent") return "not_ready";
   if (before?.state === "login_failed") return "login_failed";
+  // the redis family: Tugra's container does not persist the way Coolify's did (the append-only file is on at one and off at the other): it would load older data
+  if (before?.state === "ok" && after.state === "ok" && before.level === "alive" && after.level === "alive" && before.hash !== null && after.hash !== null && before.hash !== after.hash) return "persistence_differs";
   return "differs";
 }
+/**
+ * What a database showed. `counts` (SQL): tables, rows and a hash of the per-table counts. `alive` (the redis family): `tables` = keys that never expire,
+ * `rows` = all keys, `hash` = a hash of the persistence settings alone (is the append-only file on); the numbers are null where they could not be read.
+ */
 export interface DbFingerprint {
   level: DbCheckLevel | null;
   state: DbFingerprintState;
@@ -698,7 +739,14 @@ export function parseDbFingerprint(out: string, refs: readonly string[]): Map<st
  */
 export function sameDatabase(before: DbFingerprint | null | undefined, after: DbFingerprint | null | undefined): boolean {
   if (!after || after.state !== "ok") return false;
-  if (after.level === "alive") return true;
+  if (after.level === "alive") {
+    // an engine whose keys were counted on Coolify's side: Tugra's must persist the same way and hold every key that cannot expire (a rollback to an
+    // older snapshot loses some); keys with a TTL may legitimately be gone. Where Coolify's side showed no numbers there is nothing to compare.
+    if (!before || before.state !== "ok" || before.rows === null) return true;
+    if (after.rows === null || after.tables === null || before.tables === null) return false;
+    if (before.hash !== null && before.hash !== after.hash) return false;
+    return after.tables >= before.tables;
+  }
   if (!before || before.state !== "ok" || before.level !== "counts" || after.level !== "counts") return false;
   return before.hash !== null && before.hash === after.hash && before.tables === after.tables && before.rows === after.rows;
 }

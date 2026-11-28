@@ -615,6 +615,63 @@ describe("a database keeps the login its data has, in the run", () => {
   });
 });
 
+// ───────────────────────────── a database runs exactly what Coolify's ran, in the run ─────────────────────────────
+
+describe("a database runs exactly what Coolify's container ran, in the run", () => {
+  const redis: BoxDb = { dbId: "db1", itemRef: "database:s1:rduuid", name: "cache-db", engine: "REDIS", ctrId: H("d"), ctrName: "rduuid", image: "redis:7.2-alpine", dataMount: "/data", rows: 95_000 };
+  const withRedis = () => {
+    const r = rig({ apps: [web] });
+    r.box.addDb(redis);
+    return { r, s: steps(r) };
+  };
+  const obsOf = async (s: ReturnType<typeof steps>, c: ReturnType<typeof ctxOf>) => ({ opId: "op1", servers: [{ serverId: "srv1", name: "edge-box", acmeEmailOk: true }], swap: (await s.world.getSwap(RUN, "srv1")) as never, inPlace: await s.cut.state(c.ctx) });
+
+  it("DEPLOY_DARK and VERIFY show one line per database: runs exactly like Coolify's (command, settings, login), with no value anywhere", async () => {
+    const { r, s } = withRedis();
+    const c = ctxOf();
+    expect(await prepare(s, c)).toEqual({ outcome: "done" });
+    const state = (await s.dark.state(c.ctx))!;
+    const gate = s.dark.postGate(state);
+    expect(gate.checks.filter((x) => x.id === "deploy-dark.inplace-db-spec").map((x) => [x.code, x.status, x.subject])).toEqual([["deploy-dark.inplace-db-spec-same", "pass", redis.itemRef]]);
+    expect(s.dark.review(state).suite.map((x) => [x.code, x.status])).toContainEqual(["verify.inplace-db-spec-same", "pass"]);
+    expect(JSON.stringify([state, gate, s.dark.review(state)])).not.toMatch(/pw-db1|requirepass/);
+    expect(r.box.runSpecs.get("db1")!.exec?.cmd).toContain("--appendonly");
+  });
+
+  it("a command that cannot be read or carried stops DEPLOY_DARK retryably, naming the database and the options that differ (never a value), before anything of Coolify's is touched", async () => {
+    const a = withRedis();
+    a.r.box.specUnreadable.add("db1");
+    await expect(prepare(a.s, ctxOf())).rejects.toMatchObject({ code: "deploy-dark.inplace-db-spec", params: { database: "cache-db", issue: "db_spec_unreadable", flags: "-" }, retryable: true });
+    const b = withRedis();
+    b.r.box.specDiffers.set("db1", ["--appendonly"]);
+    await expect(prepare(b.s, ctxOf())).rejects.toMatchObject({ code: "deploy-dark.inplace-db-spec", params: { database: "cache-db", issue: "db_spec_unaligned", flags: "--appendonly" }, retryable: true });
+    expect(b.r.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    expect(b.s.dark.review((await b.s.dark.state(ctxOf().ctx))!).suite.map((x) => [x.code, x.status])).toContainEqual(["verify.inplace-db-spec-differs", "fail"]);
+  });
+
+  it("the live case: CUTOVER put the swap back (Redis without its append-only file), 'Try again' on the release that records Coolify's command passes with nothing else", async () => {
+    const { r, s } = withRedis();
+    // the release before: the record carries no run spec, so Tugra's container runs its own command
+    const own = r.box.alignDatabaseRunSpec;
+    r.box.alignDatabaseRunSpec = undefined as never;
+    await prepare(s, ctxOf());
+    const first = ctxOf();
+    await expect(s.cut.act(first.ctx, await obsOf(s, first))).rejects.toMatchObject({ code: "cutover.inplace-database-persistence-differs", params: { database: "cache-db", reason: "persistence_differs" }, retryable: true });
+    expect([...r.box.ctrs.values()].every((x) => x.running)).toBe(true); // put back cleanly, Coolify's Redis untouched
+    r.box.alignDatabaseRunSpec = own;
+    const retry = ctxOf({ trigger: "retry" });
+    expect((await s.cut.act(retry.ctx, await obsOf(s, retry))).outcome).toBe("done");
+    expect(r.box.runSpecs.get("db1")!.exec?.cmd).toContain("--appendonly");
+    expect(r.box.events.lastIndexOf("tugra-db:start:db1")).toBeGreaterThan(r.box.events.indexOf("spec:db1"));
+  });
+
+  it("refusalOf names the database and the option names of a refused command", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: "cache-db", flags: "--appendonly" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-db-spec", params: { database: "cache-db", flags: "--appendonly" }, retryable: true });
+    expect(refusalOf("deploy-dark", e)?.code).toBe("deploy-dark.inplace-db-spec");
+  });
+});
+
 describe("codes", () => {
   it("every takeover failure has a cutover code and every code the in-place steps use is declared", () => {
     for (const f of TAKEOVER_FAILURE_CODES) expect(INPLACE_RUN_CODES).toContain(CUTOVER_FAILURE[f]);

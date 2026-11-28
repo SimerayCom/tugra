@@ -317,6 +317,21 @@ describe("TakeoverPanel", () => {
     mount();
     expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
   });
+  it("says per database whether it runs exactly like Coolify's, and names the options that differ (never a value)", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      view("TESTING", [
+        item({ itemRef: "database:s:r", name: "cache", kind: "database", exclusive: true, domains: [], spec: { state: "same" } }),
+        item({ itemRef: "database:s:q", name: "queue", kind: "database", skipped: true, issues: ["db_spec_unaligned"], domains: [], spec: { state: "differs", flags: ["--appendonly", "env:REDIS_USERNAME"] } }),
+        item({ itemRef: "database:s:u", name: "unread", kind: "database", skipped: true, issues: ["db_spec_unreadable"], domains: [] }),
+      ]),
+    ]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("Runs exactly like Coolify's")).toBeTruthy();
+    expect(within(rows[1]).getByText(/Differs from Coolify's: --appendonly, env:REDIS_USERNAME/)).toBeTruthy();
+    expect(within(rows[1]).getByText(/could not be set to run this database exactly like Coolify's/)).toBeTruthy();
+    expect(within(rows[2]).getByText(/could not be read, so Tugra cannot run it the same/)).toBeTruthy();
+  });
   it("an app that starts after its database does not block taking the ports for lack of a test", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ afterSwitch: true, domains: [dom({ tempCheck: "pending" })] }), item({ itemRef: "database:s:pg", name: "main", kind: "database", exclusive: true, domains: [], verify: { level: "counts", state: "pending" } })])]);
     mount();

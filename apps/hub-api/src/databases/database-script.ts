@@ -5,6 +5,8 @@
  * Redis which takes a `--requirepass` command argument).
  */
 
+import { runSpecArgs, withManagedPassword, type DbRunSpec } from "./db-run-spec";
+
 export const DB_NET = "tugra-net";
 
 // PITR WAL archive layout. Each completed WAL segment is copied by Postgres's archive_command into a per-DB
@@ -252,6 +254,10 @@ export interface DbSpec {
   configFile?: string | null;
   // Extra DNS names the container answers to on the database network (`--network-alias`), beside its own name. Absent/empty → byte-identical.
   networkAliases?: string[] | null;
+  // What the container of the SOURCE ran with (an in-place takeover records it): the container is created with exactly that command, entrypoint, env,
+  // user, health check and read-only mounts instead of Tugra's own (the managed login still wins). The caller sets it only for a database that runs
+  // the image it was recorded on. Absent → byte-identical.
+  runSpec?: DbRunSpec | null;
 }
 
 /** A name docker accepts as a network alias and that cannot break out of the run line: a valid DNS name, never a reserved `tugra-` / `tugra_` one. */
@@ -548,6 +554,10 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   // override a user var of the same name (defence-in-depth alongside the reserved-key reject in the service).
   const toEnvFlags = (env: Record<string, string>) =>
     Object.entries(env).map(([k, v]) => `-e ${shq(`${k}=${v}`)}`).join(" ");
+  // What the source's container ran with (an in-place takeover): its command, env, user, health check and read-only mounts. The managed login still wins
+  // (env set last, the redis family's password swapped in), Tugra's own command, config file and TLS wrapper do not apply: the recorded command is the command.
+  const redisFamily = db.engine === "REDIS" || db.engine === "KEYDB" || db.engine === "DRAGONFLY";
+  const spec = db.runSpec ? withManagedPassword(db.runSpec, redisFamily, db.credentials.password) : null;
   const userEnvFlags = db.env ? toEnvFlags(db.env) : "";
   const credEnvFlags = toEnvFlags(credentialEnv(db.engine, db.credentials));
   const portFlag = db.hostPort ? `-p ${db.hostPort}:${db.port}` : "";
@@ -564,7 +574,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   // exclusive with archiving (a recovering copy never archives). Absent → "" / unchanged → byte-identical.
   const recovery = db.engine === "POSTGRES" && db.recovery ? db.recovery : null;
   const recFlag = recovery ? `-v ${walRestoreHostDir(db.id)}:${WAL_RESTORE_CONTAINER_DIR}:ro` : "";
-  const configFile = supportsConfigFile(db.engine) && !!db.configFile;
+  const configFile = !spec && supportsConfigFile(db.engine) && !!db.configFile;
   const configDef = CONFIG_FILES[db.engine];
   const configFlag = configFile && configDef ? `-v ${dbConfigHostDir(db.id)}/${configDef.hostFile}:${configDef.containerPath}:ro` : "";
   const baseCommand = engineCommand(db.engine, db.credentials, { configFile });
@@ -575,9 +585,10 @@ export function buildDatabaseRunScript(db: DbSpec): string {
       : baseCommand;
   // TLS (Postgres only): run the wrapper (`sh -c <wrapper> sh <server args>`); the stock entrypoint then starts the server with
   // the same args after ssl=on. Off → the command is exactly what it was.
-  const ssl = db.engine === "POSTGRES" && !!db.ssl;
+  const ssl = !spec && db.engine === "POSTGRES" && !!db.ssl;
   const sslFlag = ssl ? `-v ${sslHostDir(db.id)}:${SSL_CONTAINER_SRC}:ro` : "";
-  const command = ssl ? ["sh -c", shq(pgSslWrapper()), "sh", serverArgs].filter(Boolean).join(" ") : serverArgs;
+  const specRun = spec ? runSpecArgs(spec, { healthCmdSet: !!db.healthCmd, extraCmd: recovery ? pgRecoveryArgs(recovery.targetTime) : pitr ? pgArchiveArgs() : undefined }) : null;
+  const command = specRun ? specRun.command.join(" ") : ssl ? ["sh -c", shq(pgSslWrapper()), "sh", serverArgs].filter(Boolean).join(" ") : serverArgs;
 
   // Optional resource limits + container health check (mirrors app deploys).
   const limitArgs: string[] = [];
@@ -613,6 +624,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     sslFlag,
     configFlag,
     limitArgs.join(" "),
+    specRun ? specRun.flags.join(" ") : "",
     userEnvFlags,
     credEnvFlags,
     portFlag,

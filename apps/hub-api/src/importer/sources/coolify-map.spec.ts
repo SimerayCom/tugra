@@ -557,11 +557,12 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     const db = { uuid: "r1", name: "cache", database_type: "standalone-redis", image: "redis:7", redis_conf: "maxmemory 2gb\nrequirepass SUPERSECRET" };
     const mapped = mapDatabase(db, { volumes: [] });
     expect(mapped.hasConfigFile).toBe(true);
-    expect(mapped.notCarried).toBeUndefined();
+    // the conf is carried without a warning; the only note is the append-only file Coolify's command turns on and a copy does not
+    expect(mapped.notCarried).toEqual([expect.objectContaining({ field: "persistence", level: "warn", reasonCode: "coolify_redis_appendonly" })]);
     expect(JSON.stringify(mapped)).not.toMatch(/SUPERSECRET|maxmemory/);
     const plan = planImport({ servers: [], apps: [], databases: [mapped], services: [], volumes: [], sharedEnv: [], warnings: [] }, { sourceKind: "coolify" });
     expect(plan.items[0].risks).toContainEqual(expect.objectContaining({ level: "info", code: "db.configFile" }));
-    expect(plan.items[0].risks.filter((r) => r.level === "warn" || r.level === "blocker")).toEqual([]);
+    expect(plan.items[0].risks.filter((r) => r.level === "warn" || r.level === "blocker").map((r) => r.code)).toEqual(["db.notCarried.persistence"]);
     expect(JSON.stringify(plan)).not.toMatch(/SUPERSECRET|maxmemory/);
     expect("hasConfigFile" in mapDatabase({ ...db, redis_conf: "" }, { volumes: [] })).toBe(false);
     expect("hasConfigFile" in mapDatabase({ ...db, database_type: "standalone-postgresql", image: "postgres:17", redis_conf: "x" }, { volumes: [] })).toBe(false);
@@ -827,7 +828,7 @@ describe("Valkey databases (R12, standalone-redis on valkey/valkey)", () => {
 
   it("says so in the plan (info row, no blocker) and still carries a custom redis.conf", () => {
     const m = mapDatabase({ ...valkey, redis_conf: "maxmemory 1gb" }, { volumes: [] });
-    expect(m.notCarried).toEqual([expect.objectContaining({ field: "engineFamily", level: "info", reasonCode: "coolify_valkey" })]);
+    expect(m.notCarried).toEqual([expect.objectContaining({ field: "engineFamily", level: "info", reasonCode: "coolify_valkey" }), expect.objectContaining({ field: "persistence", level: "warn", reasonCode: "coolify_redis_appendonly" })]);
     expect(m.hasConfigFile).toBe(true);
     const plan = planImport({ servers: [], apps: [], databases: [m], services: [], volumes: [], sharedEnv: [], warnings: [] }, { sourceKind: "coolify" });
     expect(plan.items[0].risks.filter((r) => r.level === "blocker")).toEqual([]);
@@ -837,7 +838,8 @@ describe("Valkey databases (R12, standalone-redis on valkey/valkey)", () => {
   it("a Redis image keeps its version and gets no Valkey note", () => {
     const m = mapDatabase({ uuid: "r", database_type: "standalone-redis", image: "redis:7.2" }, { volumes: [] });
     expect(m).toMatchObject({ engine: "REDIS", version: "7.2" });
-    expect("notCarried" in m).toBe(false);
+    // no Valkey note; the append-only file Coolify turns on is still named as not carried
+    expect(m.notCarried?.map((n) => n.field)).toEqual(["persistence"]);
   });
 });
 

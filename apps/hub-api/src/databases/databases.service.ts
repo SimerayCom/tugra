@@ -47,6 +47,7 @@ import {
   type DbSpec,
   type DbVolume,
 } from "./database-script";
+import { sameImageRef, specDiff, specDigest, validRunSpec, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 import { normalizeSince, normalizeSearch, clampTail } from "../common/log-filters";
 import { normalizeTags } from "../common/tags";
 import type { CreateDatabaseInput, SetDatabaseLimitsInput } from "./dto";
@@ -676,6 +677,7 @@ export class DatabasesService {
           env: this.dbEnv(db),
           volumes: this.dbVolumes(db),
           configFile: this.dbConfigFile(db),
+          runSpec: this.dbRunSpec(db),
           pitr: opts.pitr ?? db.pitrEnabled,
           ssl: db.ssl,
           // PITR replay only (never persisted): start in archive recovery toward the target time.
@@ -1045,6 +1047,48 @@ export class DatabasesService {
   private dbEnv(db: Database): Record<string, string> {
     if (!db.envEnc) return {};
     return JSON.parse(this.crypto.decrypt(db.envEnc)) as Record<string, string>;
+  }
+
+  /**
+   * The run spec recorded by an in-place takeover (see db-run-spec), when it still applies: the database runs the image it was recorded on. Null when
+   * none, when the blob cannot be read or is not a spec, or when the image changed since (another image's command must never run on this one).
+   */
+  private dbRunSpec(db: Database): DbRunSpec | null {
+    if (!db.runSpecEnc) return null;
+    try {
+      const v = JSON.parse(this.crypto.decrypt(db.runSpecEnc)) as unknown;
+      return validRunSpec(v) && sameImageRef(db.image, v.image) ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Internal (the in-place takeover): make this database's container run exactly what the SOURCE's container ran (the recorded `spec`), whenever Tugra
+   * (re)creates it. Config only: no container is touched. `refused` = the database runs another image than the spec was recorded on, or the spec is
+   * not valid; `running` = a container of it may be up and would keep the old spec until recreated (the caller stops it first); `same` / `set` =
+   * stored. `differs` = names of what the container created from the STORED spec would still run differently (empty = exactly the same).
+   * The audit row names the database and the digest, never a value.
+   */
+  async alignRunSpec(userId: string, databaseId: string, spec: DbRunSpec): Promise<{ result: "same" | "set" | "refused" | "running"; differs: string[] }> {
+    const db = await this.requireWrite(userId, databaseId);
+    if (!validRunSpec(spec) || !sameImageRef(db.image, spec.image)) return { result: "refused", differs: [] };
+    const redisFamily = db.engine === "REDIS" || db.engine === "KEYDB" || db.engine === "DRAGONFLY";
+    const applied = (s: DbRunSpec): string[] => specDiff(spec, withManagedPassword(s, redisFamily, this.creds(db).password));
+    let stored: DbRunSpec | null = null;
+    if (db.runSpecEnc) {
+      try {
+        const v = JSON.parse(this.crypto.decrypt(db.runSpecEnc)) as unknown;
+        stored = validRunSpec(v) ? v : null;
+      } catch {
+        stored = null;
+      }
+    }
+    if (stored && specDigest(stored) === specDigest(spec)) return { result: "same", differs: applied(stored) };
+    if (db.status === DbStatus.RUNNING || db.status === DbStatus.PROVISIONING) return { result: "running", differs: [] };
+    await this.prisma.database.update({ where: { id: databaseId }, data: { runSpecEnc: this.crypto.encrypt(JSON.stringify(spec)) } });
+    await this.audit.log({ actor: userId, action: "database.runspec.align", target: databaseId, meta: { digest: specDigest(spec).slice(0, 16) } });
+    return { result: "set", differs: applied(spec) };
   }
 
   /** Decrypt a database's custom config file text (null when none). */

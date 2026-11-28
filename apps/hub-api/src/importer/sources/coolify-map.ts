@@ -833,6 +833,9 @@ export function mapDatabase(
   const hasConfigFile = coolifyConfText(db, engine) !== undefined || (!!confField && db.presence?.[confField] === true);
   // Run options and init scripts of a database are read as presence only (they can hold a secret) and have no Tugra target yet: said out loud, never dropped quietly.
   if (rowHas(db, "custom_docker_run_options")) notCarried.push({ field: "dockerOptions", level: "warn", ...why("coolify_db_docker_options") });
+  // Coolify starts its Redis (and KeyDB) with `--appendonly yes`. A copy cannot carry it yet: a Redis with the append-only file on ignores the dump the restore copies in
+  // (verified on Redis 7.2: it starts empty), so the copy starts with the default snapshots and the move SAYS which flag is not carried, never drops it quietly.
+  if (engine === "REDIS" || engine === "KEYDB") notCarried.push({ field: "persistence", level: "warn", ...why("coolify_redis_appendonly") });
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
   // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);

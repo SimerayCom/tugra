@@ -79,6 +79,7 @@ export const IMPORT_REASON_CODES = [
   "coolify_deploy_hooks_compose",
   "coolify_db_docker_options",
   "coolify_db_init_scripts",
+  "coolify_redis_appendonly",
   "coolify_limits",
   "coolify_healthcheck",
   "coolify_build_target",
