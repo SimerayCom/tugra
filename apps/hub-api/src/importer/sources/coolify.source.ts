@@ -220,7 +220,7 @@ export class CoolifySource implements ImportSource {
       envsByResource[a.uuid] = extractEnvs(envs ?? []);
       // Key NAMES + reason codes only (values are inspected in memory by the classifier and dropped at once).
       if (envs !== undefined) envReportByResource[a.uuid] = buildEnvReport(envs);
-      volumesByResource[a.uuid] = extractVolumes(vols);
+      volumesByResource[a.uuid] = extractAppVolumes(vols);
       return withSettings;
     });
 
@@ -600,6 +600,24 @@ function extractVolumes(raw: unknown): CoolifyVolume[] {
   const obj = (raw ?? {}) as { persistent_storages?: unknown; persistent?: unknown; data?: unknown };
   const arr = obj.persistent_storages ?? obj.persistent ?? obj.data ?? [];
   return Array.isArray(arr) ? (arr as CoolifyVolume[]) : [];
+}
+
+/**
+ * Pure: an APPLICATION's storages. Its persistent volumes, plus its Coolify file mounts (`file_storages`, kept by Coolify under the server's
+ * `/data/coolify/applications/<uuid>/`): a DIRECTORY mount is the bind it is (its files are on the server, so the data lane copies them like any
+ * bind); a single FILE mount (its text is kept by Coolify) is reported as one, so the move says by name that it is not carried. Never the content.
+ */
+export function extractAppVolumes(raw: unknown): CoolifyVolume[] {
+  const out = extractVolumes(raw);
+  const obj = (raw ?? {}) as { file_storages?: unknown };
+  const rows = Array.isArray(obj.file_storages) ? (obj.file_storages as Array<Record<string, unknown>>) : [];
+  for (const r of rows) {
+    if (!r || typeof r.mount_path !== "string" || !r.mount_path.trim()) continue;
+    if (r.is_directory === true) {
+      if (typeof r.fs_path === "string" && r.fs_path.startsWith("/")) out.push({ name: null, mount_path: r.mount_path, host_path: r.fs_path });
+    } else out.push({ name: null, mount_path: r.mount_path, host_path: null, is_file: true });
+  }
+  return out;
 }
 
 /** Coolify's project tree: the projects (with environments) and where each app/database (by uuid) lives. */

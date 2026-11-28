@@ -75,6 +75,7 @@ export const IMPORT_REASON_CODES = [
   "coolify_basic_auth",
   "coolify_published_ports",
   "coolify_docker_options",
+  "coolify_file_mounts",
   "coolify_deploy_hooks",
   "coolify_deploy_hooks_compose",
   "coolify_db_docker_options",

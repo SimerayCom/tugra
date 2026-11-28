@@ -239,6 +239,8 @@ export interface CoolifyVolume {
   name?: string | null;
   mount_path?: string | null;
   host_path?: string | null; // non-null = bind mount; null = named volume
+  /** A Coolify single-FILE mount of an application (`file_storages` with `is_directory: false`): its text is kept by Coolify, never read here. */
+  is_file?: boolean;
 }
 
 /** One row of `GET /databases/{uuid}/backups` (a scheduled database backup). Only these fields are read: never an S3 key or secret. */
@@ -676,6 +678,7 @@ function mapEnv(e: CoolifyEnv): ForeignEnv {
 }
 
 function mapVolume(v: CoolifyVolume, ownerRef: string): ForeignVolume {
+  if (v.is_file) return { mountPath: v.mount_path ?? "", type: "file", ownerRef };
   const hostPath = v.host_path ?? undefined;
   return {
     name: v.name ?? undefined,
@@ -735,6 +738,9 @@ export function mapApplication(
   if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) sourceExtras.hooks = true;
   if (app.build_pack === "dockerfile" && (rowHas(app, "dockerfile") || nonEmpty(app.dockerfile_raw))) sourceExtras.dockerfile = true;
   const notCarried = coolifyNotCarried(app, realGit, kind);
+  // R34: a single-file mount (a config file, a credentials JSON) is kept by Coolify, not on a volume: the move names each one it does not carry
+  const fileMounts = ctx.volumes.filter((v) => v.is_file && v.mount_path).map((v) => v.mount_path as string);
+  if (fileMounts.length) notCarried.push({ field: "fileMounts", level: "warn", ...why("coolify_file_mounts", { paths: fileMounts.slice(0, 10).join(", ") + (fileMounts.length > 10 ? ", ..." : "") }) });
   const watchPaths = parseWatchPaths(app.watch_paths);
   const domainRedirect = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : undefined;
   const basicAuthUsers = coolifyBasicAuthUsers(app);

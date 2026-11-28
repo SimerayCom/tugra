@@ -26,7 +26,8 @@ import {
 } from "./coolify-map";
 import { isSensitiveVisible } from "./coolify-sensitive";
 import { planImport } from "../import-planner";
-import { foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig } from "../apply-map";
+import { foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes } from "../apply-map";
+import { extractAppVolumes } from "./coolify.source";
 
 describe("normalizeGitUrl", () => {
   it("normalizes a bare owner/repo (Coolify GitHub-App form) to a clone URL", () => {
@@ -882,5 +883,42 @@ describe("custom container name prefix", () => {
     expect(mapApplication({ ...base, settings: { custom_container_name_prefix: "shop" } }, { envs: [], volumes: [] }).containerPrefix).toBe("shop");
     expect(mapApplication(base, { envs: [], volumes: [] })).not.toHaveProperty("containerPrefix");
     expect(mapApplication(base, { envs: [], volumes: [] }).sourceRef).toBe(U);
+  });
+});
+
+describe("R34: an application's Coolify file mounts", () => {
+  const storages = {
+    persistent_storages: [{ name: "uploads", mount_path: "/app/uploads", host_path: null }],
+    file_storages: [
+      { fs_path: "/data/coolify/applications/app-f/nginx.conf", mount_path: "/etc/nginx/conf.d/default.conf", is_directory: false, content: "server { listen 80; } # SECRET-TEXT" },
+      { fs_path: "/data/coolify/applications/app-f/media", mount_path: "/app/media", is_directory: true, content: null },
+    ],
+  };
+
+  it("a directory mount is carried as the bind it is (its files are copied with the data); a single file is named, never its text", () => {
+    const vols = extractAppVolumes(storages);
+    expect(vols).toEqual([
+      { name: "uploads", mount_path: "/app/uploads", host_path: null },
+      { name: null, mount_path: "/etc/nginx/conf.d/default.conf", host_path: null, is_file: true },
+      { name: null, mount_path: "/app/media", host_path: "/data/coolify/applications/app-f/media" },
+    ]);
+    const app = mapApplication({ uuid: "app-f", name: "web", build_pack: "dockerimage", docker_registry_image_name: "nginx", docker_registry_image_tag: "1" }, { envs: [], volumes: vols, serverRef: "srv-a" });
+    expect(app.volumes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "bind", hostPath: "/data/coolify/applications/app-f/media", mountPath: "/app/media" }),
+        expect.objectContaining({ type: "file", mountPath: "/etc/nginx/conf.d/default.conf" }),
+      ]),
+    );
+    expect(app.notCarried).toContainEqual(expect.objectContaining({ field: "fileMounts", level: "warn", reasonCode: "coolify_file_mounts", reasonParams: { paths: "/etc/nginx/conf.d/default.conf" } }));
+    expect(JSON.stringify(app)).not.toContain("SECRET-TEXT");
+    // the directory becomes a volume of the app (data copied), the file is listed as not carried (never a silent drop)
+    const mapped = foreignAppToVolumes(app);
+    expect(mapped.volumes.map((v) => v.path).sort()).toEqual(["/app/media", "/app/uploads"]);
+    expect(mapped.skipped).toEqual([{ mountPath: "/etc/nginx/conf.d/default.conf", reason: "file-mount" }]);
+  });
+
+  it("an app with no file mounts has no row", () => {
+    const app = mapApplication({ uuid: "a", name: "x", build_pack: "dockerimage", docker_registry_image_name: "nginx" }, { envs: [], volumes: extractAppVolumes({ persistent_storages: [], file_storages: [] }), serverRef: "s" });
+    expect((app.notCarried ?? []).map((n) => n.field)).not.toContain("fileMounts");
   });
 });

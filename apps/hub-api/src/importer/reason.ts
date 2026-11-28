@@ -90,6 +90,7 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   dockerfile_deferred: "read when you apply and set as the app's inline Dockerfile",
   coolify_basic_auth: "the source gates this app with HTTP basic auth but its user name could not be read, so the gate cannot be carried and the imported app would be public - the app is held back",
   coolify_published_ports: "these port mappings are not a plain host:container pair and are not carried: {ports}",
+  coolify_file_mounts: "Coolify file mounts are not carried: {paths}. Coolify keeps their text, not a volume, so the copy starts without these files. Add each file to the Tugra app (for example as a host mount) before it goes live; directory mounts are copied with the data",
   coolify_docker_options: "custom Docker run options are carried as written; Tugra applies them only if they pass its safety check and the import result says if one was refused",
   coolify_deploy_hooks: "the pre and post deployment commands are carried as written",
   coolify_deploy_hooks_compose: "this compose app has pre or post deployment commands, which are not carried: Tugra needs the compose service they run in - set them in the app's Deploy hooks",

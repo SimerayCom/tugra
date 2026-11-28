@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **An app's Coolify file mounts are no longer dropped without a word.** A directory mount is now carried like the bind it is, so its
+  files are copied with the data. A single-file mount (a config file, a credentials file) is kept by Coolify as text and is not carried
+  yet: the plan names each one so the owner adds it to the Tugra app before it goes live.
 - **A MongoDB copy keeps every user and role.** MongoDB keeps all users in `admin`, so the copy used to drop them all, including the
   `readWrite` user Coolify creates on the default database: apps that sign in against that database got "Authentication failed". The
   users and roles are now restored under a staging database and merged, each with its own password, while the target's own login is kept.
