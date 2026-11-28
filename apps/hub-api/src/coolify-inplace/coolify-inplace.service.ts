@@ -10,7 +10,7 @@ import { dbContainerName } from "../databases/database-script";
 import { buildDbRunSpecReadScript, parseDbRunSpecRead, specFromRead } from "../databases/db-run-spec";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { coolifyRefOf } from "../importer/sources/coolify-control";
-import { buildSourceInspectScript, buildSourceStartScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
+import { buildSourceInspectScript, buildSourceStartScript, buildSourceStateScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStateOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
 import type { CoolifyProxySnapshot } from "../migration-runs/steps/cutover/proxy-swap";
 import { inspectSourceProxy, reverseSwapOnHost, stopSourceProxy, swapHostState, targetPublishesWeb } from "../migration-runs/steps/cutover/swap-runtime";
 import {
@@ -1194,6 +1194,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveItems(row.id, items);
         throw new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: i.name.slice(0, 80), ...(sp.flags?.length ? { flags: sp.flags.join(", ").slice(0, 200) } : {}) });
       }
+    }
+    // What the test switched is what Coolify runs NOW: a container Coolify redeployed (a new id) or removed since the test would be "gone" to the
+    // stop below, and Tugra's copy would start beside Coolify's new one on the same data. Nothing is touched yet: the switch is refused and the
+    // retry tests again.
+    const toSwitch = items.filter((i) => i.state === "prepared" && (i.exclusive || i.afterSwitch) && hasCtrs(i));
+    const recordedNow = toSwitch.flatMap((i) => stopCtrs(i).map((c) => ({ c, i })));
+    if (recordedNow.length > 0) {
+      const ids = recordedNow.map((x) => x.c.id);
+      const out = await this.world.exec(server.id, buildSourceStateScript(recordedNow.map((x) => x.c)), HOST_T).catch(() => ({ exitCode: 1, output: "" }));
+      const st = parseStateOutput(out.output, ids);
+      const changed = recordedNow.find((x) => st.get(x.c.id) !== "true" && st.get(x.c.id) !== "false");
+      if (changed) throw new ConflictException({ statusCode: 409, message: "takeover_source_changed", code: "takeover_source_changed", app: changed.i.name.slice(0, 80) });
     }
     const plan = this.planOf(row);
     const rb = this.rollbackOf(row);

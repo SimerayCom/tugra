@@ -411,6 +411,14 @@ export class Box implements InPlaceWorld {
       }
       return out.join("\n");
     }
+    if (s.includes("TUGRA_STATE")) {
+      const out: string[] = [];
+      for (const id of this.hostsIn(s, /^state_one '([0-9a-f]{64})'/gm)) {
+        const c = this.ctrs.get(id);
+        out.push(`TUGRA_STATE\t${id}\t${!c ? "gone" : c.running ? "true" : "false"}`);
+      }
+      return out.join("\n");
+    }
     if (s.includes("TUGRA_STOP")) {
       const out: string[] = [];
       for (const id of this.hostsIn(s, /^stop_one '([0-9a-f]{64})'/gm)) {

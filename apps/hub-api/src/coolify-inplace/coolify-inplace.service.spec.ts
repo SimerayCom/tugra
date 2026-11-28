@@ -1181,7 +1181,7 @@ describe("a guided run's rebuild choice", () => {
       ["app:s1:webuuid", "rebuild-verify", false],
       ["app:s1:dbuuid", "reuse-image", true],
     ]);
-    expect(Object.keys(v).sort()).toEqual(["failureCode", "id", "items", "pending", "status", "verified"]);
+    expect(Object.keys(v).sort()).toEqual(["failureCode", "id", "items", "pending", "phase", "status", "verified"]);
     expect(JSON.stringify(v)).not.toMatch(/sha256|tugra_app|[0-9a-f]{64}|"restart"|"image"|bindBefore|proxy/);
   });
   it("the run view is for the team's owner and admin; another team's member sees nothing, and a run with no takeover is a 404", async () => {
@@ -1710,5 +1710,19 @@ describe("the page says which sub-step the hub is on", () => {
     expect(phaseOf("testing|c=4")).toEqual({ code: "testing", count: 4 });
     expect(phaseOf("rm -rf")).toBeNull();
     expect(phaseOf(null)).toBeNull();
+  });
+});
+
+describe("the switch rests on what Coolify runs now, not on what the test saw", () => {
+  it("an app Coolify redeployed since the test (its recorded container is gone) refuses the switch before anything is touched", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    // Coolify's auto-deploy replaced the app that shares data with it: the recorded container no longer exists
+    t.box.ctrs.delete(data.ctrId);
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: expect.objectContaining({ code: "takeover_source_changed", app: "api" }) });
+    const v = await t.svc.get(ACTOR, p.id);
+    expect(v.status).toBe("TESTING");
+    expect(t.box.events.filter((e) => e.startsWith("coolify-ctr:stop"))).toEqual([]);
   });
 });
