@@ -360,3 +360,31 @@ describe("DataSeedHandler: a database server that holds more than the dump carri
     expect(post.checks.filter((c) => c.code?.startsWith("data-seed.db-other") || c.code === DATA_CODES.seedDbDatabasesUnknown)).toEqual([]);
   });
 });
+
+describe("DataSeedHandler: PostgreSQL roles and settings a one-database dump does not carry (R38)", () => {
+  const pg = (reason: string, engine = "POSTGRES") => database("database:s:pg1", { engine, measure: { state: "measured", reason, dbBytes: 5_000_000, dumpRawBytes: 4_000_000, dumpGzBytes: 1_000_000, measuredBy: "dump" } });
+
+  it("blocks with the counts and the one attestation that settles it; other databases are judged on their own", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [pg("other-databases:1;other-roles:2;role-settings:3")];
+    const h = ctx();
+    const pre = handler.preGate(h.ctx, await handler.observe(h.ctx));
+    expect(pre.checks).toContainEqual(expect.objectContaining({ status: "fail", code: DATA_CODES.seedDbPgGlobals, subject: "database:s:pg1", params: expect.objectContaining({ roles: 2, settings: 3 }), attestable: ["roles-left-behind"] }));
+    expect(pre.checks).toContainEqual(expect.objectContaining({ status: "fail", code: DATA_CODES.seedDbOtherDatabases, params: expect.objectContaining({ count: 1 }) }));
+    expect(pre.wait).toMatchObject({ kind: "operator", attest: ["databases-left-behind", "roles-left-behind"] });
+  });
+
+  it("the owner's confirmation turns it into a warning; a server with nothing else, or another engine, says nothing", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [pg("role-settings:1")];
+    const h = ctx({ steps: { DATA_SEED: { evidence: { attestations: [{ checkId: "roles-left-behind", subject: "database:s:pg1", byUserId: "u", at: "2026-11-28T00:00:00Z" }], attachments: [] } } } });
+    const post = handler.postGate(h.ctx, await handler.observe(h.ctx));
+    expect(post.passed).toBe(true);
+    expect(post.checks).toContainEqual(expect.objectContaining({ status: "warn", code: DATA_CODES.seedDbPgGlobalsAccepted }));
+    data.snap.databases = [database("database:s:pg1"), pg("other-roles:4", "MYSQL")];
+    const clean = ctx();
+    expect(handler.postGate(clean.ctx, await handler.observe(clean.ctx)).checks.filter((c) => c.code?.startsWith("data-seed.db-pg-globals"))).toEqual([]);
+  });
+});

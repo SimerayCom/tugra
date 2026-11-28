@@ -264,13 +264,33 @@ export const OTHER_DBS_ATTEST = "databases-left-behind";
 
 const MULTI_DB_ENGINES = new Set(["POSTGRES", "MYSQL", "MARIADB"]);
 
+/** The attestation that accepts that a PostgreSQL server's other roles and its database / role settings are not carried (subject: the database itemRef). */
+export const ROLES_ATTEST = "roles-left-behind";
+
+/** The parts of a measurement's reason (`other-databases:2;other-roles:1;role-settings:3`, `databases-unknown`). */
+function reasonParts(d: Pick<DbDataItem, "measure">): Map<string, number | null> {
+  const out = new Map<string, number | null>();
+  const m = d.measure;
+  if (!m || m.state !== "measured" || !m.reason) return out;
+  for (const part of m.reason.split(";")) {
+    if (part === "databases-unknown") out.set(part, null);
+    const hit = /^(other-databases|other-roles|role-settings):(\d{1,9})$/.exec(part);
+    if (hit) out.set(hit[1], Number(hit[2]));
+  }
+  return out;
+}
+
 /** What the migrator's measurement says about the server's other databases: their count, `null` when it could not list them, `undefined` when none. */
 export function otherDatabasesOf(d: Pick<DbDataItem, "measure">): number | null | undefined {
-  const m = d.measure;
-  if (!m || m.state !== "measured" || !m.reason) return undefined;
-  if (m.reason === "databases-unknown") return null;
-  const hit = /^other-databases:(\d{1,6})$/.exec(m.reason);
-  return hit ? Number(hit[1]) : undefined;
+  const parts = reasonParts(d);
+  if (parts.has("databases-unknown")) return null;
+  return parts.get("other-databases") ?? undefined;
+}
+
+/** R38: the PostgreSQL roles besides the dump's login and the database / role settings the dump leaves out (both 0 = none). */
+export function pgGlobalsOf(d: Pick<DbDataItem, "measure">): { roles: number; settings: number } {
+  const parts = reasonParts(d);
+  return { roles: parts.get("other-roles") ?? 0, settings: parts.get("role-settings") ?? 0 };
 }
 
 /**
@@ -290,6 +310,17 @@ export function otherDatabaseChecks(snap: Pick<DataSnapshot, "databases">, attes
     const params = { engine: d.engine, name: d.name ?? "", count: other ?? 0 };
     if (attestations.some((a) => a.checkId === OTHER_DBS_ATTEST && a.subject === d.itemRef)) checks.push({ ...base, status: "warn", code: DATA_CODES.seedDbOtherDatabasesAccepted, params });
     else checks.push({ ...base, status: "fail", code: other === null ? DATA_CODES.seedDbDatabasesUnknown : DATA_CODES.seedDbOtherDatabases, params, attestable: [OTHER_DBS_ATTEST] });
+  }
+  for (const d of snap.databases) {
+    if (d.engine !== "POSTGRES") continue;
+    const g = pgGlobalsOf(d);
+    if (g.roles === 0 && g.settings === 0) continue;
+    // R38: a dump made `--no-owner --no-acl` of one database carries no other login, no grant and no `ALTER DATABASE / ROLE ... SET`: a worker that
+    // signs in as a second role gets "role does not exist", a database whose search_path or timezone was set returns other results, and every row count matches
+    const base = { id: checkKey("db-pg-globals", d.itemRef), subject: d.itemRef, evidence: "migrator-reported" as const };
+    const params = { engine: d.engine, name: d.name ?? "", roles: g.roles, settings: g.settings };
+    if (attestations.some((a) => a.checkId === ROLES_ATTEST && a.subject === d.itemRef)) checks.push({ ...base, status: "warn", code: DATA_CODES.seedDbPgGlobalsAccepted, params });
+    else checks.push({ ...base, status: "fail", code: DATA_CODES.seedDbPgGlobals, params, attestable: [ROLES_ATTEST] });
   }
   return checks;
 }

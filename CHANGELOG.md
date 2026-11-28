@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A PostgreSQL copy says when roles or settings would stay behind.** The dump of one database carries no other login role, no grant
+  and no `ALTER DATABASE / ROLE ... SET`. The migrator now counts them on the source; when there are any, the rehearsal stops and asks the
+  owner to recreate them on the Tugra database or confirm they are not needed, instead of a worker failing later with "role does not exist".
 - **A copied git app is first built from the commit Coolify runs.** The import reads the commit of the app's last finished Coolify
   deployment and builds that, not whatever the branch holds on move day; once the move is past the point of no return the pin is released
   so the next push deploys the branch as before (a commit pinned in Coolify itself stays pinned). The import result names the commit.

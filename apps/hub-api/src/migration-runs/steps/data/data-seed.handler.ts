@@ -16,7 +16,7 @@ import {
   type StepHandlerRegistry,
 } from "../../core/run-contract";
 import { DATA_CODES, DATA_PORT, OBJECT_PORT, type DataPort, type DataSnapshot, type ObjectPort, type ObjectView } from "./data-contract";
-import { OTHER_DBS_ATTEST, agentRunnerHost, byteProgress, checkKey, dbsNeedingMeasure, decideLanes, estimateEquals, estimateWindow, estimateWindowDetail, hasLiveTransfer, migratorFlags, objectIsActive, otherDatabaseChecks, seedChecks, windowExtrasOf } from "./data-logic";
+import { OTHER_DBS_ATTEST, ROLES_ATTEST, agentRunnerHost, byteProgress, checkKey, dbsNeedingMeasure, decideLanes, estimateEquals, estimateWindow, estimateWindowDetail, hasLiveTransfer, migratorFlags, objectIsActive, otherDatabaseChecks, seedChecks, windowExtrasOf } from "./data-logic";
 import { compOf, gateFrom, loadObjects, loadSnapshot, takeObjectStart, type StepComp } from "./handler-util";
 import { MigratorRunner } from "./launcher/migrator-runner.service";
 import { OBJECT_PLAN_ID, objectPlanChecks } from "./object-plan-check";
@@ -135,10 +135,11 @@ export class DataSeedHandler implements StepHandler<SeedObs>, OnModuleInit {
     return checks;
   }
 
-  /** The attestation ids a wait offers for these checks: the inventory's, and R27's when a server's other databases block. */
+  /** The attestation ids a wait offers for these checks: the inventory's, R27's when a server's other databases block, R38's for its roles and settings. */
   private attestOf(checks: readonly GateCheck[]): string[] {
     const ids = attestableFindings(checks);
     if (checks.some((c) => c.status === "fail" && c.attestable?.includes(OTHER_DBS_ATTEST))) ids.push(OTHER_DBS_ATTEST);
+    if (checks.some((c) => c.status === "fail" && c.attestable?.includes(ROLES_ATTEST))) ids.push(ROLES_ATTEST);
     return ids;
   }
 

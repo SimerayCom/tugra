@@ -81,6 +81,14 @@ const (
 	pgPostgresTablesSQL = `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','m') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp%'`
 )
 
+// R38 (PostgreSQL): what a dump of one database made `--no-owner --no-acl` cannot carry. The roles other than the dump user (a read-only
+// reporting user, a second app's login: their grants and passwords live outside the database) and the `ALTER DATABASE / ROLE ... SET`
+// settings that apply to the dumped database (search_path, timezone, statement_timeout...).
+const (
+	pgOtherRolesSQL  = `SELECT count(*) FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> current_user`
+	pgRoleSettingSQL = `SELECT count(*) FROM pg_db_role_setting s WHERE s.setdatabase = 0 OR s.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())`
+)
+
 // mysqlOtherDbsBody is the constant in-container script for the MySQL family. $1 user, $2 database.
 func mysqlOtherDbsBody(client string) string {
 	return client + ` -u"$1" --protocol=TCP -h127.0.0.1 -N -B -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys') AND SCHEMA_NAME <> DATABASE()" "$2"`
@@ -92,6 +100,8 @@ func mysqlOtherDbsBody(client string) string {
 const (
 	reasonOtherDatabases   = "other-databases:"
 	reasonDatabasesUnknown = "databases-unknown"
+	reasonOtherRoles       = "other-roles:"
+	reasonRoleSettings     = "role-settings:"
 )
 
 // buildOtherDbsPlans returns the read-only statements that count the other databases of the server: one for the MySQL family,
@@ -147,10 +157,36 @@ func (r *runner) otherDatabasesReason(ctx context.Context, tg Target, creds Cred
 		}
 		total += n
 	}
+	parts := []string{}
 	if total > 0 {
-		return reasonOtherDatabases + strconv.FormatInt(total, 10)
+		parts = append(parts, reasonOtherDatabases+strconv.FormatInt(total, 10))
 	}
-	return ""
+	if tg.Engine == "POSTGRES" {
+		parts = append(parts, r.pgGlobalsParts(ctx, tg, creds, plans[0])...)
+	}
+	return strings.Join(parts, ";")
+}
+
+// pgGlobalsParts counts what the single-database dump of a PostgreSQL server leaves out (R38): other roles and the settings that apply
+// to the dumped database. A count that cannot be read is said as `databases-unknown` (the owner checks the server by hand).
+func (r *runner) pgGlobalsParts(ctx context.Context, tg Target, creds Creds, base Plan) []string {
+	var out []string
+	for _, q := range []struct{ sql, prefix string }{{pgOtherRolesSQL, reasonOtherRoles}, {pgRoleSettingSQL, reasonRoleSettings}} {
+		p := base
+		p.Argv = []string{r.dockerPath, "exec", "-e", "PGPASSWORD", creds.Ctr, "psql", "-X", "-q", "-A", "-t", "-U", creds.User, "-d", creds.DB, "-c", q.sql}
+		lctx, cancel := context.WithTimeout(ctx, time.Minute)
+		stdout, stderr, err := runDocker(lctx, p.Argv, p.Env)
+		cancel()
+		n, perr := parseSizeOutput(string(stdout))
+		if err != nil || perr != nil {
+			r.logf("globals %s: %v (%s)", tg.ItemRef, err, firstLine(stderr))
+			return []string{reasonDatabasesUnknown}
+		}
+		if n > 0 {
+			out = append(out, q.prefix+strconv.FormatInt(n, 10))
+		}
+	}
+	return out
 }
 
 // buildSizePlan is BuildPlan's read-only sibling for the catalog size. Argv[0] is the docker path; no value in Argv is a

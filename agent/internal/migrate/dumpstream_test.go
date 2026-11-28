@@ -283,6 +283,9 @@ type dumpDocker struct {
 	otherOut    string
 	postgresOut string
 	otherErr    error
+	// R38: the answers of the role and the settings counts ("" = "0")
+	rolesOut    string
+	settingsOut string
 	calls       [][]string
 }
 
@@ -309,6 +312,16 @@ func (d *dumpDocker) install(t *testing.T) {
 			j := fmt.Sprintf(`{"Id":%q,"Name":"/pg1","Image":"sha256:deadbeef","State":{"Running":%v,"StartedAt":%q,"FinishedAt":"0001-01-01T00:00:00Z"},"Config":{"Image":"postgres:16-alpine","Env":["POSTGRES_USER=app","POSTGRES_PASSWORD=pw","POSTGRES_DB=appdb"],"Labels":{}}}`, pgID, d.running, d.started[i])
 			return []byte(j), "", nil
 		case "exec":
+			if contains(argv, pgOtherRolesSQL) || contains(argv, pgRoleSettingSQL) {
+				out := d.rolesOut
+				if contains(argv, pgRoleSettingSQL) {
+					out = d.settingsOut
+				}
+				if out == "" {
+					out = "0"
+				}
+				return []byte(out + "\n"), "", nil
+			}
 			if contains(argv, pgOtherDbsSQL) || contains(argv, pgPostgresTablesSQL) {
 				if d.otherErr != nil {
 					return nil, "denied", d.otherErr
@@ -580,6 +593,27 @@ func TestDryRunReportsOtherDatabasesOfTheServer(t *testing.T) {
 			}
 			if tc.err == nil && (!d.saw(pgOtherDbsSQL) || !d.saw(pgPostgresTablesSQL)) {
 				t.Error("both counts must run (the dumped database is not postgres)")
+			}
+		})
+	}
+}
+
+func TestDryRunReportsRolesAndSettingsAPostgresDumpLeavesOut(t *testing.T) {
+	for _, tc := range []struct {
+		name, other, roles, settings, want string
+	}{
+		{"nothing else", "0", "0", "0", ""},
+		{"a second role", "0", "2", "0", "other-roles:2"},
+		{"database settings", "0", "0", "1", "role-settings:1"},
+		{"all of it", "1", "1", "3", "other-databases:1;other-roles:1;role-settings:3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := dumpHub(t)
+			d := &dumpDocker{running: true, started: []string{dumpStarted}, sizeOut: "34100000000\n", otherOut: tc.other, rolesOut: tc.roles, settingsOut: tc.settings}
+			fakeDump(t, pgDump(10), nil)
+			runDumpCLI(t, hub, d, "--arms", "all", "--dry-run", "--measure-dbs")
+			if m := hub.dbSizes[0].Items[0]; m.State != "measured" || m.Reason != tc.want {
+				t.Errorf("measurement: %+v", m)
 			}
 		})
 	}

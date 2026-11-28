@@ -421,6 +421,8 @@ export const DATA_CODES = {
   seedDbOtherDatabases: "data-seed.db-other-databases",
   seedDbDatabasesUnknown: "data-seed.db-databases-unknown",
   seedDbOtherDatabasesAccepted: "data-seed.db-other-databases-accepted",
+  seedDbPgGlobals: "data-seed.db-pg-globals",
+  seedDbPgGlobalsAccepted: "data-seed.db-pg-globals-accepted",
   seedCarryFailed: "data-seed.carry-failed",
   seedObjectGone: "data-seed.object-migration-gone",
   // freeze
