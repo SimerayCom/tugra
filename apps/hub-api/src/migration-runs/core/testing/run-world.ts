@@ -649,7 +649,8 @@ export class ScriptedImportPort implements ImportStepsPort {
     const already = new Set([...this.ops.values()].filter((o) => o.serverId === serverId && !o.rolledBack).flatMap((o) => o.tasks.filter((t) => t.status === "DONE" && t.resourceId).map((t) => t.itemRef)));
     const tasks: FakeTask[] = this.plan_.items
       .filter((i) => i.kind === "app" || i.kind === "database")
-      .map((i) => ({ itemRef: i.itemRef, kind: i.kind, status: already.has(i.itemRef) ? "SKIPPED" : "PENDING", resourceType: null, resourceId: null, name: i.name, gitStatus: null, stage: 0 }));
+      // like the real executor: an item the mapping leaves out (another server's, in a scoped run) is a SKIPPED task "excluded by mapping"
+      .map((i) => ({ itemRef: i.itemRef, kind: i.kind, status: already.has(i.itemRef) || (input as { mapping?: { items?: Record<string, { include?: boolean }> } }).mapping?.items?.[i.itemRef]?.include === false ? "SKIPPED" : "PENDING", resourceType: null, resourceId: null, name: i.name, gitStatus: null, stage: 0 }));
     this.ops.set(id, {
       id,
       userId,
