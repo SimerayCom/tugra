@@ -253,8 +253,17 @@ export class CoolifySource implements ImportSource {
     // Read the project tree before the fleet is built so an unreadable /projects lands in the plan's warnings.
     // Services carry `environment_id` too (on the list row and on the detail read, either may be the one that has it).
     const tree = await this.readProjectTree([...listedApps, ...databases, ...serviceList, ...services], tryGet);
-    const fleet = buildCoolifyFleet({ servers, resourcesByServer, apps, databases, services, envsByResource, envReportByResource, volumesByResource, backupsByResource, s3Storages, warnings, ...(tree ? { locByUuid: tree.locByUuid } : {}) });
+    const fleet = buildCoolifyFleet({ servers, resourcesByServer, apps, databases, services, envsByResource, envReportByResource, volumesByResource, backupsByResource, s3Storages, warnings, ...(tree ? { locByUuid: tree.locByUuid } : {}), gateReadable: (a) => this.gateReadableOnRow(a) });
     return tree ? placeInTree(fleet, tree) : fleet;
+  }
+
+  /**
+   * Can the password of this gated app be read at apply time? On the API path only a `read:sensitive` token can: the row then carries the
+   * sensitive fields (see {@link isSensitiveVisible}) or the password itself. A token that cannot read them would create the app WITHOUT its
+   * gate, so the plan holds the app back instead. The agent path decides by the owner's consent and overrides this.
+   */
+  protected gateReadableOnRow(app: CoolifyApp): boolean {
+    return !!nonEmptyStr(app.http_basic_auth_password) || isSensitiveVisible(app, "application");
   }
 
   /**

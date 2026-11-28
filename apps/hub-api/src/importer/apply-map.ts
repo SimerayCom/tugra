@@ -395,7 +395,7 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
 
   // The names other containers reach this app by on the source: its Coolify uuid (the hostname every `*_URL` / `*_HOST` of a neighbour
   // holds) and its custom network aliases, dotted ones included (`api.internal`). They are published VERBATIM as network aliases of the
-  // Tugra container, so a connection string that names the source host still resolves and no env value has to change. A compose app manages
+  // Tugra container, so a connection string that names the source host still resolves (the env remap may still point a database or app link at the Tugra name; the old name keeps working either way). A compose app manages
   // its own networks, so it carries none. A name Tugra would refuse (reserved prefix, not a DNS name) is reported, and the rest still apply.
   const uuidAlias = app.internalHost && app.internalHost === app.sourceRef && !app.serviceRef ? [app.internalHost] : [];
   const wanted = [...new Set([...uuidAlias, ...(app.networkAliases ?? [])])];

@@ -134,11 +134,12 @@ export interface ForeignApp {
   /** HTTP basic-auth the source gated this app with: USERNAMES ONLY. Passwords are NEVER in the fleet — the
    *  presence of this field tells the apply step to fetch them server-side (`ImportSource.fetchBasicAuthCredentials`),
    *  so a password-gated app is never imported silently public. */
-  basicAuth?: { users: string[]; /** Agent path: the owner's consent for this session does not cover the basic-auth passwords, so the gate cannot be carried (the plan blocks the app). */ unreadable?: boolean };
+  basicAuth?: { users: string[]; /** The gate cannot be carried: the password cannot be read (an agent session whose consent does not cover it, an API token without `read:sensitive`) or the user name is not on the source row. The plan blocks the app. */ unreadable?: boolean };
   internalHost?: string; // how other apps reach this one on the source (for rewriting their env)
   /** Extra docker network aliases the source gave this app (Coolify `custom_network_aliases`), lower-case host names, possibly
-   *  dotted (`api.internal`). Names only. Tugra aliases are single DNS labels, so the importer carries each as its label form and
-   *  rewrites other apps' env that reference the dotted name. */
+   *  dotted (`api.internal`). Names only. The importer publishes each verbatim as a network alias of the Tugra container, so a connection
+   *  string that holds the source name keeps resolving. The env remap still moves the host of a database or app link to the Tugra name
+   *  where it recognises one; the old name resolves either way. */
   networkAliases?: string[];
   env?: ForeignEnv[];
   volumes?: ForeignVolume[];

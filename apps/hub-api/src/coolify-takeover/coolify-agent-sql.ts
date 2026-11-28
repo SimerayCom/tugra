@@ -55,6 +55,8 @@ const APP_PLAIN = [
   "custom_network_aliases", "docker_registry_image_name", "docker_registry_image_tag", "redirect", "is_http_basic_auth_enabled", "http_basic_auth_username",
   "health_check_enabled", "health_check_path", "health_check_port", "health_check_host", "health_check_method", "health_check_return_code", "health_check_scheme",
   "health_check_interval", "health_check_timeout", "health_check_retries", "health_check_start_period",
+  // the text an HTTP check expects in the answer (a match string, config like the path): carried with the rest of the check
+  "health_check_response_text",
   "limits_memory", "limits_memory_swap", "limits_memory_swappiness", "limits_memory_reservation", "limits_cpus", "limits_cpuset", "limits_cpu_shares",
   "environment_id", "destination_id", "destination_type", "source_id", "source_type", "private_key_id", "status", "restart_count", "last_online_at",
   "is_static", "is_spa",

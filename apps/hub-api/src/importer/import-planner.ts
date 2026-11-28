@@ -176,7 +176,7 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
   // A gated app moves WITH its gate. If the gate cannot be carried (its password is not readable, or its user name is not on the source row) the
   // app is held back: a moved app that is open to everyone is worse than an app that waits for the owner.
   if (app.basicAuth?.unreadable) {
-    risks.push({ level: "blocker", code: "app.basicAuth.unreadable", message: "this app is gated by HTTP basic auth and the gate cannot be read (its password needs the consent for basic-auth passwords, and the source must report its user name): otherwise the moved app would be open to everyone" });
+    risks.push({ level: "blocker", code: "app.basicAuth.unreadable", message: "this app is gated by HTTP basic auth and the gate cannot be read (its password needs the consent for basic-auth passwords or a token with read:sensitive, and the source must report its user name): otherwise the moved app would be open to everyone" });
   } else if (app.basicAuth?.users.length) {
     risks.push({ level: "info", code: "app.basicAuth.carried", message: "the HTTP basic-auth gate is carried with the same user name and password" });
   }

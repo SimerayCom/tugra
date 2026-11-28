@@ -277,6 +277,9 @@ export interface CoolifyFleetInput {
   /** resourceUuid → the source project/environment it lives in (the project tree). Lets an app whose variables cannot be read be linked
    *  to the databases and services of its own environment. Absent = no tree. */
   locByUuid?: ReadonlyMap<string, { projectRef: string; environmentRef: string }>;
+  /** Whether the gate password of this gated app can be read later. A gated app that answers false is held back (its plan blocks it): a moved app
+   *  must never arrive without its gate. Absent = every gate is assumed readable (the agent path decides by consent). */
+  gateReadable?: (app: CoolifyApp) => boolean;
 }
 
 const DB_ENGINE: Record<string, TugraDbEngine | "UNKNOWN"> = {
@@ -993,7 +996,8 @@ export function buildCoolifyFleet(input: CoolifyFleetInput): ForeignFleet {
   const vols = (uuid: string) => input.volumesByResource[uuid] ?? [];
 
   const apps = input.apps.map((a) => {
-    const mapped = mapApplication(a, { envs: envs(a.uuid), volumes: vols(a.uuid), serverRef: serverOf.get(a.uuid) });
+    let mapped = mapApplication(a, { envs: envs(a.uuid), volumes: vols(a.uuid), serverRef: serverOf.get(a.uuid) });
+    if (mapped.basicAuth && !mapped.basicAuth.unreadable && input.gateReadable && !input.gateReadable(a)) mapped = { ...mapped, basicAuth: { ...mapped.basicAuth, unreadable: true } };
     const envReport = input.envReportByResource?.[a.uuid];
     const sourceHealth = appSourceHealth(a);
     return { ...mapped, ...(envReport ? { envReport } : {}), ...(sourceHealth ? { sourceHealth } : {}) };

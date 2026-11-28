@@ -81,6 +81,11 @@ export class AgentCoolifySource extends CoolifySource {
     };
   }
 
+  /** The agent path reads the password through the sealed store: the consent class decides (see withAgentBasicAuth), not the row. */
+  protected override gateReadableOnRow(): boolean {
+    return true;
+  }
+
   /** Does the owner's consent for THIS import session cover the variable values? A cheap grant lookup, nothing is read. */
   private async envValuesAllowed(): Promise<boolean> {
     return this.store ? (await this.store.consentedClasses()).includes("env") : false;
