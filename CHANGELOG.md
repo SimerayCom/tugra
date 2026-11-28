@@ -7,6 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A move changes nothing a database runs with.** An in-place takeover reads the command, entrypoint, every option (`--appendonly`, `--save`,
+  `--maxmemory`, Postgres `-c` settings, MySQL arguments, config-file arguments), env, user, health check and read-only mounts of Coolify's
+  database container on the server, keeps them encrypted on the Tugra database and creates Tugra's container from them whenever it is
+  (re)created, so a restart or redeploy keeps them too. Only the name, labels and networks differ. Before this, Tugra started Redis without
+  `--appendonly yes`: on Coolify's data it loaded only the older snapshot and then overwrote it.
+- **Database checks prove the password Tugra knows and Redis persistence.** The check after the start logs in to Tugra's own container with the
+  password of its record (never a variable the container may not have). For Redis, KeyDB and Dragonfly it reads `INFO persistence` and the key
+  count: an append-only file that is off where Coolify's was on fails with `persistence_differs`, and keys that never expire missing after the
+  start fail as rows differ, so a rollback to an older snapshot can never pass.
+- **One more line per database before the handover.** DEPLOY_DARK and VERIFY say "runs exactly like Coolify's (command, settings, login)" or name
+  what differs (option and variable names only, never a value); a command that cannot be read or carried keeps the database out by name and
+  the swap does not start.
+- **A copy says which Redis flag it does not carry.** Coolify starts Redis and KeyDB with `--appendonly yes`; a copy cannot keep it yet (a Redis
+  with the append-only file on ignores the dump a restore copies in), so the plan names it as not carried instead of dropping it quietly.
+
 ## [0.1.0-beta.41] - 2026-11-28
 
 - **A move never changes a database's login.** Every database imported from Coolify (copy or in place, every engine) is created with the
