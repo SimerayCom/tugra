@@ -970,7 +970,7 @@
     "import_no-op": "This run has no live import operation.",
     "import_applied": "The import was started on the target.",
     "import_tasks-running": "The import is still creating items: {done} of {total} done.",
-    "import_tasks-failed": "{failed} items failed to import.",
+    "import_tasks-failed": "{failed} items failed to import: {items}.",
     "import_tasks-done": "All {total} items are settled: {done} created, {skipped} skipped.",
     "import_git-needs-source": "{count} apps need a Git source before they can deploy: {items}.",
     "import_early-wave-done": "Early deploy finished: {deployed} of {total} stateless apps are deployed.",

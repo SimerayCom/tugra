@@ -12,14 +12,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read (now asked for every database, a Redis password from the database's own variables), and in an in-place move from the Coolify
   container's own environment on the server. When it cannot be read the import stops with the database's name; a fresh login is never
   made for a Coolify database. The apps' variables are then rewritten for the new host only (user, password and database name stay
-  as they are), also for split variables and a second role. MySQL / MariaDB keep their separate root password.
+  as they are), also for split variables and a second role. MySQL / MariaDB keep their separate root password. Redis, KeyDB and
+  Dragonfly (password only) no longer block the in-place run: the record keeps its own user and database names and only the password
+  is aligned.
+- **A copy tells you which apps sign in as a second database user.** A copy brings the data under the database's own login (owners
+  and grants are not carried), so another user in an app's connection string does not exist on the new database. The env remap
+  now lists such an app as `(db-role)` / `db-role-missing`, before the move, so the user can be created first. An in-place move keeps
+  the data directory and all its users, and is not asked.
 - **A run that already went past REMAP_ENV is repaired on "Try again".** Before anything of Coolify's is stopped, the takeover sets
   Tugra's record to the login the data has, takes the earlier env remap back and applies it again for the host only, and refuses the
   swap by database name when a record still differs. Same call twice changes nothing.
 - **Database checks say what is wrong.** One line per database in DEPLOY_DARK / VERIFY: same login as Coolify, or the fields that differ
   (hashes only). After the start the check waits for the engine to open and tells a refused login, an engine that never opened and
   rows that differ apart, naming the database. The check proves the password (Postgres over the container's own address, Redis and
-  Mongo with their password, NOAUTH no longer counts as alive).
+  Mongo with their password, NOAUTH no longer counts as alive). A Postgres or MySQL / MariaDB whose password is kept in a file
+  (`POSTGRES_PASSWORD_FILE`, `MYSQL_ROOT_PASSWORD_FILE`) is proven with that file; a Mongo password with spaces reaches the client whole.
+- **Databases of a service get the same check.** After the stack starts, a database-like member gets the same bounded time to open as
+  a standalone one, and a refused login, an engine that never opened and rows that differ are told apart, by the member's name.
+- **A failed import step names the items.** "N items failed to import" now lists them (a database whose login could not be read is
+  named), still retryable.
 
 ## [0.1.0-beta.40] - 2026-11-28
 
