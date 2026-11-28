@@ -99,23 +99,23 @@ var engineSpecs = map[string]engineSpec{
 		},
 	},
 	"MYSQL": {
-		golden:   `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
+		golden:   `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
 		format:   "sql",
 		bind:     Bind{Name: "MYSQL_PWD", From: "pw"},
 		usesUser: true,
 		usesDB:   true,
 		argv: func(c Creds) []string {
-			return []string{"docker", "exec", "-e", "MYSQL_PWD", c.Ctr, "mysqldump", "--single-transaction", "--quick", "--no-tablespaces", "-u" + c.User, "--protocol=TCP", "-h127.0.0.1", c.DB}
+			return []string{"docker", "exec", "-e", "MYSQL_PWD", c.Ctr, "mysqldump", "--single-transaction", "--quick", "--routines", "--events", "--triggers", "--no-tablespaces", "-u" + c.User, "--protocol=TCP", "-h127.0.0.1", c.DB}
 		},
 	},
 	"MARIADB": {
-		golden:   `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mariadb-dump --single-transaction --quick -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
+		golden:   `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mariadb-dump --single-transaction --quick --routines --events --triggers -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
 		format:   "sql",
 		bind:     Bind{Name: "MYSQL_PWD", From: "pw"},
 		usesUser: true,
 		usesDB:   true,
 		argv: func(c Creds) []string {
-			return []string{"docker", "exec", "-e", "MYSQL_PWD", c.Ctr, "mariadb-dump", "--single-transaction", "--quick", "-u" + c.User, "--protocol=TCP", "-h127.0.0.1", c.DB}
+			return []string{"docker", "exec", "-e", "MYSQL_PWD", c.Ctr, "mariadb-dump", "--single-transaction", "--quick", "--routines", "--events", "--triggers", "-u" + c.User, "--protocol=TCP", "-h127.0.0.1", c.DB}
 		},
 	},
 	// MONGO and CLICKHOUSE: the client takes the password on its own command line, so the recipe runs a constant in-container script

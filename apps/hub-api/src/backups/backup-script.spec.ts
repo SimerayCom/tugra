@@ -146,9 +146,16 @@ describe("backup-script", () => {
       expect(s).toContain("chown clickhouse:clickhouse /var/lib/clickhouse/backups");
     });
 
+    it("R32: a MySQL / MariaDB dump carries stored procedures, functions and scheduled events (mysqldump leaves them out by default), and triggers", () => {
+      for (const engine of ["MYSQL", "MARIADB"] as const) {
+        const s = buildBackupScript(spec(engine), "t", s3Dest);
+        for (const f of ["--routines", "--events", "--triggers"]) expect([engine, f, s.includes(` ${f} `)]).toEqual([engine, f, true]);
+      }
+    });
+
     it("dumps MySQL/MariaDB with consistent-snapshot flags (no table locks) over forced TCP, after a readiness wait", () => {
       const my = buildBackupScript(spec("MYSQL"), "t", s3Dest);
-      expect(my).toContain("mysqldump --single-transaction --quick --no-tablespaces");
+      expect(my).toContain("mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces");
       expect(my).toContain("--protocol=TCP -h127.0.0.1"); // default unix-socket path is unreliable across images
       expect(my).toContain('mysql -u'); // readiness prelude polls the mysql client
       expect(my).toContain('SELECT 1'); // …with SELECT 1 before the dump runs
@@ -204,12 +211,45 @@ describe("backup-script", () => {
       const s = buildRestoreScript(spec("REDIS"), "t.rdb.gz", LOCAL_DEST);
       expect(s).toContain("head -c5 /tmp/tugra_db_db1.rdb | grep -q REDIS"); // signature guard before the swap
       expect(s).toContain("docker kill tugra_db_db1"); // SIGKILL → no graceful SAVE clobbering our file
-      expect(s).toContain("docker cp /tmp/tugra_db_db1.rdb tugra_db_db1:/data/dump.rdb");
+      expect(s).toContain('docker cp /tmp/tugra_db_db1.rdb tugra_db_db1:"$dir/$dbf"'); // the server's own data directory and dump file name
       expect(s).toContain("docker start tugra_db_db1");
       expect(s).toContain("grep -q PONG"); // readiness: a failed boot surfaces instead of looking like success
       expect(s).not.toContain("docker restart"); // restart would SAVE the wiped DB over the restored file
       // kill must precede the copy (so the file isn't overwritten on shutdown)
       expect(s.indexOf("docker kill")).toBeLessThan(s.indexOf("docker cp"));
+    });
+
+    it("R30: a Redis / KeyDB with the append-only file on gets the dump loaded with it OFF, then turned on and rewritten (never empty, never the seed's AOF)", () => {
+      for (const [engine, cli, server] of [["REDIS", "redis-cli", "redis-server"], ["KEYDB", "keydb-cli", "keydb-server"]] as const) {
+        const s = buildRestoreScript(spec(engine), "t.rdb.gz", LOCAL_DEST);
+        const at = (needle: string) => {
+          const i = s.indexOf(needle);
+          expect([engine, needle, i >= 0]).toEqual([engine, needle, true]);
+          return i;
+        };
+        // the live settings are read before the container is stopped, and an unreadable one stops the restore
+        const read = at(`${cli} -a '\\''pw'\\'' --no-auth-warning CONFIG GET "$1"`);
+        at('case "$aof" in yes|no) ;; *)');
+        const kill = at("docker kill tugra_db_db1");
+        expect(read).toBeLessThan(kill);
+        // append-only on: the old files go first, the throwaway server loads the dump with the file off and no network ...
+        const rm = at(`rm -rf -- "$1/$2"; rm -f -- "$1/$3"' sh "$dir" "$adir" "$afile"`);
+        const helper = at(`docker run -d --name tugra_db_db1-tugra-load --network none --volumes-from tugra_db_db1 "$img" ${server} --dir "$dir" --dbfilename "$dbf" --appendonly no --save ''`);
+        expect(rm).toBeLessThan(helper);
+        // ... turns it on, waits for the rewrite and checks it went well, then the real container starts and must hold the same keys
+        const on = at(`docker exec tugra_db_db1-tugra-load ${cli} CONFIG SET appendonly yes`);
+        const done = at("aof_rewrite_in_progress:0");
+        at("aof_last_bgrewrite_status:ok");
+        const start = s.lastIndexOf("docker start tugra_db_db1\n");
+        expect(helper).toBeLessThan(on);
+        expect(on).toBeLessThan(done);
+        expect(done).toBeLessThan(start);
+        at('[ "$got" = "$want" ]');
+        at('[ "$(cfg appendonly)" = yes ]');
+        // the throwaway server is always removed, and the password never reaches it (no auth, no network)
+        expect(s).toContain("docker rm -f tugra_db_db1-tugra-load >/dev/null 2>&1 || true' EXIT");
+        expect(s.slice(helper, s.indexOf("\n", helper))).not.toContain("pw");
+      }
     });
 
     it("Dragonfly restore validates the RDB signature BEFORE DFLY LOAD (no wipe on a bad file) + reply must be OK", () => {
@@ -406,7 +446,7 @@ describe("backup-script", () => {
 
   describe("extra engines (Dilim 17)", () => {
     it("MariaDB dumps via mariadb-dump and restores via mariadb client, each after a readiness wait", () => {
-      expect(buildBackupScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST)).toContain("mariadb-dump --single-transaction --quick -u'tugra'");
+      expect(buildBackupScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST)).toContain("mariadb-dump --single-transaction --quick --routines --events --triggers -u'tugra'");
       const r = buildRestoreScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST);
       expect(r).toContain("mariadb -u'tugra' --protocol=TCP -h127.0.0.1 'appdb'");
       // the restore waits for the (possibly just-created) server before piping the dump in

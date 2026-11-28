@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A copied Redis keeps its append-only file and its data.** A Coolify Redis or KeyDB without a config file runs with `--appendonly yes`;
+  the copy now runs with it too instead of falling back to hourly snapshots. A restore into a server with the append-only file on (that flag,
+  or a carried config file saying `appendonly yes`) no longer comes up empty or with the rehearsal's data: the old append-only files are
+  cleared, the dump is loaded with the file off in a throwaway server of the same image, the file is turned on and rewritten there, and
+  the real server then starts from it and must hold the same keys as the dump. Settings that cannot be read stop the restore.
+- **MySQL and MariaDB dumps keep stored procedures, functions and events.** Moves and Tugra's own backups dump with `--routines --events
+  --triggers`; before, procedures and scheduled events were left out while the row counts still matched.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup

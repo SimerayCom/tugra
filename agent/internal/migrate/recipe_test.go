@@ -13,8 +13,8 @@ import (
 // copy, so drift breaks CI on both sides.
 var goldenCommands = map[string]string{
 	"POSTGRES":  `docker exec -e PGPASSWORD "$TUGRA_SRC_CTR" pg_dump -Fc -Z0 --no-owner --no-acl -U "$TUGRA_SRC_USER" "$TUGRA_SRC_DB"`,
-	"MYSQL":     `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
-	"MARIADB":   `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mariadb-dump --single-transaction --quick -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
+	"MYSQL":     `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
+	"MARIADB":   `docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mariadb-dump --single-transaction --quick --routines --events --triggers -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"`,
 	"REDIS":     `docker exec -e REDISCLI_AUTH "$TUGRA_SRC_CTR" sh -c 'r=$(redis-cli --no-auth-warning SAVE 2>&1); if [ "$r" = OK ]; then cat /data/dump.rdb; else echo "REDIS SAVE failed: $r" >&2; exit 1; fi'`,
 	"KEYDB":     `docker exec -e REDISCLI_AUTH "$TUGRA_SRC_CTR" sh -c 'r=$(keydb-cli --no-auth-warning SAVE 2>&1); if [ "$r" = OK ]; then cat /data/dump.rdb; else echo "KEYDB SAVE failed: $r" >&2; exit 1; fi'`,
 	"DRAGONFLY": `docker exec -e REDISCLI_AUTH "$TUGRA_SRC_CTR" sh -c 'rm -f /data/tugra_backup.rdb; r=$(redis-cli --no-auth-warning SAVE RDB tugra_backup 2>&1); if [ "$r" = OK ]; then cat /data/tugra_backup.rdb; rc=0; else echo "dragonfly SAVE failed: $r" >&2; rc=1; fi; rm -f /data/tugra_backup.rdb; exit $rc'`,

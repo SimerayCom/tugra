@@ -284,6 +284,8 @@ export class DatabasesService {
       environmentId?: string;
       /** PostgreSQL only: serve TLS (self-signed) so a client URL saying sslmode=require connects. Ignored for other engines. */
       ssl?: boolean;
+      /** Redis / KeyDB only: run with the append-only file on (`--appendonly yes`), as the source did. Ignored for other engines. */
+      appendOnly?: boolean;
     },
   ): Promise<DatabaseView> {
     const server = await this.prisma.server.findUnique({ where: { id: input.serverId } });
@@ -311,6 +313,7 @@ export class DatabasesService {
       ...(input.rootPassword && (input.engine === "MYSQL" || input.engine === "MARIADB") && input.rootPassword !== input.password ? { rootPassword: input.rootPassword } : {}),
     };
     const ssl = input.engine === "POSTGRES" && input.ssl === true;
+    const appendOnly = (input.engine === "REDIS" || input.engine === "KEYDB") && input.appendOnly === true;
     const view = await this.persistDatabase(
       userId,
       server,
@@ -323,7 +326,7 @@ export class DatabasesService {
         environmentId,
         creds,
       },
-      ssl ? { ssl: true } : {},
+      { ...(ssl ? { ssl: true } : {}), ...(appendOnly ? { appendOnly: true } : {}) },
     );
     await this.audit.log({
       actor: userId,
@@ -348,7 +351,7 @@ export class DatabasesService {
       creds: DbCredentials;
     },
     // Optional carried config (PITR replay target copies the source's). Absent for every existing caller.
-    extra: Pick<Prisma.DatabaseUncheckedCreateInput, "status" | "backupDestinationId" | "healthCmd" | "memoryMb" | "cpus" | "tags" | "envEnc" | "configFileEnc" | "volumes" | "ssl"> = {},
+    extra: Pick<Prisma.DatabaseUncheckedCreateInput, "status" | "backupDestinationId" | "healthCmd" | "memoryMb" | "cpus" | "tags" | "envEnc" | "configFileEnc" | "volumes" | "ssl" | "appendOnly"> = {},
   ): Promise<Database> {
     return this.prisma.database.create({
       data: {
@@ -383,7 +386,7 @@ export class DatabasesService {
       environmentId: string;
       creds: DbCredentials;
     },
-    extra: Pick<Prisma.DatabaseUncheckedCreateInput, "ssl" | "tags"> = {},
+    extra: Pick<Prisma.DatabaseUncheckedCreateInput, "ssl" | "tags" | "appendOnly"> = {},
   ): Promise<DatabaseView> {
     const db = await this.persistDatabaseRow(server, fields, extra);
     // Grant-on-create: the creator keeps access to what they made even if later restricted.
@@ -1038,6 +1041,7 @@ export class DatabasesService {
       cpus: db.cpus,
       networkAliases: db.networkAliases,
       pgLayout: pgDataLayout(db),
+      ...(db.appendOnly ? { appendOnly: true } : {}),
       // env is decrypted lazily at the provision call site only — view()/internalConnectionUri() never need
       // it, and keeping it out of the default spec narrows a corrupt-blob failure to the deploy path.
     };

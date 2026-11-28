@@ -258,6 +258,9 @@ export interface DbSpec {
   // user, health check and read-only mounts instead of Tugra's own (the managed login still wins). The caller sets it only for a database that runs
   // the image it was recorded on. Absent → byte-identical.
   runSpec?: DbRunSpec | null;
+  // Redis / KeyDB only: run with the append-only file on (`--appendonly yes` after the password), as a Coolify server without a custom config file does.
+  // A config file or a recorded run spec decides on its own (the flag is not added). Absent/false → byte-identical.
+  appendOnly?: boolean;
 }
 
 /** A name docker accepts as a network alias and that cannot break out of the run line: a valid DNS name, never a reserved `tugra-` / `tugra_` one. */
@@ -452,13 +455,15 @@ export function reservedDbEnvKeys(engine: DbEngine): Set<string> {
 }
 
 /** Redis-family engines carry their password as a server arg; others return "". */
-export function engineCommand(engine: DbEngine, creds: DbCredentials, opts: { configFile?: boolean } = {}): string {
+export function engineCommand(engine: DbEngine, creds: DbCredentials, opts: { configFile?: boolean; appendOnly?: boolean } = {}): string {
+  // the append-only file is a command-line choice only without a config file (the file decides then)
+  const aof = opts.appendOnly && !opts.configFile ? " --appendonly yes" : "";
   switch (engine) {
     case "REDIS":
       // The config file is the first argument (redis-server loads it, then applies the options that follow over it).
-      return `redis-server ${opts.configFile ? `${REDIS_CONFIG_CONTAINER_PATH} ` : ""}--requirepass ${shq(creds.password)}`;
+      return `redis-server ${opts.configFile ? `${REDIS_CONFIG_CONTAINER_PATH} ` : ""}--requirepass ${shq(creds.password)}${aof}`;
     case "KEYDB":
-      return `keydb-server ${opts.configFile ? `${CONFIG_FILES.KEYDB!.containerPath} ` : ""}--requirepass ${shq(creds.password)}`;
+      return `keydb-server ${opts.configFile ? `${CONFIG_FILES.KEYDB!.containerPath} ` : ""}--requirepass ${shq(creds.password)}${aof}`;
     case "POSTGRES":
       // A custom postgresql.conf REPLACES the image's sample, which is the one that sets listen_addresses='*': without it the server
       // would listen on localhost only and no app could reach it. PGDATA (an env of the image) still names the data directory.
@@ -577,7 +582,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   const configFile = !spec && supportsConfigFile(db.engine) && !!db.configFile;
   const configDef = CONFIG_FILES[db.engine];
   const configFlag = configFile && configDef ? `-v ${dbConfigHostDir(db.id)}/${configDef.hostFile}:${configDef.containerPath}:ro` : "";
-  const baseCommand = engineCommand(db.engine, db.credentials, { configFile });
+  const baseCommand = engineCommand(db.engine, db.credentials, { configFile, appendOnly: !!db.appendOnly });
   const serverArgs = recovery
     ? [baseCommand, pgRecoveryArgs(recovery.targetTime)].filter(Boolean).join(" ")
     : pitr

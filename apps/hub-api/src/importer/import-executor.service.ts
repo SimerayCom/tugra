@@ -1339,6 +1339,8 @@ export class ImportExecutorService {
             hostPort,
             environmentId,
             ...(wantsTls ? { ssl: true } : {}),
+            // R31: a Coolify Redis / KeyDB without a config file runs with `--appendonly yes`; the copy keeps it (an in-place takeover keeps the whole command)
+            ...(db.appendOnly && !inPlace ? { appendOnly: true } : {}),
           });
         } catch (e) {
           // a user or database name Tugra cannot start a container with is a refusal that names the database, never a quiet fresh login
@@ -1366,9 +1368,12 @@ export class ImportExecutorService {
             database: identifier,
             environmentId,
             ...(wantsTls ? { ssl: true } : {}),
+            ...(db.appendOnly && !inPlace ? { appendOnly: true } : {}),
           });
         } else {
           created = eff ? await this.dbs.createPinned(userId, input, { database: identifier }) : await this.dbs.create(userId, input); // re-checks `databases` on the TARGET team; no deploy
+          // a NEW database: the flag is read at its first provision
+          if (db.appendOnly && !inPlace && (engine === "REDIS" || engine === "KEYDB")) await this.prisma.database.update({ where: { id: created.id }, data: { appendOnly: true } });
         }
         flags = { credentialsCarried: false, ...(customImage ? { imageCarried: true } : {}) };
         notes.push("DB credentials not carried — fresh password minted; rewire the app DB_PASSWORD");

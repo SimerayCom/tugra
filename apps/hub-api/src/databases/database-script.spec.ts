@@ -146,6 +146,16 @@ describe("database-script", () => {
       expect(engineCommand("REDIS", creds)).toContain("--requirepass");
       expect(engineCommand("POSTGRES", creds)).toBe("");
     });
+    it("R31: a copy of a Coolify Redis / KeyDB runs with --appendonly yes after the password; a config file decides on its own; off = byte-identical", () => {
+      expect(engineCommand("REDIS", creds, { appendOnly: true })).toBe(`${engineCommand("REDIS", creds)} --appendonly yes`);
+      expect(engineCommand("KEYDB", creds, { appendOnly: true })).toBe(`${engineCommand("KEYDB", creds)} --appendonly yes`);
+      expect(engineCommand("REDIS", creds, { appendOnly: true, configFile: true })).not.toContain("--appendonly");
+      expect(engineCommand("POSTGRES", creds, { appendOnly: true })).toBe("");
+      const on = buildDatabaseRunScript(spec("REDIS", { appendOnly: true }));
+      expect(on).toMatch(/redis-server --requirepass '[^']*' --appendonly yes/);
+      expect(buildDatabaseRunScript(spec("REDIS", { appendOnly: false }))).toBe(buildDatabaseRunScript(spec("REDIS")));
+      expect(buildDatabaseRunScript(spec("REDIS", { appendOnly: true, configFile: "appendonly yes\n" }))).not.toContain("--appendonly");
+    });
   });
 
   describe("buildDatabaseRunScript", () => {

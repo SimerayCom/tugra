@@ -833,9 +833,10 @@ export function mapDatabase(
   const hasConfigFile = coolifyConfText(db, engine) !== undefined || (!!confField && db.presence?.[confField] === true);
   // Run options and init scripts of a database are read as presence only (they can hold a secret) and have no Tugra target yet: said out loud, never dropped quietly.
   if (rowHas(db, "custom_docker_run_options")) notCarried.push({ field: "dockerOptions", level: "warn", ...why("coolify_db_docker_options") });
-  // Coolify starts its Redis (and KeyDB) with `--appendonly yes`. A copy cannot carry it yet: a Redis with the append-only file on ignores the dump the restore copies in
-  // (verified on Redis 7.2: it starts empty), so the copy starts with the default snapshots and the move SAYS which flag is not carried, never drops it quietly.
-  if (engine === "REDIS" || engine === "KEYDB") notCarried.push({ field: "persistence", level: "warn", ...why("coolify_redis_appendonly") });
+  // Coolify starts a Redis (and KeyDB) without a custom config file as `... --requirepass <pw> --appendonly yes` (StartRedis / StartKeydb): the copy runs with the
+  // append-only file on as well, so a restart loses at most a second of writes, as on Coolify. With a config file Coolify adds no flag and the carried file decides.
+  // The restore loads the dump into such a server correctly (it turns the append-only file on only after the dump is loaded, see backup-script).
+  const appendOnly = (engine === "REDIS" || engine === "KEYDB") && !hasConfigFile;
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
   // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
@@ -864,6 +865,7 @@ export function mapDatabase(
     ...(backupSchedule ? { backupSchedule } : {}),
     ...(tls ? { tls } : {}),
     ...(hasConfigFile ? { hasConfigFile: true } : {}),
+    ...(appendOnly ? { appendOnly: true } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
