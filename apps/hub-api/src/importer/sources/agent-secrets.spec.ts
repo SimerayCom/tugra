@@ -79,12 +79,17 @@ describe("AgentSecretStore", () => {
     expect(s.unreadable()).toEqual([{ itemRef: "env:a", field: "value", code: "bad_mac" }]);
   });
 
-  it("drops a database password on arrival (only the engine's config text is kept)", async () => {
+  it("keeps a database password apart: only the credential accessor gives it out, never the text accessor", async () => {
     const port = fakePort({ opened: OPENED });
     const s = new AgentSecretStore(port, "srv", "sess-1", "u1");
     await s.ensure(["db_credentials"], refs);
     expect(s.get("database:d", "postgres_conf")).toBe("CONF");
     expect(s.get("database:d", "postgres_password")).toBeUndefined();
+    expect(s.credential("database:d", "postgres_password")).toBe("PGPASS");
+    expect(s.credential("database:d", "postgres_conf")).toBeUndefined();
+    expect(s.onlyFields(new Set(["postgres_password"])).get("database:d", "postgres_password")).toBeUndefined();
+    s.reset();
+    expect(s.credential("database:d", "postgres_password")).toBeUndefined();
   });
 
   it("onlyFields gives out the named fields and nothing else (what the plan may see)", async () => {

@@ -13,6 +13,8 @@ export type SecretRefPlan = Partial<Record<CoolifySecretClass, string[]>>;
 /** Read access to opened values. `undefined` = NULL, never asked for, not consented, or could not be opened. */
 export interface SecretOverlay {
   get(ref: string, field: string): string | undefined;
+  /** A database's sealed password column (`database:<uuid>`, `postgres_password`, ...). A separate accessor on purpose: the text overlays above never see it. */
+  credential?(ref: string, field: string): string | undefined;
 }
 export const NO_OVERLAY: SecretOverlay = { get: () => undefined };
 
@@ -37,8 +39,8 @@ export type EnsureOutcome = "loaded" | "not_consented" | "incomplete";
 const SEP = "\u0000";
 const slot = (ref: string, field: string): string => `${ref}${SEP}${field}`;
 
-/** A database password is sealed together with the engine's config text (one table, one class) but nothing here carries it: it is dropped on arrival. */
-const dropped = (ref: string, field: string): boolean => ref.startsWith("database:") && /password/.test(field);
+/** A database password is sealed together with the engine's config text (one table, one class). It is kept apart from the text values: only {@link AgentSecretStore.credential} gives it out. */
+const isDbCredential = (ref: string, field: string): boolean => ref.startsWith("database:") && /password/.test(field);
 
 /**
  * The opened values of one import session. A class is read once (single flight) and only for refs not asked for before, so the plan, a
@@ -47,6 +49,7 @@ const dropped = (ref: string, field: string): boolean => ref.startsWith("databas
  */
 export class AgentSecretStore implements SecretOverlay {
   private readonly enc = new Map<string, string>();
+  private readonly credEnc = new Map<string, string>();
   private readonly codes = new Map<string, UnreadableValue["code"]>();
   private readonly asked = new Map<CoolifySecretClass, Set<string>>();
   private readonly inflight = new Map<CoolifySecretClass, Promise<EnsureOutcome>>();
@@ -115,8 +118,7 @@ export class AgentSecretStore implements SecretOverlay {
     const remaining = new Set(res.incomplete?.remainingRefs ?? []);
     for (const r of refs) if (!remaining.has(r)) asked.add(r);
     for (const v of res.values) {
-      if (dropped(v.ref, v.field)) continue;
-      this.enc.set(slot(v.ref, v.field), v.enc);
+      (isDbCredential(v.ref, v.field) ? this.credEnc : this.enc).set(slot(v.ref, v.field), v.enc);
     }
     for (const u of res.unreadable) this.codes.set(slot(u.itemRef, u.field), u.code);
     if (res.incomplete) this.incompleteClasses.add(cls);
@@ -126,6 +128,12 @@ export class AgentSecretStore implements SecretOverlay {
 
   get(ref: string, field: string): string | undefined {
     const e = this.enc.get(slot(ref, field));
+    return e === undefined ? undefined : this.port.decrypt(e);
+  }
+
+  /** One sealed database password column, decrypted for the caller that builds the database's login right now. `undefined` = not read or not there. */
+  credential(ref: string, field: string): string | undefined {
+    const e = this.credEnc.get(slot(ref, field));
     return e === undefined ? undefined : this.port.decrypt(e);
   }
 
@@ -142,6 +150,7 @@ export class AgentSecretStore implements SecretOverlay {
   /** Forget every value and every read: the next `ensure` reads again. */
   reset(): void {
     this.enc.clear();
+    this.credEnc.clear();
     this.codes.clear();
     this.asked.clear();
     this.incompleteClasses.clear();

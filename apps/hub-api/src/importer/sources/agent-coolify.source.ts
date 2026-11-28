@@ -1,7 +1,7 @@
 import { COOLIFY_IMPORT_APPLY_CLASSES, type AgentPlanAdditions, type CoolifySecretClass } from "@tugra/shared";
 import { ForbiddenException, HttpException } from "@nestjs/common";
 import type { ForeignApp, ForeignFleet, ServiceBundle } from "../foreign-fleet";
-import type { DiscoverOptions, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras } from "../import-source";
+import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras } from "../import-source";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
 import { CoolifySource } from "./coolify.source";
 import { AgentSensitiveClient, type AgentCoolifyClient } from "./agent-coolify.client";
@@ -151,6 +151,12 @@ export class AgentCoolifySource extends CoolifySource {
   override async fetchDbConfigFile(ref: string, engine?: string): Promise<string | undefined> {
     await this.ensure(APPLY_CLASSES);
     return this.sensitive.fetchDbConfigFile(ref, engine);
+  }
+
+  /** The database's real login from the opened, consented values: the sealed password columns and (Redis family) the database's own env rows. */
+  override async fetchDbCredentials(ref: string): Promise<FetchedDbCredentials | undefined> {
+    await this.ensure(APPLY_CLASSES);
+    return this.sensitive.fetchDbCredentials(ref);
   }
 
   override async fetchAppExtras(ref: string): Promise<SourceAppExtras | undefined> {
