@@ -205,6 +205,12 @@ export class ImportPortService implements ImportStepsPort {
     return this.importer.resolveMapping(userId, input);
   }
 
+  async runsOfOps(teamId: string, opIds: readonly string[]): Promise<string[]> {
+    if (!opIds.length) return [];
+    const rows = await this.prisma.migrationRun.findMany({ where: { teamId, OR: [{ opId: { in: [...opIds] } }, { opHistory: { hasSome: [...opIds] } }] }, orderBy: { createdAt: "asc" }, select: { id: true }, take: 50 });
+    return rows.map((r) => r.id);
+  }
+
   async storedMappingExists(userId: string, sessionId: string): Promise<boolean> {
     const p = await this.importer.getMapping(userId, sessionId);
     const d = p.doc;

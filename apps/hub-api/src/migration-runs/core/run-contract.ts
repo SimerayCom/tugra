@@ -649,6 +649,11 @@ export interface RunPatch {
   readonly sourceVersion?: string;
   /** PREFLIGHT: the source health baseline. Ignored once FREEZE opened the window (a baseline taken after the stop would be wrong). */
   readonly sourceBaseline?: SourceBaseline;
+  /**
+   * PREFLIGHT only, before IMPORT: mapping conflicts the owner accepted in the approval. The engine adds the ack keys to the frozen apply
+   * input's mapping and replaces its `mappingHash` with the one that binds them; nothing else of the apply input changes.
+   */
+  readonly mappingAcks?: { readonly acks: readonly string[]; readonly mappingHash: string };
   /** FREEZE: the downtime window opened (set once, first call wins). */
   readonly freezeStartedAt?: Date;
   /** CUTOVER: first host VERIFIED after the flip/swap (set once, first call wins) => measured downtime. */

@@ -61,13 +61,36 @@ function isRealAcmeEmail(v: string): boolean {
 }
 const CAPS_NEEDED = ["deploy", "database"] as const;
 
+/** A mapping conflict the owner must accept: its code, the key the mapping records an acceptance under, and what the sentence names. */
+export interface UnackedMapping {
+  code: string;
+  ackKey: string;
+  params: Record<string, string | number>;
+}
+/** A project that already exists only because earlier runs of the same source created it: merging into it needs no acceptance. */
+export interface SiblingProject {
+  project: string;
+  /** The import operations that put resources in it. */
+  ops: string[];
+}
+
+/** The gate code that words each mapping conflict (an unknown code keeps the generic sentence). */
+const MAPPING_ACK_CODE: Record<string, string> = {
+  "project.merge_existing": "preflight.mapping-merge-existing",
+  "project.merge_sources": "preflight.mapping-merge-sources",
+  "name.duplicate": "preflight.mapping-name-duplicate",
+  "item.imported_elsewhere": "preflight.mapping-imported-elsewhere",
+};
+/** The gate check id of a mapping acknowledgement: short and stable (an approval's ack ids are capped at 80), one per conflict key. */
+export const mappingAckId = (u: Pick<UnackedMapping, "code" | "ackKey">): string => `preflight.mapping-ack.${u.code}.${hashOf(u.ackKey).slice(0, 10)}`;
+
 export interface PreflightObs extends Observation {
   session: SessionState;
   plan: ImportPlanResponse | null;
   /** A stable code when the plan could not be read. */
   planError: string | null;
   target: TargetFacts | null;
-  mapping: { hashChanged: boolean; orphans: number; errors: string[]; unacked: string[] } | null;
+  mapping: { hashChanged: boolean; orphans: number; errors: string[]; unacked: UnackedMapping[]; siblings?: SiblingProject[] } | null;
   storedMappingBlocks: boolean;
   services: ServicePreview[] | null;
   /**
@@ -341,7 +364,8 @@ export function preflightChecks(run: RunSnapshot, obs: PreflightObs): GateCheck[
     if (obs.mapping.hashChanged) c.push({ id: "preflight.mapping-changed", status: "fail", code: "preflight.mapping-changed", ...ev });
     if (obs.mapping.orphans > 0) c.push({ id: "preflight.mapping-orphans", status: "fail", code: "preflight.mapping-orphans", params: { count: obs.mapping.orphans }, ...ev });
     for (const code of obs.mapping.errors) c.push({ id: `preflight.mapping-conflict.${code}`, status: "fail", code: "preflight.mapping-conflict", params: { conflict: code }, ...ev });
-    for (const code of obs.mapping.unacked) c.push({ id: `preflight.mapping-ack.${code}`, status: "fail", code: "preflight.mapping-unacked", params: { conflict: code }, ...ev });
+    // an acceptance the owner can give from the run page: it is recorded into the run's mapping acks (see `act`)
+    for (const u of obs.mapping.unacked) c.push({ id: mappingAckId(u), status: "fail", code: MAPPING_ACK_CODE[u.code] ?? "preflight.mapping-unacked", params: { conflict: u.code, ...u.params }, ackable: true, ...ev });
   }
 
   // data movement the run cannot do by itself
@@ -442,6 +466,19 @@ function inPlaceNotes(run: RunSnapshot, items: ImportPlanResponse["items"]): Gat
   return dbs > 0 ? [{ id: "preflight.backups", status: "pass", code: "preflight.backups-after-move", params: { count: dbs }, ...ev }] : [];
 }
 
+/** The conflicts that still wait for an acceptance, one per key, in a stable order. Only names and counts go in the params. */
+function unackedOf(res: ResolvedMapping): UnackedMapping[] {
+  const seen = new Map<string, UnackedMapping>();
+  for (const x of res.conflicts) {
+    const ackKey = x.ackKey ?? x.code;
+    if (!x.requiresAck || x.acked || seen.has(ackKey)) continue;
+    const params: Record<string, string | number> = {};
+    for (const k of ["name", "sources", "server"]) if (x.params[k] !== undefined) params[k] = x.params[k];
+    seen.set(ackKey, { code: x.code, ackKey, params });
+  }
+  return [...seen.values()].sort((a, b) => (a.ackKey < b.ackKey ? -1 : a.ackKey > b.ackKey ? 1 : 0));
+}
+
 @Injectable()
 export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
   readonly key = "PREFLIGHT" as const;
@@ -455,6 +492,8 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
   private readonly baselines = new Memo<SourceBaseline | null>(MEMO_MS);
   /** `runId|version` already written this process: a second observe of the same tick (or a stale snapshot) never re-emits. */
   private readonly versionWritten = new Set<string>();
+  /** `runId|project|ops` whose sibling-project note was written this process. */
+  private readonly siblingWritten = new Set<string>();
 
   constructor(
     @Inject(STEP_HANDLERS) private readonly registry: StepHandlerRegistry,
@@ -519,11 +558,13 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
         )
         .catch(() => null);
       if (res) {
+        await this.noteSiblings(ctx, res);
         mapping = {
           hashChanged: res.mappingHash !== a.mappingHash,
           orphans: res.orphans.length,
           errors: [...new Set(res.conflicts.filter((x) => x.level === "error" && x.code !== "key.orphan").map((x) => x.code))].slice(0, 20),
-          unacked: [...new Set(res.conflicts.filter((x) => x.requiresAck && !x.acked).map((x) => x.code))].slice(0, 20),
+          unacked: unackedOf(res).slice(0, 20),
+          ...(res.projects.some((p) => p.siblingOps?.length) ? { siblings: res.projects.filter((p) => p.siblingOps?.length).map((p) => ({ project: p.name, ops: p.siblingOps! })) } : {}),
         };
       }
     } else if (!a.ignoreStoredMapping) {
@@ -542,6 +583,25 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
     const hostView = this.reports ? await loadHostView(this.reports, run.id).catch(() => emptyHostView()) : undefined;
     const consent = await this.consentOf(ctx);
     return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}) };
+  }
+
+  /**
+   * A project the run merges into that earlier runs of the same source created is no conflict. Say so in the run's events, naming the
+   * runs that created it, once per project and set of operations. A read-only context refuses the write: the next real tick makes it.
+   */
+  private async noteSiblings(ctx: StepContext, res: ResolvedMapping): Promise<void> {
+    for (const p of res.projects) {
+      if (!p.siblingOps?.length) continue;
+      const mark = `${ctx.run.id}|${p.name}|${p.siblingOps.join(",")}`;
+      if (this.siblingWritten.has(mark)) continue;
+      try {
+        const runs = this.port.runsOfOps ? await this.port.runsOfOps(ctx.run.teamId, p.siblingOps).catch(() => []) : [];
+        await ctx.emit({ level: "info", code: "preflight.project-merged-sibling", params: { project: p.name, runs: runs.filter((r) => r !== ctx.run.id).slice(0, 20), ops: p.siblingOps.slice(0, 20) } });
+        this.siblingWritten.add(mark);
+      } catch (e) {
+        if (e instanceof RunLeaseLostError || e instanceof RunAbortRequestedError) throw e;
+      }
+    }
   }
 
   /** Real runs only (a dry run applies nothing): does the owner's consent for secret values stand for the run's session? */
@@ -653,8 +713,32 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
     };
   }
 
-  async act(): Promise<ActResult> {
-    return { outcome: "done" }; // read-only step: the gate is the work
+  /**
+   * Read-only but for one thing: the mapping conflicts the owner accepted in the approval are written into the run's mapping acks (and the
+   * mapping hash they bind), so the re-plan IMPORT makes, and every later "Check again", passes with nothing else.
+   */
+  async act(ctx: StepContext, obs: PreflightObs): Promise<ActResult> {
+    const accepted = (obs.mapping?.unacked ?? []).filter((u) => this.acks(ctx).includes(mappingAckId(u)));
+    const a = ctx.run.applyInput;
+    if (accepted.length > 0 && a.mapping && a.mappingHash && ctx.run.sessionId) {
+      const keys = [...new Set(accepted.map((u) => u.ackKey))].sort();
+      const mapping = { ...a.mapping, acks: [...new Set([...a.mapping.acks, ...keys])].sort() };
+      const res = await this.port.resolveMapping(ctx.actor.userId, {
+        sessionId: ctx.run.sessionId,
+        sourceKind: ctx.run.sourceKind,
+        planHash: ctx.run.planHash,
+        targetServerId: ctx.run.targetServerId,
+        ...(a.environmentId ? { environmentId: a.environmentId } : {}),
+        ...(a.reconcile !== undefined ? { reconcile: a.reconcile } : {}),
+        ...(a.dbDataModes ? { dbDataModes: a.dbDataModes } : {}),
+        ...(a.acks ? { acks: a.acks } : {}),
+        ...(Object.keys(ctx.run.serverMap ?? {}).length > 0 ? { serverMap: ctx.run.serverMap } : {}),
+        mapping,
+      });
+      await ctx.patchRun({ mappingAcks: { acks: keys, mappingHash: res.mappingHash } });
+      await ctx.emit({ level: "info", code: "preflight.mapping-accepted", params: { count: keys.length, conflicts: [...new Set(accepted.map((u) => u.code))] } });
+    }
+    return { outcome: "done" };
   }
 
   postGate(ctx: StepContext, obs: PreflightObs): GateResult {

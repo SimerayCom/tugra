@@ -517,6 +517,10 @@ export class ScriptedImportPort implements ImportStepsPort {
   target_: TargetFacts = { serverName: "tugra-box", agentOnline: true, capabilities: ["deploy", "database", "backup"], acmeEmailOk: true, proxyBind: "public", dnsCredential: false, zones: [] };
   storedMapping = false;
   mappingResult: ResolvedMapping | null = null;
+  /** When set, the resolve answers from the document it was sent (the acks it carries change the answer, like the real resolver). */
+  mappingFor: ((i: ImportMappingResolveInput) => ResolvedMapping) | null = null;
+  /** `runsOfOps`: the runs an import operation belongs to (a sibling lookup). */
+  opRuns: Record<string, string[]> = {};
   services: ServicePreview[] = [];
   ops = new Map<string, FakeOp>();
   apps = new Map<string, FakeResource>();
@@ -606,8 +610,13 @@ export class ScriptedImportPort implements ImportStepsPort {
     this.agentGapCalls.push(i);
     return this.agentGaps;
   }
+  async runsOfOps(_teamId: string, opIds: readonly string[]): Promise<string[]> {
+    return [...new Set(opIds.flatMap((o) => this.opRuns[o] ?? []))];
+  }
+
   async resolveMapping(_u: string, _i: ImportMappingResolveInput): Promise<ResolvedMapping> {
     this.reads.push("resolveMapping");
+    if (this.mappingFor) return this.mappingFor(_i);
     if (!this.mappingResult) throw new Error("no mapping");
     return this.mappingResult;
   }

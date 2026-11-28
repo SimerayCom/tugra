@@ -154,8 +154,8 @@ export class ImportMappingService {
       this.prisma.database.findMany({ where: { teamId }, select: { id: true, name: true, environmentId: true } }),
       this.prisma.gitSource.findMany({ where: gitSourcesUsableBy(teamId), select: { appId: true } }),
       itemRefs.length
-        ? this.prisma.bulkTask.findMany({ where: { itemRef: { in: itemRefs }, status: "DONE", resourceType: { in: ["application", "database"] } }, select: { itemRef: true, resourceId: true, resourceType: true, serverId: true } })
-        : Promise.resolve([] as Array<{ itemRef: string | null; resourceId: string | null; resourceType: string | null; serverId: string }>),
+        ? this.prisma.bulkTask.findMany({ where: { itemRef: { in: itemRefs }, status: "DONE", resourceType: { in: ["application", "database"] } }, select: { itemRef: true, resourceId: true, resourceType: true, serverId: true, opId: true } })
+        : Promise.resolve([] as Array<{ itemRef: string | null; resourceId: string | null; resourceType: string | null; serverId: string; opId: string }>),
     ]);
 
     const projects: TargetSnapshot["projects"] = new Map();
@@ -215,6 +215,20 @@ export class ImportMappingService {
         elsewhereServers.set(t.serverId, t.serverId);
       }
     }
+    // A project that holds ONLY resources this source's own import created (a sibling run of the same campaign made it) is not
+    // a foreign project to merge into: the campaign's apps going into it is the intended result.
+    const importedBy = new Map<string, string>();
+    for (const t of taskRows) if (t.itemRef && t.resourceId && (appById.has(t.resourceId) || dbById.has(t.resourceId))) importedBy.set(t.resourceId, t.opId);
+    const siblingProjects: NonNullable<TargetSnapshot["siblingProjects"]> = new Map();
+    if (importedBy.size) {
+      const held = new Map<string, string[]>();
+      for (const a of apps) held.set(a.environmentId, [...(held.get(a.environmentId) ?? []), a.id]);
+      for (const d of dbs) held.set(d.environmentId, [...(held.get(d.environmentId) ?? []), d.id]);
+      for (const p of projectRows) {
+        const ids = p.environments.flatMap((e) => held.get(e.id) ?? []);
+        if (ids.length > 0 && ids.every((id) => importedBy.has(id))) siblingProjects.set(p.name, [...new Set(ids.map((id) => importedBy.get(id)!))].sort());
+      }
+    }
     const elsewhere: TargetSnapshot["elsewhere"] = new Map();
     if (elsewhereRefs.size) {
       const servers = await this.prisma.server.findMany({ where: { id: { in: [...elsewhereServers.keys()] }, teamId }, select: { id: true, name: true } });
@@ -230,6 +244,7 @@ export class ImportMappingService {
       envIds,
       defaultEnvironmentId,
       namesByEnv,
+      siblingProjects,
       aliasesOnServer,
       existing,
       elsewhere,
