@@ -11,6 +11,7 @@ import { Badge, Btn, SectionCard, Spinner, Working } from "../ui";
 import { Modal } from "../modal";
 import { TypedConfirmField } from "../typed-confirm-field";
 import { useToast } from "../toast";
+import { CoolifySide } from "./coolify-side";
 
 type T = ReturnType<typeof useT>;
 
@@ -111,6 +112,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
             {view.failureCode && <span role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>{t(`coolifyInPlace.failure.${view.failureCode}`)}</span>}
           </div>
           <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t(`coolifyInPlace.hint.${view.status === "FAILED" && view.reversed ? "FAILED_REVERSED" : view.status}`)}</p>
+          <CoolifySide side={view.coolifySide} status={view.status} />
           {view.runId && (
             <p data-testid="takeover-owned-by-run" role="note" style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>
               {t("coolifyInPlace.ownedByRun")}{" "}

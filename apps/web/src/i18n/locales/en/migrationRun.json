@@ -1554,6 +1554,16 @@
     "cutover_inplace-swap-error": "Something went wrong inside the switch. Everything was put back.",
     "cutover_inplace-swap-interrupted-restart": "The hub restarted while the ports were being handed over. Undo to put Coolify back, then run the takeover again.",
     "cutover_inplace-swap-lost": "Tugra's proxy no longer holds ports 80 and 443, or Coolify's proxy runs again. Undo to put Coolify back, or stop Coolify's proxy and retry.",
+    "deploy-dark_inplace-box-blocked": "{why} Nothing was stopped or changed on the server. Fix it, then try again.",
+    "deploy-dark_inplace-volume-pin": "The data of {app} could not be protected from Coolify's cleanup, so Tugra does not run on it. Check that the server's agent is up to date, then try again.",
+    "verify_inplace-box-blocked": "{why} The switch does not start until this is fixed.",
+    "verify_inplace-box-warning": "{why}",
+    "cutover_inplace-exclusive-gone": "Coolify replaced one of its containers since the test (a new deploy or a restart). Nothing was switched and everything was put back. Try again: Tugra reads the server again and tests it.",
+    "cutover_inplace-volume-in-use": "Another container still writes to the data Tugra was about to start on, so nothing was started on it and everything was put back. The page names it: stop it, then try again.",
+    "cutover_inplace-guard-failed": "Tugra could not put its guard on the server (the guard stops Coolify from starting a second copy of a moved app), so everything was put back. Check that the server's agent is up to date, then try again.",
+    "cutover_inplace-give-back-unproven": "Tugra's copy did not stop, so Coolify's was not started on the same data. The page names what still runs. Stop it, then run the undo again.",
+    "cutover_inplace-box-blocked": "{why} Nothing was stopped or changed on the server. Fix it, then try again.",
+    "cutover_inplace-volume-pin": "The data of {app} could not be protected from Coolify's cleanup, so the switch did not start. Check that the server's agent is up to date, then try again.",
     "verify_inplace-after-switch": "{app} talks to a database that is taken over, so it starts after the database at the switch and is checked right after. Giving back is one click.",
     "verify_inplace-service": "Service {app}: its {members} containers are switched together onto the same images and the same data. After the switch every container is checked to be up and healthy, and a database among them to answer the same; if not, everything is put back.",
     "verify_inplace-db-login-same": "Database {app}: same login as Coolify (user, password and database name are carried as they are; compared by hash).",
@@ -1854,5 +1864,18 @@
     "done": "Done",
     "cancelled": "Cancelled",
     "all": "All"
+  },
+  "boxWhy": {
+    "not_moved": "Coolify serves a domain from {name}, which is not part of this move. It would lose its address when Tugra takes the ports. Add it to the move, or stop it in Coolify.",
+    "preview": "Coolify serves the preview deployment {name}. It would lose its address when Tugra takes the ports. Close that preview in Coolify (or stop it).",
+    "deploying": "Coolify is deploying something on this server right now ({name}). Wait for it to finish.",
+    "uses_moved_db": "{name} is connected to a database that is switched with this move, but {name} itself is not switched. It would lose its database. Add it to the move (or test again so Tugra switches it too), or stop it.",
+    "db_left_out": "{name} is switched, but it uses a database that is left out of this move. It would lose its database. Add the database to the move, or leave the app out too.",
+    "port_held": "{name} holds a host port a database of this move publishes, so Tugra's database could not start on it. Stop {name} or move it to another port.",
+    "port_not_carried": "Coolify's container of database {name} publishes that host port itself, and Tugra's copy would not, so the clients that use it would lose the database. Set that port on the database in Tugra first.",
+    "db_backup_missing": "Coolify backs up database {name}, and Tugra has no backup for it yet. After the move Coolify can no longer back it up. Turn on a backup for {name} in Tugra first.",
+    "unreadable": "What runs on this server could not be read, so nothing can be said to be safe. Check that the server's agent is online, then try again.",
+    "external_client": "A client from outside this server is connected to {name}. It loses its connection for a moment at the switch and then reaches Tugra's database on the same port.",
+    "no_tugra_backup": "Tugra has no backup for database {name} yet. Turn one on after the move."
   }
 }

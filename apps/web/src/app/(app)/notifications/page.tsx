@@ -101,6 +101,7 @@ const EVENT_LABEL: Record<string, string> = {
   container_oom: "eventContainerOom",
   container_unhealthy: "eventContainerUnhealthy",
   container_mem_pressure: "eventContainerMemPressure",
+  coolify_start_blocked: "eventCoolifyStartBlocked",
   rollout_halted: "eventRolloutHalted",
   rollout_completed: "eventRolloutCompleted",
   rollout_rolled_back: "eventRolloutRolledBack",

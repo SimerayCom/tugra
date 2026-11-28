@@ -25,7 +25,13 @@ import {
   TAKEOVER_FAILURE_CODES,
   TAKEOVER_ISSUES,
   TAKEOVER_STATUSES,
+  TAKEOVER_BOX_REASONS,
+  TAKEOVER_BOX_WARNINGS,
+  TAKEOVER_COOLIFY_API_STATES,
+  TAKEOVER_COOLIFY_CONTROLS,
+  TAKEOVER_SWITCH_REASONS,
 } from "@tugra/shared";
+import { BOX_WHY } from "../lib/migration-run";
 import en from "./locales/en";
 import { translate } from "./translate";
 
@@ -58,6 +64,13 @@ describe("Coolify takeover i18n contract", () => {
     expect(present("coolifyInPlace.cert", TAKEOVER_CERT_STATES)).toEqual([]);
     expect(present("coolifyInPlace.issue", TAKEOVER_ISSUES)).toEqual([]);
     expect(present("coolifyInPlace.failure", TAKEOVER_FAILURE_CODES)).toEqual([]);
+    // what blocks an in-place switch on the server, and what was switched off on Coolify's side: a sentence for every reason the hub can send
+    expect(present("migrationRun.boxWhy", [...TAKEOVER_BOX_REASONS, ...TAKEOVER_BOX_WARNINGS])).toEqual([]);
+    expect([...BOX_WHY].sort()).toEqual([...TAKEOVER_BOX_REASONS, ...TAKEOVER_BOX_WARNINGS].sort());
+    expect(present("coolifyInPlace.switchReason", TAKEOVER_SWITCH_REASONS)).toEqual([]);
+    expect(present("coolifyInPlace.side.what", TAKEOVER_COOLIFY_CONTROLS)).toEqual([]);
+    expect(present("coolifyInPlace.side.api", TAKEOVER_COOLIFY_API_STATES)).toEqual([]);
+    expect(present("coolifyInPlace.side.guard", ["on", "off", "failed"])).toEqual([]);
     expect(present("coolifyInPlace.hint", TAKEOVER_STATUSES)).toEqual([]);
     expect(present("coolifyInPlace.check", ["pending", "ok", "failed"])).toEqual([]);
     expect(present("coolifyInPlace.action", ["plan", "test", "swap", "verify", "giveBack"])).toEqual([]);
