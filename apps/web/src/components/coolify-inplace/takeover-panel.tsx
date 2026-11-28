@@ -206,13 +206,17 @@ function current(list: TakeoverView[]): TakeoverView | null {
 }
 
 function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
+  // an app with no domain (a worker, a cron runner, a bot) is switched with the others and judged by its container, never by a probe
+  const worker = !item.skipped && (item.kind === undefined || item.kind === "app") && item.domains.length === 0;
   return (
     <li data-testid="takeover-item" style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{item.name}</strong>
         {item.kind === "database" ? <Badge tone="lapis">{t("coolifyInPlace.database.badge")}</Badge> : item.kind === "service" ? <Badge tone="lapis">{t("coolifyInPlace.service.badge")}</Badge> : <Badge>{t(`coolifyInPlace.build.${item.buildMode}`)}</Badge>}
         {item.exclusive && <Badge tone="warn">{t("coolifyInPlace.exclusive")}</Badge>}
-        {item.afterSwitch && <Badge tone="warn">{t("coolifyInPlace.afterSwitch")}</Badge>}
+        {item.afterSwitch && !worker && <Badge tone="warn">{t("coolifyInPlace.afterSwitch")}</Badge>}
+        {worker && <Badge tone="warn">{t("coolifyInPlace.worker")}</Badge>}
+        {worker && item.ready && <Badge tone={item.ready === "ok" ? "ok" : item.ready === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.workerReady.${item.ready}`)}</Badge>}
         {item.kind === "database" && item.verify && !item.skipped && <Badge tone={item.verify.state === "ok" ? "ok" : item.verify.state === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.database.verify.${item.verify.state}`)} ({t(`coolifyInPlace.database.level.${item.verify.level}`)})</Badge>}
         {item.kind === "database" && item.login && !item.skipped && <Badge tone={item.login.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.login.${item.login.state}`)}</Badge>}
         {item.skipped && <Badge tone="danger">{t("coolifyInPlace.skipped")}</Badge>}
