@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A copy never leaves a second database behind in silence.** A dump carries exactly the one database it connects to. The migrator now
+  counts the other databases of every PostgreSQL, MySQL and MariaDB server it measures (and tables kept in `postgres`); when there are
+  more, or the list cannot be read, the rehearsal stops before anything moves and says so in plain words. The owner moves them first (a
+  PostgreSQL data directory copy carries every database) or confirms, for that database, that they stay behind.
 - **A copied Redis keeps its append-only file and its data.** A Coolify Redis or KeyDB without a config file runs with `--appendonly yes`;
   the copy now runs with it too instead of falling back to hourly snapshots. A restore into a server with the append-only file on (that flag,
   or a carried config file saying `appendonly yes`) no longer comes up empty or with the rehearsal's data: the old append-only files are

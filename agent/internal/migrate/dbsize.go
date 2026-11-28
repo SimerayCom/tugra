@@ -73,6 +73,86 @@ func mysqlSizeBody(client string) string {
 
 const pgSizeSQL = `SELECT pg_database_size(current_database())`
 
+// The OTHER user databases of the server (the dump carries exactly the one it connects to). PostgreSQL: every database that is
+// not a template, not the one dumped and not `postgres` unless that one holds a table of its own (counted by pgPostgresTablesSQL,
+// run on `postgres` itself). MySQL family: every schema but the system ones and the one dumped.
+const (
+	pgOtherDbsSQL       = `SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> current_database() AND datname <> 'postgres'`
+	pgPostgresTablesSQL = `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','m') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp%'`
+)
+
+// mysqlOtherDbsBody is the constant in-container script for the MySQL family. $1 user, $2 database.
+func mysqlOtherDbsBody(client string) string {
+	return client + ` -u"$1" --protocol=TCP -h127.0.0.1 -N -B -e "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql','information_schema','performance_schema','sys') AND SCHEMA_NAME <> DATABASE()" "$2"`
+}
+
+// The `reason` of a measured database whose server holds more than the dump carries (`other-databases:<n>`), or whose other
+// databases could not be listed (`databases-unknown`). The hub blocks the move on either until the owner settles it: the dump
+// would silently leave them behind.
+const (
+	reasonOtherDatabases   = "other-databases:"
+	reasonDatabasesUnknown = "databases-unknown"
+)
+
+// buildOtherDbsPlans returns the read-only statements that count the other databases of the server: one for the MySQL family,
+// two for PostgreSQL (the second counts the tables of `postgres`, skipped when that is the dumped database). Same boundary rules as
+// buildSizePlan: no shell for PostgreSQL, a constant script with positional words for the MySQL family, the one bound secret.
+func buildOtherDbsPlans(engine string, c Creds, dockerPath string, lookup func(string) (string, bool)) ([]Plan, error) {
+	base, err := buildSizePlan(engine, c, dockerPath, lookup)
+	if err != nil {
+		return nil, err
+	}
+	with := func(argv []string) Plan { p := base; p.Argv = argv; return p }
+	switch engine {
+	case "POSTGRES":
+		out := []Plan{with([]string{dockerPath, "exec", "-e", "PGPASSWORD", c.Ctr, "psql", "-X", "-q", "-A", "-t", "-U", c.User, "-d", c.DB, "-c", pgOtherDbsSQL})}
+		if c.DB != "postgres" {
+			out = append(out, with([]string{dockerPath, "exec", "-e", "PGPASSWORD", c.Ctr, "psql", "-X", "-q", "-A", "-t", "-U", c.User, "-d", "postgres", "-c", pgPostgresTablesSQL}))
+		}
+		return out, nil
+	case "MYSQL":
+		return []Plan{with([]string{dockerPath, "exec", "-e", "MYSQL_PWD", c.Ctr, "sh", "-c", mysqlOtherDbsBody("mysql"), "tugra-dbs", c.User, c.DB})}, nil
+	case "MARIADB":
+		return []Plan{with([]string{dockerPath, "exec", "-e", "MYSQL_PWD", c.Ctr, "sh", "-c", mysqlOtherDbsBody("mariadb"), "tugra-dbs", c.User, c.DB})}, nil
+	}
+	return nil, nil
+}
+
+// otherDatabasesReason runs the statements of buildOtherDbsPlans and returns the measurement's reason: "" when the dumped database
+// is the only one, `other-databases:<n>` when there are more, `databases-unknown` when they could not be counted (fail closed).
+func (r *runner) otherDatabasesReason(ctx context.Context, tg Target, creds Creds) string {
+	plans, err := buildOtherDbsPlans(tg.Engine, creds, r.dockerPath, os.LookupEnv)
+	if err != nil {
+		return reasonDatabasesUnknown
+	}
+	var total int64
+	for i, p := range plans {
+		lctx, cancel := context.WithTimeout(ctx, time.Minute)
+		stdout, stderr, err := runDocker(lctx, p.Argv, p.Env)
+		cancel()
+		if err != nil {
+			r.logf("databases %s: %v (%s)", tg.ItemRef, err, firstLine(stderr))
+			return reasonDatabasesUnknown
+		}
+		n, perr := parseSizeOutput(string(stdout))
+		if perr != nil {
+			return reasonDatabasesUnknown
+		}
+		if tg.Engine == "POSTGRES" && i == 1 {
+			// `postgres` counts as one more database only when it holds a table of its own
+			if n > 0 {
+				total++
+			}
+			continue
+		}
+		total += n
+	}
+	if total > 0 {
+		return reasonOtherDatabases + strconv.FormatInt(total, 10)
+	}
+	return ""
+}
+
 // buildSizePlan is BuildPlan's read-only sibling for the catalog size. Argv[0] is the docker path; no value in Argv is a
 // secret; Env is the closed allowlist plus the one bound secret.
 func buildSizePlan(engine string, c Creds, dockerPath string, lookup func(string) (string, bool)) (Plan, error) {
@@ -206,6 +286,13 @@ func (r *runner) measureOne(ctx context.Context, tg Target) DbSizeItem {
 		return fail("failed", "size-parse")
 	}
 	it.DbBytes = n
+	// R27: the dump carries one database; a server that holds more is said so (the hub blocks until the owner settles it)
+	if tg.Engine == "POSTGRES" || tg.Engine == "MYSQL" || tg.Engine == "MARIADB" {
+		it.Reason = r.otherDatabasesReason(ctx, tg, creds)
+		if ctx.Err() != nil {
+			return fail("failed", "interrupted")
+		}
+	}
 
 	// The dump itself, counted and discarded, when it is cheap enough (or the operator asked for it at any size).
 	if (r.c.measureDump || n <= r.c.measureDumpBelow) && r.parsed[tg.Engine] != nil {

@@ -257,6 +257,43 @@ export function dbLaneChecks(run: Pick<RunSnapshot, "options">, snap: DataSnapsh
   return checks;
 }
 
+// ───────────────────────────── other databases of a server (R27) ─────────────────────────────
+
+/** The attestation that accepts leaving a server's OTHER databases behind (subject: the database itemRef). Never implied. */
+export const OTHER_DBS_ATTEST = "databases-left-behind";
+
+const MULTI_DB_ENGINES = new Set(["POSTGRES", "MYSQL", "MARIADB"]);
+
+/** What the migrator's measurement says about the server's other databases: their count, `null` when it could not list them, `undefined` when none. */
+export function otherDatabasesOf(d: Pick<DbDataItem, "measure">): number | null | undefined {
+  const m = d.measure;
+  if (!m || m.state !== "measured" || !m.reason) return undefined;
+  if (m.reason === "databases-unknown") return null;
+  const hit = /^other-databases:(\d{1,6})$/.exec(m.reason);
+  return hit ? Number(hit[1]) : undefined;
+}
+
+/**
+ * R27: a dump (artifact or stream) carries exactly the ONE database it connects to. A PostgreSQL / MySQL / MariaDB server the migrator
+ * measured with more (a second app's database, an analytics copy, tables kept in `postgres`), or whose list could not be read, would
+ * lose them at decommission while every row count matched, so the database blocks until the owner moves them by hand (a PostgreSQL data
+ * directory copy carries every database) or confirms they stay behind: then it is a warning that names the count. A physical copy is
+ * never measured, so it is never judged here.
+ */
+export function otherDatabaseChecks(snap: Pick<DataSnapshot, "databases">, attestations: ReadonlyArray<{ checkId: string; subject?: string }>): GateCheck[] {
+  const checks: GateCheck[] = [];
+  for (const d of snap.databases) {
+    if (!MULTI_DB_ENGINES.has(d.engine)) continue;
+    const other = otherDatabasesOf(d);
+    if (other === undefined) continue;
+    const base = { id: checkKey("db-other-databases", d.itemRef), subject: d.itemRef, evidence: "migrator-reported" as const };
+    const params = { engine: d.engine, name: d.name ?? "", count: other ?? 0 };
+    if (attestations.some((a) => a.checkId === OTHER_DBS_ATTEST && a.subject === d.itemRef)) checks.push({ ...base, status: "warn", code: DATA_CODES.seedDbOtherDatabasesAccepted, params });
+    else checks.push({ ...base, status: "fail", code: other === null ? DATA_CODES.seedDbDatabasesUnknown : DATA_CODES.seedDbOtherDatabases, params, attestable: [OTHER_DBS_ATTEST] });
+  }
+  return checks;
+}
+
 // ───────────────────────────── byte progress ─────────────────────────────
 
 /**

@@ -418,6 +418,9 @@ export const DATA_CODES = {
   seedDbOverCapRefused: "data-seed.db-over-cap-refused",
   seedDbPhysicalRefused: "data-seed.db-physical-refused",
   seedDbStreamUnavailable: "data-seed.db-stream-unavailable",
+  seedDbOtherDatabases: "data-seed.db-other-databases",
+  seedDbDatabasesUnknown: "data-seed.db-databases-unknown",
+  seedDbOtherDatabasesAccepted: "data-seed.db-other-databases-accepted",
   seedCarryFailed: "data-seed.carry-failed",
   seedObjectGone: "data-seed.object-migration-gone",
   // freeze
