@@ -10,7 +10,9 @@ import { serviceVolumeStreamable, validServiceMountPath } from "./volume-stream/
 type Entry = ImportCoverageApp["notCarried"][number];
 
 /** Post-create fields that deserve a review (a behavioural difference after import); everything else is a note. */
-const WARN_POST_CREATE = new Set(["dockerBuildTarget", "limits", "watchPaths", "containerCommand", "triggerType"]);
+const WARN_POST_CREATE = new Set(["dockerBuildTarget", "limits", "watchPaths", "containerCommand", "triggerType", "healthcheck", "restartPolicy", "dockerOptions", "deployHooks", "networkAliases"]);
+/** Domain differences a visitor or a client can notice (an http-only host that becomes https, a redirect that is gone). */
+const WARN_INGRESS = /^(basicAuth|domain:\S+ (https|redirect)$)/;
 
 /**
  * Pure, presence-only "what is not carried over" report for the review screen. It reuses the SAME mappers the
@@ -94,7 +96,7 @@ function gitCoverage(fleet: ForeignFleet): NonNullable<ImportCoverage["git"]> | 
 function coverageFor(app: ForeignApp): Entry[] {
   const all: Entry[] = [];
   for (const u of foreignAppToPostCreateConfig(app).unmapped) all.push({ ...u, level: WARN_POST_CREATE.has(u.field) ? "warn" : "info" });
-  for (const u of foreignAppToIngressPlan(app).unmapped) all.push({ ...u, level: u.field.startsWith("basicAuth") ? "warn" : "info" });
+  for (const u of foreignAppToIngressPlan(app).unmapped) all.push({ ...u, level: WARN_INGRESS.test(u.field) ? "warn" : "info" });
   if (app.replicas !== undefined && app.replicas > 1) all.push({ field: "replicas", ...why("replicas"), level: "info" });
   all.push(...(app.notCarried ?? []));
   const isCompose = mapBuildPack(app).source === "COMPOSE";

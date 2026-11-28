@@ -20,6 +20,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (hashes only). After the start the check waits for the engine to open and tells a refused login, an engine that never opened and
   rows that differ apart, naming the database. The check proves the password (Postgres over the container's own address, Redis and
   Mongo with their password, NOAUTH no longer counts as alive).
+- **A move keeps what Coolify runs.** An app gated by HTTP basic auth moves with its gate (same user, same password; the consent
+  card now lists "Basic-auth passwords", on by default) and the plan holds a gated app back when the gate cannot be read instead
+  of moving it public. Resource limits (memory, CPUs, swap, CPU weight, CPU pinning) of apps and databases, host-published ports,
+  the health check Coolify ran, the Dockerfile build target, custom Docker run options and pre/post deployment commands are
+  carried; what Tugra refuses is named in the import result, and what has no Tugra target (database run options, init scripts,
+  a memory reservation) is listed in the plan as a warning.
+- **The host names other apps use keep working.** A Coolify app and database also answer to the name Coolify gave them (the
+  resource uuid) and to their custom network aliases, dotted ones such as `api.internal` included, as Docker network aliases.
+  In place, the Tugra copy of an app starts with the restart policy Coolify's container had.
 
 ## [0.1.0-beta.40] - 2026-11-28
 

@@ -43,13 +43,13 @@ describe("AgentConsentCard", () => {
 
   it("offers only what the import reads: a class with no reader is listed as not used yet, unticked and cannot be ticked (no promise of S3 keys or deploy keys)", () => {
     mount({ secretCounts: { env: 1, s3: 2, basic_auth: 3 } });
-    for (const c of [/Basic-auth passwords/, /S3 storage keys/, /Git app private keys/, /Deploy keys/]) {
+    for (const c of [/S3 storage keys/, /Git app private keys/, /Deploy keys/]) {
       const box = screen.getByRole("checkbox", { name: c }) as HTMLInputElement;
       expect(box.checked).toBe(false);
       expect(box.disabled).toBe(true);
     }
-    expect(screen.getAllByText("Not read by the import yet").length).toBe(4);
-    for (const c of [/Environment variables/, /Shared variables/, /Database credentials/, /Compose files/, /Scheduled task commands/]) expect((screen.getByRole("checkbox", { name: c }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getAllByText("Not read by the import yet").length).toBe(3);
+    for (const c of [/Environment variables/, /Shared variables/, /Database credentials/, /Basic-auth passwords/, /Compose files/, /Scheduled task commands/]) expect((screen.getByRole("checkbox", { name: c }) as HTMLInputElement).checked).toBe(true);
   });
 
   it("says what will be missing when a class the apply needs is unticked, and says nothing while all of them are on", () => {
@@ -88,7 +88,7 @@ describe("AgentConsentCard", () => {
     expect(body).toMatchObject({ serverId: "s0", confirm: "coolify-host", importSessionId: "sess-1" });
     expect(body).not.toHaveProperty("hours");
     expect(body.classes).toEqual(expect.arrayContaining(["env", "notification"]));
-    for (const unread of ["basic_auth", "s3", "git_app_key", "deploy_key"]) expect(body.classes).not.toContain(unread);
+    for (const unread of ["s3", "git_app_key", "deploy_key"]) expect(body.classes).not.toContain(unread);
     await screen.findByText("Secret values are allowed for this import");
     expect(screen.getByText("Allowed")).toBeTruthy();
     expect(screen.getByText(/This permission ends when the import is finished, when this connection ends/)).toBeTruthy();

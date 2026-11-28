@@ -93,6 +93,8 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   coolify_docker_options: "custom Docker run options are carried as written; Tugra applies them only if they pass its safety check and the import result says if one was refused",
   coolify_deploy_hooks: "the pre and post deployment commands are carried as written",
   coolify_deploy_hooks_compose: "this compose app has pre or post deployment commands, which are not carried: Tugra needs the compose service they run in - set them in the app's Deploy hooks",
+  coolify_db_docker_options: "the source database runs with custom Docker run options (extra flags on its container), which Tugra does not carry for a database: re-apply them by hand after the import or the database runs without them",
+  coolify_db_init_scripts: "the source database has init scripts, which Tugra does not carry: they only matter for a new data directory (a move keeps the existing data), re-add them if you rebuild it",
   coolify_limits: "these resource limits have no Tugra equivalent and are not carried: {fields}",
   coolify_healthcheck: "health check not carried",
   coolify_build_target: "build target not carried from Coolify yet",

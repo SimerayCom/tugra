@@ -828,6 +828,9 @@ export function mapDatabase(
   // time, see fetchDbConfigFile): no warning.
   const confField = (CONF_FIELD as Partial<Record<string, string>>)[engine];
   const hasConfigFile = coolifyConfText(db, engine) !== undefined || (!!confField && db.presence?.[confField] === true);
+  // Run options and init scripts of a database are read as presence only (they can hold a secret) and have no Tugra target yet: said out loud, never dropped quietly.
+  if (rowHas(db, "custom_docker_run_options")) notCarried.push({ field: "dockerOptions", level: "warn", ...why("coolify_db_docker_options") });
+  if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
   // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
   if (backupSchedule) {

@@ -1,5 +1,6 @@
 import { mapApplication, mapDatabase } from "./coolify-map";
 import { foreignAppToPostCreateConfig, foreignAppToIngressPlan } from "../apply-map";
+import { buildCoverage } from "../coverage";
 
 const ctx = { envs: [], volumes: [] };
 const base = { uuid: "a1", name: "api", build_pack: "dockerimage", docker_registry_image_name: "ghcr.io/acme/api", docker_registry_image_tag: "2.1.0", ports_exposes: "3000" };
@@ -80,5 +81,17 @@ describe("what Coolify RUNS is carried by a move", () => {
     expect(d.limits).toEqual({ memoryMb: 2048, cpus: 1.5 });
     const none = mapDatabase({ uuid: "d2", name: "x", database_type: "standalone-postgresql", image: "postgres:17", limits_memory: "0", limits_cpus: "0" }, { volumes: [] });
     expect("limits" in none).toBe(false);
+  });
+
+  it("a database's run options and init scripts have no Tugra target: they are named in the plan, not dropped quietly", () => {
+    const d = mapDatabase({ uuid: "d3", name: "x", database_type: "standalone-postgresql", image: "postgres:17", presence: { custom_docker_run_options: true, init_scripts: true } }, { volumes: [] });
+    expect(d.notCarried!.map((n) => `${n.level}:${n.field}`).sort()).toEqual(["warn:dockerOptions", "warn:initScripts"]);
+  });
+
+  it("the review shows what changes at the door of an app (an http-only host that becomes https) as a warning, not a footnote", () => {
+    const a = mapApplication({ ...base, fqdn: "http://plain.example.test" }, ctx);
+    const cov = buildCoverage({ servers: [], apps: [a], databases: [], services: [], volumes: [], sharedEnv: [], warnings: [] }, { sourceKind: "coolify" });
+    const entry = cov!.apps.flatMap((x) => x.notCarried).find((n) => n.field.endsWith(" https"));
+    expect(entry).toMatchObject({ level: "warn" });
   });
 });
