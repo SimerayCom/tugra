@@ -974,6 +974,11 @@ export const MIGRATION_RUNS_FACADE = Symbol("MIGRATION_RUNS_FACADE");
  */
 export interface RunCreateInternal {
   readonly inPlace?: boolean;
+  /**
+   * A campaign read and checked the plan hash moments ago, in the same request: each run of it is not read from the source again (27 runs, two
+   * full reads each, made one request outlast a proxy). PREFLIGHT still checks the run's own items against a fresh read before IMPORT.
+   */
+  readonly planVerified?: boolean;
 }
 
 /**

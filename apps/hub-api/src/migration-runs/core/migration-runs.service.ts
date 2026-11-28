@@ -236,8 +236,9 @@ export class MigrationRunsService implements MigrationRunsFacade {
     if (body.topology === "swap-proxy") await this.assertSwapPlacement(actor, body, server.id, serverMap);
 
     const base = RunApplyInputSchema.parse(pickApply(body));
-    await this.assertPlanFresh(actor, session, base);
-    const scoped = body.scope ? await this.scopedApply(actor, session, body, base, serverMap) : null;
+    const planVerified = internal.planVerified === true;
+    if (!planVerified) await this.assertPlanFresh(actor, session, base);
+    const scoped = body.scope ? await this.scopedApply(actor, session, body, base, serverMap, planVerified) : null;
     const applyInput = scoped?.applyInput ?? base;
     if (rebuild.length > 0) await this.assertRebuildApps(actor, session, body, rebuild);
     // an in-place run copies nothing, so no source-side runner is needed
@@ -282,7 +283,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
    * of a mapping document, skipped service stacks) bound by the mapping hash the later steps re-check. The importer port resolves it
    * against the live plan, so a server, project or item the plan does not have is a 400 and a scope that keeps nothing is a 400.
    */
-  private async scopedApply(actor: RunActor, session: RunSessionInfo, body: CreateMigrationRunInput, base: RunApplyInput, serverMap: Record<string, string>): Promise<{ applyInput: RunApplyInput; kept: number; excluded: number; binding: ScopeBinding | null }> {
+  private async scopedApply(actor: RunActor, session: RunSessionInfo, body: CreateMigrationRunInput, base: RunApplyInput, serverMap: Record<string, string>, recentPlan = false): Promise<{ applyInput: RunApplyInput; kept: number; excluded: number; binding: ScopeBinding | null }> {
     if (!this.imp.scopeApply || !body.scope) throw bad("scope-unsupported");
     const r = await this.imp.scopeApply(actor.userId, {
       sessionId: session.id,
@@ -296,6 +297,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       ...(Object.keys(serverMap).length ? { serverMap } : {}),
       ...(base.serviceChoices ? { serviceChoices: base.serviceChoices } : {}),
       scope: body.scope,
+      ...(recentPlan ? { recentPlan: true } : {}),
     });
     if (!r.ok) throw bad(r.code);
     if (r.serviceChoices && Object.keys(r.serviceChoices).length > MAX_SERVICE_CHOICES) throw bad("too-many-service-choices");

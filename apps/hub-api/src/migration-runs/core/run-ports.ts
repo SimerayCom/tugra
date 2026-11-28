@@ -106,6 +106,8 @@ export interface RunImportPort {
       serverMap?: Record<string, string>;
       serviceChoices?: Record<string, ServiceChoice>;
       scope: RunScope;
+      /** The caller checked the plan hash moments ago (a campaign being made): a plan read in the last minute may be used. */
+      recentPlan?: boolean;
     },
   ): Promise<{ ok: true; mapping: ImportMappingDoc; mappingHash: string; serviceChoices?: Record<string, ServiceChoice>; kept: number; excluded: number; binding?: ScopeBinding } | { ok: false; code: ScopeFailure }>;
   /**

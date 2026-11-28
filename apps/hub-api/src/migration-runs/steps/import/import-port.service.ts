@@ -171,7 +171,9 @@ export class ImportPortService implements ImportStepsPort {
 
   /** Resolve a run's scope against a fresh plan into mapping exclusions and skipped stacks, bound by the mapping hash PREFLIGHT re-checks. Read-only. */
   async scopeApply(userId: string, i: Parameters<NonNullable<RunImportPort["scopeApply"]>>[1]): ReturnType<NonNullable<RunImportPort["scopeApply"]>> {
-    const plan = await this.discoverPlan(userId, { sessionId: i.sessionId, sourceKind: i.sourceKind, ...(i.dbDataModes ? { dbDataModes: i.dbDataModes } : {}) });
+    const read = { sessionId: i.sessionId, sourceKind: i.sourceKind, ...(i.dbDataModes ? { dbDataModes: i.dbDataModes } : {}) };
+    // a campaign made of many runs reads the plan once (the short cache), not once per run; the hash is still compared
+    const plan = i.recentPlan ? await this.plan(userId, read) : await this.discoverPlan(userId, read);
     if (plan.planHash !== i.planHash) throw new ConflictException("plan-changed");
     const scope = resolveScope(plan, i.scope);
     if ("fail" in scope) return { ok: false, code: scope.fail };

@@ -44,3 +44,16 @@ describe("a retried step counts from the retry", () => {
     expect(after.progress).toBeNull();
   });
 });
+
+describe("a campaign made of many runs reads the fleet once", () => {
+  it("a run a campaign makes after it checked the plan is not read from the source again; a run made alone still is", async () => {
+    const w = new RunWorld();
+    await w.service.create(ACTOR, w.createBody({ scope: { include: ["app:_:web"] } }), { planVerified: true });
+    expect(w.port.reads).not.toContain("planHash");
+    expect(w.port.scopeCalls.at(-1)).toMatchObject({ recentPlan: true });
+    const w2 = new RunWorld();
+    await w2.create({ scope: { include: ["app:_:web"] } });
+    expect(w2.port.reads).toContain("planHash");
+    expect(w2.port.scopeCalls.at(-1)?.recentPlan).toBeUndefined();
+  });
+});

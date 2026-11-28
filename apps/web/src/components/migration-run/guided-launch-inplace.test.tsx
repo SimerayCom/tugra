@@ -283,6 +283,10 @@ describe("a launch that stops partway does not leave the owner guessing", () => 
     // the form is back, and this page started nothing itself (the hub starts the first run in the create request)
     expect(api.startMigrationRun).not.toHaveBeenCalled();
     expect(screen.queryByTestId("launch-progress")).toBeNull();
+    // the move exists already: a second press would make a second campaign, so the button is off and says where to go
+    const submit = await screen.findByRole("button", { name: "Create 3 runs and start" });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByTestId("launch-why")).textContent).toContain("Open the campaign to see where it is");
   });
 
   it("a retry after a failed create makes a new neutral name, since the hub keeps the first one", async () => {

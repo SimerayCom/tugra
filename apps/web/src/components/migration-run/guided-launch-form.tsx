@@ -292,13 +292,14 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
       setPhase("form");
       // A failed create may have left campaign rows under this label (the hub keeps them, cancelled), and a label is unique per team: a retry with the
       // same made-up label would be refused. A name the owner typed stays as typed.
-      if (campaign) setAutoLabel(newCampaignLabel());
+      // runs exist under this label: the hub is still making the move, so the page sends the owner to it and never makes a second campaign
+      if (campaign && madeNow === 0) setAutoLabel(newCampaignLabel());
       if (campaign && madeNow > 0) setPartial({ made: Math.min(madeNow, total), total, label });
       toast(errorText(t, e), "error");
     },
   });
   const working = create.isPending || create.isSuccess;
-  const blocked = issues.length > 0 || emailMissing || servers.length === 0 || blockedUsed.length > 0 || guarded || !!campaignRefused || (!dryRun && agentGaps.length > 0);
+  const blocked = !!partial || issues.length > 0 || emailMissing || servers.length === 0 || blockedUsed.length > 0 || guarded || !!campaignRefused || (!dryRun && agentGaps.length > 0);
   const startText = campaign
     ? dryRun
       ? t(runCount === 1 ? "migrationRun.launch.page.dryOne" : "migrationRun.launch.page.dryMany", { count: runCount })
@@ -315,7 +316,9 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
   // why the button is off, in the order the owner can fix it; every cause that turns it off has a line, so the sticky bar is never silent
   const whyOff = !blocked || working
     ? null
-    : emailMissing
+    : partial
+      ? t("migrationRun.launch.page.whyPartial")
+      : emailMissing
       ? t("migrationRun.launch.page.whyEmail")
       : issues.length > 0
         ? t("migrationRun.launch.page.whyFields")

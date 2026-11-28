@@ -638,6 +638,7 @@
       "dryMany": "Start {count} dry runs",
       "takeover": "Start the takeover",
       "wavesNote": "The hub moves the servers one after the other and asks you before each switch. Once it has started you can close this page.",
+      "whyPartial": "The move was already made, at least in part. Open the campaign to see where it is: starting again here would make a second one.",
       "partial": "{made} of {total} runs had been created when the request ended. The hub may still be working on the move, so open the campaign to see where it is. Starting again is refused on a server that already has a run.",
       "partialOpen": "Open the campaign",
       "whyServer": "A server of this move cannot take it yet. See the note above.",

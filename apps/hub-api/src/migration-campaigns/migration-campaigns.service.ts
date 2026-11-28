@@ -123,7 +123,8 @@ export class MigrationCampaignsService {
           // across teams a run carries the service choices of its own servers only: a choice naming another team's server would fail there
           const body = runBody(input, run, check.placements, label, multiTeam ? (serviceChoicesOfRun(input.serviceChoices, run) ?? null) : input.serviceChoices, resolved.scopes.get(run) as RunScope);
           // an in-place wave is taken over in place (no data copy, no build): only the campaign may set that, never the request body
-          const view = run.kind === "in-place" ? await this.runs.create(actor, body, { inPlace: true }) : await this.runs.create(actor, body);
+          // the plan hash was checked against a fresh read at the top of this request: the runs are not each read from the source again
+          const view = run.kind === "in-place" ? await this.runs.create(actor, body, { inPlace: true, planVerified: true }) : await this.runs.create(actor, body, { planVerified: true });
           created[i].push(view.id);
         }
       }

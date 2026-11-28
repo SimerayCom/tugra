@@ -105,9 +105,9 @@ describe("MigrationCampaignsService.create", () => {
     await t.svc.create(actor, input());
     const calls = t.runs.create.mock.calls as unknown as Array<[unknown, Record<string, unknown>, { inPlace?: boolean } | undefined]>;
     expect(calls[0][1].topology).toBe("two-box");
-    expect(calls[0][2]).toBeUndefined();
+    expect(calls[0][2]).toEqual({ planVerified: true });
     expect(calls[1][1].topology).toBe("swap-proxy");
-    expect(calls[1][2]).toEqual({ inPlace: true });
+    expect(calls[1][2]).toEqual({ inPlace: true, planVerified: true });
     expect(calls.every((c) => !("inPlace" in c[1]))).toBe(true);
   });
   it("rebuild choices go to the in-place run of their own server only; the copied run and a campaign without choices carry none", async () => {
