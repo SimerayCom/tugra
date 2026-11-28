@@ -322,12 +322,27 @@ export const EXACT_REASON_KEY: Record<string, string> = {
   refused: "migrationRun.exactReason.refused",
 };
 
+/** A plan risk code (`app.basicAuth.unreadable`) or a mapping conflict code (`project.merge_existing`) in words; one the page does not know is said in general words, never raw. */
+export function riskWord(t: T, code: string): string {
+  const key = `migrationRun.risk.${code.replace(/\./g, "_")}`;
+  const text = t(key);
+  return text !== key ? text : t("migrationRun.risk.other");
+}
+export function conflictWord(t: T, code: string): string {
+  const key = `migrationRun.mappingConflict.${code.replace(/\./g, "_")}`;
+  const text = t(key);
+  return text !== key ? text : t("migrationRun.mappingConflict.other");
+}
+
 /** Localize a hub code. An unknown code is shown humanized plus its params rather than hidden or guessed at. */
 export function codeText(t: T, code: string, params?: MigrationRunParams | null): string {
   const key = codeKey(code);
   const vars = paramVars(params);
   if (typeof vars.lane === "string" && vars.lane in LANE_WORD_KEY) vars.lane = t(LANE_WORD_KEY[vars.lane]);
   if (typeof vars.reason === "string" && vars.reason in EXACT_REASON_KEY) vars.reason = t(EXACT_REASON_KEY[vars.reason]);
+  // machine values inside a sentence: a plan risk and a mapping conflict are said in words
+  if (typeof params?.risk === "string") vars.risk = riskWord(t, params.risk);
+  if (typeof params?.conflict === "string") vars.conflict = conflictWord(t, params.conflict);
   const text = t(key, vars);
   if (text !== key) return text;
   const extra = Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(", ");
@@ -1123,11 +1138,58 @@ export const ERROR_CODE_KEY: Record<string, string> = {
   "campaign-swap-busy": "migrationRun.errors.campaign-swap-busy",
   "campaign-creator-only": "migrationRun.errors.campaign-creator-only",
   "campaign-label-taken": "migrationRun.errors.campaign-label-taken",
+  "ack-not-allowed": "migrationRun.errors.ack-not-allowed",
+  "acks-required": "migrationRun.errors.acks-required",
+  "approval-unavailable": "migrationRun.errors.approval-unavailable",
+  "attest-not-allowed": "migrationRun.errors.attest-not-allowed",
+  "bad-confirmation": "migrationRun.errors.bad-confirmation",
+  "campaign-not-found": "migrationRun.errors.campaign-not-found",
+  "campaign-server-not-found": "migrationRun.errors.campaign-server-not-found",
+  "campaign-server-open": "migrationRun.errors.campaign-server-open",
+  "compensation-failed": "migrationRun.errors.compensation-failed",
+  "data-risk-required": "migrationRun.errors.data-risk-required",
+  "decommission-unavailable": "migrationRun.errors.decommission-unavailable",
+  "environment-single-team-only": "migrationRun.errors.environment-single-team-only",
+  "evidence-full": "migrationRun.errors.evidence-full",
+  "host-loop-no-hosts": "migrationRun.errors.host-loop-no-hosts",
+  "host-loop-unsafe-input": "migrationRun.errors.host-loop-unsafe-input",
+  "in-place-needs-swap-proxy": "migrationRun.errors.in-place-needs-swap-proxy",
+  "insufficient-permission": "migrationRun.errors.insufficient-permission",
+  "insufficient-scope": "migrationRun.errors.insufficient-scope",
+  "not-a-finished-dry-run": "migrationRun.errors.not-a-finished-dry-run",
+  "rebuild-not-in-options": "migrationRun.errors.rebuild-not-in-options",
+  "resource-not-found": "migrationRun.errors.resource-not-found",
+  "run-before-ponr": "migrationRun.errors.run-before-ponr",
+  "run-has-no-op": "migrationRun.errors.run-has-no-op",
+  "run-is-dry-run": "migrationRun.errors.run-is-dry-run",
+  "run-not-cleanable": "migrationRun.errors.run-not-cleanable",
+  "run-not-decommissionable": "migrationRun.errors.run-not-decommissionable",
+  "run-not-found": "migrationRun.errors.run-not-found",
+  "run-not-open": "migrationRun.errors.run-not-open",
+  "run-not-pausable": "migrationRun.errors.run-not-pausable",
+  "run-not-paused": "migrationRun.errors.run-not-paused",
+  "run-not-recreatable": "migrationRun.errors.run-not-recreatable",
+  "run-not-reversible": "migrationRun.errors.run-not-reversible",
+  "scope-unsupported": "migrationRun.errors.scope-unsupported",
+  "server-not-found": "migrationRun.errors.server-not-found",
+  "session-not-found": "migrationRun.errors.session-not-found",
+  "session-required": "migrationRun.errors.session-required",
+  "step-has-no-command": "migrationRun.errors.step-has-no-command",
+  "step-not-attachable": "migrationRun.errors.step-not-attachable",
+  "step-not-found": "migrationRun.errors.step-not-found",
+  "step-not-retryable": "migrationRun.errors.step-not-retryable",
+  "step-not-skippable": "migrationRun.errors.step-not-skippable",
+  "step-not-waiting-approval": "migrationRun.errors.step-not-waiting-approval",
+  "step-not-waiting-command": "migrationRun.errors.step-not-waiting-command",
+  "step-not-waiting-operator": "migrationRun.errors.step-not-waiting-operator",
+  "steps-unavailable": "migrationRun.errors.steps-unavailable",
 };
 
 /** An error from the hub as one readable line: a known machine code is localized, anything else is the hub's message. */
 export function errorText(t: T, e: unknown): string {
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
-  for (const [code, key] of Object.entries(ERROR_CODE_KEY)) if (msg.includes(code)) return t(key);
+  // the exact code first, then the longest one the message carries (a code that is part of a longer one never wins)
+  if (msg in ERROR_CODE_KEY) return t(ERROR_CODE_KEY[msg]);
+  for (const [code, key] of Object.entries(ERROR_CODE_KEY).sort((a, b) => b[0].length - a[0].length)) if (msg.includes(code)) return t(key);
   return msg || t("migrationRun.errors.generic");
 }
