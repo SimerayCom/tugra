@@ -97,6 +97,7 @@ export class InFlightService {
           createdAt: true,
           freezeStartedAt: true,
           freezeEndedAt: true,
+          serverLocks: { select: { serverId: true } },
           steps: { select: { key: true, status: true } },
         },
       }),
@@ -196,7 +197,8 @@ export class InFlightService {
         kind: "migration-run",
         id: r.id,
         label: r.sourceHost || r.sourceKind,
-        serverIds: uniq([r.targetServerId, ...strings(mapped), r.agentServerId]),
+        // the source hosts a copy run locks are touched too (an agent update there would cut its freeze or its data copy)
+        serverIds: uniq([r.targetServerId, ...strings(mapped), r.agentServerId, ...(r.serverLocks ?? []).map((l) => l.serverId)]),
         teamId: r.teamId,
         since: iso(r.startedAt, r.createdAt),
         ...(criticalRun(r) ? { critical: true } : {}),

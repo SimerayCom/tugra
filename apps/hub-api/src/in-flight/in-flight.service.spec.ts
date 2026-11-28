@@ -103,6 +103,11 @@ describe("InFlightService.list", () => {
       expect(await make({ run: [run({ status })] }).svc.list()).toHaveLength(1);
     });
 
+    it("a copy run's locked source hosts are among the servers it touches (an agent update there waits)", async () => {
+      const [item] = await make({ run: [run({ serverLocks: [{ serverId: "s1" }, { serverId: "src-1" }] })] }).svc.list();
+      expect(item.serverIds).toEqual(["s1", "src-1"]);
+    });
+
     it("does not hold the update for a run parked at an approval, the owner's command, a reconnect or a timer: nothing runs that a restart could cut", async () => {
       const parked = (id: string, status: string, step: string) => run({ id, status, steps: [{ key: "PREFLIGHT", status: "PASSED" }, { key: "VERIFY", status: step }] });
       const { svc } = make({ run: [parked("a", "WAITING", "WAITING_APPROVAL"), parked("b", "WAITING", "WAITING_OPERATOR"), parked("c", "PAUSED", "PENDING"), parked("d", "WAITING", "WAITING_TIMER")], takeover: [{ id: "tk-a", teamId: "t1", serverId: "s1", runId: "a", status: "TESTING", phase: null, createdAt: T0 }] });

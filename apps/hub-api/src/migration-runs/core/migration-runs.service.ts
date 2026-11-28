@@ -99,6 +99,11 @@ const sessionSource = (s: Pick<RunSessionInfo, "baseUrl" | "sourceTeamRef">): { 
 };
 
 const conflict = (code: string): ConflictException => new ConflictException(code);
+const withoutExtraLocks = <T extends { extraLocks?: unknown }>(f: T): Omit<T, "extraLocks"> => {
+  const { extraLocks: _x, ...rest } = f;
+  void _x;
+  return rest;
+};
 /** A run that ended without moving the server: a campaign may make a new run for it. */
 const RECREATABLE = new Set<string>(["ABORTED", "ROLLED_BACK", "REVERSED"]);
 const bad = (code: string): BadRequestException => new BadRequestException(code);
@@ -238,6 +243,9 @@ export class MigrationRunsService implements MigrationRunsFacade {
     // an in-place run copies nothing, so no source-side runner is needed
     if (!body.dryRun && !inPlace) await this.assertSourceAgents(actor, session, applyInput);
     const sourceVersion = await this.captureSourceVersion(actor, session);
+    // a copy run stops Coolify's writers on its source hosts (FREEZE) and restarts them on abort: those machines are locked too, so no
+    // takeover in place (another campaign, the standalone panel) acts on the same containers while this run is open
+    const sourceLocks = !body.dryRun && body.topology !== "swap-proxy" ? await this.sourceLockIds(actor, body, [server.id, ...Object.values(serverMap)]) : [];
 
     const run = await this.insert(actor, {
       teamId: server.teamId,
@@ -259,6 +267,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput,
       options: RunOptionsSchema.parse(await this.withSourceHosts(actor, body, server.teamId)),
       inputs: stampInputs(body.inputs, actor.userId, this.engine.clock.now()),
+      extraLocks: sourceLocks,
     });
     const scopeParams = scoped ? { scoped: true, kept: scoped.kept, excluded: scoped.excluded } : {};
     await this.event(run.id, actor, "run.created", "info", null, { dryRun: run.dryRun, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length, ...(inPlace ? { inPlace: true } : {}), ...(rebuild.length > 0 ? { rebuild: rebuild.length } : {}), ...scopeParams });
@@ -442,18 +451,34 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: unknown;
       options: unknown;
       inputs: unknown;
+      /** More servers to lock with the targets: the Tugra servers that are the source hosts of a copy run. */
+      extraLocks?: readonly string[];
     },
   ): Promise<RunRow> {
     const steps = stepKeysForMode(f.mode as RunMode).map((key) => ({ key, idx: STEP_MANIFEST[key].idx, kind: STEP_MANIFEST[key].kind, rollbackClass: STEP_MANIFEST[key].rollback }));
     try {
       return await this.store.create(
-        { ...f, actorId: actor.userId, activeKey: f.dryRun ? null : activeKeyFor(f.targetServerId), lockServerIds: lockServerIdsFor(f, f.dryRun) },
+        { ...withoutExtraLocks(f), actorId: actor.userId, activeKey: f.dryRun ? null : activeKeyFor(f.targetServerId), lockServerIds: f.dryRun ? [] : [...new Set([...lockServerIdsFor(f, false), ...(f.extraLocks ?? [])])] },
         steps,
         f.dryRun ? "RUNNING" : "QUEUED",
       );
     } catch (e) {
       if (e instanceof ServerHasLiveRunError) throw conflict("server-has-live-run");
       throw e;
+    }
+  }
+
+  /**
+   * The Tugra servers that are the source hosts of a copy run (the machines whose Coolify writers FREEZE stops), the targets left out. Best
+   * effort: a port that cannot tell, or a source server with no Tugra server, locks nothing more (CUTOVER's own checks stay the guard).
+   */
+  private async sourceLockIds(actor: RunActor, body: CreateMigrationRunInput, targets: readonly string[]): Promise<string[]> {
+    if (!this.imp.sourceHosts) return [];
+    try {
+      const hosts = await this.imp.sourceHosts(actor.userId, { sessionId: body.sessionId, sourceKind: body.sourceKind, ...(body.scope ? { scope: body.scope } : {}) });
+      return [...new Set(hosts.map((h) => h.tugraServerId).filter((id): id is string => !!id && !targets.includes(id)))];
+    } catch {
+      return [];
     }
   }
 

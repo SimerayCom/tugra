@@ -246,11 +246,13 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   async serverBusy(serverId: string, exceptRunId?: string): Promise<boolean> {
-    const [takeovers, runs] = await Promise.all([
+    const [takeovers, runs, locks] = await Promise.all([
       this.prisma.coolifyTakeover.count({ where: { serverId, status: { in: LIVE_TAKEOVER }, ...(exceptRunId ? { OR: [{ runId: null }, { runId: { not: exceptRunId } }] } : {}) } }),
       this.prisma.migrationRun.count({ where: { targetServerId: serverId, status: { in: [...LIVE_RUN] }, ...(exceptRunId ? { id: { not: exceptRunId } } : {}) } }),
+      // another open run that locks this machine without targeting it: a copy run whose source host it is (its FREEZE stops Coolify's writers here)
+      this.prisma.migrationRunServerLock.count({ where: { serverId, run: { targetServerId: { not: serverId }, ...(exceptRunId ? { id: { not: exceptRunId } } : {}) } } }),
     ]);
-    return takeovers + runs > 0;
+    return takeovers + runs + locks > 0;
   }
 
   async runLive(runId: string): Promise<boolean> {
