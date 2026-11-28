@@ -4,8 +4,8 @@
 # tugra_restore_rb_vx*) and app-moves staging dirs whose ids are in the LAB hub's database (scope.mjs). It refuses to run
 # on a host that is not disposable (CI=true, or LAB_I_UNDERSTAND_DESTRUCTIVE=1).
 set -uo pipefail
-# shellcheck source=fleet.sh
-. "$(dirname "${BASH_SOURCE[0]}")/fleet.sh"
+# shellcheck source=coolify-box.sh
+. "$(dirname "${BASH_SOURCE[0]}")/coolify-box.sh"
 lab_guard_destructive
 # the lab's ids come from the lab database: read them BEFORE the compose stack goes away
 owned_volumes="$(lab_owned volumes 2>/dev/null)"
@@ -19,6 +19,8 @@ docker rm -f lab-agent lab-agent-b lab-registry labsrc labsrc2 labsrc3 labsrc4 l
 if docker inspect -f '{{.Config.Image}}' tugra-agent 2>/dev/null | grep -qF "${LAB_IMAGE}"; then docker rm -f tugra-agent >/dev/null 2>&1; docker volume rm -f tugra-agent-data >/dev/null 2>&1; fi
 docker rmi -f lab-u2604-tools >/dev/null 2>&1
 fleet_cleanup
+# the Coolify-shaped estate of L17/L18: the docker-in-docker boxes, the installed agents, what the takeover made (tugra-proxy, tugra_db_*), /data/coolify
+cb_cleanup >/dev/null 2>&1
 docker compose -p tugralab -f "$LAB_ROOT/docker-compose.dev.yml" down -v >/dev/null 2>&1
 for v in $owned_volumes; do docker volume rm -f "$v" >/dev/null 2>&1; done
 for d in $owned_dirs; do rm -rf "/etc/tugra/app-moves/$d" 2>/dev/null || sudo rm -rf "/etc/tugra/app-moves/$d" 2>/dev/null || true; done

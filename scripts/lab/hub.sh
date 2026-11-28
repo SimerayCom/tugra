@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # The lab hub as its own restartable process (L2 kills and restarts it mid-part and mid-apply).
 #   hub.sh start|stop|kill|restart|status [KEY=VALUE ...]
+# `--root DIR` runs the hub from ANOTHER built checkout (DIR/apps/hub-api/dist/main.js: the previous release, for the upgrade-then-retry scenario) and
+# remembers it in $LAB_DIR/hub.root; `--current` goes back to this checkout. The database, the signing key and every setting stay the same, so a restart
+# onto the new build against the hub database the old build wrote is exactly what an upgrade is.
 # KEY=VALUE pairs are persisted in $LAB_DIR/hub.extra.env and apply to every later start (e.g. MIGRATION_RELAY_CONCURRENCY=1);
 # `hub.sh reset-extra` clears them. The base environment is $LAB_DIR/hub.env (written by up.sh).
 set -euo pipefail
@@ -12,6 +15,18 @@ LOGFILE="$LAB_DIR/hub.log"
 EXTRA="$LAB_DIR/hub.extra.env"
 
 cmd="${1:-status}"; shift || true
+ROOTFILE="$LAB_DIR/hub.root"
+# --root DIR / --current may come before the KEY=VALUE pairs
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --root) shift; [ -f "${1:-}/apps/hub-api/dist/main.js" ] || lab_die "hub.sh --root: no built hub in ${1:-?}/apps/hub-api/dist"; printf '%s\n' "$(cd "$1" && pwd)" >"$ROOTFILE"; shift ;;
+    --current) rm -f "$ROOTFILE"; shift ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+hub_root() { if [ -s "$ROOTFILE" ]; then cat "$ROOTFILE"; else printf '%s' "$LAB_ROOT"; fi; }
 
 running() { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 
@@ -31,15 +46,15 @@ save_extra() {
 start() {
   running && { lab_log "hub already running (pid $(cat "$PIDFILE"))"; return 0; }
   [ -f "$LAB_DIR/hub.env" ] || lab_die "no $LAB_DIR/hub.env: run up.sh first"
-  [ -f "$LAB_ROOT/apps/hub-api/dist/main.js" ] || lab_die "hub is not built: pnpm --filter @tugra/hub-api build"
+  [ -f "$(hub_root)/apps/hub-api/dist/main.js" ] || lab_die "hub is not built: pnpm --filter @tugra/hub-api build"
   (
     set -a
     # shellcheck disable=SC1091
     . "$LAB_DIR/hub.env"
     [ -f "$EXTRA" ] && . "$EXTRA"
     set +a
-    cd "$LAB_ROOT/apps/hub-api"
-    echo "--- hub start $(date -u +%FT%TZ)" >>"$LOGFILE"
+    cd "$(hub_root)/apps/hub-api"
+    echo "--- hub start $(date -u +%FT%TZ) from $(hub_root)" >>"$LOGFILE"
     nohup node dist/main.js >>"$LOGFILE" 2>&1 &
     echo $! >"$PIDFILE"
   )
