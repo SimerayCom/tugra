@@ -1,5 +1,5 @@
 import type { SourcePlacement } from "@tugra/shared";
-import { checkPlacements, scopesOfRuns, deriveCampaignStatus, inPlaceLock, newCampaignLabel, placementViews, planCampaign, refsOfRun, serverMapOfRun, suggestedPlacement, withRebuild, type PlacementHostFact, type PlacementTarget } from "./campaign-plan";
+import { checkPlacements, crossServerLinks, scopesOfRuns, deriveCampaignStatus, inPlaceLock, newCampaignLabel, placementViews, planCampaign, refsOfRun, serverMapOfRun, suggestedPlacement, withRebuild, type PlacementHostFact, type PlacementTarget } from "./campaign-plan";
 
 const fact = (o: Partial<PlacementHostFact> & { ref: string }): PlacementHostFact => ({
   name: o.ref,
@@ -288,5 +288,26 @@ describe("scopesOfRuns", () => {
   });
   it("a run with nothing picked is refused with its server", () => {
     expect(scopesOfRuns(runs, plan, new Set(["app:a:one", "app:a:two"]))).toEqual({ ok: false, code: "placement_scope_empty", ref: "b" });
+  });
+});
+
+describe("crossServerLinks: apps that use a database on another server of the move", () => {
+  const plan = {
+    items: [
+      { itemRef: "app:A:shop", kind: "app", name: "shop", dependsOn: ["database:B:orders", "database:A:cache"] },
+      { itemRef: "database:A:cache", kind: "database", name: "cache" },
+      { itemRef: "database:B:orders", kind: "database", name: "orders-db" },
+      { itemRef: "app:B:api", kind: "app", name: "api", dependsOn: ["database:B:orders"] },
+    ],
+  };
+  const run = (ref: string, wave: number) => ({ sourceServerRef: ref, kind: "in-place" as const, targetServerId: `srv-${ref}`, topology: "swap-proxy" as const, wave });
+
+  it("names an app whose database is on another server switched in another run; a link on the same server is not one", () => {
+    expect(crossServerLinks(plan, [run("A", 0), run("B", 1)])).toEqual([{ itemRef: "app:A:shop", name: "shop", serverRef: "A", usesRef: "database:B:orders", usesName: "orders-db", usesServerRef: "B" }]);
+  });
+
+  it("servers moved in one run, or a server not in this move, are no link", () => {
+    expect(crossServerLinks(plan, [{ ...run("A", 0), sourceServerRefs: ["A", "B"], kind: "other-server", topology: "two-box" }])).toEqual([]);
+    expect(crossServerLinks(plan, [run("A", 0)])).toEqual([]);
   });
 });

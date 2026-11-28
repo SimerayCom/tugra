@@ -97,6 +97,14 @@ describe("the launch page of a same-machine takeover shows only what applies", (
     expect(within(f).getAllByText(/Apps reuse Coolify's image \(default\)/)).toHaveLength(3);
   });
 
+  it("names an app that uses a database on another server of the move, and what to check after that server switches", async () => {
+    vi.spyOn(api, "planCampaign").mockResolvedValue({ planHash: "a".repeat(32), views: [], runs: threeRuns, failure: null, links: [{ itemRef: "app:s1:shop", name: "shop", serverRef: "s1", usesRef: "database:s2:orders", usesName: "orders-db", usesServerRef: "s2" }] });
+    mount();
+    const note = await screen.findByTestId("campaign-links");
+    expect(note.textContent).toContain("shop on Alpha uses orders-db on Beta");
+    expect(note.textContent).toContain("right after Beta switches, open shop");
+  });
+
   it("fills the certificate email from the instance, wants one, and says why the button is off without it", async () => {
     vi.spyOn(api, "getInstanceSettings").mockRejectedValue(new Error("forbidden"));
     mount();

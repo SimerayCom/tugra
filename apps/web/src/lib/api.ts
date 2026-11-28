@@ -3156,4 +3156,6 @@ export interface CampaignPreview {
   /** The same runs per Tugra team (one campaign each). Absent from an older hub. */
   teams?: CampaignTeamPlan[] | null;
   failure: { code: string; ref?: string; withRef?: string; reason?: string } | null;
+  /** Apps of one server that use a database or service of another server the campaign moves at another time. Absent from an older hub. */
+  links?: Array<{ itemRef: string; name: string; serverRef: string; usesRef: string; usesName: string; usesServerRef: string }>;
 }

@@ -13,7 +13,7 @@ import type { RunScope } from "../migration-runs/core/dto";
 import { resolveScope } from "../migration-runs/core/run-scope";
 import { CoolifyInPlaceService } from "../coolify-inplace/coolify-inplace.service";
 import { CampaignFactsService, type CampaignFacts } from "./campaign-facts.service";
-import { checkPlacements, deriveCampaignStatus, newCampaignLabel, placementViews, planTeams, refsOfRun, scopesOfRuns, serverMapOfRun, serviceChoicesOfRun, type PlacementCheck } from "./campaign-plan";
+import { checkPlacements, crossServerLinks, deriveCampaignStatus, type CrossServerLink, newCampaignLabel, placementViews, planTeams, refsOfRun, scopesOfRuns, serverMapOfRun, serviceChoicesOfRun, type PlacementCheck } from "./campaign-plan";
 import type { CampaignCreateInput, CampaignPlanInput } from "./dto";
 
 const OWNER_ONLY: Role[] = [Role.OWNER];
@@ -27,6 +27,8 @@ export interface CampaignPreview {
   teams: CampaignTeamPlan[] | null;
   /** Set when it is not: a stable code the screen names, the source server it is about and the reason a lock gives. */
   failure: PlacementFailure | null;
+  /** Apps of one server that use a database or service of another server this campaign moves at another time (names and refs only). */
+  links?: CrossServerLink[];
 }
 
 /** A refused placement: the stable code, the source server it is about (and the other one of a shared target), and the reason a lock gives. */
@@ -38,7 +40,7 @@ export interface PlacementFailure {
 }
 
 /** What a placement turned into before anything is written: the runs per team, each run's scope, or why it was refused. */
-type Resolved = { ok: true; planned: Extract<ReturnType<typeof planTeams>, { ok: true }>["teams"]; scopes: Map<CampaignRunPlan, RunScope> } | { ok: false; failure: PlacementFailure };
+type Resolved = { ok: true; planned: Extract<ReturnType<typeof planTeams>, { ok: true }>["teams"]; scopes: Map<CampaignRunPlan, RunScope>; inScope: ReadonlySet<string> | null } | { ok: false; failure: PlacementFailure };
 
 /**
  * Campaigns of guided runs (Coolify hub takeover, lane E): one placement over the source servers of a Coolify session, turned into a
@@ -68,7 +70,8 @@ export class MigrationCampaignsService {
     if (!check.ok) return { planHash: facts.planHash, views, runs: null, teams: null, failure: failureOf(check) };
     const resolved = await this.resolve(userId, input, check, facts);
     if (!resolved.ok) return { planHash: facts.planHash, views, runs: null, teams: null, failure: resolved.failure };
-    return { planHash: facts.planHash, views, runs: resolved.planned.flatMap((t) => t.runs), teams: resolved.planned, failure: null };
+    const runs = resolved.planned.flatMap((t) => t.runs);
+    return { planHash: facts.planHash, views, runs, teams: resolved.planned, failure: null, links: crossServerLinks(facts.plan, runs, resolved.inScope) };
   }
 
   /** The placement screen's rows for a session, with no choice made yet. */
@@ -209,7 +212,7 @@ export class MigrationCampaignsService {
       const refused = await this.inplace.startRefusal(userId, run.targetServerId);
       if (refused) return { ok: false, failure: { code: refused === "takeover_server_busy" ? "placement_takeover_busy" : "placement_tugra_proxy_in_use", ref: run.sourceServerRef } };
     }
-    return { ok: true, planned: planned.teams, scopes: scoped.scopes };
+    return { ok: true, planned: planned.teams, scopes: scoped.scopes, inScope };
   }
 
   private async runsOf(row: { teamId: string; label: string }): Promise<CampaignRunRow[]> {

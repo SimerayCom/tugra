@@ -310,3 +310,40 @@ export function deriveCampaignStatus(stored: CampaignStatus, runStatuses: readon
   if (runStatuses.some((s) => FAILED_RUN.has(s) || s === "COMPLETED")) return "paused";
   return "draft";
 }
+
+/** An app (or service) of one server that uses a database or service of another server of the same move: the two switch at different times. */
+export interface CrossServerLink {
+  itemRef: string;
+  name: string;
+  serverRef: string;
+  usesRef: string;
+  usesName: string;
+  usesServerRef: string;
+}
+
+/**
+ * The links between servers the plan knows (an item's `dependsOn` naming an item on another source server), for the servers this placement
+ * moves in different runs. The swap of the server that holds the database checks only its own apps; the owner is told which app on which
+ * server to look at after that switch. Names and refs only. A link the plan does not record (a public port written in a variable) is not seen.
+ */
+export function crossServerLinks(plan: ScopePlan, runs: readonly CampaignRunPlan[], inScope: ReadonlySet<string> | null = null): CrossServerLink[] {
+  const runOf = new Map<string, number>();
+  runs.forEach((r, i) => {
+    for (const ref of refsOfRun(r)) runOf.set(ref, i);
+  });
+  const byRef = new Map(plan.items.map((i) => [i.itemRef, i] as const));
+  const out: CrossServerLink[] = [];
+  for (const it of plan.items) {
+    if (it.kind !== "app" && it.kind !== "service") continue;
+    if (inScope && !inScope.has(it.itemRef)) continue;
+    const host = hostOfItemRef(it.itemRef);
+    for (const d of it.dependsOn ?? []) {
+      const dep = byRef.get(d);
+      if (!dep || (dep.kind !== "database" && dep.kind !== "service")) continue;
+      const depHost = hostOfItemRef(d);
+      if (depHost === host || runOf.get(depHost) === undefined || runOf.get(host) === undefined || runOf.get(depHost) === runOf.get(host)) continue;
+      out.push({ itemRef: it.itemRef, name: it.name, serverRef: host, usesRef: d, usesName: dep.name, usesServerRef: depHost });
+    }
+  }
+  return out.slice(0, 100);
+}

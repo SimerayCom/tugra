@@ -13,6 +13,10 @@
     "agent_missing": "This server has no Tugra agent yet."
   },
   "campaign": {
+    "links": {
+      "title": "Some apps use a database on another server of this move",
+      "item": "{app} on {server} uses {db} on {dbServer}. {dbServer} switches at another time than {server}: right after {dbServer} switches, open {app} and check that it still works."
+    },
     "title": "Campaign",
     "status": {
       "draft": "Not started",
