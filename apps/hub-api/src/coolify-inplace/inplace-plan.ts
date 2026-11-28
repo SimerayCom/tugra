@@ -143,29 +143,7 @@ export function mapDbMounts(
   return { volumes, issues: [...new Set(issues)] };
 }
 
-/**
- * The same image, spelled the same way docker would (the default registry and the implicit `latest` do not make two images different).
- * A record pinned to the exact image (`repo:tag@sha256:...`) is the same image as the container that runs `repo:tag`: the digest is
- * what the pin adds, never a difference. When both sides carry a digest they must agree.
- */
-export const sameImageRef = (a: string, b: string): boolean => {
-  const [ra, da] = splitDigest(normImage(a));
-  const [rb, db] = splitDigest(normImage(b));
-  return ra === rb && (da === null || db === null || da === db);
-};
-function splitDigest(ref: string): [string, string | null] {
-  const at = ref.indexOf("@");
-  return at < 0 ? [ref, null] : [ref.slice(0, at), ref.slice(at + 1)];
-}
-function normImage(ref: string): string {
-  let r = ref.trim().toLowerCase().replace(/^docker\.io\//, "").replace(/^library\//, "");
-  if (!r.includes("@") && !/:[^/]+$/.test(r)) r += ":latest";
-  if (r.includes("@")) {
-    const [repo, digest] = [r.slice(0, r.indexOf("@")), r.slice(r.indexOf("@"))];
-    return /:[^/]+$/.test(repo) ? r : `${repo}:latest${digest}`;
-  }
-  return r;
-}
+export { sameImageRef } from "../databases/db-run-spec";
 
 /** Tugra's versioned tag for the adopted image: `tugra_<appId>:<deploymentId>` (the tag the rollback path runs). */
 export const adoptTagFor = (appId: string, deploymentId: string): string => `tugra_${appId}:${deploymentId}`;
@@ -335,7 +313,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     name: i.name,
     ...(i.appId ? { appId: i.appId } : {}),
     ...(iconKey ? { iconKey } : {}),
-    ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}), ...(i.login ? { login: i.login } : {}) } : {}),
+    ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}), ...(i.login ? { login: i.login } : {}), ...(i.spec ? { spec: i.spec } : {}) } : {}),
     ...(i.kind === "service" ? { kind: i.kind, members: memberViews(i.members ?? []) } : {}),
     buildMode: i.buildMode,
     ...(i.state === "skipped" ? { skipped: true } : {}),

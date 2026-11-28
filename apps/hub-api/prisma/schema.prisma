@@ -2077,6 +2077,9 @@ model Database {
   // Extra DNS names the container answers to on the database network (docker --network-alias). A move from Coolify sets the name Coolify's
   // container answered to (its resource uuid), so a connection string that still holds it keeps resolving. Empty = only the container name.
   networkAliases          String[]          @default([])
+  // Encrypted JSON of the run spec an in-place takeover recorded from the container the source ran (command, entrypoint, env, user, health check,
+  // read-only mounts): the container is created from it whenever Tugra (re)creates it, so a move changes nothing the database runs with. Null = Tugra's own.
+  runSpecEnc              String?
   tags                    String[]          @default([])
   backups                 Backup[]
   baseBackups             BaseBackup[]
