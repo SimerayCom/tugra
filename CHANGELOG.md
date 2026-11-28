@@ -8,6 +8,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
+- **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
+  cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup
+  would have removed it. It is now taken over like any other app: same image, data, variables and restart policy, never started beside
+  Coolify's copy (it would work twice), stopped on Coolify's side and started under Tugra at the switch after the databases it uses, then
+  checked by its container (running, healthy, steady on two polls). One that does not come up puts the whole switch back and is named. A
+  compose service with no domain is switched the same way, a server with only such apps no longer fails at the switch, and a give-back
+  stops Tugra's copy before Coolify's starts. A run that was planned before this and waits for approval is planned again at the cutover and
+  told, by name, which app is now included before anything is switched.
 
 ## [0.1.0-beta.41] - 2026-11-28
 

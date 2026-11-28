@@ -22,6 +22,7 @@ import {
   cleanCommit,
   ctrsOf,
   hasCtrs,
+  isWorker,
   stopCtrs,
   domainsOf,
   certWorkLeft,
@@ -321,10 +322,6 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const skip = (...issues: TakeoverItem["issues"]): void => {
         items.push({ ...base, state: "skipped", issues });
       };
-      if (hosts.length === 0) {
-        skip("no_domain");
-        continue;
-      }
       const list = byRef.get(a.itemRef) ?? [];
       if (list.length === 0) {
         skip("container_absent");
@@ -345,7 +342,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (!declineExclusive) throw unprocessable("takeover_rebuild_needs_side_by_side", { itemRef: a.itemRef });
         declined = true;
       }
-      items.push({ ...base, ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, exclusive: m.exclusive });
+      // an app with no domain has nothing to probe, and a rebuild is built and started beside Coolify's copy: a worker would run twice. It reuses the image.
+      if (rebuild.has(a.itemRef) && hosts.length === 0) declined = true;
+      items.push({ ...base, ...(hosts.length === 0 ? { ready: "pending" as const } : {}), ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, exclusive: m.exclusive });
     }
     const dbItems = await this.readDbItems(teamId, serverId, dbs, byRef, detail);
     items.push(...dbItems);
@@ -544,6 +543,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * switch. Judged from the app's environment (names only, never values kept); an environment that cannot be read counts as talking to it.
    */
   private async markAfterSwitch(items: TakeoverItem[]): Promise<void> {
+    // an app or a service with no domain (a worker, a cron runner, a bot) is never started beside Coolify's copy: it would run twice, and what it does
+    // (jobs, messages) would be done twice. It is stopped on Coolify's side and started under Tugra at the switch, like one that talks to a switched database.
+    for (const i of items) if (i.kind !== "database" && i.state !== "skipped" && !i.exclusive && i.domains.length === 0) i.afterSwitch = true;
     const dbs = items.filter((i) => i.kind === "database" && i.state !== "skipped");
     if (dbs.length === 0) return;
     const needles = dbs.flatMap((i) => [dbContainerName({ id: i.appId }), ...(i.uuid ? [i.uuid] : [])]);
@@ -1026,6 +1028,29 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   /**
+   * After the switch: is Tugra's copy of each app with no domain up? Judged like the apps beside Coolify's copy are before it: running, healthy
+   * where it has a health check and the same on two polls 5 s apart (a crash-looping container is "running" for an instant). A container that
+   * exited ends the wait for it at once. Marks each `ready` `ok` or `failed`; a look the host could not give counts as not ready, never as a pass.
+   */
+  private async waitWorkers(serverId: string, workers: TakeoverItem[]): Promise<void> {
+    const nameOf = (i: TakeoverItem): string => containerName({ id: i.appId });
+    const order = workers.map(nameOf);
+    let prev: MemberProbe[] | null = null;
+    let verdict: { ready: boolean; notReady: string[]; dead: string[] } = { ready: false, notReady: order, dead: [] };
+    for (let n = 0; n < APP_READY_POLLS; n++) {
+      const probes = await this.run(serverId, buildAppReadyScript(order), parseAppReady);
+      if (probes) {
+        const cur: MemberProbe[] = probes.map((p) => ({ service: p.name, ...p }));
+        verdict = judgeReady(prev, cur, order);
+        prev = cur;
+        if (verdict.ready || verdict.dead.length > 0) break;
+      }
+      await this.world.sleep(READY_POLL_MS);
+    }
+    for (const i of workers) i.ready = verdict.notReady.includes(nameOf(i)) ? "failed" : "ok";
+  }
+
+  /**
    * What Coolify serves now (the yardstick, fetched twice so a page that changes every time is known) and, for the apps that run alongside,
    * what Tugra's proxy answers on its own address, once the app is up. A domain that does not pass is tested again with a growing pause, and
    * again on the run's next call, until the window after the app came up is over: only then it is `failed`, with what each side answered.
@@ -1131,16 +1156,19 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     await this.setStatus(row, "SWAPPING", null);
     const active = items.filter((i) => i.state === "prepared");
     const ex = active.filter((i) => i.exclusive && hasCtrs(i));
+    // everything that is stopped on Coolify's side and started under Tugra at the switch: what shares data with Coolify's copy, what talks to a
+    // switched database, and what has no domain (a worker, a cron runner, a bot: it is never run beside Coolify's copy, or it would work twice)
+    const sw = active.filter((i) => (i.exclusive || i.afterSwitch) && hasCtrs(i));
 
     // 1. apps that share data with Coolify's copy: its restart policy first, then stop it, then start Tugra's on the same data. The apps that
     // write to a switched database go quiet FIRST, and the yardstick of each database is read again once they are quiet and before the
     // database itself stops: what the test read days ago is stale (the apps kept writing, the owner took time to approve). A service is
     // switched as a whole: its containers stop dependents first and its database-like containers last, and start through the compose app.
-    if (ex.length > 0) {
+    // Coolify's copy of every one of them is stopped before Tugra's starts: nothing ever runs twice.
+    if (sw.length > 0) {
       const dbs = ex.filter((i) => i.kind === "database");
-      const svcs = ex.filter((i) => i.kind === "service");
-      const quiet = active.filter((i) => i.afterSwitch && !i.exclusive && hasCtrs(i));
-      const first = [...ex.filter((i) => i.kind !== "database" && i.kind !== "service").flatMap((i) => stopCtrs(i)), ...quiet.flatMap((i) => stopCtrs(i)), ...svcs.flatMap((i) => stopCtrs(i, "rest"))];
+      const svcs = sw.filter((i) => i.kind === "service");
+      const first = [...sw.filter((i) => i.kind !== "database" && i.kind !== "service").flatMap((i) => stopCtrs(i)), ...svcs.flatMap((i) => stopCtrs(i, "rest"))];
       const last = [...dbs.flatMap((i) => stopCtrs(i)), ...svcs.flatMap((i) => stopCtrs(i, "db"))];
       // written BEFORE the first policy change: a partial failure below must still give every recorded policy back
       rb.exclusiveStopped = true;
@@ -1225,9 +1253,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
     // 2. Coolify's certificates as the fallback, before Tugra's proxy takes the ports
     const hosts = domainsOf(active).map((d) => d.host);
-    const fb = await this.run(server.id, buildFallbackInstallScript({ hosts }), (o) => parseFallbackInstall(o, hosts), { hostNamespaces: true });
+    // a server whose apps have no domain at all (only workers) has no certificate to carry
+    const fb = hosts.length === 0 ? null : await this.run(server.id, buildFallbackInstallScript({ hosts }), (o) => parseFallbackInstall(o, hosts), { hostNamespaces: true });
     // the store could not be read (or the host could not be entered): every host then serves the proxy's default certificate until a new one is issued, and the audit row says so
-    const fallbackUnread = fb ? hosts.filter((h) => fb.get(h)?.outcome === "noacme").length : hosts.length;
+    const fallbackUnread = hosts.length === 0 ? 0 : fb ? hosts.filter((h) => fb.get(h)?.outcome === "noacme").length : hosts.length;
     const now = this.world.now().toISOString();
     for (const i of active) {
       for (const d of i.domains) {
@@ -1255,6 +1284,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
     const st = await swapHostState(this.host, server.id, plan.proxy.containerId);
     if (!st || st.target !== "running" || !targetPublishesWeb(st) || st.sourceRunning === true) return this.abandon(userId, row, items, "swap_start_failed");
+
+    // an app with no domain has nothing to probe: it is judged by its container (up, healthy where it has a health check, the same on two polls);
+    // one that does not come up puts the whole switch back, and the failure names it
+    const workers = active.filter((i) => isWorker(i) && hasCtrs(i));
+    if (workers.length > 0) {
+      await this.waitWorkers(server.id, workers);
+      await this.saveItems(row.id, items);
+      if (workers.some((i) => i.ready !== "ok")) return this.abandon(userId, row, items, "app_not_ready");
+    }
 
     for (const i of active) i.state = "switched";
     await this.saveItems(row.id, items);
@@ -1537,7 +1575,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         // for good if the containers were removed (a cleanup, a manual prune). Nothing is stopped then and the failure is shown.
         const here = parseContainerDetail((await this.world.exec(serverId, buildContainerDetailScript(list.map((c) => ({ id: c.id, name: c.name, image: c.image }))), HOST_T)).output, ids);
         if (!here || ids.some((x) => !here.has(x))) return { ok: false, step: "coolify_containers_gone" };
-        for (const i of ex.filter((x) => x.exclusive)) await (i.kind === "database" ? this.world.stopDatabase(userId, i.appId) : this.world.stopApp(userId, i.appId));
+        // every switched copy, not only the ones that share data: an app with no domain would otherwise work twice for the moment Coolify's starts
+        for (const i of ex) await (i.kind === "database" ? this.world.stopDatabase(userId, i.appId) : this.world.stopApp(userId, i.appId));
         const pol = parsePolicy((await this.world.exec(serverId, buildRestartPolicyScript(list.map((c) => ({ id: c.id, name: c.name, image: c.image, policy: c.restart }))), HOST_T)).output, ids);
         if (ids.some((x) => pol.get(x) !== "ok")) return { ok: false, step: "coolify_policy" };
         const start = parseStartOutput((await this.world.exec(serverId, buildSourceStartScript(list), HOST_T)).output, ids);
@@ -1590,6 +1629,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
           m.ready = "pending";
           if (m.dbVerify) m.dbVerify = { level: m.dbVerify.level, state: "pending" };
         }
+        if (i.ready === "ok") i.ready = "pending"; // a "failed" stays: it is what names the app that did not come up
         for (const d of i.domains) {
           d.cert = "pending";
           d.finalCheck = "pending";
@@ -1618,6 +1658,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       throw new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason: carry.state, apps: carry.apps.join(", ").slice(0, 200) });
     }
     let row = await this.rowOfRun(input.runId);
+    // a takeover planned before apps with no domain were part of it left them out ("no_domain"): nothing was switched yet, so it is put back and
+    // planned again, and the new plan carries them (a worker left under Coolify would lose its database the moment the databases switch)
+    if (row && (row.status === "PLANNED" || row.status === "TESTING") && this.itemsOf(row).some((i) => i.state === "skipped" && i.issues.includes("no_domain"))) {
+      await this.runGiveBack(userId, input.runId);
+      row = await this.rowOfRun(input.runId);
+      if (row && row.status !== "GIVEN_BACK") throw new ConflictException({ statusCode: 409, message: "takeover_plan_stale", code: "takeover_plan_stale" });
+    }
     // a reversed takeover (given back, or one the swap itself put back) is never tested again: the run plans a new one
     const spent = !row || row.status === "GIVEN_BACK" || (row.status === "FAILED" && this.itemsOf(row).some((i) => i.state === "given-back"));
     if (spent) {

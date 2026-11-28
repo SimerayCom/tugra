@@ -70,7 +70,7 @@
     "container_changed": "Coolify's container changed while it was read. Plan again.",
     "volume_unmapped": "This app writes to a volume Tugra's copy of the app does not declare. Add the volume to the app first.",
     "bind_unmapped": "This app writes to a host folder Tugra's copy of the app does not mount. Add the mount to the app first.",
-    "no_domain": "This app has no domain to check.",
+    "no_domain": "This app has no domain. A takeover planned before apps with no domain took part left it out: plan again to include it.",
     "image_missing": "The image Coolify built is no longer on the server.",
     "adopt_failed": "The image could not be reused.",
     "volume_alias_failed": "The data volume could not be shared with Tugra's copy.",
@@ -108,6 +108,7 @@
     "database_login_failed": "A database refused the login it has under Coolify when Tugra started it on its data. Everything was put back.",
     "database_rows_differ": "A database answered with other tables or row counts than before. Everything was put back.",
     "service_not_ready": "A service's containers did not come up ready under Tugra. If this shows after the switch, one container stopped or is not healthy. Give the server back, or check the service.",
+    "app_not_ready": "An app with no domain did not come up ready under Tugra after the switch. Everything was put back.",
     "service_verify_failed": "A database inside a service did not look the same after Tugra took it over. Everything was put back.",
     "swap_error": "Something went wrong inside the switch. Everything was put back.",
     "swap_interrupted": "The hub restarted while the ports were being handed over. Give the server back to Coolify to put everything as it was.",
@@ -194,6 +195,12 @@
     }
   },
   "afterSwitch": "Starts after its database",
+  "worker": "No domain: switched with the others",
+  "workerReady": {
+    "pending": "Container: checked after the switch",
+    "ok": "Container: up",
+    "failed": "Container: did not come up"
+  },
   "needsRun": "A takeover starts from the Import page: choose \"Same machine (proxy swap)\" for this server in the placement step.",
   "needsRunLink": "Open Import"
 }

@@ -3,6 +3,7 @@ import { Role } from "@prisma/client";
 import { CoolifyInPlaceService } from "./coolify-inplace.service";
 import { Box, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
+import type { TakeoverItemView } from "@tugra/shared";
 
 const ACTOR = "u1";
 
@@ -1436,5 +1437,156 @@ describe("settings carried onto an import made before this release", () => {
     expect(t.box.events.filter((e) => e.startsWith("coolify-proxy"))).toEqual([]);
     t.box.carryPendingCount = 0;
     expect((await t.svc.runSwap(ACTOR, "run1")).status).toBe("SWAPPED");
+  });
+});
+
+// ───────────────────────────── apps with no domain (workers) ─────────────────────────────
+
+const worker: BoxApp = { appId: "appwrk", itemRef: "app:s1:wrkuuid", name: "queue-worker", host: "", ctrId: H("e"), ctrName: "wrkuuid-20261125T101010", image: "wrkuuid:eee555" };
+const wItem = (v: { items: TakeoverItemView[] }): TakeoverItemView => v.items.find((i) => i.itemRef === worker.itemRef) as TakeoverItemView;
+
+describe("an app with no domain is part of the takeover", () => {
+  it("is planned like any other app: not left out, no domain to check, switched at the swap and judged by its container", async () => {
+    const t = build({ apps: [web, worker] });
+    const v = await plan(t);
+    expect(wItem(v)).toMatchObject({ afterSwitch: true, ready: "pending", domains: [] });
+    expect(wItem(v).skipped).toBeUndefined();
+    expect(wItem(v).issues).toBeUndefined();
+    expect(v.items.find((i) => i.itemRef === web.itemRef)?.afterSwitch).toBeUndefined();
+  });
+  it("is adopted with its image like the others but never started beside Coolify's copy (it would work twice), and it does not block the swap for lack of a probe", async () => {
+    const t = build({ apps: [web, worker] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(wItem(v)).toMatchObject({ domains: [] });
+    expect([...t.box.tags].some((x) => x.startsWith("tugra_appwrk:"))).toBe(true); // the image was adopted
+    expect(t.box.tugraRunning.has("appwrk")).toBe(false);
+    expect(t.box.events).not.toContain("tugra-app:start:appwrk");
+    expect(t.box.ctrs.get(worker.ctrId)!.running).toBe(true);
+    expect(v.items.find((i) => i.itemRef === web.itemRef)?.domains[0].tempCheck).toBe("ok");
+    expect(v.status).toBe("TESTING");
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).resolves.toMatchObject({ status: "SWAPPED" });
+  });
+  it("with nothing else sharing data, the swap stops Coolify's copy first and then starts Tugra's, then judges it by its container", async () => {
+    const t = build({ apps: [web, worker] });
+    const v = await swapOk(t);
+    expect(v.status).toBe("SWAPPED");
+    const at = (e: string) => t.box.events.indexOf(e);
+    expect(at("coolify-ctr:stop:wrkuuid-20261125T101010")).toBeGreaterThan(-1);
+    expect(at("coolify-ctr:stop:wrkuuid-20261125T101010")).toBeLessThan(at("tugra-app:start:appwrk"));
+    expect(t.box.ctrs.get(worker.ctrId)!.running).toBe(false);
+    expect(t.box.tugraRunning.has("appwrk")).toBe(true);
+    expect(wItem(v)).toMatchObject({ ready: "ok" });
+    expect(t.box.events.filter((e) => e === "appready").length).toBeGreaterThanOrEqual(2); // stable over two polls
+    // the web app that has a domain is not stopped on Coolify's side by this
+    expect(t.box.events).not.toContain("coolify-ctr:stop:webuuid-20261125T101010");
+  });
+  it("starts it after the database it talks to, with Coolify's copy quiet before the database is read and stopped", async () => {
+    const t = withDb({ apps: [web, worker] });
+    t.box.mentions.add("appwrk");
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.events.length = 0;
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    const at = (e: string) => t.box.events.indexOf(e);
+    expect(at("coolify-ctr:stop:wrkuuid-20261125T101010")).toBeLessThan(at("dbfp"));
+    expect(at("coolify-ctr:stop:pguuid")).toBeLessThan(at("tugra-db:start:db1"));
+    expect(at("tugra-db:start:db1")).toBeLessThan(at("tugra-app:start:appwrk"));
+    expect(wItem(v).ready).toBe("ok");
+  });
+  it("one that does not come up puts the swap back, names the app, and Coolify runs it again with Tugra's copy stopped first", async () => {
+    const t = build({ apps: [web, worker] });
+    t.box.appExits.add("appwrk");
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.events.length = 0;
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("FAILED");
+    expect(v.failureCode).toBe("app_not_ready");
+    expect(wItem(v)).toMatchObject({ ready: "failed" });
+    expect(t.box.ctrs.get(worker.ctrId)!.running).toBe(true);
+    expect(t.box.tugraRunning.has("appwrk")).toBe(false);
+    expect(t.box.coolifyProxy.running).toBe(true);
+    const at = (e: string) => t.box.events.indexOf(e);
+    expect(at("tugra-app:stop:appwrk")).toBeLessThan(at("coolify-ctr:start:wrkuuid-20261125T101010")); // never both at once, on the way back either
+  });
+  it("one that keeps starting (never steady) fails the same way after the polls are used", async () => {
+    const t = build({ apps: [web, worker] });
+    t.box.booting.set("appwrk", 10_000);
+    const v = await swapOk(t);
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "app_not_ready" });
+  });
+  it("a rebuild asked for an app with no domain is declined (it would be built and started beside Coolify's copy), the image is reused", async () => {
+    const t = build({ apps: [web, worker] });
+    const v = await t.svc.runPrepare(ACTOR, { runId: "run1", serverId: "srv1", opId: "op1", rebuild: [worker.itemRef] });
+        const item = (await t.svc.runView(ACTOR, "run1")).items.find((i) => i.itemRef === worker.itemRef)!;
+    expect(item).toMatchObject({ buildMode: "reuse-image", rebuildDeclined: true });
+    expect(t.box.events).not.toContain("tugra-app:start:appwrk");
+  });
+  it("a server whose apps have no domain at all (only workers) still switches, has no certificate to carry, and verifies once the workers are up", async () => {
+    const t = build({ apps: [worker] });
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(t.box.fallback.size).toBe(0);
+    expect(wItem(p).ready).toBe("ok");
+    expect((await t.svc.verify(ACTOR, p.id)).status).toBe("VERIFIED");
+  });
+  it("a worker with a data volume is switched like an app that shares data, and judged by its container too", async () => {
+    const t = build({ apps: [web, { ...worker, mounts: [{ type: "volume", source: "wrkuuid-data", dest: "/data", rw: true }], volumes: [{ name: "data", path: "/data" }] }] });
+    const p = await plan(t);
+    expect(wItem(p)).toMatchObject({ exclusive: true, ready: "pending" });
+    await t.svc.test(ACTOR, p.id);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(wItem(v).ready).toBe("ok");
+  });
+  it("is verified only once its container is up, besides the domains", async () => {
+    const t = build({ apps: [web, worker] });
+    const p = await swapOk(t);
+    const v = await t.svc.verify(ACTOR, p.id);
+    expect(v.status).toBe("VERIFIED");
+    (t.rows.get(p.id)!.items as Array<{ itemRef: string; ready: string }>).find((i) => i.itemRef === worker.itemRef)!.ready = "failed";
+    expect((await t.svc.verify(ACTOR, p.id)).status).toBe("SWAPPED");
+  });
+  it("a give-back stops Tugra's copy before Coolify's starts, and a later test starts over", async () => {
+    const t = build({ apps: [web, worker] });
+    const p = await swapOk(t);
+    t.box.events.length = 0;
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("GIVEN_BACK");
+    const at = (e: string) => t.box.events.indexOf(e);
+    expect(at("tugra-app:stop:appwrk")).toBeGreaterThan(-1);
+    expect(at("tugra-app:stop:appwrk")).toBeLessThan(at("coolify-ctr:start:wrkuuid-20261125T101010"));
+    expect(t.box.ctrs.get(worker.ctrId)!.running).toBe(true);
+  });
+  it("a takeover planned before this left the app out: it is put back and planned again with the app in it, before anything is switched", async () => {
+    const t = build({ apps: [web, worker] });
+    const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
+    await t.svc.runPrepare(ACTOR, ids);
+    const first = [...t.rows.values()][0];
+    // what such a takeover looks like in the table: the app skipped for no_domain and never prepared
+    const items = first.items as Array<Record<string, unknown>>;
+    const w = items.find((i) => i.itemRef === worker.itemRef)!;
+    Object.assign(w, { state: "skipped", issues: ["no_domain"], afterSwitch: undefined, ready: undefined, container: null });
+    const v = await t.svc.runPrepare(ACTOR, ids);
+    expect(t.rows.size).toBe(2);
+    expect(first.status).toBe("GIVEN_BACK");
+    expect(v.status).toBe("TESTING");
+    expect(v.items.find((i) => i.itemRef === worker.itemRef)).toMatchObject({ afterSwitch: true });
+    expect(v.items.find((i) => i.itemRef === worker.itemRef)?.skipped).toBeUndefined();
+    expect(t.box.tugraRunning.has("appwrk")).toBe(false);
+  });
+  it("a takeover that is already swapped is never replanned, whatever it says", async () => {
+    const t = build({ apps: [web, worker] });
+    const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
+    await t.svc.runPrepare(ACTOR, ids);
+    await t.svc.runSwap(ACTOR, "run1");
+    const first = [...t.rows.values()][0];
+    (first.items as Array<Record<string, unknown>>).find((i) => i.itemRef === worker.itemRef)!.issues = ["no_domain"];
+    (first.items as Array<Record<string, unknown>>).find((i) => i.itemRef === worker.itemRef)!.state = "skipped";
+    first.status = "SWAPPED";
+    await expect(t.svc.runPrepare(ACTOR, ids)).resolves.toMatchObject({ status: "SWAPPED" });
+    expect(t.rows.size).toBe(1);
   });
 });

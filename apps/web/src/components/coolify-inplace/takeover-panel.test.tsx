@@ -301,6 +301,22 @@ describe("TakeoverPanel", () => {
     // databases are not counted as apps
     expect(screen.getByTestId("takeover-rollup").textContent).toBe("1 apps (0 left out), 1 domains. Tested: 0. Checked after the switch: 1. New certificates: 1.");
   });
+  it("an app with no domain is shown as switched with the others and judged by its container, not as one waiting for a database", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      view("SWAPPED", [item({ itemRef: "app:s:w", name: "queue-worker", afterSwitch: true, ready: "ok", domains: [] }), item({ itemRef: "app:s:w2", name: "cron", afterSwitch: true, ready: "failed", domains: [] })]),
+    ]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("No domain: switched with the others")).toBeTruthy();
+    expect(within(rows[0]).getByText("Container: up")).toBeTruthy();
+    expect(within(rows[0]).queryByText("Starts after its database")).toBeNull();
+    expect(within(rows[1]).getByText("Container: did not come up")).toBeTruthy();
+  });
+  it("an app with no domain does not block taking the ports for lack of a test", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ itemRef: "app:s:w", name: "queue-worker", afterSwitch: true, ready: "pending", domains: [] }), item()])]);
+    mount();
+    expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
+  });
   it("an app that starts after its database does not block taking the ports for lack of a test", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ afterSwitch: true, domains: [dom({ tempCheck: "pending" })] }), item({ itemRef: "database:s:pg", name: "main", kind: "database", exclusive: true, domains: [], verify: { level: "counts", state: "pending" } })])]);
     mount();

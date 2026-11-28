@@ -15,7 +15,7 @@ import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResu
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { approvalValid, chk, iso } from "./run-cutover-logic";
 import { CutoverWorld, type SwapRow } from "./cutover-world.service";
-import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, dbFailureParams, dbLoginBlock, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, afterSwapFindings, isCleanPutBack, planDrift, refusalOf } from "../inplace/inplace-run-logic";
+import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, dbFailureParams, dbLoginBlock, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, activeRefs, afterSwapFindings, isCleanPutBack, planDrift, refusalOf, staleWorkers } from "../inplace/inplace-run-logic";
 
 /** What this step reads of CUTOVER's observation (the handler's own type extends it). */
 export interface InPlaceCutoverObs {
@@ -93,7 +93,12 @@ export class InPlaceCutover {
     // and the fresh plan still being what the owner reviewed: the approval was bound to the first takeover, so a new one that leaves an app out or
     // serves other domains is refused and given back (a transient failure of the app's adoption must never take a site's address away).
     const driftRefused = ctx.step.compensation?.inPlaceDriftRefused === true;
-    if ((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") {
+    // A takeover planned before apps with no domain took part (a live run waiting at VERIFY when this was deployed) left them out: nothing was switched,
+    // so it is planned again with them in, and the same drift check below tells the owner what the new plan has that they never reviewed. A plan that
+    // was being compared when the step stopped (not tested yet, a failed try) is compared the next time too: the swap never rests on an unchecked plan.
+    const stale = st.status === "TESTING" && staleWorkers(st).length > 0;
+    const driftPending = ctx.step.compensation?.inPlaceDriftPending === true && st.status === "TESTING";
+    if (((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") || stale || driftPending) {
       const verify = ctx.stepState("VERIFY");
       if (verify.status !== "PASSED") throw new StepFailure("cutover.verify-not-passed", {}, false);
       // the owner's "Try again" is the go-ahead for the same reviewed plan (the drift check below refuses any other): an approval that stood when the first
@@ -104,7 +109,9 @@ export class InPlaceCutover {
       // the hosts the reviewed takeover served, remembered from the first retry on (a refused plan is given back and must not become the reference)
       const kept = ctx.step.compensation?.inPlaceReviewedHosts;
       const reviewedHosts = Array.isArray(kept) ? (kept as unknown[]).map(String) : activeHosts(st);
-      if (!Array.isArray(kept)) await ctx.recordCompensation({ inPlaceReviewedHosts: reviewedHosts });
+      const keptApps = ctx.step.compensation?.inPlaceReviewedApps;
+      const reviewedApps = Array.isArray(keptApps) ? (keptApps as unknown[]).map(String) : activeRefs(st);
+      if (!Array.isArray(kept) || !Array.isArray(keptApps) || !driftPending) await ctx.recordCompensation({ inPlaceReviewedHosts: reviewedHosts, inPlaceReviewedApps: reviewedApps, inPlaceDriftPending: true });
       await ctx.assertLease();
       try {
         st = await this.port.runPrepare(ctx.actor.userId, { runId: run.id, serverId: run.targetServerId, opId: run.opId as string, rebuild: run.options.rebuild ?? [] });
@@ -118,10 +125,11 @@ export class InPlaceCutover {
       const dbLogin = dbLoginBlock(st);
       if (dbLogin) throw new StepFailure("cutover.inplace-db-login", { database: dbLogin.database, issue: dbLogin.issue }, true);
       if (st.status !== "TESTING" || !st.gate.ok || st.pending > 0) throw new StepFailure("cutover.inplace-not-tested", {}, true);
-      const drift = planDrift(reviewedHosts, st, verify.approval?.acks ?? []);
-      if (drift.apps.length > 0 || drift.hosts.length > 0) {
-        // the new takeover is not what the owner approved: put it back so nothing waits half-tested, and let the owner try again or undo
-        await ctx.recordCompensation({ inPlaceDriftRefused: true });
+      const drift = planDrift(reviewedHosts, st, verify.approval?.acks ?? [], reviewedApps);
+      if (drift.apps.length > 0 || drift.hosts.length > 0 || drift.added.length > 0) {
+        // the new takeover is not what the owner approved: put it back so nothing waits half-tested, and let the owner try again or undo.
+        // An app it now has that the reviewed one did not is told by name, once: the owner's "Try again" after reading it accepts the new plan.
+        await ctx.recordCompensation({ inPlaceDriftRefused: true, inPlaceDriftPending: true, ...(drift.added.length > 0 ? { inPlaceReviewedApps: activeRefs(st) } : {}) });
         await ctx.assertLease();
         let back: RunTakeoverState | null;
         try {
@@ -131,9 +139,9 @@ export class InPlaceCutover {
           throw new StepFailure("cutover.inplace-give-back-failed", {}, false);
         }
         if (back && back.status !== "GIVEN_BACK") throw new StepFailure("cutover.inplace-give-back-failed", { status: back.status }, false);
-        throw new StepFailure("cutover.inplace-plan-changed", { apps: drift.apps.slice(0, 20).join(", ") || "-", hosts: drift.hosts.slice(0, 20).join(", ") || "-" }, true);
+        throw new StepFailure("cutover.inplace-plan-changed", { apps: drift.apps.slice(0, 20).join(", ") || "-", hosts: drift.hosts.slice(0, 20).join(", ") || "-", added: drift.added.slice(0, 20).join(", ") || "-" }, true);
       }
-      if (driftRefused) await ctx.recordCompensation({ inPlaceDriftRefused: false });
+      await ctx.recordCompensation({ inPlaceDriftPending: false, ...(driftRefused ? { inPlaceDriftRefused: false } : {}) });
       // the run's swap record was closed by the put-back: it starts over for this try
       if (obs.swap?.state === "REVERSED" && (await this.world.setSwapState(run.id, run.targetServerId, ["REVERSED"], "PLANNED"))) swapRow = { ...obs.swap, state: "PLANNED" };
     }

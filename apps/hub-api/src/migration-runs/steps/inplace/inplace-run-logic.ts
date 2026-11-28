@@ -53,7 +53,7 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-db-login-unreadable",
   "verify.inplace-service",
   "verify.inplace-app-left-out",
-  "verify.inplace-app-no-domain",
+  "verify.inplace-app-worker",
   "verify.inplace-probe-unavailable",
   "cutover.dry.inplace",
   "cutover.inplace-owner-only",
@@ -89,6 +89,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-carry-stale",
   "cutover.inplace-service-not-ready",
   "cutover.inplace-service-verify-failed",
+  "cutover.inplace-app-not-ready",
   "cutover.inplace-reversed",
   "cutover.inplace-swap-error",
   "cutover.inplace-swap-interrupted-restart",
@@ -114,6 +115,7 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
   database_rows_differ: "cutover.inplace-database-rows-differ",
   service_not_ready: "cutover.inplace-service-not-ready",
   service_verify_failed: "cutover.inplace-service-verify-failed",
+  app_not_ready: "cutover.inplace-app-not-ready",
   swap_error: "cutover.inplace-swap-error",
   swap_interrupted: "cutover.inplace-swap-interrupted-restart",
   swap_lost: "cutover.inplace-swap-lost",
@@ -175,13 +177,23 @@ export function dbLoginBlock(state: Pick<RunTakeoverState, "items">): { database
 /** What names the database and the reason on the run page when the takeover failed on one: the database that did not look the same, and why (a fixed word). */
 export function dbFailureParams(state: Pick<RunTakeoverState, "items">): Record<string, string> {
   const i = state.items.find((x) => x.kind === "database" && !x.skipped && x.verify?.state === "failed");
-  return i ? { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs" } : {};
+  if (i) return { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs" };
+  // an app with no domain whose container did not come up after the switch: named, so the owner knows which one to look at
+  const w = state.items.find((x) => !x.skipped && x.ready === "failed");
+  return w ? { app: w.name.slice(0, 80) } : {};
 }
 
 // ───────────────────────────── what the owner reviews in VERIFY ─────────────────────────────
 
-/** Skipped apps whose reason does not take a site away: nothing is served from them through the proxy anyway. */
-const HARMLESS_SKIP: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["no_domain"]);
+/**
+ * A takeover planned before apps with no domain were part of it left them out as `no_domain`. Nothing is harmless to leave out any more: the switch
+ * stops Coolify's databases, so an app left under Coolify (a worker) would lose its database the moment it happens. Such a takeover is planned
+ * again, with the app in it, before anything is switched (see `staleWorkers`).
+ */
+const isLegacyWorkerSkip = (i: { skipped?: boolean; issues?: readonly TakeoverIssueCode[] }): boolean => i.skipped === true && (i.issues ?? []).length > 0 && (i.issues ?? []).every((x) => x === "no_domain");
+
+/** The apps a takeover planned before apps with no domain took part left out for that reason alone (names). Empty = the plan is current. */
+export const staleWorkers = (state: Pick<RunTakeoverState, "items">): string[] => state.items.filter(isLegacyWorkerSkip).map((i) => i.name);
 
 const mk = (checkId: string, subject: string, c: Omit<GateCheck, "id" | "subject">): SuiteCheck => ({ ...c, id: checkKey(checkId, subject), checkId, subject });
 
@@ -204,10 +216,10 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
         out.push(mk("inplace-app", i.itemRef, { status: "fail", code: "verify.inplace-db-login-unreadable", params: { app: i.name, issues: issues.slice(0, 6) }, evidence: "hub-verified" }));
         continue;
       }
-      const harmless = issues.length > 0 && issues.every((x) => HARMLESS_SKIP.has(x));
+      // an old plan that left an app with no domain out: the review says what the next plan does, and the cutover plans again before it switches anything
       out.push(
-        harmless
-          ? mk("inplace-app", i.itemRef, { status: "warn", code: "verify.inplace-app-no-domain", params: { app: i.name }, evidence: "hub-verified" })
+        isLegacyWorkerSkip(i)
+          ? mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-app-worker", params: { app: i.name }, evidence: "hub-verified" })
           : mk("inplace-app", i.itemRef, { status: "fail", code: "verify.inplace-app-left-out", params: { app: i.name, issues: issues.slice(0, 6) }, ackable: true, evidence: "hub-verified" }),
       );
       continue;
@@ -226,7 +238,8 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
         );
       }
       out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-database", params: { app: i.name, level: i.verify?.level ?? "alive" }, evidence: "hub-verified" }));
-    } else if (i.kind === "service" && (i.exclusive || i.afterSwitch)) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-service", params: { app: i.name, members: (i.members ?? []).length }, evidence: "hub-verified" }));
+    } else if ((i.kind === undefined || i.kind === "app") && i.domains.length === 0) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-app-worker", params: { app: i.name }, evidence: "hub-verified" }));
+    else if (i.kind === "service" && (i.exclusive || i.afterSwitch)) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-service", params: { app: i.name, members: (i.members ?? []).length }, evidence: "hub-verified" }));
     else if (i.afterSwitch) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-after-switch", params: { app: i.name }, evidence: "hub-verified" }));
     else if (i.exclusive) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-switched", params: { app: i.name }, evidence: "hub-verified" }));
     else
@@ -247,15 +260,21 @@ export const activeHosts = (state: Pick<RunTakeoverState, "items">): string[] =>
  * did not accept by name) or changes the set of domains served (compared with the hosts the reviewed takeover had) is a drift. The swap stops
  * Coolify's proxy, so a site that lost its place in the takeover would lose its address.
  */
-export function planDrift(reviewedHosts: readonly string[], fresh: RunTakeoverState, acks: readonly string[]): { apps: string[]; hosts: string[] } {
+export function planDrift(reviewedHosts: readonly string[], fresh: RunTakeoverState, acks: readonly string[], reviewedApps?: readonly string[]): { apps: string[]; hosts: string[]; added: string[] } {
   const apps = inPlaceSuite(fresh)
     .filter((c) => c.checkId === "inplace-app" && c.status === "fail" && !acks.includes(c.id))
     .map((c) => String((c.params as { app?: unknown } | undefined)?.app ?? c.subject));
   const now = new Set(activeHosts(fresh));
   const was = new Set(reviewedHosts);
   const hosts = [...new Set([...[...was].filter((h) => !now.has(h)), ...[...now].filter((h) => !was.has(h))])].sort();
-  return { apps, hosts };
+  // an app the reviewed takeover did not have: the owner never read it, so it is said by name (an app with no domain is the case: old plans left it out)
+  const had = reviewedApps ? new Set(reviewedApps) : null;
+  const added = had ? fresh.items.filter((i) => !i.skipped && !had.has(i.itemRef)).map((i) => i.name) : [];
+  return { apps, hosts, added };
 }
+
+/** The refs of the apps a takeover takes over (what a reviewed plan is remembered by). */
+export const activeRefs = (state: Pick<RunTakeoverState, "items">): string[] => state.items.filter((i) => !i.skipped).map((i) => i.itemRef).sort();
 
 /** Hosts that fail their check through the proxy that now owns the box, and the domains that still wait for a new certificate. */
 export function afterSwapFindings(state: RunTakeoverState): { checkFailed: string[]; noCert: string[] } {

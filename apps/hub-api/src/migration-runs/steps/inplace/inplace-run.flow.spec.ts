@@ -249,7 +249,7 @@ describe("VERIFY of an in-place run", () => {
       ["verify.inplace-switched", "warn"],
     ]);
   });
-  it("an app left out of the takeover that has a domain must be accepted by name; one without a domain only warns", () => {
+  it("an app left out of the takeover that has a domain must be accepted by name; an old plan's app without a domain is no longer harmless: the review says it is switched with the others", () => {
     const suite = inPlaceSuite({
       id: "tk1",
       status: "TESTING",
@@ -267,8 +267,31 @@ describe("VERIFY of an in-place run", () => {
     });
     expect(suite.map((x) => [x.code, x.status, x.ackable ?? false])).toEqual([
       ["verify.inplace-app-left-out", "fail", true],
-      ["verify.inplace-app-no-domain", "warn", false],
+      ["verify.inplace-app-worker", "warn", false],
     ]);
+  });
+  it("an app with no domain that takes part is shown as switched with the others and checked by its container, never as an untested domain", () => {
+    const suite = inPlaceSuite({
+      id: "tk1",
+      status: "TESTING",
+      failureCode: null,
+      items: [
+        { itemRef: "app:s1:b", name: "worker", buildMode: "reuse-image", afterSwitch: true, ready: "pending", domains: [] },
+        { itemRef: "app:s1:c", name: "web", buildMode: "reuse-image", domains: [{ host: "a.example.com", tempCheck: "ok", finalCheck: "pending", cert: "pending" }] },
+      ],
+      gate: { ok: true },
+      pending: 0,
+      certWorkLeft: false,
+      verified: false,
+      proxy: {} as never,
+      bindBefore: "public",
+    });
+    expect(suite.map((x) => [x.code, x.status, x.ackable ?? false])).toEqual([
+      ["verify.inplace-app-worker", "warn", false],
+      ["verify.inplace-domain-checked", "pass", false],
+    ]);
+    // no check of it can be a "left out" that a click accepts
+    expect(suite.some((x) => x.code === "verify.inplace-app-left-out")).toBe(false);
   });
   it("a database and an app that starts after it are shown as warnings (checked after the switch), never as untested failures", () => {
     const base = { id: "tk1", status: "TESTING" as const, failureCode: null, gate: { ok: true as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" };
@@ -440,6 +463,69 @@ describe("CUTOVER of an in-place run", () => {
     row.status = "SWAPPING";
     const c = ctxOf();
     await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-swap-interrupted", retryable: false });
+  });
+});
+
+describe("CUTOVER of an in-place run: an app with no domain", () => {
+  const worker: BoxApp = { appId: "appwrk", itemRef: "app:s1:wrkuuid", name: "queue-worker", host: "", ctrId: H("e"), ctrName: "wrkuuid-20261125T101010", image: "wrkuuid:eee555" };
+  const obsOf = async (s: ReturnType<typeof steps>, c: ReturnType<typeof ctxOf>) => ({ opId: "op1", servers: [{ serverId: "srv1", name: "edge-box", acmeEmailOk: true }], swap: (await s.world.getSwap(RUN, "srv1")) as never, inPlace: await s.cut.state(c.ctx) });
+
+  it("is switched with the others and judged by its container: Coolify's copy stops first, Tugra's runs, the takeover ends VERIFIED", async () => {
+    const r = rig({ apps: [web, worker] });
+    const s = steps(r);
+    await prepare(s, ctxOf());
+    expect(r.box.tugraRunning.has("appwrk")).toBe(false); // never run beside Coolify's copy
+    const c = ctxOf();
+    expect((await s.cut.act(c.ctx, await obsOf(s, c))).outcome).toBe("done");
+    expect(r.box.ctrs.get(worker.ctrId)!.running).toBe(false);
+    expect(r.box.tugraRunning.has("appwrk")).toBe(true);
+    expect((await s.cut.state(c.ctx))?.items.find((i) => i.itemRef === worker.itemRef)).toMatchObject({ ready: "ok" });
+  });
+  it("one that does not come up fails the step with its name, retryably, and the swap is put back", async () => {
+    const r = rig({ apps: [web, worker] });
+    const s = steps(r);
+    await prepare(s, ctxOf());
+    r.box.appExits.add("appwrk");
+    const c = ctxOf();
+    await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-app-not-ready", params: { app: "queue-worker" }, retryable: true });
+    expect(r.box.ctrs.get(worker.ctrId)!.running).toBe(true);
+    expect(r.box.coolifyProxy.running).toBe(true);
+    expect(r.box.tugraRunning.has("appwrk")).toBe(false);
+  });
+  it("a run that was planned before the app took part (it waits at VERIFY) is planned again at CUTOVER: the owner is told by name that the app is now included, nothing is switched, and Try again goes on", async () => {
+    const r = rig({ apps: [web, worker] });
+    const s = steps(r);
+    await prepare(s, ctxOf());
+    // the stored takeover as an older release made it: the app skipped for having no domain
+    const old = [...r.rows.values()][0];
+    Object.assign((old.items as Array<Record<string, unknown>>).find((i) => i.itemRef === worker.itemRef)!, { state: "skipped", issues: ["no_domain"], afterSwitch: undefined, ready: undefined, container: null });
+    // VERIFY still shows it, honestly: it is part of what the cutover will do
+    const review = s.dark.review(await s.dark.state(ctxOf().ctx));
+    expect(review.suite.map((x) => x.code)).toContain("verify.inplace-app-worker");
+    expect(review.suite.some((x) => x.code === "verify.inplace-app-left-out")).toBe(false);
+
+    const c = ctxOf();
+    await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-plan-changed", params: { apps: "-", hosts: "-", added: "queue-worker" }, retryable: true });
+    expect(r.box.coolifyProxy.running).toBe(true); // nothing was switched
+    expect(r.box.ctrs.get(worker.ctrId)!.running).toBe(true);
+    expect(r.box.tugraRunning.size).toBe(0);
+    expect((await s.cut.state(c.ctx))?.status).toBe("GIVEN_BACK");
+    expect(old.status).toBe("GIVEN_BACK");
+    expect(c.comp.inPlaceDriftRefused).toBe(true);
+
+    // the owner reads it and presses Try again: the new plan has the app, and it goes through
+    const retry = ctxOf({ trigger: "retry", step: { compensation: c.comp } });
+    expect((await s.cut.act(retry.ctx, await obsOf(s, retry))).outcome).toBe("done");
+    expect(r.box.tugraRunning.has("appwrk")).toBe(true);
+    expect(r.box.ctrs.get(worker.ctrId)!.running).toBe(false);
+    expect((await s.cut.state(retry.ctx))?.items.find((i) => i.itemRef === worker.itemRef)).toMatchObject({ ready: "ok" });
+  });
+  it("a takeover already planned with the app in it is not refused for it", async () => {
+    const r = rig({ apps: [web, worker] });
+    const s = steps(r);
+    await prepare(s, ctxOf());
+    const c = ctxOf();
+    await expect(s.cut.act(c.ctx, await obsOf(s, c))).resolves.toMatchObject({ outcome: "done" });
   });
 });
 
