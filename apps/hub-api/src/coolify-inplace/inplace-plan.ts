@@ -268,6 +268,13 @@ export function swapGate(items: readonly TakeoverItem[]): SwapGate {
   return { ok: true };
 }
 
+/** The path each routed-at-a-path domain is probed at (host -> path), for the items given. A host on two paths is probed at its first. */
+export function pathsOf(items: readonly Pick<TakeoverItem, "domains">[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const i of items) for (const d of i.domains) if (d.path && out[d.host] === undefined) out[d.host] = d.path;
+  return out;
+}
+
 /** Every domain of the apps that take part, with the app it belongs to. */
 export function domainsOf(items: readonly TakeoverItem[]): Array<{ itemRef: string; host: string }> {
   return items.filter((i) => i.state !== "skipped").flatMap((i) => i.domains.map((d) => ({ itemRef: i.itemRef, host: d.host })));
@@ -325,7 +332,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.afterSwitch ? { afterSwitch: true } : {}),
     ...(i.ready ? { ready: i.ready } : {}),
     ...(i.issues.length ? { issues: i.issues } : {}),
-    domains: i.domains.map((d) => ({ host: d.host, tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}) })),
+    domains: i.domains.map((d) => ({ host: d.host, ...(d.path ? { path: d.path } : {}), tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}) })),
   };
 }
 

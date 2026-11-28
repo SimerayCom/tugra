@@ -281,9 +281,12 @@ export type ProbeVia = "coolify" | "tugra-dark" | "local";
  * judged by its own check, not here). The body is hashed on the host and never printed. `twice` fetches twice so a page that changes on
  * every request (a timestamp, a nonce) can be told from one that is the same each time: both hashes are printed.
  */
-export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly string[]; path: string; twice?: boolean }): string {
+export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly string[]; path: string; twice?: boolean; paths?: Readonly<Record<string, string>> }): string {
   assertHosts(o.hosts);
   if (!PROBE_PATH_RE.test(o.path)) throw new Error("inplace: invalid path");
+  // a host routed at a path (Coolify's `Host && PathPrefix`) is probed there: its root may not be the app at all
+  const own = o.hosts.filter((h) => o.paths?.[h] !== undefined && o.paths[h] !== o.path);
+  for (const h of own) if (!PROBE_PATH_RE.test(o.paths![h])) throw new Error("inplace: invalid path");
   const target =
     o.via === "tugra-dark"
       ? [
@@ -311,6 +314,7 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
     "T=$(mktemp) || exit 0",
     `trap 'rm -f "$T"' EXIT`,
     `for H in ${o.hosts.map(shq).join(" ")}; do`,
+    ...(own.length ? [`  case "$H" in ${own.map((h) => `${shq(h)}) P=${shq(o.paths![h])} ;;`).join(" ")} *) P=${shq(o.path)} ;; esac`] : []),
     ...one(1),
     ...(o.twice ? one(2) : ["  c2=$c1; h2=$h1"]),
     '  l1=${l1%%[?#]*}; l1=$(printf %s "$l1" | tr -d \'|\\r\\n\' | cut -c1-200)',

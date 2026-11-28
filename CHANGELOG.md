@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Coolify's runtime variables come along.** Coolify adds `PORT` (the first exposed port), `HOST=0.0.0.0`, `COOLIFY_URL`, `COOLIFY_FQDN`,
+  `COOLIFY_BRANCH` and `COOLIFY_RESOURCE_UUID` to every non-compose app's container unless the app defines them. An imported app now gets
+  the same ones (each only where the app has no variable of that name, values derived from its own settings), so an app that listens on
+  `process.env.PORT` or binds to `HOST` keeps answering behind the proxy.
+- **Path domains, force-https and gzip keep Coolify's routing.** A domain routed at a path (`example.com/api`) keeps Coolify's default of
+  stripping the prefix before the app sees the request (off only where Coolify had it off, never for a Ghost image), Coolify's gzip
+  compression is carried as the app's compress option, and an app whose Force HTTPS was off is named in the plan (Tugra redirects http to
+  https). The in-place test probes such a domain at its own path instead of the host root.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup

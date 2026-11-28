@@ -4,7 +4,7 @@ import type { RunInPlaceView, TakeoverCertState, TakeoverDbLoginField, TakeoverD
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
-import { CUTOVER_HOSTNAME_RE } from "../cutover/cutover.logic";
+import { CUTOVER_HOSTNAME_RE, PROBE_PATH_RE } from "../cutover/cutover.logic";
 import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
 import { buildDbRunSpecReadScript, parseDbRunSpecRead, specFromRead } from "../databases/db-run-spec";
@@ -30,6 +30,7 @@ import {
   checkOf,
   isVerified,
   overdueFallbacks,
+  pathsOf,
   judgeProbe,
   mapDbMounts,
   mapMounts,
@@ -302,7 +303,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         itemRef: a.itemRef,
         name: app.name,
         buildMode: rebuild.has(a.itemRef) ? "rebuild-verify" : "reuse-image",
-        domains: hosts.map((host) => ({ host, tempCheck: "pending" as const, finalCheck: "pending" as const, cert: "pending" as const })),
+        domains: hosts.map((host) => ({ host, ...(app.paths?.[host] && PROBE_PATH_RE.test(app.paths[host]) ? { path: app.paths[host] } : {}), tempCheck: "pending" as const, finalCheck: "pending" as const, cert: "pending" as const })),
         appId: app.id,
         uuid: coolifyRefOf(a.itemRef)?.uuid ?? "",
         commitSha: cleanCommit(a.commitSha),
@@ -1084,7 +1085,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const ready = active.filter((i) => i.state === "prepared");
     const all = [...new Set(ready.flatMap((i) => i.domains.map((d) => d.host)))];
     if (all.length === 0) return null;
-    const baseline = await this.probe(serverId, "coolify", all, true);
+    const baseline = await this.probe(serverId, "coolify", all, true, pathsOf(ready));
     if ("fail" in baseline) return "probe_unavailable";
     for (const i of ready) for (const d of i.domains) if (baseline.hosts[d.host]) i.baseline[d.host] = baseline.hosts[d.host];
     const side = ready.filter((i) => !i.exclusive && !i.afterSwitch);
@@ -1096,11 +1097,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (let attempt = 0; attempt < PROBE_ATTEMPTS && todo.length > 0; attempt++) {
       if (attempt > 0) {
         await this.world.sleep(PROBE_BACKOFF_MS * 2 ** (attempt - 1));
-        const again = await this.probe(serverId, "coolify", todo, true);
+        const again = await this.probe(serverId, "coolify", todo, true, pathsOf(ready));
         if ("fail" in again) return "probe_unavailable";
         for (const i of judged) for (const d of i.domains) if (again.hosts[d.host]) i.baseline[d.host] = again.hosts[d.host];
       }
-      const dark = await this.probe(serverId, "tugra-dark", todo, false);
+      const dark = await this.probe(serverId, "tugra-dark", todo, false, pathsOf(ready));
       if ("fail" in dark) {
         // a probe that could not be read at all is tried again; a missing proxy or curl will not get better by waiting
         if (dark.fail !== "unreadable" || attempt === PROBE_ATTEMPTS - 1) return "probe_unavailable";
@@ -1353,7 +1354,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const active = items.filter((i) => i.state === "switched");
     const hosts = [...new Set(active.flatMap((i) => i.domains.map((d) => d.host)))];
     if (hosts.length === 0) return;
-    const res = await this.probe(serverId, "local", hosts, false);
+    const res = await this.probe(serverId, "local", hosts, false, pathsOf(active));
     for (const i of active) {
       for (const d of i.domains) {
         if ("fail" in res) d.finalCheck = "failed";
@@ -1813,13 +1814,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
   }
 
-  private async probe(serverId: string, via: ProbeVia, hosts: readonly string[], twice: boolean): Promise<{ hosts: Record<string, ProbeResult> } | { fail: "noproxy" | "nocurl" | "unreadable" }> {
+  private async probe(serverId: string, via: ProbeVia, hosts: readonly string[], twice: boolean, paths?: Readonly<Record<string, string>>): Promise<{ hosts: Record<string, ProbeResult> } | { fail: "noproxy" | "nocurl" | "unreadable" }> {
     const out: Record<string, ProbeResult> = {};
     for (let n = 0; n < hosts.length; n += PROBE_CHUNK) {
       const chunk = hosts.slice(n, n + PROBE_CHUNK);
       let parsed: ReturnType<typeof parseInPlaceProbe> = null;
       try {
-        const r = await this.world.exec(serverId, buildInPlaceProbeScript({ via, hosts: chunk, path: "/", twice }), probeTimeout(chunk.length), { hostNetwork: true });
+        const r = await this.world.exec(serverId, buildInPlaceProbeScript({ via, hosts: chunk, path: "/", twice, ...(paths ? { paths } : {}) }), probeTimeout(chunk.length), { hostNetwork: true });
         parsed = parseInPlaceProbe(r.output, chunk);
       } catch {
         parsed = null;

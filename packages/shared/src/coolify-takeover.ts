@@ -288,7 +288,8 @@ export interface TakeoverItemView {
   /** An app with no domain (a worker, a cron runner, a bot) only: whether its container came up ready after the switch (running, healthy where it has a health check, stable on two polls). Absent for an app with a domain. */
   ready?: "pending" | "ok" | "failed";
   issues?: TakeoverIssueCode[];
-  domains: Array<{ host: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck }>;
+  /** `path`: the path the domain is routed at (Coolify's `Host && PathPrefix`), probed instead of `/`; absent = the host root. */
+  domains: Array<{ host: string; path?: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck }>;
 }
 
 /** A takeover of one server. Secret-free. `giveBackAvailable` stays true until the cleanup lane removes Coolify's leftovers. */

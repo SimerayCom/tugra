@@ -97,6 +97,8 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   coolify_redis_appendonly: "the source Redis runs with --appendonly yes (Coolify starts it that way), which Tugra does not carry on a copy: the copy starts with Redis's default snapshots so the dump loads (a Redis with the append-only file on ignores a restored dump). Move this server in place to keep Coolify's exact command, or turn the append-only file on in the copy's config file after the data is loaded",
   coolify_db_init_scripts: "the source database has init scripts, which Tugra does not carry: they only matter for a new data directory (a move keeps the existing data), re-add them if you rebuild it",
   coolify_limits: "these resource limits have no Tugra equivalent and are not carried: {fields}",
+  coolify_force_https_off: "the source serves this app on plain http as well (Force HTTPS is off), while Tugra redirects http to https: a client that does not follow redirects (a webhook, a device) breaks. Turn Force HTTPS on in Coolify first, or move those clients to https",
+  coolify_gzip_compose: "the source compresses the responses of this compose app (gzip); Tugra routes a compose app by its own labels and does not compress them yet",
   coolify_healthcheck: "health check not carried",
   coolify_build_target: "build target not carried from Coolify yet",
   coolify_watch_paths: "watch paths not carried from Coolify yet",

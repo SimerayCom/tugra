@@ -7,6 +7,7 @@ import { mapLimit } from "./map-limit";
 import { buildEnvReport, classifyEnvRow } from "../env-report";
 import {
   appStaticFlags,
+  parseFqdns,
   buildCoolifyFleet,
   coolifyConfText,
   coolifyEngine,
@@ -323,17 +324,28 @@ export class CoolifySource implements ImportSource {
     const known = appStaticFlags(a);
     const needsStatic = coolifyNeedsSettings(a) && (known.isStatic === undefined || known.isSpa === undefined);
     const needsPrefix = !containerPrefixKnown(a);
-    if (!needsStatic && !needsPrefix) return a;
+    // the strip-prefix switch of a domain routed at a path lives only in the settings (it decides what the app sees); force-https and gzip ride
+    // along on a detail read the app takes anyway, and a missing one is read as Coolify reads it: on
+    const needsRouting = parseFqdns(a.fqdn).some((d) => d.path) && typeof a.settings?.is_stripprefix_enabled !== "boolean";
+    if (!needsStatic && !needsPrefix && !needsRouting) return a;
     try {
       const detail = await this.client.get<CoolifyApp>(`/applications/${encodeURIComponent(a.uuid)}`);
       if (!detail || typeof detail !== "object" || Array.isArray(detail) || !detail.settings || typeof detail.settings !== "object") return a;
       return {
         ...a,
-        settings: { is_static: detail.settings.is_static, is_spa: detail.settings.is_spa, custom_container_name_prefix: detail.settings.custom_container_name_prefix ?? null },
+        settings: {
+          is_static: detail.settings.is_static,
+          is_spa: detail.settings.is_spa,
+          custom_container_name_prefix: detail.settings.custom_container_name_prefix ?? null,
+          ...(typeof detail.settings.is_stripprefix_enabled === "boolean" ? { is_stripprefix_enabled: detail.settings.is_stripprefix_enabled } : {}),
+          ...(typeof detail.settings.is_force_https_enabled === "boolean" ? { is_force_https_enabled: detail.settings.is_force_https_enabled } : {}),
+          ...(typeof detail.settings.is_gzip_enabled === "boolean" ? { is_gzip_enabled: detail.settings.is_gzip_enabled } : {}),
+        },
       };
     } catch {
       if (needsStatic) warnings.push(`could not read the static-site settings of ${a.name ?? a.uuid} — a static site may be planned as a regular build`);
       if (needsPrefix) warnings.push(`could not read the container name settings of ${a.name ?? a.uuid} — if it has a custom container name prefix, its container may not be found by name`);
+      if (needsRouting) warnings.push(`could not read the routing settings of ${a.name ?? a.uuid} — its path domain is planned with the prefix stripped (Coolify's default)`);
       return a;
     }
   }

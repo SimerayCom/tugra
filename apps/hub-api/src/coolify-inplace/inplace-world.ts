@@ -26,6 +26,8 @@ export interface WorldApp {
   name: string;
   /** The hosts the app serves: its domain, the extra domains and the compose service hosts (lower-case, unvalidated). */
   hosts: string[];
+  /** The path a host is routed at (the app's path prefix on its primary domain), by host. Absent = every host at its root. */
+  paths?: Record<string, string>;
   volumes: Array<{ name: string; path: string }>;
   hostMounts: Array<{ hostPath: string; containerPath: string }>;
 }

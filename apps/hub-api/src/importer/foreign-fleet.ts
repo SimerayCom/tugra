@@ -195,6 +195,14 @@ export interface ForeignApp {
    *  Set by the source mapper from presence (non-empty) only; read by the executor to decide whether to call
    *  `ImportSource.fetchAppExtras`. Deliberately NOT copied into plan item `proposed`, so planHash is unchanged. */
   sourceExtras?: { labels?: true; dockerfile?: true; runOptions?: true; hooks?: true };
+  /**
+   * Variables the source's RUNTIME adds to the container on top of the user's own (Coolify: `PORT` = the first exposed port, `HOST=0.0.0.0`,
+   * `COOLIFY_URL` / `COOLIFY_FQDN` / `COOLIFY_BRANCH` / `COOLIFY_RESOURCE_UUID`), only for names the user did not define. Never a secret: each
+   * value is derived from the app's own non-secret config. The app was written against them, so the Tugra container gets them too.
+   */
+  runtimeEnv?: Array<{ key: string; value: string }>;
+  /** The source compresses this app's responses (Coolify's `gzip` middleware, on by default): Tugra's compress middleware is set too. */
+  gzip?: boolean;
   /** Fields PRESENT on the source that no Tugra setter carries. Field NAMES + FIXED reasons only, never values.
    *  Feeds the plan-time coverage report. NOT copied into `proposed`; no new `risks`; planHash unchanged. */
   notCarried?: Array<Unmapped & { level: "warn" | "info" }>;
