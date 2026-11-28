@@ -17,7 +17,7 @@ import { deploymentColor, shortDigest } from "../../../../lib/apps";
 import { LevelLog } from "../../../../components/level-log";
 import { collapseCarriageReturns, summarizeDeployLog } from "../../../../lib/log-lines";
 import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
-import { type Application, type Deployment } from "../../../../lib/types";
+import { type Application, type ArchivedDeployment, type Deployment } from "../../../../lib/types";
 import { ContainerPickerModal } from "./app-detail-misc-cards";
 import { LogDrainCard } from "../../../../components/log-drains/log-drain-card";
 import { ROLLOUT_KNOWN, rolloutColor } from "./app-detail-shared";
@@ -266,6 +266,45 @@ export function DeploymentsTab({
           </EmptyState>
         )}
       </div>
+    </Card>
+  );
+}
+
+const ARCHIVE_PAGE = 20;
+const ARCHIVE_TRIGGER_KEY: Record<string, string> = { webhook: "apps.archived.trigger.webhook", api: "apps.archived.trigger.api", manual: "apps.archived.trigger.manual", rollback: "apps.archived.trigger.rollback" };
+const ARCHIVE_SOURCE_KEY: Record<string, string> = { coolify: "apps.archived.source.coolify" };
+
+/** The deployments the app had on the platform it was moved from (who deployed which commit, when), read-only. Nothing when there are none. */
+export function ArchivedDeployments({ appId }: { appId: string }) {
+  const t = useT();
+  const chartTimes = useChartTimes();
+  const [shown, setShown] = useState(ARCHIVE_PAGE);
+  const q = useQuery({ queryKey: ["archived-deployments", appId], queryFn: () => api.getArchivedDeployments(appId), staleTime: 5 * 60_000, retry: false });
+  const rows: ArchivedDeployment[] = q.data ?? [];
+  if (!rows.length) return null;
+  const source = t(ARCHIVE_SOURCE_KEY[rows[0].source] ?? "apps.archived.source.other");
+  return (
+    <Card style={{ padding: 16, marginTop: 16 }}>
+    <section aria-labelledby={`arch-${appId}`} data-testid="archived-deployments">
+      <h3 id={`arch-${appId}`} style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t("apps.archived.title", { source })}</h3>
+      <p style={{ margin: "2px 0 8px", fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.archived.desc", { count: rows.length, source })}</p>
+      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+        {rows.slice(0, shown).map((d) => (
+          <li key={d.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px", fontSize: 12 }}>
+            <span style={{ fontWeight: 700, color: "var(--c-tx2)", textTransform: "uppercase", letterSpacing: "0.02em" }}>{d.status}</span>
+            {d.trigger && <span style={{ color: "var(--c-tx3)" }}>{t(ARCHIVE_TRIGGER_KEY[d.trigger] ?? "apps.archived.trigger.manual")}</span>}
+            {d.pullRequest != null && <span style={{ color: "var(--c-tx3)" }}>{t("apps.archived.pr", { n: d.pullRequest })}</span>}
+            {d.commitSha && <span className="mono" style={{ color: "var(--c-tx3)" }}>{d.commitSha.slice(0, 7)}</span>}
+            {d.commitMessage && <span style={{ minWidth: 0, overflowWrap: "anywhere", color: "var(--c-tx2)" }}>{d.commitMessage}</span>}
+            <span style={{ flex: 1 }} />
+            <span style={{ color: "var(--c-tx3)" }}>{formatDateTime(d.startedAt, chartTimes)}</span>
+          </li>
+        ))}
+      </ul>
+      {rows.length > shown && (
+        <Btn variant="ghost" onClick={() => setShown((n) => n + ARCHIVE_PAGE)} style={{ marginTop: 8 }}>{t("apps.archived.more", { n: rows.length - shown })}</Btn>
+      )}
+    </section>
     </Card>
   );
 }

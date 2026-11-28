@@ -91,6 +91,7 @@ import type {
   Registry,
   VolumeBackup,
   DbEngine,
+  ArchivedDeployment,
   Deployment,
   DomainView,
   Heartbeat,
@@ -2045,6 +2046,10 @@ export const api = {
   deleteApp(id: string, opts: { keepVolumes?: boolean; removeImages?: boolean; pruneNetworks?: boolean; pruneBuildCache?: boolean } = {}) {
     const q = [opts.keepVolumes ? "keepVolumes=1" : "", opts.removeImages ? "removeImages=1" : "", opts.pruneNetworks ? "pruneNetworks=1" : "", opts.pruneBuildCache ? "pruneBuildCache=1" : ""].filter(Boolean).join("&");
     return apiFetch<{ ok: true }>(`/apps/${id}${q ? `?${q}` : ""}`, { method: "DELETE" });
+  },
+  /** The source platform's deployments a move kept for this app (read-only history, no build log). */
+  getArchivedDeployments(id: string) {
+    return apiFetch<ArchivedDeployment[]>(`/apps/${id}/archived-deployments`);
   },
   getDeployments(id: string, opts?: { slim?: boolean }) {
     return apiFetch<Deployment[]>(`/apps/${id}/deployments${opts?.slim ? "?slim=1" : ""}`);

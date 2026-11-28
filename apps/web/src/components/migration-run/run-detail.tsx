@@ -28,6 +28,7 @@ import { SnapshotCard } from "./snapshot-card";
 import { VerifyReportCard } from "./verify-report-card";
 import { StepTimeline } from "./step-timeline";
 import { RunStepper } from "./run-stepper";
+import { RunSettingsCard } from "./run-settings-card";
 import { RunConsentPanel, runNeedsConsent, useRunConsent } from "./run-consent";
 import { runQueryKey } from "./use-run-actions";
 import { useRunEvents } from "./use-run-events";
@@ -136,6 +137,7 @@ function InPlaceRunPage({ run, events, error, settled }: { run: MigrationRunView
           <NextActionCard run={run} />
         </div>
         <InPlaceCard run={run} state={inPlace} />
+        <RunSettingsCard run={run} />
         <DetailsToggle open={showDetails} onToggle={() => setShowDetails((v) => !v)} />
         {showDetails && (
           <div id="mr-run-details" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -170,6 +172,7 @@ function RunBody({ run, events, error, settled, safetyFocus }: { run: MigrationR
       <SafetyCard run={run} focusToken={safetyFocus} />
       {!run.dryRun && <SnapshotCard run={run} />}
       {run.opId && !run.dryRun && <VerifyReportCard run={run} />}
+      <RunSettingsCard run={run} />
       <RunDrawers run={run} />
       <RecoveryCard run={run} />
       <EventLog events={events} error={error} />

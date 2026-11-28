@@ -1952,6 +1952,10 @@ export interface ScheduledTask {
   command: string;
   enabled: boolean;
   timeoutSec: number | null;
+  /** The IANA zone the schedule is read in (a moved task keeps its source server's); null = the hub's zone. */
+  timezone?: string | null;
+  /** The compose service the command runs in (a stack); null = the app's own container. */
+  container?: string | null;
   lastRunAt: string | null;
 }
 
@@ -3479,6 +3483,8 @@ export interface MigrationRunView {
   campaign: string | null;
   /** When the source health baseline was captured; null until then. */
   baselineAt: string | null;
+  /** The import session the run reads the source with (only its own actor can use it). */
+  sessionId: string | null;
   opId: string | null;
   opHistory: string[];
   planHash: string;
@@ -3809,4 +3815,17 @@ export interface HubHealth {
   postgres: { connectionsUsed: number; connectionsMax: number; dbSizeBytes: number; tables: { name: string; bytes: number }[] } | null;
   redis: { usedMemoryBytes: number; maxMemoryBytes: number; connectedClients: number } | null;
   queues: { name: string; waiting: number; active: number; delayed: number; failed: number; lastDurationMs: number | null }[];
+}
+
+/** One past deployment of the source platform a move kept for an app (read-only; no build log). */
+export interface ArchivedDeployment {
+  id: string;
+  source: string;
+  status: string;
+  commitSha: string | null;
+  commitMessage: string | null;
+  trigger: string | null;
+  pullRequest: number | null;
+  startedAt: string;
+  finishedAt: string | null;
 }

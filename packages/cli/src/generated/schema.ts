@@ -2052,6 +2052,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/apps/{id}/archived-deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ApplicationsController_archivedDeployments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/apps/{id}/deployments/{depId}/analyze": {
         parameters: {
             query?: never;
@@ -8938,6 +8954,7 @@ export interface components {
             sourceVersionVerdict: "supported" | "newer" | "too-old" | "unknown" | "unchecked";
             campaign: string | null;
             baselineAt: string | null;
+            sessionId: string | null;
             opId: string | null;
             opHistory: string[];
             planHash: string;
@@ -20551,6 +20568,84 @@ export interface operations {
                         runServerId: string | null;
                         rollout: string | null;
                         hasLogs: boolean;
+                    }[];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ApplicationsController_archivedDeployments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        source: string;
+                        status: string;
+                        commitSha: string | null;
+                        commitMessage: string | null;
+                        trigger: string | null;
+                        pullRequest: number | null;
+                        /** Format: date-time */
+                        startedAt: string;
+                        /** Format: date-time */
+                        finishedAt: string | null;
                     }[];
                 };
             };
@@ -43650,6 +43745,8 @@ export interface operations {
                         command: string;
                         enabled: boolean;
                         timeoutSec: number | null;
+                        timezone: string | null;
+                        container: string | null;
                         /** Format: date-time */
                         lastRunAt: string | null;
                     }[];
@@ -43719,6 +43816,8 @@ export interface operations {
                     command: string;
                     enabled?: boolean;
                     timeoutSec?: number | null;
+                    timezone?: string | null;
+                    container?: string | null;
                 };
             };
         };
@@ -43735,6 +43834,8 @@ export interface operations {
                         command: string;
                         enabled: boolean;
                         timeoutSec: number | null;
+                        timezone: string | null;
+                        container: string | null;
                         /** Format: date-time */
                         lastRunAt: string | null;
                     };
@@ -43814,6 +43915,8 @@ export interface operations {
                     command?: string;
                     enabled?: boolean;
                     timeoutSec?: number | null;
+                    timezone?: string | null;
+                    container?: string | null;
                 };
             };
         };
@@ -43830,6 +43933,8 @@ export interface operations {
                         command: string;
                         enabled: boolean;
                         timeoutSec: number | null;
+                        timezone: string | null;
+                        container: string | null;
                         /** Format: date-time */
                         lastRunAt: string | null;
                     };

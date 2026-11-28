@@ -30,6 +30,7 @@ export const mkRun = (over: Partial<MigrationRunView> = {}, steps?: MigrationRun
   sourceVersionVerdict: "supported",
   campaign: null,
   baselineAt: null,
+  sessionId: null,
   opId: null,
   opHistory: [],
   planHash: "a".repeat(32),

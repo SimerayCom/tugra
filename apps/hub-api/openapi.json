@@ -21244,6 +21244,142 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/archived-deployments": {
+      "get": {
+        "operationId": "ApplicationsController_archivedDeployments",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "commitSha": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "commitMessage": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "trigger": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "pullRequest": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "startedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "finishedAt": {
+                        "nullable": true,
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "source",
+                      "status",
+                      "commitSha",
+                      "commitMessage",
+                      "trigger",
+                      "pullRequest",
+                      "startedAt",
+                      "finishedAt"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{id}/deployments/{depId}/analyze": {
       "post": {
         "operationId": "ApplicationsController_analyzeDeployment",
@@ -63393,6 +63529,14 @@
                         "nullable": true,
                         "type": "number"
                       },
+                      "timezone": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "container": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "lastRunAt": {
                         "nullable": true,
                         "type": "string",
@@ -63406,6 +63550,8 @@
                       "command",
                       "enabled",
                       "timeoutSec",
+                      "timezone",
+                      "container",
                       "lastRunAt"
                     ],
                     "additionalProperties": false
@@ -63514,6 +63660,17 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3600
+                  },
+                  "timezone": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "container": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
                   }
                 },
                 "required": [
@@ -63553,6 +63710,14 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "timezone": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "container": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "lastRunAt": {
                       "nullable": true,
                       "type": "string",
@@ -63566,6 +63731,8 @@
                     "command",
                     "enabled",
                     "timeoutSec",
+                    "timezone",
+                    "container",
                     "lastRunAt"
                   ],
                   "additionalProperties": false
@@ -63693,6 +63860,17 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 3600
+                  },
+                  "timezone": {
+                    "nullable": true,
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "container": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
                   }
                 },
                 "additionalProperties": false
@@ -63727,6 +63905,14 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "timezone": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "container": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "lastRunAt": {
                       "nullable": true,
                       "type": "string",
@@ -63740,6 +63926,8 @@
                     "command",
                     "enabled",
                     "timeoutSec",
+                    "timezone",
+                    "container",
                     "lastRunAt"
                   ],
                   "additionalProperties": false
@@ -99193,6 +99381,12 @@
             "minLength": 10,
             "maxLength": 40
           },
+          "sessionId": {
+            "nullable": true,
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
           "opId": {
             "nullable": true,
             "type": "string",
@@ -101564,6 +101758,7 @@
           "sourceVersionVerdict",
           "campaign",
           "baselineAt",
+          "sessionId",
           "opId",
           "opHistory",
           "planHash",

@@ -1562,7 +1562,29 @@
     "verify_inplace-db-spec-same": "Database {app}: runs exactly like Coolify's (command, settings, login), including every option Coolify's container was started with.",
     "verify_inplace-db-spec-differs": "Database {app}: does not run exactly like Coolify's (differs: {flags}). The swap does not start until it does.",
     "verify_inplace-db-spec-unreadable": "Database {app}: what Coolify's container runs (command, settings) could not be read or could not be carried to Tugra's container. The swap does not start.",
-    "verify_inplace-database": "Database {app}: Tugra's container runs on the same data, the same image. After the switch it is checked ({level}: counts compare every table's rows, alive means the engine answers); if it differs, everything is put back."
+    "verify_inplace-database": "Database {app}: Tugra's container runs on the same data, the same image. After the switch it is checked ({level}: counts compare every table's rows, alive means the engine answers); if it differs, everything is put back.",
+    "import_settings-tasks-carried": "Scheduled tasks: {carried} of {total} carried. They stay off until the switch, then run here on the same schedule.",
+    "import_settings-backups-carried": "Database backups: {carried} of {total} schedules carried. They stay off until the switch, then run here.",
+    "import_settings-tags-carried": "Tags: {carried} of {total} carried.",
+    "import_settings-tasks-unreadable": "The scheduled tasks could not be read, so they would stop at the switch. Allow reading scheduled task commands in this move's consent, then press Retry.",
+    "import_settings-backups-unreadable": "The database backup schedules could not be read, so the databases would have no backups after the switch. Press Retry; if it keeps failing, carry them from Settings on this page.",
+    "import_settings-tags-unreadable": "The tags could not be read. Press Retry, or carry them from Settings on this page.",
+    "import_settings-tasks-failed": "{count} scheduled tasks could not be created here, so they would stop at the switch. Press Retry, or carry them from Settings on this page.",
+    "import_settings-backups-failed": "{count} database backup schedules could not be created here, so those databases would have no backups after the switch. Press Retry, or set them in each database's Backups.",
+    "import_settings-tags-failed": "{count} tags could not be added. Press Retry, or add them by hand.",
+    "import_settings-schedule-invalid": "{count} schedules use a frequency Tugra cannot read and were not carried. Set them by hand after the move.",
+    "import_settings-backup-second-schedule": "{count} databases have a second backup schedule. Tugra keeps one schedule per database: the first was carried, add the other one by hand if you need it.",
+    "import_settings-tag-invalid": "{count} tags have a name Tugra cannot use and were not carried.",
+    "import_settings-entry-not-carried": "{count} settings could not be carried as written. Settings on this page lists them.",
+    "import_settings-backup-local": "{count} database backups keep their copies on the server for now: the S3 storage they upload to is not in Tugra yet. Carry it from Settings on this page and they upload there too.",
+    "import_settings-owner": "{count} more settings (notification channels, S3 storages, shared variables, server cleanup, members) are waiting for you in Settings on this page.",
+    "release_settings-on": "Tugra runs the carried jobs now: {tasks} scheduled tasks and {backups} database backup schedules are on.",
+    "release_settings-failed": "{count} carried scheduled tasks or backup schedules could not be switched on. Open them in the app or database and switch them on.",
+    "release_settings-rehold-failed": "{count} carried scheduled tasks or backup schedules could not be switched off after the give-back. Switch them off in the app or database, or they run next to Coolify's.",
+    "import_settings-pending": "Carrying the scheduled tasks, database backup schedules and tags.",
+    "preflight_registry-login-needed": "{apps}: the image comes from {registry}, which needs a login. The copy pulls it after the freeze and that deploy would fail. Add the {registry} login in Registries, then press Retry: the import gives it to these apps.",
+    "preflight_registry-login-later": "{apps}: the image comes from {registry}, which needs a login. The move keeps the image the server runs, but the first redeploy or rollback that pulls it would fail. Add the {registry} login in Registries: the import gives it to these apps.",
+    "preflight_registry-login-ok": "{apps}: the image comes from {registry}, which needs a login. The team's {registry} login is given to these apps."
   },
   "version": {
     "title": "Source version",
@@ -1854,5 +1876,8 @@
     "done": "Done",
     "cancelled": "Cancelled",
     "all": "All"
+  },
+  "settings": {
+    "intro": "The move carried the scheduled tasks, database backups and tags of these apps: they stay off until the switch and then run here. The rest of the source's settings are below: tick what you want and press Import."
   }
 }
