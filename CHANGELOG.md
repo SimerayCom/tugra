@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **The migration lab runs a real-Coolify-shaped move.** Two new scenarios build a Coolify box the way a customer's looks (a
+  `coolify-proxy` with an `acme.json`, uuid-named PostgreSQL and Redis with their own random users, databases and passwords, an app
+  that logs in to them by the Coolify host name), install the Tugra agents with the real installer line, and drive the guided run through
+  the REST API: L17 takes the box over in place (credentials, the app's login, data, certificates, ports, give back, and the same after an
+  upgrade and a retry of CUTOVER), L18 copies it to a second box. A password is checked by logging in over TCP from a container, with a
+  wrong-password control, not through the database's unix socket. They fail today on the credentials a move mints instead of carrying.
+
 ## [0.1.0-beta.40] - 2026-11-28
 
 - **In-place takeover test reaches the sites.** The check that compares each site through Coolify and through Tugra ran inside
