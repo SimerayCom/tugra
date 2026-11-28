@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.41] - 2026-11-28
+
 - **A move never changes a database's login.** Every database imported from Coolify (copy or in place, every engine) is created with the
   user, password, root password and database name Coolify has: read from the REST API with `read:sensitive`, from the agent's sealed
   read (now asked for every database, a Redis password from the database's own variables), and in an in-place move from the Coolify
