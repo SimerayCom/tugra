@@ -7,6 +7,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A move never changes a database's login.** Every database imported from Coolify (copy or in place, every engine) is created with the
+  user, password, root password and database name Coolify has: read from the REST API with `read:sensitive`, from the agent's sealed
+  read (now asked for every database, a Redis password from the database's own variables), and in an in-place move from the Coolify
+  container's own environment on the server. When it cannot be read the import stops with the database's name; a fresh login is never
+  made for a Coolify database. The apps' variables are then rewritten for the new host only (user, password and database name stay
+  as they are), also for split variables and a second role. MySQL / MariaDB keep their separate root password.
+- **A run that already went past REMAP_ENV is repaired on "Try again".** Before anything of Coolify's is stopped, the takeover sets
+  Tugra's record to the login the data has, takes the earlier env remap back and applies it again for the host only, and refuses the
+  swap by database name when a record still differs. Same call twice changes nothing.
+- **Database checks say what is wrong.** One line per database in DEPLOY_DARK / VERIFY: same login as Coolify, or the fields that differ
+  (hashes only). After the start the check waits for the engine to open and tells a refused login, an engine that never opened and
+  rows that differ apart, naming the database. The check proves the password (Postgres over the container's own address, Redis and
+  Mongo with their password, NOAUTH no longer counts as alive).
+
 ## [0.1.0-beta.40] - 2026-11-28
 
 - **In-place takeover test reaches the sites.** The check that compares each site through Coolify and through Tugra ran inside

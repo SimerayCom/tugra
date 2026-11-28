@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
-import type { RunInPlaceView, TakeoverCertState, TakeoverFailureCode, TakeoverStatus, TakeoverView } from "@tugra/shared";
+import type { RunInPlaceView, TakeoverCertState, TakeoverDbLoginField, TakeoverDbVerifyReason, TakeoverFailureCode, TakeoverStatus, TakeoverView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CUTOVER_HOSTNAME_RE } from "../cutover/cutover.logic";
 import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
+import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { coolifyRefOf } from "../importer/sources/coolify-control";
 import { buildSourceInspectScript, buildSourceStartScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
 import type { CoolifyProxySnapshot } from "../migration-runs/steps/cutover/proxy-swap";
@@ -59,6 +60,7 @@ import {
   parseNewCertCheck,
   parsePolicy,
   sameDatabase,
+  dbVerifyReason,
   type CtrDetail,
   type DbFingerprint,
   type DbTarget,
@@ -78,6 +80,12 @@ const HOST_T = 60_000;
 /** Time for one batch of probes: each host is fetched up to twice at 10 s, plus slack. */
 const probeTimeout = (n: number): number => Math.min(600_000, 15_000 + n * 2 * 10_000);
 const PROBE_CHUNK = 10;
+/** How long a database that was just started on its data gets to accept a connection (crash recovery, a first start) before it counts as not ready; the one Coolify still runs gets a short one. */
+const DB_READY_SECS = 120;
+const DB_READY_SECS_RUNNING = 15;
+/** The failure of a database that does not look the same after the switch, by what was read. */
+const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ" };
+const LOGIN_FIELD: Record<LoginField, TakeoverDbLoginField> = { user: "user", password: "password", database: "database", root_password: "root_password" };
 /** How long a service's containers are waited for to be ready (polls of 5 s, two minutes). */
 const READY_POLLS = 24;
 const READY_POLL_MS = 5_000;
@@ -696,8 +704,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (r !== "created" && r !== "present") return skip("volume_alias_failed");
       }
     }
+    // the login first, before anything is read as a yardstick: Tugra's record must start its container with the login Coolify's has
+    const login = await this.alignLogin(row.actorId, row, item);
+    item.login = login.state === "same" ? { state: "same", ...(login.fields?.length ? { fields: login.fields } : {}) } : login.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(login.fields?.length ? { fields: login.fields } : {}) };
+    if (login.state === "unreadable") return skip("db_login_unreadable");
+    if (login.state === "unaligned") return skip("db_login_unaligned");
     if (!item.dbBefore) {
-      const fps = await this.fingerprint(row.serverId, [{ engine: item.engine as DbTarget["engine"], ref: { kind: "recorded", ctr: recorded(item) } }]);
+      const fps = await this.fingerprint(row.serverId, [{ engine: item.engine as DbTarget["engine"], ref: { kind: "recorded", ctr: recorded(item) } }], DB_READY_SECS_RUNNING);
       const fp = fps?.get(ctr.id);
       if (!fp || fp.state !== "ok") return skip("db_verify_failed");
       item.dbBefore = fp;
@@ -922,9 +935,44 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   /** Read databases through the container's own environment (see {@link buildDbFingerprintScript}). `null` when the host could not be read. */
-  private async fingerprint(serverId: string, targets: readonly DbTarget[]): Promise<Map<string, DbFingerprint> | null> {
+  private async fingerprint(serverId: string, targets: readonly DbTarget[], waitSecs = 0): Promise<Map<string, DbFingerprint> | null> {
     const refs = targets.map((t) => (t.ref.kind === "recorded" ? t.ref.ctr.id : t.ref.name));
-    return this.run(serverId, buildDbFingerprintScript(targets), (o) => parseDbFingerprint(o, refs));
+    // the script waits up to `waitSecs` per database for the engine to open: the call outlives the sum of the waits
+    return this.run(serverId, buildDbFingerprintScript(targets, { waitSecs }), (o) => parseDbFingerprint(o, refs), undefined, Math.min(600_000, HOST_T + waitSecs * 1000 * targets.length));
+  }
+
+  /**
+   * The login of Coolify's container for a database item against the Tugra record, by hash. `same` = the record starts its container with
+   * the login the data has; `differs` = it does not (the field NAMES that differ); `unreadable` = the container's login could not be read.
+   * Nothing here keeps or returns a value.
+   */
+  private async loginState(row: Row, item: TakeoverItem): Promise<{ state: "same" | "differs" | "unreadable"; fields?: TakeoverDbLoginField[]; coolify?: DbLogin }> {
+    const ctr = item.container;
+    const engine = item.engine ?? "";
+    if (!ctr || !isLoginEngine(engine)) return { state: "unreadable" };
+    const reads = await this.run(row.serverId, buildDbLoginReadScript([{ ref: ctr.id, engine, name: ctr.name, image: ctr.image }]), (o) => parseDbLoginRead(o, [ctr.id]));
+    const r = loginFromRead(engine, reads?.get(ctr.id));
+    if (!r.ok) return { state: "unreadable" };
+    const rec = await this.world.databaseLogin(item.appId);
+    if (!rec) return { state: "unreadable" };
+    const diff = loginDiff(engine, loginOfStored(rec), r.login);
+    return diff.length === 0 ? { state: "same", coolify: r.login } : { state: "differs", fields: diff.map((f) => LOGIN_FIELD[f]), coolify: r.login };
+  }
+
+  /**
+   * Make Tugra's record of a database start its container with the login Coolify's container has (the data directory only knows that one), and
+   * the apps of the import keep the credentials they have: before anything of Coolify's is stopped. A record built with another login (a fresh
+   * one a move of an older release minted) is set to Coolify's, the env remap that rewrote the apps to the fresh login is taken back and applied
+   * again as a host-only change. Idempotent. `unaligned` leaves nothing started and nothing stopped; the caller refuses the database by name.
+   */
+  private async alignLogin(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; fields?: TakeoverDbLoginField[] }> {
+    const first = await this.loginState(row, item);
+    if (first.state === "unreadable" || !first.coolify) return { state: "unreadable" };
+    const c = first.coolify;
+    const res = await this.world.alignDatabaseLogin(userId, this.planOf(row).opId, item.appId, { username: c.user ?? "", password: c.password, database: c.database ?? "", ...(c.rootPassword ? { rootPassword: c.rootPassword } : {}) }).catch(() => null);
+    if (!res || res.result === "failed" || res.staleApps > 0) return { state: "unaligned", ...(first.fields ? { fields: first.fields } : {}) };
+    const again = await this.loginState(row, item);
+    return again.state === "same" ? { state: "same", ...(first.fields ? { fields: first.fields } : {}) } : { state: again.state === "unreadable" ? "unreadable" : "unaligned", ...(again.fields ? { fields: again.fields } : {}) };
   }
 
   /**
@@ -1065,6 +1113,14 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const items = this.itemsOf(row);
     const gate = swapGate(items);
     if (!gate.ok) throw new ConflictException({ statusCode: 409, message: `takeover_${gate.code}`, code: `takeover_${gate.code}`, ...(gate.itemRef ? { itemRef: gate.itemRef } : {}), ...(gate.host ? { host: gate.host } : {}) });
+    // Nothing of Coolify's has been touched yet. Each database's Tugra record is compared with the login Coolify's container has RIGHT NOW (the record may
+    // have changed since the test) and set to it when it differs (config only); one that cannot be matched is refused here, by name, and the swap does
+    // not start: the data only knows that login.
+    for (const i of items.filter((x) => x.state === "prepared" && x.kind === "database" && x.exclusive && hasCtrs(x))) {
+      const a = await this.alignLogin(userId, row, i);
+      i.login = a.state === "same" ? { state: "same" } : { state: a.state === "unreadable" ? "unreadable" : "differs", ...(a.fields?.length ? { fields: a.fields } : {}) };
+      if (a.state !== "same") throw new ConflictException({ statusCode: 409, message: "takeover_db_login", code: "takeover_db_login", database: i.name.slice(0, 80) });
+    }
     const plan = this.planOf(row);
     const rb = this.rollbackOf(row);
     await this.setStatus(row, "SWAPPING", null);
@@ -1100,13 +1156,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         const fresh = await this.fingerprint(server.id, [
           ...dbs.map((i) => ({ engine: i.engine as DbTarget["engine"], ref: { kind: "recorded" as const, ctr: recorded(i) } })),
           ...svcDbs.map(({ m }) => ({ engine: m.engine as DbTarget["engine"], ref: { kind: "recorded" as const, ctr: { id: m.container.id, name: m.container.name, image: m.container.image } } })),
-        ]);
+        ], DB_READY_SECS_RUNNING);
         for (const i of dbs) {
           const fp = fresh?.get((i.container as NonNullable<TakeoverItem["container"]>).id);
           if (!fp || fp.state !== "ok") {
-            i.verify = { level: i.verify?.level ?? checkLevelOf(i.engine as DbTarget["engine"]), state: "failed" };
+            const reason = dbVerifyReason(null, fp);
+            i.verify = { level: i.verify?.level ?? checkLevelOf(i.engine as DbTarget["engine"]), state: "failed", reason };
             await this.saveItems(row.id, items);
-            return this.abandon(userId, row, items, "database_verify_failed");
+            // Coolify's own container could not be read before it stopped: not a verdict on Tugra's copy (the generic code), unless the cause is a refused login or a down engine
+            return this.abandon(userId, row, items, reason === "differs" ? "database_verify_failed" : DB_FAILURE[reason]);
           }
           i.dbBefore = fp;
         }
@@ -1130,15 +1188,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       if (dbs.length > 0) {
         const targets: DbTarget[] = dbs.map((i) => ({ engine: i.engine as DbTarget["engine"], ref: { kind: "name", name: dbContainerName({ id: i.appId }) } }));
-        const after = await this.fingerprint(server.id, targets);
-        let bad = false;
+        // the engine gets a bounded time to open (crash recovery, a first start) before it counts as not ready
+        const after = await this.fingerprint(server.id, targets, DB_READY_SECS);
+        let bad: TakeoverFailureCode | null = null;
         for (const i of dbs) {
-          const ok = sameDatabase(i.dbBefore, after?.get(dbContainerName({ id: i.appId })));
-          i.verify = { level: i.verify?.level ?? checkLevelOf(i.engine as DbTarget["engine"]), state: ok ? "ok" : "failed" };
-          if (!ok) bad = true;
+          const fpAfter = after?.get(dbContainerName({ id: i.appId }));
+          const ok = sameDatabase(i.dbBefore, fpAfter);
+          const reason = ok ? undefined : dbVerifyReason(i.dbBefore, fpAfter);
+          i.verify = { level: i.verify?.level ?? checkLevelOf(i.engine as DbTarget["engine"]), state: ok ? "ok" : "failed", ...(reason ? { reason } : {}) };
+          if (reason && !bad) bad = DB_FAILURE[reason];
         }
         await this.saveItems(row.id, items);
-        if (bad) return this.abandon(userId, row, items, "database_verify_failed");
+        if (bad) return this.abandon(userId, row, items, bad);
       }
       for (const i of ex.filter((x) => x.kind !== "database")) {
         const code = await this.startItem(userId, row, items, server.id, i);
@@ -1647,9 +1708,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   /** Run a script and parse it; any failure to run or parse is `null`, never a pass. */
-  private async run<T>(serverId: string, script: string, parse: (out: string) => T | null, opts?: HostContext): Promise<T | null> {
+  private async run<T>(serverId: string, script: string, parse: (out: string) => T | null, opts?: HostContext, timeoutMs = HOST_T): Promise<T | null> {
     try {
-      const r = await this.world.exec(serverId, script, HOST_T, opts);
+      const r = await this.world.exec(serverId, script, timeoutMs, opts);
       return parse(r.output);
     } catch {
       return null;

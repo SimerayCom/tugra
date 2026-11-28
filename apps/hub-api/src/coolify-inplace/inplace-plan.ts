@@ -335,7 +335,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     name: i.name,
     ...(i.appId ? { appId: i.appId } : {}),
     ...(iconKey ? { iconKey } : {}),
-    ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}) } : {}),
+    ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}), ...(i.login ? { login: i.login } : {}) } : {}),
     ...(i.kind === "service" ? { kind: i.kind, members: memberViews(i.members ?? []) } : {}),
     buildMode: i.buildMode,
     ...(i.state === "skipped" ? { skipped: true } : {}),

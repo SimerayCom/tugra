@@ -7,13 +7,14 @@ import { runTag } from "../deploy/deploy-script";
 import { ProxyOpsService } from "../server-ops/proxy-ops.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { DatabasesService } from "../databases/databases.service";
+import { ImportExecutorService } from "../importer/import-executor.service";
 import { composeProject, composeVolumes } from "../deploy/compose-script";
 import { dataMountFor, dbContainerName, pgDataLayout, resolveImage, type DbEngine } from "../databases/database-script";
 import { isLiveRunStatus } from "../migration-runs/core/run-contract";
 import { exactImageFor } from "../importer/exact-image";
 import { writeExactImage } from "../importer/exact-record";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
-import type { DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
+import type { AlignResult, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
 const LIVE_RUN = ["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"] as const;
@@ -36,6 +37,8 @@ export class InPlaceWorldService implements InPlaceWorld {
     private readonly proxyOps: ProxyOpsService,
     private readonly databases: DatabasesService,
     @Optional() private readonly crypto?: CryptoService,
+    // The import op's remap lives in the importer: a database's login is aligned together with the apps built from it.
+    @Optional() private readonly importer?: ImportExecutorService,
   ) {}
 
   async server(serverId: string): Promise<WorldServer | null> {
@@ -149,6 +152,22 @@ export class InPlaceWorldService implements InPlaceWorld {
       dataMount: dataMountFor(engine, pgDataLayout({ engine: d.engine, version: d.version, image: d.image, pgParentMount: d.pgParentMount })),
       volumes: asList(d.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? { name: x.name, path: x.path } : null)),
     };
+  }
+
+  async databaseLogin(databaseId: string): Promise<WorldLogin | null> {
+    const c = await this.databases.readLogin(databaseId);
+    return c ? { username: c.username, password: c.password, database: c.database, ...(c.rootPassword ? { rootPassword: c.rootPassword } : {}) } : null;
+  }
+
+  async alignDatabaseLogin(userId: string, opId: string, databaseId: string, login: WorldLogin): Promise<AlignResult> {
+    if (!this.importer) return { result: "failed", staleApps: 0 };
+    const cur = await this.databases.readLogin(databaseId);
+    const row = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { status: true } });
+    if (!cur || !row) return { result: "failed", staleApps: 0 };
+    const same = cur.username === login.username && cur.password === login.password && cur.database === login.database && (cur.rootPassword ?? null) === (login.rootPassword ?? null);
+    // a failed earlier try can have left Tugra's container up with the old login: it is stopped (and proved stopped) before the record changes
+    if (!same && (row.status === "RUNNING" || row.status === "PROVISIONING")) await this.stopDatabase(userId, databaseId);
+    return this.importer.alignDatabaseLogin(userId, opId, databaseId, login);
   }
 
   async runDatabase(userId: string, databaseId: string): Promise<{ ok: boolean }> {

@@ -15,7 +15,7 @@ import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResu
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { approvalValid, chk, iso } from "./run-cutover-logic";
 import { CutoverWorld, type SwapRow } from "./cutover-world.service";
-import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, afterSwapFindings, isCleanPutBack, planDrift, refusalOf } from "../inplace/inplace-run-logic";
+import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, dbFailureParams, dbLoginBlock, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, afterSwapFindings, isCleanPutBack, planDrift, refusalOf } from "../inplace/inplace-run-logic";
 
 /** What this step reads of CUTOVER's observation (the handler's own type extends it). */
 export interface InPlaceCutoverObs {
@@ -110,6 +110,9 @@ export class InPlaceCutover {
         if (!r) throw e;
         throw new StepFailure(r.code, r.params, r.retryable);
       }
+      // a database whose login could not be matched to Coolify's: the swap does not start, nothing was stopped, and the owner can try again
+      const dbLogin = dbLoginBlock(st);
+      if (dbLogin) throw new StepFailure("cutover.inplace-db-login", { database: dbLogin.database, issue: dbLogin.issue }, true);
       if (st.status !== "TESTING" || !st.gate.ok || st.pending > 0) throw new StepFailure("cutover.inplace-not-tested", {}, true);
       const drift = planDrift(reviewedHosts, st, verify.approval?.acks ?? []);
       if (drift.apps.length > 0 || drift.hosts.length > 0) {
@@ -162,7 +165,7 @@ export class InPlaceCutover {
     if (st.status === "GIVEN_BACK") throw new StepFailure("cutover.inplace-reversed", {}, false);
     if (st.status === "FAILED") {
       await this.world.setSwapState(run.id, run.targetServerId, UNDO_FROM, "REVERSED").catch(() => undefined);
-      throw new StepFailure(st.failureCode ? CUTOVER_FAILURE[st.failureCode] : "cutover.inplace-swap-interrupted", {}, isCleanPutBack(st));
+      throw new StepFailure(st.failureCode ? CUTOVER_FAILURE[st.failureCode] : "cutover.inplace-swap-interrupted", dbFailureParams(st), isCleanPutBack(st));
     }
 
     const comp = ctx.step.compensation;
@@ -206,7 +209,7 @@ export class InPlaceCutover {
     if (st.verified) return { outcome: "done" };
 
     if (found.checkFailed.length > 0 && age > INPLACE_VERIFY_DEADLINE_MS) throw new StepFailure("cutover.inplace-host-not-verified", { hosts: found.checkFailed.slice(0, 20), minutes: Math.round(INPLACE_VERIFY_DEADLINE_MS / 60_000) }, true);
-    if (st.failureCode && st.failureCode !== "fallback_overdue") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], {}, true);
+    if (st.failureCode && st.failureCode !== "fallback_overdue") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
     // attempts used up (or the deadline passed): Coolify's certificate stays on those domains and the owner decides; never a quiet stop
     if ((!st.certWorkLeft && found.noCert.length > 0) || age > INPLACE_CERT_DEADLINE_MS) throw new StepFailure("cutover.inplace-certs-pending", { domains: found.noCert.slice(0, 20) }, true);
     return { outcome: "continue", pollAfterMs: INPLACE_POLL_MS };

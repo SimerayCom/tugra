@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { CoolifyInPlaceService } from "../../../coolify-inplace/coolify-inplace.service";
-import { Box, H, type BoxApp, type BoxService } from "../../../coolify-inplace/inplace-box";
+import { Box, H, type BoxApp, type BoxDb, type BoxService } from "../../../coolify-inplace/inplace-box";
 import type { RunSnapshot, StepContext, StepSnapshot } from "../../core/run-contract";
 import { RunLeaseLostError, StepFailure, EMPTY_STEP_EVIDENCE } from "../../core/run-contract";
 import { InPlaceCutover } from "../cutover/inplace-cutover";
@@ -425,6 +425,92 @@ describe("CUTOVER of an in-place run", () => {
     row.status = "SWAPPING";
     const c = ctxOf();
     await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-swap-interrupted", retryable: false });
+  });
+});
+
+// ───────────────────────────── the login of a database in the run ─────────────────────────────
+
+describe("a database keeps the login its data has, in the run", () => {
+  const pg: BoxDb = { dbId: "db1", itemRef: "database:s1:pguuid", name: "main-db", engine: "POSTGRES", ctrId: H("d"), ctrName: "pguuid", image: "postgres:16-alpine", rows: 42 };
+  const FRESH = { username: "tugra", password: "fresh-pw-canary", database: "slug" };
+  const withDb = () => {
+    const r = rig({ apps: [web] });
+    r.box.addDb(pg);
+    return { r, s: steps(r) };
+  };
+  const obsOf = async (s: ReturnType<typeof steps>, c: ReturnType<typeof ctxOf>) => ({ opId: "op1", servers: [{ serverId: "srv1", name: "edge-box", acmeEmailOk: true }], swap: (await s.world.getSwap(RUN, "srv1")) as never, inPlace: await s.cut.state(c.ctx) });
+
+  it("DEPLOY_DARK shows one line per database: the same login as Coolify, compared by hash, with no value anywhere", async () => {
+    const { r, s } = withDb();
+    r.box.dbRecord.set("db1", FRESH); // an older release made a fresh login: it is set to Coolify's before the test is read
+    const c = ctxOf();
+    expect(await prepare(s, c)).toEqual({ outcome: "done" });
+    const state = (await s.dark.state(c.ctx))!;
+    const gate = s.dark.postGate(state);
+    expect(gate.checks.filter((x) => x.id === "deploy-dark.inplace-db-login").map((x) => [x.code, x.status, x.subject])).toEqual([["deploy-dark.inplace-db-login-same", "pass", pg.itemRef]]);
+    expect(s.dark.review(state).suite.map((x) => [x.code, x.status])).toContainEqual(["verify.inplace-db-login-same", "pass"]);
+    expect(JSON.stringify([state, gate, s.dark.review(state)])).not.toMatch(/fresh-pw-canary|pw-db1/);
+    expect(r.box.dbRecord.get("db1")).toMatchObject({ username: "app", database: "appdb" });
+  });
+
+  it("a login Coolify's container does not give stops DEPLOY_DARK retryably, naming the database, before anything of Coolify's is touched", async () => {
+    const { r, s } = withDb();
+    r.box.dbLoginUnreadable.add("db1");
+    await expect(prepare(s, ctxOf())).rejects.toMatchObject({ code: "deploy-dark.inplace-db-login", params: { database: "main-db", issue: "db_login_unreadable" }, retryable: true });
+    expect(r.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    expect(r.box.tugraProxy.published).toBe(false);
+  });
+
+  it("a record that changed since the test is set to Coolify's login again by the swap before it stops anything; one that cannot be is refused by name, retryably", async () => {
+    const { r, s } = withDb();
+    await prepare(s, ctxOf());
+    r.box.dbRecord.set("db1", FRESH); // the record changed after the test
+    r.box.failAlign.add("db1");
+    const c = ctxOf();
+    await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-db-login", params: { database: "main-db" }, retryable: true });
+    expect(r.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    expect(r.box.coolifyProxy.running).toBe(true);
+    r.box.failAlign.delete("db1");
+    const again = ctxOf();
+    expect((await s.cut.act(again.ctx, await obsOf(s, again))).outcome).toBe("done");
+    expect(r.box.dbRecord.get("db1")).toEqual({ username: "app", password: "pw-db1", database: "appdb" });
+    expect(r.box.tugraProxy.published).toBe(true);
+  });
+
+  it("the live case: the first CUTOVER failed on the login and was put back, 'Try again' repairs the record before it stops anything and succeeds", async () => {
+    const { r, s } = withDb();
+    r.box.dbRecord.set("db1", FRESH);
+    r.box.dbLoginRefused.add("db1"); // what the engine said with the fresh login on Coolify's data
+    // the test of the run found the record already aligned by the release; model the failed first attempt by a refusal after the start
+    await prepare(s, ctxOf());
+    const first = ctxOf();
+    await expect(s.cut.act(first.ctx, await obsOf(s, first))).rejects.toMatchObject({ code: "cutover.inplace-database-login-failed", params: { database: "main-db", reason: "login_failed" }, retryable: true });
+    expect([...r.box.ctrs.values()].every((x) => x.running)).toBe(true); // put back cleanly
+    r.box.dbLoginRefused.delete("db1"); // with Coolify's own login the engine accepts it
+    const retry = ctxOf({ trigger: "retry" });
+    expect((await s.cut.act(retry.ctx, await obsOf(s, retry))).outcome).toBe("done");
+    expect(r.box.dbRecord.get("db1")).toMatchObject({ username: "app" });
+    const events = r.box.events;
+    expect(events.lastIndexOf("tugra-db:start:db1")).toBeGreaterThan(events.indexOf("align:db1"));
+  });
+
+  it("an engine that never opens and rows that differ are their own failures, each naming the database", async () => {
+    const a = withDb();
+    a.r.box.dbNotReady.add("db1");
+    await prepare(a.s, ctxOf());
+    const ca = ctxOf();
+    await expect(a.s.cut.act(ca.ctx, await obsOf(a.s, ca))).rejects.toMatchObject({ code: "cutover.inplace-database-not-ready", params: { database: "main-db", reason: "not_ready" } });
+    const b = withDb();
+    b.r.box.dbDiffers.add("db1");
+    await prepare(b.s, ctxOf());
+    const cb = ctxOf();
+    await expect(b.s.cut.act(cb.ctx, await obsOf(b.s, cb))).rejects.toMatchObject({ code: "cutover.inplace-database-rows-differ", params: { database: "main-db", reason: "differs" } });
+  });
+
+  it("refusalOf names the database of a refused login", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_db_login", code: "takeover_db_login", database: "main-db" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-db-login", params: { database: "main-db" }, retryable: true });
+    expect(refusalOf("deploy-dark", e)?.code).toBe("deploy-dark.inplace-db-login");
   });
 });
 

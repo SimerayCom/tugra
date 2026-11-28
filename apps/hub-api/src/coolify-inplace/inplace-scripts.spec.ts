@@ -26,6 +26,7 @@ import {
   buildDbFingerprintScript,
   checkLevelOf,
   parseDbFingerprint,
+  dbVerifyReason,
   sameDatabase,
   type DbFingerprint,
 } from "./inplace-scripts";
@@ -438,11 +439,12 @@ describe("the database fingerprint script", () => {
   const rec = { kind: "recorded" as const, ctr };
   const identBin = `
 case "$1" in
-  inspect) case "$2" in -f) echo "/\${CTR_NAME:-abc-20261125T101010}|\${CTR_IMAGE:-abc:1234}";; *) exit 0;; esac;;
+  inspect) case "$2" in -f) case "$3" in *State.Running*) echo true;; *) echo "/\${CTR_NAME:-abc-20261125T101010}|\${CTR_IMAGE:-abc:1234}";; esac;; *) exit 0;; esac;;
   exec) shift; [ "$1" = -i ] && shift; shift; exec "$@";;
 esac
 `;
   const fakePsql = `
+case "$*" in *"select 1"*) echo \${PSQL_PROBE:-1}; exit \${PSQL_RC:-0};; esac
 in=$(cat)
 case "$in" in
   *pg_class*) printf "select 'public.users', count(*) from public.users;\\nselect 'public.orders', count(*) from public.orders;\\n";;
@@ -452,6 +454,7 @@ esac
   const fakeMysql = `
 in=$(cat)
 case "$in" in
+  "select 1") echo \${MY_PROBE:-1}; exit \${MY_RC:-0};;
   *information_schema*) printf "select 'db.t', count(*) from db.t;\\n";;
   *) printf 'db.t|%s\\n' "\${ROWS:-3}";;
 esac
@@ -460,7 +463,7 @@ esac
     writeBin("docker", identBin);
     writeBin("psql", fakePsql);
     writeBin("mysql", fakeMysql);
-    writeBin("redis-cli", 'echo "NOAUTH Authentication required."');
+    writeBin("redis-cli", 'if [ -n "${REDISCLI_AUTH:-}" ] && [ "$REDISCLI_AUTH" = "${REDIS_PW_OK:-}" ]; then echo PONG; else echo "NOAUTH Authentication required."; fi');
     writeBin("mongosh", "echo 1");
   };
 
@@ -497,9 +500,57 @@ esac
     setup();
     const my = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "MYSQL", ref: rec }]), { MYSQL_ROOT_PASSWORD: "x" }).stdout, [ID])!.get(ID)!;
     expect(my).toMatchObject({ level: "counts", state: "ok", tables: 1, rows: 3 });
-    const alive = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }, { engine: "MONGO", ref: { kind: "name", name: "tugra_db_m" } }])).stdout, [ID, "tugra_db_m"])!;
+    const alive = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }, { engine: "MONGO", ref: { kind: "name", name: "tugra_db_m" } }]), { REDIS_PASSWORD: "rp", REDIS_PW_OK: "rp" }).stdout, [ID, "tugra_db_m"])!;
     expect(alive.get(ID)).toMatchObject({ level: "alive", state: "ok", tables: null, rows: null, hash: null });
     expect(alive.get("tugra_db_m")).toMatchObject({ level: "alive", state: "ok" });
+  });
+  it("a wrong or missing password is login_failed, never alive: NOAUTH proves nothing", () => {
+    setup();
+    const bad = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }]), { REDIS_PASSWORD: "wrong", REDIS_PW_OK: "rp" }).stdout, [ID])!.get(ID)!;
+    expect(bad).toMatchObject({ level: "alive", state: "login_failed" });
+    const none = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "REDIS", ref: rec }])).stdout, [ID])!.get(ID)!;
+    expect(none.state).toBe("login_failed");
+    expect(sameDatabase(null, bad)).toBe(false);
+  });
+  it("a refused role or password, an engine that is not up yet and a query that fails after the login are three different states", () => {
+    setup();
+    const state = (env: Record<string, string>, engine: "POSTGRES" | "MYSQL" = "POSTGRES", waitSecs = 0) => parseDbFingerprint(run(buildDbFingerprintScript([{ engine, ref: rec }], { waitSecs }), env).stdout, [ID])!.get(ID)!.state;
+    writeBin("psql", `case "$*" in *"select 1"*) echo "$PSQL_ERR" >&2; exit 2;; esac; exit 3`);
+    expect(state({ PSQL_ERR: 'FATAL:  role "tugra" does not exist' })).toBe("login_failed");
+    expect(state({ PSQL_ERR: 'FATAL:  password authentication failed for user "x"' })).toBe("login_failed");
+    expect(state({ PSQL_ERR: "FATAL:  the database system is starting up" })).toBe("not_ready");
+    expect(state({ PSQL_ERR: "connection to server at 10.0.0.2, port 5432 failed: Connection refused" })).toBe("not_ready");
+    expect(state({ PSQL_ERR: "psql: something nobody knows" })).toBe("failed");
+    writeBin("psql", fakePsql);
+    // the probe passes but the counting query fails: the login is proven, the state is `failed`
+    writeBin("psql", `case "$*" in *"select 1"*) echo 1;; *) exit 2;; esac`);
+    expect(state({})).toBe("failed");
+  });
+  it("waits for the engine to open: not ready twice, then ok within the bound; never past the bound; a refused login ends the wait at once", () => {
+    setup();
+    const counter = join(dir, "n");
+    writeFileSync(counter, "0");
+    writeBin("sleep", "true");
+    writeBin("psql_real", fakePsql);
+    writeBin("psql", `case "$*" in *"select 1"*) n=$(cat ${counter}); echo $((n+1)) > ${counter}; if [ "$n" -lt 2 ]; then echo "FATAL:  the database system is starting up" >&2; exit 2; fi; echo 1;; *) exec psql_real "$@";; esac`);
+    const ok = parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }], { waitSecs: 30 })).stdout, [ID])!.get(ID)!;
+    expect(ok.state).toBe("ok");
+    expect(readFileSync(counter, "utf8").trim()).toBe("3");
+    writeBin("psql", `case "$*" in *"select 1"*) echo "FATAL:  the database system is starting up" >&2; exit 2;; esac`);
+    expect(parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }], { waitSecs: 6 })).stdout, [ID])!.get(ID)!.state).toBe("not_ready");
+    writeFileSync(counter, "0");
+    writeBin("psql", `echo x >> ${counter}; echo 'FATAL:  role "r" does not exist' >&2; exit 2`);
+    expect(parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }], { waitSecs: 60 })).stdout, [ID])!.get(ID)!.state).toBe("login_failed");
+    expect(readFileSync(counter, "utf8").trim().split("\n").length).toBeLessThanOrEqual(2);
+  });
+  it("dbVerifyReason names the cause: a refused login, an engine that did not open, or rows that differ", () => {
+    const fp = (state: DbFingerprint["state"]): DbFingerprint => ({ level: "counts", state, tables: 1, rows: 1, hash: "d".repeat(64) });
+    expect(dbVerifyReason(fp("ok"), fp("login_failed"))).toBe("login_failed");
+    expect(dbVerifyReason(fp("ok"), fp("not_ready"))).toBe("not_ready");
+    expect(dbVerifyReason(fp("ok"), null)).toBe("not_ready");
+    expect(dbVerifyReason(fp("login_failed"), fp("ok"))).toBe("login_failed");
+    expect(dbVerifyReason(fp("ok"), fp("ok"))).toBe("differs");
+    expect(dbVerifyReason(fp("ok"), fp("failed"))).toBe("differs");
   });
   it("a container that is gone or that is not the recorded one is never read, and a login that fails is `failed`, not a pass", () => {
     setup();

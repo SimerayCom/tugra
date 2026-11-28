@@ -29,6 +29,8 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-probe-unavailable",
   "deploy-dark.inplace-test-failed",
   "deploy-dark.inplace-no-apps",
+  "deploy-dark.inplace-db-login",
+  "deploy-dark.inplace-db-login-same",
   "deploy-dark.inplace-not-tested",
   "deploy-dark.inplace-testing",
   "deploy-dark.inplace-give-back-failed",
@@ -40,6 +42,9 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-switched",
   "verify.inplace-after-switch",
   "verify.inplace-database",
+  "verify.inplace-db-login-same",
+  "verify.inplace-db-login-differs",
+  "verify.inplace-db-login-unreadable",
   "verify.inplace-service",
   "verify.inplace-app-left-out",
   "verify.inplace-app-no-domain",
@@ -66,6 +71,10 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-cert-check-unavailable",
   "cutover.inplace-database-start-failed",
   "cutover.inplace-database-verify-failed",
+  "cutover.inplace-database-not-ready",
+  "cutover.inplace-database-login-failed",
+  "cutover.inplace-database-rows-differ",
+  "cutover.inplace-db-login",
   "cutover.inplace-service-not-ready",
   "cutover.inplace-service-verify-failed",
   "cutover.inplace-reversed",
@@ -88,6 +97,9 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
   cert_check_unavailable: "cutover.inplace-cert-check-unavailable",
   database_start_failed: "cutover.inplace-database-start-failed",
   database_verify_failed: "cutover.inplace-database-verify-failed",
+  database_not_ready: "cutover.inplace-database-not-ready",
+  database_login_failed: "cutover.inplace-database-login-failed",
+  database_rows_differ: "cutover.inplace-database-rows-differ",
   service_not_ready: "cutover.inplace-service-not-ready",
   service_verify_failed: "cutover.inplace-service-verify-failed",
   swap_error: "cutover.inplace-swap-error",
@@ -98,6 +110,7 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
 type Step = "deploy-dark" | "cutover";
 const REFUSED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-refused", cutover: "cutover.inplace-refused" };
 const OWNER_ONLY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-owner-only", cutover: "cutover.inplace-owner-only" };
+const DB_LOGIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-login", cutover: "cutover.inplace-db-login" };
 const BUSY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-server-busy", cutover: "cutover.inplace-server-busy" };
 
 /**
@@ -115,12 +128,33 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   const reason = raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "refused";
   if (status === 403) return { code: OWNER_ONLY[step], params: {}, retryable: false };
   if (status === 409 && raw === "takeover_server_busy") return { code: BUSY[step], params: {}, retryable: true };
+  // a database whose Tugra record does not start with the login Coolify's container has: nothing was stopped, the owner's retry plans again and aligns it
+  if (status === 409 && raw === "takeover_db_login") return { code: DB_LOGIN[step], params: { database: typeof (body as { database?: unknown }).database === "string" ? String((body as { database?: unknown }).database).slice(0, 80) : "" }, retryable: true };
   // an agent that is offline right now is a wait, not a verdict: the takeover is as it was and the owner (or the next poll) tries again
   return { code: REFUSED[step], params: { reason }, retryable: status === 409 || raw === "takeover_server_offline" };
 }
 
 /** The takeover was put back by itself (a failed swap reversed cleanly): Coolify serves as before and nothing was lost, so another try is safe. A failed put-back is never one. */
 export const isCleanPutBack = (st: Pick<RunTakeoverState, "status" | "failureCode">): boolean => st.status === "FAILED" && st.failureCode !== "give_back_failed";
+
+/** Issues of a database that was left out because the login Coolify's container has could not be read or could not be put on Tugra's record. */
+const DB_LOGIN_ISSUES: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned"]);
+
+/** The first database that was left out for its login (named by what the screen shows, never a value), or null. The step then fails retryable: the swap must not start without it. */
+export function dbLoginBlock(state: Pick<RunTakeoverState, "items">): { database: string; issue: string } | null {
+  for (const i of state.items) {
+    if (i.kind !== "database" || !i.skipped) continue;
+    const issue = (i.issues ?? []).find((x) => DB_LOGIN_ISSUES.has(x));
+    if (issue) return { database: i.name.slice(0, 80), issue };
+  }
+  return null;
+}
+
+/** What names the database and the reason on the run page when the takeover failed on one: the database that did not look the same, and why (a fixed word). */
+export function dbFailureParams(state: Pick<RunTakeoverState, "items">): Record<string, string> {
+  const i = state.items.find((x) => x.kind === "database" && !x.skipped && x.verify?.state === "failed");
+  return i ? { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs" } : {};
+}
 
 // ───────────────────────────── what the owner reviews in VERIFY ─────────────────────────────
 
@@ -143,6 +177,11 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
   for (const i of state.items) {
     if (i.skipped) {
       const issues = i.issues ?? [];
+      // a database whose login could not be matched to Coolify's is never left out by an acknowledgement: the swap does not start
+      if (i.kind === "database" && issues.some((x) => DB_LOGIN_ISSUES.has(x))) {
+        out.push(mk("inplace-app", i.itemRef, { status: "fail", code: "verify.inplace-db-login-unreadable", params: { app: i.name, issues: issues.slice(0, 6) }, evidence: "hub-verified" }));
+        continue;
+      }
       const harmless = issues.length > 0 && issues.every((x) => HARMLESS_SKIP.has(x));
       out.push(
         harmless
@@ -151,8 +190,21 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
       );
       continue;
     }
-    if (i.kind === "database") out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-database", params: { app: i.name, level: i.verify?.level ?? "alive" }, evidence: "hub-verified" }));
-    else if (i.kind === "service" && (i.exclusive || i.afterSwitch)) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-service", params: { app: i.name, members: (i.members ?? []).length }, evidence: "hub-verified" }));
+    if (i.kind === "database") {
+      // the login of the Tugra record against Coolify's container, by hash: the same, or the fields that differ
+      // (a takeover planned before the login was compared has no line: the swap itself still compares it, live, before it starts)
+      const lg = i.login;
+      if (lg) {
+        out.push(
+          lg.state === "same"
+            ? mk("inplace-db-login", i.itemRef, { status: "pass", code: "verify.inplace-db-login-same", params: { app: i.name }, evidence: "hub-verified" })
+            : lg.state === "differs"
+              ? mk("inplace-db-login", i.itemRef, { status: "fail", code: "verify.inplace-db-login-differs", params: { app: i.name, fields: (lg.fields ?? []).join(", ") }, evidence: "hub-verified" })
+              : mk("inplace-db-login", i.itemRef, { status: "fail", code: "verify.inplace-db-login-unreadable", params: { app: i.name }, evidence: "hub-verified" }),
+        );
+      }
+      out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-database", params: { app: i.name, level: i.verify?.level ?? "alive" }, evidence: "hub-verified" }));
+    } else if (i.kind === "service" && (i.exclusive || i.afterSwitch)) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-service", params: { app: i.name, members: (i.members ?? []).length }, evidence: "hub-verified" }));
     else if (i.afterSwitch) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-after-switch", params: { app: i.name }, evidence: "hub-verified" }));
     else if (i.exclusive) out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-switched", params: { app: i.name }, evidence: "hub-verified" }));
     else

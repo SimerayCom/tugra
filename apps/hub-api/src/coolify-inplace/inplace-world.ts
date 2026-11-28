@@ -83,6 +83,24 @@ export interface OpApp {
   commitSha?: string | null;
 }
 
+/**
+ * The login a Tugra database record starts its container with (the stored credentials, decrypted, in memory only: it is compared by hash and
+ * handed on, never put in a message, an event, an audit row or a check param).
+ */
+export interface WorldLogin {
+  username: string;
+  password: string;
+  database: string;
+  /** MySQL / MariaDB only: absent = the same as `password`. */
+  rootPassword?: string;
+}
+
+/** What aligning one database's login did. `staleApps`: apps of the op whose environment still holds the password the record had before (0 = none). */
+export interface AlignResult {
+  result: "same" | "aligned" | "failed";
+  staleApps: number;
+}
+
 export type DeployState = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "unknown";
 
 export interface InPlaceWorld {
@@ -101,6 +119,16 @@ export interface InPlaceWorld {
   /** A successful deployment row that carries the app's current compose file, so the rollback path can run the stack. Returns its id. */
   createAdoptComposeDeployment(appId: string): Promise<string>;
   database(databaseId: string): Promise<WorldDatabase | null>;
+  /** The login the Tugra record of the database starts its container with; null when the database is gone. */
+  databaseLogin(databaseId: string): Promise<WorldLogin | null>;
+  /**
+   * Make the database record and everything of the import op that was built from it carry `login` (the one its DATA already has: Coolify's):
+   * stop Tugra's container if a failed try left one up, set the record's login (config only: no container started, no data touched), mark the
+   * op's task as carrying the source login, and, when the env remap already ran with another login, take it back and apply it again so the apps
+   * keep their own credentials and only the host changes. Idempotent: a database that already has it, with the apps in order, answers `same` and
+   * writes nothing. `failed` = it could not be done safely (nothing half-applied is left unrecorded: a retry continues).
+   */
+  alignDatabaseLogin(userId: string, opId: string, databaseId: string, login: WorldLogin): Promise<AlignResult>;
   /** Start Tugra's container for the database on its (aliased) data volume: the database's own provision. */
   runDatabase(userId: string, databaseId: string): Promise<{ ok: boolean }>;
   stopDatabase(userId: string, databaseId: string): Promise<void>;
