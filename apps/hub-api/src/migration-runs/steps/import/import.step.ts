@@ -44,6 +44,7 @@ import { CLEANUP_REQUEST_KEY, RunAbortRequestedError, type CleanupRequest } from
 import { SESSION_EXPIRED_CODE } from "../../core/run-logic";
 import { UNKNOWN_SERVER_REF, serverRefOfItemRef } from "../../../importer/server-map";
 import { IMPORT_STEPS_PORT, type DeploymentRef, type ImportStepsPort, type OpSnapshot, type SessionState } from "./import-ports";
+import { isInPlaceRun } from "../inplace/inplace-run-logic";
 import { applyInputOf, deployKeyBase, failureOf, hasActive, hasBad, includedItems, isConflict, itemTasks, stopRunApps, unackedBlockers, warningRisks } from "./step-utils";
 import { appTasksOf, duePinsOf, earlyHeldForImage, pinExactImages, pinFloatingImages, targetOfTask, workerSetsOfOp } from "./baseline/op-safety";
 import { RUN_HINTS, type RunHint, type RunHintStore } from "./baseline/run-hints";
@@ -403,7 +404,7 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       const base = hasMap(ctx) ? ({ ...applyInputOf(run, run.sessionId), serverMap: run.serverMap } as ImportApplyInput) : applyInputOf(run, run.sessionId);
       // R11: the exact images the run already knows (a promoted dry run, a retried apply) ride along in the apply input, outside the plan hash
       const input = withExactPins(base as ImportApplyInput & { imagePins?: Record<string, string> }, await this.hints(run)) as ImportApplyInput;
-      opId = (await this.port.apply(ctx.actor.userId, input)).opId;
+      opId = (await this.port.apply(ctx.actor.userId, input, { inPlace: isInPlaceRun(run) })).opId;
     } catch (e) {
       const f = failureOf(e, "import.apply");
       // an HTTP answer is a definitive refusal that created no op: forget the marker so a retry never goes looking for one

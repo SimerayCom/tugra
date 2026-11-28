@@ -31,6 +31,8 @@ import { transformServiceCompose, type ServiceTransformResult } from "./import-s
 import { buildServiceChecklist, type ChecklistItem } from "./service-checklist";
 import { validateImagePins, validateServiceChoices } from "./service-choices";
 import { isExactPinFor } from "./exact-image";
+import { buildDbLoginReadScript, isLoginEngine, loginFromRead, parseDbLoginRead } from "./coolify-db-login";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { stackImagesOf } from "./stack-images";
 import { generatedOnlyTemplate } from "../templates/catalog";
 import { composeProject } from "../deploy/compose-script";
@@ -49,7 +51,7 @@ import { planChanged } from "./import-errors";
 import { teamMapViolations } from "./team-map-guard";
 import type { EffectiveItem, ResolvedMapping } from "./import-mapping";
 import { isValidDbImage, slug as dbSlug } from "../databases/databases.service";
-import { resolveImage } from "../databases/database-script";
+import { resolveImage, type DbCredentials } from "../databases/database-script";
 import { VX_DATA_PREFIX, isVxDataTask, vxEnabled } from "./volume-stream/vx-constants";
 import { VxApplyService } from "./volume-stream/vx-apply.service";
 
@@ -104,6 +106,18 @@ export interface RollbackOptions {
   dataConfirmNames?: readonly string[];
 }
 
+/**
+ * What a caller inside the hub says about an apply (never a request body).
+ *  - `keepConsent`: see {@link ImportExecutorService.apply}.
+ *  - `inPlace`: the databases are taken over on the machine they run on, with their data: each is created with the login of the container Coolify
+ *    runs, read from that container's own environment on the host, because the data directory only knows that login. Without it a database gets
+ *    the source's login when the source can tell (Dokploy, CapRover) and a fresh one otherwise, which is right for a copy.
+ */
+export interface ApplyOpts {
+  keepConsent?: boolean;
+  inPlace?: boolean;
+}
+
 /** "KEY1, KEY2 (+M more)" — names only, never values. */
 const keyList = (keys: string[], cap: number): string => (keys.length > cap ? `${keys.slice(0, cap).join(", ")} (+${keys.length - cap} more)` : keys.join(", "));
 
@@ -136,13 +150,15 @@ export class ImportExecutorService {
     // Trailing + optional: the mapping-free construction (and every pre-existing spec) is unchanged.
     private readonly mappings?: ImportMappingService,
     @Optional() private readonly vxApply?: VxApplyService,
+    // The host's own words about a Coolify database container (an in-place import reads its login there). Absent in specs that never import in place.
+    @Optional() private readonly agentWs?: AgentWsServer,
   ) {}
 
   /**
    * `keepConsent`: a guided run applies through here too, and its runs, retries and promotion share one import session and its one consent
    * for secret values. The consent then ends with the session (or when the run that holds it is over), not with each apply.
    */
-  apply(userId: string, input: ImportApplyInput, opts: { keepConsent?: boolean } = {}): Promise<{ opId: string; mappingApplied?: boolean }> {
+  apply(userId: string, input: ImportApplyInput, opts: ApplyOpts = {}): Promise<{ opId: string; mappingApplied?: boolean }> {
     return input.sourceKind === "local-docker" ? this.applyLocalDocker(userId, input) : this.applyRemote(userId, input, opts);
   }
 
@@ -181,7 +197,7 @@ export class ImportExecutorService {
   }
 
   /** Copy a remote fleet's apps onto a target Tugra server: per app, resolve its secrets and create it. */
-  private async applyRemote(userId: string, input: Extract<ImportApplyInput, { sourceKind: RemoteSourceKind }>, opts: { keepConsent?: boolean } = {}): Promise<{ opId: string; mappingApplied: boolean }> {
+  private async applyRemote(userId: string, input: Extract<ImportApplyInput, { sourceKind: RemoteSourceKind }>, opts: ApplyOpts = {}): Promise<{ opId: string; mappingApplied: boolean }> {
     const { source, session } = await this.importer.openSession(userId, input.sessionId, input.sourceKind); // session ownership + team authz + kind pin
     try {
       // An agent session needs the owner's consent for its secrets standing NOW (403 `consent_required`, nothing created); other sources have no such step.
@@ -304,6 +320,8 @@ export class ImportExecutorService {
         ...(input.sourceKind === "coolify" && fleet.services.length
           ? { services: fleet.services.map((sv) => ({ itemRef: ns("service", sv.serverRef, sv.sourceRef), name: sv.name.slice(0, 120), oldHost: sv.sourceRef })) }
           : {}),
+        // The databases of this op keep Coolify's login (see ApplyOpts.inPlace): the env remap then swaps hosts only. A flag, never a value.
+        ...(opts.inPlace === true ? { inPlace: true } : {}),
         // Secret-free: names, hostnames, volume policies. Never a value.
         ...(Object.keys(serviceChoices).length ? { serviceChoices } : {}),
         // The image of every member of every stack (names and refs only): the host report matches them to the source's running containers to record the exact image.
@@ -381,7 +399,7 @@ export class ImportExecutorService {
         if (reconciles && eff) runners.set(task.id, () => this.runReconcile(task.id, userId, eff, tree.envByItemRef?.get(item.itemRef)));
         else if (runnable && service) runners.set(task.id, () => this.runCopyService(task.id, source, service, userId, targetServerId, input.sourceKind, environmentId, choice));
         else if (runnable && app) runners.set(task.id, () => this.runCopyApp(task.id, source, app, userId, targetServerId, input.sourceKind, environmentId, gitSourceByRef, ackedCodes, gitLinks, eff, imagePins[item.itemRef]));
-        else if (runnable && db) runners.set(task.id, () => this.runCreateDb(task.id, source, db, userId, targetServerId, environmentId, eff, imagePins[item.itemRef]));
+        else if (runnable && db) runners.set(task.id, () => this.runCreateDb(task.id, source, db, userId, targetServerId, environmentId, eff, imagePins[item.itemRef], opts.inPlace === true));
       }
       await this.audit.log({
         actor: userId,
@@ -1174,6 +1192,50 @@ export class ImportExecutorService {
     return { applied, unmapped };
   }
 
+  /**
+   * The login of the Coolify database container on the box this op places it on, from the container's own environment (see coolify-db-login):
+   * the ground truth of an in-place takeover, because the data directory was initialised with exactly that. `undefined` when it cannot be read
+   * (the agent is away, the container is stopped or gone, a value it needs is missing): the caller then asks the source, and refuses the database
+   * when neither can say. Never throws, never returns a value in a message.
+   */
+  private async readCoolifyLogin(serverId: string, db: ForeignDb): Promise<FetchedDbCredentials | undefined> {
+    if (!this.agentWs || !isLoginEngine(db.engine) || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(db.sourceRef)) return undefined;
+    let out: string;
+    try {
+      out = (await this.agentWs.sendCommand(serverId, buildDbLoginReadScript([{ ref: db.sourceRef, engine: db.engine }]), "deploy", 60_000)).output;
+    } catch {
+      return undefined;
+    }
+    const r = loginFromRead(db.engine, parseDbLoginRead(out, [db.sourceRef])?.get(db.sourceRef));
+    if (!r.ok) return undefined;
+    return { user: r.login.user, password: r.login.password, database: r.login.database, ...(r.login.rootPassword ? { rootPassword: r.login.rootPassword } : {}) };
+  }
+
+  /**
+   * The login a database is created with: the one it HAS at the source. In an in-place takeover the container's own environment first (the
+   * data was initialised with it), then what the source says (the REST API with `read:sensitive`, the agent's sealed read). A Coolify
+   * database whose login neither can give STOPS the import with a fixed message naming the database: a made-up login would not open the
+   * data (in place) or would rotate the credentials of every app that uses it (a copy), and a move never rotates anything. Only a source
+   * that has no way to read a login at all (local Docker, a pasted compose) still falls back to a fresh one, with a note.
+   */
+  private async resolveDbLogin(source: ImportSource, db: ForeignDb, targetServerId: string, inPlace: boolean): Promise<FetchedDbCredentials | undefined> {
+    let carried: FetchedDbCredentials | undefined;
+    if (inPlace) carried = await this.readCoolifyLogin(targetServerId, db);
+    if (!carried?.password) {
+      try {
+        carried = (await source.fetchDbCredentials?.(db.sourceRef)) ?? undefined;
+      } catch {
+        throw new Error(`could not read the login of the database "${db.name.slice(0, 80)}" at the source - retry the import`);
+      }
+    }
+    if (!carried?.password && source.kind === "coolify" && db.engine !== "LIBSQL" && db.engine !== "UNKNOWN") {
+      throw new Error(
+        `could not read the login (user, password, database name) of the Coolify database "${db.name.slice(0, 80)}": a move keeps it and never makes a new one. Allow reading secret values for this import (a read:sensitive token, or the consent on the agent path) and retry the import`,
+      );
+    }
+    return carried;
+  }
+
   /** Provision an empty Tugra database for a discovered source DB (deploy:false — the record is created,
    *  the container + DATA come later). Records the sourceRef→destResourceId mapping so the migrator can
    *  restore into it. When the source can supply the DB's REAL credentials (source.fetchDbCredentials) they are
@@ -1181,29 +1243,25 @@ export class ImportExecutorService {
    *  DatabasesService.createForImport, so a migrated app reconnects with the SAME password. The credentials flow
    *  source → memory → DatabasesService (encrypted at rest) only: the task result/output carries flags and fixed
    *  strings, never a value. Without credentials it falls back to a freshly minted password + a warning. */
-  private async runCreateDb(taskId: string, source: ImportSource, db: ForeignDb, userId: string, targetServerId: string, environmentId?: string, eff?: EffectiveItem, exactImage?: string): Promise<void> {
+  private async runCreateDb(taskId: string, source: ImportSource, db: ForeignDb, userId: string, targetServerId: string, environmentId?: string, eff?: EffectiveItem, exactImage?: string, inPlace = false): Promise<void> {
     if (!(await this.claim(taskId))) return;
     try {
       // The exact image the source runs (what its container reports): the database keeps it instead of the engine's stock tag. A pin of
       // another repository than the source's own image, or a ref the database gate would refuse, is ignored.
       const dbImage = exactImage && isValidDbImage(exactImage) && (!db.image || isExactPinFor(db.image, exactImage)) ? exactImage : db.image;
       const engine = db.engine as CreateDatabaseInput["engine"]; // PROVISIONABLE_ENGINES-gated before enqueue
-      // A source WITHOUT the method (?. → undefined) degrades to fresh credentials. But a source that HAS it and
-      // THROWS (a transient / permission read error) must FAIL the task, never silently mint a fresh password the
-      // retry would keep as DONE. Re-throw a FIXED message: the raw client error could echo the response body
-      // (which carries the password), so it must not reach the FAILED task output.
-      let carried: FetchedDbCredentials | undefined;
-      try {
-        carried = (await source.fetchDbCredentials?.(db.sourceRef)) ?? undefined;
-      } catch {
-        throw new Error("could not read the source database credentials — retry the import");
-      }
+      // A source that HAS the method and THROWS (a transient / permission read error) fails the task, never a fresh password the retry would keep
+      // as DONE; the error text is FIXED (a raw client error could echo the response body, which carries the password).
+      // The real login of the database at the source (see resolveDbLogin): never a fresh one for a Coolify database.
+      const carried = await this.resolveDbLogin(source, db, targetServerId, inPlace);
       const notes: string[] = [];
       // R22: a PostgreSQL database whose source expects TLS (sslmode=require) is created serving TLS, or its clients are refused.
       const wantsTls = engine === "POSTGRES" && !!db.tls;
       let created: DatabaseView;
       let flags: { credentialsCarried: boolean; imageCarried?: boolean; hostPortCarried?: boolean };
-      if (carried?.password) {
+      // MySQL / MariaDB source that only has a root password (a CapRover root-only database): that IS the login, as root
+      const login = carried?.password ? carried : carried?.rootPassword && (engine === "MYSQL" || engine === "MARIADB") ? { ...carried, user: carried.user || "root", password: carried.rootPassword, rootPassword: undefined } : undefined;
+      if (login?.password) {
         // The host port is carried only when valid and not already published by another Tugra database on the
         // target server (a clash would keep the container from starting) — otherwise dropped with a note.
         let hostPort: number | undefined;
@@ -1216,23 +1274,27 @@ export class ImportExecutorService {
             notes.push("the source host port is invalid — not published");
           }
         }
-        created = await this.dbs.createForImport(userId, {
-          name: eff?.name ?? db.name,
-          serverId: targetServerId,
-          engine,
-          version: db.version,
-          image: dbImage, // verbatim; createForImport validates it as a shell-safe OCI ref and gates it behind apps:config
-          username: carried.user || db.credentials?.username || "tugra",
-          password: carried.password,
-          database: carried.database || db.credentials?.database || safeDbIdent(db.name),
-          hostPort,
-          environmentId,
-          ...(wantsTls ? { ssl: true } : {}),
-        });
-        flags = { credentialsCarried: true, imageCarried: !!dbImage, hostPortCarried: hostPort !== undefined };
-        if (carried.rootPassword && carried.rootPassword !== carried.password && (engine === "MYSQL" || engine === "MARIADB")) {
-          notes.push("the source has a separate root password — Tugra uses one password for the user and root, so root logins need the user password");
+        try {
+          created = await this.dbs.createForImport(userId, {
+            name: eff?.name ?? db.name,
+            serverId: targetServerId,
+            engine,
+            version: db.version,
+            image: dbImage, // verbatim; createForImport validates it as a shell-safe OCI ref and gates it behind apps:config
+            username: login.user || db.credentials?.username || "tugra",
+            password: login.password,
+            database: login.database || db.credentials?.database || safeDbIdent(db.name),
+            ...(login.rootPassword ? { rootPassword: login.rootPassword } : {}),
+            hostPort,
+            environmentId,
+            ...(wantsTls ? { ssl: true } : {}),
+          });
+        } catch (e) {
+          // a user or database name Tugra cannot start a container with is a refusal that names the database, never a quiet fresh login
+          if (e instanceof BadRequestException) throw new Error(`the login of the database "${db.name.slice(0, 80)}" cannot be carried as it is (${msg(e).slice(0, 80)}): a move never changes it, so the import stops here`);
+          throw e;
         }
+        flags = { credentialsCarried: true, imageCarried: !!dbImage, hostPortCarried: hostPort !== undefined };
       } else {
         const input: CreateDatabaseInput = { name: eff?.name ?? db.name, serverId: targetServerId, engine, version: db.version, environmentId };
         // Under a mapping the internal identifier is PINNED to what the un-renamed import would have produced
@@ -1575,6 +1637,58 @@ export class ImportExecutorService {
   }
 
   /**
+   * A database of this op whose record was created with ANOTHER login than the one its data has (an older release minted a fresh one for every
+   * Coolify database): set the record to `login` (the data's own: Coolify's, read from its container), mark the op's task as carrying the source
+   * login, and, when the env remap already ran, take it back and apply it again so the apps get their original user, password and database name
+   * back and only the host changes. Config only: no container is started or stopped here and no data is touched (the caller stopped a container a
+   * failed try left up). IDEMPOTENT and RESUMABLE: the task keeps `loginRepair: "pending"` until the apps are in order, so a retry after any crash
+   * continues; a database that already has the login with the apps in order answers `same` and writes nothing. Values live in memory only; the
+   * audit rows and the task name fields and counts, never a value. `staleApps` = apps whose env still holds the password the record had before.
+   */
+  async alignDatabaseLogin(userId: string, opId: string, databaseId: string, login: DbCredentials): Promise<{ result: "same" | "aligned" | "failed"; staleApps: number }> {
+    const op = await this.loadOwnedOp(userId, opId, { reapData: false });
+    const task = op.tasks.find((t) => t.resourceType === "database" && t.resourceId === databaseId && t.status === "DONE");
+    const before = await this.dbs.readLogin(databaseId);
+    if (!task || !before) return { result: "failed", staleApps: 0 };
+    const set = await this.dbs.setLogin(userId, databaseId, login);
+    if (set === "running") return { result: "failed", staleApps: 0 };
+    const res = (typeof task.result === "object" && task.result ? task.result : {}) as Record<string, unknown>;
+    const needsRepair = res.credentialsCarried !== true || res.loginRepair === "pending";
+    if (set === "same" && !needsRepair) return { result: "same", staleApps: 0 };
+    // recorded BEFORE the apps are touched: a crash from here on leaves a pending repair the next call continues
+    await this.prisma.bulkTask.update({ where: { id: task.id }, data: { result: { ...res, credentialsCarried: true, loginRepair: "pending" } as Prisma.InputJsonValue } });
+    let remapRepaired = false;
+    if (hasPendingRemap(await this.freshMeta(opId))) {
+      const undone = await this.remapEnvUndo(userId, opId);
+      if (!undone.undone) return { result: "failed", staleApps: 0 };
+      try {
+        const plan = await this.remapEnvPlan(userId, opId);
+        await this.remapEnvApply(userId, opId, plan.planHash);
+        remapRepaired = true;
+      } catch (e) {
+        // a plan with nothing to rewrite is not a failure (the apps need no change); anything else leaves the repair pending
+        if (!(e instanceof ConflictException && /nothing to apply/.test(e.message))) return { result: "failed", staleApps: 0 };
+      }
+    }
+    // what the apps hold now: not the password this record had before (the one a fresh login minted)
+    let staleApps = 0;
+    if (before.password !== login.password) {
+      for (const t of op.tasks) {
+        if (t.status !== "DONE" || t.resourceType !== "application" || !t.resourceId) continue;
+        try {
+          if (Object.values(await this.apps.getEnv(userId, t.resourceId)).some((v) => typeof v === "string" && v.includes(before.password))) staleApps += 1;
+        } catch {
+          staleApps += 1; // an env that cannot be read cannot be shown to be in order
+        }
+      }
+    }
+    if (staleApps === 0) await this.prisma.bulkTask.update({ where: { id: task.id }, data: { result: { ...res, credentialsCarried: true, loginRepair: "done" } as Prisma.InputJsonValue } });
+    const fields = (["username", "password", "database", "rootPassword"] as const).filter((k) => (before[k] ?? null) !== (login[k] ?? null));
+    await this.audit.log({ actor: userId, action: "import.db_login_aligned", target: opId, meta: { databaseId, fields, remapRepaired, staleApps } });
+    return { result: set === "set" || remapRepaired || needsRepair ? "aligned" : "same", staleApps };
+  }
+
+  /**
    * READ-ONLY env-remap preview (S4d-2). For a settled Coolify copy-mode import, propose how each migrated
    * app's env should be rewritten so it points at its new Tugra database instead of the old Coolify host.
    * It writes NOTHING: it decrypts each app's env + each DB's connection facts server-side, runs the pure
@@ -1687,11 +1801,15 @@ export class ImportExecutorService {
       }
       const rec = distinct.size === 1 ? [...distinct.values()][0] : undefined; // >1 distinct → ambiguous → undefined
       const preserve = !!rec && rec.user === dv.username && rec.password === dv.password && (rec.database === undefined || rec.database === dv.database);
+      // A database created with the login it HAS at the source (credentialsCarried: Coolify's, Dokploy's, CapRover's, or the container's own in an
+      // in-place takeover) is ONLY moved to its new host, whatever the apps' variables look like (a split variable, a second role in a URL):
+      // user, password and database name stay exactly as they are. Rotation is for a database that was created with a fresh login.
+      const carriedLogin = (op.tasks.find((t) => t.itemRef === itemRef)?.result as { credentialsCarried?: unknown } | null | undefined)?.credentialsCarried === true;
       return {
         itemRef,
         name: dv.name,
         engine: dv.engine,
-        mode: preserve ? "preserve" : "rotate",
+        mode: carriedLogin || preserve ? "preserve" : "rotate",
         oldHost,
         newHost: dv.internalHost!,
         newPort: dv.port,
