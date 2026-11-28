@@ -30,6 +30,8 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-test-failed",
   "deploy-dark.inplace-no-apps",
   "deploy-dark.inplace-db-login",
+  "deploy-dark.inplace-db-spec",
+  "deploy-dark.inplace-db-spec-same",
   "deploy-dark.inplace-carry-session",
   "deploy-dark.inplace-carry-consent",
   "deploy-dark.inplace-carry-source",
@@ -51,6 +53,9 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-db-login-same",
   "verify.inplace-db-login-differs",
   "verify.inplace-db-login-unreadable",
+  "verify.inplace-db-spec-same",
+  "verify.inplace-db-spec-differs",
+  "verify.inplace-db-spec-unreadable",
   "verify.inplace-service",
   "verify.inplace-app-left-out",
   "verify.inplace-app-no-domain",
@@ -80,7 +85,9 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-database-not-ready",
   "cutover.inplace-database-login-failed",
   "cutover.inplace-database-rows-differ",
+  "cutover.inplace-database-persistence-differs",
   "cutover.inplace-db-login",
+  "cutover.inplace-db-spec",
   "cutover.inplace-carry-session",
   "cutover.inplace-carry-consent",
   "cutover.inplace-carry-source",
@@ -112,6 +119,7 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
   database_not_ready: "cutover.inplace-database-not-ready",
   database_login_failed: "cutover.inplace-database-login-failed",
   database_rows_differ: "cutover.inplace-database-rows-differ",
+  database_persistence_differs: "cutover.inplace-database-persistence-differs",
   service_not_ready: "cutover.inplace-service-not-ready",
   service_verify_failed: "cutover.inplace-service-verify-failed",
   swap_error: "cutover.inplace-swap-error",
@@ -123,6 +131,7 @@ type Step = "deploy-dark" | "cutover";
 const REFUSED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-refused", cutover: "cutover.inplace-refused" };
 const OWNER_ONLY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-owner-only", cutover: "cutover.inplace-owner-only" };
 const DB_LOGIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-login", cutover: "cutover.inplace-db-login" };
+const DB_SPEC: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-spec", cutover: "cutover.inplace-db-spec" };
 /** The code of a failed carry (see {@link CarryResult}): one per reason, so each has its own sentence. */
 const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
   const r = reason === "session" || reason === "consent" || reason === "source" || reason === "failed" || reason === "stale" ? reason : "gate"; // `blocked` = a basic-auth gate that cannot be carried
@@ -147,6 +156,11 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_server_busy") return { code: BUSY[step], params: {}, retryable: true };
   // a database whose Tugra record does not start with the login Coolify's container has: nothing was stopped, the owner's retry plans again and aligns it
   if (status === 409 && raw === "takeover_db_login") return { code: DB_LOGIN[step], params: { database: typeof (body as { database?: unknown }).database === "string" ? String((body as { database?: unknown }).database).slice(0, 80) : "" }, retryable: true };
+  // a database whose Tugra container would not run exactly what Coolify's runs (names of the options that differ): nothing was stopped, the owner's retry reads it again
+  if (status === 409 && raw === "takeover_db_spec") {
+    const b = body as { database?: unknown; flags?: unknown };
+    return { code: DB_SPEC[step], params: { database: typeof b.database === "string" ? b.database.slice(0, 80) : "", flags: typeof b.flags === "string" && b.flags ? b.flags.slice(0, 200) : "-" }, retryable: true };
+  }
   // an import made before the move carried what Coolify runs could not be brought up to date (the source could not be read again, or a gate could not be carried): nothing was stopped
   if (status === 409 && raw === "takeover_carry") {
     const b = body as { reason?: unknown; apps?: unknown };
@@ -168,6 +182,19 @@ export function dbLoginBlock(state: Pick<RunTakeoverState, "items">): { database
     if (i.kind !== "database" || !i.skipped) continue;
     const issue = (i.issues ?? []).find((x) => DB_LOGIN_ISSUES.has(x));
     if (issue) return { database: i.name.slice(0, 80), issue };
+  }
+  return null;
+}
+
+/** Issues of a database that was left out because what Coolify's container runs (command, settings) could not be read or could not be carried to Tugra's container. */
+const DB_SPEC_ISSUES: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_spec_unreadable", "db_spec_unaligned"]);
+
+/** The first database that was left out because Tugra's container would not run exactly what Coolify's runs (its name and the option names that differ, never a value), or null. */
+export function dbSpecBlock(state: Pick<RunTakeoverState, "items">): { database: string; issue: string; flags: string } | null {
+  for (const i of state.items) {
+    if (i.kind !== "database" || !i.skipped) continue;
+    const issue = (i.issues ?? []).find((x) => DB_SPEC_ISSUES.has(x));
+    if (issue) return { database: i.name.slice(0, 80), issue, flags: (i.spec?.flags ?? []).join(", ").slice(0, 200) || "-" };
   }
   return null;
 }
@@ -204,6 +231,11 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
         out.push(mk("inplace-app", i.itemRef, { status: "fail", code: "verify.inplace-db-login-unreadable", params: { app: i.name, issues: issues.slice(0, 6) }, evidence: "hub-verified" }));
         continue;
       }
+      // and one whose command and settings could not be carried: the swap does not start either
+      if (i.kind === "database" && issues.some((x) => DB_SPEC_ISSUES.has(x))) {
+        out.push(mk("inplace-db-spec", i.itemRef, i.spec?.state === "differs" ? { status: "fail", code: "verify.inplace-db-spec-differs", params: { app: i.name, flags: (i.spec.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" } : { status: "fail", code: "verify.inplace-db-spec-unreadable", params: { app: i.name }, evidence: "hub-verified" }));
+        continue;
+      }
       const harmless = issues.length > 0 && issues.every((x) => HARMLESS_SKIP.has(x));
       out.push(
         harmless
@@ -223,6 +255,17 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
             : lg.state === "differs"
               ? mk("inplace-db-login", i.itemRef, { status: "fail", code: "verify.inplace-db-login-differs", params: { app: i.name, fields: (lg.fields ?? []).join(", ") }, evidence: "hub-verified" })
               : mk("inplace-db-login", i.itemRef, { status: "fail", code: "verify.inplace-db-login-unreadable", params: { app: i.name }, evidence: "hub-verified" }),
+        );
+      }
+      // what Coolify's container runs (command, options, env) against what Tugra's will run: the same, or the names that differ
+      const sp = i.spec;
+      if (sp) {
+        out.push(
+          sp.state === "same"
+            ? mk("inplace-db-spec", i.itemRef, { status: "pass", code: "verify.inplace-db-spec-same", params: { app: i.name }, evidence: "hub-verified" })
+            : sp.state === "differs"
+              ? mk("inplace-db-spec", i.itemRef, { status: "fail", code: "verify.inplace-db-spec-differs", params: { app: i.name, flags: (sp.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" })
+              : mk("inplace-db-spec", i.itemRef, { status: "fail", code: "verify.inplace-db-spec-unreadable", params: { app: i.name }, evidence: "hub-verified" }),
         );
       }
       out.push(mk("inplace-switch", i.itemRef, { status: "warn", code: "verify.inplace-database", params: { app: i.name, level: i.verify?.level ?? "alive" }, evidence: "hub-verified" }));

@@ -11,7 +11,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { DryRunItem, GateCheck, GateResult } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
-import { dbLoginBlock, inPlaceSuite, refusalOf } from "./inplace-run-logic";
+import { dbLoginBlock, dbSpecBlock, inPlaceSuite, refusalOf } from "./inplace-run-logic";
 import type { SuiteCheck } from "../data/verify/verify-suite";
 
 /** Poll interval while the test is still being prepared. */
@@ -55,6 +55,12 @@ export class InPlaceRunSteps {
       if (i.kind !== "database" || i.skipped || !i.login) continue;
       checks.push({ id: "deploy-dark.inplace-db-login", subject: i.itemRef, status: i.login?.state === "same" ? "pass" : "fail", code: i.login?.state === "same" ? "deploy-dark.inplace-db-login-same" : "deploy-dark.inplace-db-login", params: i.login?.state === "same" ? { app: i.name } : { database: i.name }, evidence: "hub-verified" });
     }
+    // and one line per database: Tugra's container runs exactly what Coolify's runs (command, settings), or the names of what differs
+    for (const i of state.items) {
+      if (i.kind !== "database" || i.skipped || !i.spec) continue;
+      const same = i.spec.state === "same";
+      checks.push({ id: "deploy-dark.inplace-db-spec", subject: i.itemRef, status: same ? "pass" : "fail", code: same ? "deploy-dark.inplace-db-spec-same" : "deploy-dark.inplace-db-spec", params: same ? { app: i.name } : { database: i.name, flags: (i.spec.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" });
+    }
     return makeGate(checks);
   }
 
@@ -83,6 +89,8 @@ export class InPlaceRunSteps {
     // a database whose login could not be matched to Coolify's stops the run here, by name: the swap must not start without it
     const dbLogin = dbLoginBlock(state);
     if (dbLogin) throw new StepFailure("deploy-dark.inplace-db-login", { database: dbLogin.database, issue: dbLogin.issue }, true);
+    const dbSpec = dbSpecBlock(state);
+    if (dbSpec) throw new StepFailure("deploy-dark.inplace-db-spec", { database: dbSpec.database, flags: dbSpec.flags, issue: dbSpec.issue }, true);
     const gate = state.gate;
     if (!gate.ok) {
       if (gate.code === "no_items") throw new StepFailure("deploy-dark.inplace-no-apps", {}, false);

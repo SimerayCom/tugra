@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { buildProxyStopScript } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
+import type { DbRunSpec } from "../databases/db-run-spec";
 import type { AlignResult, CarryResult, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
@@ -50,6 +51,9 @@ export interface BoxDb {
   restart?: string;
   repoDigests?: string[];
   version?: string;
+  /** The command and the env Coolify's container runs with beyond its image's (default: a Redis with --appendonly, a Postgres with a -c setting). */
+  coolifyCmd?: string[];
+  coolifyEnv?: string[];
 }
 
 /** One container of a Coolify service on the box. */
@@ -144,6 +148,13 @@ export class Box implements InPlaceWorld {
   dbNotReady = new Set<string>();
   staleApps = new Map<string, number>();
   alignCalls: Array<{ opId: string; databaseId: string }> = [];
+  /** The run spec each Tugra database record carries (recorded at the takeover), databases whose Coolify command cannot be read / cannot be recorded, names the record would still run differently, and databases that lose keys */
+  runSpecs = new Map<string, DbRunSpec>();
+  specUnreadable = new Set<string>();
+  specRefused = new Set<string>();
+  specDiffers = new Map<string, string[]>();
+  redisLoses = new Set<string>();
+  specCalls: string[] = [];
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
   mentionsUnreadable = new Set<string>();
@@ -427,6 +438,7 @@ export class Box implements InPlaceWorld {
       }
       return out.join("\n");
     }
+    if (s.includes("TUGRA_DBSPEC")) return this.dbSpecOut(s);
     if (s.includes("TUGRA_DBLOGIN")) return this.dbLoginOut(s);
     if (s.includes("TUGRA_IP_DBFP")) return this.dbfpOut(s);
     if (s.includes("TUGRA_IP_PROBE")) return this.probeOut(s);
@@ -518,6 +530,30 @@ export class Box implements InPlaceWorld {
     return out.join("\n");
   }
 
+  /** The command and settings Coolify's database containers run with (`TUGRA_DBSPEC`): the container's Config and its image's, base64 JSON, as the host script prints them. */
+  private dbSpecOut(s: string): string {
+    const out: string[] = [];
+    const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+    for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*'/gm)) {
+      const db = this.dbs.find((d) => d.ctrId === m[1]);
+      if (!db || !this.ctrs.get(db.ctrId)) {
+        out.push(`TUGRA_DBSPEC|${m[1]}|absent`);
+        continue;
+      }
+      out.push(`TUGRA_DBSPEC|${m[1]}|present`);
+      if (this.specUnreadable.has(db.dbId)) continue; // present, no Config: the host could not read it
+      const l = this.dbLoginOf(db);
+      const redis = db.engine === "REDIS" || db.engine === "KEYDB" || db.engine === "DRAGONFLY";
+      const imageEnv = ["PATH=/usr/bin"];
+      const cmd = db.coolifyCmd ?? (redis ? ["redis-server", "--requirepass", l.password, "--appendonly", "yes"] : ["postgres", "-c", "max_connections=300"]);
+      const env = db.coolifyEnv ?? (redis ? ["REDIS_USERNAME=default", `REDIS_PASSWORD=${l.password}`] : [`POSTGRES_USER=${l.username}`, `POSTGRES_PASSWORD=${l.password}`, `POSTGRES_DB=${l.database}`]);
+      out.push(`TUGRA_DBSPEC|${m[1]}|ctr|${b64({ Image: db.image, Entrypoint: ["docker-entrypoint.sh"], Cmd: cmd, Env: [...imageEnv, ...env], User: "", WorkingDir: "", Healthcheck: null })}`);
+      out.push(`TUGRA_DBSPEC|${m[1]}|img|${b64({ Entrypoint: ["docker-entrypoint.sh"], Cmd: [redis ? "redis-server" : "postgres"], Env: imageEnv, User: "", WorkingDir: "", Healthcheck: null })}`);
+    }
+    this.events.push("dbspec");
+    return out.join("\n");
+  }
+
   /** The login read of Coolify's database containers: the engine's own variables, base64, as the host script prints them (`TUGRA_DBLOGIN`). */
   private dbLoginOut(s: string): string {
     const out: string[] = [];
@@ -551,12 +587,18 @@ export class Box implements InPlaceWorld {
   /** Coolify's container shows `rows`; Tugra's shows the same unless `dbDiffers` says it lost or gained some. Nothing readable from a stopped container. */
   private dbfpOut(s: string): string {
     const out: string[] = [];
-    const line = (ref: string, db: BoxDb, running: boolean, extra: number, tugra = false): void => {
+    const line = (ref: string, db: BoxDb, running: boolean, extra: number, tugra = false, member = false): void => {
       const level = ["POSTGRES", "MYSQL", "MARIADB"].includes(db.engine) ? "counts" : "alive";
       if (tugra && this.dbLoginRefused.has(db.dbId)) return void out.push(`TUGRA_IP_DBFP|${ref}|${level}|login_failed|-|-|-`);
       if (tugra && this.dbNotReady.has(db.dbId)) return void out.push(`TUGRA_IP_DBFP|${ref}|${level}|not_ready|-|-|-`);
       if (!running) return void out.push(`TUGRA_IP_DBFP|${ref}|${level}|failed|-|-|-`);
       const rows = (db.rows ?? 10) + extra;
+      if (level === "alive" && ["REDIS", "KEYDB", "DRAGONFLY"].includes(db.engine)) {
+        // keys held, how many never expire, and whether the append-only file is on: Coolify's container has it on, Tugra's only when its record carries the command that turns it on
+        const aof = tugra && !member ? (this.runSpecs.get(db.dbId)?.exec?.cmd.includes("--appendonly") ? 1 : 0) : 1;
+        const keys = rows - (tugra && this.redisLoses.has(db.dbId) ? 5 : 0);
+        return void out.push(`TUGRA_IP_DBFP|${ref}|alive|ok|${keys - 2}|${keys}|${sha(`aof=${aof}`)}`);
+      }
       out.push(level === "counts" ? `TUGRA_IP_DBFP|${ref}|counts|ok|1|${rows}|${sha(`t|${rows}`)}` : `TUGRA_IP_DBFP|${ref}|alive|ok|-|-|-`);
     };
     for (const m of s.matchAll(/^one_recorded '([0-9a-f]{64})' '[^']+' '[^']+' '([A-Z]+)'/gm)) {
@@ -575,7 +617,7 @@ export class Box implements InPlaceWorld {
       if (tv) {
         const tm = tv.members.find((x) => this.tugraSvcName(tv, x.service) === m[1])!;
         const as: BoxDb = { dbId: tv.appId, itemRef: tv.itemRef, name: tm.service, engine: m[2], ctrId: tm.ctrId, ctrName: m[1], image: tm.image };
-        line(m[1], as, this.tugraSvcRunning.has(tv.appId) && !this.svcExits.has(`${tv.appId}:${tm.service}`), this.dbDiffers.has(`${tv.appId}:${tm.service}`) ? 1 : 0, true);
+        line(m[1], as, this.tugraSvcRunning.has(tv.appId) && !this.svcExits.has(`${tv.appId}:${tm.service}`), this.dbDiffers.has(`${tv.appId}:${tm.service}`) ? 1 : 0, true, true);
         continue;
       }
       const db = this.dbs.find((d) => dbContainerName({ id: d.dbId }) === m[1]);
@@ -689,6 +731,14 @@ export class Box implements InPlaceWorld {
   carry: { state: CarryResult["state"]; apps?: string[] } = { state: "current" };
   carryPendingCount = 0;
   carryCalls: Array<{ runId: string; opId: string }> = [];
+  async alignDatabaseRunSpec(_u: string, id: string, spec: DbRunSpec): Promise<{ result: "same" | "set" | "refused"; differs: string[] }> {
+    this.specCalls.push(id);
+    if (this.specRefused.has(id)) return { result: "refused", differs: [] };
+    const same = JSON.stringify(this.runSpecs.get(id)) === JSON.stringify(spec);
+    this.runSpecs.set(id, JSON.parse(JSON.stringify(spec)) as DbRunSpec);
+    if (!same) this.events.push(`spec:${id}`);
+    return { result: same ? "same" : "set", differs: this.specDiffers.get(id) ?? [] };
+  }
   async carryBackfill(_u: string, runId: string, opId: string): Promise<CarryResult> {
     this.carryCalls.push({ runId, opId });
     if (this.carry.state === "carried") this.carryPendingCount = 0;

@@ -5,6 +5,7 @@
  */
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { HostContext } from "../common/host-exec";
+import type { DbRunSpec } from "../databases/db-run-spec";
 
 export const INPLACE_WORLD = Symbol("INPLACE_WORLD");
 
@@ -141,6 +142,13 @@ export interface InPlaceWorld {
    * writes nothing. `failed` = it could not be done safely (nothing half-applied is left unrecorded: a retry continues).
    */
   alignDatabaseLogin(userId: string, opId: string, databaseId: string, login: WorldLogin): Promise<AlignResult>;
+  /**
+   * Record `spec` (what Coolify's container for this database runs: command, options, env, user, health check, read-only mounts) as the run spec of the
+   * Tugra database, so every container Tugra creates for it runs exactly that (the managed login still wins). Stops Tugra's container first when a failed
+   * try left one up with another spec. Answers `set` / `same`, or `refused` (another image, or it could not be stopped); `differs` = NAMES of what the
+   * container created from the record would still run differently (empty = exactly the same). OPTIONAL: a world without it keeps Tugra's own command.
+   */
+  alignDatabaseRunSpec?(userId: string, databaseId: string, spec: DbRunSpec): Promise<{ result: "same" | "set" | "refused"; differs: string[] }>;
   /**
    * An import made before the move carried what Coolify runs (the basic-auth gate, resource limits, published ports, health check, run options,
    * deploy hooks, host-name aliases) lacks it on its apps and databases. Set those, through the run's source session, before anything of Coolify's

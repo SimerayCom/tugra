@@ -1005,6 +1005,104 @@ describe("databases in the takeover", () => {
       expect(down.box.tugraDbRunning.size).toBe(0);
     });
   });
+  describe("the database runs exactly what Coolify's container ran", () => {
+    const redis = (o: Partial<BoxDb> = {}) => withDb({ db: { engine: "REDIS", image: "redis:7.2-alpine", dataMount: "/data", ...o } });
+    const stored = (t: ReturnType<typeof build>, id: string) => (t.rows.get(id)!.items as Array<{ itemRef: string; spec?: unknown }>).find((i) => i.itemRef === pg.itemRef)!;
+
+    it("test records Coolify's command (every flag), env and login on the Tugra database before anything is stopped, and says so per database", async () => {
+      const t = redis();
+      const p = await plan(t);
+      const v = await t.svc.test(ACTOR, p.id);
+      expect(dbItem(v)).toMatchObject({ spec: { state: "same" } });
+      const spec = t.box.runSpecs.get("db1")!;
+      expect(spec.exec?.cmd).toEqual(["redis-server", "--requirepass", "pw-db1", "--appendonly", "yes"]);
+      expect(spec.env).toEqual(["REDIS_USERNAME=default", "REDIS_PASSWORD=pw-db1"]);
+      expect(t.box.events.indexOf("spec:db1")).toBeLessThan(t.box.events.indexOf("dbfp"));
+      expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+      // no value reaches the view, the stored items, the audit or the events
+      expect(JSON.stringify([v, t.rows.get(p.id), t.audit.log.mock.calls, t.box.events])).not.toMatch(/pw-db1|requirepass/);
+    });
+
+    it("Postgres keeps its -c settings the same way", async () => {
+      const t = withDb({ db: { coolifyCmd: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=512MB"] } });
+      await t.svc.test(ACTOR, (await plan(t)).id);
+      expect(t.box.runSpecs.get("db1")!.exec?.cmd).toEqual(["postgres", "-c", "max_connections=300", "-c", "shared_buffers=512MB"]);
+    });
+
+    it("a command Coolify's container cannot be read for keeps the database out, by name: nothing is started on the guess that Tugra's own command is the same", async () => {
+      const t = redis();
+      t.box.specUnreadable.add("db1");
+      const v = await t.svc.test(ACTOR, (await plan(t)).id);
+      expect(dbItem(v)).toMatchObject({ skipped: true, issues: ["db_spec_unreadable"], spec: { state: "unreadable" } });
+      expect(t.box.tugraDbRunning.size).toBe(0);
+    });
+
+    it("a record that cannot be set to it, or would still run something else, keeps the database out and names the options that differ", async () => {
+      const a = redis();
+      a.box.specRefused.add("db1");
+      expect(dbItem(await a.svc.test(ACTOR, (await plan(a)).id))).toMatchObject({ skipped: true, issues: ["db_spec_unaligned"], spec: { state: "differs" } });
+      const b = redis();
+      b.box.specDiffers.set("db1", ["--appendonly"]);
+      expect(dbItem(await b.svc.test(ACTOR, (await plan(b)).id))).toMatchObject({ skipped: true, issues: ["db_spec_unaligned"], spec: { state: "differs", flags: ["--appendonly"] } });
+    });
+
+    it("the swap reads Coolify's command again before it starts: a flag changed since the test is carried, and one that cannot be refuses the swap by name and stops nothing", async () => {
+      const t = redis();
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      t.box.dbs[0].coolifyCmd = ["redis-server", "--requirepass", "pw-db1", "--appendonly", "yes", "--maxmemory", "256mb"];
+      t.box.specDiffers.set("db1", ["--maxmemory"]);
+      await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_db_spec", database: "main", flags: "--maxmemory" } });
+      expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+      expect(stored(t, p.id).spec).toMatchObject({ state: "differs", flags: ["--maxmemory"] });
+      t.box.specDiffers.delete("db1");
+      const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(v.status).toBe("SWAPPED");
+      expect(t.box.runSpecs.get("db1")!.exec?.cmd).toContain("--maxmemory");
+    });
+
+    it("a Redis started without --appendonly on Coolify's data would load older data: it is caught as persistence_differs and everything is put back", async () => {
+      // the world before this fix: the record carries no run spec, so Tugra's container runs its own command (no append-only file)
+      const t = redis();
+      t.box.alignDatabaseRunSpec = undefined as never;
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(v.status).toBe("FAILED");
+      expect(v.failureCode).toBe("database_persistence_differs");
+      expect(dbItem(v).verify).toEqual({ level: "alive", state: "failed", reason: "persistence_differs" });
+      expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+      expect(t.box.tugraDbRunning.size).toBe(0);
+    });
+
+    it("with the run spec the same Redis passes: the append-only file is on, the keys are all there", async () => {
+      const t = redis();
+      const v = await swapOk(t);
+      expect(v.status).toBe("SWAPPED");
+      expect(dbItem(v).verify).toEqual({ level: "alive", state: "ok" });
+    });
+
+    it("keys that never expire missing after the start (an older snapshot was loaded) fail as rows differ, never pass", async () => {
+      const t = redis();
+      t.box.redisLoses.add("db1");
+      const v = await swapOk(t);
+      expect(v.status).toBe("FAILED");
+      expect(v.failureCode).toBe("database_rows_differ");
+      expect(dbItem(v).verify).toMatchObject({ reason: "differs" });
+    });
+
+    it("the retry after a put-back records the spec again on the new plan and passes: nothing else is needed", async () => {
+      const t = redis();
+      t.box.redisLoses.add("db1");
+      const first = await swapOk(t);
+      expect(first.status).toBe("FAILED");
+      expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+      t.box.redisLoses.delete("db1");
+      const again = await swapOk(t);
+      expect(again.status).toBe("SWAPPED");
+      expect(t.box.specCalls.length).toBeGreaterThanOrEqual(3);
+    });
+  });
   it("give back restores Coolify's database container with its recorded restart policy and stops Tugra's", async () => {
     const t = withDb({ db: { restart: "always" } });
     const p = await plan(t);
