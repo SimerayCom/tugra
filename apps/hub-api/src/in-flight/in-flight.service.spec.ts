@@ -82,7 +82,9 @@ const run = (over: Record<string, unknown> = {}) => ({
   opHistory: [],
   startedAt: T0,
   createdAt: T0,
-  steps: [{ status: "PASSED" }],
+  freezeStartedAt: null,
+  freezeEndedAt: null,
+  steps: [{ key: "PREFLIGHT", status: "PASSED" }, { key: "IMPORT", status: "RUNNING" }],
   ...over,
 });
 
@@ -97,8 +99,28 @@ describe("InFlightService.list", () => {
       expect(await svc.list()).toEqual([{ kind: "migration-run", id: "run1", label: "coolify.example.com", serverIds: ["s1", "s2", "s3", "s4"], teamId: "t1", since: T0.toISOString() }]);
     });
 
-    it.each(["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"])("counts a %s run", async (status) => {
+    it.each(["RUNNING", "ABORTING", "ROLLING_BACK", "REVERSING"])("counts a %s run while a step runs", async (status) => {
       expect(await make({ run: [run({ status })] }).svc.list()).toHaveLength(1);
+    });
+
+    it("does not hold the update for a run parked at an approval, the owner's command, a reconnect or a timer: nothing runs that a restart could cut", async () => {
+      const parked = (id: string, status: string, step: string) => run({ id, status, steps: [{ key: "PREFLIGHT", status: "PASSED" }, { key: "VERIFY", status: step }] });
+      const { svc } = make({ run: [parked("a", "WAITING", "WAITING_APPROVAL"), parked("b", "WAITING", "WAITING_OPERATOR"), parked("c", "PAUSED", "PENDING"), parked("d", "WAITING", "WAITING_TIMER")], takeover: [{ id: "tk-a", teamId: "t1", serverId: "s1", runId: "a", status: "TESTING", phase: null, createdAt: T0 }] });
+      expect(await svc.list()).toEqual([]);
+    });
+
+    it("a run whose freeze window is open holds even while it waits (the source is stopped and its data is moving)", async () => {
+      const r = run({ status: "WAITING", freezeStartedAt: T0, steps: [{ key: "DATA_FINAL", status: "WAITING_OPERATOR" }] });
+      expect(await make({ run: [r] }).svc.list()).toHaveLength(1);
+    });
+
+    it("a takeover handing over ports, or a FREEZE or DATA_FINAL step running, is critical: a forced update must wait for it", async () => {
+      const swapping = run({ id: "a", status: "RUNNING", steps: [{ key: "CUTOVER", status: "RUNNING" }] });
+      const freezing = run({ id: "b", status: "RUNNING", steps: [{ key: "FREEZE", status: "RUNNING" }] });
+      const importing = run({ id: "c" });
+      const { svc } = make({ run: [swapping, freezing, importing], takeover: [{ id: "tk-a", teamId: "t1", serverId: "s1", runId: "a", status: "SWAPPING", createdAt: T0 }, { id: "tk-x", teamId: "t1", serverId: "s9", runId: null, status: "GIVING_BACK", createdAt: T0 }] });
+      const byId = Object.fromEntries((await svc.list()).map((i) => [i.id, i.critical === true]));
+      expect(byId).toEqual({ a: true, b: true, c: false, "tk-x": true });
     });
 
     it.each([...TERMINAL_RUN_STATUSES])("does not count a %s run", async (status) => {
@@ -118,14 +140,14 @@ describe("InFlightService.list", () => {
     });
 
     it("does not count a real run that was created but never started (QUEUED, nothing begun)", async () => {
-      const queued = run({ status: "QUEUED", startedAt: null, steps: [{ status: "PENDING" }, { status: "PENDING" }] });
+      const queued = run({ status: "QUEUED", startedAt: null, steps: [{ key: "PREFLIGHT", status: "PENDING" }, { key: "IMPORT", status: "PENDING" }] });
       expect(await make({ run: [queued] }).svc.list()).toEqual([]);
     });
 
-    it("counts a QUEUED run once it has started or a step has moved (waiting on an approval)", async () => {
-      const started = run({ id: "a", status: "QUEUED", startedAt: T0, steps: [{ status: "PENDING" }] });
-      const approval = run({ id: "b", status: "QUEUED", startedAt: null, steps: [{ status: "PASSED" }, { status: "WAITING_APPROVAL" }] });
-      expect((await make({ run: [started, approval] }).svc.list()).map((i) => i.id).sort()).toEqual(["a", "b"]);
+    it("counts a QUEUED run once one of its steps runs", async () => {
+      const started = run({ id: "a", status: "QUEUED", startedAt: T0, steps: [{ key: "PREFLIGHT", status: "RUNNING" }] });
+      const approval = run({ id: "b", status: "QUEUED", startedAt: null, steps: [{ key: "PREFLIGHT", status: "PASSED" }, { key: "IMPORT", status: "WAITING_APPROVAL" }] });
+      expect((await make({ run: [started, approval] }).svc.list()).map((i) => i.id).sort()).toEqual(["a"]);
     });
 
     it("a run with no host reads as its source kind; since falls back to creation", async () => {
@@ -139,7 +161,7 @@ describe("InFlightService.list", () => {
 
     it.each(TAKEOVER_ACTIVE)("counts a %s takeover (named after its server)", async (status) => {
       const { svc } = make({ takeover: [takeover(status)], server: [{ id: "s1", name: "edge-1", teamId: "t1" }] });
-      expect(await svc.list()).toEqual([{ kind: "takeover", id: "tk1", label: "edge-1", serverIds: ["s1"], teamId: "t1", since: T0.toISOString() }]);
+      expect(await svc.list()).toEqual([{ kind: "takeover", id: "tk1", label: "edge-1", serverIds: ["s1"], teamId: "t1", since: T0.toISOString(), ...(status === "SWAPPING" || status === "GIVING_BACK" ? { critical: true } : {}) }]);
     });
 
     it.each(["PLANNED", "VERIFIED", "GIVEN_BACK", "FAILED"])("does not count a %s takeover", async (status) => {

@@ -8,6 +8,10 @@ import { InFlightRegistry } from "./in-flight.registry";
 
 /** Takeover states in which the hub or the agent is acting on the box, or Tugra's proxy owns the ports but Coolify's certificates are not replaced yet. PLANNED (nothing started), VERIFIED (settled) and the ended ones are not in flight. */
 export const TAKEOVER_ACTIVE = ["TESTING", "SWAPPING", "SWAPPED", "GIVING_BACK"];
+/** Takeover states a restart cuts in half (the ports are being handed over, one way or the other): even a forced update waits. */
+export const TAKEOVER_CRITICAL = ["SWAPPING", "GIVING_BACK"];
+/** Run steps whose restart would leave the source stopped half way or the data half copied: even a forced update waits while one runs. */
+export const RUN_CRITICAL_STEPS = ["FREEZE", "DATA_FINAL"];
 /** A cleanup that is checking or removing. The cleanup service treats a row untouched for this long as abandoned. */
 export const CLEANUP_ACTIVE = ["CHECKING", "CLEANING"];
 export const CLEANUP_STALE_MS = 15 * 60_000;
@@ -91,10 +95,12 @@ export class InFlightService {
           opHistory: true,
           startedAt: true,
           createdAt: true,
-          steps: { select: { status: true } },
+          freezeStartedAt: true,
+          freezeEndedAt: true,
+          steps: { select: { key: true, status: true } },
         },
       }),
-      p.coolifyTakeover.findMany({ where: { status: { in: TAKEOVER_ACTIVE } }, select: { id: true, teamId: true, serverId: true, runId: true, createdAt: true } }),
+      p.coolifyTakeover.findMany({ where: { status: { in: TAKEOVER_ACTIVE } }, select: { id: true, teamId: true, serverId: true, runId: true, status: true, phase: true, createdAt: true } }),
       p.coolifyCleanup.findMany({ where: { status: { in: CLEANUP_ACTIVE }, updatedAt: { gt: ago(now, CLEANUP_STALE_MS) } }, select: { id: true, teamId: true, serverId: true, createdAt: true } }),
       p.cutoverRun.findMany({ where: { status: "running", activeKey: { not: null }, heartbeatAt: { gt: ago(now, CUTOVER_ALIVE_MS) } }, select: { id: true, opId: true, startedAt: true } }),
       p.projectMove.findMany({ where: { phase: { in: PROJECT_MOVE_ACTIVE } }, select: { id: true, teamId: true, sourceServerId: true, targetServerId: true, items: true, startedAt: true, createdAt: true } }),
@@ -133,9 +139,16 @@ export class InFlightService {
       }),
     ]);
 
-    // A real run counts once it has started. A run still QUEUED was created but never started: it holds a server lock
-    // and nothing else (start flips it to RUNNING), so it is not in flight unless a step already moved.
-    const liveRuns = runs.filter((r) => r.status !== "QUEUED" || r.startedAt !== null || r.steps.some((s) => s.status !== "PENDING"));
+    // A real run counts only while it really works: a step is RUNNING, its takeover is handing over ports, or its freeze window is open (the
+    // source is stopped and its data is moving). A run parked at an approval, at the owner's command, at a reconnect or on a timer does nothing
+    // a restart could cut (the engine re-observes it after the restart), so a 27-server campaign that waits for the owner does not hold the
+    // hub's update for days. A run still QUEUED was never started.
+    const swappingRuns = new Set(takeovers.filter((t) => t.runId && TAKEOVER_CRITICAL.includes(t.status)).map((t) => t.runId as string));
+    const freezeOpen = (r: (typeof runs)[number]): boolean => r.freezeStartedAt !== null && r.freezeEndedAt === null;
+    const liveRuns = runs.filter((r) => r.steps.some((s) => s.status === "RUNNING") || swappingRuns.has(r.id) || freezeOpen(r));
+    const criticalRun = (r: (typeof runs)[number]): boolean => swappingRuns.has(r.id) || r.steps.some((s) => s.status === "RUNNING" && RUN_CRITICAL_STEPS.includes(s.key));
+    // a takeover carried by a run that is parked (its test is done and it waits for the owner) is parked too
+    const parkedRunIds = new Set(runs.filter((r) => !liveRuns.includes(r)).map((r) => r.id));
     const runIds = new Set(liveRuns.map((r) => r.id));
     const runOps = new Set(liveRuns.flatMap((r) => [r.opId, ...r.opHistory]).filter((x): x is string => !!x));
     const carriedMoves = new Set(
@@ -186,11 +199,14 @@ export class InFlightService {
         serverIds: uniq([r.targetServerId, ...strings(mapped), r.agentServerId]),
         teamId: r.teamId,
         since: iso(r.startedAt, r.createdAt),
+        ...(criticalRun(r) ? { critical: true } : {}),
       });
     }
     for (const t of takeovers) {
       if (t.runId && runIds.has(t.runId)) continue; // carried by a run already listed
-      items.push({ kind: "takeover", id: t.id, label: nameOf(t.serverId), serverIds: [t.serverId], teamId: t.teamId, since: iso(null, t.createdAt) });
+      // parked with its run: the test is done and nothing runs on the box until the owner approves (a ports hand-over always counts)
+      if (t.runId && parkedRunIds.has(t.runId) && !TAKEOVER_CRITICAL.includes(t.status) && !t.phase) continue;
+      items.push({ kind: "takeover", id: t.id, label: nameOf(t.serverId), serverIds: [t.serverId], teamId: t.teamId, since: iso(null, t.createdAt), ...(TAKEOVER_CRITICAL.includes(t.status) ? { critical: true } : {}) });
     }
     for (const c of cleanups) {
       items.push({ kind: "cleanup", id: c.id, label: nameOf(c.serverId), serverIds: [c.serverId], teamId: c.teamId, since: iso(null, c.createdAt) });
