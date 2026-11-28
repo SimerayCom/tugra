@@ -15,9 +15,16 @@ name: Migration lab (vx)
 # and pgvector. Their pass condition is data integrity, not row counts: a checksum over every column, extensions, sequences, collation, and
 # the roles, ownership and grants the dump lanes are recorded to drop (scripts/lab/integrity.sh).
 #
+# inplace (L17), inplaceretry (L17 after an upgrade) and copy (L18) are the Coolify-shaped scenarios: a worker box that looks like a real Coolify
+# server (coolify-proxy and an acme.json, uuid-named databases with their own random users and passwords, an app that logs in to them), the
+# guided run driven through the REST API, the Tugra agents installed by the real installer line, and a docker-in-docker box for the control plane
+# (and, for L18, the second box). They are the scenarios that fail on the credentials a move must carry and on any script that assumes it runs on
+# the host. `coolify` selects the three. A beta tag must have a green run of them on the tagged commit (docs/runbooks/migration-lab.md).
+#
 # Not part of CI on every push: it moves gigabytes through docker. Nightly, and on demand from the Actions tab
 # (items: all, or a comma list of tar, core, restart, postgres, memory, seats, throttle, fleetpg, fleetdb, fleetminio, fleethosts,
-# fleetcoolify, ubuntu, streamdump, pgtls; `fleet` selects the six fleet-shaped ones, `stream` the two data-plane legs L15 and L16).
+# fleetcoolify, ubuntu, streamdump, pgtls, inplace, inplaceretry, copy; `fleet` selects the six fleet-shaped ones, `stream` the two data-plane legs
+# L15 and L16, `coolify` the three Coolify-shaped ones L17, L17-retry and L18).
 
 on:
   workflow_dispatch:
@@ -67,6 +74,9 @@ jobs:
       ubuntu: ${{ steps.pick.outputs.ubuntu }}
       streamdump: ${{ steps.pick.outputs.streamdump }}
       pgtls: ${{ steps.pick.outputs.pgtls }}
+      inplace: ${{ steps.pick.outputs.inplace }}
+      inplaceretry: ${{ steps.pick.outputs.inplaceretry }}
+      copy: ${{ steps.pick.outputs.copy }}
     steps:
       - id: pick
         env:
@@ -74,10 +84,11 @@ jobs:
           ITEMS: ${{ inputs.items }}
         run: |
           list=",$(printf '%s' "${ITEMS:-all}" | tr -d ' '),"
-          for i in tar core restart postgres memory seats throttle fleetpg fleetdb fleetminio fleethosts fleetcoolify ubuntu streamdump pgtls; do
+          for i in tar core restart postgres memory seats throttle fleetpg fleetdb fleetminio fleethosts fleetcoolify ubuntu streamdump pgtls inplace inplaceretry copy; do
             fleet=false
             case "$i" in fleetpg|fleetdb|fleetminio|fleethosts|fleetcoolify|ubuntu) case "$list" in *",fleet,"*) fleet=true;; esac;; esac
             case "$i" in streamdump|pgtls) case "$list" in *",stream,"*) fleet=true;; esac;; esac
+            case "$i" in inplace|inplaceretry|copy) case "$list" in *",coolify,"*) fleet=true;; esac;; esac
             if [ "$EVENT" != "workflow_dispatch" ] || [ "$list" = ",all," ] || [ "$fleet" = true ] || case "$list" in *",$i,"*) true;; *) false;; esac; then
               echo "$i=true" >> "$GITHUB_OUTPUT"
             else
@@ -739,6 +750,185 @@ jobs:
         if: always()
         with:
           name: vx-lab-pgtls-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/lab-logs
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Tear down
+        if: always()
+        run: scripts/lab/down.sh
+
+  inplace:
+    name: "L17 in-place takeover, fault ${{ matrix.fault }}${{ matrix.special && ' (special characters, MariaDB)' || '' }}"
+    needs: plan
+    if: needs.plan.outputs.inplace == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fault: none
+          - fault: hub-kill
+          - fault: agent-restart
+          - fault: none
+            special: "1"
+            engines: pg,redis,mariadb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lab state directory
+        run: echo "LAB_DIR=$RUNNER_TEMP/tugra-lab" >> "$GITHUB_ENV"
+      - name: Free disk space (docker-in-docker boxes pull their own images)
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Ports 80 and 443 must be free (the in-place takeover takes them from Coolify's proxy)
+        run: |
+          sudo systemctl stop apache2 nginx 2>/dev/null || true
+          ! (ss -ltn | grep -E ':(80|443)\s') || { ss -ltnp | grep -E ':(80|443)\s'; exit 1; }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Bring the lab up (registry, agent image, hub, hub database)
+        run: scripts/lab/up.sh
+      - name: "L17 the guided in-place takeover of a Coolify-shaped box (credentials carried, the app logs in, give back)"
+        env:
+          L17_FAULT: ${{ matrix.fault }}
+          L17_PW_SPECIAL: ${{ matrix.special || '0' }}
+          L17_ENGINES: ${{ matrix.engines || 'pg,redis' }}
+        run: scripts/lab/l17-coolify-inplace.sh
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab-logs"
+          cp -f "$LAB_DIR"/*.log "$LAB_DIR"/run.*.json "$LAB_DIR"/*.diff "$LAB_DIR"/*.fp.* "$LAB_DIR"/*.summary "$LAB_DIR"/cs.diff.txt "$RUNNER_TEMP/lab-logs/" 2>/dev/null || true
+          docker ps -a --format '{{.Names}} {{.Status}}' > "$RUNNER_TEMP/lab-logs/docker-ps.txt" 2>/dev/null || true
+          docker logs lab-agent > "$RUNNER_TEMP/lab-logs/lab-agent.log" 2>&1 || true
+          docker logs tugra-agent > "$RUNNER_TEMP/lab-logs/tugra-agent.log" 2>&1 || true
+          for b in c b; do docker exec "lab-box-$b" docker logs tugra-agent > "$RUNNER_TEMP/lab-logs/box-$b-agent.log" 2>&1 || true; done
+          docker logs coolify-proxy > "$RUNNER_TEMP/lab-logs/coolify-proxy.log" 2>&1 || true
+          docker logs tugra-proxy > "$RUNNER_TEMP/lab-logs/tugra-proxy.log" 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vx-lab-inplace-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/lab-logs
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Tear down
+        if: always()
+        run: scripts/lab/down.sh
+
+  inplaceretry:
+    name: "L17 in-place takeover after an upgrade (the previous release failed CUTOVER, Try again on this build)"
+    needs: plan
+    if: needs.plan.outputs.inplaceretry == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Lab state directory
+        run: echo "LAB_DIR=$RUNNER_TEMP/tugra-lab" >> "$GITHUB_ENV"
+      - name: Free disk space (docker-in-docker boxes pull their own images)
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Ports 80 and 443 must be free (the in-place takeover takes them from Coolify's proxy)
+        run: |
+          sudo systemctl stop apache2 nginx 2>/dev/null || true
+          ! (ss -ltn | grep -E ':(80|443)\s') || { ss -ltnp | grep -E ':(80|443)\s'; exit 1; }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Bring the lab up (registry, agent image, hub, hub database)
+        run: scripts/lab/up.sh
+      - name: "L17-retry the previous release to its CUTOVER failure, restart the hub on this build against the same database, press Try again"
+        env:
+          L17_FAULT: retry-after-upgrade
+        run: scripts/lab/l17-coolify-inplace.sh
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab-logs"
+          cp -f "$LAB_DIR"/*.log "$LAB_DIR"/run.*.json "$LAB_DIR"/*.diff "$LAB_DIR"/*.fp.* "$LAB_DIR"/*.summary "$LAB_DIR"/cs.diff.txt "$RUNNER_TEMP/lab-logs/" 2>/dev/null || true
+          docker ps -a --format '{{.Names}} {{.Status}}' > "$RUNNER_TEMP/lab-logs/docker-ps.txt" 2>/dev/null || true
+          docker logs lab-agent > "$RUNNER_TEMP/lab-logs/lab-agent.log" 2>&1 || true
+          docker logs tugra-agent > "$RUNNER_TEMP/lab-logs/tugra-agent.log" 2>&1 || true
+          for b in c b; do docker exec "lab-box-$b" docker logs tugra-agent > "$RUNNER_TEMP/lab-logs/box-$b-agent.log" 2>&1 || true; done
+          docker logs coolify-proxy > "$RUNNER_TEMP/lab-logs/coolify-proxy.log" 2>&1 || true
+          docker logs tugra-proxy > "$RUNNER_TEMP/lab-logs/tugra-proxy.log" 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vx-lab-inplaceretry
+          path: ${{ runner.temp }}/lab-logs
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Tear down
+        if: always()
+        run: scripts/lab/down.sh
+
+  copy:
+    name: "L18 copy to a second box ${{ matrix.image }}"
+    needs: plan
+    if: needs.plan.outputs.copy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: postgres:17-alpine
+            lane: physical
+          - image: postgres:18-alpine
+            lane: logical
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lab state directory
+        run: echo "LAB_DIR=$RUNNER_TEMP/tugra-lab" >> "$GITHUB_ENV"
+      - name: Free disk space (docker-in-docker boxes pull their own images)
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Ports 80 and 443 must be free (the in-place takeover takes them from Coolify's proxy)
+        run: |
+          sudo systemctl stop apache2 nginx 2>/dev/null || true
+          ! (ss -ltn | grep -E ':(80|443)\s') || { ss -ltnp | grep -E ':(80|443)\s'; exit 1; }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Bring the lab up (registry, agent image, hub, hub database)
+        run: scripts/lab/up.sh
+      - name: "L18 the guided copy of a Coolify-shaped box to a second box (credentials carried, the app on box B logs in, abort)"
+        env:
+          L18_PG_IMAGE: ${{ matrix.image }}
+          L18_DATA_LANE: ${{ matrix.lane }}
+        run: scripts/lab/l18-coolify-copy.sh
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab-logs"
+          cp -f "$LAB_DIR"/*.log "$LAB_DIR"/run.*.json "$LAB_DIR"/*.diff "$LAB_DIR"/*.fp.* "$LAB_DIR"/*.summary "$LAB_DIR"/cs.diff.txt "$RUNNER_TEMP/lab-logs/" 2>/dev/null || true
+          docker ps -a --format '{{.Names}} {{.Status}}' > "$RUNNER_TEMP/lab-logs/docker-ps.txt" 2>/dev/null || true
+          docker logs lab-agent > "$RUNNER_TEMP/lab-logs/lab-agent.log" 2>&1 || true
+          docker logs tugra-agent > "$RUNNER_TEMP/lab-logs/tugra-agent.log" 2>&1 || true
+          for b in c b; do docker exec "lab-box-$b" docker logs tugra-agent > "$RUNNER_TEMP/lab-logs/box-$b-agent.log" 2>&1 || true; done
+          docker logs coolify-proxy > "$RUNNER_TEMP/lab-logs/coolify-proxy.log" 2>&1 || true
+          docker logs tugra-proxy > "$RUNNER_TEMP/lab-logs/tugra-proxy.log" 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vx-lab-copy-${{ strategy.job-index }}
           path: ${{ runner.temp }}/lab-logs
           if-no-files-found: ignore
           retention-days: 14
