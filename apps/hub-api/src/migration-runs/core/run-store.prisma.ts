@@ -26,7 +26,7 @@ const isUnique = (e: unknown, field?: string): boolean => e instanceof Prisma.Pr
 const isLockClash = (e: unknown): boolean => isUnique(e, "activeKey") || isUnique(e, "serverId") || isUnique(e, "MigrationRunServerLock");
 const isNotFound = (e: unknown): boolean => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2025";
 
-const JSON_RUN_COLUMNS = new Set(["inputs", "windowEstimate", "report", "sourceBaseline", "serverMap"]);
+const JSON_RUN_COLUMNS = new Set(["inputs", "windowEstimate", "report", "sourceBaseline", "serverMap", "applyInput"]);
 
 function runData(p: RunPatch): Prisma.MigrationRunUncheckedUpdateManyInput {
   const out: Prisma.MigrationRunUncheckedUpdateManyInput = {};

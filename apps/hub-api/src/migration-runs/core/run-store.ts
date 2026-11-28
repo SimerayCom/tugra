@@ -81,6 +81,8 @@ export interface RunPatch {
   lockServerIds?: readonly string[];
   sourceVersion?: string | null;
   sourceBaseline?: unknown;
+  /** The frozen apply input: only PREFLIGHT's recording of accepted mapping acks rewrites it. */
+  applyInput?: unknown;
   inputs?: unknown;
   windowEstimate?: unknown;
   freezeStartedAt?: Date | null;

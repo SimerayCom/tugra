@@ -895,6 +895,13 @@ export class RunEngineService implements OnModuleDestroy {
         }
         // a baseline taken after FREEZE opened the window would describe the stopped source: ignore it
         if (p.sourceBaseline !== undefined && r.freezeStartedAt === null) patch.sourceBaseline = p.sourceBaseline;
+        if (p.mappingAcks !== undefined && key === "PREFLIGHT" && r.opId === null && /^[0-9a-f]{32}$/.test(p.mappingAcks.mappingHash)) {
+          const apply = RunApplyInputSchema.parse(r.applyInput);
+          if (apply.mapping) {
+            const acks = [...new Set([...apply.mapping.acks, ...p.mappingAcks.acks])].sort();
+            patch.applyInput = RunApplyInputSchema.parse({ ...apply, mapping: { ...apply.mapping, acks }, mappingHash: p.mappingAcks.mappingHash });
+          }
+        }
         if (p.freezeStartedAt !== undefined && r.freezeStartedAt === null) patch.freezeStartedAt = p.freezeStartedAt;
         if (p.freezeEndedAt !== undefined && r.freezeEndedAt === null) patch.freezeEndedAt = p.freezeEndedAt;
         if (Object.keys(patch).length) await store.updateRun(run.id, { bootId }, patch);

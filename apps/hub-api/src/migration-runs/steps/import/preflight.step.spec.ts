@@ -76,6 +76,57 @@ describe("PREFLIGHT gate", () => {
     expect(w.status(id)).toBe("COMPLETED");
   });
 
+  describe("mapping acknowledgements a sibling run causes", () => {
+    const HASH = "f".repeat(32);
+    const NEW_HASH = "a".repeat(32);
+    const mapping = { version: 1 as const, items: {}, projects: {}, gitSources: {}, acks: [] as string[] };
+    const counts = { renamed: 0, moved: 0, excluded: 0, aliased: 0, newProjects: 0, newEnvironments: 0 };
+    const resolved = (over: Partial<ResolvedMapping>): ResolvedMapping => ({ version: 1, effective: [], projects: [], gitSources: [], conflicts: [], orphans: [], mappingHash: HASH, counts, ...over });
+    const merge = (acks: readonly string[]) => ({ code: "project.merge_existing", level: "warn" as const, ref: "Shop", requiresAck: true, ackKey: "project.merge_existing:shop", acked: acks.includes("project.merge_existing:shop"), params: { name: "Shop", existing: 3 } });
+    // the real resolver: the acks in the sent document change the answer and the hash
+    const asked = (i: { mapping: { acks: string[] } }) => resolved({ conflicts: [merge(i.mapping.acks)], mappingHash: i.mapping.acks.length ? NEW_HASH : HASH });
+
+    it("a project an earlier run of the same move created is no conflict: Check again passes and the event names that run", async () => {
+      const w = new RunWorld();
+      w.port.opRuns = { "op-1": ["run-sibling"] };
+      w.port.mappingFor = () => resolved({ projects: [{ name: "Shop", environments: ["production"], willCreate: false, envsToCreate: [], itemCount: 2, siblingOps: ["op-1"] }] });
+      const id = await w.run({ mapping, mappingHash: HASH });
+      expect(w.status(id)).toBe("COMPLETED");
+      const ev = w.store.eventRows.find((e) => e.runId === id && e.code === "preflight.project-merged-sibling");
+      expect(ev).toMatchObject({ level: "info", params: { project: "Shop", runs: ["run-sibling"], ops: ["op-1"] } });
+      expect(w.store.row(id).applyInput).toMatchObject({ mappingHash: HASH }); // nothing was rewritten
+    });
+
+    it("a stuck run that failed on the conflict passes on Check again once the resolver no longer raises it", async () => {
+      const w = new RunWorld();
+      w.port.mappingFor = asked;
+      const id = await w.run({ mapping, mappingHash: HASH });
+      expect(w.stepStatus(id, "PREFLIGHT")).toBe("WAITING_APPROVAL");
+      w.port.mappingFor = () => resolved({ projects: [{ name: "Shop", environments: ["production"], willCreate: false, envsToCreate: [], itemCount: 2, siblingOps: ["op-1"] }] });
+      await w.settle(id, "retry");
+      expect(w.status(id)).toBe("COMPLETED");
+    });
+
+    it("a conflict that remains is ackable on the run page; accepting it records it into the run's mapping acks and the new hash", async () => {
+      const w = new RunWorld();
+      w.port.mappingFor = asked;
+      const id = await w.run({ mapping, mappingHash: HASH });
+      expect(w.stepStatus(id, "PREFLIGHT")).toBe("WAITING_APPROVAL");
+      const v = await w.view(id);
+      const b = v.nextAction.approval!;
+      const check = (await stepOf(w, id)).gate!.checks.find((c) => c.code === "preflight.mapping-merge-existing")!;
+      expect(check).toMatchObject({ status: "warn", ackable: true, params: { conflict: "project.merge_existing", name: "Shop" } });
+      expect(check.id.length).toBeLessThanOrEqual(80);
+      expect(b.ackable).toEqual([check.id]);
+      expect(b.requiredAcks).toEqual([check.id]);
+      await w.service.approve(ACTOR, id, "PREFLIGHT", { boundHash: b.inputHash, acks: b.requiredAcks });
+      await w.settle(id, "approve");
+      expect(w.status(id)).toBe("COMPLETED");
+      expect(w.store.row(id).applyInput).toMatchObject({ mapping: { acks: ["project.merge_existing:shop"] }, mappingHash: NEW_HASH });
+      expect(w.store.eventRows.find((e) => e.runId === id && e.code === "preflight.mapping-accepted")).toMatchObject({ params: { count: 1, conflicts: ["project.merge_existing"] } });
+    });
+  });
+
   it("a plan that changed since the run was created is a hard, non-ackable failure", async () => {
     const w = new RunWorld();
     const id = await w.create();
@@ -205,8 +256,9 @@ describe("PREFLIGHT checks (pure)", () => {
   });
 
   it("mapping problems fail: changed hash, orphans, errors and unacknowledged conflicts; a stored mapping nobody sent blocks too", () => {
-    const cs = preflightChecks(run(), obs({ mapping: { hashChanged: true, orphans: 2, errors: ["name.taken"], unacked: ["name.exists"] }, storedMappingBlocks: false }));
+    const cs = preflightChecks(run(), obs({ mapping: { hashChanged: true, orphans: 2, errors: ["name.taken"], unacked: [{ code: "future.conflict", ackKey: "future.conflict:x", params: {} }] }, storedMappingBlocks: false }));
     expect(cs.filter((c) => c.status === "fail").map((c) => c.code).sort()).toEqual(["preflight.mapping-changed", "preflight.mapping-conflict", "preflight.mapping-orphans", "preflight.mapping-unacked"]);
+    expect(cs.find((c) => c.code === "preflight.mapping-unacked")).toMatchObject({ ackable: true, params: { conflict: "future.conflict" } }); // any conflict that needs an acknowledgement can be accepted from the page
     expect(byId(preflightChecks(run(), obs({ storedMappingBlocks: true })), "preflight.mapping-required")).toMatchObject({ status: "fail" });
   });
 
