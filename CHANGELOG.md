@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.40] - 2026-11-28
+
 - **In-place takeover test reaches the sites.** The check that compares each site through Coolify and through Tugra ran inside
   the agent's container and could reach neither proxy, so every site read "does not answer like Coolify". It now runs on the
   server's network, waits until each app is up, tries again for three minutes before it fails, and shows what each side

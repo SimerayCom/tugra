@@ -1,6 +1,6 @@
 {
   "name": "tugra-cli",
-  "version": "0.1.0-beta.39",
+  "version": "0.1.0-beta.40",
   "description": "Command-line client for the Tugra self-hosted PaaS.",
   "license": "MIT",
   "author": "Simeray Ltd",
