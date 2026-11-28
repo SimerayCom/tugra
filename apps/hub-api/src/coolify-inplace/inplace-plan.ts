@@ -5,6 +5,7 @@
  * Names, ids, counts and codes only; no environment value and no key ever enters this file.
  */
 import { iconKeyForImages } from "@tugra/shared";
+import { certDone } from "@tugra/shared";
 import type { TakeoverAnswer, TakeoverBuildMode, TakeoverCertState, TakeoverCheckReason, TakeoverDomainCheck, TakeoverIssueCode, TakeoverItemView, TakeoverStatus } from "@tugra/shared";
 import { appVolumeName } from "../deploy/deploy-script";
 import { dbExtraVolumeName, dbVolumeName } from "../databases/database-script";
@@ -65,6 +66,10 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   fallbackSince?: Record<string, string>;
   /** Failed attempts to get a new certificate, per domain. */
   certAttempts: Record<string, number>;
+  /** When Coolify's certificate (the fallback) ends, per domain (ISO), as the box read it at install. Absent = not read: it is replaced at once. */
+  fallbackNotAfter?: Record<string, string>;
+  /** When an attempt at a new certificate started (the proxy asked Let's Encrypt), per domain: the order budget counts these. */
+  certOrders?: Record<string, string[]>;
   /** When Tugra's copy of the app was started next to Coolify's (the clock of the readiness deadline). Plain apps only. */
   startedAt?: string;
   /** When its container was first seen running and healthy on two polls in a row; the test through the dark proxy is not judged before this (plus a short settle). */
@@ -210,23 +215,59 @@ export const canGiveBack = (s: TakeoverStatus): boolean => s !== "GIVEN_BACK";
 export const portsMayBeTugras = (s: TakeoverStatus): boolean => s === "SWAPPING" || s === "SWAPPED" || s === "VERIFIED" || s === "GIVING_BACK" || s === "FAILED";
 
 const CERT_TRANSITIONS: Readonly<Record<TakeoverCertState, readonly TakeoverCertState[]>> = {
-  pending: ["fallback", "issued", "failed"],
-  fallback: ["issued", "failed"],
+  pending: ["fallback", "issued", "failed", "kept"],
+  fallback: ["issued", "failed", "kept"],
   issued: [],
   // a failed attempt put the fallback back, so the domain is served again and a later attempt may start from here
-  failed: ["fallback", "issued", "failed"],
+  failed: ["fallback", "issued", "failed", "kept"],
+  // Coolify's valid certificate is served; inside the renewal window it is replaced like a fallback
+  kept: ["issued", "failed", "fallback"],
 };
 export const canCertTransition = (from: TakeoverCertState, to: TakeoverCertState): boolean => from === to || CERT_TRANSITIONS[from].includes(to);
 
-/** How long Coolify's certificate may be the one served per domain before the hub works on replacing it (the owner said "a few minutes"). */
+/** How long Coolify's certificate may be the one served per domain before the hub works on replacing it, when its end date is not known. */
 export const FALLBACK_MAX_MS = 10 * 60_000;
-/** Domains of switched apps that still serve Coolify's certificate (or a failed attempt) past {@link FALLBACK_MAX_MS}. Hosts only. */
+/**
+ * Coolify's certificate is kept (served as it is, nothing taken away) while it is valid for longer than this; inside it Tugra renews it, as Let's
+ * Encrypt's own clients do. A move never replaces a valid certificate: replacing one means the proxy serves its default certificate until the
+ * new one is issued, which every HTTPS client sees as an error.
+ */
+export const RENEW_WINDOW_MS = 30 * 24 * 3_600_000;
+/** A certificate still not renewed this close to its end is the owner's to see (fallback_overdue). */
+export const RENEW_OVERDUE_MS = 7 * 24 * 3_600_000;
+
+/** When Coolify's certificate for the domain ends (ms), when the box read it. */
+const endOf = (i: Pick<TakeoverItem, "fallbackNotAfter">, host: string): number | null => {
+  const v = i.fallbackNotAfter?.[host];
+  const t = v ? new Date(v).getTime() : NaN;
+  return Number.isFinite(t) ? t : null;
+};
+
+/** May Coolify's certificate for this domain stay the one served (it ends after the renewal window)? */
+export const keepable = (i: Pick<TakeoverItem, "fallbackNotAfter">, host: string, now: Date): boolean => {
+  const end = endOf(i, host);
+  return end !== null && end - now.getTime() > RENEW_WINDOW_MS;
+};
+
+/** A domain that needs a new certificate now: not issued, and not a kept certificate that is still outside its renewal window. */
+export const certDue = (i: Pick<TakeoverItem, "fallbackNotAfter">, d: { host: string; cert: TakeoverCertState }, now: Date): boolean => d.cert !== "issued" && !(d.cert === "kept" && keepable(i, d.host, now));
+
+/**
+ * Domains of switched apps whose certificate is late: Coolify's ends within {@link RENEW_OVERDUE_MS} and no new one stands, or (its end date not
+ * read) it has been served past {@link FALLBACK_MAX_MS}. Hosts only.
+ */
 export function overdueFallbacks(items: readonly TakeoverItem[], now: Date): string[] {
   const out: string[] = [];
   for (const i of items) {
     if (i.state !== "switched") continue;
     for (const d of i.domains) {
       if (d.cert === "issued") continue;
+      const end = endOf(i, d.host);
+      if (end !== null) {
+        if (end - now.getTime() < RENEW_OVERDUE_MS) out.push(d.host);
+        continue;
+      }
+      if (d.cert === "kept") continue;
       const since = i.fallbackSince?.[d.host] ?? i.fallbackAt[d.host];
       if (since && now.getTime() - new Date(since).getTime() > FALLBACK_MAX_MS) out.push(d.host);
     }
@@ -234,13 +275,38 @@ export function overdueFallbacks(items: readonly TakeoverItem[], now: Date): str
   return out;
 }
 
-/** Whether a verify pass still has anything to do on its own: a domain without a new certificate that has attempts left, or an unflagged overdue one. */
-export function certWorkLeft(items: readonly TakeoverItem[]): boolean {
-  return items.some((i) => i.state === "switched" && i.domains.some((d) => d.cert !== "issued" && (i.certAttempts[d.host] ?? 0) < CERT_MAX_ATTEMPTS));
+/** Whether a verify pass still has anything to do on its own: a domain that needs a new certificate and has attempts left. */
+export function certWorkLeft(items: readonly TakeoverItem[], now: Date = new Date()): boolean {
+  return items.some((i) => i.state === "switched" && i.domains.some((d) => certDue(i, d, now) && (i.certAttempts[d.host] ?? 0) < CERT_MAX_ATTEMPTS));
 }
 
 /** Whether a switched domain has no new certificate and has used every attempt: it is left to the owner (a manual check or a CUTOVER retry gives it new attempts). */
-export const certExhausted = (item: TakeoverItem, host: string, cert: string): boolean => item.state === "switched" && cert !== "issued" && (item.certAttempts[host] ?? 0) >= CERT_MAX_ATTEMPTS;
+export const certExhausted = (item: TakeoverItem, host: string, cert: string): boolean => item.state === "switched" && !certDone(cert as TakeoverCertState) && (item.certAttempts[host] ?? 0) >= CERT_MAX_ATTEMPTS;
+
+/** Let's Encrypt counts new certificates per REGISTERED domain (50 a week). Second-level suffixes under which a name is registered one label deeper. */
+const SECOND_LEVEL = new Set(["co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "com.tr", "net.tr", "org.tr", "gen.tr", "web.tr", "biz.tr", "info.tr", "av.tr", "com.au", "net.au", "org.au", "co.nz", "co.za", "co.jp", "ne.jp", "or.jp", "com.br", "com.mx", "co.in", "com.cn", "com.hk", "com.sg", "co.kr", "com.ar", "co.il", "com.pl", "com.ua", "co.id"]);
+/** The registered domain of a host (`a.b.example.co.uk` -> `example.co.uk`): what Let's Encrypt's weekly limit is counted on. */
+export function registeredDomain(host: string): string {
+  const parts = host.toLowerCase().replace(/\.+$/, "").split(".");
+  if (parts.length <= 2) return parts.join(".");
+  const last2 = parts.slice(-2).join(".");
+  return SECOND_LEVEL.has(last2) ? parts.slice(-3).join(".") : last2;
+}
+
+/** New-certificate orders the hub lets the proxy make per registered domain in 7 days, across every takeover (Let's Encrypt allows 50). */
+export const ORDER_BUDGET = 40;
+export const ORDER_WINDOW_MS = 7 * 24 * 3_600_000;
+/** Orders started in the window, per registered domain, over the items given. */
+export function ordersByDomain(items: readonly Pick<TakeoverItem, "certOrders">[], now: Date): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const i of items) {
+    for (const [host, at] of Object.entries(i.certOrders ?? {})) {
+      const n = at.filter((t) => now.getTime() - new Date(t).getTime() < ORDER_WINDOW_MS).length;
+      if (n > 0) out.set(registeredDomain(host), (out.get(registeredDomain(host)) ?? 0) + n);
+    }
+  }
+  return out;
+}
 
 /** Attempts at a new certificate per domain before it is left to the owner. */
 export const CERT_MAX_ATTEMPTS = 3;
@@ -285,7 +351,7 @@ export function domainsOf(items: readonly TakeoverItem[]): Array<{ itemRef: stri
 /** Done when every domain passed its check after the swap and holds a new certificate. */
 export function isVerified(items: readonly TakeoverItem[]): boolean {
   const active = items.filter((i) => i.state !== "skipped");
-  const domainsDone = (i: TakeoverItem): boolean => i.domains.every((d) => d.finalCheck === "ok" && d.cert === "issued") && (i.ready === undefined || i.ready === "ok");
+  const domainsDone = (i: TakeoverItem): boolean => i.domains.every((d) => d.finalCheck === "ok" && certDone(d.cert)) && (i.ready === undefined || i.ready === "ok");
   return active.length > 0 && active.every((i) => (i.kind === "database" ? i.verify?.state === "ok" : i.kind === "service" ? membersVerified(i) && domainsDone(i) : domainsDone(i)));
 }
 

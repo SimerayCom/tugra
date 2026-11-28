@@ -397,7 +397,9 @@ esac`,
     const script = buildFallbackInstallScript({ hosts: ["a.example.com", "c.example.com"], acmePath: join(dir, "acme.json") }).replaceAll(PROXY_DYNAMIC_DIR, dyn);
     const r = run(script);
     const res = parseFallbackInstall(r.stdout, ["a.example.com", "c.example.com"])!;
-    expect(res.get("a.example.com")).toEqual({ outcome: "installed", serial: a.serial });
+    expect(res.get("a.example.com")).toEqual({ outcome: "installed", serial: a.serial, notAfter: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+    // the end date is read from the certificate itself, so a valid one is kept instead of replaced
+    expect(new Date(res.get("a.example.com")!.notAfter!).getTime()).toBeGreaterThan(Date.now());
     expect(res.get("c.example.com")).toEqual({ outcome: "absent", serial: null });
     const certDir = join(dyn, "certs");
     expect(readdirSync(certDir).sort()).toEqual(["fb-a-example-com.crt", "fb-a-example-com.key"]);

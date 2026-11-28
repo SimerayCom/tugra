@@ -10,6 +10,7 @@
  * loses none). Codes + params only.
  */
 import { Inject, Injectable } from "@nestjs/common";
+import { certDone } from "@tugra/shared";
 import type { GateCheck, GateResult } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
@@ -72,7 +73,7 @@ export class InPlaceCutover {
     const checks: GateCheck[] = [chk("cutover.swap", SWAPPED_STATES.has(st.status) ? "pass" : "fail", "cutover.swap-not-live", { evidence: "hub-verified" }), chk("cutover.inplace-verified", st.verified ? "pass" : "fail", "cutover.inplace-not-verified", { evidence: "hub-verified" })];
     for (const i of st.items) {
       if (i.skipped) continue;
-      for (const d of i.domains) checks.push(chk("cutover.host", d.finalCheck === "ok" && d.cert === "issued" ? "pass" : "fail", "cutover.host-not-verified", { subject: d.host, params: { check: d.finalCheck, cert: d.cert }, evidence: "hub-verified" }));
+      for (const d of i.domains) checks.push(chk("cutover.host", d.finalCheck === "ok" && certDone(d.cert) ? "pass" : "fail", "cutover.host-not-verified", { subject: d.host, params: { check: d.finalCheck, cert: d.cert }, evidence: "hub-verified" }));
     }
     return makeGate(checks);
   }

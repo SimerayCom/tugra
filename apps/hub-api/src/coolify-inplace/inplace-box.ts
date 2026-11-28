@@ -174,6 +174,8 @@ export class Box implements InPlaceWorld {
   fallback = new Map<string, string>();
   leIssued = new Set<string>();
   leWorks = true;
+  /** When Coolify's certificate of a host ends, in openssl's notation (`Mar  1 12:00:00 2027 GMT`); absent = the box prints no end date (an older hub's line). */
+  certEnds = new Map<string, string>();
   /** hosts whose page differs through Tugra, and hosts whose page changes on every request */
   differs = new Set<string>();
   dynamic = new Set<string>();
@@ -467,7 +469,7 @@ export class Box implements InPlaceWorld {
           this.fallback.set(h, ser);
           this.pendingLe.delete(h);
           this.events.push(`fallback:install:${h}`);
-          out.push(`TUGRA_IP_FALLBACK|${h}|installed|${ser}`);
+          out.push(this.certEnds.has(h) ? `TUGRA_IP_FALLBACK|${h}|installed|${ser}|${this.certEnds.get(h)}` : `TUGRA_IP_FALLBACK|${h}|installed|${ser}`);
         }
       }
       return out.join("\n");

@@ -17,7 +17,8 @@
   },
   "cert": {
     "pending": "Waiting for a new certificate",
-    "fallback": "Coolify's certificate, for a few minutes",
+    "fallback": "Coolify's certificate, until a new one is issued",
+    "kept": "Coolify's certificate, still valid (renewed before it ends)",
     "issued": "New certificate issued",
     "failed": "Certificate failed"
   },
@@ -60,6 +61,7 @@
     "FAILED_REVERSED": "Everything was put back, Coolify serves the sites again. Plan the takeover again when you are ready."
   },
   "rollup": "{apps} apps ({skipped} left out), {domains} domains. Tested: {tested}. Checked after the switch: {checked}. New certificates: {issued}.",
+  "rollupKept": "Coolify's certificate kept while still valid: {kept}.",
   "exclusive": "Switched, not tested alongside",
   "skipped": "Left out",
   "testShort": "Test",

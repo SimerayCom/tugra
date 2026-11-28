@@ -48,9 +48,10 @@ function build(o: { role?: Role | null; apps?: BoxApp[]; dbs?: BoxDb[] } = {}) {
         const r = [...rows.values()].filter((x) => x.runId === where.runId).pop();
         return r ? { ...r, createdAt: new Date("2026-11-26T10:00:00Z"), finishedAt: r.finishedAt ? new Date(r.finishedAt as never) : null } : null;
       }),
-      findMany: jest.fn(async (q?: { where?: { status?: string | { in: string[] }; giveBackAvailable?: boolean } }) =>
+      findMany: jest.fn(async (q?: { where?: { id?: { not: string }; status?: string | { in: string[] }; giveBackAvailable?: boolean } }) =>
         [...rows.values()]
           .filter((r) => {
+            if (q?.where?.id && r.id === q.where.id.not) return false;
             const st = q?.where?.status;
             if (st !== undefined && !(typeof st === "string" ? r.status === st : st.in.includes(r.status as string))) return false;
             return q?.where?.giveBackAvailable === undefined || r.giveBackAvailable === q.where.giveBackAvailable;
@@ -507,6 +508,42 @@ describe("verify: new certificates", () => {
     t.box.leWorks = true;
     const v2 = await t.svc.verify(ACTOR, p.id);
     expect(v2.status).toBe("VERIFIED");
+  });
+  it("Coolify's certificate that is valid for weeks is kept: nothing is taken away, so no client ever sees the proxy's default certificate", async () => {
+    const t = build({ apps: [web] });
+    t.box.certEnds.set("web.example.com", "Jan 30 10:00:00 2027 GMT"); // 65 days after the clock
+    const p = await swapOk(t);
+    const v = await t.svc.verify(ACTOR, p.id);
+    expect(v.status).toBe("VERIFIED");
+    expect(v.items[0].domains[0].cert).toBe("kept");
+    expect(t.box.fallback.has("web.example.com")).toBe(true);
+    expect(t.box.events.filter((e) => e.startsWith("fallback:remove"))).toEqual([]);
+    // the owner's "Try again" and the timer never re-order a certificate that is still valid
+    await t.svc.verify(ACTOR, p.id);
+    await t.svc.sweepFallbacks();
+    expect(t.box.events.filter((e) => e.startsWith("fallback:remove"))).toEqual([]);
+  });
+  it("a kept certificate is renewed by the timer once it enters its last 30 days, and only then", async () => {
+    const t = build({ apps: [web] });
+    t.box.certEnds.set("web.example.com", "Jan 30 10:00:00 2027 GMT");
+    const p = await swapOk(t);
+    expect((await t.svc.verify(ACTOR, p.id)).status).toBe("VERIFIED");
+    t.box.clock = new Date("2027-01-05T10:00:00Z"); // 25 days left
+    expect(await t.svc.sweepFallbacks()).toBe(1);
+    const v = await t.svc.get(ACTOR, p.id);
+    expect(v.items[0].domains[0].cert).toBe("issued");
+    expect(v.status).toBe("VERIFIED");
+  });
+  it("Let's Encrypt's weekly limit per registered domain is kept across takeovers: with no order left, Coolify's valid certificate stays served", async () => {
+    const t = build({ apps: [web] });
+    t.box.certEnds.set("web.example.com", "Dec 10 10:00:00 2026 GMT"); // 14 days left: due now
+    const p = await swapOk(t);
+    const orders = Array.from({ length: 40 }, () => t.box.clock.toISOString());
+    t.rows.set("other", { ...t.rows.get(p.id)!, id: "other", status: "VERIFIED", items: [{ ...(t.rows.get(p.id)!.items as object[])[0], certOrders: { "api.example.com": orders } }] } as never);
+    const v = await t.svc.verify(ACTOR, p.id);
+    expect(t.box.events.filter((e) => e.startsWith("fallback:remove"))).toEqual([]);
+    expect(v.items[0].domains[0].cert).toBe("fallback");
+    expect(t.box.fallback.has("web.example.com")).toBe(true);
   });
   it("stops retrying a domain after the attempts are used and never marks it done (the timer and the run's polls never give new attempts)", async () => {
     const t = build({ apps: [web] });

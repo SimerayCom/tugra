@@ -27,7 +27,7 @@ export function takeoverErrorText(t: T, e: unknown): string {
   return t("coolifyInPlace.error.generic");
 }
 
-const CERT_TONE: Record<TakeoverCertState, "muted" | "warn" | "ok" | "danger"> = { pending: "muted", fallback: "warn", issued: "ok", failed: "danger" };
+const CERT_TONE: Record<TakeoverCertState, "muted" | "warn" | "ok" | "danger"> = { pending: "muted", fallback: "warn", issued: "ok", failed: "danger", kept: "ok" };
 const CHECK_TONE = { pending: "muted", ok: "ok", failed: "danger" } as const;
 
 /**
@@ -122,6 +122,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
           {r && (
             <p data-testid="takeover-rollup" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>
               {t("coolifyInPlace.rollup", { apps: r.apps, skipped: r.skipped, domains: r.domains, tested: r.tested, checked: r.checked, issued: r.certs.issued })}
+              {r.certs.kept > 0 && ` ${t("coolifyInPlace.rollupKept", { kept: r.certs.kept })}`}
             </p>
           )}
           {dbr && dbr.total + dbr.skipped > 0 && (

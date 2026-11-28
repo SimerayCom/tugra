@@ -1,5 +1,5 @@
 import { TAKEOVER_STATUSES, TAKEOVER_CERT_STATES, type TakeoverStatus } from "@tugra/shared";
-import { ctrsOf, hasCtrs, membersVerified, stopCtrs, adoptTagFor, canCertTransition, canGiveBack, canTakeoverTransition, cleanCommit, certWorkLeft, domainsOf, FALLBACK_MAX_MS, isVerified, overdueFallbacks, judgeProbe, mapDbMounts, mapMounts, portsMayBeTugras, sameImageRef, swapGate, toItemView, type TakeoverItem } from "./inplace-plan";
+import { keepable, ordersByDomain, registeredDomain, ctrsOf, hasCtrs, membersVerified, stopCtrs, adoptTagFor, canCertTransition, canGiveBack, canTakeoverTransition, cleanCommit, certWorkLeft, domainsOf, FALLBACK_MAX_MS, isVerified, overdueFallbacks, judgeProbe, mapDbMounts, mapMounts, portsMayBeTugras, sameImageRef, swapGate, toItemView, type TakeoverItem } from "./inplace-plan";
 import type { ProbeResult } from "./inplace-scripts";
 
 const H = (c: string) => c.repeat(64);
@@ -319,5 +319,30 @@ describe("services: containers, start and stop order, verified", () => {
     const v = JSON.stringify(toItemView(svc()));
     expect(JSON.parse(v)).toMatchObject({ kind: "service", members: [{ name: "db", ready: "ok", verify: { level: "counts", state: "ok" } }, { name: "cache", ready: "ok" }, { name: "web", ready: "ok" }] });
     expect(v).not.toMatch(/db-u|sha256|[0-9a-f]{64}|composeImage|restart/);
+  });
+});
+
+describe("certificates kept while valid, the renewal window and the order budget", () => {
+  const now = new Date("2026-11-26T10:00:00Z");
+  const it0 = (end: string | undefined, cert: "fallback" | "kept" | "issued" | "failed" = "fallback") =>
+    ({ state: "switched", domains: [{ host: "a.example.com", tempCheck: "ok", finalCheck: "ok", cert }], certAttempts: {}, fallbackAt: { "a.example.com": "2026-11-01T10:00:00Z" }, fallbackSerial: {}, ...(end ? { fallbackNotAfter: { "a.example.com": end } } : {}) }) as unknown as TakeoverItem;
+  it("a certificate that ends after the 30-day window is kept, one inside it is due, one with no end date read is replaced as before", () => {
+    expect(keepable(it0("2027-01-30T10:00:00Z"), "a.example.com", now)).toBe(true);
+    expect(keepable(it0("2026-12-10T10:00:00Z"), "a.example.com", now)).toBe(false);
+    expect(keepable(it0(undefined), "a.example.com", now)).toBe(false);
+    expect(certWorkLeft([it0("2027-01-30T10:00:00Z", "kept")], now)).toBe(false);
+    expect(certWorkLeft([it0("2026-12-10T10:00:00Z", "kept")], now)).toBe(true);
+  });
+  it("overdue is a certificate close to its end with no new one, not one that was simply kept for weeks", () => {
+    expect(overdueFallbacks([it0("2027-01-30T10:00:00Z", "kept")], now)).toEqual([]);
+    expect(overdueFallbacks([it0("2026-11-30T10:00:00Z", "failed")], now)).toEqual(["a.example.com"]);
+    expect(overdueFallbacks([it0(undefined, "fallback")], now)).toEqual(["a.example.com"]);
+  });
+  it("orders are counted per registered domain (Let's Encrypt's weekly limit), only those of the last 7 days", () => {
+    expect(registeredDomain("a.b.example.com")).toBe("example.com");
+    expect(registeredDomain("shop.example.co.uk")).toBe("example.co.uk");
+    expect(registeredDomain("api.firma.com.tr")).toBe("firma.com.tr");
+    const m = ordersByDomain([{ certOrders: { "a.example.com": ["2026-11-25T10:00:00Z", "2026-11-01T10:00:00Z"], "b.example.com": ["2026-11-26T09:00:00Z"] } }], now);
+    expect(m.get("example.com")).toBe(2);
   });
 });

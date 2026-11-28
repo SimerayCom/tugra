@@ -157,9 +157,15 @@ export interface CampaignTeamPlan {
 export const TAKEOVER_STATUSES = ["PLANNED", "TESTING", "SWAPPING", "SWAPPED", "VERIFIED", "GIVING_BACK", "GIVEN_BACK", "FAILED"] as const;
 export type TakeoverStatus = (typeof TAKEOVER_STATUSES)[number];
 
-/** Certificates: Coolify's one is a short fallback only; a new Let's Encrypt one is the goal. */
-export const TAKEOVER_CERT_STATES = ["pending", "fallback", "issued", "failed"] as const;
+/**
+ * Certificates. `kept`: Coolify's own certificate stays the one served while it is valid for more than the renewal window (30 days), so no
+ * HTTPS client ever sees the proxy's default certificate during the move; Tugra renews it inside the window. `fallback`: Coolify's, until a
+ * new one is issued (it ends within the window, or its end date could not be read). `issued`: a new Let's Encrypt one.
+ */
+export const TAKEOVER_CERT_STATES = ["pending", "fallback", "issued", "failed", "kept"] as const;
 export type TakeoverCertState = (typeof TAKEOVER_CERT_STATES)[number];
+/** A domain whose certificate needs nothing now: a new one is issued, or Coolify's valid one is kept until its renewal window. */
+export const certDone = (s: TakeoverCertState): boolean => s === "issued" || s === "kept";
 
 /** Per app: reuse the image Coolify built (default) or rebuild with Tugra and verify. */
 export type TakeoverBuildMode = "reuse-image" | "rebuild-verify";

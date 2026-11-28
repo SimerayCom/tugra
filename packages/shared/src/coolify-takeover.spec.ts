@@ -168,7 +168,7 @@ describe("coolify takeover contract: placement, campaign, takeover, cleanup, pro
     for (const l of [CAMPAIGN_STATUSES, TAKEOVER_STATUSES, TAKEOVER_CERT_STATES, CLEANUP_STATUSES, COMPLETENESS_KINDS, REMNANT_KINDS, PROJECT_MOVE_PHASES]) expect(unique(l)).toBe(true);
     expect(TAKEOVER_STATUSES[0]).toBe("PLANNED");
     expect(TAKEOVER_STATUSES).toContain("GIVEN_BACK");
-    expect(TAKEOVER_CERT_STATES).toEqual(["pending", "fallback", "issued", "failed"]);
+    expect(TAKEOVER_CERT_STATES).toEqual(["pending", "fallback", "issued", "failed", "kept"]);
     expect(PROJECT_MOVE_PHASES[0]).toBe("QUEUED");
     expect(PROJECT_MOVE_PHASES).toContain("ROLLED_BACK");
   });

@@ -1,6 +1,7 @@
 // What the run view says about an in-place takeover (Coolify hub takeover, lane F inside the guided run). Pure: no React, no network.
 // The hub states the facts (the takeover's state, per app whether Coolify's image was reused or the app was rebuilt with Tugra and
 // verified); this only turns them into locale keys and counts. Names, refs and codes only.
+import { certDone } from "@tugra/shared";
 import type { RunInPlaceView, TakeoverAnswer, TakeoverCheckReason, TakeoverItemView, TakeoverStatus } from "@tugra/shared";
 import type { MigrationRunNextAction, MigrationRunStatus, MigrationRunStepKey, MigrationRunView } from "./types";
 import { STEP_TITLE_KEY } from "./migration-run";
@@ -210,7 +211,7 @@ export function appStateOf(item: TakeoverItemView, takeover: TakeoverStatus): Ap
   const switched = SWITCHED.has(takeover);
   if (item.domains.some((d) => d.tempCheck === "failed" || (switched && (d.finalCheck === "failed" || d.cert === "failed")))) return "needs_look";
   if (switched) {
-    if (item.domains.every((d) => d.finalCheck === "ok")) return item.domains.every((d) => d.cert === "issued") ? "live" : "live_cert";
+    if (item.domains.every((d) => d.finalCheck === "ok")) return item.domains.every((d) => certDone(d.cert)) ? "live" : "live_cert";
     return "switching";
   }
   if (takeover === "SWAPPING") return "switching";
@@ -268,7 +269,7 @@ export function siteCounts(items: readonly TakeoverItemView[]): { sites: number;
       if (d.tempCheck === "ok") c.same += 1;
       if (d.tempCheck === "failed" || d.finalCheck === "failed" || d.cert === "failed") c.problems += 1;
       if (d.finalCheck === "ok") c.live += 1;
-      if (d.finalCheck === "ok" && d.cert === "issued") c.certified += 1;
+      if (d.finalCheck === "ok" && certDone(d.cert)) c.certified += 1;
     }
   }
   return c;

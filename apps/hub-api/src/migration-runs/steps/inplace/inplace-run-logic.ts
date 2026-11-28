@@ -3,6 +3,7 @@
  * step handlers feed these what the takeover looks like and act on what they say. Codes, ids, counts and host names only.
  */
 import type { HttpException } from "@nestjs/common";
+import { certDone } from "@tugra/shared";
 import type { TakeoverFailureCode, TakeoverIssueCode } from "@tugra/shared";
 import type { GateCheck } from "../../core/dto";
 import type { RunSnapshot } from "../../core/run-contract";
@@ -329,7 +330,7 @@ export function afterSwapFindings(state: RunTakeoverState): { checkFailed: strin
     if (i.skipped) continue;
     for (const d of i.domains) {
       if (d.finalCheck === "failed") checkFailed.push(d.host);
-      if (d.cert !== "issued") noCert.push(d.host);
+      if (!certDone(d.cert)) noCert.push(d.host);
     }
   }
   return { checkFailed, noCert };

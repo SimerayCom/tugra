@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **The switch never takes a valid certificate away.** At the port swap Tugra's proxy used to drop Coolify's certificate for every domain
+  and wait up to a minute per try for a new one, so HTTPS clients saw the proxy's default certificate meanwhile. Coolify's certificate is
+  now kept as the one served while it is valid for more than 30 days (its end date is read on the server), "Try again" and the timer never
+  re-order such a domain, and it is renewed once it enters its last 30 days. Orders are counted per registered domain across every
+  takeover (at most 40 a week, under Let's Encrypt's 50), and a domain with none left keeps its valid certificate until the next pass.
 - **"Runs exactly like Coolify's" is now proven on the running container.** The in-place database read now covers how Coolify's
   container runs beyond its command: ulimits (ClickHouse `nofile`), capabilities, security options, sysctls, devices, shm size, init,
   privileged, read-only root, DNS and extra hosts, hostname, CPU pinning, CPU and memory limits, swappiness, pids limit, the log driver

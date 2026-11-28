@@ -31,6 +31,11 @@ import {
   isVerified,
   overdueFallbacks,
   pathsOf,
+  certDue,
+  keepable,
+  ordersByDomain,
+  registeredDomain,
+  ORDER_BUDGET,
   judgeProbe,
   mapDbMounts,
   mapMounts,
@@ -1336,7 +1341,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
           i.fallbackSerial[d.host] = r.serial;
           i.fallbackAt[d.host] = now;
           (i.fallbackSince ??= {})[d.host] ??= now;
-          d.cert = "fallback";
+          if (r.notAfter) (i.fallbackNotAfter ??= {})[d.host] = r.notAfter;
+          // a certificate valid for weeks stays the one served: replacing it now would show every client the proxy's default one for a while
+          d.cert = keepable(i, d.host, this.world.now()) ? "kept" : "fallback";
         }
       }
     }
@@ -1427,7 +1434,19 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       if (row.status !== "SWAPPED" || this.active.has(row.id)) continue;
       // a takeover whose attempts are used and whose failure is shown is still looked at: the pass makes no new attempt, writes no audit row, and
       // recognises a certificate that arrived on its own since. One whose box cannot tell a new certificate from the old (no openssl) has nothing to look at.
-      if (row.failureCode === "cert_check_unavailable" && !certWorkLeft(this.itemsOf(row))) continue;
+      if (row.failureCode === "cert_check_unavailable" && !certWorkLeft(this.itemsOf(row), this.world.now())) continue;
+      try {
+        await this.exclusive(row.id, () => this.verifyPass(row.actorId, row.id, true));
+        done += 1;
+      } catch {
+        // not an owner any more, agent offline or the takeover moved on: the next tick looks again
+      }
+    }
+    // A VERIFIED takeover with a kept certificate that entered its renewal window: renewed on the timer, as the proxy would renew its own.
+    const kept = (await this.prisma.coolifyTakeover.findMany({ where: { status: "VERIFIED" } })) as Row[];
+    for (const row of kept) {
+      if (row.status !== "VERIFIED" || seen.has(row.id) || this.active.has(row.id) || !certWorkLeft(this.itemsOf(row), this.world.now())) continue;
+      seen.add(row.id);
       try {
         await this.exclusive(row.id, () => this.verifyPass(row.actorId, row.id, true));
         done += 1;
@@ -1486,13 +1505,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     await this.checkFinal(server.id, items);
     await this.checkMembers(server.id, items);
     const late = await this.recognizeLate(server.id, items);
+    const now = this.world.now();
+    // Coolify's certificate that is still valid past the renewal window is kept as it is (nothing is taken away): "Try again" never re-orders one
+    for (const i of items.filter((x) => x.state === "switched")) for (const d of i.domains) if ((d.cert === "fallback" || d.cert === "failed") && keepable(i, d.host, now)) d.cert = "kept";
     const queue = items
       .filter((i) => i.state === "switched")
-      .flatMap((i) => i.domains.filter((d) => d.cert !== "issued" && d.finalCheck === "ok" && (i.certAttempts[d.host] ?? 0) < CERT_MAX_ATTEMPTS).map((d) => ({ i, d })))
-      .sort((a, b) => ((a.i.fallbackAt[a.d.host] ?? "9") < (b.i.fallbackAt[b.d.host] ?? "9") ? -1 : 1))
+      .flatMap((i) => i.domains.filter((d) => certDue(i, d, now) && d.finalCheck === "ok" && (i.certAttempts[d.host] ?? 0) < CERT_MAX_ATTEMPTS).map((d) => ({ i, d })))
+      .sort((a, b) => ((a.i.fallbackNotAfter?.[a.d.host] ?? a.i.fallbackAt[a.d.host] ?? "9") < (b.i.fallbackNotAfter?.[b.d.host] ?? b.i.fallbackAt[b.d.host] ?? "9") ? -1 : 1))
       .slice(0, CERT_BATCH);
     let blind = row.failureCode === "cert_check_unavailable";
-    for (const { i, d } of queue) if ((await this.renew(server.id, i, d)) === "noopenssl") blind = true;
+    // Let's Encrypt's weekly limit is per registered domain across the whole fleet: the orders of every takeover count
+    const budget = queue.length > 0 ? await this.orderBudget(row.id, items, now) : new Map<string, number>();
+    for (const { i, d } of queue) if ((await this.renew(server.id, i, d, budget)) === "noopenssl") blind = true;
     await this.saveItems(row.id, items);
     const verified = isVerified(items);
     // a check the box cannot make, or Coolify's certificate still served past the limit, is a failure the owner sees, never a quiet stop
@@ -1509,6 +1533,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       meta: {
         domains: all.length,
         issued: all.filter((d) => d.cert === "issued").length,
+        kept: all.filter((d) => d.cert === "kept").length,
         fallback: all.filter((d) => d.cert === "fallback").length,
         failed: all.filter((d) => d.cert === "failed").length,
         checkFailed: all.filter((d) => d.finalCheck === "failed").length,
@@ -1550,8 +1575,21 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return found;
   }
 
-  /** One domain: is a new certificate already served? If not, take the fallback away and wait for one; put the fallback back when none comes. */
-  private async renew(serverId: string, item: TakeoverItem, d: TakeoverItem["domains"][number]): Promise<"noopenssl" | void> {
+  /** Orders started in the last 7 days per registered domain, over this takeover's items and every other takeover's (read once per pass). */
+  private async orderBudget(rowId: string, items: readonly TakeoverItem[], now: Date): Promise<Map<string, number>> {
+    const others = ((await this.prisma.coolifyTakeover.findMany({ where: { id: { not: rowId }, status: { in: ["SWAPPED", "VERIFIED"] } } }).catch(() => [])) as Row[]).flatMap((r) => this.itemsOf(r));
+    return ordersByDomain([...items, ...others], now);
+  }
+
+  /**
+   * One domain: is a new certificate already served? If not, and its registered domain has orders left this week, take the fallback away and
+   * wait for one; put the fallback back when none comes. A certificate still valid past the renewal window is never taken away.
+   */
+  private async renew(serverId: string, item: TakeoverItem, d: TakeoverItem["domains"][number], budget: Map<string, number>): Promise<"noopenssl" | void> {
+    if (keepable(item, d.host, this.world.now())) {
+      d.cert = "kept";
+      return;
+    }
     const fbSerial = item.fallbackSerial[d.host] ?? null;
     const check = () => this.run(serverId, buildNewCertCheckScript(d.host), (o) => parseNewCertCheck(o, d.host), { hostNetwork: true });
     const removeFallback = () => this.run(serverId, buildFallbackRemoveScript([d.host]), (o) => (o.includes("TUGRA_IP_FALLBACK_REMOVED") ? true : null));
@@ -1567,6 +1605,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       d.cert = "failed" satisfies TakeoverCertState;
       return "noopenssl";
     }
+    // no order left for its registered domain this week: Coolify's certificate stays served (it is still valid) and the next pass tries again
+    const reg = registeredDomain(d.host);
+    if ((budget.get(reg) ?? 0) >= ORDER_BUDGET) return;
+    budget.set(reg, (budget.get(reg) ?? 0) + 1);
+    ((item.certOrders ??= {})[d.host] ??= []).push(this.world.now().toISOString());
+    item.certOrders[d.host] = item.certOrders[d.host].slice(-10);
     // take the fallback away so the proxy asks for a new certificate, and wait for it
     await removeFallback();
     for (let n = 0; n < CERT_POLLS; n++) {
@@ -1584,6 +1628,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (r?.outcome === "installed") {
       item.fallbackSerial[d.host] = r.serial;
       item.fallbackAt[d.host] = this.world.now().toISOString();
+      if (r.notAfter) (item.fallbackNotAfter ??= {})[d.host] = r.notAfter;
     }
     d.cert = "failed" satisfies TakeoverCertState;
   }

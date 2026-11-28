@@ -4,6 +4,7 @@
  * (every domain answers and holds its new certificate, a database answers the same, every container of a stack is up). So a run's
  * "N of M apps switched" counts the run's own apps and nothing of the rest of the fleet. Names, outcomes and fixed codes only.
  */
+import { certDone } from "@tugra/shared";
 import type { TakeoverItemView, TakeoverStatus } from "@tugra/shared";
 import type { RunReport } from "./dto";
 
@@ -17,7 +18,7 @@ export const INPLACE_REPORT_CODES = {
   notSwitched: "inplace.not-switched",
 } as const;
 
-const domainsDone = (i: TakeoverItemView): boolean => i.domains.every((d) => d.finalCheck === "ok" && d.cert === "issued");
+const domainsDone = (i: TakeoverItemView): boolean => i.domains.every((d) => d.finalCheck === "ok" && certDone(d.cert));
 const domainsFailed = (i: TakeoverItemView): boolean => i.domains.some((d) => d.tempCheck === "failed" || d.finalCheck === "failed" || d.cert === "failed");
 
 function done(i: TakeoverItemView): boolean {

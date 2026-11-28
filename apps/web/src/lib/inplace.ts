@@ -1,5 +1,6 @@
 // The in-place takeover screen's rules (Coolify hub takeover, lane F). Pure: what each button may do, and the rollups the cards show.
 // The hub re-checks everything; this only decides what is worth offering.
+import { certDone } from "@tugra/shared";
 import type { TakeoverCertState, TakeoverItemView, TakeoverStatus, TakeoverView } from "@tugra/shared";
 import type { ImportOperation } from "./types";
 
@@ -48,7 +49,7 @@ export interface TakeoverRollup {
 }
 
 export function rollup(v: Pick<TakeoverView, "items">): TakeoverRollup {
-  const r: TakeoverRollup = { apps: 0, skipped: 0, domains: 0, tested: 0, testFailed: 0, checked: 0, checkFailed: 0, certs: { pending: 0, fallback: 0, issued: 0, failed: 0 } };
+  const r: TakeoverRollup = { apps: 0, skipped: 0, domains: 0, tested: 0, testFailed: 0, checked: 0, checkFailed: 0, certs: { pending: 0, fallback: 0, issued: 0, failed: 0, kept: 0 } };
   for (const i of v.items) {
     if (i.kind === "database") continue; // counted by dbRollup
     if (i.skipped) {
@@ -70,7 +71,7 @@ export function rollup(v: Pick<TakeoverView, "items">): TakeoverRollup {
 
 /** True while another press of "verify" has work to do: a domain still on the fallback, pending or failed with attempts left is for the hub to say; the screen keeps offering it until verified. */
 export const verifyHasWork = (v: Pick<TakeoverView, "status" | "items">): boolean =>
-  v.status === "SWAPPED" && v.items.some((i) => !i.skipped && (i.domains.some((d) => d.cert !== "issued") || (i.members ?? []).some((m) => m.ready !== "ok")));
+  v.status === "SWAPPED" && v.items.some((i) => !i.skipped && (i.domains.some((d) => !certDone(d.cert)) || (i.members ?? []).some((m) => m.ready !== "ok")));
 
 /** Polling interval for the screen: only while something may change without a click (never when settled). */
 export const pollMs = (v: Pick<TakeoverView, "status"> | null | undefined): number | false => (v && (v.status === "TESTING" || v.status === "SWAPPING" || v.status === "GIVING_BACK") ? 4000 : false);

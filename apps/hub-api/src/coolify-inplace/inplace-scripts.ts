@@ -443,7 +443,9 @@ export function buildFallbackInstallScript(o: { hosts: readonly string[]; acmePa
     '  mv "$C/$b.crt.tmp" "$C/$b.crt" && mv "$C/$b.key.tmp" "$C/$b.key"',
     `  printf 'tls:\\n  certificates:\\n    - certFile: /dynamic/certs/%s.crt\\n      keyFile: /dynamic/certs/%s.key\\n' "$b" "$b" > "$D/.tls-$b.yml.tmp" && mv "$D/.tls-$b.yml.tmp" "$D/tls-$b.yml"`,
     '  ser=$(openssl x509 -in "$C/$b.crt" -noout -serial 2>/dev/null | sed "s/^serial=//")',
-    `  printf '${M}|%s|installed|%s\\n' "$1" "\${ser:--}"`,
+    // when it ends (`Mar  1 12:00:00 2027 GMT`), so a certificate that is still valid for weeks is kept instead of replaced during the move
+    `  end=$(openssl x509 -in "$C/$b.crt" -noout -enddate 2>/dev/null | sed "s/^notAfter=//" | tr -c 'A-Za-z0-9: ' ' ' | cut -c1-40)`,
+    `  printf '${M}|%s|installed|%s|%s\\n' "$1" "\${ser:--}" "\${end:--}"`,
     "}",
     ...o.hosts.map((h) => `one ${shq(h)} ${shq(certFileBase(h))}`),
     "",
@@ -455,6 +457,17 @@ export interface FallbackResult {
   outcome: FallbackOutcome;
   /** Serial of the installed certificate (hex), or null when the host could not read it. */
   serial: string | null;
+  /** When the installed certificate ends (ISO), or null when the host could not read it. */
+  notAfter?: string | null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** openssl's `notAfter` (`Mar  1 12:00:00 2027 GMT`) as ISO; null for anything else. */
+export function parseCertEnd(v: string): string | null {
+  const m = /^\s*([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4}) GMT\s*$/.exec(v);
+  if (!m || !MONTHS.includes(m[1])) return null;
+  const t = Date.UTC(Number(m[6]), MONTHS.indexOf(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 export function parseFallbackInstall(out: string, hosts: readonly string[]): Map<string, FallbackResult> | null {
   if (out.includes("…(truncated)")) return null;
@@ -462,9 +475,9 @@ export function parseFallbackInstall(out: string, hosts: readonly string[]): Map
   const res = new Map<string, FallbackResult>();
   for (const l of out.split(/\r?\n/)) {
     const f = l.split("|");
-    if (f[0] !== IP_MARK.fallback || f.length !== 4 || !want.has(f[1])) continue;
+    if (f[0] !== IP_MARK.fallback || (f.length !== 4 && f.length !== 5) || !want.has(f[1])) continue;
     if (!["installed", "absent", "bad", "noacme"].includes(f[2])) continue;
-    res.set(f[1], { outcome: f[2] as FallbackOutcome, serial: /^[0-9A-Fa-f]{1,64}$/.test(f[3]) ? f[3].toUpperCase() : null });
+    res.set(f[1], { outcome: f[2] as FallbackOutcome, serial: /^[0-9A-Fa-f]{1,64}$/.test(f[3]) ? f[3].toUpperCase() : null, ...(f.length === 5 ? { notAfter: parseCertEnd(f[4]) } : {}) });
   }
   return want.size === res.size ? res : null;
 }

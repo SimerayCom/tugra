@@ -105,7 +105,7 @@ describe("TakeoverPanel", () => {
     const rows = await screen.findAllByTestId("takeover-item");
     expect(rows).toHaveLength(3);
     expect(within(rows[0]).getByText("web.example.com")).toBeTruthy();
-    expect(within(rows[0]).getByText("Coolify's certificate, for a few minutes")).toBeTruthy();
+    expect(within(rows[0]).getByText("Coolify's certificate, until a new one is issued")).toBeTruthy();
     expect(within(rows[1]).getByText("Switched, not tested alongside")).toBeTruthy();
     expect(within(rows[1]).getByText("Certificate failed")).toBeTruthy();
     expect(within(rows[2]).getByText("Left out")).toBeTruthy();
@@ -316,6 +316,13 @@ describe("TakeoverPanel", () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ itemRef: "app:s:w", name: "queue-worker", afterSwitch: true, ready: "pending", domains: [] }), item()])]);
     mount();
     expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
+  });
+  it("a domain whose Coolify certificate is still valid shows it kept (renewed before it ends) and counts it as done", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([view("VERIFIED", [item({ domains: [dom({ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "kept" })] })])]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("Coolify's certificate, still valid (renewed before it ends)")).toBeTruthy();
+    expect(screen.getByTestId("takeover-rollup").textContent).toContain("Coolify's certificate kept while still valid: 1.");
   });
   it("says per database whether it runs exactly like Coolify's, and names the options that differ (never a value)", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([
