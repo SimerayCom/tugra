@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A change elsewhere in the fleet no longer stops every queued server of a campaign.** Each campaign run is now bound to its own apps, not to the whole Coolify. A deploy, a new app or a deleted one on another server re-binds the run to the new plan by itself; a change of the server's own apps is named (changed, new, gone) and accepted for that server alone by typing its name.
+- **Reconnecting after Tugra's read access ran out works.** A renewed session that has no consent for secret values yet is no longer read as "the plan changed". The campaign page says when the read access ends and offers one button to reconnect every server.
+- **A server given back no longer stalls the campaign.** The campaign page names the server and offers "Make a new run for it" or "Leave it on Coolify and go on". A start the hub could not make is shown with its reason and the one thing to press, and the owner is told once.
+- **The owner is told when the move needs him.** Waiting for an approval, a reconnect or an answer, a stopped run, a wait that lasts and a stopped campaign go to the team's notification channels, once per wait.
+- **The dark tests run at most one server ahead of the switch.** A switch is refused (nothing touched) when Coolify redeployed an app after its test; the retry tests again.
+- **The hub update waits only while a server really switches or a run really works.** A campaign waiting for approvals no longer holds it for days, and a forced update still waits for a switch or a freeze in progress.
+- **The source servers of a copy run are locked** against an in-place takeover while the run is open.
+- **Apps that use a database on another server of the move are named at planning**, with what to check after that server switches.
+- **The campaign and run pages say the truth:** a campaign that began with a dry run reads done, the import counts this server's apps only, apps tested after the switch no longer read "Checking...", databases are not "taken over" before the switch, every refusal and risk is a sentence, a retried step counts from the retry, a live line names the sub-step, and the agents line of Move off Coolify counts the servers as they are.
+- **Making a campaign reads the fleet once**, and a create that timed out sends the owner to the campaign instead of making a second one.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup

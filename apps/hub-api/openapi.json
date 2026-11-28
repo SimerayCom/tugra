@@ -861,6 +861,9 @@
                           },
                           "since": {
                             "type": "string"
+                          },
+                          "critical": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -932,6 +935,9 @@
                               },
                               "since": {
                                 "type": "string"
+                              },
+                              "critical": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -1234,6 +1240,9 @@
                           },
                           "since": {
                             "type": "string"
+                          },
+                          "critical": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -1305,6 +1314,9 @@
                               },
                               "since": {
                                 "type": "string"
+                              },
+                              "critical": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -1502,6 +1514,9 @@
                           },
                           "since": {
                             "type": "string"
+                          },
+                          "critical": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -1563,6 +1578,9 @@
                           },
                           "since": {
                             "type": "string"
+                          },
+                          "critical": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -1831,6 +1849,9 @@
                           },
                           "since": {
                             "type": "string"
+                          },
+                          "critical": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -1902,6 +1923,9 @@
                               },
                               "since": {
                                 "type": "string"
+                              },
+                              "critical": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -7272,7 +7296,12 @@
                         "image_update_available",
                         "app_move_completed",
                         "app_move_rolled_back",
-                        "app_move_failed"
+                        "app_move_failed",
+                        "migration_run_waiting",
+                        "migration_run_failed",
+                        "migration_run_stuck",
+                        "migration_run_completed",
+                        "migration_campaign_held"
                       ]
                     }
                   },
@@ -7593,7 +7622,12 @@
                         "image_update_available",
                         "app_move_completed",
                         "app_move_rolled_back",
-                        "app_move_failed"
+                        "app_move_failed",
+                        "migration_run_waiting",
+                        "migration_run_failed",
+                        "migration_run_stuck",
+                        "migration_run_completed",
+                        "migration_campaign_held"
                       ]
                     }
                   },
@@ -7862,7 +7896,12 @@
                         "image_update_available",
                         "app_move_completed",
                         "app_move_rolled_back",
-                        "app_move_failed"
+                        "app_move_failed",
+                        "migration_run_waiting",
+                        "migration_run_failed",
+                        "migration_run_stuck",
+                        "migration_run_completed",
+                        "migration_campaign_held"
                       ]
                     }
                   },
@@ -73797,6 +73836,240 @@
         ]
       }
     },
+    "/api/v1/migration-campaigns/{id}/leave-server": {
+      "post": {
+        "operationId": "MigrationCampaignsController_leaveServer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/v1/migration-campaigns/{id}/remake-server": {
+      "post": {
+        "operationId": "MigrationCampaignsController_remakeServer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "import"
+        ]
+      }
+    },
+    "/api/v1/migration-campaigns/{id}/reconnect": {
+      "post": {
+        "operationId": "MigrationCampaignsController_reconnect",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "import"
+        ]
+      }
+    },
     "/api/v1/migration-campaigns/{id}/pause": {
       "post": {
         "operationId": "MigrationCampaignsController_pause",
@@ -86425,6 +86698,9 @@
                                 },
                                 "since": {
                                   "type": "string"
+                                },
+                                "critical": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -86618,6 +86894,9 @@
                                 },
                                 "since": {
                                   "type": "string"
+                                },
+                                "critical": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -86828,6 +87107,9 @@
                                 },
                                 "since": {
                                   "type": "string"
+                                },
+                                "critical": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -87055,6 +87337,9 @@
                                 },
                                 "since": {
                                   "type": "string"
+                                },
+                                "critical": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
