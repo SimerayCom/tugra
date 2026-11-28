@@ -905,6 +905,12 @@ export function mapDatabase(
   // (verified on Redis 7.2: it starts empty), so the copy starts with the default snapshots and the move SAYS which flag is not carried, never drops it quietly.
   if (engine === "REDIS" || engine === "KEYDB") notCarried.push({ field: "persistence", level: "warn", ...why("coolify_redis_appendonly") });
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
+  // TLS: Coolify serves it with its own CA and a per-database certificate (plus `--tls-port 6380` for the Redis family, `--require-secure-transport`
+  // for MySQL / MariaDB, a `--tlsMode` for MongoDB). A copy cannot carry those files: said out loud, with what a client sees, never dropped quietly
+  if (db.enable_ssl === true) {
+    if (engine === "POSTGRES") notCarried.push({ field: "tls", level: "warn", ...why("coolify_db_tls_cert") });
+    else notCarried.push({ field: "tls", level: "warn", ...why("coolify_db_tls", { engine, impact: TLS_CLIENT_IMPACT[engine] ?? "a client that requires TLS cannot connect" }) });
+  }
   // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
   if (backupSchedule) {
@@ -935,6 +941,16 @@ export function mapDatabase(
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
+
+/** What a client of the engine sees when a copy runs without Coolify's TLS (Coolify's Start<Engine> actions). */
+const TLS_CLIENT_IMPACT: Partial<Record<string, string>> = {
+  REDIS: "rediss:// clients on port 6380 cannot connect",
+  KEYDB: "rediss:// clients on port 6380 cannot connect",
+  DRAGONFLY: "TLS clients cannot connect",
+  MYSQL: "Coolify required secure transport; clients that use TLS cannot connect",
+  MARIADB: "Coolify required secure transport; clients that use TLS cannot connect",
+  MONGO: "clients that connect with tls=true cannot connect",
+};
 
 /** `ssl_mode` values a client reads as "this server must speak TLS" (libpq's sslmode vocabulary). */
 const TLS_REQUIRING_MODES = new Set(["require", "verify-ca", "verify-full"]);

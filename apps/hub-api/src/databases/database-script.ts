@@ -416,6 +416,13 @@ export function credentialEnv(engine: DbEngine, creds: DbCredentials): Record<st
   }
 }
 
+/** Every variable name {@link credentialEnv} can set for the engine (any login): what Tugra adds to a container by itself. */
+export function managedEnvNames(engine: DbEngine): string[] {
+  const a = Object.keys(credentialEnv(engine, { username: "u", password: "p", database: "d" }));
+  const b = Object.keys(credentialEnv(engine, { username: "root", password: "p", database: "d" }));
+  return [...new Set([...a, ...b])];
+}
+
 // Beyond the exact credential vars that credentialEnv() emits, each official image reads further env vars
 // that DISABLE, RANDOMIZE, or re-source the managed credentials (so a stored password would no longer
 // protect the DB, or the entrypoint would crash-loop). Users may not set these — rejected up front so the
@@ -587,14 +594,15 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   // the same args after ssl=on. Off → the command is exactly what it was.
   const ssl = !spec && db.engine === "POSTGRES" && !!db.ssl;
   const sslFlag = ssl ? `-v ${sslHostDir(db.id)}:${SSL_CONTAINER_SRC}:ro` : "";
-  const specRun = spec ? runSpecArgs(spec, { healthCmdSet: !!db.healthCmd, extraCmd: recovery ? pgRecoveryArgs(recovery.targetTime) : pitr ? pgArchiveArgs() : undefined }) : null;
+  const specRun = spec ? runSpecArgs(spec, { extraCmd: recovery ? pgRecoveryArgs(recovery.targetTime) : pitr ? pgArchiveArgs() : undefined }) : null;
   const command = specRun ? specRun.command.join(" ") : ssl ? ["sh -c", shq(pgSslWrapper()), "sh", serverArgs].filter(Boolean).join(" ") : serverArgs;
 
   // Optional resource limits + container health check (mirrors app deploys).
   const limitArgs: string[] = [];
   if (db.memoryMb) limitArgs.push(`--memory ${db.memoryMb}m`);
   if (db.cpus) limitArgs.push(`--cpus ${db.cpus}`);
-  if (db.healthCmd) {
+  // a recorded spec carries the source's own check (or the image's): Tugra's check would replace it, so it is not added
+  if (db.healthCmd && !spec) {
     limitArgs.push(
       `--health-cmd ${shq(db.healthCmd)}`,
       "--health-interval=30s",
@@ -613,7 +621,8 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     "--restart unless-stopped",
     // Cap json-file logs so a chatty DB can't fill the host disk (~30MB/container); matches LOG_ROTATION_ARGS
     // in deploy-script.ts (kept inline here to keep this builder dependency-free).
-    "--log-driver json-file --log-opt max-size=10m --log-opt max-file=3",
+    // A recorded spec with its own log driver (Coolify's fluentd log drain) runs with that one, and only its options.
+    spec?.host?.log ? "" : "--log-driver json-file --log-opt max-size=10m --log-opt max-file=3",
     `--network ${DB_NET}`,
     aliasFlags,
     `-v ${vol}:${dataMountFor(db.engine, db.pgLayout)}`,
@@ -624,8 +633,9 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     sslFlag,
     configFlag,
     limitArgs.join(" "),
-    specRun ? specRun.flags.join(" ") : "",
+    // the imported env first, then what the source's container ran with (its live env wins), then the managed login
     userEnvFlags,
+    specRun ? specRun.flags.join(" ") : "",
     credEnvFlags,
     portFlag,
     shq(db.image),

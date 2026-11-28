@@ -54,6 +54,8 @@ export interface BoxDb {
   /** The command and the env Coolify's container runs with beyond its image's (default: a Redis with --appendonly, a Postgres with a -c setting). */
   coolifyCmd?: string[];
   coolifyEnv?: string[];
+  /** The HostConfig Coolify's container runs with (default: docker's defaults). */
+  coolifyHost?: Record<string, unknown>;
 }
 
 /** One container of a Coolify service on the box. */
@@ -153,6 +155,8 @@ export class Box implements InPlaceWorld {
   specUnreadable = new Set<string>();
   specRefused = new Set<string>();
   specDiffers = new Map<string, string[]>();
+  /** Tugra databases whose RUNNING container comes up with another HostConfig than its record says (a daemon that ignores a flag, say). */
+  tugraHostDrift = new Map<string, Record<string, unknown>>();
   redisLoses = new Set<string>();
   specCalls: string[] = [];
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
@@ -534,7 +538,27 @@ export class Box implements InPlaceWorld {
   private dbSpecOut(s: string): string {
     const out: string[] = [];
     const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+    const hostOf = (id: string, h: Record<string, unknown> | undefined) => b64({ Id: id, Hostname: id.slice(0, 12), Host: { NetworkMode: "coolify", ShmSize: 67108864, LogConfig: { Type: "json-file", Config: {} }, ...(h ?? {}) }, Networks: {} });
     for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*'/gm)) {
+      // Tugra's own container, read by its name once it runs: what the box would show for the record's spec (the managed login set last)
+      const own = /^tugra_db_(.+)$/.exec(m[1]);
+      if (own) {
+        const d = this.dbs.find((x) => x.dbId === own[1]);
+        const spec = this.runSpecs.get(own[1]);
+        if (!d || !this.tugraDbRunning.has(own[1])) {
+          out.push(`TUGRA_DBSPEC|${m[1]}|absent`);
+          continue;
+        }
+        out.push(`TUGRA_DBSPEC|${m[1]}|present`);
+        const redis = d.engine === "REDIS" || d.engine === "KEYDB" || d.engine === "DRAGONFLY";
+        const imageEnv = ["PATH=/usr/bin"];
+        const ex = spec?.exec;
+        out.push(`TUGRA_DBSPEC|${m[1]}|ctr|${b64({ Image: d.image, Entrypoint: ex ? [ex.entrypoint[0]] : ["docker-entrypoint.sh"], Cmd: ex ? [...ex.entrypoint.slice(1), ...ex.cmd] : [redis ? "redis-server" : "postgres"], Env: [...imageEnv, ...(spec?.env ?? [])], User: "", WorkingDir: "", Healthcheck: null })}`);
+        const h = this.tugraHostDrift.get(own[1]) ?? Object.fromEntries(Object.entries({ Ulimits: spec?.host?.ulimits?.map((u) => ({ Name: u.name, Soft: u.soft, Hard: u.hard })), CapAdd: spec?.host?.capAdd, ShmSize: spec?.host?.shmSize }).filter(([, v]) => v !== undefined));
+        out.push(`TUGRA_DBSPEC|${m[1]}|host|${hostOf("d".repeat(64), { ...h, NetworkMode: "tugra-db", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } })}`);
+        out.push(`TUGRA_DBSPEC|${m[1]}|img|${b64({ Entrypoint: ["docker-entrypoint.sh"], Cmd: [redis ? "redis-server" : "postgres"], Env: imageEnv, User: "", WorkingDir: "", Healthcheck: null })}`);
+        continue;
+      }
       const db = this.dbs.find((d) => d.ctrId === m[1]);
       if (!db || !this.ctrs.get(db.ctrId)) {
         out.push(`TUGRA_DBSPEC|${m[1]}|absent`);
@@ -548,6 +572,7 @@ export class Box implements InPlaceWorld {
       const cmd = db.coolifyCmd ?? (redis ? ["redis-server", "--requirepass", l.password, "--appendonly", "yes"] : ["postgres", "-c", "max_connections=300"]);
       const env = db.coolifyEnv ?? (redis ? ["REDIS_USERNAME=default", `REDIS_PASSWORD=${l.password}`] : [`POSTGRES_USER=${l.username}`, `POSTGRES_PASSWORD=${l.password}`, `POSTGRES_DB=${l.database}`]);
       out.push(`TUGRA_DBSPEC|${m[1]}|ctr|${b64({ Image: db.image, Entrypoint: ["docker-entrypoint.sh"], Cmd: cmd, Env: [...imageEnv, ...env], User: "", WorkingDir: "", Healthcheck: null })}`);
+      out.push(`TUGRA_DBSPEC|${m[1]}|host|${hostOf(db.ctrId, db.coolifyHost)}`);
       out.push(`TUGRA_DBSPEC|${m[1]}|img|${b64({ Entrypoint: ["docker-entrypoint.sh"], Cmd: [redis ? "redis-server" : "postgres"], Env: imageEnv, User: "", WorkingDir: "", Healthcheck: null })}`);
     }
     this.events.push("dbspec");

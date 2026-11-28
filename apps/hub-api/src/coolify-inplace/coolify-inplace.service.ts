@@ -6,8 +6,8 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CUTOVER_HOSTNAME_RE, PROBE_PATH_RE } from "../cutover/cutover.logic";
 import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
-import { dbContainerName } from "../databases/database-script";
-import { buildDbRunSpecReadScript, parseDbRunSpecRead, specFromRead } from "../databases/db-run-spec";
+import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
+import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { coolifyRefOf } from "../importer/sources/coolify-control";
 import { buildSourceInspectScript, buildSourceStartScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
@@ -87,7 +87,7 @@ const PROBE_CHUNK = 10;
 const DB_READY_SECS = 120;
 const DB_READY_SECS_RUNNING = 15;
 /** The failure of a database that does not look the same after the switch, by what was read. */
-const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ", persistence_differs: "database_persistence_differs" };
+const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ", persistence_differs: "database_persistence_differs", runtime_differs: "database_runtime_differs" };
 const LOGIN_FIELD: Record<LoginField, TakeoverDbLoginField> = { user: "user", password: "password", database: "database", root_password: "root_password" };
 /** How long a service's containers are waited for to be ready (polls of 5 s, two minutes). */
 const READY_POLLS = 24;
@@ -995,16 +995,37 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * `unaligned` = it could not be recorded, or the container created from the record would still differ (`flags` = NAMES of what, never a value).
    * `unreadable` = Coolify's container could not be read. A world that cannot record one keeps Tugra's own command (the old behaviour).
    */
-  private async alignSpec(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+  private async alignSpec(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[]; spec?: DbRunSpec }> {
     const ctr = item.container;
     if (!this.world.alignDatabaseRunSpec) return { state: "same" };
     if (!ctr) return { state: "unreadable" };
     const reads = await this.run(row.serverId, buildDbRunSpecReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }]), (o) => parseDbRunSpecRead(o, [ctr.id]));
     const r = specFromRead(reads?.get(ctr.id));
     if (!r.ok) return { state: "unreadable" };
+    // a setting docker run cannot reproduce here (a fixed IP, GPUs, a shared namespace) keeps the database out by name, before anything is recorded
+    if (r.spec.host?.unsupported?.length) return { state: "unaligned", flags: r.spec.host.unsupported.slice(0, 20) };
     const res = await this.world.alignDatabaseRunSpec(userId, item.appId, r.spec).catch(() => null);
     if (!res || res.result === "refused") return { state: "unaligned" };
-    return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same" };
+    return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same", spec: r.spec };
+  }
+
+  /**
+   * Once Tugra's database containers RUN: each read back from the box and compared field by field with what Coolify's container ran (`coolify`, read
+   * right before it stopped): command, options, env (by value, in memory), user, health check, mounts, ulimits, capabilities, limits, log driver. This is
+   * what "runs exactly like Coolify's" means, never the record compared with itself. Returns the names of what differs per database (empty = the same);
+   * a container that cannot be read is `null` (never a pass).
+   */
+  private async liveSpecCheck(serverId: string, dbs: TakeoverItem[], coolify: ReadonlyMap<string, DbRunSpec>): Promise<Map<string, string[] | null>> {
+    const out = new Map<string, string[] | null>();
+    const want = dbs.filter((i) => coolify.has(i.appId));
+    if (want.length === 0) return out;
+    const names = want.map((i) => dbContainerName({ id: i.appId }));
+    const reads = await this.run(serverId, buildDbRunSpecReadScript(names.map((name) => ({ name }))), (o) => parseDbRunSpecRead(o, names));
+    for (const i of want) {
+      const r = specFromRead(reads?.get(dbContainerName({ id: i.appId })));
+      out.set(i.appId, r.ok ? liveDiff(coolify.get(i.appId)!, r.spec, managedEnvNames(i.engine as DbEngine)).slice(0, 20) : null);
+    }
+    return out;
   }
 
   /**
@@ -1171,6 +1192,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // Nothing of Coolify's has been touched yet. Each database's Tugra record is compared with the login Coolify's container has RIGHT NOW (the record may
     // have changed since the test) and set to it when it differs (config only); one that cannot be matched is refused here, by name, and the swap does
     // not start: the data only knows that login.
+    const coolifySpecs = new Map<string, DbRunSpec>();
     for (const i of items.filter((x) => x.state === "prepared" && x.kind === "database" && x.exclusive && hasCtrs(x))) {
       const a = await this.alignLogin(userId, row, i);
       i.login = a.state === "same" ? { state: "same" } : { state: a.state === "unreadable" ? "unreadable" : "differs", ...(a.fields?.length ? { fields: a.fields } : {}) };
@@ -1182,6 +1204,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveItems(row.id, items);
         throw new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: i.name.slice(0, 80), ...(sp.flags?.length ? { flags: sp.flags.join(", ").slice(0, 200) } : {}) });
       }
+      if (sp.spec) coolifySpecs.set(i.appId, sp.spec);
     }
     const plan = this.planOf(row);
     const rb = this.rollbackOf(row);
@@ -1250,6 +1273,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       for (const i of dbs) {
         const r = await this.world.runDatabase(userId, i.appId);
         if (!r.ok) return this.abandon(userId, row, items, "database_start_failed");
+      }
+      // before any data is judged: does each container Tugra started run exactly what Coolify's ran? One that does not puts everything back, by name
+      const live = await this.liveSpecCheck(server.id, dbs, coolifySpecs);
+      for (const i of dbs) {
+        if (!live.has(i.appId)) continue;
+        const d = live.get(i.appId);
+        if (d && d.length === 0) continue;
+        i.spec = d ? { state: "differs", flags: d } : { state: "unreadable" };
+        i.verify = { level: i.verify?.level ?? checkLevelOf(i.engine as DbTarget["engine"]), state: "failed", reason: "runtime_differs" };
+        await this.saveItems(row.id, items);
+        return this.abandon(userId, row, items, "database_runtime_differs");
       }
       if (dbs.length > 0) {
         // Tugra's own container is probed with the login its record has (never a variable the container may not carry)

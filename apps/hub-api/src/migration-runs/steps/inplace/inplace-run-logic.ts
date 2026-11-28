@@ -86,6 +86,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-database-login-failed",
   "cutover.inplace-database-rows-differ",
   "cutover.inplace-database-persistence-differs",
+  "cutover.inplace-database-runtime-differs",
   "cutover.inplace-db-login",
   "cutover.inplace-db-spec",
   "cutover.inplace-carry-session",
@@ -121,6 +122,7 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
   database_login_failed: "cutover.inplace-database-login-failed",
   database_rows_differ: "cutover.inplace-database-rows-differ",
   database_persistence_differs: "cutover.inplace-database-persistence-differs",
+  database_runtime_differs: "cutover.inplace-database-runtime-differs",
   service_not_ready: "cutover.inplace-service-not-ready",
   service_verify_failed: "cutover.inplace-service-verify-failed",
   app_not_ready: "cutover.inplace-app-not-ready",
@@ -204,7 +206,7 @@ export function dbSpecBlock(state: Pick<RunTakeoverState, "items">): { database:
 /** What names the database and the reason on the run page when the takeover failed on one: the database that did not look the same, and why (a fixed word). */
 export function dbFailureParams(state: Pick<RunTakeoverState, "items">): Record<string, string> {
   const i = state.items.find((x) => x.kind === "database" && !x.skipped && x.verify?.state === "failed");
-  if (i) return { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs" };
+  if (i) return { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs", ...(i.verify?.reason === "runtime_differs" ? { flags: (i.spec?.flags ?? []).join(", ").slice(0, 200) || "-" } : {}) };
   // an app with no domain whose container did not come up after the switch: named, so the owner knows which one to look at
   const w = state.items.find((x) => !x.skipped && x.ready === "failed");
   return w ? { app: w.name.slice(0, 80) } : {};

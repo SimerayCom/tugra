@@ -201,7 +201,7 @@ export const TAKEOVER_ISSUES = [
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
 /** Why a takeover step failed (the takeover itself, not one app). */
-export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost", "database_persistence_differs"] as const;
+export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost", "database_persistence_differs", "database_runtime_differs"] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */
@@ -216,7 +216,7 @@ export type TakeoverDbVerifyLevel = "counts" | "alive";
  * Why a database did not look the same after the switch: it never became ready, its login was refused, it answered but its data differs (rows
  * or keys), or it does not persist the way Coolify's container did (a Redis without its append-only file would load older data).
  */
-export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs"] as const;
+export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs", "runtime_differs"] as const;
 export type TakeoverDbVerifyReason = (typeof TAKEOVER_DB_VERIFY_REASONS)[number];
 /** The login Tugra's database container would start with, compared with Coolify's (hashes only, never a value): the same, not the same, or Coolify's could not be read. */
 export type TakeoverDbLoginState = "same" | "differs" | "unreadable";

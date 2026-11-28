@@ -220,6 +220,15 @@ describe("mapDbMounts", () => {
     expect(mapDbMounts({ mounts: [vol("c", "/var/lib/postgresql/data"), vol("x", "/unknown")] }, db).issues).toEqual(["db_volume_unmapped"]);
     expect(mapDbMounts({ mounts: [vol("c", "/var/lib/postgresql/data"), vol("x", "/unknown", false), { type: "tmpfs", source: "", destination: "/run", rw: true }] }, db)).toMatchObject({ issues: [] });
   });
+  it("a database with TLS on (Coolify's certificate and key are writable file binds) is taken over: the run spec mounts the exact files", () => {
+    const ssl = [
+      vol("c", "/var/lib/postgresql/data"),
+      { type: "bind" as const, source: "/data/coolify/databases/u1/ssl/server.crt", destination: "/var/lib/postgresql/certs/server.crt", rw: true },
+      { type: "bind" as const, source: "/data/coolify/databases/u1/ssl/server.key", destination: "/var/lib/postgresql/certs/server.key", rw: true },
+      { type: "bind" as const, source: "/data/coolify/ssl/coolify-ca.crt", destination: "/etc/ssl/certs/coolify-ca.crt", rw: false },
+    ];
+    expect(mapDbMounts({ mounts: ssl }, db).issues).toEqual([]);
+  });
 });
 
 describe("sameImageRef", () => {

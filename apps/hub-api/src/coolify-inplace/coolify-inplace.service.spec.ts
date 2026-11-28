@@ -1076,6 +1076,34 @@ describe("databases in the takeover", () => {
       expect(t.box.tugraDbRunning.size).toBe(0);
     });
 
+    it("Coolify's ulimits, capabilities and shm size are recorded and Tugra's running container is read back and compared with them: the same passes", async () => {
+      const t = withDb({ db: { coolifyHost: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }], CapAdd: ["SYS_NICE"], ShmSize: 268435456 } } });
+      const v = await swapOk(t);
+      expect(t.box.runSpecs.get("db1")!.host).toMatchObject({ ulimits: [{ name: "nofile", soft: 262144, hard: 262144 }], capAdd: ["SYS_NICE"], shmSize: 268435456 });
+      expect(v.status).toBe("SWAPPED");
+      expect(dbItem(v)).toMatchObject({ spec: { state: "same" }, verify: { state: "ok" } });
+    });
+
+    it("a container that comes up without what Coolify's had (a ulimit the daemon dropped) is caught before any data is judged, named, and everything is put back", async () => {
+      const t = withDb({ db: { coolifyHost: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }] } } });
+      t.box.tugraHostDrift.set("db1", {});
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(v.status).toBe("FAILED");
+      expect(v.failureCode).toBe("database_runtime_differs");
+      expect(dbItem(v)).toMatchObject({ spec: { state: "differs", flags: ["ulimit:nofile"] }, verify: { state: "failed", reason: "runtime_differs" } });
+      expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+      expect(t.box.tugraDbRunning.size).toBe(0);
+    });
+
+    it("a setting Tugra's container cannot be given (a namespace shared with the host) keeps the database out by name and nothing is recorded", async () => {
+      const u = withDb({ db: { coolifyHost: { PidMode: "host" } } });
+      const v = await u.svc.test(ACTOR, (await plan(u)).id);
+      expect(dbItem(v)).toMatchObject({ skipped: true, issues: ["db_spec_unaligned"], spec: { state: "differs", flags: ["pid"] } });
+      expect(u.box.runSpecs.has("db1")).toBe(false);
+    });
+
     it("with the run spec the same Redis passes: the append-only file is on, the keys are all there", async () => {
       const t = redis();
       const v = await swapOk(t);

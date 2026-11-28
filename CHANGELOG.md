@@ -7,6 +7,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **"Runs exactly like Coolify's" is now proven on the running container.** The in-place database read now covers how Coolify's
+  container runs beyond its command: ulimits (ClickHouse `nofile`), capabilities, security options, sysctls, devices, shm size, init,
+  privileged, read-only root, DNS and extra hosts, hostname, CPU pinning, CPU and memory limits, swappiness, pids limit, the log driver
+  (Coolify's fluentd log drain) and tmpfs mounts, and Tugra's container is created with every one of them. Coolify's health check is the
+  check (Tugra's own no longer replaces it), and the live env wins over the env the import wrote. Once Tugra's container runs it is read
+  back and compared field by field with Coolify's; anything that differs is named (never a value) and the whole switch is put back. A
+  setting a container here cannot be given (a fixed IP, GPUs, a namespace shared with the host) keeps that database out by name.
+- **Database TLS keeps Coolify's certificates in place.** Coolify's TLS certificate and key are writable file binds; a database with TLS
+  on was held back as "volume unmapped". The in-place move now mounts the exact files (and Coolify's CA) with the TLS flags of the live
+  command, so `verify-full` and `rediss://` clients keep working. A copy says per database that it cannot carry Coolify's TLS (the
+  engine and what its clients see), and a Postgres copy that its certificate is a new one.
 - **Coolify's runtime variables come along.** Coolify adds `PORT` (the first exposed port), `HOST=0.0.0.0`, `COOLIFY_URL`, `COOLIFY_FQDN`,
   `COOLIFY_BRANCH` and `COOLIFY_RESOURCE_UUID` to every non-compose app's container unless the app defines them. An imported app now gets
   the same ones (each only where the app has no variable of that name, values derived from its own settings), so an app that listens on

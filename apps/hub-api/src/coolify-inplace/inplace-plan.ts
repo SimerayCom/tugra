@@ -113,8 +113,8 @@ export function mapMounts(
 /**
  * How a Coolify database container's data lines up with the Tugra database's own volumes: the volume at the engine's data directory becomes an
  * alias of the Tugra database's data volume, an extra volume mounted at a path the Tugra database declares becomes an alias of that extra
- * volume. No copy: the same files. A writable mount with no counterpart (or the data directory as a bind mount, or not mounted at all) is an
- * issue and the database stays out of the takeover: starting it without its data would be worse than not starting it.
+ * volume. No copy: the same files. A bind mount (a TLS certificate, a file storage) is carried by the recorded run spec at the same host path. A
+ * writable VOLUME with no counterpart (or the data directory as a bind mount, or not mounted at all) is an issue and the database stays out of the takeover: starting it without its data would be worse than not starting it.
  */
 export function mapDbMounts(
   detail: Pick<CtrDetail, "mounts">,
@@ -137,7 +137,9 @@ export function mapDbMounts(
       const v = db.volumes.find((x) => x.path === m.destination);
       if (v) volumes.push({ from: m.source, to: dbExtraVolumeName(db, v.name) });
       else if (m.rw) issues.push("db_volume_unmapped");
-    } else if (m.rw) issues.push("db_volume_unmapped");
+    }
+    // a bind that is not the data directory (Coolify's TLS certificate and key, a file storage, a config file) is carried by the run spec: the
+    // same host path, writable or read-only as it was (only one container ever runs on it, Coolify's is stopped first)
   }
   if (!data) issues.push("db_volume_unmapped");
   return { volumes, issues: [...new Set(issues)] };

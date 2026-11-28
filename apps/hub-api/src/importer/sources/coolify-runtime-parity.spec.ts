@@ -1,4 +1,4 @@
-import { coolifyRouting, coolifyRuntimeEnv, mapApplication } from "./coolify-map";
+import { coolifyRouting, coolifyRuntimeEnv, mapApplication, mapDatabase } from "./coolify-map";
 import { foreignAppToCreateInput, foreignAppToIngressPlan } from "../apply-map";
 
 const git = { uuid: "u1abc", name: "web", build_pack: "nixpacks", git_repository: "o/r", git_branch: "main", ports_exposes: "8080,9000" } as const;
@@ -69,5 +69,20 @@ describe("Coolify's routing switches", () => {
     expect(app.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "forceHttps", level: "warn", reasonCode: "coolify_force_https_off" })]));
     const on = mapApplication({ ...git, fqdn: "https://example.com" }, { envs: [], volumes: [] });
     expect((on.notCarried ?? []).some((n) => n.field === "forceHttps")).toBe(false);
+  });
+});
+
+describe("database TLS on a copy", () => {
+  it("names the engine and what its clients see when a copy cannot keep Coolify's TLS (Redis family, MySQL, MariaDB, Mongo)", () => {
+    const r = mapDatabase({ uuid: "d1", name: "cache", database_type: "standalone-redis", image: "redis:7.2", enable_ssl: true }, { volumes: [] });
+    expect(r.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "tls", level: "warn", reasonCode: "coolify_db_tls", reasonParams: { engine: "REDIS", impact: "rediss:// clients on port 6380 cannot connect" } })]));
+    const m = mapDatabase({ uuid: "d2", name: "db", database_type: "standalone-mysql", image: "mysql:8", enable_ssl: true }, { volumes: [] });
+    expect(m.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "tls", reasonCode: "coolify_db_tls" })]));
+  });
+  it("a Postgres copy says its certificate is a new one (clients that verify Coolify's CA reject it); no TLS, no line", () => {
+    const p = mapDatabase({ uuid: "d3", name: "pg", database_type: "standalone-postgresql", image: "postgres:16", enable_ssl: true }, { volumes: [] });
+    expect(p.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "tls", reasonCode: "coolify_db_tls_cert" })]));
+    const off = mapDatabase({ uuid: "d4", name: "pg", database_type: "standalone-postgresql", image: "postgres:16" }, { volumes: [] });
+    expect((off.notCarried ?? []).some((n) => n.field === "tls")).toBe(false);
   });
 });
