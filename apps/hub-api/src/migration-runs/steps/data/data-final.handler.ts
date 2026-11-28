@@ -14,7 +14,8 @@ import {
   type StepHandler,
   type StepHandlerRegistry,
 } from "../../core/run-contract";
-import { CAPABILITY_PORT, CHECK_STORE, DATA_CODES, DATA_PORT, OBJECT_PORT, SOURCE_STATS_CHECK, type CapabilityPort, type CheckStore, type DataPort, type DataSnapshot, type ObjectPort, type ObjectView } from "./data-contract";
+import { CAPABILITY_PORT, CHECK_STORE, DATA_CODES, DATA_PORT, OBJECT_PORT, SOURCE_API_PORT, SOURCE_HOST_PORT, SOURCE_STATS_CHECK, type CapabilityPort, type CheckStore, type DataPort, type DataSnapshot, type ObjectPort, type ObjectView, type SourceApiPort, type SourceHostPort } from "./data-contract";
+import { readFrozenWriters, writerChecks, type WritersView } from "./writer-check";
 import { FINAL_HOST_LOOP_CODES, agentRunnerHost, byteProgress, dbRestoredAfterFreeze, finalChecks, finalHostChecks, finalHostTally, hasLiveTransfer, isMigratorDb, migratorFlags, migratorWorkRemains, objectIsActive } from "./data-logic";
 import { compOf, gateFrom, loadObjects, loadSnapshot, releaseIfOurs, takeObjectStart, type StepComp } from "./handler-util";
 import { HOST_LOOP_CODES } from "./inventory/host-codes";
@@ -32,6 +33,8 @@ export interface FinalObs extends Observation {
   launcher: LauncherStatus | null;
   wrapped: boolean;
   frozen: boolean;
+  /** R28: the writers the freeze stopped, read again (null = no hub-side reader for them). */
+  writers?: WritersView | null;
   /** When the downtime window opened (a database restored before it is a warm seed, not the final copy). */
   freezeAt: Date | null;
   /** Logical databases whose source-side `--verify` measurement has reached the hub since the freeze. */
@@ -83,6 +86,8 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
     private readonly runner: MigratorRunner,
     @Inject(CHECK_STORE) private readonly checks_: CheckStore,
     @Optional() @Inject(HOST_REPORT_PORT) private readonly reports?: HostReportPort,
+    @Optional() @Inject(SOURCE_API_PORT) private readonly api?: SourceApiPort,
+    @Optional() @Inject(SOURCE_HOST_PORT) private readonly host?: SourceHostPort,
   ) {}
 
   onModuleInit(): void {
@@ -127,6 +132,9 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
       launcher,
       wrapped: compOf(ctx).wrapped === true,
       frozen: ctx.stepState("FREEZE").status === "PASSED",
+      // R28: the writers the freeze stopped are still stopped (a Coolify redeploy starts a new container). Read when it decides something:
+      // before the copy starts and once it is done, not on every progress tick of a running transfer
+      writers: hasLiveTransfer(snap) || launcher?.state === "running" ? undefined : await readFrozenWriters(ctx, snap, { api: this.api, host: this.host }),
       freezeAt: freeze,
       reportedStats,
       hosts,
@@ -149,12 +157,15 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
     for (const id of obs.missingObjects) checks.push({ id: `object-gone:${id.slice(0, 40)}`, status: "fail", code: DATA_CODES.seedObjectGone, subject: id });
     // R32-FINAL: one check per source host the loop script reported for, so a dead host is named and the finished ones stay visible
     if (obs.loopHosts.length) checks.push(...finalHostChecks(obs.loopHosts, obs.snap, obs.hosts));
+    checks.push(...writerChecks(obs.writers ?? null));
     return checks;
   }
 
   preGate(ctx: StepContext, obs: FinalObs): GateResult {
     const checks: GateCheck[] = [];
     if (!obs.frozen) checks.push({ id: "frozen", status: "fail", code: "data-final.source-not-frozen" });
+    // never start the final copy while a frozen writer runs again
+    checks.push(...writerChecks(obs.writers ?? null));
     const runnerHost = agentRunnerHost(ctx.run);
     if (ctx.run.options.sourceRunner === "agent" && !runnerHost.ok) checks.push({ id: "agent-same-host", status: "fail", code: runnerHost.code });
     if (obs.snap.volumes.some((v) => !v.excluded) && !obs.snap.vxEnabled) checks.push({ id: "vx-disabled", status: "fail", code: DATA_CODES.vxDisabled });

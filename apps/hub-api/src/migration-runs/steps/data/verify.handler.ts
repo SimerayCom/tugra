@@ -35,7 +35,12 @@ import {
   type ObjectView,
   type RuntimePort,
   type RuntimeSnapshot,
+  SOURCE_API_PORT,
+  SOURCE_HOST_PORT,
+  type SourceApiPort,
+  type SourceHostPort,
 } from "./data-contract";
+import { WRITER_CODES, readFrozenWriters, writerChecks, type WritersView } from "./writer-check";
 import { loadObjects, loadSnapshot } from "./handler-util";
 import { PARITY_CODES } from "./verify/db-stats";
 import { judgeAgainstBaseline } from "./verify/baseline-judge";
@@ -69,6 +74,8 @@ export interface VerifyObs extends Observation {
   measuredPending: number;
   /** In-place run only: the takeover the owner is reviewing (null before it was planned). The data fields above are empty then. */
   inPlace?: RunTakeoverState | null;
+  /** R28: the writers the freeze stopped, read again right before the point of no return (null = no hub-side reader). */
+  writers?: WritersView | null;
 }
 
 const evidenceOf = (v: unknown): DbStats | undefined => (v && typeof v === "object" && Array.isArray((v as DbStats).tables) ? (v as DbStats) : undefined);
@@ -106,6 +113,8 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
     @Inject(DRIFT_PORT) private readonly drift: DriftPort,
     @Inject(CHECK_STORE) private readonly checks: CheckStore,
     @Optional() private readonly inplace?: InPlaceRunSteps,
+    @Optional() @Inject(SOURCE_API_PORT) private readonly api?: SourceApiPort,
+    @Optional() @Inject(SOURCE_HOST_PORT) private readonly host?: SourceHostPort,
   ) {}
 
   onModuleInit(): void {
@@ -239,6 +248,7 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
       storedApprovalAt: ctx.step.approval?.at ?? null,
       now,
       measuredPending,
+      writers: await readFrozenWriters(ctx, snap, { api: this.api, host: this.host }),
       progress: { done: suite.filter((c) => c.status === "pass" || c.status === "warn").length, total: suite.length, unit: "item" },
     };
   }
@@ -249,10 +259,14 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
     const acks = new Set(ctx.approval?.acks ?? []);
     const cls = classifySuite(obs.suite, acks);
     const ackedIds = new Set(cls.acked.map((c) => c.id));
-    const checks = limitChecks(obs.suite.map((c) => toGateCheck(c, ackedIds.has(c.id))));
+    // R28: a writer the freeze stopped that runs again blocks the point of no return (its writes since the final copy would be lost); nobody can accept it
+    const writers = writerChecks(obs.writers ?? null);
+    const writersOk = writers.every((c) => c.status === "pass");
+    const checks = [...limitChecks(obs.suite.map((c) => toGateCheck(c, ackedIds.has(c.id)))), ...writers];
     // a human can still decide the ackable ones in the approval: only a check nobody may accept blocks the gate
-    const wait = cls.blocked.length ? ({ kind: "operator", code: cls.blocked[0].code, params: { blocked: cls.blocked.length } } as const) : undefined;
-    return { passed: cls.blocked.length === 0 && obs.measuredPending === 0, checks, ...(wait ? { wait } : {}) };
+    const restarted = writers.find((c) => c.status === "fail");
+    const wait = cls.blocked.length ? ({ kind: "operator", code: cls.blocked[0].code, params: { blocked: cls.blocked.length } } as const) : restarted ? ({ kind: "operator", code: restarted.code!, params: restarted.params ?? {} } as const) : undefined;
+    return { passed: cls.blocked.length === 0 && obs.measuredPending === 0 && writersOk, checks, ...(wait ? { wait } : {}) };
   }
 
   preGate(ctx: StepContext, obs: VerifyObs): GateResult {
@@ -311,6 +325,8 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
     if (cls.blocked.length > 0 || cls.pending.length > 0 || obs.measuredPending > 0) {
       return { outcome: "fail", code: "verify.unacknowledged", params: { blocked: cls.blocked.length, pending: cls.pending.length }, retryable: true };
     }
+    const restarted = writerChecks(obs.writers ?? null).find((c) => c.status !== "pass");
+    if (restarted) return { outcome: "fail", code: restarted.code ?? WRITER_CODES.restarted, params: restarted.params, retryable: true };
     await ctx.assertLease();
     const ackedIds = new Set(cls.acked.map((c) => c.id));
     for (const c of obs.suite) {

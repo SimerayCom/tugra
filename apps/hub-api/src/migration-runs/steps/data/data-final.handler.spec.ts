@@ -8,7 +8,7 @@ import { MAX_AUTO_OBJECT_STARTS } from "./handler-util";
 import { MigratorRunner } from "./launcher/migrator-runner.service";
 import { MemoryCheckStore } from "./verify/check-store";
 import { SourceHostFake } from "./testing/source-host-fake";
-import { FakeCaps, FakeDataPort, FakeObjectPort, NOW, answered, copied, database, inspected, makeCtx, makeRun, makeSnap, volume, type CtxHarness } from "./testing/fakes";
+import { FakeCaps, FakeDataPort, FakeObjectPort, FakeSourceApi, NOW, answered, copied, database, inspected, makeCtx, makeRun, makeSnap, volume, type CtxHarness } from "./testing/fakes";
 
 const FROZEN = { DATA_SEED: { status: "PASSED" as const }, FREEZE: { status: "PASSED" as const } };
 
@@ -509,5 +509,29 @@ describe("DataFinalHandler: launch budget and retry", () => {
     o.launcher = { state: "finished", rc: 1, result: null };
     expect(await handler.act(h.ctx, o)).toMatchObject({ outcome: "fail", code: DATA_CODES.launcherFailed, params: { reason: "too-many-launches" } });
     host.dispose();
+  });
+});
+
+describe("DataFinalHandler: R28 the freeze holds for the whole window", () => {
+  it("a writer Coolify started again blocks the copy before it starts and the step before it passes, by name", async () => {
+    const registry = new StepHandlerRegistryService();
+    const run = makeRun({ inputs: { sourceController: answered("api" as const) } });
+    const data = new FakeDataPort(makeSnap({ apps: [{ itemRef: "app:_:wapp1", name: "shop" }], volumes: [copied("volume:_:wapp1:data")] }));
+    const caps = new FakeCaps();
+    const host = new SourceHostFake({ containers: [] });
+    const api = new FakeSourceApi();
+    api.states.set("wapp1", "running");
+    const handler = new DataFinalHandler(registry, data, new FakeObjectPort(), caps, new MigratorRunner(host, data, caps, join(host.dir, "runs")), new MemoryCheckStore(), undefined, api);
+    handler.onModuleInit();
+    const freeze = { status: "PASSED" as const, compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "wapp1", itemRef: "app:_:wapp1" }] } } };
+    const h = makeCtx({ key: "DATA_FINAL", run, steps: { DATA_SEED: { status: "PASSED" }, FREEZE: freeze } });
+    const obs = await handler.observe(h.ctx);
+    const pre = handler.preGate(h.ctx, obs);
+    expect(pre.passed).toBe(false);
+    expect(pre.checks).toContainEqual(expect.objectContaining({ id: "writers-stopped", status: "fail", code: "data.writers-restarted", params: { count: 1, names: ["shop"] } }));
+    expect(handler.postGate(h.ctx, obs).checks).toContainEqual(expect.objectContaining({ code: "data.writers-restarted" }));
+    api.states.set("wapp1", "stopped");
+    const again = await handler.observe(h.ctx);
+    expect(handler.preGate(h.ctx, again).checks).toContainEqual(expect.objectContaining({ id: "writers-stopped", status: "pass" }));
   });
 });

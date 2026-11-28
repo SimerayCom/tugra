@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **The freeze holds for the whole downtime window.** Coolify keeps managing the frozen apps: a git push with auto-deploy on, or a Deploy
+  or Restart click, starts a new container that writes into the source after the final copy. The final copy now reads the frozen writers
+  again (through the Coolify API, or by container name on the host, so a redeploy's new container is found too) before it starts and
+  before it passes, and so does the review before the point of no return; one that runs again stops the move with its name and the steps
+  to put it right.
 - **A PostgreSQL copy says when roles or settings would stay behind.** The dump of one database carries no other login role, no grant
   and no `ALTER DATABASE / ROLE ... SET`. The migrator now counts them on the source; when there are any, the rehearsal stops and asks the
   owner to recreate them on the Tugra database or confirm they are not needed, instead of a worker failing later with "role does not exist".

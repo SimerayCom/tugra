@@ -4,7 +4,7 @@ import { CHECK_STORE, DATA_CODES, SOURCE_STATS_CHECK, VERIFY_APPROVAL_CHECK } fr
 import { MEASURE_BUDGET_MS, MEASURE_TTL_MS, VerifyHandler } from "./verify.handler";
 import { PARITY_CODES } from "./verify/db-stats";
 import { MemoryCheckStore } from "./verify/check-store";
-import { FakeDataPort, FakeDrift, FakeFlip, FakeObjectPort, FakeRuntime, FakeStats, NOW, copied, database, makeCtx, makeRun, makeSnap, measured, type CtxHarness } from "./testing/fakes";
+import { FakeDataPort, FakeDrift, FakeFlip, FakeObjectPort, FakeRuntime, FakeSourceApi, FakeStats, NOW, answered, copied, database, makeCtx, makeRun, makeSnap, measured, type CtxHarness } from "./testing/fakes";
 
 function build(run: RunSnapshot = makeRun()) {
   const registry = new StepHandlerRegistryService();
@@ -309,5 +309,27 @@ describe("the evidence rows hold no secret", () => {
     const dump = JSON.stringify([...(await t.checks.list(h.ctx.run.id, "VERIFY"))]);
     expect(dump).not.toMatch(/tugra_mig_|password|secret|Bearer/i);
     void CHECK_STORE;
+  });
+});
+
+describe("VerifyHandler: R28 a frozen writer that runs again blocks the point of no return", () => {
+  it("names it, cannot be acknowledged, and the approval act refuses while it runs", async () => {
+    const registry = new StepHandlerRegistryService();
+    const run = makeRun({ inputs: { sourceController: answered("api" as const) } });
+    const data = new FakeDataPort(makeSnap({ apps: [{ itemRef: "app:s:abc", name: "web" }], volumes: [copied("volume:s:abc:data")] }));
+    const runtime = new FakeRuntime();
+    runtime.rt = { apps: [{ itemRef: "app:s:abc", name: "web", status: "RUNNING", envUnresolved: 0, envDropped: 0 }], databases: [], hosts: [], incomplete: [] };
+    const api = new FakeSourceApi();
+    api.states.set("abc", "running");
+    const handler = new VerifyHandler(registry, data, new FakeObjectPort(), runtime, new FakeStats(), new FakeFlip(), new FakeDrift(), new MemoryCheckStore(), undefined, api);
+    handler.onModuleInit();
+    const h = makeCtx({ key: "VERIFY", run, steps: { FREEZE: { status: "PASSED", compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "abc", itemRef: "app:s:abc" }] } } } } });
+    const obs = await handler.observe(h.ctx);
+    const pre = handler.preGate(h.ctx, obs);
+    expect(pre.passed).toBe(false);
+    expect(pre.wait).toMatchObject({ kind: "operator", code: "data.writers-restarted" });
+    expect(pre.checks).toContainEqual(expect.objectContaining({ status: "fail", code: "data.writers-restarted", params: { count: 1, names: ["web"] } }));
+    api.states.set("abc", "stopped");
+    expect(handler.preGate(h.ctx, await handler.observe(h.ctx)).checks).toContainEqual(expect.objectContaining({ id: "writers-stopped", status: "pass" }));
   });
 });
