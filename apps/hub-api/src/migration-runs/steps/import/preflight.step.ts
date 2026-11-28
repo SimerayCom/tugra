@@ -37,6 +37,8 @@ import { Memo, failureOf, includedItems, isPassive, itemsFromChecks, softenAckab
 import { deployWindow } from "./baseline/build-window";
 import { preflightCrossCheck } from "./baseline/preflight-crosscheck";
 import { scopedPreflight } from "./scoped-preflight";
+import { bindingOf, driftEmpty, rebasedExclusions, scopeDrift, type ScopeBinding, type ScopeDrift } from "../../core/scope-binding";
+import type { RunApplyInput } from "../../core/dto";
 import { emptyHostView, loadHostView, type HostView } from "../data/inventory/host-view";
 import { HOST_REPORT_PORT, type HostReportPort } from "../data/inventory/inventory-contract";
 import { floatingImages, imageParams } from "./baseline/image-pins";
@@ -108,7 +110,15 @@ export interface PreflightObs extends Observation {
   consent?: "ok" | "missing";
   /** The other target servers of a multi-host run (the `serverMap`'s), each with what PREFLIGHT could read of it; `facts: null` = unreadable. */
   extraTargets?: Array<{ serverId: string; facts: TargetFacts | null }>;
+  /**
+   * A scoped run whose fleet-wide plan hash moved: how its OWN items differ, and the apply input it would be re-bound to (the items elsewhere
+   * left out, the mapping re-hashed on the live plan). An empty drift is re-bound at once; any other drift waits for the owner's acceptance.
+   */
+  rebind?: { drift: ScopeDrift; applyInput: RunApplyInput; binding: ScopeBinding };
 }
+
+/** The gate check id of "this server's own items changed": accepted in the PREFLIGHT approval, it re-binds the run to the new plan. */
+export const SCOPE_CHANGED_ID = "preflight.scope-changed";
 
 const ev = { evidence: "hub-verified" as const };
 
@@ -324,8 +334,30 @@ export function bindingParams(c: GateCheck): unknown {
   return c.params ?? null;
 }
 
+/**
+ * Is the plan still the one the run was made for? The fleet-wide hash first; for a scoped run whose fleet hash moved, its own items: the
+ * same items are re-bound (a change on another server), changed items wait for the owner's acceptance (named, so the owner sees what),
+ * and a scope that no longer resolves (its server is gone from the source) cannot be accepted.
+ */
+function planFreshCheck(run: RunSnapshot, plan: ImportPlanResponse, rebind: PreflightObs["rebind"]): GateCheck {
+  if (plan.planHash === run.planHash) return { id: "preflight.plan-fresh", status: "pass", code: "preflight.plan-fresh", ...ev };
+  if (!rebind || rebind.drift.unresolvable) return { id: "preflight.plan-fresh", status: "fail", code: "preflight.plan-changed", ...ev };
+  if (driftEmpty(rebind.drift)) return { id: "preflight.plan-fresh", status: "pass", code: "preflight.plan-rebound", ...ev };
+  const d = rebind.drift;
+  return {
+    id: SCOPE_CHANGED_ID,
+    status: "fail",
+    code: "preflight.scope-changed",
+    params: { added: d.added.length, removed: d.removed.length, changed: d.changed.length, items: [...d.changed, ...d.added, ...d.removed].slice(0, 10) },
+    ackable: true,
+    ...ev,
+  };
+}
+
 /** The pure check list (no I/O): shared by the gate, the approval binding and the dry-run projection. */
-export function preflightChecks(run: RunSnapshot, obs: PreflightObs): GateCheck[] {
+export function preflightChecks(frozen: RunSnapshot, obs: PreflightObs): GateCheck[] {
+  // a run about to be re-bound is judged with the apply input it is re-bound to (the items elsewhere left out on the live plan)
+  const run: RunSnapshot = obs.rebind && obs.plan ? { ...frozen, planHash: obs.plan.planHash, applyInput: obs.rebind.applyInput } : frozen;
   const c: GateCheck[] = [];
   if (obs.session !== "active") {
     c.push({ id: "preflight.session", status: "fail", code: "preflight.session-expired", ...ev });
@@ -339,7 +371,7 @@ export function preflightChecks(run: RunSnapshot, obs: PreflightObs): GateCheck[
   // every check below reads the run's own items and the plan's rows narrowed to them, never the whole fleet the source plan covers
   const plan: ImportPlanResponse = { ...obs.plan, preflight: scopedPreflight(obs.plan, items) };
   const inPlace = run.inPlace === true;
-  c.push({ id: "preflight.plan-fresh", status: plan.planHash === run.planHash ? "pass" : "fail", code: plan.planHash === run.planHash ? "preflight.plan-fresh" : "preflight.plan-changed", ...ev });
+  c.push(planFreshCheck(frozen, plan, obs.rebind));
   c.push({
     id: "preflight.plan",
     status: "pass",
@@ -494,6 +526,8 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
   private readonly versionWritten = new Set<string>();
   /** `runId|project|ops` whose sibling-project note was written this process. */
   private readonly siblingWritten = new Set<string>();
+  /** `runId|planHash` this process already re-bound the run to. */
+  private readonly rebindWritten = new Set<string>();
 
   constructor(
     @Inject(STEP_HANDLERS) private readonly registry: StepHandlerRegistry,
@@ -525,8 +559,11 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
     } catch (e) {
       return { ...empty, planError: failureOf(e, "preflight.plan").code };
     }
+    const rebound = await this.rebindOf(ctx, plan, bypass);
+    const rebind = rebound?.rebind;
+    const eff: RunSnapshot = rebind ? { ...run, planHash: plan.planHash, applyInput: rebind.applyInput } : run;
     // only this run's own apps' domains are looked up in DNS (an in-place takeover writes no DNS but still needs each zone's SSL mode for the new certificates)
-    const included = includedItems(plan, run);
+    const included = includedItems(plan, eff);
     const hosts = included.filter((i) => i.kind === "app").map((i) => i.proposed.domain).filter((d): d is string => typeof d === "string" && d.length > 0);
 
     const target = await this.targets
@@ -537,26 +574,28 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
 
     let mapping: PreflightObs["mapping"] = null;
     let storedMappingBlocks = false;
-    const a = run.applyInput;
+    const a = eff.applyInput;
     if (a.mapping && a.mappingHash) {
       const mapping0 = a.mapping;
-      const res = await this.mappings
-        .get(run.id, bypass, now, () =>
-          this.port.resolveMapping(userId, {
-            sessionId: run.sessionId!,
-            sourceKind: run.sourceKind,
-            planHash: run.planHash,
-            targetServerId: run.targetServerId,
-            ...(a.environmentId ? { environmentId: a.environmentId } : {}),
-            ...(a.reconcile !== undefined ? { reconcile: a.reconcile } : {}),
-            ...(a.dbDataModes ? { dbDataModes: a.dbDataModes } : {}),
-            ...(a.acks ? { acks: a.acks } : {}),
-            // placement binds the mappingHash: resolve with the map IMPORT will apply with, or the two hashes never agree
-            ...(Object.keys(run.serverMap ?? {}).length > 0 ? { serverMap: run.serverMap } : {}),
-            mapping: mapping0,
-          }),
-        )
-        .catch(() => null);
+      const fetchMapping = () =>
+        this.mappings
+          .get(run.id, bypass, now, () =>
+            this.port.resolveMapping(userId, {
+              sessionId: run.sessionId!,
+              sourceKind: run.sourceKind,
+              planHash: run.planHash,
+              targetServerId: run.targetServerId,
+              ...(a.environmentId ? { environmentId: a.environmentId } : {}),
+              ...(a.reconcile !== undefined ? { reconcile: a.reconcile } : {}),
+              ...(a.dbDataModes ? { dbDataModes: a.dbDataModes } : {}),
+              ...(a.acks ? { acks: a.acks } : {}),
+              // placement binds the mappingHash: resolve with the map IMPORT will apply with, or the two hashes never agree
+              ...(Object.keys(run.serverMap ?? {}).length > 0 ? { serverMap: run.serverMap } : {}),
+              mapping: mapping0,
+            }),
+          )
+          .catch(() => null);
+      const res = rebound ? rebound.res : await fetchMapping();
       if (res) {
         await this.noteSiblings(ctx, res);
         mapping = {
@@ -582,7 +621,62 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
     const hints = this.hintStore ? await this.hintStore.list(run.id, run.promotedFromId).catch(() => []) : [];
     const hostView = this.reports ? await loadHostView(this.reports, run.id).catch(() => emptyHostView()) : undefined;
     const consent = await this.consentOf(ctx);
-    return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}) };
+    return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}), ...(rebind ? { rebind } : {}) };
+  }
+
+  /**
+   * A scoped run whose fleet-wide plan hash moved (a deploy, a new app or a deleted one on another server; a renewed session without the
+   * consent yet): the apply input it would be re-bound to on the live plan, and how its own items differ. With no difference the run is
+   * re-bound now (event `preflight.plan-rebound`); otherwise the gate names the difference and the owner's acceptance re-binds it (`act`).
+   * Null when the hash did not move, the run has no binding, its scope no longer resolves, or the live mapping cannot be read.
+   */
+  private async rebindOf(ctx: StepContext, plan: ImportPlanResponse, bypass: boolean): Promise<{ rebind: NonNullable<PreflightObs["rebind"]>; res: ResolvedMapping | null } | null> {
+    const run = ctx.run;
+    const binding = run.scopeBinding;
+    if (!binding || plan.planHash === run.planHash || !run.sessionId || run.opId !== null) return null;
+    const { drift, inScope } = scopeDrift(binding, plan);
+    if (!inScope) return { rebind: { drift, applyInput: run.applyInput, binding }, res: null };
+    const a = run.applyInput;
+    const rebased = rebasedExclusions(plan, inScope, { ...(a.mapping ? { mapping: a.mapping } : {}), ...(a.serviceChoices ? { serviceChoices: a.serviceChoices } : {}) });
+    const sessionId = run.sessionId;
+    const res = await this.mappings
+      .get(`${run.id}|${plan.planHash}`, bypass, () => ctx.now().getTime(), () =>
+        this.port.resolveMapping(ctx.actor.userId, {
+          sessionId,
+          sourceKind: run.sourceKind,
+          planHash: plan.planHash,
+          targetServerId: run.targetServerId,
+          ...(a.environmentId ? { environmentId: a.environmentId } : {}),
+          ...(a.reconcile !== undefined ? { reconcile: a.reconcile } : {}),
+          ...(a.dbDataModes ? { dbDataModes: a.dbDataModes } : {}),
+          ...(a.acks ? { acks: a.acks } : {}),
+          ...(Object.keys(run.serverMap ?? {}).length > 0 ? { serverMap: run.serverMap } : {}),
+          mapping: rebased.mapping,
+        }),
+      )
+      .catch(() => null);
+    if (!res) return null;
+    const { serviceChoices: _old, ...rest } = a;
+    void _old;
+    const applyInput: RunApplyInput = { ...rest, mapping: rebased.mapping, mappingHash: res.mappingHash, ...(rebased.serviceChoices ? { serviceChoices: rebased.serviceChoices } : {}) };
+    const rebind = { drift, applyInput, binding: bindingOf(plan, binding.scope, inScope) };
+    if (driftEmpty(drift)) await this.writeRebind(ctx, plan.planHash, rebind, "preflight.plan-rebound");
+    return { rebind, res };
+  }
+
+  /** Re-bind the run to the live plan (once per plan hash). A read-only context (an approval lookup) refuses the write: the next real tick makes it. */
+  private async writeRebind(ctx: StepContext, planHash: string, rebind: NonNullable<PreflightObs["rebind"]>, code: "preflight.plan-rebound" | "preflight.plan-accepted"): Promise<void> {
+    const mark = `${ctx.run.id}|${planHash}`;
+    if (this.rebindWritten.has(mark)) return;
+    const a = rebind.applyInput;
+    try {
+      await ctx.patchRun({ planRebind: { planHash, mapping: a.mapping, mappingHash: a.mappingHash as string, ...(a.serviceChoices ? { serviceChoices: a.serviceChoices } : {}), scopeBinding: rebind.binding } });
+      const d = rebind.drift;
+      await ctx.emit({ level: "info", code, params: { added: d.added.length, removed: d.removed.length, changed: d.changed.length } });
+      this.rebindWritten.add(mark);
+    } catch (e) {
+      if (e instanceof RunLeaseLostError || e instanceof RunAbortRequestedError) throw e;
+    }
   }
 
   /**
@@ -704,7 +798,8 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
     return {
       inputHash: hashOf(open.map((c) => [c.id, c.status, bindingParams(c)])),
       ponr: false,
-      confirm: "none",
+      // accepting a new plan for this server changes what the run moves: the owner types the server's name
+      confirm: open.some((c) => c.id === SCOPE_CHANGED_ID) ? "target-server" : "none",
       ttlSec: null,
       requiresDataRisk: false,
       ackable: ids,
@@ -718,6 +813,11 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
    * mapping hash they bind), so the re-plan IMPORT makes, and every later "Check again", passes with nothing else.
    */
   async act(ctx: StepContext, obs: PreflightObs): Promise<ActResult> {
+    // the owner accepted the new plan of this server: the run is re-bound to it (its added, removed or changed items with it)
+    if (obs.rebind && obs.plan && !obs.rebind.drift.unresolvable && !driftEmpty(obs.rebind.drift) && this.acks(ctx).includes(SCOPE_CHANGED_ID)) {
+      await this.writeRebind(ctx, obs.plan.planHash, obs.rebind, "preflight.plan-accepted");
+      return { outcome: "done" };
+    }
     const accepted = (obs.mapping?.unacked ?? []).filter((u) => this.acks(ctx).includes(mappingAckId(u)));
     const a = ctx.run.applyInput;
     if (accepted.length > 0 && a.mapping && a.mappingHash && ctx.run.sessionId) {

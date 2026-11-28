@@ -77,6 +77,7 @@ import {
 } from "./run-contract";
 import { CLEANUP_REQUEST_KEY, RunEngineService, type CleanupRequest } from "./run-engine.service";
 import { swapInFlight } from "./swap-turn";
+import { bindingFrom, driftEmpty, type ScopeBinding } from "./scope-binding";
 import { INPLACE_RUN_PORT, type InPlaceRunPort } from "../../coolify-inplace/inplace-run";
 import { inPlaceReportItems } from "./inplace-report";
 import { ATTACH_STEPS, COMMAND_STEPS, OPEN_STATUSES, approvalExpiry, deriveStepAllowed, hashOf, isTerminal, isWaitingStep, serverMapOf, stripSince } from "./run-logic";
@@ -247,6 +248,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       serverMap,
       campaign: body.campaign ?? null,
       planHash: body.planHash,
+      scopeBinding: scoped?.binding ?? null,
       mode: body.mode,
       topology: body.topology,
       inPlace,
@@ -269,7 +271,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
    * of a mapping document, skipped service stacks) bound by the mapping hash the later steps re-check. The importer port resolves it
    * against the live plan, so a server, project or item the plan does not have is a 400 and a scope that keeps nothing is a 400.
    */
-  private async scopedApply(actor: RunActor, session: RunSessionInfo, body: CreateMigrationRunInput, base: RunApplyInput, serverMap: Record<string, string>): Promise<{ applyInput: RunApplyInput; kept: number; excluded: number }> {
+  private async scopedApply(actor: RunActor, session: RunSessionInfo, body: CreateMigrationRunInput, base: RunApplyInput, serverMap: Record<string, string>): Promise<{ applyInput: RunApplyInput; kept: number; excluded: number; binding: ScopeBinding | null }> {
     if (!this.imp.scopeApply || !body.scope) throw bad("scope-unsupported");
     const r = await this.imp.scopeApply(actor.userId, {
       sessionId: session.id,
@@ -290,6 +292,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: RunApplyInputSchema.parse({ ...base, mapping: r.mapping, mappingHash: r.mappingHash, ...(r.serviceChoices ? { serviceChoices: r.serviceChoices } : {}) }),
       kept: r.kept,
       excluded: r.excluded,
+      binding: r.binding ?? null,
     };
   }
 
@@ -428,6 +431,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       serverMap: Record<string, string>;
       campaign: string | null;
       planHash: string;
+      scopeBinding?: ScopeBinding | null;
       mode: string;
       topology: string;
       inPlace?: boolean;
@@ -492,6 +496,18 @@ export class MigrationRunsService implements MigrationRunsFacade {
     if (live !== apply.planHash) throw conflict("plan-changed");
   }
 
+  /**
+   * The plan check of a run that already exists (a promotion, a reconnect). A scoped run is judged on its OWN items: a change elsewhere in
+   * the fleet, or a renewed session that has no consent for secret values yet, is not a change of this run (PREFLIGHT re-binds it to the
+   * live plan before IMPORT). A whole-fleet run, or a run from before the binding, keeps the fleet-wide hash.
+   */
+  private async assertRunPlanFresh(actor: RunActor, session: RunSessionInfo, run: RunRow, apply: { planHash: string; dbDataModes?: Record<string, "volume"> }): Promise<void> {
+    const binding = bindingFrom(run.scopeBinding);
+    if (!binding || !this.imp.scopeDrift) return this.assertPlanFresh(actor, session, apply);
+    const drift = await this.imp.scopeDrift(actor.userId, { sessionId: session.id, sourceKind: session.sourceKind, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}), binding });
+    if (!driftEmpty(drift)) throw new ConflictException({ statusCode: 409, message: "plan-changed", drift });
+  }
+
   /** 409 `campaign-swap-busy` while another in-place run of the same campaign is switching traffic or approved to. */
   private async assertSwapTurn(run: RunRow): Promise<void> {
     const others = (await this.store.list({ actorId: run.actorId, teamIds: [run.teamId], campaign: run.campaign as string, limit: 200 })).filter((r) => r.id !== run.id && r.inPlace);
@@ -543,7 +559,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
     // a renewed session starts without the consent the old one held: the screen asks for it, and the promotion refuses without it
     if (!from.inPlace) await this.assertConsent(actor, session);
     const apply = withServicePins(RunApplyInputSchema.parse(from.applyInput), hints);
-    await this.assertPlanFresh(actor, session, apply);
+    await this.assertRunPlanFresh(actor, session, from, apply);
     if (!from.inPlace) await this.assertSourceAgents(actor, session, apply);
     this.assertHandlers(from.mode as RunMode);
     const serverMap = serverMapOf(from.serverMap);
@@ -561,6 +577,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       serverMap,
       campaign: from.campaign,
       planHash: from.planHash,
+      scopeBinding: bindingFrom(from.scopeBinding),
       mode: from.mode,
       topology: from.topology,
       inPlace: from.inPlace,
@@ -1072,7 +1089,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       const fresh = await this.env.session(actor.userId, connected.sessionId);
       if (!fresh) throw conflict("session-expired");
       const apply = RunApplyInputSchema.parse(run.applyInput);
-      await this.assertPlanFresh(actor, fresh, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
+      await this.assertRunPlanFresh(actor, fresh, run, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
     } catch (e) {
       await this.env.endSession?.(actor.userId, connected.sessionId);
       throw e;

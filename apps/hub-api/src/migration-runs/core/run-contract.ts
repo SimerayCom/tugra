@@ -18,6 +18,7 @@
  *    kebab-case (`preflight.agent-offline`, `data-final.transfer-diverged`, `cutover.host-not-verified`).
  *  - `unknown` is a failure wherever data would move (vx-gates rule): see {@link makeGate}.
  */
+import type { ScopeBinding } from "./scope-binding";
 import type {
   AbortRunInput,
   ApprovalBinding,
@@ -595,6 +596,8 @@ export interface RunSnapshot {
   /** Earlier ops redone by an IMPORT retry (oldest first). */
   readonly opHistory: readonly string[];
   readonly planHash: string;
+  /** A scoped run: its scope and the fingerprint of each item it moves (see `scope-binding.ts`); null for a whole-fleet run. */
+  readonly scopeBinding?: ScopeBinding | null;
   readonly mode: RunMode;
   readonly topology: RunTopology;
   /**
@@ -654,6 +657,17 @@ export interface RunPatch {
    * input's mapping and replaces its `mappingHash` with the one that binds them; nothing else of the apply input changes.
    */
   readonly mappingAcks?: { readonly acks: readonly string[]; readonly mappingHash: string };
+  /**
+   * PREFLIGHT only, before IMPORT: re-bind a scoped run to the live plan (the fleet changed elsewhere, or the owner accepted the new plan of
+   * this server). The engine replaces the plan hash, the mapping, its hash and the service choices of the frozen apply input, and the binding.
+   */
+  readonly planRebind?: {
+    readonly planHash: string;
+    readonly mapping: RunApplyInput["mapping"];
+    readonly mappingHash: string;
+    readonly serviceChoices?: RunApplyInput["serviceChoices"];
+    readonly scopeBinding: ScopeBinding;
+  };
   /** FREEZE: the downtime window opened (set once, first call wins). */
   readonly freezeStartedAt?: Date;
   /** CUTOVER: first host VERIFIED after the flip/swap (set once, first call wins) => measured downtime. */
