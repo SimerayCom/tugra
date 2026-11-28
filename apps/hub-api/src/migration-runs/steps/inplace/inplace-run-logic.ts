@@ -30,6 +30,12 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-test-failed",
   "deploy-dark.inplace-no-apps",
   "deploy-dark.inplace-db-login",
+  "deploy-dark.inplace-carry-session",
+  "deploy-dark.inplace-carry-consent",
+  "deploy-dark.inplace-carry-source",
+  "deploy-dark.inplace-carry-gate",
+  "deploy-dark.inplace-carry-failed",
+  "deploy-dark.inplace-carry-stale",
   "deploy-dark.inplace-db-login-same",
   "deploy-dark.inplace-not-tested",
   "deploy-dark.inplace-testing",
@@ -75,6 +81,12 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-database-login-failed",
   "cutover.inplace-database-rows-differ",
   "cutover.inplace-db-login",
+  "cutover.inplace-carry-session",
+  "cutover.inplace-carry-consent",
+  "cutover.inplace-carry-source",
+  "cutover.inplace-carry-gate",
+  "cutover.inplace-carry-failed",
+  "cutover.inplace-carry-stale",
   "cutover.inplace-service-not-ready",
   "cutover.inplace-service-verify-failed",
   "cutover.inplace-reversed",
@@ -111,6 +123,11 @@ type Step = "deploy-dark" | "cutover";
 const REFUSED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-refused", cutover: "cutover.inplace-refused" };
 const OWNER_ONLY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-owner-only", cutover: "cutover.inplace-owner-only" };
 const DB_LOGIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-login", cutover: "cutover.inplace-db-login" };
+/** The code of a failed carry (see {@link CarryResult}): one per reason, so each has its own sentence. */
+const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
+  const r = reason === "session" || reason === "consent" || reason === "source" || reason === "failed" || reason === "stale" ? reason : "gate"; // `blocked` = a basic-auth gate that cannot be carried
+  return `${step}.inplace-carry-${r}` as InPlaceRunCode;
+};
 const BUSY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-server-busy", cutover: "cutover.inplace-server-busy" };
 
 /**
@@ -130,6 +147,11 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_server_busy") return { code: BUSY[step], params: {}, retryable: true };
   // a database whose Tugra record does not start with the login Coolify's container has: nothing was stopped, the owner's retry plans again and aligns it
   if (status === 409 && raw === "takeover_db_login") return { code: DB_LOGIN[step], params: { database: typeof (body as { database?: unknown }).database === "string" ? String((body as { database?: unknown }).database).slice(0, 80) : "" }, retryable: true };
+  // an import made before the move carried what Coolify runs could not be brought up to date (the source could not be read again, or a gate could not be carried): nothing was stopped
+  if (status === 409 && raw === "takeover_carry") {
+    const b = body as { reason?: unknown; apps?: unknown };
+    return { code: carryCode(step, b.reason), params: { apps: typeof b.apps === "string" ? b.apps.slice(0, 200) : "" }, retryable: b.reason !== "stale" };
+  }
   // an agent that is offline right now is a wait, not a verdict: the takeover is as it was and the owner (or the next poll) tries again
   return { code: REFUSED[step], params: { reason }, retryable: status === 409 || raw === "takeover_server_offline" };
 }

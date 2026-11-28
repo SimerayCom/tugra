@@ -14,7 +14,7 @@ import { isLiveRunStatus } from "../migration-runs/core/run-contract";
 import { exactImageFor } from "../importer/exact-image";
 import { writeExactImage } from "../importer/exact-record";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
-import type { AlignResult, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
+import type { AlignResult, CarryResult, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
 const LIVE_RUN = ["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"] as const;
@@ -170,6 +170,18 @@ export class InPlaceWorldService implements InPlaceWorld {
     return this.importer.alignDatabaseLogin(userId, opId, databaseId, login);
   }
 
+  async carryBackfill(userId: string, runId: string, opId: string): Promise<CarryResult> {
+    // an import made by this release has everything: no session and no source is needed
+    if (!this.importer || (await this.importer.carryPending(opId)) === 0) return { state: "current", carried: 0, apps: [] };
+    const run = await this.prisma.migrationRun.findUnique({ where: { id: runId }, select: { sessionId: true } });
+    const r = await this.importer.backfillCarry(userId, { opId, sessionId: run?.sessionId ?? null });
+    return { state: r.state, carried: r.carried, apps: [...new Set([...r.blocked.map((b) => b.name), ...r.failed])].slice(0, 20) };
+  }
+
+  async carryPending(opId: string): Promise<number> {
+    return this.importer ? this.importer.carryPending(opId) : 0;
+  }
+
   async runDatabase(userId: string, databaseId: string): Promise<{ ok: boolean }> {
     const v = await this.databases.provision(userId, databaseId);
     return { ok: v.status === "RUNNING" };
@@ -242,6 +254,10 @@ export class InPlaceWorldService implements InPlaceWorld {
 
   async dropAdoptDeployment(deploymentId: string): Promise<void> {
     await this.prisma.deployment.deleteMany({ where: { id: deploymentId, trigger: "takeover" } });
+  }
+
+  async setRestartPolicy(userId: string, appId: string, policy: "no" | "always" | "unless-stopped" | "on-failure"): Promise<void> {
+    await this.apps.setRestartPolicy(userId, appId, policy === "unless-stopped" ? null : policy);
   }
 
   async runAdopted(userId: string, appId: string, deploymentId: string): Promise<{ ok: boolean }> {

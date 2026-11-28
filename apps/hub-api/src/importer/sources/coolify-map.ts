@@ -5,6 +5,7 @@ import { coolifyHealth, coolifyRestartCount } from "./coolify-health";
 import { isDegradedHealth } from "../import-source";
 import { validContainerPrefix } from "../container-prefix";
 import { inlineDockerfileProblem } from "../../applications/dto";
+import { coolifyAppLimits, coolifyBasicAuthUsers, coolifyDbLimits, coolifyHealthcheck, coolifyPublishedPorts } from "./coolify-carry";
 import type {
   ForeignApp,
   ForeignDb,
@@ -115,8 +116,27 @@ export interface CoolifyApp {
   post_deployment_command?: string | null;
   limits_memory?: string | number | null;
   limits_cpus?: string | number | null;
+  limits_memory_swap?: string | number | null;
+  limits_memory_reservation?: string | number | null;
+  limits_memory_swappiness?: string | number | null;
+  limits_cpuset?: string | null;
+  limits_cpu_shares?: string | number | null;
   health_check_enabled?: boolean | null;
+  health_check_path?: string | null;
+  health_check_port?: string | number | null;
+  health_check_method?: string | null;
+  health_check_scheme?: string | null;
+  health_check_return_code?: string | number | null;
+  health_check_response_text?: string | null;
+  health_check_interval?: string | number | null;
+  health_check_timeout?: string | number | null;
+  health_check_retries?: string | number | null;
+  health_check_start_period?: string | number | null;
+  health_check_command?: string | null;
   is_http_basic_auth_enabled?: boolean | null;
+  /** The gate's user name (plain). Its password is read by the sealed step only (`fetchBasicAuthCredentials`). */
+  http_basic_auth_username?: string | null;
+  http_basic_auth_password?: string | null;
   /** Repo-relative glob patterns that gate a push deploy, one per line (a comma list is tolerated). Config, not a secret. */
   watch_paths?: string | null;
   /** A static site: the build output (`publish_directory`) is served by a web server instead of a start command. Top-level on
@@ -172,6 +192,9 @@ export interface CoolifyDatabase {
   /** The source's TLS switch and the `sslmode` it tells clients to use (PostgreSQL). Both are config, not secrets. */
   enable_ssl?: boolean | null;
   ssl_mode?: string | null;
+  /** Hard limits (docker `--memory` text like `512m`, `--cpus`); `0` / empty = none. */
+  limits_memory?: string | number | null;
+  limits_cpus?: string | number | null;
   /** A custom engine config file (one field per engine, `read:sensitive`-gated). Presence-only: the text is never read into the fleet. */
   redis_conf?: string | null;
   keydb_conf?: string | null;
@@ -254,6 +277,9 @@ export interface CoolifyFleetInput {
   /** resourceUuid → the source project/environment it lives in (the project tree). Lets an app whose variables cannot be read be linked
    *  to the databases and services of its own environment. Absent = no tree. */
   locByUuid?: ReadonlyMap<string, { projectRef: string; environmentRef: string }>;
+  /** Whether the gate password of this gated app can be read later. A gated app that answers false is held back (its plan blocks it): a moved app
+   *  must never arrive without its gate. Absent = every gate is assumed readable (the agent path decides by consent). */
+  gateReadable?: (app: CoolifyApp) => boolean;
 }
 
 const DB_ENGINE: Record<string, TugraDbEngine | "UNKNOWN"> = {
@@ -615,13 +641,19 @@ export function parseWatchPaths(raw: unknown): string[] {
 /** Fixed-reason coverage rows for what is PRESENT on a Coolify app but has no Tugra carry path. Presence only. */
 function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["kind"]): NonNullable<ForeignApp["notCarried"]> {
   const out: NonNullable<ForeignApp["notCarried"]> = [];
-  if (app.is_http_basic_auth_enabled === true) out.push({ field: "basicAuth", level: "warn", ...why("coolify_basic_auth") });
-  if (nonEmpty(app.ports_mappings)) out.push({ field: "publishedPorts", level: "warn", ...why("coolify_published_ports") });
-  if (rowHas(app, "custom_docker_run_options")) out.push({ field: "dockerOptions", level: "warn", ...why("coolify_docker_options") });
-  if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) out.push({ field: "deployHooks", level: "info", ...why("coolify_deploy_hooks") });
-  if (nonZero(app.limits_memory) || nonZero(app.limits_cpus)) out.push({ field: "limits", level: "info", ...why("coolify_limits") });
-  if (app.health_check_enabled === true) out.push({ field: "healthcheck", level: "info", ...why("coolify_healthcheck") });
-  if (nonEmpty(app.dockerfile_target_build)) out.push({ field: "dockerBuildTarget", level: "info", ...why("coolify_build_target") });
+  // The HTTP basic-auth gate is carried (user name here, password through the sealed read at apply time). Only a gate whose user name is not on
+  // the row cannot be carried: the plan says so and holds the app back.
+  if (app.is_http_basic_auth_enabled === true && !coolifyBasicAuthUsers(app)) out.push({ field: "basicAuth", level: "warn", ...why("coolify_basic_auth") });
+  const ports = coolifyPublishedPorts(app.ports_mappings);
+  if (ports.leftover.length) out.push({ field: "publishedPorts", level: "warn", ...why("coolify_published_ports", { ports: ports.leftover.join(", ") }) });
+  // Run options and deploy hooks are carried as written (read at apply time); their presence is stated so the owner knows they ride along.
+  // A compose app is never re-read for extras (its options and hooks live in its compose file and a hook service), so those are stated, not promised.
+  if (kind !== "compose" && rowHas(app, "custom_docker_run_options")) out.push({ field: "dockerOptions", level: "info", ...why("coolify_docker_options") });
+  if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) {
+    out.push({ field: "deployHooks", level: kind === "compose" ? "warn" : "info", ...why(kind === "compose" ? "coolify_deploy_hooks_compose" : "coolify_deploy_hooks") });
+  }
+  const carriedLimits = coolifyAppLimits(app);
+  if (carriedLimits.leftover.length) out.push({ field: "limits", level: "warn", ...why("coolify_limits", { fields: carriedLimits.leftover.join(", ") }) });
   // watch_paths are carried (ForeignApp.watchPaths), and so is the www / non-www redirect (ForeignApp.domainRedirect).
   // The planner's `app.git.missing` blocker case: a Dockerfile app with no real repo (and no image to fall back to).
   if (app.build_pack === "dockerfile" && !realGit && kind !== "image") {
@@ -699,10 +731,17 @@ export function mapApplication(
   // Presence-only markers (never the text): label / Dockerfile text is re-read at apply time.
   const sourceExtras: NonNullable<ForeignApp["sourceExtras"]> = {};
   if (rowHas(app, "custom_labels")) sourceExtras.labels = true;
+  if (rowHas(app, "custom_docker_run_options")) sourceExtras.runOptions = true;
+  if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) sourceExtras.hooks = true;
   if (app.build_pack === "dockerfile" && (rowHas(app, "dockerfile") || nonEmpty(app.dockerfile_raw))) sourceExtras.dockerfile = true;
   const notCarried = coolifyNotCarried(app, realGit, kind);
   const watchPaths = parseWatchPaths(app.watch_paths);
   const domainRedirect = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : undefined;
+  const basicAuthUsers = coolifyBasicAuthUsers(app);
+  const published = coolifyPublishedPorts(app.ports_mappings);
+  const carriedLimits = coolifyAppLimits(app);
+  const healthcheck = coolifyHealthcheck(app);
+  const buildTarget = typeof app.dockerfile_target_build === "string" ? app.dockerfile_target_build.trim() : "";
   return {
     sourceRef: app.uuid,
     name: app.name ?? app.uuid,
@@ -740,6 +779,13 @@ export function mapApplication(
     ...(domainRedirect ? { domainRedirect } : {}),
     env: ctx.envs.map(mapEnv),
     volumes: ctx.volumes.map((v) => mapVolume(v, app.uuid)),
+    // What Coolify RUNS is kept: the HTTP basic-auth gate (user name here, password at apply time), host-published ports, resource limits,
+    // the health check it ran and the Dockerfile build target. A move never drops a gate or a published port on its own.
+    ...(basicAuthUsers ? { basicAuth: { users: basicAuthUsers } } : app.is_http_basic_auth_enabled === true ? { basicAuth: { users: [], unreadable: true } } : {}),
+    ...(published.ports.length ? { publishedPorts: published.ports } : {}),
+    ...(carriedLimits.limits ? { limits: carriedLimits.limits } : {}),
+    ...(healthcheck ? { healthcheck } : {}),
+    ...(buildTarget ? { dockerBuildTarget: buildTarget } : {}),
     internalHost: app.uuid, // Coolify's internal docker hostname is the resource uuid
     ...(parseNetworkAliases(app.custom_network_aliases).length ? { networkAliases: parseNetworkAliases(app.custom_network_aliases) } : {}),
     serverRef: ctx.serverRef,
@@ -785,6 +831,9 @@ export function mapDatabase(
   // time, see fetchDbConfigFile): no warning.
   const confField = (CONF_FIELD as Partial<Record<string, string>>)[engine];
   const hasConfigFile = coolifyConfText(db, engine) !== undefined || (!!confField && db.presence?.[confField] === true);
+  // Run options and init scripts of a database are read as presence only (they can hold a secret) and have no Tugra target yet: said out loud, never dropped quietly.
+  if (rowHas(db, "custom_docker_run_options")) notCarried.push({ field: "dockerOptions", level: "warn", ...why("coolify_db_docker_options") });
+  if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
   // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
   if (backupSchedule) {
@@ -795,6 +844,8 @@ export function mapDatabase(
       ...(backupSchedule.s3 ? why("coolify_backup_schedule_s3", { frequency, target: backupSchedule.targets?.join(", ") || "(name not readable)" }) : why("coolify_backup_schedule", { frequency })),
     });
   }
+  const dbLimits = coolifyDbLimits(db);
+  if (dbLimits.leftover.length) notCarried.push({ field: "limits", level: "warn", ...why("coolify_limits", { fields: dbLimits.leftover.join(", ") }) });
   return {
     sourceRef: db.uuid,
     name: db.name ?? db.uuid,
@@ -804,6 +855,7 @@ export function mapDatabase(
     credentials: { username: username ?? undefined, database: database ?? undefined, secretRef: db.uuid },
     hostInternal: db.uuid,
     externalPort: db.is_public ? db.public_port ?? undefined : undefined,
+    ...(dbLimits.limits ? { limits: dbLimits.limits } : {}),
     volumes: ctx.volumes.map((v) => mapVolume(v, db.uuid)),
     serverRef: ctx.serverRef,
     ...(backupSchedule ? { backupSchedule } : {}),
@@ -944,7 +996,8 @@ export function buildCoolifyFleet(input: CoolifyFleetInput): ForeignFleet {
   const vols = (uuid: string) => input.volumesByResource[uuid] ?? [];
 
   const apps = input.apps.map((a) => {
-    const mapped = mapApplication(a, { envs: envs(a.uuid), volumes: vols(a.uuid), serverRef: serverOf.get(a.uuid) });
+    let mapped = mapApplication(a, { envs: envs(a.uuid), volumes: vols(a.uuid), serverRef: serverOf.get(a.uuid) });
+    if (mapped.basicAuth && !mapped.basicAuth.unreadable && input.gateReadable && !input.gateReadable(a)) mapped = { ...mapped, basicAuth: { ...mapped.basicAuth, unreadable: true } };
     const envReport = input.envReportByResource?.[a.uuid];
     const sourceHealth = appSourceHealth(a);
     return { ...mapped, ...(envReport ? { envReport } : {}), ...(sourceHealth ? { sourceHealth } : {}) };

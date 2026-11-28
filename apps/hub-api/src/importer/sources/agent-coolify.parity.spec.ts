@@ -71,7 +71,7 @@ describe("agent read vs API read of the same Coolify (acceptance: same plan shap
     expect((web.domains ?? []).map((d) => d.host)).toEqual(["www.example.com", "example.com"]);
     expect((web.env ?? []).map((e) => e.key)).toEqual(["NODE_ENV", "API_URL", "TOKEN"]); // the preview twin is dropped
     expect(web.volumes).toEqual([{ name: "app-web-uploads", mountPath: "/app/uploads", type: "named", ownerRef: "app-web" }]);
-    expect(web.sourceExtras).toEqual({ labels: true }); // label TEXT is not read: only that there is some
+    expect(web.sourceExtras).toEqual({ labels: true, hooks: true }); // label TEXT is not read: only that there is some
     expect(agent.apps.find((a) => a.sourceRef === "app-site")).toMatchObject({ buildPack: "static" });
     expect(agent.databases.find((d) => d.sourceRef === "db-pg")).toMatchObject({ engine: "POSTGRES", externalPort: 15432, tls: { enabled: true, mode: "require" }, hasConfigFile: true, backupSchedule: { schedules: 1, s3: true, targets: ["offsite"] } });
     expect(agent.databases.find((d) => d.sourceRef === "db-cache")).toMatchObject({ engine: "REDIS", serverRef: "srv-build" });

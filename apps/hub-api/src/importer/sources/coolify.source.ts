@@ -253,8 +253,17 @@ export class CoolifySource implements ImportSource {
     // Read the project tree before the fleet is built so an unreadable /projects lands in the plan's warnings.
     // Services carry `environment_id` too (on the list row and on the detail read, either may be the one that has it).
     const tree = await this.readProjectTree([...listedApps, ...databases, ...serviceList, ...services], tryGet);
-    const fleet = buildCoolifyFleet({ servers, resourcesByServer, apps, databases, services, envsByResource, envReportByResource, volumesByResource, backupsByResource, s3Storages, warnings, ...(tree ? { locByUuid: tree.locByUuid } : {}) });
+    const fleet = buildCoolifyFleet({ servers, resourcesByServer, apps, databases, services, envsByResource, envReportByResource, volumesByResource, backupsByResource, s3Storages, warnings, ...(tree ? { locByUuid: tree.locByUuid } : {}), gateReadable: (a) => this.gateReadableOnRow(a) });
     return tree ? placeInTree(fleet, tree) : fleet;
+  }
+
+  /**
+   * Can the password of this gated app be read at apply time? On the API path only a `read:sensitive` token can: the row then carries the
+   * sensitive fields (see {@link isSensitiveVisible}) or the password itself. A token that cannot read them would create the app WITHOUT its
+   * gate, so the plan holds the app back instead. The agent path decides by the owner's consent and overrides this.
+   */
+  protected gateReadableOnRow(app: CoolifyApp): boolean {
+    return !!nonEmptyStr(app.http_basic_auth_password) || isSensitiveVisible(app, "application");
   }
 
   /**
@@ -473,6 +482,11 @@ export class CoolifySource implements ImportSource {
     if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
     const r = row as CoolifyApp;
     const out: SourceAppExtras = { unmapped: [] };
+    const runOptions = nonEmptyStr(r.custom_docker_run_options);
+    if (runOptions) out.runOptions = runOptions.trim();
+    const before = nonEmptyStr(r.pre_deployment_command);
+    const after = nonEmptyStr(r.post_deployment_command);
+    if (before || after) out.hooks = { ...(before ? { before: before.trim() } : {}), ...(after ? { after: after.trim() } : {}) };
     const labels = decodeCoolifyLabels(r.custom_labels);
     if (labels === "unparsable") out.unmapped.push({ field: "customLabels", ...why("labels_unparsable") });
     else if (labels.length) out.labels = labels;
@@ -481,6 +495,21 @@ export class CoolifySource implements ImportSource {
       if (dockerfile !== undefined) out.dockerfile = dockerfile;
     }
     return out;
+  }
+
+  /**
+   * The HTTP basic-auth credentials of one gated application (user name + password), re-read server-side at apply time (the password is
+   * `read:sensitive`-gated on the API, and sealed on the agent path). `undefined` when the app has no gate or the password cannot be read:
+   * the executor reports that and the plan holds a gated app back, so a gated app is never moved public. The text lives in memory only.
+   */
+  async fetchBasicAuthCredentials(ref: string): Promise<Array<{ user: string; password: string }> | undefined> {
+    const row = await this.client.get<unknown>(`/applications/${encodeURIComponent(ref)}`);
+    if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
+    const r = row as CoolifyApp;
+    if (r.is_http_basic_auth_enabled !== true) return undefined;
+    const user = nonEmptyStr(r.http_basic_auth_username)?.trim();
+    const password = nonEmptyStr(r.http_basic_auth_password);
+    return user && password ? [{ user, password }] : undefined;
   }
 
   async close(): Promise<void> {}

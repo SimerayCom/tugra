@@ -1,0 +1,185 @@
+import { ImportExecutorService, IMPORT_CARRY_VERSION } from "./import-executor.service";
+import type { ForeignApp, ForeignDb, ForeignFleet } from "./foreign-fleet";
+
+const APP_UUID = "aabbccddeeff00112233aabb";
+const DB_UUID = "ddeeff00112233aabbccddee";
+const APP_REF = `app:srv-a:${APP_UUID}`;
+const DB_REF = `database:srv-a:${DB_UUID}`;
+
+type Task = { id: string; opId: string; serverId: string; itemRef: string | null; kind: string; status: string; resourceType: string | null; resourceId: string | null; result?: unknown; output?: string | null };
+
+const app = (over: Partial<ForeignApp> = {}): ForeignApp =>
+  ({
+    sourceRef: APP_UUID,
+    name: "shop-web",
+    kind: "image",
+    image: "nginx:1",
+    serverRef: "srv-a",
+    internalHost: APP_UUID,
+    limits: { memoryMb: 512, cpus: 1 },
+    publishedPorts: [{ hostPort: 8080, containerPort: 80, protocol: "tcp" }],
+    healthcheck: { type: "http", path: "/up", port: 80 },
+    ...over,
+  }) as ForeignApp;
+
+const db = (over: Partial<ForeignDb> = {}): ForeignDb =>
+  ({ sourceRef: DB_UUID, name: "shop-db", engine: "POSTGRES", version: "17", serverRef: "srv-a", hostInternal: DB_UUID, limits: { memoryMb: 1024 }, ...over }) as ForeignDb;
+
+function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKind?: string; sessionFails?: boolean; beginFails?: boolean; creds?: Array<{ user: string; password: string }> | undefined; extras?: unknown; rolledBack?: boolean } = {}) {
+  const tasks: Task[] = over.tasks ?? [
+    { id: "t-app", opId: "op-1", serverId: "tgt-1", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { name: "shop-web", appId: "app-1" }, output: null },
+    { id: "t-db", opId: "op-1", serverId: "tgt-1", itemRef: DB_REF, kind: "database", status: "DONE", resourceType: "database", resourceId: "db-1", result: { name: "shop-db", databaseId: "db-1" }, output: null },
+  ];
+  const op = { id: "op-1", kind: "import", actorId: "user-1", meta: { sourceKind: over.sourceKind ?? "coolify", serverId: "tgt-1", ...(over.rolledBack ? { rolledBackAt: "2026-11-20T10:00:00.000Z" } : {}) }, cancelRequestedAt: null, tasks };
+  const prisma = {
+    bulkTask: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Partial<Task> }) => {
+        const t = tasks.find((x) => x.id === where.id)!;
+        Object.assign(t, data);
+        return t;
+      }),
+    },
+    bulkOperation: { findUnique: jest.fn(async () => op) },
+  };
+  const fleet = { servers: [], apps: [app()], databases: [db()], services: [], volumes: [], warnings: [], ...over.fleet } as unknown as ForeignFleet;
+  const source = {
+    kind: "coolify",
+    beginApply: over.beginFails ? jest.fn().mockRejectedValue(new Error("consent")) : jest.fn().mockResolvedValue(undefined),
+    finishApply: jest.fn().mockResolvedValue(undefined),
+    discover: jest.fn().mockResolvedValue(fleet),
+    close: jest.fn().mockResolvedValue(undefined),
+    fetchBasicAuthCredentials: jest.fn().mockImplementation(async () => over.creds),
+    fetchAppExtras: jest.fn().mockImplementation(async () => over.extras ?? { unmapped: [] }),
+  };
+  const importer = { openSession: over.sessionFails ? jest.fn().mockRejectedValue(new Error("ended")) : jest.fn().mockResolvedValue({ source, session: { id: "s-1" } }) };
+  const apps = {
+    setLimits: jest.fn().mockResolvedValue(undefined),
+    setHealthCheck: jest.fn().mockResolvedValue(undefined),
+    setDockerOptions: jest.fn().mockResolvedValue(undefined),
+    setDeployHooks: jest.fn().mockResolvedValue(undefined),
+    setNetworkAliases: jest.fn().mockResolvedValue(undefined),
+    setExtraPorts: jest.fn().mockResolvedValue(undefined),
+    setBasicAuth: jest.fn().mockResolvedValue(undefined),
+    setAutoDeploy: jest.fn().mockResolvedValue(undefined),
+    setBuild: jest.fn().mockResolvedValue(undefined),
+    setExtraDomains: jest.fn().mockResolvedValue(undefined),
+  };
+  const dbs = { setLimits: jest.fn().mockResolvedValue(undefined), setNetworkAliases: jest.fn().mockResolvedValue(undefined) };
+  const audit = { log: jest.fn().mockResolvedValue(undefined) };
+  const svc = new ImportExecutorService(prisma as never, {} as never, {} as never, audit as never, importer as never, apps as never, dbs as never, {} as never, {} as never, {} as never, {} as never, {} as never);
+  return { svc, prisma, tasks, source, importer, apps, dbs, audit };
+}
+
+describe("ImportExecutorService.carryPending", () => {
+  it("counts the apps and databases made before this release and nothing else", async () => {
+    const h = harness();
+    await expect(h.svc.carryPending("op-1")).resolves.toBe(2);
+    h.tasks[0].result = { name: "x", carry: IMPORT_CARRY_VERSION };
+    await expect(h.svc.carryPending("op-1")).resolves.toBe(1);
+  });
+
+  it("is 0 for another source, a rolled-back op and an op that is not an import", async () => {
+    await expect(harness({ sourceKind: "dokploy" }).svc.carryPending("op-1")).resolves.toBe(0);
+    await expect(harness({ rolledBack: true }).svc.carryPending("op-1")).resolves.toBe(0);
+    const h = harness();
+    h.prisma.bulkOperation.findUnique.mockResolvedValueOnce(null as never);
+    await expect(h.svc.carryPending("op-x")).resolves.toBe(0);
+  });
+});
+
+describe("ImportExecutorService.backfillCarry", () => {
+  it("an op that is up to date is left alone and needs no session", async () => {
+    const h = harness({ tasks: [{ id: "t", opId: "op-1", serverId: "tgt-1", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { carry: IMPORT_CARRY_VERSION } }] });
+    await expect(h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: null })).resolves.toMatchObject({ state: "current", carried: 0 });
+    expect(h.importer.openSession).not.toHaveBeenCalled();
+  });
+
+  it("sets what this release newly carries on the existing app and database, then marks the tasks", async () => {
+    const h = harness();
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r).toMatchObject({ state: "carried", carried: 2, blocked: [], failed: [] });
+    expect(h.apps.setLimits).toHaveBeenCalledWith("user-1", "app-1", expect.objectContaining({ memoryMb: 512 }));
+    expect(h.apps.setHealthCheck).toHaveBeenCalled();
+    expect(h.apps.setExtraPorts).toHaveBeenCalledWith("user-1", "app-1", [{ hostPort: 8080, containerPort: 80, protocol: "tcp" }]);
+    expect(h.apps.setNetworkAliases).toHaveBeenCalledWith("user-1", "app-1", [APP_UUID]);
+    expect(h.dbs.setLimits).toHaveBeenCalledWith("user-1", "db-1", { memoryMb: 1024, cpus: null });
+    expect(h.dbs.setNetworkAliases).toHaveBeenCalledWith("user-1", "db-1", [DB_UUID]);
+    expect(h.tasks.map((t) => (t.result as { carry?: number }).carry)).toEqual([IMPORT_CARRY_VERSION, IMPORT_CARRY_VERSION]);
+    expect(h.source.beginApply).toHaveBeenCalled();
+    expect(h.source.finishApply).toHaveBeenCalledWith({ keepConsent: true });
+    expect(h.source.close).toHaveBeenCalled();
+    // a second call finds nothing to do
+    await expect(h.svc.carryPending("op-1")).resolves.toBe(0);
+  });
+
+  it("never touches push-to-deploy, the build or the domains of an app that exists", async () => {
+    const h = harness({ fleet: { apps: [app({ autoDeploy: true, watchPaths: ["src/**"], dockerBuildTarget: "prod", domains: [{ host: "a.example.com", https: true }] as never })] } });
+    await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(h.apps.setAutoDeploy).not.toHaveBeenCalled();
+    expect(h.apps.setBuild).not.toHaveBeenCalled();
+    expect(h.apps.setExtraDomains).not.toHaveBeenCalled();
+  });
+
+  it("a gated app gets its gate from the source's sealed read", async () => {
+    const h = harness({ fleet: { apps: [app({ basicAuth: { users: ["admin"] } })] }, creds: [{ user: "admin", password: "pw-1" }] });
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r.state).toBe("carried");
+    expect(h.apps.setBasicAuth).toHaveBeenCalledWith("user-1", "app-1", [{ user: "admin", password: "pw-1" }]);
+    expect(JSON.stringify([h.tasks, h.audit.log.mock.calls])).not.toContain("pw-1");
+  });
+
+  it("a gate that cannot be read blocks the app by name, leaves it unmarked and writes no password", async () => {
+    const h = harness({ fleet: { apps: [app({ basicAuth: { users: ["admin"] } })] }, creds: undefined });
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r).toMatchObject({ state: "blocked", carried: 1, blocked: [{ name: "shop-web", field: "basicAuth" }] });
+    expect(h.apps.setBasicAuth).not.toHaveBeenCalled();
+    expect((h.tasks[0].result as { carry?: number }).carry).toBeUndefined();
+    await expect(h.svc.carryPending("op-1")).resolves.toBe(1);
+  });
+
+  it("a gate the source marks unreadable (no consent, no user name) blocks without trying", async () => {
+    const h = harness({ fleet: { apps: [app({ basicAuth: { users: [], unreadable: true } })] } });
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r.blocked).toEqual([{ name: "shop-web", field: "basicAuth" }]);
+    expect(h.source.fetchBasicAuthCredentials).not.toHaveBeenCalled();
+  });
+
+  it("a refused setting is recorded, not fatal: the task is still marked and names what was not carried", async () => {
+    const h = harness({ fleet: { apps: [app()] } });
+    h.apps.setLimits.mockRejectedValueOnce(new Error("too big"));
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r.state).toBe("carried");
+    expect(h.tasks[0].output).toContain("not carried: limits");
+    expect(JSON.stringify(h.tasks[0])).not.toContain("too big");
+  });
+
+  it("an app the source no longer lists, or a source read that fails, is a failure and stays unmarked", async () => {
+    const h = harness({ fleet: { apps: [] } });
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r).toMatchObject({ state: "failed", failed: ["shop-web"] });
+    const bad = harness({ extras: { unmapped: [{ field: "sourceExtras" }] }, fleet: { apps: [app({ sourceExtras: { runOptions: true } })] } });
+    expect((await bad.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" })).failed).toContain("shop-web");
+  });
+
+  it("no session, an ended session and a missing consent change nothing and say which", async () => {
+    const none = harness();
+    await expect(none.svc.backfillCarry("user-1", { opId: "op-1", sessionId: null })).resolves.toMatchObject({ state: "session" });
+    const ended = harness({ sessionFails: true });
+    await expect(ended.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" })).resolves.toMatchObject({ state: "session" });
+    const consent = harness({ beginFails: true });
+    await expect(consent.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" })).resolves.toMatchObject({ state: "consent" });
+    for (const h of [none, ended, consent]) {
+      expect(h.apps.setLimits).not.toHaveBeenCalled();
+      expect(h.dbs.setLimits).not.toHaveBeenCalled();
+    }
+    expect(consent.source.close).toHaveBeenCalled();
+  });
+
+  it("a source that cannot be read at all says so and changes nothing", async () => {
+    const h = harness();
+    h.source.discover.mockRejectedValueOnce(new Error("503"));
+    await expect(h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" })).resolves.toMatchObject({ state: "source" });
+    expect(h.source.close).toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,6 @@
 import type { CreateDatabaseInput } from "../databases/dto";
-import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetLimitsInput } from "../applications/dto";
-import { INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetLimitsSchema, SetNetworkAliasesSchema, SetRedirectsSchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
+import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetHealthCheckInput, SetLimitsInput, SetRestartPolicyInput } from "../applications/dto";
+import { INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
 import type { AppVolume } from "../deploy/deploy-script";
 import { CUSTOM_LABEL_KEY_RE, CUSTOM_LABEL_LIMITS, reservedLabelNamespace } from "../deploy/label-namespaces";
 import type { ImportReasonCode } from "@tugra/shared";
@@ -233,6 +233,14 @@ export interface PostCreateConfig {
   limits?: SetLimitsInput;
   /** `setContainerCommand` */
   containerCommand?: SetContainerCommandInput;
+  /** `setHealthCheck`: the health check the source ran (only a check the source had switched on). */
+  healthCheck?: SetHealthCheckInput;
+  /** `setRestartPolicy`: the restart policy the source's container ran with, when it is not Tugra's default. */
+  restartPolicy?: SetRestartPolicyInput;
+  /** `setDockerOptions`: the source's custom docker run options, as written (Tugra's own safety check still applies). */
+  dockerOptions?: string;
+  /** `setDeployHooks`: the source's pre / post deployment commands, as written. */
+  deployHooks?: { before: string | null; after: string | null };
   /** `setClusterConfig.replicas` — only meaningful when the import targets a swarm cluster. */
   replicas?: number;
   /** `setNetworkAliases` — each source alias (`from`) and the single DNS label Tugra answers to (`to`). */
@@ -241,8 +249,16 @@ export interface PostCreateConfig {
   unmapped: Unmapped[];
 }
 
-/** The single DNS label Tugra answers to for a source network alias: dots become hyphens (`api.internal` is `api-internal`). */
-export const aliasLabelOf = (alias: string): string => alias.toLowerCase().replace(/\./g, "-");
+/**
+ * The DNS name Tugra answers to for a source network alias: the SAME name, lower-cased (`api.internal` stays `api.internal`). Docker takes
+ * any valid DNS name as a network alias, so a move never renames a host other apps connect to. Undefined for a name that is no valid DNS
+ * name (a label over 63 characters, an empty label, a hyphen at a label's edge) or that uses the reserved `tugra-` / `tugra_` prefix.
+ */
+export function importAliasOf(alias: string): string | undefined {
+  const a = alias.trim().toLowerCase();
+  if (!a || a.length > 253 || /^tugra[-_]/.test(a)) return undefined;
+  return a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) ? a : undefined;
+}
 
 /**
  * Pure: derive the setter inputs for the fields `foreignAppToCreateInput` cannot carry (autoDeploy, watch
@@ -345,17 +361,57 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
 
   if (app.replicas !== undefined && app.replicas > 1) out.replicas = app.replicas;
 
-  // Extra network aliases (C17: the fleet's `*.internal` names). Tugra aliases are single DNS labels, so a dotted source name is
-  // carried as its label form (`api.internal` becomes `api-internal`); dependents are rewritten by the env remap. A compose app
-  // manages its own networks, so it carries none. An alias Tugra would refuse (reserved prefix, too long) is reported.
-  if (app.networkAliases?.length) {
+  // The health check the source RAN. Re-validated by the same schema as the controller; a check Tugra refuses is reported, never dropped silently.
+  if (app.healthcheck && app.healthcheck.type && app.healthcheck.type !== "none") {
+    const h = app.healthcheck;
+    const candidate = {
+      type: h.type === "cmd" ? "CMD" : "HTTP",
+      ...(h.type === "cmd" ? { command: h.command } : { path: h.path, port: h.port, method: h.method, scheme: h.scheme, responseText: h.responseText, expectedStatus: h.expectedStatus }),
+      interval: h.interval,
+      timeout: h.timeout,
+      retries: h.retries,
+      startPeriod: h.startPeriod,
+    };
+    const parsed = SetHealthCheckSchema.safeParse(Object.fromEntries(Object.entries(candidate).filter(([, v]) => v !== undefined)));
+    if (parsed.success) out.healthCheck = parsed.data;
+    else skip("healthcheck", why("healthcheck_invalid"));
+  }
+
+  // The restart policy of the source container. `unless-stopped` is Tugra's own default: nothing to set. Only a classic Image or Git app has one.
+  if (app.restart) {
+    const m = /^(no|always|unless-stopped|on-failure)(?::(\d+))?$/.exec(app.restart.trim());
+    if (m && m[1] !== "unless-stopped" && build.source !== "COMPOSE") {
+      const parsed = SetRestartPolicySchema.safeParse({ restartPolicy: m[1], ...(m[1] === "on-failure" && m[2] ? { maxRetries: Number(m[2]) } : {}) });
+      if (parsed.success) out.restartPolicy = parsed.data;
+      else skip("restartPolicy", why("setting_rejected"));
+    }
+  }
+
+  // Custom docker run options and the pre / post deployment commands, as written on the source (the text is read at apply time).
+  if (extras?.runOptions && build.source !== "COMPOSE") out.dockerOptions = extras.runOptions;
+  if (extras?.hooks && build.source !== "COMPOSE" && (extras.hooks.before || extras.hooks.after)) {
+    out.deployHooks = { before: extras.hooks.before ?? null, after: extras.hooks.after ?? null };
+  }
+
+  // The names other containers reach this app by on the source: its Coolify uuid (the hostname every `*_URL` / `*_HOST` of a neighbour
+  // holds) and its custom network aliases, dotted ones included (`api.internal`). They are published VERBATIM as network aliases of the
+  // Tugra container, so a connection string that names the source host still resolves (the env remap may still point a database or app link at the Tugra name; the old name keeps working either way). A compose app manages
+  // its own networks, so it carries none. A name Tugra would refuse (reserved prefix, not a DNS name) is reported, and the rest still apply.
+  const uuidAlias = app.internalHost && app.internalHost === app.sourceRef && !app.serviceRef ? [app.internalHost] : [];
+  const wanted = [...new Set([...uuidAlias, ...(app.networkAliases ?? [])])];
+  if (wanted.length) {
     if (build.source === "COMPOSE") {
-      skip("networkAliases", why("setting_rejected"));
+      if (app.networkAliases?.length) skip("networkAliases", why("setting_rejected"));
     } else {
-      const pairs = app.networkAliases.map((from) => ({ from, to: aliasLabelOf(from) }));
-      const ok = SetNetworkAliasesSchema.safeParse({ aliases: pairs.map((p) => p.to) });
-      if (ok.success) out.networkAliases = pairs;
-      else skip("networkAliases", why("setting_rejected"));
+      const pairs: Array<{ from: string; to: string }> = [];
+      let refused = false;
+      for (const from of wanted) {
+        const to = importAliasOf(from);
+        if (to && !pairs.some((p) => p.to === to) && pairs.length < 20) pairs.push({ from, to });
+        else if (!to || pairs.length >= 20) refused = true;
+      }
+      if (pairs.length) out.networkAliases = pairs;
+      if (refused) skip("networkAliases", why("setting_rejected"));
     }
   }
 

@@ -64,7 +64,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const importer = { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess-1", teamId: "team-1", ...(over.session ?? {}) } }) };
-  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined) };
+  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined), setHealthCheck: jest.fn().mockResolvedValue(undefined), setRestartPolicy: jest.fn().mockResolvedValue(undefined), setDockerOptions: jest.fn().mockResolvedValue(undefined), setDeployHooks: jest.fn().mockResolvedValue(undefined) };
   const gitSources = { upsertForImport: over.upsert ?? jest.fn().mockResolvedValue("gs-new") };
   // Visibility resolver: tests that exercise linking inject rows; default = nothing resolved (apps are created unlinked).
   const gitLinks = { resolve: over.gitLinkRows ?? jest.fn().mockResolvedValue(new Map()) };
@@ -80,7 +80,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
       return { projectId: idOf(`p:${spec.name}`), created: first, environments, createdEnvironments };
     }),
   };
-  const dbs = { create: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), createForImport: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), setLimits: jest.fn().mockResolvedValue(undefined), setConfigFile: jest.fn().mockResolvedValue({ restartRequired: false }) };
+  const dbs = { create: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), createForImport: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), setLimits: jest.fn().mockResolvedValue(undefined), setNetworkAliases: jest.fn().mockResolvedValue(undefined), setConfigFile: jest.fn().mockResolvedValue({ restartRequired: false }) };
   const migrationTokens = { issue: jest.fn(), reissue: jest.fn(), revoke: jest.fn().mockResolvedValue(false), validate: jest.fn() };
   const svc = new ImportExecutorService(
     prisma as never,
@@ -242,7 +242,7 @@ describe("ImportExecutorService.applyRemote — app volume declare (Portability-
   it("leaves a volume-less app's result byte-identical and never calls setVolumes", async () => {
     const { apps, result } = await applyWithVolumes([]);
     expect(apps.setVolumes).not.toHaveBeenCalled();
-    expect(result).toEqual({ name: "web", appId: "app-new", unresolvedEnv: 0 });
+    expect(result).toEqual({ name: "web", appId: "app-new", carry: 2, unresolvedEnv: 0 });
   });
 
   it("never reflects a bind's source host path onto the target, and never uses host mounts", async () => {
@@ -624,6 +624,29 @@ describe("ImportExecutorService — post-create setters (L2-APPLY)", () => {
     expect(JSON.stringify(r)).not.toContain("SECRET-ARG"); // argv values never recorded
   });
 
+  it("carries what the source ran: health check, restart policy, run options and deploy hooks, and says so when Tugra refuses one", async () => {
+    const base = fleet();
+    const f: ForeignFleet = {
+      ...base,
+      databases: [],
+      apps: [{ ...base.apps[0], healthcheck: { type: "http", path: "/up", interval: 10 }, restart: "always", sourceExtras: { runOptions: true, hooks: true } } as never],
+    };
+    const h = harness({ fleet: f, appExtras: async () => ({ unmapped: [], runOptions: "--init", hooks: { before: "migrate", after: "warm" } }) });
+    await run(h, f);
+    expect(h.apps.setHealthCheck).toHaveBeenCalledWith("user-1", "app-new", expect.objectContaining({ type: "HTTP", path: "/up", interval: 10 }));
+    expect(h.apps.setRestartPolicy).toHaveBeenCalledWith("user-1", "app-new", "always", undefined);
+    expect(h.apps.setDockerOptions).toHaveBeenCalledWith("user-1", "app-new", "--init");
+    expect(h.apps.setDeployHooks).toHaveBeenCalledWith("user-1", "app-new", "migrate", "warm");
+    expect(lastResult(h).result.postCreate!.applied).toEqual(expect.arrayContaining(["healthcheck", "restartPolicy", "dockerOptions", "deployHooks"]));
+
+    const h2 = harness({ fleet: f, appExtras: async () => ({ unmapped: [], runOptions: "--privileged" }) });
+    h2.apps.setDockerOptions.mockRejectedValue(new Error("--privileged is not allowed"));
+    await run(h2, f);
+    const un = lastResult(h2).result.postCreate!.unmapped as Array<{ field: string; reasonCode?: string }>;
+    expect(un).toEqual(expect.arrayContaining([expect.objectContaining({ field: "dockerOptions", reasonCode: "docker_options_rejected" })]));
+    expect(JSON.stringify(lastResult(h2))).not.toContain("--privileged"); // the option text is never recorded
+  });
+
   it("never auto-applies replicas (setClusterConfig would convert the app to a swarm service) — records it unmapped even with a cluster target", async () => {
     const base = fleet();
     const f: ForeignFleet = { ...base, databases: [], apps: [{ ...base.apps[0], replicas: 3 } as never] };
@@ -930,6 +953,18 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
   const creds = () => ({ user: "app_user", password: PW, rootPassword: undefined, database: "ordersdb" });
   const dbTaskUpdate = (h: ReturnType<typeof harness>) => h.prisma.bulkTask.update.mock.calls.map((c) => c[0].data).find((d: Record<string, unknown>) => d.resourceType === "database");
 
+  it("keeps the name Coolify's container answered to (its uuid) as a network alias of the Tugra database", async () => {
+    const f = dbFleet({ hostInternal: "db-1" });
+    const h = harness({ fleet: f, dbCreds: creds });
+    await run(h, f);
+    expect(h.dbs.setNetworkAliases).toHaveBeenCalledWith("user-1", "db-new", ["db-1"]);
+    h.dbs.setNetworkAliases.mockClear();
+    const g = dbFleet({ hostInternal: "orders-host" }); // a host name that is no resource uuid is left to the env rewrite
+    const h2 = harness({ fleet: g, dbCreds: creds });
+    await run(h2, g);
+    expect(h2.dbs.setNetworkAliases).not.toHaveBeenCalled();
+  });
+
   it("creates through createForImport with the PRESERVED credentials, the verbatim image and the host port (no fresh mint)", async () => {
     const f = dbFleet();
     const h = harness({ fleet: f, dbCreds: creds });
@@ -951,7 +986,7 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     });
     const upd = dbTaskUpdate(h);
     expect(upd).toEqual(expect.objectContaining({ status: "DONE", resourceType: "database", resourceId: "db-new" }));
-    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", credentialsCarried: true, imageCarried: true, hostPortCarried: true });
+    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: 2, credentialsCarried: true, imageCarried: true, hostPortCarried: true });
     expect(upd.output).toBeUndefined();
   });
 
@@ -1038,7 +1073,7 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     expect(input.password).toMatch(/^[A-Za-z0-9_-]{32}$/);
     const upd = dbTaskUpdate(h);
     expect(upd.status).toBe("DONE");
-    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", credentialsCarried: false, imageCarried: true });
+    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: 2, credentialsCarried: false, imageCarried: true });
     expect(upd.output).toMatch(/fresh password minted/);
     expect(JSON.stringify(upd)).not.toContain(input.password);
   });
@@ -1058,7 +1093,7 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     expect(h.dbs.create).toHaveBeenCalledWith("user-1", expect.objectContaining({ name: "orders", engine: "POSTGRES", version: "16" }));
     const upd = dbTaskUpdate(h);
     expect(upd.status).toBe("DONE");
-    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", credentialsCarried: false });
+    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: 2, credentialsCarried: false });
     expect(upd.output).toBe("DB credentials not carried — fresh password minted; rewire the app DB_PASSWORD");
   });
 

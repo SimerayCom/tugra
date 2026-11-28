@@ -1125,6 +1125,25 @@ describe("give back after Coolify's leftovers were cleaned up", () => {
   });
 });
 
+describe("the restart policy Coolify gave a container is the one Tugra's copy runs with", () => {
+  it("an app that Coolify ran with `always` is started with `always`, one with the default keeps the default", async () => {
+    const t = build({ apps: [{ ...data, restart: "always" }] });
+    await swapOk(t);
+    expect(t.box.restartPolicies.get(data.appId)).toBe("always");
+    const d = build();
+    await swapOk(d);
+    expect(d.box.restartPolicies.get(data.appId)).toBe("unless-stopped"); // Tugra stores no override for its own default
+  });
+  it("a refusal of the setting never stops the swap", async () => {
+    const t = build({ apps: [{ ...data, restart: "no" }] });
+    t.box.setRestartPolicy = async () => {
+      throw new Error("refused");
+    };
+    const v = await swapOk(t);
+    expect(v.status).toBe("SWAPPED");
+  });
+});
+
 describe("an interrupted swap or give-back", () => {
   it("an error inside the swap reverses by itself: FAILED swap_error with Coolify running again, not SWAPPING with Coolify stopped", async () => {
     const t = build();
@@ -1382,5 +1401,40 @@ describe("the exact image the source runs is kept in the records (digest and ver
     const p = await plan(t);
     await t.svc.test(ACTOR, p.id);
     expect(t.box.exactPins).toContainEqual({ kind: "database", id: "db1", image: "postgres:16-alpine", repoDigests: [`postgres@${D2}`], version: "16.4" });
+  });
+});
+
+describe("settings carried onto an import made before this release", () => {
+  const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
+
+  it("an up-to-date import is prepared as before, and the carry is asked once per prepare", async () => {
+    const t = build();
+    const st = await t.svc.runPrepare(ACTOR, ids);
+    expect(st.status).toBe("TESTING");
+    expect(t.box.carryCalls).toEqual([{ runId: "run1", opId: "op1" }]);
+  });
+
+  it("a carry that was done is not a refusal", async () => {
+    const t = build();
+    t.box.carry = { state: "carried" };
+    await expect(t.svc.runPrepare(ACTOR, ids)).resolves.toMatchObject({ status: "TESTING" });
+  });
+
+  it.each(["session", "consent", "source", "blocked", "failed"] as const)("%s: the run is refused before anything is planned or stopped, naming the apps", async (state) => {
+    const t = build();
+    t.box.carry = { state, apps: ["shop-web", "blog"] };
+    await expect(t.svc.runPrepare(ACTOR, ids)).rejects.toMatchObject({ response: { code: "takeover_carry", reason: state, apps: "shop-web, blog" } });
+    expect(t.rows.size).toBe(0);
+    expect(t.box.events.filter((e) => e.startsWith("coolify-proxy") || e.startsWith("bind:"))).toEqual([]);
+  });
+
+  it("a swap on apps that were tested before their settings were carried is refused and stops nothing", async () => {
+    const t = build();
+    await t.svc.runPrepare(ACTOR, ids);
+    t.box.carryPendingCount = 2;
+    await expect(t.svc.runSwap(ACTOR, "run1")).rejects.toMatchObject({ response: { code: "takeover_carry", reason: "stale" } });
+    expect(t.box.events.filter((e) => e.startsWith("coolify-proxy"))).toEqual([]);
+    t.box.carryPendingCount = 0;
+    expect((await t.svc.runSwap(ACTOR, "run1")).status).toBe("SWAPPED");
   });
 });

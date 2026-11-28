@@ -80,6 +80,12 @@ export interface ForeignLimits {
   cpus?: number;
   reserveMemoryMb?: number;
   reserveCpus?: number;
+  /** Total memory + swap (docker `--memory-swap`), MB; -1 = unlimited swap. */
+  memorySwapMb?: number;
+  /** Relative CPU weight (docker `--cpu-shares`). */
+  cpuShares?: number;
+  /** CPU pinning (docker `--cpuset-cpus`, `0-3` / `0,2`). */
+  cpusetCpus?: string;
 }
 
 /** A connected git provider (today: a GitHub App) the source PaaS clones private repos through.
@@ -128,11 +134,12 @@ export interface ForeignApp {
   /** HTTP basic-auth the source gated this app with: USERNAMES ONLY. Passwords are NEVER in the fleet — the
    *  presence of this field tells the apply step to fetch them server-side (`ImportSource.fetchBasicAuthCredentials`),
    *  so a password-gated app is never imported silently public. */
-  basicAuth?: { users: string[] };
+  basicAuth?: { users: string[]; /** The gate cannot be carried: the password cannot be read (an agent session whose consent does not cover it, an API token without `read:sensitive`) or the user name is not on the source row. The plan blocks the app. */ unreadable?: boolean };
   internalHost?: string; // how other apps reach this one on the source (for rewriting their env)
   /** Extra docker network aliases the source gave this app (Coolify `custom_network_aliases`), lower-case host names, possibly
-   *  dotted (`api.internal`). Names only. Tugra aliases are single DNS labels, so the importer carries each as its label form and
-   *  rewrites other apps' env that reference the dotted name. */
+   *  dotted (`api.internal`). Names only. The importer publishes each verbatim as a network alias of the Tugra container, so a connection
+   *  string that holds the source name keeps resolving. The env remap still moves the host of a database or app link to the Tugra name
+   *  where it recognises one; the old name resolves either way. */
   networkAliases?: string[];
   env?: ForeignEnv[];
   volumes?: ForeignVolume[];
@@ -160,7 +167,22 @@ export interface ForeignApp {
   dockerContextPath?: string; // Dokploy docker build context dir (Tugra has baseDirectory only)
   staticSpa?: boolean; // Dokploy isStaticSpa — Tugra's static builds always serve an SPA fallback
   restart?: string;
-  healthcheck?: { type?: "http" | "cmd" | "none"; path?: string; port?: number; command?: string };
+  healthcheck?: {
+    type?: "http" | "cmd" | "none";
+    path?: string;
+    port?: number;
+    command?: string;
+    method?: string;
+    scheme?: "http" | "https";
+    responseText?: string;
+    /** Seconds. */
+    interval?: number;
+    timeout?: number;
+    retries?: number;
+    startPeriod?: number;
+    /** The exact status an HTTP check requires. */
+    expectedStatus?: number;
+  };
   cron?: Array<{ name: string; schedule: string; command: string }>;
   templateSlug?: string; // when it maps to a Tugra app-store template (Coolify service overlap)
   serverRef?: string;
@@ -172,7 +194,7 @@ export interface ForeignApp {
   /** Secret-free MARKER that the source holds label / Dockerfile text for this app. NEVER the text itself.
    *  Set by the source mapper from presence (non-empty) only; read by the executor to decide whether to call
    *  `ImportSource.fetchAppExtras`. Deliberately NOT copied into plan item `proposed`, so planHash is unchanged. */
-  sourceExtras?: { labels?: true; dockerfile?: true };
+  sourceExtras?: { labels?: true; dockerfile?: true; runOptions?: true; hooks?: true };
   /** Fields PRESENT on the source that no Tugra setter carries. Field NAMES + FIXED reasons only, never values.
    *  Feeds the plan-time coverage report. NOT copied into `proposed`; no new `risks`; planHash unchanged. */
   notCarried?: Array<Unmapped & { level: "warn" | "info" }>;

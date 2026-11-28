@@ -250,6 +250,13 @@ export interface DbSpec {
   pgLayout?: PgDataLayout;
   // Custom config file text (see supportsConfigFile). Absent/empty → the run script is byte-identical to today.
   configFile?: string | null;
+  // Extra DNS names the container answers to on the database network (`--network-alias`), beside its own name. Absent/empty → byte-identical.
+  networkAliases?: string[] | null;
+}
+
+/** A name docker accepts as a network alias and that cannot break out of the run line: a valid DNS name, never a reserved `tugra-` / `tugra_` one. */
+export function isDbNetworkAlias(a: string): boolean {
+  return a.length >= 1 && a.length <= 253 && !/^tugra[-_]/i.test(a) && a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
 }
 
 export interface DbVolume {
@@ -586,6 +593,9 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     );
   }
 
+  // The names the source answered to (a Coolify resource uuid, say) stay valid for this container: published as aliases, each validated and quoted.
+  const aliasFlags = (db.networkAliases ?? []).filter(isDbNetworkAlias).map((a) => `--network-alias ${shq(a)}`).join(" ");
+
   const runArgs = [
     "docker run -d",
     `--name ${name}`,
@@ -594,6 +604,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     // in deploy-script.ts (kept inline here to keep this builder dependency-free).
     "--log-driver json-file --log-opt max-size=10m --log-opt max-file=3",
     `--network ${DB_NET}`,
+    aliasFlags,
     `-v ${vol}:${dataMountFor(db.engine, db.pgLayout)}`,
     legacyAnon ? `\${PGANON:+-v \${PGANON}:${PG_PARENT_MOUNT}}` : "",
     extraVolFlags,

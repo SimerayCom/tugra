@@ -2074,6 +2074,9 @@ model Database {
   // must be mounted there. True for a database created with that mount; false = the original /var/lib/postgresql/data mount (every
   // pre-18 database, and a PG 18+ one created before the fix, whose cluster sits in an anonymous volume: see pgDataLayout).
   pgParentMount           Boolean           @default(false)
+  // Extra DNS names the container answers to on the database network (docker --network-alias). A move from Coolify sets the name Coolify's
+  // container answered to (its resource uuid), so a connection string that still holds it keeps resolving. Empty = only the container name.
+  networkAliases          String[]          @default([])
   tags                    String[]          @default([])
   backups                 Backup[]
   baseBackups             BaseBackup[]

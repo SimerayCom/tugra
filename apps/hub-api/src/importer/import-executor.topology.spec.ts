@@ -391,10 +391,10 @@ describe("ImportExecutorService.runCopyApp: network aliases (C17)", () => {
     const h = harness({ fleet: f });
     await h.svc.apply("u1", input(f));
     await flush();
-    expect(h.apps.setNetworkAliases).toHaveBeenCalledWith("u1", "app-web-a", ["api-internal"]);
+    expect(h.apps.setNetworkAliases).toHaveBeenCalledWith("u1", "app-web-a", ["api.internal"]);
     const done = appDone(h);
     expect(done.data.status).toBe("DONE");
-    expect(done.data.result.networkAliases).toEqual([{ from: "api.internal", to: "api-internal" }]);
+    expect(done.data.result.networkAliases).toEqual([{ from: "api.internal", to: "api.internal" }]);
     expect(done.data.result.postCreate.applied).toContain("networkAliases");
   });
 

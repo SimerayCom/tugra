@@ -101,6 +101,18 @@ export interface AlignResult {
   staleApps: number;
 }
 
+/**
+ * What carrying Coolify's settings onto an import made before this release did (see {@link InPlaceWorld.carryBackfill}). `current` / `carried`
+ * = nothing is missing. `blocked` = an app's basic-auth gate could not be carried (`apps` names them), `failed` = a setting could not be written,
+ * `session` / `consent` / `source` = the source could not be read again (the run's session ended, the owner's consent for secrets does not
+ * stand, the source did not answer). Names and counts only.
+ */
+export interface CarryResult {
+  state: "current" | "carried" | "blocked" | "failed" | "session" | "consent" | "source";
+  carried: number;
+  apps: string[];
+}
+
 export type DeployState = "QUEUED" | "RUNNING" | "SUCCESS" | "FAILED" | "unknown";
 
 export interface InPlaceWorld {
@@ -129,6 +141,14 @@ export interface InPlaceWorld {
    * writes nothing. `failed` = it could not be done safely (nothing half-applied is left unrecorded: a retry continues).
    */
   alignDatabaseLogin(userId: string, opId: string, databaseId: string, login: WorldLogin): Promise<AlignResult>;
+  /**
+   * An import made before the move carried what Coolify runs (the basic-auth gate, resource limits, published ports, health check, run options,
+   * deploy hooks, host-name aliases) lacks it on its apps and databases. Set those, through the run's source session, before anything of Coolify's
+   * is stopped; a resource that already has them (or an import made by this release) is not touched. OPTIONAL: a world without it carries nothing.
+   */
+  carryBackfill?(userId: string, runId: string, opId: string): Promise<CarryResult>;
+  /** How many apps and databases of the import are still without what Coolify runs them with (read only, no source needed). OPTIONAL. */
+  carryPending?(opId: string): Promise<number>;
   /** Start Tugra's container for the database on its (aliased) data volume: the database's own provision. */
   runDatabase(userId: string, databaseId: string): Promise<{ ok: boolean }>;
   stopDatabase(userId: string, databaseId: string): Promise<void>;
@@ -152,6 +172,11 @@ export interface InPlaceWorld {
   /** A successful deployment row that stands for the image Coolify built, so the rollback path can run it. Returns its id. */
   createAdoptDeployment(appId: string, commitSha: string | null): Promise<string>;
   dropAdoptDeployment(deploymentId: string): Promise<void>;
+  /**
+   * Give the Tugra app the restart policy Coolify's container ran with (the move changes nothing the container does): `unless-stopped` is Tugra's
+   * own default. A failure is not fatal (the container still starts with the default); the caller does not wait on it. OPTIONAL: a world without it keeps the default.
+   */
+  setRestartPolicy?(userId: string, appId: string, policy: "no" | "always" | "unless-stopped" | "on-failure"): Promise<void>;
   /** Run the adopted version (the app's rollback path: Tugra's env, labels, volumes and health gate). */
   runAdopted(userId: string, appId: string, deploymentId: string): Promise<{ ok: boolean }>;
   /** Tugra's own build of the app (queued); the state is read back with {@link deployState}. */

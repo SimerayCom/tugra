@@ -856,6 +856,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    */
   private async startItem(userId: string, row: Row, items: TakeoverItem[], serverId: string, item: TakeoverItem): Promise<TakeoverFailureCode | null> {
     if (item.kind !== "service") {
+      // the container runs with the restart policy Coolify gave it; best effort (a refusal leaves Tugra's default, which is what Coolify sets too)
+      if (item.container?.restart) await this.world.setRestartPolicy?.(userId, item.appId, item.container.restart).catch(() => undefined);
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
       return r.ok ? null : "exclusive_start_failed";
     }
@@ -1609,6 +1611,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   async runPrepare(userId: string, input: { runId: string; serverId: string; opId: string; rebuild?: readonly string[] }): Promise<RunTakeoverState> {
+    // An import made before the move carried what Coolify runs lacks the gate, limits, ports and the rest on its apps and databases: they are set first,
+    // before anything is tested or stopped, and an app that cannot be given its gate stops the run here (it would be served open to everyone).
+    const carry = await this.world.carryBackfill?.(userId, input.runId, input.opId);
+    if (carry && carry.state !== "current" && carry.state !== "carried") {
+      throw new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason: carry.state, apps: carry.apps.join(", ").slice(0, 200) });
+    }
     let row = await this.rowOfRun(input.runId);
     // a reversed takeover (given back, or one the swap itself put back) is never tested again: the run plans a new one
     const spent = !row || row.status === "GIVEN_BACK" || (row.status === "FAILED" && this.itemsOf(row).some((i) => i.state === "given-back"));
@@ -1626,6 +1634,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return this.exclusive(row.id, async () => {
       const { row: r, server } = await this.acting(userId, row.id);
       if (r.status !== "TESTING") throw new ConflictException("takeover_not_tested");
+      // apps tested before their settings were carried run without them (the gate, limits, ports): the test must be made again on the carried records
+      if ((await this.world.carryPending?.(this.planOf(r).opId)) ?? 0) throw new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason: "stale", apps: "" });
       await this.doSwap(userId, r, server);
       return this.stateOf(await this.rowOf(row.id));
     });

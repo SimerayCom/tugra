@@ -96,7 +96,11 @@ export class InPlaceCutover {
     if ((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") {
       const verify = ctx.stepState("VERIFY");
       if (verify.status !== "PASSED") throw new StepFailure("cutover.verify-not-passed", {}, false);
-      if (!approvalValid(verify.approval, ctx.now())) throw new StepFailure(verify.approval ? "cutover.approval-expired" : "cutover.approval-missing", {}, false);
+      // the owner's "Try again" is the go-ahead for the same reviewed plan (the drift check below refuses any other): an approval that stood when the first
+      // swap began stays good for its clean put-back, so a fix that takes longer than the approval window never strands the run
+      const firstSwapAt = typeof ctx.step.compensation?.inPlaceSwapAt === "string" ? new Date(ctx.step.compensation.inPlaceSwapAt as string) : null;
+      const approved = approvalValid(verify.approval, ctx.now()) || (firstSwapAt !== null && Number.isFinite(firstSwapAt.getTime()) && approvalValid(verify.approval, firstSwapAt));
+      if (!approved) throw new StepFailure(verify.approval ? "cutover.approval-expired" : "cutover.approval-missing", {}, false);
       // the hosts the reviewed takeover served, remembered from the first retry on (a refused plan is given back and must not become the reference)
       const kept = ctx.step.compensation?.inPlaceReviewedHosts;
       const reviewedHosts = Array.isArray(kept) ? (kept as unknown[]).map(String) : activeHosts(st);

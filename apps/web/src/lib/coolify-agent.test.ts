@@ -11,14 +11,15 @@ describe("consent", () => {
   it("ticks the tier-1 classes the import reads and leaves tier 2 (notification tokens) and every class with no reader off", () => {
     const d = defaultClasses();
     expect(d).toEqual(expect.arrayContaining(["env", "shared_env", "db_credentials", "service_compose", "task_command"]));
-    for (const off of ["notification", "git_app_key", "deploy_key", "basic_auth", "s3"]) expect(d).not.toContain(off);
+    for (const off of ["notification", "git_app_key", "deploy_key", "s3"]) expect(d).not.toContain(off);
+    expect(d).toContain("basic_auth"); // a gated app moves with its gate: the password is read by default
   });
 
   it("knows which classes an import reads (the hub's own list), and which a missing one leaves an apply without", () => {
-    for (const c of ["env", "shared_env", "service_compose", "db_credentials", "task_command", "notification"] as const) expect(isReadByImport(c)).toBe(true);
-    for (const c of ["basic_auth", "s3", "git_app_key", "deploy_key"] as const) expect(isReadByImport(c)).toBe(false);
+    for (const c of ["env", "shared_env", "service_compose", "db_credentials", "basic_auth", "task_command", "notification"] as const) expect(isReadByImport(c)).toBe(true);
+    for (const c of ["s3", "git_app_key", "deploy_key"] as const) expect(isReadByImport(c)).toBe(false);
     expect(missingForApply(new Set(defaultClasses()))).toEqual([]);
-    expect(missingForApply(new Set(["env", "service_compose"]))).toEqual(["shared_env", "db_credentials"]);
+    expect(missingForApply(new Set(["env", "service_compose"]))).toEqual(["shared_env", "db_credentials", "basic_auth"]);
   });
 
   it("a grant is only 'in force' while it is active and its window has not run out", () => {
