@@ -117,6 +117,13 @@ describe("appStateOf: one phrase per app, from what was measured", () => {
     expect(appStateOf(it0({ kind: "service", domains: [], members: [{ name: "x", ready: "failed" }] }), "SWAPPED")).toBe("needs_look");
     expect(appStateOf(it0(), "GIVEN_BACK")).toBe("given_back");
   });
+  it("before the switch, an app that shares data with Coolify or waits for its database is checked after the switch, not 'Checking...'; a database is not yet taken over", () => {
+    expect(appStateOf(it0({ exclusive: true, domains: [dom("pending")] }), "TESTING")).toBe("after_switch");
+    expect(appStateOf(it0({ afterSwitch: true, domains: [dom("pending")] }), "TESTING")).toBe("after_switch");
+    expect(appStateOf(it0({ afterSwitch: true, domains: [{ ...live, cert: "pending" }] }), "SWAPPED")).toBe("live_cert");
+    expect(appStateOf(it0({ kind: "database", domains: [] }), "TESTING")).toBe("database_before");
+    expect(appStateOf(it0({ kind: "database", domains: [] }), "SWAPPING")).toBe("database");
+  });
 });
 
 describe("domainEvidence and icon hints read what the hub sends (check, appId, iconKey)", () => {

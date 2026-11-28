@@ -94,7 +94,7 @@ describe("the page of an in-place run is short", () => {
     const rows = await screen.findAllByTestId("in-place-app");
     const byName = Object.fromEntries(rows.map((r) => [within(r).getByRole("strong").textContent, r])) as Record<string, HTMLElement>;
     const state = (n: string) => byName[n].getAttribute("data-state");
-    expect([state("web"), state("shop"), state("bad"), state("blog"), state("old"), state("pg")]).toEqual(["same", "checking", "needs_look", "same", "left_out", "database"]);
+    expect([state("web"), state("shop"), state("bad"), state("blog"), state("old"), state("pg")]).toEqual(["same", "checking", "needs_look", "same", "left_out", "database_before"]);
     expect(within(byName.web).getByText("Same as Coolify")).toBeTruthy();
     expect(within(byName.web).getByText("web.example.com")).toBeTruthy();
     expect(within(byName.shop).getByText("Checking...")).toBeTruthy();
@@ -102,7 +102,8 @@ describe("the page of an in-place run is short", () => {
     expect(within(byName.blog).getByText("Rebuilt with Tugra and verified")).toBeTruthy(); // a rebuild is said as secondary text
     expect(within(byName.web).queryByText(/Reused the image/)).toBeNull(); // the default is not said
     expect(within(byName.old).getByText("Left out of the move")).toBeTruthy();
-    expect(within(byName.pg).getByText("Database, taken over on its own data")).toBeTruthy();
+    // before the switch Coolify still runs it: not "taken over" yet
+    expect(within(byName.pg).getByText("Database, switches with the server on the same data")).toBeTruthy();
     expect(screen.queryByTestId("in-place-rollup")).toBeNull();
   });
 

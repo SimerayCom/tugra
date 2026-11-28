@@ -120,6 +120,8 @@
   "app": {
     "left_out": "Left out of the move",
     "checking": "Checking...",
+    "after_switch": "Checked right after the switch (it shares data with Coolify, so it does not run beside it)",
+    "database_before": "Database, switches with the server on the same data",
     "same": "Same as Coolify",
     "needs_look": "Needs a look",
     "switching": "Switching...",

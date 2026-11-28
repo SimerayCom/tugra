@@ -148,6 +148,8 @@ export function rowsOf(v: Pick<RunInPlaceView, "items">): Array<{ item: Takeover
 export type AppState =
   | "left_out" // not part of the takeover (the issue lines say why)
   | "checking" // started beside Coolify, not yet judged the same
+  | "after_switch" // shares data with Coolify's copy or uses a database switched with it: not run beside Coolify, tested right after the switch
+  | "database_before" // a database before the switch: Coolify still runs it, it switches with the server on the same data
   | "same" // every domain answers like Coolify's copy
   | "needs_look" // a domain answers differently, a rebuild or a database check failed
   | "switching" // the ports are being handed over
@@ -162,6 +164,8 @@ export type AppState =
 export const APP_STATE_KEY: Record<AppState, string> = {
   left_out: "inPlaceRun.app.left_out",
   checking: "inPlaceRun.app.checking",
+  after_switch: "inPlaceRun.app.after_switch",
+  database_before: "inPlaceRun.app.database_before",
   same: "inPlaceRun.app.same",
   needs_look: "inPlaceRun.app.needs_look",
   switching: "inPlaceRun.app.switching",
@@ -198,22 +202,27 @@ const SWITCHED: ReadonlySet<TakeoverStatus> = new Set(["SWAPPED", "VERIFIED"]);
 export function appStateOf(item: TakeoverItemView, takeover: TakeoverStatus): AppState {
   if (item.skipped) return "left_out";
   if (takeover === "GIVEN_BACK" || takeover === "GIVING_BACK") return "given_back";
+  const switched = SWITCHED.has(takeover);
   if (item.kind === "database") {
     if (item.verify?.state === "failed") return "needs_look";
-    return item.verify?.state === "ok" ? "database_checked" : "database";
+    if (item.verify?.state === "ok") return "database_checked";
+    // before the switch Coolify still runs the database: it is not "taken over" yet
+    return switched || takeover === "SWAPPING" ? "database" : "database_before";
   }
   if (item.kind === "service") {
     if (item.members?.some((m) => m.ready === "failed" || m.verify?.state === "failed")) return "needs_look";
     return "service";
   }
   if (item.domains.length === 0) return "no_site";
-  const switched = SWITCHED.has(takeover);
   if (item.domains.some((d) => d.tempCheck === "failed" || (switched && (d.finalCheck === "failed" || d.cert === "failed")))) return "needs_look";
   if (switched) {
     if (item.domains.every((d) => d.finalCheck === "ok")) return item.domains.every((d) => d.cert === "issued") ? "live" : "live_cert";
     return "switching";
   }
   if (takeover === "SWAPPING") return "switching";
+  // an app that shares data with Coolify's copy, or talks to a database switched with it, is never run beside Coolify: it is not "checking",
+  // it is tested right after the switch
+  if (item.exclusive || item.afterSwitch) return "after_switch";
   return item.domains.every((d) => d.tempCheck === "ok") ? "same" : "checking";
 }
 
