@@ -51,7 +51,8 @@ const fakeRelease = (undo = { changed: 0, failed: 0 }, workers: WorkerVerify | n
   const run = jest.fn(async (_ctx?: unknown, _opts?: { retry?: boolean }) => ({ workersStarted: 1, workersFailed: 0, autoDeployRestored: 1 }));
   const undoFn = jest.fn(async () => undo);
   const verify = jest.fn(async () => workers);
-  return { release: { run, undo: undoFn, verify } as unknown as PostPonrRelease, run, undo: undoFn, verify };
+  const releaseSettings = jest.fn(async () => 0);
+  return { release: { run, undo: undoFn, verify, releaseSettings } as unknown as PostPonrRelease, run, undo: undoFn, verify, releaseSettings };
 };
 const observeWith = (rig: Rig, release?: PostPonrRelease) => new ObserveHandler(rig.registry, rig.cutover, rig.world as unknown as CutoverWorld, rig.net as never, release);
 
@@ -151,6 +152,8 @@ describe("OBSERVE and FINALIZE release what was held until after the point of no
     const fin = new FinalizeHandler(rig.registry, rig.cutover, rig.world as unknown as CutoverWorld, f.release);
     expect((await rig.driver.drive(fin)).status).toBe("PASSED");
     expect(f.run).toHaveBeenCalledTimes(1);
+    // and the carried tasks and backups are switched on at the end of the move at the latest
+    expect(f.releaseSettings).toHaveBeenCalledTimes(1);
   });
 
   it("without a release (a world that has none) both steps behave exactly as before", async () => {
