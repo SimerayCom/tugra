@@ -1397,6 +1397,7 @@
     "release_workers-started": "Started {count} workers that were held until after the cutover.",
     "release_worker-failed": "The worker {name} did not start. Start it from its app page.",
     "release_auto-deploy-restored": "Push-to-deploy is on again for {count} apps.",
+    "release_commit-pins-released": "{count} git apps were first built from the commit the source ran. They follow their branch again, so the next push deploys as before.",
     "release_webhooks-repoint": "{count} apps now deploy on a git push here. Remove the push webhook at the source (its GitHub App or repository webhook) so a push does not deploy twice. For apps without a connected git source, point the repository webhook at the app's Tugra webhook URL.",
     "observe_workers-not-running": "{count} workers did not come up after the cutover: {workers}. Start them from their app pages, then retry the step.",
     "observe_workers-starting": "{count} workers are still starting: {workers}.",

@@ -90,6 +90,10 @@ export interface CoolifyApp {
   build_pack?: string | null; // nixpacks | railpack | static | dockerfile | dockercompose | dockerimage
   git_repository?: string | null; // may be the placeholder "coollabsio/coolify" for image/inline-dockerfile apps
   git_branch?: string | null;
+  /** Coolify's own commit pin of the app (`HEAD` = none). */
+  git_commit_sha?: string | null;
+  /** The commit Coolify's last finished deployment of the app built (read from its deployments, not a column of the row). */
+  running_commit?: string | null;
   docker_registry_image_name?: string | null;
   docker_registry_image_tag?: string | null;
   dockerfile_location?: string | null;
@@ -372,6 +376,24 @@ export function isGithubAppRepo(repo: string): boolean {
   const r = repo.trim();
   if (/^(https?:\/\/|git@|ssh:\/\/)/i.test(r)) return false;
   return /^[\w.-]+\/[\w.-]+$/.test(r);
+}
+
+/** A full or abbreviated hex commit id, lower-cased; null for anything else (`HEAD`, a branch name, an empty value). */
+export function gitSha(v: unknown): string | null {
+  return typeof v === "string" && /^[0-9a-fA-F]{7,40}$/.test(v.trim()) ? v.trim().toLowerCase() : null;
+}
+
+/**
+ * Pure: the commit of the newest FINISHED deployment of an application (its production, never a pull-request preview) in Coolify's
+ * `GET /deployments/applications/{uuid}` answer (`{ count, deployments }`, newest first, or a bare list). Null when none can be named.
+ */
+export function runningCommitOf(raw: unknown): string | null {
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { deployments?: unknown }).deployments) ? (raw as { deployments: unknown[] }).deployments : [];
+  const rows = list.filter((d): d is Record<string, unknown> => !!d && typeof d === "object");
+  const newest = (d: Record<string, unknown>) => (typeof d.created_at === "string" ? Date.parse(d.created_at) : NaN);
+  const finished = rows.filter((d) => d.status === "finished" && (d.pull_request_id === undefined || d.pull_request_id === null || Number(d.pull_request_id) === 0) && gitSha(d.commit));
+  finished.sort((a, b) => (newest(b) || 0) - (newest(a) || 0));
+  return finished.length ? gitSha(finished[0].commit) : null;
 }
 
 /** Whether the app actually builds from a real git repository (filters out Coolify's dockerimage placeholder). */
@@ -761,6 +783,9 @@ export function mapApplication(
       ? {
           url: normalizeGitUrl(app.git_repository!, app.source_type),
           branch: app.git_branch ?? undefined,
+          // R36: the commit the move builds first. Coolify's own pin when it has one (kept), else the commit its last finished deployment built
+          // (the code running now; the move releases that pin once it is done, so a later push deploys the branch again, as on Coolify)
+          ...(gitSha(app.git_commit_sha) ? { commit: gitSha(app.git_commit_sha)! } : gitSha(app.running_commit) ? { runningCommit: gitSha(app.running_commit)! } : {}),
           dockerfilePath: app.dockerfile_location ?? undefined,
           baseDirectory: app.base_directory ?? undefined,
           // `source_type` names the git source's model (4.7); older rows do not carry it and fall back to GitHub. It decides only for a

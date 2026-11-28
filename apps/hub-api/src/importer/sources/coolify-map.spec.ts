@@ -28,6 +28,7 @@ import { isSensitiveVisible } from "./coolify-sensitive";
 import { planImport } from "../import-planner";
 import { foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes } from "../apply-map";
 import { extractAppVolumes } from "./coolify.source";
+import { gitSha, runningCommitOf } from "./coolify-map";
 
 describe("normalizeGitUrl", () => {
   it("normalizes a bare owner/repo (Coolify GitHub-App form) to a clone URL", () => {
@@ -920,5 +921,45 @@ describe("R34: an application's Coolify file mounts", () => {
   it("an app with no file mounts has no row", () => {
     const app = mapApplication({ uuid: "a", name: "x", build_pack: "dockerimage", docker_registry_image_name: "nginx" }, { envs: [], volumes: extractAppVolumes({ persistent_storages: [], file_storages: [] }), serverRef: "s" });
     expect((app.notCarried ?? []).map((n) => n.field)).not.toContain("fileMounts");
+  });
+});
+
+describe("R36: a git app is first built from the commit Coolify runs", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const older = "fedcba9876543210fedcba9876543210fedcba98";
+  it("takes the newest FINISHED production deployment's commit (never a preview, a failed or a running one)", () => {
+    expect(
+      runningCommitOf({
+        count: 4,
+        deployments: [
+          { status: "in_progress", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pull_request_id: 0, created_at: "2026-11-28T10:00:00Z" },
+          { status: "finished", commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", pull_request_id: 12, created_at: "2026-11-28T09:00:00Z" },
+          { status: "failed", commit: "cccccccccccccccccccccccccccccccccccccccc", pull_request_id: 0, created_at: "2026-11-28T08:00:00Z" },
+          { status: "finished", commit: older, pull_request_id: 0, created_at: "2026-11-01T08:00:00Z" },
+          { status: "finished", commit: sha.toUpperCase(), pull_request_id: 0, created_at: "2026-11-27T08:00:00Z" },
+        ],
+      }),
+    ).toBe(sha);
+    expect(runningCommitOf([{ status: "finished", commit: "HEAD", pull_request_id: 0 }])).toBeNull();
+    expect(runningCommitOf({ message: "nope" })).toBeNull();
+    expect(gitSha("HEAD")).toBeNull();
+  });
+
+  it("the running commit (or Coolify's own pin) rides on the app's git source, and stays out of the plan and its hash", () => {
+    const row = { uuid: "app-g", name: "api", build_pack: "nixpacks", git_repository: "https://github.com/o/api.git", git_branch: "main" };
+    const plain = mapApplication(row, { envs: [], volumes: [], serverRef: "s" });
+    const running = mapApplication({ ...row, running_commit: sha }, { envs: [], volumes: [], serverRef: "s" });
+    const pinned = mapApplication({ ...row, git_commit_sha: older, running_commit: sha }, { envs: [], volumes: [], serverRef: "s" });
+    expect(plain.git?.runningCommit).toBeUndefined();
+    expect(running.git).toMatchObject({ runningCommit: sha });
+    expect(running.git?.commit).toBeUndefined();
+    // Coolify's own pin wins and is kept for good
+    expect(pinned.git).toMatchObject({ commit: older });
+    expect(pinned.git?.runningCommit).toBeUndefined();
+    const fleet = (a: ReturnType<typeof mapApplication>) => ({ servers: [], apps: [a], databases: [], services: [], volumes: [], sharedEnv: [], warnings: [] });
+    const h = planImport(fleet(plain), { sourceKind: "coolify" }).planHash;
+    expect(planImport(fleet(running), { sourceKind: "coolify" }).planHash).toBe(h);
+    expect(planImport(fleet(pinned), { sourceKind: "coolify" }).planHash).toBe(h);
+    expect(JSON.stringify(planImport(fleet(running), { sourceKind: "coolify" }).items)).not.toContain(sha);
   });
 });

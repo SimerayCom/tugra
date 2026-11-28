@@ -439,7 +439,7 @@ export class ImportExecutorService {
         const ackedCodes = new Set(item.risks.filter((r) => isAcked(input.acks, item.itemRef, r.code)).map((r) => r.code));
         if (reconciles && eff) runners.set(task.id, () => this.runReconcile(task.id, userId, eff, tree.envByItemRef?.get(item.itemRef)));
         else if (runnable && service) runners.set(task.id, () => this.runCopyService(task.id, source, service, userId, targetServerId, input.sourceKind, environmentId, choice));
-        else if (runnable && app) runners.set(task.id, () => this.runCopyApp(task.id, source, app, userId, targetServerId, input.sourceKind, environmentId, gitSourceByRef, ackedCodes, gitLinks, eff, imagePins[item.itemRef]));
+        else if (runnable && app) runners.set(task.id, () => this.runCopyApp(task.id, source, app, userId, targetServerId, input.sourceKind, environmentId, gitSourceByRef, ackedCodes, gitLinks, eff, imagePins[item.itemRef], opts.inPlace === true));
         else if (runnable && db) runners.set(task.id, () => this.runCreateDb(task.id, source, db, userId, targetServerId, environmentId, eff, imagePins[item.itemRef], opts.inPlace === true));
       }
       await this.audit.log({
@@ -860,7 +860,7 @@ export class ImportExecutorService {
     }
   }
 
-  private async runCopyApp(taskId: string, source: ImportSource, app: ForeignApp, userId: string, targetServerId: string, sourceKind: RemoteSourceKind, environmentId?: string, gitSourceByRef: ReadonlyMap<string, string> = new Map(), ackedCodes: ReadonlySet<string> = new Set(), gitLinks: ReadonlyMap<string, GitLinkRow> = new Map(), eff?: EffectiveItem, exactImage?: string): Promise<void> {
+  private async runCopyApp(taskId: string, source: ImportSource, app: ForeignApp, userId: string, targetServerId: string, sourceKind: RemoteSourceKind, environmentId?: string, gitSourceByRef: ReadonlyMap<string, string> = new Map(), ackedCodes: ReadonlySet<string> = new Set(), gitLinks: ReadonlyMap<string, GitLinkRow> = new Map(), eff?: EffectiveItem, exactImage?: string, inPlace = false): Promise<void> {
     if (!(await this.claim(taskId))) return;
     try {
       const fetched = await source.fetchSecrets(app.sourceRef); // real env values (server-side only)
@@ -934,6 +934,8 @@ export class ImportExecutorService {
       // command, replicas). Same best-effort contract as setVolumes: a setter failure NEVER reaches the outer catch.
       const extras = await this.readExtras(source, app); // never throws; secret text stays in memory, source → setter
       const postCreate = await this.applyPostCreateConfig(userId, created.id, app, targetServerId, extras);
+      // R36: the first build is the commit the source runs, not the branch head of move day (never for an in-place takeover: nothing is built)
+      const pin = inPlace ? undefined : await this.applyCommitPin(userId, created.id, app);
       // Ingress beyond create's one primary domain + guessed port (extra domains, path routing, compose service
       // domains, raw published ports). Same best-effort, never-throw contract as applyPostCreateConfig.
       const ingress = await this.applyIngress(userId, created.id, app, source);
@@ -959,7 +961,7 @@ export class ImportExecutorService {
       const envNote = notCarriedKeys.length ? `env not carried (acknowledged): ${keyList(notCarriedKeys, 20)}` : undefined;
       const git = link ? await this.gitOutcome(created.id, link) : undefined;
       const aliasNote = alias && !alias.applied ? `container alias not applied: ${alias.reason}` : undefined;
-      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note].filter(Boolean).join("; ") || undefined;
+      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, pin?.note].filter(Boolean).join("; ") || undefined;
       await this.prisma.bulkTask.update({
         where: { id: taskId },
         data: {
@@ -967,13 +969,33 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(pin?.commit ? { commitPin: { commit: pin.commit, release: pin.release } } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
       });
     } catch (e) {
       await this.prisma.bulkTask.update({ where: { id: taskId }, data: { status: "FAILED", output: msg(e), finishedAt: new Date() } });
+    }
+  }
+
+  /**
+   * R36: pin a git app's builds to the commit the source runs (its own commit pin, kept for good, or the commit of its last finished
+   * deployment, which the run releases once the move is done so a push deploys the branch again). Best-effort like the other setters:
+   * NEVER throws; a failure is a fixed note and the app builds the branch head.
+   */
+  private async applyCommitPin(userId: string, appId: string, app: ForeignApp): Promise<{ commit?: string; release: boolean; note?: string } | undefined> {
+    const sha = app.git?.commit ?? app.git?.runningCommit;
+    if (!sha || !app.git?.url || !/^[0-9a-f]{7,40}$/.test(sha)) return undefined;
+    const release = !app.git.commit;
+    try {
+      // the column only (the app was just created from this git source): nothing else of its source changes
+      const r = await this.prisma.application.updateMany({ where: { id: appId, source: { in: ["GIT", "COMPOSE"] }, gitUrl: { not: null } }, data: { gitCommit: sha } });
+      if (r.count !== 1) throw new Error("not a git app");
+      void userId;
+      return { commit: sha, release, note: release ? `git: the first build is commit ${sha.slice(0, 12)}, the one the source runs; the branch is followed again after the move` : `git: builds are pinned to commit ${sha.slice(0, 12)}, as on the source` };
+    } catch {
+      return { release, note: "git: the commit the source runs could not be pinned, so the first build is the branch head" };
     }
   }
 

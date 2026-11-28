@@ -110,7 +110,18 @@ export interface ForeignApp {
   image?: string;
   imageOrigin?: ImageOrigin;
   registry?: { host: string; secretRef?: string }; // private registry the image is pulled from
-  git?: { url: string; branch?: string; dockerfilePath?: string; baseDirectory?: string; composePath?: string; provider?: string }; // composePath = the compose FILE's path within the repo (kind "compose" only; NOT a build-context dir); provider "github" = a private GitHub-App repo (needs a connected GitSource to clone)
+  git?: {
+    url: string;
+    branch?: string;
+    dockerfilePath?: string;
+    baseDirectory?: string;
+    composePath?: string;
+    provider?: string;
+    /** The source's own commit pin (Coolify `git_commit_sha`): every build uses it, before and after the move. */
+    commit?: string;
+    /** The commit the source runs now (its last finished deployment): the move builds it first, then the branch again (R36). */
+    runningCommit?: string;
+  }; // composePath = the compose FILE's path within the repo (kind "compose" only; NOT a build-context dir); provider "github" = a private GitHub-App repo (needs a connected GitSource to clone)
   buildCommand?: string;
   startCommand?: string;
   installCommand?: string;

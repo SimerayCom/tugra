@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A copied git app is first built from the commit Coolify runs.** The import reads the commit of the app's last finished Coolify
+  deployment and builds that, not whatever the branch holds on move day; once the move is past the point of no return the pin is released
+  so the next push deploys the branch as before (a commit pinned in Coolify itself stays pinned). The import result names the commit.
 - **An app's Coolify file mounts are no longer dropped without a word.** A directory mount is now carried like the bind it is, so its
   files are copied with the data. A single-file mount (a config file, a credentials file) is kept by Coolify as text and is not carried
   yet: the plan names each one so the owner adds it to the Tugra app before it goes live.

@@ -12,6 +12,9 @@ import {
   coolifyEngine,
   coolifyNeedsSettings,
   containerPrefixKnown,
+  gitSha,
+  hasRealGit,
+  runningCommitOf,
   withServerDetail,
   decodeCoolifyDockerfile,
   decodeCoolifyLabels,
@@ -203,6 +206,8 @@ export class CoolifySource implements ImportSource {
         : tryGet<CoolifyService>(`/services/${s.uuid}`, s, `service ${s.name ?? s.uuid}`),
     );
 
+    // R36: how many git apps' running commit could not be read (one warning for all, never one per app)
+    const commitUnread = { n: 0 };
     const apps = await mapLimit(listedApps, DISCOVER_CONCURRENCY, async (a) => {
       // The per-app reads are independent → fetch them together. The env read is NOT routed through tryGet: a
       // failure must leave `envReport` ABSENT (never an empty, "clean" report) and say so with a fixed warning.
@@ -216,13 +221,14 @@ export class CoolifySource implements ImportSource {
       };
       const [envs, vols] = await Promise.all([readEnvs(), tryGet<unknown>(`/applications/${a.uuid}/storages`, [], `storage for ${a.name ?? a.uuid}`)]);
       // After the two parallel reads, so a worker never has more than the two in flight (the Coolify API is rate limited).
-      const withSettings = await this.readAppSettings(a, warnings);
+      const withSettings = await this.readRunningCommit(await this.readAppSettings(a, warnings), commitUnread);
       envsByResource[a.uuid] = extractEnvs(envs ?? []);
       // Key NAMES + reason codes only (values are inspected in memory by the classifier and dropped at once).
       if (envs !== undefined) envReportByResource[a.uuid] = buildEnvReport(envs);
       volumesByResource[a.uuid] = extractAppVolumes(vols);
       return withSettings;
     });
+    if (commitUnread.n) warnings.push(`could not read the running commit of ${commitUnread.n} git app(s) — they are built from the branch head, which may be newer than what Coolify runs`);
 
     // Scheduled database backups (read-only GET per database; Redis-family engines have none in Coolify) and the S3 storages that name their
     // targets. A failed backup read is counted in ONE warning (an unread schedule would otherwise look like "no backup"); the S3 list is
@@ -319,6 +325,24 @@ export class CoolifySource implements ImportSource {
    * A failed read keeps the list row and says so: a static site would otherwise be planned as a started process, and an app with a
    * custom prefix would be looked for under its uuid on the source host, silently.
    */
+  /**
+   * R36: the commit a git app's last finished Coolify deployment built (what runs now), so the move's first build is that commit, not the
+   * branch head of move day. Only for an app that builds from a real repository and has no commit pin of its own. An unreadable answer
+   * (an older Coolify without the endpoint, a refused read) leaves it unknown and is counted.
+   */
+  private async readRunningCommit(a: CoolifyApp, unread: { n: number }): Promise<CoolifyApp> {
+    if (!hasRealGit(a) || a.build_pack === "dockerimage" || gitSha(a.git_commit_sha)) return a;
+    try {
+      const raw = await this.client.get<unknown>(`/deployments/applications/${encodeURIComponent(a.uuid)}?skip=0&take=20`);
+      const commit = runningCommitOf(raw);
+      if (!commit) return a;
+      return { ...a, running_commit: commit };
+    } catch {
+      unread.n++;
+      return a;
+    }
+  }
+
   private async readAppSettings(a: CoolifyApp, warnings: string[]): Promise<CoolifyApp> {
     const known = appStaticFlags(a);
     const needsStatic = coolifyNeedsSettings(a) && (known.isStatic === undefined || known.isSpa === undefined);

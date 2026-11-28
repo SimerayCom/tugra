@@ -24,6 +24,8 @@ export interface ReleaseReport {
   workersStarted: number;
   workersFailed: number;
   autoDeployRestored: number;
+  /** R36: git apps whose first build was pinned to the commit the source ran and now follow their branch again (absent when none). */
+  commitPinsReleased?: number;
 }
 
 /** Where the held workers stand after the release (see {@link PostPonrRelease.verify}). Names, never ids. */
@@ -114,6 +116,19 @@ export class PostPonrRelease {
       if (report.autoDeployRestored > 0) {
         await ctx.emit({ level: "info", code: "release.auto-deploy-restored", params: { count: report.autoDeployRestored } });
         await ctx.emit({ level: "warn", code: "release.webhooks-repoint", params: { count: report.autoDeployRestored } });
+      }
+    }
+    // 3) R36: the commit pin the import set so the first build was the code the source ran. Released once, after the point of no return
+    // (a later build follows the branch, as on the source). Only a pin still holding that very commit is cleared: one the owner changed stays.
+    if (this.port.commitPins && this.port.releaseCommitPin) {
+      let released = 0;
+      for (const p of await this.port.commitPins(userId, run.opId)) {
+        await ctx.assertLease();
+        if (await this.port.releaseCommitPin(userId, p.appId, p.commit)) released++;
+      }
+      if (released > 0) {
+        report.commitPinsReleased = released;
+        await ctx.emit({ level: "info", code: "release.commit-pins-released", params: { count: released } });
       }
     }
     return report;

@@ -239,7 +239,9 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
       source: build.source,
       buildType: build.buildType ?? null,
       image: app.image ?? null,
-      git: app.git ?? null,
+      // the commit fields stay out of the plan (and its hash): the running commit changes with every deploy at the source, and a plan bound by a run
+      // must read the same until the source's configuration changes
+      git: app.git ? gitOfPlan(app.git) : null,
       domain: domains.find((d) => d.primary)?.host ?? domains[0]?.host ?? null,
       ports: app.ports ?? [],
       envCount: (app.env ?? []).length, // count only — values are never in the plan
@@ -252,6 +254,12 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
     risks,
     dependsOn,
   };
+}
+
+/** An app's git source as the plan shows it: everything but the commit the move builds first. */
+function gitOfPlan(g: NonNullable<ForeignApp["git"]>): Omit<NonNullable<ForeignApp["git"]>, "commit" | "runningCommit"> {
+  const { commit: _c, runningCommit: _r, ...rest } = g;
+  return rest;
 }
 
 /** Env risk codes. `unresolved` and `key.invalid` are ACKABLE blockers (see ImportApplySchema.acks); `tokenReadOnly` and `consentRequired` never are. */
