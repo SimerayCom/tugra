@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Coolify can no longer start a second copy of a moved app.** At an in-place switch Tugra switches off, through Coolify's API with the move's
+  token, git-push auto-deploy of every moved app and the scheduled tasks and database backups of every moved resource (recorded first, turned
+  on again on give-back), and puts a small guard on the server that stops any Coolify container of a moved resource the moment Coolify starts
+  it (a push deploy, a Start or Redeploy) and raises a named alert. Without a token that may change settings the page says what stays on in
+  Coolify; the guard still stands. A database Coolify backs up and Tugra does not blocks the switch until Tugra's backup is on.
+- **Never two writers at the switch.** A recorded Coolify container that is gone or was replaced is never taken as stopped (the test is put
+  back and done again); right before Tugra's copy starts on the data, and right after, no other container may write to it, by name. Every
+  app tested next to Coolify's copy has Coolify's copy stopped once Tugra serves it, and an app whose variables say it sends mail or runs jobs,
+  or that is a live client of a switched database (by address, public port or alias), is switched instead of run alongside. A give-back proves
+  Tugra's copy stopped before Coolify's starts, and names what still runs when it did not.
+- **The switch checks the whole server first.** A Coolify app outside the move that serves a domain, a preview, a deploy in progress, a
+  container connected to a switched database, a switched app using a left-out database and a host port held by another container each block
+  the switch by name before anything stops. A public database's `<uuid>-proxy` is stopped with the apps and started again on give-back.
+- **Coolify's cleanup can never delete the data Tugra runs on.** Every Coolify volume an in-place takeover aliases is kept in use by a pin
+  (checked at the switch, removed on give-back), and the cleanup pins any such volume before it removes Coolify's containers, or removes
+  nothing. A digest-pinned database image already on the server is no longer pulled at start, an app started at the switch is waited for
+  before its domains are judged, and Try again after a database login failure reads the login again.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup
