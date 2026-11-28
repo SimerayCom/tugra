@@ -65,6 +65,29 @@
     "field": { "source": "From", "target": "To", "reason": "Reason", "archiveUntil": "Old copy kept until" },
     "link": { "openApp": "Open app" }
   },
+  "migrationRun": {
+    "aServer": "a server",
+    "waiting": {
+      "title": "Tugra needs you — {server}",
+      "approval": "Moving {server} off Coolify waits for your approval. Open the run, check what it shows and approve to go on. Until then nothing on {server} changes.",
+      "operator": "Moving {server} off Coolify waits for you: the run page says what to do. Until then nothing on {server} changes.",
+      "session": "Moving {server} off Coolify waits: Tugra's read access to Coolify ended. Open the campaign and press Reconnect."
+    },
+    "failed": { "title": "Move stopped — {server}", "summary": "Moving {server} off Coolify stopped. Open the run: it says what is serving now and offers Try again or Give back." },
+    "stuck": { "title": "Still waiting for you — {server}", "summary": "Moving {server} off Coolify has been waiting for you for a long time. Open the run to go on." },
+    "completed": { "title": "Server moved — {server}", "summary": "{server} now runs on Tugra." },
+    "held": {
+      "title": "Campaign stopped — {campaign}",
+      "run-failed": "The campaign does not start the next server: {server} stopped and needs you.",
+      "run-paused": "The campaign does not start the next server: {server} is paused.",
+      "run-ended": "The campaign does not start the next server: {server} was given back to Coolify. Open the campaign to make a new run for it or to leave it on Coolify and go on.",
+      "dry-run-pending": "The campaign waits for you to start the real move of {server} after its check.",
+      "start-refused": "Tugra could not start {server}. Open the campaign: it says why and what to press.",
+      "other": "The campaign does not start the next server. Open the campaign to see why."
+    },
+    "field": { "server": "Server", "campaign": "Campaign" },
+    "link": { "openRun": "Open the run", "openCampaign": "Open the campaign" }
+  },
   "backup": {
     "failed": { "title": "Backup failed — {db}", "summary": "A backup of {db} failed." },
     "succeeded": { "title": "Backup succeeded — {db}", "summary": "A backup of {db} completed." },

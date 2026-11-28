@@ -58,6 +58,7 @@ import {
 } from "./run-contract";
 import {
   DRIVABLE_STATUSES,
+  SESSION_EXPIRED_CODE,
   WAIT_SINCE_KEY,
   clampPollMs,
   evaluateApproval,
@@ -614,7 +615,7 @@ export class RunEngineService implements OnModuleDestroy {
     if (changed) {
       const code = wait.kind === "approval" ? "step.waiting-approval" : wait.code;
       await this.emit(run.id, { level: "info", code: "step.waiting", stepKey: key, params: { kind: wait.kind, reason: code } });
-      if (!manual) await this.sink.notify(run.teamId, { runId: run.id, kind: "waiting", mode: run.mode as RunMode, stepKey: key, code }).catch(() => undefined);
+      if (!manual) await this.sink.notify(run.teamId, { runId: run.id, kind: "waiting", mode: run.mode as RunMode, stepKey: key, code, waitKind: code === SESSION_EXPIRED_CODE ? "session" : wait.kind }).catch(() => undefined);
     }
     if (!manual && run.status !== "WAITING" && !(await this.setStatus(run, "WAITING", {}))) return { kind: "advance" }; // an abort/reverse won
     return { kind: "idle" };

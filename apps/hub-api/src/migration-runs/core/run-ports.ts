@@ -71,6 +71,8 @@ export interface RunNotification {
   mode: RunMode;
   stepKey: string | null;
   code: string | null;
+  /** `waiting` only: what the step waits for (`approval`, `operator`, `session`, `timer`, ...). */
+  waitKind?: string;
 }
 
 /** Nest token of the {@link RunImportPort}. */

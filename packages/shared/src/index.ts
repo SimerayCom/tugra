@@ -70,6 +70,11 @@ export const EVENT_TYPES = [
   "app_move_completed",
   "app_move_rolled_back",
   "app_move_failed",
+  "migration_run_waiting",
+  "migration_run_failed",
+  "migration_run_stuck",
+  "migration_run_completed",
+  "migration_campaign_held",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -98,6 +103,11 @@ export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down", N
   app_move_completed: "deploy",
   app_move_rolled_back: "deploy",
   app_move_failed: "deploy",
+  migration_run_waiting: "deploy",
+  migration_run_failed: "deploy",
+  migration_run_stuck: "deploy",
+  migration_run_completed: "deploy",
+  migration_campaign_held: "deploy",
   scheduled_task_success: "deploy",
   scheduled_task_failed: "deploy",
   backup_failed: "backup",
