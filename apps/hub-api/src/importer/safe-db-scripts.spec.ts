@@ -6,6 +6,7 @@ import {
   CH_STATS_BODY,
   MONGO_PING_JS,
   MONGO_RESTORE_BODY,
+  MONGO_AUTHZ_JS,
   MONGO_SHELL_BODY,
   SAFE_DB_SCRIPTS,
   assertPasswordForConfigFile,
@@ -49,7 +50,7 @@ describe("host-side builders", () => {
     expect(ready).toContain("tugra-ready 'root' exact 1 ");
     expect(ready).toContain("tugra: mongo not ready");
     expect(ready).not.toContain("-e TUGRA_DB_PW=");
-    expect(restore).toBe(`curl -fsSL 'https://x/y' | gunzip | TUGRA_DB_PW='p'\\''w' docker exec -i -e TUGRA_DB_PW tugra_db_x sh -c '${MONGO_RESTORE_BODY}' tugra-mongo 'root'`);
+    expect(restore).toBe(`curl -fsSL 'https://x/y' | gunzip | TUGRA_DB_PW='p'\\''w' docker exec -i -e TUGRA_DB_PW tugra_db_x sh -c '${MONGO_RESTORE_BODY}' tugra-mongo 'root' '${MONGO_AUTHZ_JS}'`);
     expect(MONGO_PING_JS).toContain("ping:1");
   });
 
@@ -76,6 +77,30 @@ describe("host-side builders", () => {
  * The REAL bodies through a real sh with stub clients: the quoting of a hostile password is a property of the shell, so it is proven
  * here, not argued (the Go migrator's test runs the very same bytes).
  */
+describe("R33: a Mongo copy carries every user and role, never the target's own login", () => {
+  it("restores the users and roles under a staging database (never admin itself) and only admin.system.version is left out", () => {
+    expect(MONGO_RESTORE_BODY).not.toContain('--nsExclude "admin.*"');
+    expect(MONGO_RESTORE_BODY).toContain('--nsExclude "admin.system.version"');
+    expect(MONGO_RESTORE_BODY).toContain('--nsFrom "admin.system.users" --nsTo "tugra_authz.users" --nsFrom "admin.system.roles" --nsTo "tugra_authz.roles"');
+    // a failed data restore never runs the merge
+    expect(MONGO_RESTORE_BODY.indexOf("|| exit 1; m=mongosh")).toBeGreaterThan(MONGO_RESTORE_BODY.indexOf("--nsTo \"tugra_authz.roles\""));
+  });
+
+  it("the merge keeps the target's login record, replaces the rest exactly, drops the staging database and fails loud", () => {
+    const js = MONGO_AUTHZ_JS;
+    const me = js.indexOf('findOne({_id:"admin."+U})');
+    const put = js.indexOf("t.users.insertOne(me)");
+    const merge = js.indexOf("_mergeAuthzCollections:1");
+    expect(me).toBeGreaterThan(0);
+    expect(me).toBeLessThan(put);
+    expect(put).toBeLessThan(merge);
+    expect(js).toContain('tempUsersCollection:"tugra_authz.users",tempRolesCollection:"tugra_authz.roles",db:"",drop:true');
+    expect(js).toContain("t.dropDatabase()");
+    expect(js.match(/quit\(1\)/g)?.length).toBe(2);
+    expect(js).not.toContain("'");
+  });
+});
+
 describe("the scripts under sh with stub clients", () => {
   let dir: string;
   beforeAll(() => {
@@ -103,10 +128,14 @@ describe("the scripts under sh with stub clients", () => {
 
   it("mongorestore: YAML-escaped password in a config file, the archive on stdin, nothing hostile executed", () => {
     const pw = "p\"a\\ss$(id)'`x";
-    const r = sh(MONGO_RESTORE_BODY, pw, ["root"], "ARCHIVE-BYTES");
+    writeFileSync(join(dir, "mongosh"), '#!/bin/sh\nprintf "MERGE=[%s]\\n" "$*" >> "$CAP"\n');
+    chmodSync(join(dir, "mongosh"), 0o755);
+    const r = sh(MONGO_RESTORE_BODY, pw, ["root", "MERGE-JS"], "ARCHIVE-BYTES");
     expect(r.code).toBe(0);
     expect(r.cap).toContain('CFG=[password: "p\\"a\\\\ss$(id)\'`x"]');
     expect(r.stdin).toBe("ARCHIVE-BYTES");
+    // R33: after the data, the users and roles are merged by the shell with the login user and the merge script as parameters
+    expect(r.cap).toContain('MERGE=[--quiet --norc --eval var U="root"; MERGE-JS]');
   });
 
   it("the ClickHouse statements: the table counts, the size, and the password XML-escaped in the config file", () => {

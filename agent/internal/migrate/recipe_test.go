@@ -53,7 +53,7 @@ func safeFixture(t *testing.T) map[string]string {
 func TestSafeBodiesMatchTheSharedFixture(t *testing.T) {
 	fx := safeFixture(t)
 	want := map[string]string{
-		"mongoDump": mongoDumpBody, "mongoRestore": mongoRestoreBody, "mongoShell": mongoShellBody, "mongoStatsJs": mongoStatsJS, "mongoSizeJs": mongoSizeJS,
+		"mongoDump": mongoDumpBody, "mongoRestore": mongoRestoreBody, "mongoAuthzJs": mongoAuthzJS, "mongoShell": mongoShellBody, "mongoStatsJs": mongoStatsJS, "mongoSizeJs": mongoSizeJS,
 		"chDump": chDumpBody, "chRestore": chRestoreBody, "chStats": chStatsBody, "chSize": chSizeBody,
 	}
 	if len(fx) != len(want) {
@@ -151,12 +151,12 @@ func TestBuildPlanPostgresEnvAndArgv(t *testing.T) {
 	p := parseGolden(t, "POSTGRES")
 	// Host env is POISONED with secrets that must NOT leak into the child.
 	host := map[string]string{
-		"PATH":                   "/usr/bin:/bin",
-		"TUGRA_MIGRATION_TOKEN":  "tugra_mig_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		"PGPASSWORD":             "host-leftover",
-		"PGUSER":                 "host-leftover",
-		"LD_PRELOAD":             "/evil.so",
-		"DOCKER_HOST":            "unix:///var/run/docker.sock",
+		"PATH":                  "/usr/bin:/bin",
+		"TUGRA_MIGRATION_TOKEN": "tugra_mig_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"PGPASSWORD":            "host-leftover",
+		"PGUSER":                "host-leftover",
+		"LD_PRELOAD":            "/evil.so",
+		"DOCKER_HOST":           "unix:///var/run/docker.sock",
 	}
 	creds := Creds{Ctr: "deadbeef", User: "appuser", DB: "appdb", PW: "s3cr3t'\"$x", HasPW: true}
 	plan, err := BuildPlan(p, creds, "/usr/bin/docker", lookupOf(host))

@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A MongoDB copy keeps every user and role.** MongoDB keeps all users in `admin`, so the copy used to drop them all, including the
+  `readWrite` user Coolify creates on the default database: apps that sign in against that database got "Authentication failed". The
+  users and roles are now restored under a staging database and merged, each with its own password, while the target's own login is kept.
 - **A copy never leaves a second database behind in silence.** A dump carries exactly the one database it connects to. The migrator now
   counts the other databases of every PostgreSQL, MySQL and MariaDB server it measures (and tables kept in `postgres`); when there are
   more, or the list cannot be read, the rehearsal stops before anything moves and says so in plain words. The owner moves them first (a

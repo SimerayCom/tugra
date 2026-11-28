@@ -362,9 +362,10 @@ describe("backup-script", () => {
       const myClone = buildRestoreScript(spec("MYSQL"), "t.sql.gz", LOCAL_DEST);
       expect(myClone).toContain("mysql -u'tugra'");
       expect(myClone).not.toContain("-u'root'");
-      // Mongo: import excludes admin.* so the source's root user never clobbers the target's; clone keeps them.
+      // Mongo: import stages the source's users and roles and merges them, so the source's root user never clobbers the target's; clone keeps them.
       const mongoImport = buildImportScript(spec("MONGO"), "https://x/d.archive.gz", { encrypted: false, key: "", gzip: true });
-      expect(mongoImport).toContain('--archive --drop --nsExclude "admin.*"');
+      expect(mongoImport).toContain('--archive --drop --nsExclude "admin.system.version"');
+      expect(mongoImport).toContain("_mergeAuthzCollections");
       // ...and the password is never on an argv (host or container): it goes through a 0600 config file, the env carries it in
       expect(mongoImport).not.toContain("--password");
       expect(mongoImport).toContain("docker exec -i -e TUGRA_DB_PW tugra_db_db1 sh -c ");
