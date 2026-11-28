@@ -48,7 +48,10 @@ export class InPlaceRunSteps {
   /** The takeover was tested and every check that runs alongside passed: the ports may be taken from here. */
   postGate(state: RunTakeoverState | null): GateResult {
     if (!state) return makeGate([{ id: "deploy-dark.inplace-tested", status: "fail", code: "deploy-dark.inplace-not-tested", evidence: "hub-verified" }]);
-    const tested = state.status === "TESTING" && state.gate.ok && state.pending === 0 && state.failureCode === null;
+    // Coolify's proxy files: a host only such a file serves would get no answer after the switch, so the test is not passed while one is not carried
+    const px = state.proxyConfig;
+    const pxBlocked = !!px && (px.unread === true || px.files.some((f) => f.state === "not_carried" || f.state === "unreadable"));
+    const tested = state.status === "TESTING" && state.gate.ok && state.pending === 0 && state.failureCode === null && !pxBlocked;
     const checks: GateCheck[] = [{ id: "deploy-dark.inplace-tested", status: tested ? "pass" : "fail", code: tested ? "deploy-dark.inplace-testing" : "deploy-dark.inplace-not-tested", params: { status: state.status }, evidence: "hub-verified" }];
     // one line per database: the Tugra login against Coolify's, by hash
     for (const i of state.items) {
@@ -60,6 +63,19 @@ export class InPlaceRunSteps {
       if (i.kind !== "database" || i.skipped || !i.spec) continue;
       const same = i.spec.state === "same";
       checks.push({ id: "deploy-dark.inplace-db-spec", subject: i.itemRef, status: same ? "pass" : "fail", code: same ? "deploy-dark.inplace-db-spec-same" : "deploy-dark.inplace-db-spec", params: same ? { app: i.name } : { database: i.name, flags: (i.spec.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" });
+    }
+    if (px && (pxBlocked || px.files.length > 0 || px.extraFlags.length > 0)) {
+      const blocking = px.files.filter((f) => f.state === "not_carried" || f.state === "unreadable");
+      const line = (fs: typeof px.files): string => fs.map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.file)).join("; ").slice(0, 300) || "-";
+      checks.push(
+        pxBlocked
+          ? px.unread
+            ? { id: "deploy-dark.inplace-proxy-routes", status: "fail", code: "deploy-dark.inplace-proxy-unread", evidence: "hub-verified" }
+            : { id: "deploy-dark.inplace-proxy-routes", status: "fail", code: "deploy-dark.inplace-proxy-routes", params: { files: line(blocking) }, evidence: "hub-verified" }
+          : { id: "deploy-dark.inplace-proxy-routes", status: "pass", code: "deploy-dark.inplace-proxy-routes-carried", params: { files: line(px.files) }, evidence: "hub-verified" },
+      );
+      // options the owner added to Coolify's proxy (trusted IPs for real client addresses, timeouts): Tugra's proxy runs its own, so they are named
+      if (px.extraFlags.length > 0) checks.push({ id: "deploy-dark.inplace-proxy-flags", status: "warn", code: "deploy-dark.inplace-proxy-flags", params: { flags: px.extraFlags.join(", ").slice(0, 300) }, evidence: "hub-verified" });
     }
     return makeGate(checks);
   }

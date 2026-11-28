@@ -125,6 +125,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
               {r.certs.kept > 0 && ` ${t("coolifyInPlace.rollupKept", { kept: r.certs.kept })}`}
             </p>
           )}
+          {view.proxyConfig && <ProxyFilesNote config={view.proxyConfig} t={t} />}
           {dbr && dbr.total + dbr.skipped > 0 && (
             <p data-testid="takeover-db-rollup" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>
               {t("coolifyInPlace.database.rollup", { count: dbr.total, ok: dbr.ok, skipped: dbr.skipped })}
@@ -204,6 +205,20 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
 /** The takeover the screen is about: a live one, else the latest. */
 function current(list: TakeoverView[]): TakeoverView | null {
   return list.find((v) => v.status !== "GIVEN_BACK") ?? list[0] ?? null;
+}
+
+/** What Coolify's proxy serves from its own files: the ones Tugra does not carry keep the switch from starting, named with their hosts. */
+function ProxyFilesNote({ config, t }: { config: NonNullable<TakeoverView["proxyConfig"]>; t: T }) {
+  const blocking = config.files.filter((f) => f.state === "not_carried" || f.state === "unreadable");
+  const line = blocking.map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.file)).join("; ");
+  if (config.unread) return <p data-testid="takeover-proxy-files" role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.unread")}</p>;
+  if (blocking.length > 0) return <p data-testid="takeover-proxy-files" role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.blocked", { files: line })}</p>;
+  return (
+    <>
+      {config.catchall && <p data-testid="takeover-proxy-files" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t(config.catchall.kind === "redirect" ? "coolifyInPlace.proxyFiles.catchallRedirect" : "coolifyInPlace.proxyFiles.catchall503")}</p>}
+      {config.extraFlags.length > 0 && <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.flags", { flags: config.extraFlags.join(", ") })}</p>}
+    </>
+  );
 }
 
 function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {

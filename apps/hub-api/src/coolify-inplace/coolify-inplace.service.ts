@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
-import type { RunInPlaceView, TakeoverCertState, TakeoverDbLoginField, TakeoverDbVerifyReason, TakeoverFailureCode, TakeoverStatus, TakeoverView } from "@tugra/shared";
+import type { RunInPlaceView, TakeoverCertState, TakeoverDbLoginField, TakeoverDbVerifyReason, TakeoverFailureCode, TakeoverProxyConfigView, TakeoverStatus, TakeoverView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { CUTOVER_HOSTNAME_RE, PROBE_PATH_RE } from "../cutover/cutover.logic";
 import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
+import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { coolifyRefOf } from "../importer/sources/coolify-control";
@@ -135,7 +136,15 @@ interface PlanDoc {
   opId: string;
   serverName: string;
   proxy: CoolifyProxySnapshot;
+  /** What Coolify's proxy serves from its own files and options, read at the plan and again at the swap. */
+  proxyConfig?: TakeoverProxyConfigView;
 }
+
+/** The read as the view keeps it: names, hosts and counts; a read that failed is `unread` (never taken as "nothing there"). */
+const proxyConfigView = (c: ProxyConfig | null): TakeoverProxyConfigView => (c ? { files: c.files, extraFlags: c.extraFlags, catchall: c.catchall } : { unread: true, files: [], extraFlags: [], catchall: null });
+/** The files that keep the swap from starting, as one short line for the owner: `nas.yaml (nas.example.com, files.example.com)`. */
+const blockingLine = (c: TakeoverProxyConfigView): string =>
+  c.unread ? "" : blockingFiles(c as ProxyConfig).map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.certs > 0 ? `${f.file} (${f.certs} certificate${f.certs === 1 ? "" : "s"})` : f.file)).join("; ").slice(0, 300);
 
 /** What has been done to the box, written BEFORE each effect so a crash still leaves the way back. */
 interface Rollback {
@@ -238,7 +247,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // a guided run carries the owner's rebuild choice from its start: an app that shares writable data with Coolify's copy cannot be built beside it,
     // so there the run keeps Coolify's image (marked, never silent) instead of failing after the owner already pressed start
     const items = await this.readItems(server.teamId, server.id, opApps, new Set(input.rebuild), opDbs, opSvcs, link.runId !== undefined);
-    const doc: PlanDoc = { opId: input.opId, serverName: server.name, proxy: proxy.snapshot };
+    // what Coolify's proxy serves from its own files (routes to other services, certificates, the unknown-host answer): names and hosts only
+    const proxyConfig = proxyConfigView(await this.run(server.id, buildProxyConfigReadScript(proxy.snapshot.containerId), parseProxyConfig, { hostNamespaces: true }));
+    const doc: PlanDoc = { opId: input.opId, serverName: server.name, proxy: proxy.snapshot, proxyConfig };
     const row = await this.prisma.coolifyTakeover.create({
       data: {
         teamId: server.teamId,
@@ -1197,6 +1208,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // Nothing of Coolify's has been touched yet. Each database's Tugra record is compared with the login Coolify's container has RIGHT NOW (the record may
     // have changed since the test) and set to it when it differs (config only); one that cannot be matched is refused here, by name, and the swap does
     // not start: the data only knows that login.
+    // Coolify's proxy files read again (one added since the test counts): a host served only by a file Tugra does not carry would get no answer
+    // after the switch, so the swap does not start, by name, and nothing is stopped
+    const pc = proxyConfigView(await this.run(server.id, buildProxyConfigReadScript(this.planOf(row).proxy.containerId), parseProxyConfig, { hostNamespaces: true }));
+    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: { ...this.planOf(row), proxyConfig: pc } as unknown as Prisma.InputJsonValue } });
+    (row.plan as unknown as PlanDoc).proxyConfig = pc;
+    if (pc.unread || blockingFiles(pc as ProxyConfig).length > 0) throw new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", ...(pc.unread ? { unread: true } : { files: blockingLine(pc) }) });
     const coolifySpecs = new Map<string, DbRunSpec>();
     for (const i of items.filter((x) => x.state === "prepared" && x.kind === "database" && x.exclusive && hasCtrs(x))) {
       const a = await this.alignLogin(userId, row, i);
@@ -1348,6 +1365,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
     }
     await this.saveItems(row.id, items);
+
+    // Coolify's answer for an unknown host (a 503 or its redirect) comes along, before Tugra's proxy takes the ports
+    const catchall = this.planOf(row).proxyConfig?.catchall;
+    if (catchall && !(await this.run(server.id, buildCatchallInstallScript(catchall), (o) => (o.includes("TUGRA_IP_CATCHALL_OK") ? true : null), { hostNamespaces: true }))) return this.abandon(userId, row, items, "swap_error");
 
     // 3. the proxies: Coolify's stops (restart policy first), Tugra's publishes :80/:443
     rb.swapStarted = true;
@@ -1718,6 +1739,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // 3. fallback certificates (the files this lane wrote, by name)
       const hosts = items.filter((i) => i.state !== "skipped").flatMap((i) => i.domains.filter((d) => d.cert !== "pending" || i.fallbackAt[d.host]).map((d) => d.host));
       if (hosts.length > 0) await this.world.exec(serverId, buildFallbackRemoveScript(hosts), HOST_T);
+      // and Tugra's copy of Coolify's unknown-host answer (Coolify's proxy serves its own again)
+      if (plan.proxyConfig?.catchall) await this.world.exec(serverId, buildCatchallRemoveScript(), HOST_T, { hostNamespaces: true });
       // 4. Tugra's copies that ran alongside
       for (const i of items) {
         if (i.state === "skipped" || i.exclusive) continue;
@@ -1858,6 +1881,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       verified: isVerified(items),
       proxy: this.planOf(row).proxy,
       bindBefore: this.rollbackOf(row).bindBefore,
+      ...(this.planOf(row).proxyConfig ? { proxyConfig: this.planOf(row).proxyConfig } : {}),
     };
   }
 
@@ -1999,6 +2023,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       tempPort: row.tempPort,
       items: this.itemsOf(row).map(toItemView),
       giveBackAvailable: row.giveBackAvailable,
+      ...(this.planOf(row)?.proxyConfig ? { proxyConfig: this.planOf(row).proxyConfig } : {}),
       failureCode: (row.failureCode as TakeoverFailureCode | null) ?? null,
       runId: live ? row.runId : null,
       reversed: taking.length > 0 && taking.every((i) => i.state === "given-back"),

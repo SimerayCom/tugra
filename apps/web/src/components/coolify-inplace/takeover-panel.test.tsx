@@ -317,6 +317,13 @@ describe("TakeoverPanel", () => {
     mount();
     expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
   });
+  it("names the files of Coolify's proxy that keep the switch from starting, with their hosts", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      { ...view("TESTING", [item({})]), proxyConfig: { files: [{ file: "nas.yaml", state: "not_carried", routers: [{ name: "nas", hosts: ["nas.example.com"] }], middlewares: [], certs: 0 }], extraFlags: [], catchall: null } },
+    ]);
+    mount();
+    expect((await screen.findByTestId("takeover-proxy-files")).textContent).toContain("Tugra does not carry: nas.yaml (nas.example.com).");
+  });
   it("a domain whose Coolify certificate is still valid shows it kept (renewed before it ends) and counts it as done", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("VERIFIED", [item({ domains: [dom({ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "kept" })] })])]);
     mount();

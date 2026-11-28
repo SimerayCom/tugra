@@ -299,12 +299,27 @@ export interface TakeoverItemView {
 }
 
 /** A takeover of one server. Secret-free. `giveBackAvailable` stays true until the cleanup lane removes Coolify's leftovers. */
+/**
+ * What Coolify's proxy serves from its own files and options, as the takeover read it on the server (names, hosts and counts only). A file
+ * `not_carried` (it routes hosts or holds certificates Tugra does not serve) or `unreadable` keeps the swap from starting; `catchall` is
+ * Coolify's own unknown-host answer, carried; `carried` changes nothing that is served. `unread`: the server could not be read (blocks too).
+ */
+export interface TakeoverProxyConfigView {
+  unread?: boolean;
+  files: Array<{ file: string; state: "catchall" | "carried" | "not_carried" | "unreadable"; routers: Array<{ name: string; hosts: string[] }>; middlewares: string[]; certs: number }>;
+  /** Option names the owner added to Coolify's proxy (not carried; Tugra's proxy runs its own). */
+  extraFlags: string[];
+  catchall: { kind: "503" } | { kind: "redirect"; url: string } | null;
+}
+
 export interface TakeoverView {
   id: string;
   serverId: string;
   status: TakeoverStatus;
   tempPort: number | null;
   items: TakeoverItemView[];
+  /** Coolify's proxy files and options (absent on a takeover planned before they were read). */
+  proxyConfig?: TakeoverProxyConfigView;
   giveBackAvailable: boolean;
   /** Set when the last step failed. */
   failureCode?: TakeoverFailureCode | null;

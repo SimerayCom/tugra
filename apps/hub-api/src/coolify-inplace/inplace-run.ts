@@ -6,6 +6,7 @@
  */
 import type { TakeoverFailureCode, TakeoverItemView, TakeoverStatus } from "@tugra/shared";
 import type { CoolifyProxySnapshot } from "../migration-runs/steps/cutover/proxy-swap";
+import type { TakeoverProxyConfigView } from "@tugra/shared";
 import type { SwapGate } from "./inplace-plan";
 
 export const INPLACE_RUN_PORT = Symbol("INPLACE_RUN_PORT");
@@ -27,6 +28,8 @@ export interface RunTakeoverState {
   /** Coolify's proxy as it was found (identity and restart policy, no environment) and the bind Tugra's proxy had: what the run's swap record keeps. */
   proxy: CoolifyProxySnapshot;
   bindBefore: string;
+  /** What Coolify's proxy serves from its own files and options (names, hosts and counts only); absent on a takeover planned before it was read. */
+  proxyConfig?: TakeoverProxyConfigView;
 }
 
 export interface InPlaceRunPort {

@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Coolify's own proxy files are read before the switch.** The in-place plan reads the files in Coolify's proxy dynamic directory on the
+  server (only names, rules, paths and URLs leave the box: no key, no basic-auth hash, no password in a URL) and the options its proxy was
+  started with. A file that routes hosts Tugra does not serve, or holds an uploaded or wildcard certificate, keeps the switch from
+  starting and is named with its hosts on the takeover and run pages, as is a directory that could not be read; Coolify's unknown-host
+  answer (its 503 catch-all or redirect) is carried to Tugra's proxy at the switch and removed again at a give-back, and options the owner
+  added to Coolify's proxy (trusted proxy addresses, for example) are named as a warning.
 - **The switch never takes a valid certificate away.** At the port swap Tugra's proxy used to drop Coolify's certificate for every domain
   and wait up to a minute per try for a new one, so HTTPS clients saw the proxy's default certificate meanwhile. Coolify's certificate is
   now kept as the one served while it is valid for more than 30 days (its end date is read on the server), "Try again" and the timer never

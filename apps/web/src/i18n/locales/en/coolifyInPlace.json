@@ -62,6 +62,13 @@
   },
   "rollup": "{apps} apps ({skipped} left out), {domains} domains. Tested: {tested}. Checked after the switch: {checked}. New certificates: {issued}.",
   "rollupKept": "Coolify's certificate kept while still valid: {kept}.",
+  "proxyFiles": {
+    "blocked": "Coolify's proxy serves these from its own files, which Tugra does not carry: {files}. After the switch those hosts would get no answer (or lose their certificate), so the switch does not start. Add the hosts to a Tugra app (and upload a custom certificate there), or delete the file in Coolify's proxy configuration if nothing uses it, then test again.",
+    "unread": "The files of Coolify's proxy on this server could not be read, so the switch does not start. Check that the server's agent is online, then test again.",
+    "catchall503": "Unknown hosts keep getting Coolify's answer (503) after the switch.",
+    "catchallRedirect": "Unknown hosts keep being redirected the way Coolify's proxy redirects them after the switch.",
+    "flags": "Coolify's proxy was started with options you added, which Tugra's proxy does not run: {flags}. Check that no app relies on them before the switch."
+  },
   "exclusive": "Switched, not tested alongside",
   "skipped": "Left out",
   "testShort": "Test",

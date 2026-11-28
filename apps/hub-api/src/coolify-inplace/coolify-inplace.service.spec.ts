@@ -509,6 +509,33 @@ describe("verify: new certificates", () => {
     const v2 = await t.svc.verify(ACTOR, p.id);
     expect(v2.status).toBe("VERIFIED");
   });
+  it("a host Coolify's proxy serves from its own file is named and the swap does not start: nothing of Coolify's is stopped", async () => {
+    const u = build({ apps: [web] });
+    u.box.proxyCfg = ["TUGRA_IP_PXCFG|file|nas.yaml|yaml", "TUGRA_IP_PXCFG|line|nas.yaml|http:", "TUGRA_IP_PXCFG|line|nas.yaml|  routers:", "TUGRA_IP_PXCFG|line|nas.yaml|    nas:", "TUGRA_IP_PXCFG|line|nas.yaml|      rule: Host(`nas.example.com`)", "TUGRA_IP_PXCFG_END"].join("\n");
+    const planned = await plan(u);
+    expect(planned.proxyConfig?.files).toEqual([{ file: "nas.yaml", state: "not_carried", routers: [{ name: "nas", hosts: ["nas.example.com"] }], middlewares: [], certs: 0 }]);
+    await u.svc.test(ACTOR, planned.id);
+    await expect(u.svc.swap(ACTOR, planned.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_proxy_routes", files: "nas.yaml (nas.example.com)" } });
+    expect(u.box.events.some((e) => e.startsWith("coolify-ctr:stop") || e.startsWith("fallback:install"))).toBe(false);
+  });
+  it("a server whose proxy files cannot be read is not switched on the guess that there are none", async () => {
+    const u = build({ apps: [web] });
+    u.box.proxyCfg = "";
+    const planned = await plan(u);
+    expect(planned.proxyConfig).toMatchObject({ unread: true });
+    await u.svc.test(ACTOR, planned.id);
+    await expect(u.svc.swap(ACTOR, planned.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_proxy_routes" } });
+  });
+  it("Coolify's answer for unknown hosts (its 503 catch-all) is carried at the switch and goes again at the give-back", async () => {
+    const t = build({ apps: [web] });
+    t.box.proxyCfg = ["TUGRA_IP_PXCFG|file|default_redirect_503.yaml|yaml", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|http:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|  routers:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|    catchall:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|      rule: PathPrefix(`/`)", "TUGRA_IP_PXCFG_END"].join("\n");
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(t.box.catchall).toBe(true);
+    expect(p.proxyConfig?.catchall).toEqual({ kind: "503" });
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.catchall).toBe(false);
+  });
   it("Coolify's certificate that is valid for weeks is kept: nothing is taken away, so no client ever sees the proxy's default certificate", async () => {
     const t = build({ apps: [web] });
     t.box.certEnds.set("web.example.com", "Jan 30 10:00:00 2027 GMT"); // 65 days after the clock

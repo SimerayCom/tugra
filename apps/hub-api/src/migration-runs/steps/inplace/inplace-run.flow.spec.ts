@@ -137,6 +137,19 @@ describe("DEPLOY_DARK of an in-place run", () => {
     expect(r.box.scripts.some((x) => /docker (rm|rmi|volume rm|system prune|cp)\b/.test(x))).toBe(false);
     expect(s.dark.postGate(await s.dark.state(c.ctx)).passed).toBe(true);
   });
+  it("a host Coolify's proxy serves from its own file keeps DEPLOY_DARK from passing, named on the page; options the owner added are named as a warning", async () => {
+    const r = rig();
+    r.box.proxyCfg = ["TUGRA_IP_PXCFG|flag|--entrypoints.https.forwardedheaders.trustedips", "TUGRA_IP_PXCFG|file|nas.yaml|yaml", "TUGRA_IP_PXCFG|line|nas.yaml|http:", "TUGRA_IP_PXCFG|line|nas.yaml|  routers:", "TUGRA_IP_PXCFG|line|nas.yaml|    nas:", "TUGRA_IP_PXCFG|line|nas.yaml|      rule: Host(`nas.example.com`)", "TUGRA_IP_PXCFG_END"].join("\n");
+    const s = steps(r);
+    const c = ctxOf();
+    await prepare(s, c);
+    const gate = s.dark.postGate(await s.dark.state(c.ctx));
+    expect(gate.passed).toBe(false);
+    expect(gate.checks.filter((x) => x.id.startsWith("deploy-dark.inplace-proxy")).map((x) => [x.code, x.status, x.params])).toEqual([
+      ["deploy-dark.inplace-proxy-routes", "fail", { files: "nas.yaml (nas.example.com)" }],
+      ["deploy-dark.inplace-proxy-flags", "warn", { flags: "--entrypoints.https.forwardedheaders.trustedips" }],
+    ]);
+  });
   it("carries the owner's rebuild choice into the takeover: those apps are built with Tugra and verified, the others reuse Coolify's image", async () => {
     const r = rig();
     const s = steps(r);
@@ -665,6 +678,12 @@ describe("a database runs exactly what Coolify's container ran, in the run", () 
     expect(r.box.events.lastIndexOf("tugra-db:start:db1")).toBeGreaterThan(r.box.events.indexOf("spec:db1"));
   });
 
+  it("refusalOf names Coolify's proxy files that keep the switch from starting, and says when they could not be read", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", files: "nas.yaml (nas.example.com)" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-proxy-routes", params: { files: "nas.yaml (nas.example.com)" }, retryable: true });
+    const u = new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", unread: true });
+    expect(refusalOf("deploy-dark", u)).toEqual({ code: "deploy-dark.inplace-proxy-unread", params: {}, retryable: true });
+  });
   it("refusalOf names the database and the option names of a refused command", () => {
     const e = new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: "cache-db", flags: "--appendonly" });
     expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-db-spec", params: { database: "cache-db", flags: "--appendonly" }, retryable: true });

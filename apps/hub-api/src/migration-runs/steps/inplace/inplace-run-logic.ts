@@ -32,6 +32,10 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-no-apps",
   "deploy-dark.inplace-db-login",
   "deploy-dark.inplace-db-spec",
+  "deploy-dark.inplace-proxy-routes",
+  "deploy-dark.inplace-proxy-routes-carried",
+  "deploy-dark.inplace-proxy-unread",
+  "deploy-dark.inplace-proxy-flags",
   "deploy-dark.inplace-db-spec-same",
   "deploy-dark.inplace-carry-session",
   "deploy-dark.inplace-carry-consent",
@@ -90,6 +94,8 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-database-runtime-differs",
   "cutover.inplace-db-login",
   "cutover.inplace-db-spec",
+  "cutover.inplace-proxy-routes",
+  "cutover.inplace-proxy-unread",
   "cutover.inplace-carry-session",
   "cutover.inplace-carry-consent",
   "cutover.inplace-carry-source",
@@ -137,6 +143,8 @@ const REFUSED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy
 const OWNER_ONLY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-owner-only", cutover: "cutover.inplace-owner-only" };
 const DB_LOGIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-login", cutover: "cutover.inplace-db-login" };
 const DB_SPEC: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-spec", cutover: "cutover.inplace-db-spec" };
+const PROXY_ROUTES: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-proxy-routes", cutover: "cutover.inplace-proxy-routes" };
+const PROXY_UNREAD: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-proxy-unread", cutover: "cutover.inplace-proxy-unread" };
 /** The code of a failed carry (see {@link CarryResult}): one per reason, so each has its own sentence. */
 const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
   const r = reason === "session" || reason === "consent" || reason === "source" || reason === "failed" || reason === "stale" ? reason : "gate"; // `blocked` = a basic-auth gate that cannot be carried
@@ -165,6 +173,12 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_db_spec") {
     const b = body as { database?: unknown; flags?: unknown };
     return { code: DB_SPEC[step], params: { database: typeof b.database === "string" ? b.database.slice(0, 80) : "", flags: typeof b.flags === "string" && b.flags ? b.flags.slice(0, 200) : "-" }, retryable: true };
+  }
+  // Coolify's proxy serves hosts from its own files that Tugra does not carry (or they could not be read): nothing was stopped, the owner's retry reads them again
+  if (status === 409 && raw === "takeover_proxy_routes") {
+    const b = body as { files?: unknown; unread?: unknown };
+    if (b.unread === true || typeof b.files !== "string" || !b.files) return { code: PROXY_UNREAD[step], params: {}, retryable: true };
+    return { code: PROXY_ROUTES[step], params: { files: b.files.slice(0, 300) }, retryable: true };
   }
   // an import made before the move carried what Coolify runs could not be brought up to date (the source could not be read again, or a gate could not be carried): nothing was stopped
   if (status === 409 && raw === "takeover_carry") {
