@@ -200,3 +200,40 @@ describe("CUTOVER of an in-place run: waiting for the agent and retrying the cer
     expect(t.port.runVerify).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), { retry: false });
   });
 });
+
+describe("CUTOVER of an in-place run: a takeover planned before apps with no domain took part", () => {
+  const legacyWorker = { itemRef: "app:s:worker", name: "queue-worker", buildMode: "reuse-image" as const, skipped: true, issues: ["no_domain" as never], domains: [] };
+  const stale = st({ items: [...base.items, legacyWorker as never] });
+  const withWorker = st({ items: [...base.items, { itemRef: "app:s:worker", name: "queue-worker", buildMode: "reuse-image", afterSwitch: true, ready: "pending", domains: [] } as never] });
+
+  it("is planned again before anything is switched, and the app the reviewed plan did not have is told by name (the new plan is given back)", async () => {
+    const t = build();
+    t.port.runPrepare.mockResolvedValueOnce(withWorker);
+    const { ctx, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await expect(t.h.act(ctx, obsOf(stale))).rejects.toMatchObject({ code: "cutover.inplace-plan-changed", params: { apps: "-", hosts: "-", added: "queue-worker" }, retryable: true });
+    expect(t.port.runSwap).not.toHaveBeenCalled();
+    expect(t.port.runGiveBack).toHaveBeenCalledTimes(1);
+    expect(comp).toMatchObject({ inPlaceReviewedApps: ["app:s:worker", "app:s:web"].sort(), inPlaceDriftRefused: true });
+  });
+  it("Try again after reading it takes the ports with the app in (the reviewed list now has it)", async () => {
+    const t = build();
+    const given = st({ status: "GIVEN_BACK", items: withWorker.items });
+    t.port.runPrepare.mockResolvedValueOnce(withWorker);
+    const steps = { ...t.approved, CUTOVER: { compensation: { inPlaceDriftRefused: true, inPlaceReviewedHosts: ["web.example.com"], inPlaceReviewedApps: ["app:s:web", "app:s:worker"] } } };
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps, trigger: "retry" });
+    await expect(t.h.act(ctx, obsOf(given))).resolves.toMatchObject({ outcome: "continue" });
+    expect(t.port.runSwap).toHaveBeenCalledTimes(1);
+  });
+  it("a plan that could not be compared yet (not tested) is compared the next time too: the swap never rests on an unchecked plan", async () => {
+    const t = build();
+    t.port.runPrepare.mockResolvedValueOnce(st({ pending: 1 }));
+    const first = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await expect(t.h.act(first.ctx, obsOf(stale))).rejects.toMatchObject({ code: "cutover.inplace-not-tested", retryable: true });
+    expect(first.comp.inPlaceDriftPending).toBe(true);
+    // the next call: the takeover is TESTING and tested, but it was never compared with the reviewed one
+    t.port.runPrepare.mockResolvedValueOnce(withWorker);
+    const next = makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.approved, CUTOVER: { compensation: first.comp } }, trigger: "retry" });
+    await expect(t.h.act(next.ctx, obsOf(withWorker))).rejects.toMatchObject({ code: "cutover.inplace-plan-changed", params: { added: "queue-worker" } });
+    expect(t.port.runSwap).not.toHaveBeenCalled();
+  });
+});

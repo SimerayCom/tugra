@@ -167,6 +167,28 @@ describe("plan: every container of the service is mapped", () => {
     );
     expect(stored.networksWanted).toHaveLength(2); // the compose service name and the short id are not repeated, "coolify" is not carried
   });
+  it("a service with no domain (a worker stack) is never started beside Coolify's copy: Coolify's stops and Tugra's starts at the switch, member by member", async () => {
+    const t = build({ services: [{ ...stateless(), hosts: [] }] });
+    const p = await plan(t);
+    expect(p.items[0]).toMatchObject({ kind: "service", afterSwitch: true });
+    expect(p.items[0].skipped).toBeUndefined();
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(t.box.tugraSvcRunning.has("appstl")).toBe(false); // would work twice beside Coolify's
+    expect(tested.items[0].members).toEqual([{ name: "web", ready: "pending" }]);
+    t.box.events.length = 0;
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(at(t, "coolify-ctr:stop:web-stluuid")).toBeGreaterThan(-1);
+    expect(at(t, "coolify-ctr:stop:web-stluuid")).toBeLessThan(at(t, "tugra-svc:start:appstl"));
+    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok" }]);
+  });
+  it("a service with no domain that does not come up is put back, Coolify's containers run again", async () => {
+    const t = build({ services: [{ ...stateless(), hosts: [] }] });
+    t.box.svcExits.add("appstl:web");
+    const v = await swapOk(t);
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "service_not_ready" });
+    expect(t.box.ctrs.get(H("7"))!.running).toBe(true);
+  });
   it("a service with no domain is still taken over (an internal service is not a skipped app)", async () => {
     const t = build({ services: [blog({ hosts: [] })] });
     const v = await plan(t);

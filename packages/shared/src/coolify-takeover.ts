@@ -198,7 +198,7 @@ export const TAKEOVER_ISSUES = [
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
 /** Why a takeover step failed (the takeover itself, not one app). */
-export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "swap_error", "swap_interrupted", "swap_lost"] as const;
+export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost"] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */
@@ -272,6 +272,8 @@ export interface TakeoverItemView {
   rebuildDeclined?: boolean;
   /** The app talks to a database that is taken over with it: it starts after the database at the switch and is checked right after. */
   afterSwitch?: boolean;
+  /** An app with no domain (a worker, a cron runner, a bot) only: whether its container came up ready after the switch (running, healthy where it has a health check, stable on two polls). Absent for an app with a domain. */
+  ready?: "pending" | "ok" | "failed";
   issues?: TakeoverIssueCode[];
   domains: Array<{ host: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck }>;
 }

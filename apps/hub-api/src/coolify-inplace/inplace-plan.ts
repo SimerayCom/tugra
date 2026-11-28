@@ -298,7 +298,7 @@ export function domainsOf(items: readonly TakeoverItem[]): Array<{ itemRef: stri
 /** Done when every domain passed its check after the swap and holds a new certificate. */
 export function isVerified(items: readonly TakeoverItem[]): boolean {
   const active = items.filter((i) => i.state !== "skipped");
-  const domainsDone = (i: TakeoverItem): boolean => i.domains.every((d) => d.finalCheck === "ok" && d.cert === "issued");
+  const domainsDone = (i: TakeoverItem): boolean => i.domains.every((d) => d.finalCheck === "ok" && d.cert === "issued") && (i.ready === undefined || i.ready === "ok");
   return active.length > 0 && active.every((i) => (i.kind === "database" ? i.verify?.state === "ok" : i.kind === "service" ? membersVerified(i) && domainsDone(i) : domainsDone(i)));
 }
 
@@ -321,6 +321,9 @@ export function stopCtrs(i: Pick<TakeoverItem, "container" | "members" | "itemRe
   return rev.filter((c) => (part === "db") === dbIds.has(c.id));
 }
 
+/** An app with no domain to probe (a queue worker, a cron runner, a bot): taken over like any other app, but never tested over HTTP, and judged after the switch by its container. */
+export const isWorker = (i: Pick<TakeoverItem, "kind" | "domains">): boolean => (i.kind === undefined || i.kind === "app") && i.domains.length === 0;
+
 /** Does the item have Coolify containers to switch (an app or database with its container, a service with its members)? */
 export const hasCtrs = (i: Pick<TakeoverItem, "container" | "members">): boolean => !!i.container || (i.members?.length ?? 0) > 0;
 
@@ -342,6 +345,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.exclusive ? { exclusive: true } : {}),
     ...(i.rebuildDeclined ? { rebuildDeclined: true } : {}),
     ...(i.afterSwitch ? { afterSwitch: true } : {}),
+    ...(i.ready ? { ready: i.ready } : {}),
     ...(i.issues.length ? { issues: i.issues } : {}),
     domains: i.domains.map((d) => ({ host: d.host, tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}) })),
   };
