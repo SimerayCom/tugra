@@ -280,6 +280,18 @@ describe("resolveMapping — placement precedence", () => {
     const acked = run(tree(), doc({ acks: ["project.merge_existing:shop"] }), s).res;
     expect(unackedConflicts(acked)).toEqual([]);
   });
+  it("a project only earlier imports of this same source put resources in is no conflict: merging is the campaign's intended result", () => {
+    const base = { projects: new Map([["Shop", { id: "p", envs: new Map([["production", "env-p"]]) }]]), namesByEnv: new Map([["env-p", { apps: new Map([["old", "a1"]]), dbs: new Map() }]]) };
+    const sibling = run(tree(), doc(), snap({ ...base, siblingProjects: new Map([["Shop", ["op-1"]]]) })).res;
+    expect(codes(sibling)).not.toContain("project.merge_existing");
+    expect(unackedConflicts(sibling)).toEqual([]);
+    expect(sibling.projects.find((p) => p.name === "Shop")).toMatchObject({ willCreate: false, siblingOps: ["op-1"] });
+    // the exemption is for that project only; a hand-made or foreign one still asks, and so does a project the snapshot knows nothing sibling about
+    expect(codes(run(tree(), doc(), snap({ ...base, siblingProjects: new Map([["Other", ["op-1"]]]) })).res)).toContain("project.merge_existing");
+    expect(codes(run(tree(), doc(), snap({ ...base, siblingProjects: new Map() })).res)).toContain("project.merge_existing");
+    // the hash does not move with it (a frozen apply input still matches)
+    expect(sibling.mappingHash).toBe(run(tree(), doc(), snap(base)).res.mappingHash);
+  });
   it("two source projects mapped onto one target name needs an ack", () => {
     const { res } = run(tree(), doc({ items: { [APP1]: { project: "Merged", environment: "production" }, [APP2]: { project: "Merged", environment: "production" } } }));
     expect(res.conflicts.find((c) => c.code === "project.merge_sources")).toMatchObject({ ackKey: "project.merge_sources:merged", requiresAck: true });

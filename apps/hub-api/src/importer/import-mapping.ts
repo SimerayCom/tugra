@@ -180,6 +180,12 @@ export interface TargetSnapshot {
   canCreateProjects: boolean;
   /** project name (exact) → its id and environments (name → id). */
   projects: Map<string, { id: string; envs: Map<string, string> }>;
+  /**
+   * project name → the import operations that placed everything it holds, for a project whose resources ALL came from THIS source's
+   * own import (their finished tasks name items of the plan being resolved), typically a sibling run of the same campaign. A project
+   * the owner made by hand, one that holds anything else, one that came from another source and an empty one are absent.
+   */
+  siblingProjects?: Map<string, string[]>;
   /** every environment id of the team (for the `environmentId` membership check). */
   envIds: Set<string>;
   /** the team's default environment id (read-only lookup; null when there is none yet). */
@@ -231,6 +237,8 @@ export interface ResolvedProject {
   willCreate: boolean;
   envsToCreate: string[];
   itemCount: number;
+  /** The project already exists and only earlier imports of this same source (the sibling runs of a campaign) put resources in it: merging is the intended result, so no acknowledgement is asked. Ids of those import operations. */
+  siblingOps?: string[];
 }
 export interface ResolvedMapping {
   version: 1;
@@ -500,8 +508,9 @@ export function resolveMapping(fleet: ForeignFleet, plan: ImportPlan, doc: Impor
     const envs = [...groups.values()].filter((g) => g.project === name);
     const existingProject = snap?.projects.get(name);
     const envsToCreate = envs.map((g) => g.environment).filter((en) => !existingProject?.envs.has(en));
-    projects.push({ name, environments: envs.map((g) => g.environment).sort(), willCreate: !!snap && !existingProject, envsToCreate: snap ? envsToCreate.sort() : [], itemCount: envs.reduce((n, g) => n + g.items, 0) });
-    if (snap && existingProject) {
+    const siblingOps = snap && existingProject ? snap.siblingProjects?.get(name) : undefined;
+    projects.push({ name, environments: envs.map((g) => g.environment).sort(), willCreate: !!snap && !existingProject, envsToCreate: snap ? envsToCreate.sort() : [], itemCount: envs.reduce((n, g) => n + g.items, 0), ...(siblingOps?.length ? { siblingOps } : {}) });
+    if (snap && existingProject && !siblingOps?.length) {
       let existingResources = 0;
       for (const id of existingProject.envs.values()) {
         const n = snap.namesByEnv.get(id);

@@ -154,6 +154,32 @@ describe("ImportMappingService.buildSnapshot", () => {
     expect(snap.elsewhere.get("app:s:b")).toEqual({ serverId: "srv-2", serverName: "Second" });
     expect(snap.gitSourcesByAppId).toEqual(new Set(["77"]));
   });
+  it("siblingProjects: only a project whose every resource a finished import task of THIS plan created", async () => {
+    const { svc, prisma } = make();
+    prisma.project.findMany.mockResolvedValue([
+      { id: "p1", name: "Campaign", isDefault: false, environments: [{ id: "e1", name: "production", isDefault: true }] },
+      { id: "p2", name: "Mixed", isDefault: false, environments: [{ id: "e2", name: "production", isDefault: true }] },
+      { id: "p3", name: "ByHand", isDefault: false, environments: [{ id: "e3", name: "production", isDefault: true }] },
+      { id: "p4", name: "Empty", isDefault: false, environments: [{ id: "e4", name: "production", isDefault: true }] },
+    ]);
+    prisma.application.findMany.mockResolvedValue([
+      { id: "a1", name: "web", environmentId: "e1", serverId: "srv-1", containerAlias: null, networkAliases: [] },
+      { id: "a2", name: "api", environmentId: "e1", serverId: "srv-2", containerAlias: null, networkAliases: [] },
+      { id: "a3", name: "imported", environmentId: "e2", serverId: "srv-1", containerAlias: null, networkAliases: [] },
+      { id: "a4", name: "mine", environmentId: "e2", serverId: "srv-1", containerAlias: null, networkAliases: [] },
+      { id: "a5", name: "alone", environmentId: "e3", serverId: "srv-1", containerAlias: null, networkAliases: [] },
+    ]);
+    prisma.database.findMany.mockResolvedValue([{ id: "d1", name: "pg", environmentId: "e1" }]);
+    prisma.bulkTask.findMany.mockResolvedValue([
+      { itemRef: "app:s:a", resourceId: "a1", resourceType: "application", serverId: "srv-1", opId: "op-2" },
+      { itemRef: "app:s:b", resourceId: "a2", resourceType: "application", serverId: "srv-2", opId: "op-1" },
+      { itemRef: "database:s:c", resourceId: "d1", resourceType: "database", serverId: "srv-1", opId: "op-1" },
+      { itemRef: "app:s:d", resourceId: "a3", resourceType: "application", serverId: "srv-1", opId: "op-1" },
+    ]);
+    const snap = await svc.buildSnapshot("u1", { id: "srv-1", teamId: "team-a" }, ["app:s:a", "app:s:b", "database:s:c", "app:s:d"]);
+    expect(prisma.bulkTask.findMany.mock.calls[0][0].where).toMatchObject({ status: "DONE", itemRef: { in: ["app:s:a", "app:s:b", "database:s:c", "app:s:d"] } });
+    expect(snap.siblingProjects).toEqual(new Map([["Campaign", ["op-1", "op-2"]]])); // Mixed holds a hand-made app, ByHand has no import task, Empty holds nothing
+  });
   it("multi-host serverMap: existing/elsewhere follow each item's own target, aliases are scanned on every target, a foreign server id is refused", async () => {
     const { svc, prisma } = make();
     prisma.application.findMany.mockResolvedValue([
