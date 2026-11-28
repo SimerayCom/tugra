@@ -348,11 +348,14 @@ describe("mapApplication — extras markers + notCarried", () => {
       { ...git, build_pack: "dockerfile", is_http_basic_auth_enabled: true, ports_mappings: "8080:80", custom_docker_run_options: "--cap-add=NET_ADMIN --secret-flag=SUPERSECRET", pre_deployment_command: "migrate", limits_memory: "512m", health_check_enabled: true, dockerfile_target_build: "prod", watch_paths: "src/**" },
       ctx,
     );
-    expect(a.notCarried!.map((n) => `${n.level}:${n.field}`).sort()).toEqual([
-      "info:deployHooks", "info:dockerBuildTarget", "info:healthcheck", "info:limits",
-      "warn:basicAuth", "warn:dockerOptions", "warn:publishedPorts",
-    ]);
-    expect(JSON.stringify(a.notCarried)).not.toMatch(/SUPERSECRET|NET_ADMIN|migrate|8080|512m/);
+    // basic auth without a user name, a port mapping that is no host:container pair and a limit with no Tugra target are the rows left over;
+    // run options and deploy hooks ride along (an info row says so), the health check and the build target are carried and need no row.
+    expect(a.notCarried!.map((n) => `${n.level}:${n.field}`).sort()).toEqual(["info:deployHooks", "info:dockerOptions", "warn:basicAuth"]);
+    expect(JSON.stringify(a.notCarried)).not.toMatch(/SUPERSECRET|NET_ADMIN|migrate|512m/);
+    const odd = mapApplication({ ...git, build_pack: "dockerfile", ports_mappings: "127.0.0.1:8080:80,9000:9000", limits_memory: "512m", limits_memory_reservation: "256m" }, ctx);
+    expect(odd.notCarried!.map((n) => `${n.level}:${n.field}`).sort()).toEqual(["warn:limits", "warn:publishedPorts"]);
+    expect(odd.publishedPorts).toEqual([{ hostPort: 9000, containerPort: 9000, protocol: "tcp" }]);
+    expect(odd.limits).toEqual({ memoryMb: 512 });
     const none = mapApplication({ ...git, build_pack: "nixpacks", is_http_basic_auth_enabled: false, ports_mappings: "", limits_memory: "0", limits_cpus: "0", health_check_enabled: false, watch_paths: "" }, ctx);
     expect(none.notCarried).toBeUndefined();
   });
@@ -369,7 +372,7 @@ describe("mapApplication — extras markers + notCarried", () => {
 
   it("neither sourceExtras nor notCarried reaches the plan item `proposed` or changes planHash", () => {
     const plain = mapApplication({ ...git, build_pack: "dockerfile" }, ctx);
-    const rich = mapApplication({ ...git, build_pack: "dockerfile", custom_labels: "a=b", dockerfile: "FROM x", is_http_basic_auth_enabled: true }, ctx);
+    const rich = mapApplication({ ...git, build_pack: "dockerfile", custom_labels: "a=b", dockerfile: "FROM x", custom_docker_run_options: "--init" }, ctx);
     const fleet = (apps: typeof plain[]) => ({ servers: [], apps, databases: [], services: [], volumes: [], sharedEnv: [], warnings: [] });
     const p1 = planImport(fleet([plain]), { sourceKind: "coolify" });
     const p2 = planImport(fleet([rich]), { sourceKind: "coolify" });

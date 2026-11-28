@@ -173,6 +173,14 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
   if (build.source === "COMPOSE" && !app.composeFile && !app.git?.url) risks.push({ level: "blocker", code: "app.compose.missing", message: "compose app has no compose file and no git source to import" });
   if ((build.source === "GIT" || build.source === "COMPOSE") && app.git?.provider === "github") risks.push({ level: "warn", code: "app.git.private", message: "GitHub source via the source PaaS's GitHub-App install: private repos are linked at apply to the connected GitHub/Gitea source that can actually see the repo; none or several => left unlinked and listed (connect one, then use Re-check or Link now)" });
 
+  // A gated app moves WITH its gate. If the gate cannot be carried (its password is not readable, or its user name is not on the source row) the
+  // app is held back: a moved app that is open to everyone is worse than an app that waits for the owner.
+  if (app.basicAuth?.unreadable) {
+    risks.push({ level: "blocker", code: "app.basicAuth.unreadable", message: "this app is gated by HTTP basic auth and the gate cannot be read (its password needs the consent for basic-auth passwords, and the source must report its user name): otherwise the moved app would be open to everyone" });
+  } else if (app.basicAuth?.users.length) {
+    risks.push({ level: "info", code: "app.basicAuth.carried", message: "the HTTP basic-auth gate is carried with the same user name and password" });
+  }
+
   const domains = app.domains ?? [];
   if (domains.length > 1) risks.push(multiDomainRisk(app, domains));
   // What runCopyApp will actually declare (same mapper → the plan can't drift from the executor). null for

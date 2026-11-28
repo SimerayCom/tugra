@@ -1066,12 +1066,12 @@ export class ImportExecutorService {
     let aliases: Array<{ from: string; to: string }> | undefined;
     const cfg = foreignAppToPostCreateConfig(app, extras);
     const unmapped = [...cfg.unmapped];
-    const run = async (field: string, fn: () => Promise<unknown>) => {
+    const run = async (field: string, fn: () => Promise<unknown>, reason: Reasoned = why("setting_rejected")) => {
       try {
         await fn();
         applied.push(field);
       } catch {
-        unmapped.push({ field, ...why("setting_rejected") });
+        unmapped.push({ field, ...reason });
       }
     };
     if (cfg.build) {
@@ -1087,6 +1087,10 @@ export class ImportExecutorService {
     if (cfg.watchPaths) await run("watchPaths", () => this.apps.setWatchPaths(userId, appId, cfg.watchPaths!));
     if (cfg.autoDeploy !== undefined) await run("autoDeploy", () => this.apps.setAutoDeploy(userId, appId, cfg.autoDeploy!));
     if (cfg.limits) await run("limits", () => this.apps.setLimits(userId, appId, cfg.limits!));
+    if (cfg.healthCheck) await run("healthcheck", () => this.apps.setHealthCheck(userId, appId, cfg.healthCheck!), why("healthcheck_invalid"));
+    if (cfg.restartPolicy) await run("restartPolicy", () => this.apps.setRestartPolicy(userId, appId, cfg.restartPolicy!.restartPolicy, cfg.restartPolicy!.maxRetries));
+    if (cfg.dockerOptions) await run("dockerOptions", () => this.apps.setDockerOptions(userId, appId, cfg.dockerOptions!), why("docker_options_rejected"));
+    if (cfg.deployHooks) await run("deployHooks", () => this.apps.setDeployHooks(userId, appId, cfg.deployHooks!.before, cfg.deployHooks!.after), why("deploy_hooks_rejected"));
     if (cfg.containerCommand) await run("containerCommand", () => this.apps.setContainerCommand(userId, appId, cfg.containerCommand!));
     if (cfg.networkAliases) {
       await run("networkAliases", () => this.apps.setNetworkAliases(userId, appId, cfg.networkAliases!.map((a) => a.to)));

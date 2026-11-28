@@ -473,6 +473,11 @@ export class CoolifySource implements ImportSource {
     if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
     const r = row as CoolifyApp;
     const out: SourceAppExtras = { unmapped: [] };
+    const runOptions = nonEmptyStr(r.custom_docker_run_options);
+    if (runOptions) out.runOptions = runOptions.trim();
+    const before = nonEmptyStr(r.pre_deployment_command);
+    const after = nonEmptyStr(r.post_deployment_command);
+    if (before || after) out.hooks = { ...(before ? { before: before.trim() } : {}), ...(after ? { after: after.trim() } : {}) };
     const labels = decodeCoolifyLabels(r.custom_labels);
     if (labels === "unparsable") out.unmapped.push({ field: "customLabels", ...why("labels_unparsable") });
     else if (labels.length) out.labels = labels;
@@ -481,6 +486,21 @@ export class CoolifySource implements ImportSource {
       if (dockerfile !== undefined) out.dockerfile = dockerfile;
     }
     return out;
+  }
+
+  /**
+   * The HTTP basic-auth credentials of one gated application (user name + password), re-read server-side at apply time (the password is
+   * `read:sensitive`-gated on the API, and sealed on the agent path). `undefined` when the app has no gate or the password cannot be read:
+   * the executor reports that and the plan holds a gated app back, so a gated app is never moved public. The text lives in memory only.
+   */
+  async fetchBasicAuthCredentials(ref: string): Promise<Array<{ user: string; password: string }> | undefined> {
+    const row = await this.client.get<unknown>(`/applications/${encodeURIComponent(ref)}`);
+    if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
+    const r = row as CoolifyApp;
+    if (r.is_http_basic_auth_enabled !== true) return undefined;
+    const user = nonEmptyStr(r.http_basic_auth_username)?.trim();
+    const password = nonEmptyStr(r.http_basic_auth_password);
+    return user && password ? [{ user, password }] : undefined;
   }
 
   async close(): Promise<void> {}

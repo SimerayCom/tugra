@@ -87,6 +87,10 @@ var kindTables = map[string][]Table{
 		{Col: "docker_compose_raw", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
 		{Col: "dockerfile", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
 		{Col: "custom_labels", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
+		// Run options and deploy hooks: free-form commands that can hold a secret, sealed with the rest of the build text and carried by a move.
+		{Col: "custom_docker_run_options", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
+		{Col: "pre_deployment_command", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
+		{Col: "post_deployment_command", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
 		{Col: "http_basic_auth_password", Class: ClassBasicAuth, Form: FormString},
 		{Col: "manual_webhook_secret_github", Class: ClassBasicAuth, Form: FormString},
 		{Col: "manual_webhook_secret_gitlab", Class: ClassBasicAuth, Form: FormString},

@@ -61,7 +61,7 @@ function withPresence(r: Row, textColumns: readonly string[]): Record<string, un
 }
 
 /** The text columns the sealed pipeline carries (the others stay presence flags). */
-const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels"] as const;
+const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "http_basic_auth_password"] as const;
 const DB_CONF_TEXT = ["postgres_conf", "mysql_conf", "mariadb_conf", "mongo_conf", "redis_conf", "keydb_conf", "dragonfly_conf"] as const;
 
 /** The sealed password column of each database engine (the columns the agent opens under the `db_credentials` class). */
@@ -600,7 +600,11 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   const secretRefs = (): SecretRefPlan => {
     const ok = (r: string): boolean => REF_RE.test(r);
     const uniq = (xs: string[]): string[] => [...new Set(xs.filter(ok))];
-    const textApps = rows("applications").filter((a) => a.docker_compose_raw_present === true || a.dockerfile_present === true || a.custom_labels_present === true);
+    const textApps = rows("applications").filter(
+      (a) => a.docker_compose_raw_present === true || a.dockerfile_present === true || a.custom_labels_present === true || a.custom_docker_run_options_present === true || a.pre_deployment_command_present === true || a.post_deployment_command_present === true,
+    );
+    // A gated app (HTTP basic auth on) whose password the Coolify row holds: read so the imported app is gated by the same credentials.
+    const gatedApps = rows("applications").filter((a) => a.is_http_basic_auth_enabled === true && a.http_basic_auth_password_present === true && typeof a.uuid === "string");
     const textServices = rows("services").filter((x) => x.docker_compose_raw_present === true);
     return {
       env: uniq(rows("env_vars").filter((e) => e.is_preview !== true && e.value_present === true && typeof e.uuid === "string").map((e) => `env:${e.uuid}`)),
@@ -610,6 +614,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
         ...textServices.filter((x) => typeof x.uuid === "string").map((x) => `service:${x.uuid}`),
         ...rows("file_volumes").filter((v) => kindOf(v.resource_type) === "service" && v.content_present === true && v.id !== undefined).map((v) => `file_volume:${key(v.id)}`),
       ]),
+      basic_auth: uniq(gatedApps.map((a) => `application:${a.uuid}`)),
       // every database: its password is what a move carries (the apps keep their credentials and the data only knows this login), config text or not
       db_credentials: uniq(dbs.filter((d) => d.uuid).map((d) => `database:${d.uuid}`)),
       task_command: uniq(rows("scheduled_tasks").filter((t) => t.command_present === true && typeof t.uuid === "string").map((t) => `scheduled_task:${t.uuid}`)),

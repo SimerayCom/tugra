@@ -28,10 +28,10 @@ export const COOLIFY_SECRET_TIER: Readonly<Record<CoolifySecretClass, CoolifySec
 
 /**
  * The classes an IMPORT reads: what an apply needs for its apps to arrive complete (variables, shared variables expanded into them, compose and
- * Dockerfile and label text, engine config), and the two the settings import reads when the owner allows them. The consent card offers exactly
+ * Dockerfile and label text, engine config, the HTTP basic-auth password of a gated app), and the two the settings import reads when the owner allows them. The consent card offers exactly
  * these; the other classes are not read by any import yet, so allowing them would grant nothing the import uses.
  */
-export const COOLIFY_IMPORT_APPLY_CLASSES: readonly CoolifySecretClass[] = ["env", "shared_env", "service_compose", "db_credentials"];
+export const COOLIFY_IMPORT_APPLY_CLASSES: readonly CoolifySecretClass[] = ["env", "shared_env", "service_compose", "db_credentials", "basic_auth"];
 export const COOLIFY_IMPORT_SETTINGS_CLASSES: readonly CoolifySecretClass[] = ["notification", "task_command"];
 export const COOLIFY_IMPORT_READ_CLASSES: readonly CoolifySecretClass[] = [...COOLIFY_IMPORT_APPLY_CLASSES, ...COOLIFY_IMPORT_SETTINGS_CLASSES];
 

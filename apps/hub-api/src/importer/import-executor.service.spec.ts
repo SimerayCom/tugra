@@ -64,7 +64,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const importer = { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess-1", teamId: "team-1", ...(over.session ?? {}) } }) };
-  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined) };
+  const apps = { create: jest.fn().mockResolvedValue({ id: "app-new", name: "web" }), setVolumes: jest.fn().mockResolvedValue(undefined), setBuild: jest.fn().mockResolvedValue(undefined), setWatchPaths: jest.fn().mockResolvedValue(undefined), setAutoDeploy: jest.fn().mockResolvedValue(undefined), setLimits: jest.fn().mockResolvedValue(undefined), setContainerCommand: jest.fn().mockResolvedValue(undefined), setClusterConfig: jest.fn().mockResolvedValue(undefined), setExtraDomains: jest.fn().mockResolvedValue(undefined), setDomainOptions: jest.fn().mockResolvedValue(undefined), setContainerPort: jest.fn().mockResolvedValue(undefined), setExtraPorts: jest.fn().mockResolvedValue(undefined), setServiceDomains: jest.fn().mockResolvedValue(undefined), setRedirects: jest.fn().mockResolvedValue(undefined), setBasicAuth: jest.fn().mockResolvedValue(undefined), setCustomLabels: jest.fn().mockResolvedValue(undefined), setHealthCheck: jest.fn().mockResolvedValue(undefined), setRestartPolicy: jest.fn().mockResolvedValue(undefined), setDockerOptions: jest.fn().mockResolvedValue(undefined), setDeployHooks: jest.fn().mockResolvedValue(undefined) };
   const gitSources = { upsertForImport: over.upsert ?? jest.fn().mockResolvedValue("gs-new") };
   // Visibility resolver: tests that exercise linking inject rows; default = nothing resolved (apps are created unlinked).
   const gitLinks = { resolve: over.gitLinkRows ?? jest.fn().mockResolvedValue(new Map()) };
@@ -622,6 +622,29 @@ describe("ImportExecutorService — post-create setters (L2-APPLY)", () => {
     expect(r.result.postCreate!.unmapped).toEqual([expect.objectContaining({ field: "replicas" })]);
     expect(r.output).toMatch(/config not carried: replicas/);
     expect(JSON.stringify(r)).not.toContain("SECRET-ARG"); // argv values never recorded
+  });
+
+  it("carries what the source ran: health check, restart policy, run options and deploy hooks, and says so when Tugra refuses one", async () => {
+    const base = fleet();
+    const f: ForeignFleet = {
+      ...base,
+      databases: [],
+      apps: [{ ...base.apps[0], healthcheck: { type: "http", path: "/up", interval: 10 }, restart: "always", sourceExtras: { runOptions: true, hooks: true } } as never],
+    };
+    const h = harness({ fleet: f, appExtras: async () => ({ unmapped: [], runOptions: "--init", hooks: { before: "migrate", after: "warm" } }) });
+    await run(h, f);
+    expect(h.apps.setHealthCheck).toHaveBeenCalledWith("user-1", "app-new", expect.objectContaining({ type: "HTTP", path: "/up", interval: 10 }));
+    expect(h.apps.setRestartPolicy).toHaveBeenCalledWith("user-1", "app-new", "always", undefined);
+    expect(h.apps.setDockerOptions).toHaveBeenCalledWith("user-1", "app-new", "--init");
+    expect(h.apps.setDeployHooks).toHaveBeenCalledWith("user-1", "app-new", "migrate", "warm");
+    expect(lastResult(h).result.postCreate!.applied).toEqual(expect.arrayContaining(["healthcheck", "restartPolicy", "dockerOptions", "deployHooks"]));
+
+    const h2 = harness({ fleet: f, appExtras: async () => ({ unmapped: [], runOptions: "--privileged" }) });
+    h2.apps.setDockerOptions.mockRejectedValue(new Error("--privileged is not allowed"));
+    await run(h2, f);
+    const un = lastResult(h2).result.postCreate!.unmapped as Array<{ field: string; reasonCode?: string }>;
+    expect(un).toEqual(expect.arrayContaining([expect.objectContaining({ field: "dockerOptions", reasonCode: "docker_options_rejected" })]));
+    expect(JSON.stringify(lastResult(h2))).not.toContain("--privileged"); // the option text is never recorded
   });
 
   it("never auto-applies replicas (setClusterConfig would convert the app to a swarm service) — records it unmapped even with a cluster target", async () => {

@@ -227,7 +227,7 @@ describe("agent view with the opened secrets (the answers of a token that may re
     });
 
     it("asks for compose, Dockerfile and label text, a service's compose and a service's config files (not an application's)", () => {
-      expect(refs.service_compose).toEqual(["application:app-web", "application:app-stack", "service:svc-analytics", "file_volume:11"]);
+      expect(refs.service_compose).toEqual(["application:app-web", "application:app-img", "application:app-stack", "service:svc-analytics", "file_volume:11"]);
     });
 
     it("asks for no notification without a team, and only for refs the agent will accept", () => {

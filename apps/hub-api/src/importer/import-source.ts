@@ -60,6 +60,10 @@ export interface FetchedDbCredentials {
 export interface SourceAppExtras {
   labels?: Array<{ key: string; value: string }>; // source order
   dockerfile?: string; // already decoded
+  /** The source's custom `docker run` options, as written (carried through Tugra's own safety check). */
+  runOptions?: string;
+  /** The source's deploy commands, as written: run before / after a deploy. */
+  hooks?: { before?: string; after?: string };
   unmapped: Unmapped[]; // fixed reasons only
 }
 

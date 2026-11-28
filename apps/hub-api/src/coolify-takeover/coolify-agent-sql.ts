@@ -26,6 +26,8 @@ export const SCHEMA_SECTION = "schema";
 const DB_BASE = [
   "id", "uuid", "name", "description", "image", "status", "environment_id", "destination_id", "destination_type", "is_public", "public_port",
   "started_at", "ports_mappings", "restart_count", "enable_ssl", "ssl_mode", "is_log_drain_enabled",
+  // The hard limits the container runs with (a move keeps them): docker `--memory` text and `--cpus`.
+  "limits_memory", "limits_cpus",
 ];
 /** Per engine: the user and database name columns (names, not passwords). */
 const DB_IDENTITY = ["postgres_user", "postgres_db", "mysql_user", "mysql_database", "mariadb_user", "mariadb_database", "mongo_initdb_root_username", "mongo_initdb_database", "clickhouse_admin_user", "clickhouse_db"];
@@ -44,7 +46,7 @@ const DB_TABLES: Array<[string, string]> = [
 ];
 
 /** Application text columns that can hold a secret: presence only. */
-export const APP_TEXT_PRESENT = ["docker_compose_raw", "docker_compose", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "custom_nginx_configuration"] as const;
+export const APP_TEXT_PRESENT = ["docker_compose_raw", "docker_compose", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "custom_nginx_configuration", "http_basic_auth_password"] as const;
 
 const APP_PLAIN = [
   "id", "uuid", "name", "description", "fqdn", "git_repository", "git_branch", "git_commit_sha", "build_pack", "ports_exposes", "ports_mappings",

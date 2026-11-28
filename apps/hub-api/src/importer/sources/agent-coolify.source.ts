@@ -72,10 +72,10 @@ export class AgentCoolifySource extends CoolifySource {
     // The compose text of apps and services is part of what the plan needs: read when the owner consented (otherwise the plan says so).
     // Only that text: not the variables, not the Dockerfiles, labels or config files of the whole Coolify. A preview of some stacks reads those stacks only.
     await this.ensureComposeText(opts?.stacks);
-    const [fleet, view, valuesAllowed] = await Promise.all([super.discover(), this.agentClient.agentView(), this.envValuesAllowed()]);
+    const [fleet, view, valuesAllowed, gateAllowed] = await Promise.all([super.discover(), this.agentClient.agentView(), this.envValuesAllowed(), this.classAllowed("basic_auth")]);
     return {
       ...fleet,
-      apps: fleet.apps.map((a) => withAgentEnvReport(a, valuesAllowed)),
+      apps: fleet.apps.map((a) => withAgentBasicAuth(withAgentEnvReport(a, valuesAllowed), gateAllowed)),
       warnings: [...fleet.warnings.map(agentWarning), ...view.warnings],
       ...(fleet.scopedWarnings ? { scopedWarnings: fleet.scopedWarnings.map((w) => ({ ...w, text: agentWarning(w.text) })) } : {}),
     };
@@ -84,6 +84,11 @@ export class AgentCoolifySource extends CoolifySource {
   /** Does the owner's consent for THIS import session cover the variable values? A cheap grant lookup, nothing is read. */
   private async envValuesAllowed(): Promise<boolean> {
     return this.store ? (await this.store.consentedClasses()).includes("env") : false;
+  }
+
+  /** Does the owner's consent for THIS import session cover this class? */
+  private async classAllowed(cls: CoolifySecretClass): Promise<boolean> {
+    return this.store ? (await this.store.consentedClasses()).includes(cls) : false;
   }
 
   /** The block the plan carries on top of the API-path plan. */
@@ -159,6 +164,12 @@ export class AgentCoolifySource extends CoolifySource {
     return this.sensitive.fetchDbCredentials(ref);
   }
 
+  /** The gate of a basic-auth app: its password comes from the sealed read (class `basic_auth`); absent when the consent does not cover it. */
+  override async fetchBasicAuthCredentials(ref: string): Promise<Array<{ user: string; password: string }> | undefined> {
+    await this.ensure(APPLY_CLASSES);
+    return this.sensitive.fetchBasicAuthCredentials(ref);
+  }
+
   override async fetchAppExtras(ref: string): Promise<SourceAppExtras | undefined> {
     await this.ensure(APPLY_CLASSES);
     return this.sensitive.fetchAppExtras(ref);
@@ -205,6 +216,15 @@ function withAgentEnvReport(app: ForeignApp, valuesAllowed: boolean): ForeignApp
   if (!r || !r.tokenReadOnly) return app;
   if (!valuesAllowed) return { ...app, envReport: { ...r, tokenReadOnly: false, awaitingConsent: true } };
   return { ...app, envReport: { ...r, tokenReadOnly: false, unresolved: r.unresolved.filter((u) => u.reason === "LOCKED" || u.reason === "MAGIC") } };
+}
+
+/**
+ * A gated app (HTTP basic auth) is carried with its gate: the password is read from the sealed store, which needs the consent class
+ * `basic_auth`. Without it the gate cannot be carried and the plan holds the app back, because the moved app would be open to everyone.
+ */
+function withAgentBasicAuth(app: ForeignApp, gateAllowed: boolean): ForeignApp {
+  if (!app.basicAuth || gateAllowed) return app;
+  return { ...app, basicAuth: { ...app.basicAuth, unreadable: true } };
 }
 
 function consentRequired(): ForbiddenException {
