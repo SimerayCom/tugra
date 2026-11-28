@@ -235,6 +235,9 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
                   {t(`coolifyInPlace.database.verify.${m.verify.state}`)} ({t(`coolifyInPlace.database.level.${m.verify.level}`)})
                 </Badge>
               )}
+              {m.verify?.state === "failed" && m.verify.reason && (
+                <span role="note" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{m.name}: {t(`coolifyInPlace.database.reason.${m.verify.reason}`)}</span>
+              )}
             </div>
           ))}
         </div>

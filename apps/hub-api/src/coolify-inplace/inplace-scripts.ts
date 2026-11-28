@@ -561,15 +561,16 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
   const wait = Number.isInteger(opts.waitSecs) ? Math.min(300, Math.max(0, opts.waitSecs as number)) : 0;
   // the container's own address: not the loopback, which the stock pg_hba trusts
   const pgHost = `set -- $(hostname -i 2>/dev/null); H="\${1:-$(hostname)}"`;
-  const pgcli = `${pgHost}; PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -q -At -F "|" -h "$H" -U "\${POSTGRES_USER:-postgres}" -d "\${POSTGRES_DB:-\${POSTGRES_USER:-postgres}}" -v ON_ERROR_STOP=1`;
-  const mycli = `C=$(command -v mariadb || command -v mysql) || exit 127; exec "$C" -uroot -p"\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}" -N -B`;
+  const pgcli = `${pgHost}; PGPASSWORD="\${POSTGRES_PASSWORD:-}"; if [ -z "$PGPASSWORD" ] && [ -n "\${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE" 2>/dev/null); fi; export PGPASSWORD; exec psql -X -q -At -F "|" -h "$H" -U "\${POSTGRES_USER:-postgres}" -d "\${POSTGRES_DB:-\${POSTGRES_USER:-postgres}}" -v ON_ERROR_STOP=1`;
+  const mycli = `C=$(command -v mariadb || command -v mysql) || exit 127; MP="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; if [ -z "$MP" ]; then F="\${MARIADB_ROOT_PASSWORD_FILE:-\${MYSQL_ROOT_PASSWORD_FILE:-}}"; [ -n "$F" ] && MP=$(cat "$F" 2>/dev/null); fi; exec "$C" -uroot -p"$MP" -N -B`;
   // the password a redis-family server asks for: its env (Coolify sets REDIS_PASSWORD), else the argument after --requirepass of its own command line
   const redisPw = [
     'p="${REDIS_PASSWORD:-${KEYDB_PASSWORD:-${DRAGONFLY_PASSWORD:-}}}"',
     'if [ -z "$p" ]; then p=$(tr "\\0" "\\n" </proc/1/cmdline 2>/dev/null | { prev=; while IFS= read -r a; do if [ "$prev" = --requirepass ]; then echo "$a"; break; fi; if [ "${a#--requirepass=}" != "$a" ]; then echo "${a#--requirepass=}"; break; fi; prev=$a; done; }); fi',
   ].join("; ");
   const redisProbe = `${redisPw}; export REDISCLI_AUTH="$p"; redis-cli ping 2>&1 || keydb-cli ping 2>&1`;
-  const mongoProbe = `A=""; if [ -n "$MONGO_INITDB_ROOT_PASSWORD" ]; then A="-u $MONGO_INITDB_ROOT_USERNAME -p $MONGO_INITDB_ROOT_PASSWORD --authenticationDatabase admin"; fi; mongosh --quiet $A --eval "db.adminCommand({ping:1}).ok" 2>&1 || mongo --quiet $A --eval "db.adminCommand({ping:1}).ok" 2>&1`;
+  // the arguments are kept as separate words ("$@"), so a password with spaces or glob characters reaches the client as it is
+  const mongoProbe = `set --; if [ -n "$MONGO_INITDB_ROOT_PASSWORD" ]; then set -- -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin; fi; mongosh --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1 || mongo --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1`;
   return [
     "set -u",
     ...IDENT,

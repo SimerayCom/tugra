@@ -543,6 +543,28 @@ esac
     expect(parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }], { waitSecs: 60 })).stdout, [ID])!.get(ID)!.state).toBe("login_failed");
     expect(readFileSync(counter, "utf8").trim().split("\n").length).toBeLessThanOrEqual(2);
   });
+  it("a password kept in a file (POSTGRES_PASSWORD_FILE, MYSQL_ROOT_PASSWORD_FILE) is the password that is proven; a wrong one is login_failed", () => {
+    setup();
+    const pwFile = join(dir, "pw-file");
+    writeFileSync(pwFile, "file-pw-1");
+    writeBin("psql", `case "$*" in *"select 1"*) if [ "$PGPASSWORD" = file-pw-1 ]; then echo 1; else echo 'FATAL:  password authentication failed for user "u"' >&2; exit 2; fi;; esac`);
+    const pg = (env: Record<string, string>) => parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }]), env).stdout, [ID])!.get(ID)!.state;
+    expect(pg({ POSTGRES_PASSWORD_FILE: pwFile })).toBe("ok");
+    expect(pg({})).toBe("login_failed");
+    writeFileSync(pwFile, "stale");
+    expect(pg({ POSTGRES_PASSWORD_FILE: pwFile })).toBe("login_failed");
+    writeFileSync(pwFile, "file-pw-1");
+    writeBin("mysql", `in=$(cat); case "$*" in *-pfile-pw-1*) echo 1;; *) echo "ERROR 1045 (28000): Access denied for user 'root'" >&2; exit 1;; esac`);
+    const my = (env: Record<string, string>) => parseDbFingerprint(run(buildDbFingerprintScript([{ engine: "MYSQL", ref: rec }]), env).stdout, [ID])!.get(ID)!.state;
+    expect(my({ MYSQL_ROOT_PASSWORD_FILE: pwFile })).toBe("ok");
+    expect(my({})).toBe("login_failed");
+  });
+  it("a mongo password with spaces or glob characters reaches the client as one word", () => {
+    setup();
+    writeBin("mongosh", `n=0; for a in "$@"; do if [ "$a" = "p w *" ]; then n=1; fi; done; echo "$n"`);
+    const r = run(buildDbFingerprintScript([{ engine: "MONGO", ref: { kind: "name", name: "tugra_db_m" } }]), { MONGO_INITDB_ROOT_USERNAME: "root", MONGO_INITDB_ROOT_PASSWORD: "p w *" });
+    expect(parseDbFingerprint(r.stdout, ["tugra_db_m"])!.get("tugra_db_m")!.state).toBe("ok");
+  });
   it("dbVerifyReason names the cause: a refused login, an engine that did not open, or rows that differ", () => {
     const fp = (state: DbFingerprint["state"]): DbFingerprint => ({ level: "counts", state, tables: 1, rows: 1, hash: "d".repeat(64) });
     expect(dbVerifyReason(fp("ok"), fp("login_failed"))).toBe("login_failed");

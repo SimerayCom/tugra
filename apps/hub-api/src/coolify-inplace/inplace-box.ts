@@ -133,6 +133,7 @@ export class Box implements InPlaceWorld {
   /** databases whose rows cannot be read from Coolify's container (a login that fails) */
   dbReadFails = new Set<string>();
   dbDiffers = new Set<string>();
+  dbfpWaits: number[] = [];
   /** The login Coolify's container of a database has (default: one per database). The Tugra record starts equal unless `dbRecord` says otherwise. */
   dbLoginOf = (d: BoxDb): WorldLogin => ({ username: "app", password: `pw-${d.dbId}`, database: "appdb" });
   dbRecord = new Map<string, WorldLogin>();
@@ -574,7 +575,7 @@ export class Box implements InPlaceWorld {
       if (tv) {
         const tm = tv.members.find((x) => this.tugraSvcName(tv, x.service) === m[1])!;
         const as: BoxDb = { dbId: tv.appId, itemRef: tv.itemRef, name: tm.service, engine: m[2], ctrId: tm.ctrId, ctrName: m[1], image: tm.image };
-        line(m[1], as, this.tugraSvcRunning.has(tv.appId) && !this.svcExits.has(`${tv.appId}:${tm.service}`), this.dbDiffers.has(`${tv.appId}:${tm.service}`) ? 1 : 0);
+        line(m[1], as, this.tugraSvcRunning.has(tv.appId) && !this.svcExits.has(`${tv.appId}:${tm.service}`), this.dbDiffers.has(`${tv.appId}:${tm.service}`) ? 1 : 0, true);
         continue;
       }
       const db = this.dbs.find((d) => dbContainerName({ id: d.dbId }) === m[1]);
@@ -582,6 +583,8 @@ export class Box implements InPlaceWorld {
       else line(m[1], db, this.tugraDbRunning.has(db.dbId), this.dbDiffers.has(db.dbId) ? 1 : 0, true);
     }
     this.events.push("dbfp");
+    // the bounded wait each call asked for (0 = none): the engine of a database that was just started gets time to open
+    this.dbfpWaits.push(Number(/-ge (\d+)/.exec(s)?.[1] ?? 0));
     return out.join("\n");
   }
 

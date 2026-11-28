@@ -223,7 +223,7 @@ export interface TakeoverMemberView {
   /** The compose service name. */
   name: string;
   ready: "pending" | "ok" | "failed";
-  verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed" };
+  verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
 }
 
 /** Why a domain's test through Tugra's dark proxy did not pass (or passed with a note). `not_ready`: the app's container never came up. */

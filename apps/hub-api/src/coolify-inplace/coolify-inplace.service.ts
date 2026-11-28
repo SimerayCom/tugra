@@ -834,12 +834,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const name = nameOf(m);
       return name ? [{ engine: m.engine as DbTarget["engine"], ref: { kind: "name" as const, name } }] : [];
     });
-    const after = targets.length > 0 ? await this.fingerprint(serverId, targets) : null;
+    // the engine of a member that was just (re)started gets the same bounded time to open as a standalone database, and a login the engine
+    // refuses reads as such: the reason is kept (a fixed code) next to the member's name, like a standalone database's
+    const after = targets.length > 0 ? await this.fingerprint(serverId, targets, DB_READY_SECS) : null;
     let ok = true;
     for (const m of dbm) {
       const name = nameOf(m);
-      const same = !!name && memberSame(m, after?.get(name));
-      m.dbVerify = { level: memberLevel(m), state: same ? "ok" : "failed" };
+      const fp = name ? after?.get(name) : undefined;
+      const same = !!name && memberSame(m, fp);
+      m.dbVerify = { level: memberLevel(m), state: same ? "ok" : "failed", ...(same ? {} : { reason: dbVerifyReason(m.dbBefore, fp) }) };
       if (!same) ok = false;
     }
     return ok;
@@ -910,7 +913,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (const m of dbm) {
       const fp = fresh?.get(m.container.id);
       if (!fp || fp.state !== "ok") {
-        m.dbVerify = { level: memberLevel(m), state: "failed" };
+        m.dbVerify = { level: memberLevel(m), state: "failed", reason: dbVerifyReason(null, fp) };
         await this.saveItems(row.id, items);
         return "service_verify_failed";
       }
@@ -1171,7 +1174,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         for (const { m } of svcDbs) {
           const fp = fresh?.get(m.container.id);
           if (!fp || fp.state !== "ok") {
-            m.dbVerify = { level: memberLevel(m), state: "failed" };
+            m.dbVerify = { level: memberLevel(m), state: "failed", reason: dbVerifyReason(null, fp) };
             await this.saveItems(row.id, items);
             return this.abandon(userId, row, items, "service_verify_failed");
           }
