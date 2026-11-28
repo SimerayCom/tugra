@@ -1,6 +1,7 @@
 import type { ForeignEnv, ForeignFleet, TugraDbEngine, ForeignProject, ServiceBundle } from "../foreign-fleet";
-import type { ImportSource, ImportSourceCapabilities, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe } from "../import-source";
+import type { ImportSource, ImportSourceCapabilities, FetchedDbCredentials, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe } from "../import-source";
 import { isSensitiveVisible } from "./coolify-sensitive";
+import { coolifyDbLogin, dbLoginNeedsEnvs } from "./coolify-db-creds";
 import { why } from "../reason";
 import { mapLimit } from "./map-limit";
 import { buildEnvReport, classifyEnvRow } from "../env-report";
@@ -420,6 +421,36 @@ export class CoolifySource implements ImportSource {
   }
 
   /**
+   * Re-read one database's REAL login (user, password, root password, database name) at apply time: `GET /databases/{uuid}` with a
+   * `read:sensitive` token carries the engine's own columns, and a standalone Redis family database keeps its password in its environment rows
+   * (`GET /databases/{uuid}/envs`). `undefined` when the token cannot read them (403/404) or the password is not there: the caller refuses the
+   * database, it never mints another login (the data only knows this one). Any other error is re-thrown with a FIXED message (a client error
+   * can echo the response body, which carries the password). The values live in memory only.
+   */
+  async fetchDbCredentials(ref: string): Promise<FetchedDbCredentials | undefined> {
+    let row: unknown;
+    try {
+      row = await this.client.get<unknown>(`/databases/${encodeURIComponent(ref)}`);
+    } catch (e) {
+      if (isDeniedOrMissing(e)) return undefined;
+      throw new Error(DB_LOGIN_ERROR);
+    }
+    if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
+    const db = row as CoolifyDatabase;
+    const engine = coolifyEngine(db);
+    let envs: CoolifyEnv[] | undefined;
+    if (dbLoginNeedsEnvs(engine)) {
+      try {
+        const raw = await this.client.get<unknown>(`/databases/${encodeURIComponent(ref)}/envs`);
+        envs = Array.isArray(raw) ? (raw as CoolifyEnv[]) : undefined;
+      } catch (e) {
+        if (!isDeniedOrMissing(e)) throw new Error(DB_LOGIN_ERROR);
+      }
+    }
+    return coolifyDbLogin(db, engine, envs);
+  }
+
+  /**
    * Re-read one database's custom config file (`redis_conf`, `postgres_conf`, ... by engine; `read:sensitive`-gated on Coolify; absent for a plain token → nothing
    * carried). ONE guarded GET; a transport/permission error PROPAGATES (the executor turns it into a fixed note). The text lives in
    * memory only: it can hold secrets, so it never enters the fleet, the plan or a task row.
@@ -455,6 +486,8 @@ export class CoolifySource implements ImportSource {
   async close(): Promise<void> {}
 }
 
+/** The ONLY error text a failed database-login read may surface (a client error can echo the response body = the password). */
+export const DB_LOGIN_ERROR = "the database login could not be read";
 /** The ONLY error text a failed service-bundle read may surface (a client error can echo the response body = secrets). */
 export const SERVICE_BUNDLE_ERROR = "service variables could not be read";
 const CARRIED_MAGIC_RE = /^SERVICE_(PASSWORD|USER|BASE64|REALBASE64)_/;

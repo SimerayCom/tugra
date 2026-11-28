@@ -158,6 +158,17 @@ export interface CoolifyDatabase {
   mongo_initdb_database?: string | null;
   clickhouse_admin_user?: string | null;
   clickhouse_db?: string | null;
+  /** The sealed password columns (`read:sensitive`-gated, absent for a plain token and from the discover read). Only {@link coolifyDbLogin} reads them. */
+  postgres_password?: string | null;
+  mysql_password?: string | null;
+  mysql_root_password?: string | null;
+  mariadb_password?: string | null;
+  mariadb_root_password?: string | null;
+  mongo_initdb_root_password?: string | null;
+  keydb_password?: string | null;
+  dragonfly_password?: string | null;
+  clickhouse_admin_password?: string | null;
+  redis_password?: string | null;
   /** The source's TLS switch and the `sslmode` it tells clients to use (PostgreSQL). Both are config, not secrets. */
   enable_ssl?: boolean | null;
   ssl_mode?: string | null;

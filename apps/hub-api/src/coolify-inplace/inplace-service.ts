@@ -5,7 +5,7 @@
  * environment value, no label value beyond the compose service name, no key ever enters this file.
  */
 import { parse } from "yaml";
-import type { TakeoverDbVerifyLevel, TakeoverIssueCode, TakeoverMemberView } from "@tugra/shared";
+import type { TakeoverDbVerifyLevel, TakeoverDbVerifyReason, TakeoverIssueCode, TakeoverMemberView } from "@tugra/shared";
 import { isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import { checkLevelOf, isFingerprintEngine, sameDatabase, type CtrMount, type DbFingerprint, type FingerprintEngine, type InPlaceRestartPolicy } from "./inplace-scripts";
@@ -147,7 +147,7 @@ export interface ServiceMemberRecord {
   /** The engine when the image is a database, checked before and after the switch. */
   engine?: FingerprintEngine;
   dbBefore?: DbFingerprint | null;
-  dbVerify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed" };
+  dbVerify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   ready: "pending" | "ok" | "failed";
 }
 

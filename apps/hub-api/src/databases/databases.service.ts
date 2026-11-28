@@ -276,6 +276,8 @@ export class DatabasesService {
       username: string;
       password: string;
       database: string;
+      /** MySQL / MariaDB only: the superuser password when it differs from `password` (an in-place takeover keeps Coolify's). */
+      rootPassword?: string;
       hostPort?: number;
       environmentId?: string;
       /** PostgreSQL only: serve TLS (self-signed) so a client URL saying sslmode=require connects. Ignored for other engines. */
@@ -293,6 +295,7 @@ export class DatabasesService {
     if (!DB_IDENT_RE.test(input.username)) throw new BadRequestException("invalid database username");
     if (!DB_IDENT_RE.test(input.database)) throw new BadRequestException("invalid database name");
     if (!input.password || input.password.length > 256) throw new BadRequestException("invalid database password");
+    if (input.rootPassword !== undefined && (!input.rootPassword || input.rootPassword.length > 256)) throw new BadRequestException("invalid database root password");
     if (input.environmentId) await this.assertEnvInTeam(input.environmentId, server.teamId);
     const environmentId =
       input.environmentId ?? (await this.teamDefaults.resolveDefaultEnvironmentId(server.teamId));
@@ -303,6 +306,7 @@ export class DatabasesService {
       username: input.username,
       password: input.password,
       database: input.database,
+      ...(input.rootPassword && (input.engine === "MYSQL" || input.engine === "MARIADB") && input.rootPassword !== input.password ? { rootPassword: input.rootPassword } : {}),
     };
     const ssl = input.engine === "POSTGRES" && input.ssl === true;
     const view = await this.persistDatabase(
@@ -954,6 +958,46 @@ export class DatabasesService {
 
   private creds(db: Database): DbCredentials {
     return JSON.parse(this.crypto.decrypt(db.credentials)) as DbCredentials;
+  }
+
+  /**
+   * Internal (the in-place takeover): the login the database's container starts with, decrypted, for a comparison in memory. NEVER put the result
+   * in a message, an event, an audit row or a check param. `null` when the database is gone.
+   */
+  async readLogin(databaseId: string): Promise<DbCredentials | null> {
+    const db = await this.prisma.database.findUnique({ where: { id: databaseId } });
+    return db ? this.creds(db) : null;
+  }
+
+  /**
+   * Internal (the in-place takeover): set the stored login of a database to the one its DATA already has (Coolify's). Config only: no container
+   * is touched and no data is read or written. Refused (`running`) while a container of it may be up, because that container would keep the old
+   * login until recreated. Idempotent: the same login answers `same` and writes nothing. The audit row names the database and the fields that
+   * changed, never a value.
+   */
+  async setLogin(userId: string, databaseId: string, login: DbCredentials): Promise<"set" | "same" | "running"> {
+    const db = await this.requireWrite(userId, databaseId);
+    const cur = this.creds(db);
+    // Redis, KeyDB and Dragonfly have a password only: their container never reads a user or a database name, so the login the source gives has
+    // none and the record keeps its own (what a connection string of the record names), whatever the caller passed.
+    const passwordOnly = db.engine === "REDIS" || db.engine === "KEYDB" || db.engine === "DRAGONFLY";
+    const username = passwordOnly ? cur.username : login.username;
+    const database = passwordOnly ? cur.database : login.database;
+    if (!DB_IDENT_RE.test(username) || !DB_IDENT_RE.test(database)) throw new BadRequestException("invalid database login");
+    if (!login.password || login.password.length > 256) throw new BadRequestException("invalid database login");
+    if (login.rootPassword !== undefined && (!login.rootPassword || login.rootPassword.length > 256)) throw new BadRequestException("invalid database login");
+    const next: DbCredentials = {
+      username,
+      password: login.password,
+      database,
+      ...(login.rootPassword && (db.engine === "MYSQL" || db.engine === "MARIADB") && login.rootPassword !== login.password ? { rootPassword: login.rootPassword } : {}),
+    };
+    const changed = (["username", "password", "database", "rootPassword"] as const).filter((k) => (cur[k] ?? null) !== (next[k] ?? null));
+    if (changed.length === 0) return "same";
+    if (db.status === DbStatus.RUNNING || db.status === DbStatus.PROVISIONING) return "running";
+    await this.prisma.database.update({ where: { id: databaseId }, data: { credentials: this.crypto.encrypt(JSON.stringify(next)) } });
+    await this.audit.log({ actor: userId, action: "database.login.align", target: databaseId, meta: { fields: changed } });
+    return "set";
   }
 
   /**

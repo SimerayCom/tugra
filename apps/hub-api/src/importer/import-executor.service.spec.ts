@@ -23,7 +23,7 @@ function fleet(): ForeignFleet {
 
 const DB_ITEMREF = "database:srv-a:db-1";
 
-function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref: string) => Promise<string | undefined>; dbCreds?: (ref: string) => { user?: string; password?: string; rootPassword?: string; database?: string } | undefined | Promise<unknown>; takenHostPorts?: number[]; priorImported?: Array<{ itemRef: string; resourceId: string; resourceType: string }>; liveDbIds?: string[]; liveAppIds?: string[]; gitSources?: Array<{ id: string }>; fleet?: ForeignFleet; carriedSource?: { id: string } | null; clusterId?: string | null; upsert?: jest.Mock; secrets?: (ref: string) => { values: Record<string, string>; unresolved: [] }; findOrCreateProject?: jest.Mock; basicAuthCreds?: (ref: string) => Promise<Array<{ user: string; password: string }> | undefined>; appExtras?: (ref: string) => Promise<unknown>; gitLinkRows?: jest.Mock } = {}) {
+function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref: string) => Promise<string | undefined>; dbCreds?: (ref: string) => { user?: string; password?: string; rootPassword?: string; database?: string } | undefined | Promise<unknown>; takenHostPorts?: number[]; priorImported?: Array<{ itemRef: string; resourceId: string; resourceType: string }>; liveDbIds?: string[]; liveAppIds?: string[]; sourceKind?: string; agentWs?: { sendCommand: jest.Mock }; gitSources?: Array<{ id: string }>; fleet?: ForeignFleet; carriedSource?: { id: string } | null; clusterId?: string | null; upsert?: jest.Mock; secrets?: (ref: string) => { values: Record<string, string>; unresolved: [] }; findOrCreateProject?: jest.Mock; basicAuthCreds?: (ref: string) => Promise<Array<{ user: string; password: string }> | undefined>; appExtras?: (ref: string) => Promise<unknown>; gitLinkRows?: jest.Mock } = {}) {
   let seq = 0;
   const created: Array<{ id: string; data: Record<string, unknown> }> = [];
   const prisma = {
@@ -52,6 +52,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
     gitSource: { findMany: jest.fn().mockResolvedValue(over.gitSources ?? []), findFirst: jest.fn().mockResolvedValue(over.carriedSource === undefined ? { id: "gs-new" } : over.carriedSource) }, // İş 2: team GitSources for private-repo auto-link
   };
   const source = {
+    ...(over.sourceKind ? { kind: over.sourceKind } : {}),
     discover: jest.fn().mockResolvedValue(over.fleet ?? fleet()),
     fetchSecrets: jest.fn().mockImplementation(async (ref: string) => (over.secrets ? over.secrets(ref) : { values: {}, unresolved: [] })),
     close: jest.fn().mockResolvedValue(undefined),
@@ -94,6 +95,9 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
     gitSources as never,
     projects as never,
     gitLinks as never,
+    undefined,
+    undefined,
+    over.agentWs as never,
   );
   return { svc, prisma, audit, source: source as typeof source & { fetchDbCredentials?: jest.Mock; fetchDbConfigFile?: jest.Mock; fetchBasicAuthCredentials?: jest.Mock; fetchAppExtras?: jest.Mock }, apps, dbs, created, gitSources, projects, gitLinks };
 }
@@ -485,8 +489,8 @@ function ghFleet(appOver: Record<string, unknown> = {}, providers?: ForeignFleet
     apps: [{ ...base.apps[0], git: { url: "https://github.com/o/r.git", branch: "main", provider: "github" }, gitProviderRef: "gh-1", ...appOver }],
   };
 }
-const run = async (h: ReturnType<typeof harness>, f: ForeignFleet) => {
-  await h.svc.apply("user-1", input(f));
+const run = async (h: ReturnType<typeof harness>, f: ForeignFleet, opts: { inPlace?: boolean } = {}) => {
+  await h.svc.apply("user-1", input(f), opts);
   await flush();
 };
 
@@ -1099,13 +1103,90 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     expect(dbTaskUpdate(h).result).toEqual(expect.objectContaining({ credentialsCarried: true, imageCarried: false, hostPortCarried: false }));
   });
 
-  it("notes (without values) that a distinct MySQL root password cannot be carried separately", async () => {
+  it("carries a distinct MySQL root password as the database's own root password (no note, no value in any write)", async () => {
     const f = dbFleet({ engine: "MYSQL", version: "8", image: "mysql:8" });
     const h = harness({ fleet: f, dbCreds: () => ({ user: "u", password: PW, rootPassword: ROOT_PW, database: "shop" }) });
     await run(h, f);
+    expect(h.dbs.createForImport).toHaveBeenCalledWith("user-1", expect.objectContaining({ username: "u", password: PW, rootPassword: ROOT_PW, database: "shop" }));
     const upd = dbTaskUpdate(h);
-    expect(upd.output).toMatch(/separate root password/);
+    expect(upd.output).toBeUndefined();
+    expect(upd.result).toMatchObject({ credentialsCarried: true });
     expect(JSON.stringify(upd)).not.toContain(ROOT_PW);
+  });
+
+  describe("a Coolify database never gets a fresh login", () => {
+    const coolifyFleet = () => dbFleet({ credentials: { username: "u", database: "ordersdb", secretRef: "db-1" } });
+    const failed = (h: ReturnType<typeof harness>) => h.prisma.bulkTask.update.mock.calls.map((c) => c[0].data).find((d: Record<string, unknown>) => d.status === "FAILED");
+
+    it("stops the database, naming it, when the source cannot give its login: nothing is created, no password is minted, the message holds no value", async () => {
+      const f = coolifyFleet();
+      const h = harness({ fleet: f, sourceKind: "coolify", dbCreds: () => undefined });
+      await run(h, f);
+      expect(h.dbs.create).not.toHaveBeenCalled();
+      expect(h.dbs.createForImport).not.toHaveBeenCalled();
+      const upd = failed(h);
+      expect(upd.output).toMatch(/Coolify database "orders"/);
+      expect(upd.output).toMatch(/never makes a new one/);
+    });
+
+    it("the same for a Coolify source that has no way to read a login at all", async () => {
+      const f = coolifyFleet();
+      const h = harness({ fleet: f, sourceKind: "coolify" });
+      await run(h, f);
+      expect(h.dbs.createForImport).not.toHaveBeenCalled();
+      expect(failed(h).output).toMatch(/Coolify database "orders"/);
+    });
+
+    it("a source that cannot read any login (not Coolify) still falls back to a fresh one with the note", async () => {
+      const f = dbFleet();
+      const h = harness({ fleet: f, sourceKind: "dokploy" });
+      await run(h, f);
+      expect(dbTaskUpdate(h).result).toMatchObject({ credentialsCarried: false });
+    });
+
+    it("a user or database name Tugra cannot start a container with stops it by name (the login is never changed to fit)", async () => {
+      const f = coolifyFleet();
+      const { BadRequestException } = jest.requireActual("@nestjs/common");
+      const h = harness({ fleet: f, sourceKind: "coolify", dbCreds: () => ({ user: "app user", password: PW, database: "ordersdb" }) });
+      h.dbs.createForImport.mockRejectedValueOnce(new BadRequestException("invalid database username"));
+      await run(h, f);
+      expect(failed(h).output).toMatch(/database "orders" cannot be carried as it is/);
+      expect(failed(h).output).not.toContain(PW);
+    });
+
+    it("a MySQL source that only has a root password carries it as the root login", async () => {
+      const f = dbFleet({ engine: "MYSQL", version: "8", image: "mysql:8" });
+      const h = harness({ fleet: f, sourceKind: "caprover", dbCreds: () => ({ rootPassword: ROOT_PW }) });
+      await run(h, f);
+      expect(h.dbs.createForImport).toHaveBeenCalledWith("user-1", expect.objectContaining({ username: "root", password: ROOT_PW }));
+      expect(h.dbs.createForImport.mock.calls[0][1].rootPassword).toBeUndefined();
+    });
+  });
+
+  describe("an in-place move reads the login from Coolify's own container first", () => {
+    const b64 = (v: string) => Buffer.from(v, "utf8").toString("base64");
+    const containerOut = (ref: string) => [`TUGRA_DBLOGIN|${ref}|present`, `TUGRA_DBLOGIN|${ref}|env|POSTGRES_USER|${b64("cool_user")}`, `TUGRA_DBLOGIN|${ref}|env|POSTGRES_PASSWORD|${b64("cool-pw-canary")}`, `TUGRA_DBLOGIN|${ref}|env|POSTGRES_DB|${b64("cool_db")}`].join("\n");
+    it("creates the record with exactly the container's login, never asks the source, and the host script reads only that container", async () => {
+      const f = dbFleet({ sourceRef: "db-uuid-1", credentials: { username: "u", database: "ordersdb", secretRef: "db-uuid-1" } });
+      const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: containerOut("db-uuid-1") }) };
+      const h = harness({ fleet: f, sourceKind: "coolify", dbCreds: () => ({ user: "api", password: "api-pw", database: "apidb" }), agentWs });
+      await run(h, f, { inPlace: true });
+      expect(h.dbs.createForImport).toHaveBeenCalledWith("user-1", expect.objectContaining({ username: "cool_user", password: "cool-pw-canary", database: "cool_db" }));
+      expect(h.source.fetchDbCredentials).not.toHaveBeenCalled();
+      expect(agentWs.sendCommand).toHaveBeenCalledWith("srv-tugra", expect.stringContaining("read_one 'db-uuid-1'"), "deploy", expect.any(Number));
+      expect(JSON.stringify([dbTaskUpdate(h), h.audit.log.mock.calls])).not.toContain("cool-pw-canary");
+    });
+    it("falls back to the source's own login when the container cannot be read (stopped, agent away), and stops when neither can say", async () => {
+      const f = dbFleet({ sourceRef: "db-uuid-1" });
+      const down = { sendCommand: jest.fn().mockRejectedValue(new Error("agent offline")) };
+      const a = harness({ fleet: f, sourceKind: "coolify", dbCreds: () => ({ user: "api", password: "api-pw", database: "apidb" }), agentWs: down });
+      await run(a, f, { inPlace: true });
+      expect(a.dbs.createForImport).toHaveBeenCalledWith("user-1", expect.objectContaining({ username: "api", password: "api-pw" }));
+      const b = harness({ fleet: f, sourceKind: "coolify", dbCreds: () => undefined, agentWs: down });
+      await run(b, f, { inPlace: true });
+      expect(b.dbs.createForImport).not.toHaveBeenCalled();
+      expect(b.dbs.create).not.toHaveBeenCalled();
+    });
   });
 
   it("surfaces a createForImport rejection as FAILED with its (fixed) message, no resource recorded", async () => {

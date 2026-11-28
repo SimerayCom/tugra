@@ -17,6 +17,7 @@ function harness(opts: {
   appRows?: Record<string, { serverId?: string; clusterId?: string | null; source?: string; dockerOptions?: string | null; dbNetwork?: boolean }>; // per-app eligibility overrides
   serverDbEngines?: string[]; // engines of the DBs on the server (exposure disclosure); default one POSTGRES
   setDbNetworkFailIds?: string[]; // appIds whose setDbNetwork rejects (link-failure path)
+  dbTaskResult?: Record<string, unknown>; // the database task's result flags (credentialsCarried, ...)
 } = {}) {
   const appList = opts.apps ?? [{ id: "app-1", itemRef: `app:_:${APPUUID}`, name: "web", env: opts.env ?? { DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb` } }];
   const op = {
@@ -28,7 +29,7 @@ function harness(opts: {
     migrationTokenHash: null,
     migrationTokenExpiresAt: null,
     tasks: [
-      { status: "DONE", resourceType: "database", resourceId: "db-1", itemRef: `database:_:${UUID}` },
+      { id: "t-db", status: "DONE", resourceType: "database", resourceId: "db-1", itemRef: `database:_:${UUID}`, result: opts.dbTaskResult ?? {} },
       ...appList.map((a) => ({ status: "DONE", resourceType: "application", resourceId: a.id, itemRef: a.itemRef, result: { name: a.name ?? a.id } })),
     ],
     ...opts.op,
@@ -48,7 +49,14 @@ function harness(opts: {
   };
   const envById = new Map(appList.map((a) => [a.id, a.env]));
   const prisma = {
-    bulkTask: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    bulkTask: {
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      update: jest.fn().mockImplementation(({ where, data }: { where: { id: string }; data: { result?: unknown } }) => {
+        const t = (op.tasks as Array<{ id?: string; result?: unknown }>).find((x) => x.id === where.id);
+        if (t && data.result !== undefined) t.result = data.result;
+        return Promise.resolve(t);
+      }),
+    },
     bulkOperation: {
       findUnique: jest.fn().mockResolvedValue(op),
       update: jest.fn().mockImplementation(({ data }: { data: { meta: Record<string, unknown> } }) => {
@@ -101,7 +109,17 @@ function harness(opts: {
       opts.setDbNetworkFailIds?.includes(id) ? Promise.reject(new Error("link failed")) : Promise.resolve(undefined),
     ),
   };
-  const dbs = { get: opts.dbGetError ? jest.fn().mockRejectedValue(new Error("deleted")) : jest.fn().mockResolvedValue(dbView) };
+  // the Tugra record's login, mutable: setLogin writes it and get() shows it (the real service decrypts the stored credentials)
+  const rec = { username: dbView.username as string, password: dbView.password as string, database: dbView.database as string };
+  const dbs = {
+    get: opts.dbGetError ? jest.fn().mockRejectedValue(new Error("deleted")) : jest.fn().mockImplementation(() => Promise.resolve({ ...dbView, ...rec })),
+    readLogin: jest.fn().mockImplementation(() => Promise.resolve({ ...rec })),
+    setLogin: jest.fn().mockImplementation((_u: string, _id: string, l: { username: string; password: string; database: string }) => {
+      if (rec.username === l.username && rec.password === l.password && rec.database === l.database) return Promise.resolve("same");
+      Object.assign(rec, { username: l.username, password: l.password, database: l.database });
+      return Promise.resolve("set");
+    }),
+  };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   // an OPAQUE, reversible round-trip: the stored form hides the plaintext (base64) yet undo recovers it
   // exactly — faithful enough to prove the prior env is stored as ciphertext, not plaintext, in op.meta.
@@ -488,5 +506,107 @@ describe("ImportExecutorService — DB-network link (S4d-4 part B)", () => {
     await svc.remapEnvUndo("user-1", "op-1");
     // undo only ever UNLINKS what the apply linked; a pre-existing link is left intact → no false call.
     expect(apps.setDbNetwork).not.toHaveBeenCalledWith("user-1", "app-1", false);
+  });
+});
+
+describe("a database created with the login it HAS at the source is only ever moved to its new host", () => {
+  const REAL = { username: "appuser", password: "S3cr3t", database: "appdb" };
+
+  it("credentialsCarried is preserve, whatever the apps' variables look like: split variables and a second role are never rotated", async () => {
+    const env = { DATABASE_URL: `postgres://other:Pw2@${UUID}:5432/appdb`, DB_USER: "appuser", DB_PASSWORD: "S3cr3t", DB_HOST: UUID };
+    const rotated = await harness({ env }).svc.remapEnvPlan("user-1", "op-1");
+    expect(rotated.databases[0].mode).toBe("rotate"); // a fresh login: the apps are rewritten to it
+    const { svc } = harness({ env, dbTaskResult: { credentialsCarried: true } });
+    const plan = await svc.remapEnvPlan("user-1", "op-1");
+    expect(plan.databases[0].mode).toBe("preserve");
+    const rewritten = plan.apps[0].changes.map((c) => c.newMasked).join(" ");
+    expect(rewritten).toContain("tugra_db_1");
+    expect(rewritten).not.toContain("tugra:"); // user, password and database name stay exactly as they were
+    expect(JSON.stringify(plan)).not.toMatch(/NEWpw|S3cr3t|Pw2/);
+  });
+
+  it("a copy names the app that signs in as a second role (the new database does not have that user); an in-place takeover, which keeps the data directory, does not", async () => {
+    const env = { DATABASE_URL: `postgres://other:Pw2@${UUID}:5432/appdb` };
+    const copy = await harness({ env, dbTaskResult: { credentialsCarried: true } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(copy.apps[0].needsManual).toEqual([expect.objectContaining({ key: "(db-role)", reason: "db-role-missing" })]);
+    expect(copy.apps[0].changes).toHaveLength(1); // the host is still moved
+    expect(JSON.stringify(copy)).not.toMatch(/Pw2|S3cr3t/);
+    const inPlace = await harness({ env, dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(inPlace.apps[0].needsManual).toEqual([]);
+    // the database's own login is not a second role
+    const own = await harness({ env: { DATABASE_URL: `postgres://tugra:NEWpw@${UUID}:5432/appdb` }, dbTaskResult: { credentialsCarried: true } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(own.apps[0].needsManual).toEqual([]);
+  });
+
+  it("repairs a run that is already past REMAP_ENV: the record gets the data's login, the remap is taken back and applied again host-only, the apps hold their own credentials", async () => {
+    const h = harness();
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    expect(h.envById.get("app-1")!.DATABASE_URL).toBe("postgres://tugra:NEWpw@tugra_db_1:5432/appdb"); // the live failure: the fresh login in the apps
+    const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL);
+    expect(r).toEqual({ result: "aligned", staleApps: 0 });
+    expect(h.envById.get("app-1")!.DATABASE_URL).toBe("postgres://appuser:S3cr3t@tugra_db_1:5432/appdb"); // original user and password, only the host moved
+    expect((await h.dbs.readLogin()).password).toBe("S3cr3t");
+    const task = (h.prisma.bulkOperation.findUnique as jest.Mock).mock.results[0].value;
+    expect((await task).tasks[0].result).toMatchObject({ credentialsCarried: true, loginRepair: "done" });
+    // the next plan is preserve, the remap is applied again (undoable), and nothing the audit holds is a value
+    const after = await h.svc.remapEnvPlan("user-1", "op-1").catch(() => null);
+    expect(after === null || after.databases[0].mode === "preserve").toBe(true);
+    expect(JSON.stringify(h.audit.log.mock.calls)).not.toMatch(/NEWpw|S3cr3t/);
+    expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "import.db_login_aligned", meta: expect.objectContaining({ databaseId: "db-1", remapRepaired: true, staleApps: 0 }) }));
+  });
+
+  it("is idempotent: the same login again, with the apps in order, writes nothing", async () => {
+    const h = harness();
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL);
+    const writes = h.apps.setEnv.mock.calls.length;
+    expect(await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL)).toEqual({ result: "same", staleApps: 0 });
+    expect(h.apps.setEnv.mock.calls.length).toBe(writes);
+  });
+
+  it("before any remap was applied nothing in the apps changes: the record is aligned and the task marks the login as carried, so the remap that comes is preserve", async () => {
+    const h = harness();
+    const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL);
+    expect(r.result).toBe("aligned");
+    expect(h.apps.setEnv).not.toHaveBeenCalled();
+    expect((await h.svc.remapEnvPlan("user-1", "op-1")).databases[0].mode).toBe("preserve");
+  });
+
+  it("a crash after the record was set resumes: the pending repair is finished by the next call", async () => {
+    const h = harness();
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    // the record was aligned and the task flagged, but the apps were not repaired yet
+    await h.dbs.setLogin("u", "db-1", REAL);
+    (h.prisma.bulkTask.update as jest.Mock)({ where: { id: "t-db" }, data: { result: { credentialsCarried: true, loginRepair: "pending" } } });
+    const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL);
+    expect(r.result).toBe("aligned");
+    expect(h.envById.get("app-1")!.DATABASE_URL).toBe("postgres://appuser:S3cr3t@tugra_db_1:5432/appdb");
+  });
+
+  it("an app that still holds the old fresh password after the repair is counted, never hidden", async () => {
+    const h = harness({ env: { DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb`, EXTRA_SECRET: "NEWpw" } });
+    const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL);
+    expect(r.staleApps).toBe(1);
+  });
+
+  it("a login with no user or database name (the Redis family) is set with the record's own names, and only the password counts as changed", async () => {
+    const h = harness();
+    const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", { username: "", password: "S3cr3t", database: "" });
+    expect(r.result).toBe("aligned");
+    const sent = h.dbs.setLogin.mock.calls[0][2] as { username: string; database: string };
+    expect(sent.username).toBe("tugra");
+    expect(sent.database).not.toBe("");
+    expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "import.db_login_aligned", meta: expect.objectContaining({ fields: ["password"] }) }));
+  });
+
+  it("refuses a database that is not in the op, and one whose record is up (nothing is written)", async () => {
+    const h = harness();
+    expect(await h.svc.alignDatabaseLogin("user-1", "op-1", "db-x", REAL)).toEqual({ result: "failed", staleApps: 0 });
+    h.dbs.setLogin.mockResolvedValueOnce("running");
+    expect((await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL)).result).toBe("failed");
+    expect(h.apps.setEnv).not.toHaveBeenCalled();
   });
 });

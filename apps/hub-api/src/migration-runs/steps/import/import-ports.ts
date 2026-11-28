@@ -143,7 +143,8 @@ export interface ImportStepsPort extends RunImportPort {
   target(userId: string, input: { serverId: string; dnsCredentialId?: string; hosts: readonly string[] }): Promise<TargetFacts>;
 
   // ── IMPORT ──
-  apply(userId: string, input: ImportApplyInput): Promise<{ opId: string }>;
+  /** `inPlace`: the run takes the machine over where it runs: each database is created with the login its Coolify container runs with. */
+  apply(userId: string, input: ImportApplyInput, opts?: { inPlace?: boolean }): Promise<{ opId: string }>;
   opSnapshot(userId: string, opId: string): Promise<OpSnapshot>;
   /** Import ops of this actor on the server created at or after `since` (finds an op whose apply crashed before it was recorded). */
   opsSince(userId: string, serverId: string, since: Date): Promise<string[]>;

@@ -221,7 +221,8 @@ describe("agent view with the opened secrets (the answers of a token that may re
       expect(refs.env).toEqual(["env:ev1", "env:ev2", "env:ev4", "env:ev5", "env:ev7", "env:ev8", "env:ev9"]);
       expect(refs.shared_env).toEqual(["shared_env:sh1", "shared_env:sh2", "shared_env:sh3", "shared_env:sh4"]);
       expect(refs.task_command).toEqual(["scheduled_task:tk1", "scheduled_task:tk2"]);
-      expect(refs.db_credentials).toEqual(["database:db-pg"]);
+      // every database: the password is what a move carries, with or without a config text
+      expect(refs.db_credentials).toEqual(["database:db-pg", "database:db-cache"]);
       expect(refs.notification).toEqual(["notification:1"]);
     });
 

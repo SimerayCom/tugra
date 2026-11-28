@@ -11,7 +11,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { DryRunItem, GateCheck, GateResult } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
-import { inPlaceSuite, refusalOf } from "./inplace-run-logic";
+import { dbLoginBlock, inPlaceSuite, refusalOf } from "./inplace-run-logic";
 import type { SuiteCheck } from "../data/verify/verify-suite";
 
 /** Poll interval while the test is still being prepared. */
@@ -50,6 +50,11 @@ export class InPlaceRunSteps {
     if (!state) return makeGate([{ id: "deploy-dark.inplace-tested", status: "fail", code: "deploy-dark.inplace-not-tested", evidence: "hub-verified" }]);
     const tested = state.status === "TESTING" && state.gate.ok && state.pending === 0 && state.failureCode === null;
     const checks: GateCheck[] = [{ id: "deploy-dark.inplace-tested", status: tested ? "pass" : "fail", code: tested ? "deploy-dark.inplace-testing" : "deploy-dark.inplace-not-tested", params: { status: state.status }, evidence: "hub-verified" }];
+    // one line per database: the Tugra login against Coolify's, by hash
+    for (const i of state.items) {
+      if (i.kind !== "database" || i.skipped || !i.login) continue;
+      checks.push({ id: "deploy-dark.inplace-db-login", subject: i.itemRef, status: i.login?.state === "same" ? "pass" : "fail", code: i.login?.state === "same" ? "deploy-dark.inplace-db-login-same" : "deploy-dark.inplace-db-login", params: i.login?.state === "same" ? { app: i.name } : { database: i.name }, evidence: "hub-verified" });
+    }
     return makeGate(checks);
   }
 
@@ -75,6 +80,9 @@ export class InPlaceRunSteps {
     }
     if (state.failureCode === "probe_unavailable") throw new StepFailure("deploy-dark.inplace-probe-unavailable", {}, true);
     if (state.pending > 0) return { outcome: "continue", pollAfterMs: INPLACE_TEST_POLL_MS };
+    // a database whose login could not be matched to Coolify's stops the run here, by name: the swap must not start without it
+    const dbLogin = dbLoginBlock(state);
+    if (dbLogin) throw new StepFailure("deploy-dark.inplace-db-login", { database: dbLogin.database, issue: dbLogin.issue }, true);
     const gate = state.gate;
     if (!gate.ok) {
       if (gate.code === "no_items") throw new StepFailure("deploy-dark.inplace-no-apps", {}, false);

@@ -216,6 +216,8 @@ export interface DbCredentials {
   username: string;
   password: string;
   database: string;
+  /** MySQL / MariaDB only: the superuser password when the data directory keeps it apart from the user's (an in-place takeover keeps Coolify's). Absent = the same as `password`. */
+  rootPassword?: string;
 }
 
 export interface DbSpec {
@@ -374,19 +376,18 @@ export function credentialEnv(engine: DbEngine, creds: DbCredentials): Record<st
   switch (engine) {
     case "POSTGRES":
       return { POSTGRES_USER: creds.username, POSTGRES_PASSWORD: creds.password, POSTGRES_DB: creds.database };
+    // the image refuses MYSQL_USER=root: a login whose user IS root is only the root password
     case "MYSQL":
       return {
-        MYSQL_ROOT_PASSWORD: creds.password,
+        MYSQL_ROOT_PASSWORD: creds.rootPassword ?? creds.password,
         MYSQL_DATABASE: creds.database,
-        MYSQL_USER: creds.username,
-        MYSQL_PASSWORD: creds.password,
+        ...(creds.username === "root" ? {} : { MYSQL_USER: creds.username, MYSQL_PASSWORD: creds.password }),
       };
     case "MARIADB":
       return {
-        MARIADB_ROOT_PASSWORD: creds.password,
+        MARIADB_ROOT_PASSWORD: creds.rootPassword ?? creds.password,
         MARIADB_DATABASE: creds.database,
-        MARIADB_USER: creds.username,
-        MARIADB_PASSWORD: creds.password,
+        ...(creds.username === "root" ? {} : { MARIADB_USER: creds.username, MARIADB_PASSWORD: creds.password }),
       };
     case "MONGO":
       return { MONGO_INITDB_ROOT_USERNAME: creds.username, MONGO_INITDB_ROOT_PASSWORD: creds.password };

@@ -64,6 +64,9 @@ function withPresence(r: Row, textColumns: readonly string[]): Record<string, un
 const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels"] as const;
 const DB_CONF_TEXT = ["postgres_conf", "mysql_conf", "mariadb_conf", "mongo_conf", "redis_conf", "keydb_conf", "dragonfly_conf"] as const;
 
+/** The sealed password column of each database engine (the columns the agent opens under the `db_credentials` class). */
+const DB_PASSWORD_COLUMNS = ["postgres_password", "mysql_password", "mysql_root_password", "mariadb_password", "mariadb_root_password", "mongo_initdb_root_password", "keydb_password", "dragonfly_password", "clickhouse_admin_password"] as const;
+
 /** Put opened text back into a row built by `withPresence`: the column returns and its presence mark goes. A value that is not there keeps its mark. */
 function withText(row: Record<string, unknown>, overlay: SecretOverlay, ref: string, columns: readonly string[]): Record<string, unknown> {
   const presence = row.presence as Record<string, true> | undefined;
@@ -449,6 +452,10 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
         const app = res as (typeof apps)[number];
         return (envsOf.get(`application:${app.id}`) ?? []).map((e) => envRowWithValue(e, app.source.environment_id, overlay));
       }
+      if (c === "envs" && a === "databases") {
+        const db = res as (typeof dbs)[number];
+        return (envsOf.get(`${db.model}:${db.id}`) ?? []).map((e) => envRowWithValue(e, db.source.environment_id, overlay));
+      }
       if (c === "envs" && a === "services") {
         const svc = res as (typeof services)[number];
         const environmentId = rows("services").find((x) => key(x.id) === svc.id)?.environment_id;
@@ -473,7 +480,16 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     const miss = () => new AgentApiNotFound(rawPath);
 
     const appOut = (x: (typeof apps)[number]): Record<string, unknown> => withText(x.row, overlay, `application:${x.uuid}`, APP_SEALED_TEXT);
-    const dbOut = (x: (typeof dbs)[number]): Record<string, unknown> => withText(x.row, overlay, `database:${x.uuid}`, DB_CONF_TEXT);
+    const dbOut = (x: (typeof dbs)[number], withLogin = false): Record<string, unknown> => {
+      const out = withText(x.row, overlay, `database:${x.uuid}`, DB_CONF_TEXT);
+      if (!withLogin || !sensitive || !overlay.credential) return out;
+      // a token that may read sensitive fields also sees the engine's password columns (opened values only; one that is not there stays absent)
+      for (const c of DB_PASSWORD_COLUMNS) {
+        const v = overlay.credential(`database:${x.uuid}`, c);
+        if (v !== undefined) out[c] = v;
+      }
+      return out;
+    };
     const svcOut = (x: (typeof services)[number]): Record<string, unknown> => withText(x.row, overlay, `service:${x.uuid}`, ["docker_compose_raw"]);
 
     if (sensitive) {
@@ -484,7 +500,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     if (parts.length === 1) {
       if (a === "servers") return servers.map(serverRow);
       if (a === "applications") return apps.map(appOut);
-      if (a === "databases") return dbs.map(dbOut);
+      if (a === "databases") return dbs.map((x) => dbOut(x));
       if (a === "services") return services.map(svcOut);
       if (a === "projects") return projects.map((p) => ({ uuid: p.uuid, name: p.name, description: p.description ?? null }));
       if (a === "s3-storages") return s3.map((x) => ({ id: x.id, uuid: x.uuid, name: x.name }));
@@ -505,7 +521,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     if (a === "databases" && b) {
       const db = byUuid(dbs, b);
       if (!db) throw miss();
-      if (parts.length === 2) return dbOut(db);
+      if (parts.length === 2) return dbOut(db, true);
       if (parts.length === 3 && c === "storages") return { persistent_storages: (volumesOf.get(`${db.model}:${db.id}`) ?? []).map(volumeRow), file_storages: [] };
       if (parts.length === 3 && c === "backups") {
         return backups
@@ -586,7 +602,6 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     const uniq = (xs: string[]): string[] => [...new Set(xs.filter(ok))];
     const textApps = rows("applications").filter((a) => a.docker_compose_raw_present === true || a.dockerfile_present === true || a.custom_labels_present === true);
     const textServices = rows("services").filter((x) => x.docker_compose_raw_present === true);
-    const withConf = dbs.filter((d) => DB_CONF_TEXT.some((c) => d.source[`${c}_present`] === true));
     return {
       env: uniq(rows("env_vars").filter((e) => e.is_preview !== true && e.value_present === true && typeof e.uuid === "string").map((e) => `env:${e.uuid}`)),
       shared_env: uniq(sharedRows.filter((v) => v.value_present === true && typeof v.uuid === "string").map((v) => `shared_env:${v.uuid}`)),
@@ -595,7 +610,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
         ...textServices.filter((x) => typeof x.uuid === "string").map((x) => `service:${x.uuid}`),
         ...rows("file_volumes").filter((v) => kindOf(v.resource_type) === "service" && v.content_present === true && v.id !== undefined).map((v) => `file_volume:${key(v.id)}`),
       ]),
-      db_credentials: uniq(withConf.filter((d) => d.uuid).map((d) => `database:${d.uuid}`)),
+      // every database: its password is what a move carries (the apps keep their credentials and the data only knows this login), config text or not
+      db_credentials: uniq(dbs.filter((d) => d.uuid).map((d) => `database:${d.uuid}`)),
       task_command: uniq(rows("scheduled_tasks").filter((t) => t.command_present === true && typeof t.uuid === "string").map((t) => `scheduled_task:${t.uuid}`)),
       notification: currentTeamId ? uniq([`notification:${currentTeamId}`]) : [],
     };

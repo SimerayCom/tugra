@@ -214,8 +214,12 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
         {item.exclusive && <Badge tone="warn">{t("coolifyInPlace.exclusive")}</Badge>}
         {item.afterSwitch && <Badge tone="warn">{t("coolifyInPlace.afterSwitch")}</Badge>}
         {item.kind === "database" && item.verify && !item.skipped && <Badge tone={item.verify.state === "ok" ? "ok" : item.verify.state === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.database.verify.${item.verify.state}`)} ({t(`coolifyInPlace.database.level.${item.verify.level}`)})</Badge>}
+        {item.kind === "database" && item.login && !item.skipped && <Badge tone={item.login.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.login.${item.login.state}`)}</Badge>}
         {item.skipped && <Badge tone="danger">{t("coolifyInPlace.skipped")}</Badge>}
       </div>
+      {item.kind === "database" && item.verify?.state === "failed" && item.verify.reason && (
+        <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t(`coolifyInPlace.database.reason.${item.verify.reason}`)}</p>
+      )}
       {item.issues?.map((c) => (
         <p key={c} role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t(`coolifyInPlace.issue.${c}`)}</p>
       ))}
@@ -230,6 +234,9 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
                 <Badge tone={m.verify.state === "ok" ? "ok" : m.verify.state === "failed" ? "danger" : "muted"}>
                   {t(`coolifyInPlace.database.verify.${m.verify.state}`)} ({t(`coolifyInPlace.database.level.${m.verify.level}`)})
                 </Badge>
+              )}
+              {m.verify?.state === "failed" && m.verify.reason && (
+                <span role="note" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{m.name}: {t(`coolifyInPlace.database.reason.${m.verify.reason}`)}</span>
               )}
             </div>
           ))}

@@ -183,6 +183,9 @@ export const TAKEOVER_ISSUES = [
   "db_volume_unmapped",
   "db_start_failed",
   "db_verify_failed",
+  // the login Tugra's database container starts with must be the one Coolify's has (the data only knows that one): not readable, or not alignable
+  "db_login_unreadable",
+  "db_login_unaligned",
   // services (every container of a Coolify compose service is mapped to a Tugra container on the same image, data reused in place)
   "service_member_unmapped",
   "service_member_absent",
@@ -195,7 +198,7 @@ export const TAKEOVER_ISSUES = [
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
 /** Why a takeover step failed (the takeover itself, not one app). */
-export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "service_not_ready", "service_verify_failed", "swap_error", "swap_interrupted", "swap_lost"] as const;
+export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "swap_error", "swap_interrupted", "swap_lost"] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */
@@ -206,13 +209,21 @@ export type TakeoverItemKind = "app" | "database" | "service";
  * the container's own environment: the redis family, mongo).
  */
 export type TakeoverDbVerifyLevel = "counts" | "alive";
+/** Why a database did not look the same after the switch: it never became ready, its login was refused, or it answered but its data differs. */
+export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs"] as const;
+export type TakeoverDbVerifyReason = (typeof TAKEOVER_DB_VERIFY_REASONS)[number];
+/** The login Tugra's database container would start with, compared with Coolify's (hashes only, never a value): the same, not the same, or Coolify's could not be read. */
+export type TakeoverDbLoginState = "same" | "differs" | "unreadable";
+/** What differs when the logins are not the same: field NAMES only. */
+export const TAKEOVER_DB_LOGIN_FIELDS = ["user", "password", "database", "root_password"] as const;
+export type TakeoverDbLoginField = (typeof TAKEOVER_DB_LOGIN_FIELDS)[number];
 
 /** One container of a service. `ready` is judged after the switch (running, healthy where it has a health check); `verify` only for a database-like container. */
 export interface TakeoverMemberView {
   /** The compose service name. */
   name: string;
   ready: "pending" | "ok" | "failed";
-  verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed" };
+  verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
 }
 
 /** Why a domain's test through Tugra's dark proxy did not pass (or passed with a note). `not_ready`: the app's container never came up. */
@@ -247,7 +258,9 @@ export interface TakeoverItemView {
   /** Absent = an app. */
   kind?: TakeoverItemKind;
   /** Databases only: how it is checked and whether it passed after the switch. */
-  verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed" };
+  verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
+  /** Databases only: does Tugra's container start with the same login as Coolify's (compared by hash)? Absent until it was compared. */
+  login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
   /** Services only: every container of the service, in start order (dependencies first), with whether it came up ready and, for a database-like one, whether it answered the same. */
   members?: TakeoverMemberView[];
   buildMode: TakeoverBuildMode;

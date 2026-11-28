@@ -536,21 +536,41 @@ const MY_LIST = "select concat('select \\'', table_schema, '.', table_name, '\\'
 export type DbTarget = { engine: FingerprintEngine; ref: { kind: "recorded"; ctr: RecordedCtr } | { kind: "name"; name: string } };
 
 /**
- * For each container (a RECORDED id with its identity checked, or the name Tugra gave its own): can the database be read, and how many
- * tables and rows does it hold? Printed as `<level>|<state>|<tables>|<rows>|<sha256 of the sorted per-table counts>`: no table name, no
- * value, no credential. The login happens INSIDE the container with the variables the image itself was started with; the hub never sees a
- * password. The level is `alive` for engines whose rows cannot be counted that way (the redis family, mongo): the engine answers (or asks for
- * a password, which is also an answer) and the numbers are `-`. Nothing here writes, and nothing removes anything.
+ * For each container (a RECORDED id with its identity checked, or the name Tugra gave its own): can the database be logged in to the way an app
+ * does it, and how many tables and rows does it hold? Printed as `<level>|<state>|<tables>|<rows>|<sha256 of the sorted per-table counts>`: no
+ * table name, no value, no credential. The login happens INSIDE the container with the variables the image itself was started with; the hub never
+ * sees a password. The level is `alive` for engines whose rows cannot be counted that way (the redis family, mongo): the engine answers a
+ * login-proven command and the numbers are `-`. Nothing here writes, and nothing removes anything.
+ *
+ * The check proves the password, not only that something answers: Postgres connects over TCP to the container's own address (the socket and
+ * the loopback are trusted in the stock pg_hba, so a wrong password would pass there), the redis family must answer PONG with the password the
+ * server really asks for (a NOAUTH is "login not proven"), mongo runs an authenticated command, MySQL / MariaDB log in as root.
+ *
+ * The state says WHY it is not ok, in fixed words: `not_ready` (the engine does not accept connections yet, or the container is down),
+ * `login_failed` (it answered and refused the login: the role or password is not the one the data has), `failed` (the login worked and the
+ * query did not). `waitSecs` is the bounded time the engine gets to open (crash recovery, a first start) before it is judged not ready: the
+ * probe repeats every 3 s while the answer is "not ready" and the container still runs, and stops at once on a refused login.
  */
-export function buildDbFingerprintScript(targets: readonly DbTarget[]): string {
+export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { waitSecs?: number } = {}): string {
   const M = IP_MARK.dbfp;
   for (const t of targets) {
     if (!isFingerprintEngine(t.engine)) throw new Error("inplace: unsupported engine");
     if (t.ref.kind === "recorded") assertRecorded([t.ref.ctr]);
     else if (!CTR_NAME_RE.test(t.ref.name)) throw new Error("inplace: invalid container name");
   }
-  const pgcli = `PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -q -At -F "|" -U "\${POSTGRES_USER:-postgres}" -d "\${POSTGRES_DB:-\${POSTGRES_USER:-postgres}}" -v ON_ERROR_STOP=1`;
-  const mycli = `C=$(command -v mariadb || command -v mysql) || exit 127; exec "$C" -uroot -p"\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}" -N -B`;
+  const wait = Number.isInteger(opts.waitSecs) ? Math.min(300, Math.max(0, opts.waitSecs as number)) : 0;
+  // the container's own address: not the loopback, which the stock pg_hba trusts
+  const pgHost = `set -- $(hostname -i 2>/dev/null); H="\${1:-$(hostname)}"`;
+  const pgcli = `${pgHost}; PGPASSWORD="\${POSTGRES_PASSWORD:-}"; if [ -z "$PGPASSWORD" ] && [ -n "\${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE" 2>/dev/null); fi; export PGPASSWORD; exec psql -X -q -At -F "|" -h "$H" -U "\${POSTGRES_USER:-postgres}" -d "\${POSTGRES_DB:-\${POSTGRES_USER:-postgres}}" -v ON_ERROR_STOP=1`;
+  const mycli = `C=$(command -v mariadb || command -v mysql) || exit 127; MP="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; if [ -z "$MP" ]; then F="\${MARIADB_ROOT_PASSWORD_FILE:-\${MYSQL_ROOT_PASSWORD_FILE:-}}"; [ -n "$F" ] && MP=$(cat "$F" 2>/dev/null); fi; exec "$C" -uroot -p"$MP" -N -B`;
+  // the password a redis-family server asks for: its env (Coolify sets REDIS_PASSWORD), else the argument after --requirepass of its own command line
+  const redisPw = [
+    'p="${REDIS_PASSWORD:-${KEYDB_PASSWORD:-${DRAGONFLY_PASSWORD:-}}}"',
+    'if [ -z "$p" ]; then p=$(tr "\\0" "\\n" </proc/1/cmdline 2>/dev/null | { prev=; while IFS= read -r a; do if [ "$prev" = --requirepass ]; then echo "$a"; break; fi; if [ "${a#--requirepass=}" != "$a" ]; then echo "${a#--requirepass=}"; break; fi; prev=$a; done; }); fi',
+  ].join("; ");
+  const redisProbe = `${redisPw}; export REDISCLI_AUTH="$p"; redis-cli ping 2>&1 || keydb-cli ping 2>&1`;
+  // the arguments are kept as separate words ("$@"), so a password with spaces or glob characters reaches the client as it is
+  const mongoProbe = `set --; if [ -n "$MONGO_INITDB_ROOT_PASSWORD" ]; then set -- -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin; fi; mongosh --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1 || mongo --quiet "$@" --eval "db.adminCommand({ping:1}).ok" 2>&1`;
   return [
     "set -u",
     ...IDENT,
@@ -572,23 +592,47 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[]): string {
     MY_LIST,
     "SQL",
     "}",
-    "alive() {",
+    // one login-proving command per engine; prints ok, login_failed, not_ready or failed. Only the CLASS of the engine's answer is looked at: the text never leaves this function.
+    "probe() {",
     '  case "$2" in',
-    `    REDIS|KEYDB|DRAGONFLY) r=$(docker exec "$1" sh -c 'redis-cli ping 2>&1 || keydb-cli ping 2>&1' 2>/dev/null) ;;`,
-    `    MONGO) r=$(docker exec "$1" sh -c 'mongosh --quiet --eval "db.adminCommand({ping:1}).ok" 2>&1 || mongo --quiet --eval "db.adminCommand({ping:1}).ok" 2>&1' 2>/dev/null) ;;`,
-    '    *) r="" ;;',
+    `    POSTGRES) o=$(docker exec "$1" sh -c '${pgcli} -c "select 1"' 2>&1); want=1 ;;`,
+    `    MYSQL|MARIADB) o=$(echo "select 1" | docker exec -i "$1" sh -c '${mycli}' 2>&1); want=1 ;;`,
+    `    REDIS|KEYDB|DRAGONFLY) o=$(docker exec "$1" sh -c '${redisProbe}' 2>&1); want=PONG ;;`,
+    `    MONGO) o=$(docker exec "$1" sh -c '${mongoProbe}' 2>&1); want=1 ;;`,
+    '    *) o=""; want=none ;;',
     "  esac",
-    '  case "$r" in *PONG*|*NOAUTH*|*1*) return 0 ;; esac',
-    "  return 1",
+    '  case "$o" in',
+    '    *"password authentication failed"*|*"does not exist"*|*"Access denied"*|*NOAUTH*|*WRONGPASS*|*"invalid password"*|*"Authentication failed"*|*"requires authentication"*|*"no pg_hba.conf entry"*|*"Unauthorized"*) echo login_failed; return ;;',
+    '    *"starting up"*|*"is not yet accepting"*|*"Connection refused"*|*"Can\'t connect"*|*"Lost connection"*|*"No such file or directory"*|*LOADING*|*"Could not connect"*|*ECONNREFUSED*|*"connection to server"*|*"server closed the connection"*|*"is not running"*|*"not accepting connections"*) echo not_ready; return ;;',
+    "  esac",
+    '  case "$want" in',
+    '    PONG) case "$o" in *PONG*) echo ok; return ;; esac ;;',
+    '    1) [ "$(printf %s "$o" | tail -n 1)" = 1 ] && { echo ok; return; } ;;',
+    "  esac",
+    "  echo failed",
+    "}",
+    // waits (bounded) for the engine to take a connection: the answer of the last probe
+    "settle() {",
+    "  i=0",
+    "  while :; do",
+    '    c=$(probe "$1" "$2")',
+    '    [ "$c" = not_ready ] || { echo "$c"; return; }',
+    `    [ "$i" -ge ${wait} ] && { echo not_ready; return; }`,
+    `    docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null | grep -q true || { echo not_ready; return; }`,
+    "    sleep 3; i=$((i+3))",
+    "  done",
     "}",
     "fp() {",
     // $1 = container ref (id or name), $2 = engine, $3 = the label printed back
     '  out=""; lv=alive',
-    '  case "$2" in',
-    `    POSTGRES) lv=counts; out=$(pgcounts "$1" 2>/dev/null) && st=ok || st=failed ;;`,
-    `    MYSQL|MARIADB) lv=counts; out=$(mycounts "$1" 2>/dev/null) && st=ok || st=failed ;;`,
-    `    *) if alive "$1" "$2"; then st=ok; else st=failed; fi ;;`,
-    "  esac",
+    '  case "$2" in POSTGRES|MYSQL|MARIADB) lv=counts ;; esac',
+    '  st=$(settle "$1" "$2")',
+    '  if [ "$st" = ok ] && [ "$lv" = counts ]; then',
+    '    case "$2" in',
+    `      POSTGRES) out=$(pgcounts "$1" 2>/dev/null) && st=ok || st=failed ;;`,
+    `      *) out=$(mycounts "$1" 2>/dev/null) && st=ok || st=failed ;;`,
+    "    esac",
+    "  fi",
     '  if [ "$lv" = counts ] && [ "$st" = ok ]; then',
     `    sum=$(printf '%s\\n' "$out" | summarize); h=$(printf '%s\\n' "$out" | sort | hashstdin)`,
     `    printf '${M}|%s|%s|%s|%s|%s\\n' "$3" "$lv" "$st" "$sum" "$h"`,
@@ -611,7 +655,18 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[]): string {
   ].join("\n");
 }
 
-export type DbFingerprintState = "ok" | "failed" | "absent" | "mismatch";
+/**
+ * `ok`; `not_ready` (the engine never accepted a connection in the time given, or the container went down); `login_failed` (it answered and refused
+ * the login); `failed` (the login worked, the query did not); `absent` (no such container); `mismatch` (the recorded container was replaced).
+ */
+export type DbFingerprintState = "ok" | "failed" | "absent" | "mismatch" | "not_ready" | "login_failed";
+/** Why a database does not look the same: its fixed reason (see {@link TakeoverDbVerifyReason}), from what was read on both sides. */
+export function dbVerifyReason(before: DbFingerprint | null | undefined, after: DbFingerprint | null | undefined): "login_failed" | "not_ready" | "differs" {
+  if (after?.state === "login_failed") return "login_failed";
+  if (!after || after.state === "not_ready" || after.state === "absent") return "not_ready";
+  if (before?.state === "login_failed") return "login_failed";
+  return "differs";
+}
 export interface DbFingerprint {
   level: DbCheckLevel | null;
   state: DbFingerprintState;
@@ -629,7 +684,7 @@ export function parseDbFingerprint(out: string, refs: readonly string[]): Map<st
     const f = l.split("|");
     if (f[0] !== IP_MARK.dbfp || f.length !== 7 || !want.has(f[1])) continue;
     const [, ref, lv, st, tables, rows, hash] = f;
-    if (!["ok", "failed", "absent", "mismatch"].includes(st)) continue;
+    if (!["ok", "failed", "absent", "mismatch", "not_ready", "login_failed"].includes(st)) continue;
     const level = lv === "counts" || lv === "alive" ? lv : null;
     const n = (v: string): number | null => (/^\d{1,12}$/.test(v) ? Number(v) : null);
     res.set(ref, { level, state: st as DbFingerprintState, tables: n(tables), rows: n(rows), hash: HEX64.test(hash) ? hash : null });

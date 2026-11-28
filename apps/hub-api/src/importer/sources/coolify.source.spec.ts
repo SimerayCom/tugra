@@ -726,3 +726,45 @@ describe("CoolifySource.fetchServiceBundle", () => {
     expect(fleet.services[0].composeFile).toContain("services:");
   });
 });
+
+describe("CoolifySource.fetchDbCredentials (the REAL login of a Coolify database, read:sensitive)", () => {
+  const rows: Record<string, Record<string, unknown>> = {
+    pg: { uuid: "pg", database_type: "standalone-postgresql", postgres_user: "pgu", postgres_db: "pgdb", postgres_password: "pg-secret" },
+    my: { uuid: "my", database_type: "standalone-mysql", mysql_user: "myu", mysql_database: "mydb", mysql_password: "my-secret", mysql_root_password: "my-root" },
+    ma: { uuid: "ma", database_type: "standalone-mariadb", mariadb_user: "mau", mariadb_database: "madb", mariadb_password: "ma-secret", mariadb_root_password: "ma-root" },
+    mo: { uuid: "mo", database_type: "standalone-mongodb", mongo_initdb_root_username: "mou", mongo_initdb_database: "modb", mongo_initdb_root_password: "mo-secret" },
+    ch: { uuid: "ch", database_type: "standalone-clickhouse", clickhouse_admin_user: "chu", clickhouse_db: "chdb", clickhouse_admin_password: "ch-secret" },
+    kd: { uuid: "kd", image: "eqalpha/keydb:latest", keydb_password: "kd-secret" },
+    df: { uuid: "df", image: "docker.dragonflydb.io/dragonflydb/dragonfly", dragonfly_password: "df-secret" },
+    rd: { uuid: "rd", database_type: "standalone-redis" },
+  };
+  const source = (extra: Record<string, unknown> = {}) =>
+    new CoolifySource(new FakeClient({ ...Object.fromEntries(Object.entries(rows).map(([k, v]) => [`/databases/${k}`, v])), "/databases/rd/envs": [{ key: "REDIS_PASSWORD", value: "rd-secret", is_preview: false }, { key: "REDIS_PASSWORD", value: "preview", is_preview: true }], ...extra }));
+
+  it("every engine gives its user, password and database; MySQL and MariaDB also their root password", async () => {
+    const s = source();
+    expect(await s.fetchDbCredentials("pg")).toEqual({ user: "pgu", password: "pg-secret", database: "pgdb" });
+    expect(await s.fetchDbCredentials("my")).toEqual({ user: "myu", password: "my-secret", database: "mydb", rootPassword: "my-root" });
+    expect(await s.fetchDbCredentials("ma")).toEqual({ user: "mau", password: "ma-secret", database: "madb", rootPassword: "ma-root" });
+    expect(await s.fetchDbCredentials("mo")).toEqual({ user: "mou", password: "mo-secret", database: "modb" });
+    expect(await s.fetchDbCredentials("ch")).toEqual({ user: "chu", password: "ch-secret", database: "chdb" });
+    expect(await s.fetchDbCredentials("kd")).toEqual({ password: "kd-secret" });
+    expect(await s.fetchDbCredentials("df")).toEqual({ password: "df-secret" });
+  });
+
+  it("a standalone Redis keeps its password in the database's own REDIS_PASSWORD row (the preview twin is never used)", async () => {
+    expect(await source().fetchDbCredentials("rd")).toEqual({ password: "rd-secret" });
+  });
+
+  it("a token that cannot read it (no password in the row, or 403 / 404) answers undefined: the caller refuses the database", async () => {
+    expect(await new CoolifySource(new FakeClient({ "/databases/pg": { uuid: "pg", database_type: "standalone-postgresql", postgres_user: "pgu" } })).fetchDbCredentials("pg")).toBeUndefined();
+    const denied = Object.assign(new Error("forbidden"), { status: 403 });
+    expect(await new CoolifySource(new FakeClient({ "/databases/pg": denied })).fetchDbCredentials("pg")).toBeUndefined();
+    expect(await new CoolifySource(new FakeClient({})).fetchDbCredentials("pg")).toBeUndefined(); // the fake answers 404
+  });
+
+  it("any other failure is re-thrown with a FIXED message (a client error can echo the body, which carries the password)", async () => {
+    const boom = new Error("500 {\"postgres_password\":\"pg-secret\"}");
+    await expect(new CoolifySource(new FakeClient({ "/databases/pg": boom })).fetchDbCredentials("pg")).rejects.toThrow(/^the database login could not be read$/);
+  });
+});

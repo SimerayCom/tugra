@@ -278,10 +278,10 @@ export class ImportPortService implements ImportStepsPort {
 
   // ── IMPORT ──
 
-  apply(userId: string, input: ImportApplyInput): Promise<{ opId: string }> {
+  apply(userId: string, input: ImportApplyInput, opts: { inPlace?: boolean } = {}): Promise<{ opId: string }> {
     // A run's runs, retries and promotion share one import session and its one consent for secret values: it ends with the session or with
     // the last run that uses it (`releaseConsent`), not after each apply.
-    return this.executor.apply(userId, input, { keepConsent: true });
+    return this.executor.apply(userId, input, { keepConsent: true, ...(opts.inPlace ? { inPlace: true } : {}) });
   }
 
   async consentState(userId: string, i: { sessionId: string; sourceKind: RemoteSourceKind }): Promise<{ applies: boolean; standing: boolean; classes: string[]; agentServerId: string | null }> {

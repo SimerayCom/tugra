@@ -82,6 +82,8 @@
     "db_volume_unmapped": "This database keeps data in a volume Tugra's copy of it does not declare. Add the volume to the database first.",
     "db_start_failed": "Tugra's container for this database did not start on its data.",
     "db_verify_failed": "This database did not look the same through Tugra.",
+    "db_login_unreadable": "The login of Coolify's container for this database could not be read, so Tugra cannot keep it. Check that the container runs, then plan again.",
+    "db_login_unaligned": "Tugra's record of this database does not have the login Coolify's container has, and it could not be set. Nothing was changed on the server.",
     "service_member_unmapped": "Coolify runs a container for this service that Tugra's copy of the service has no part for. Add the part to the service first.",
     "service_member_absent": "Tugra's copy of this service has a part Coolify runs no container for. A service is taken over whole or not at all.",
     "service_member_ambiguous": "Coolify runs more than one container for a part of this service.",
@@ -102,6 +104,9 @@
     "cert_check_unavailable": "The server cannot check certificates (openssl is missing), so Coolify's certificate stays. Install openssl on the server, or give the server back.",
     "database_start_failed": "A database would not start on its data under Tugra. Everything was put back.",
     "database_verify_failed": "A database did not look the same after Tugra took it over. Everything was put back.",
+    "database_not_ready": "A database did not become ready after Tugra started it on its data (it did not accept connections in time). Everything was put back.",
+    "database_login_failed": "A database refused the login it has under Coolify when Tugra started it on its data. Everything was put back.",
+    "database_rows_differ": "A database answered with other tables or row counts than before. Everything was put back.",
     "service_not_ready": "A service's containers did not come up ready under Tugra. If this shows after the switch, one container stopped or is not healthy. Give the server back, or check the service.",
     "service_verify_failed": "A database inside a service did not look the same after Tugra took it over. Everything was put back.",
     "swap_error": "Something went wrong inside the switch. Everything was put back.",
@@ -176,6 +181,16 @@
       "pending": "Checked after the switch",
       "ok": "Same as before",
       "failed": "Differs from before"
+    },
+    "reason": {
+      "login_failed": "its login was refused",
+      "not_ready": "it did not become ready",
+      "differs": "its data differs"
+    },
+    "login": {
+      "same": "Same login as Coolify",
+      "differs": "Not the same login as Coolify",
+      "unreadable": "Coolify's login could not be read"
     }
   },
   "afterSwitch": "Starts after its database",

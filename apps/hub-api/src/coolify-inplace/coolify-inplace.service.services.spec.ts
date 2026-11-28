@@ -495,6 +495,21 @@ describe("swap: in dependency order, with readiness", () => {
     expect(t.box.events).not.toContain("coolify-proxy:stop");
     expect(t.box.tugraSvcRunning.size).toBe(0);
   });
+  it("a service's database that Tugra's container refuses the login of, or that never opens, is put back by its fixed reason, and its engine got time to open", async () => {
+    for (const cause of ["dbLoginRefused", "dbNotReady"] as const) {
+      const t = build();
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      t.box.dbfpWaits.length = 0;
+      t.box[cause].add(t.box.services[0].appId);
+      const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(v.status).toBe("FAILED");
+      expect(v.failureCode).toBe("service_verify_failed");
+      expect(Math.max(...t.box.dbfpWaits)).toBeGreaterThan(0); // the check after the start waits (bounded), it does not read once
+      expect(t.box.tugraSvcRunning.size).toBe(0);
+      expect(t.box.ctrs.get(H("6"))!.running).toBe(true);
+    }
+  });
   it("a container of the stack that does not come up ready puts everything back: Coolify's containers run again with their policy, Tugra's stack stops, the names go back", async () => {
     const t = build();
     t.box.svcUnhealthy.add("appsvc:ghost");

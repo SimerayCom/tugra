@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { buildProxyStopScript } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
-import type { DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
+import type { AlignResult, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -133,6 +133,17 @@ export class Box implements InPlaceWorld {
   /** databases whose rows cannot be read from Coolify's container (a login that fails) */
   dbReadFails = new Set<string>();
   dbDiffers = new Set<string>();
+  dbfpWaits: number[] = [];
+  /** The login Coolify's container of a database has (default: one per database). The Tugra record starts equal unless `dbRecord` says otherwise. */
+  dbLoginOf = (d: BoxDb): WorldLogin => ({ username: "app", password: `pw-${d.dbId}`, database: "appdb" });
+  dbRecord = new Map<string, WorldLogin>();
+  /** databases whose Coolify container login cannot be read, whose alignment fails, whose Tugra copy refuses its login / is not ready, and apps of the op still holding the old password */
+  dbLoginUnreadable = new Set<string>();
+  failAlign = new Set<string>();
+  dbLoginRefused = new Set<string>();
+  dbNotReady = new Set<string>();
+  staleApps = new Map<string, number>();
+  alignCalls: Array<{ opId: string; databaseId: string }> = [];
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
   mentionsUnreadable = new Set<string>();
@@ -416,6 +427,7 @@ export class Box implements InPlaceWorld {
       }
       return out.join("\n");
     }
+    if (s.includes("TUGRA_DBLOGIN")) return this.dbLoginOut(s);
     if (s.includes("TUGRA_IP_DBFP")) return this.dbfpOut(s);
     if (s.includes("TUGRA_IP_PROBE")) return this.probeOut(s);
     if (s.includes("TUGRA_IP_FALLBACK_REMOVED")) {
@@ -506,11 +518,43 @@ export class Box implements InPlaceWorld {
     return out.join("\n");
   }
 
+  /** The login read of Coolify's database containers: the engine's own variables, base64, as the host script prints them (`TUGRA_DBLOGIN`). */
+  private dbLoginOut(s: string): string {
+    const out: string[] = [];
+    const b64 = (v: string): string => Buffer.from(v, "utf8").toString("base64");
+    for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*' '[^']*'/gm)) {
+      const db = this.dbs.find((d) => d.ctrId === m[1]);
+      if (!db || !this.ctrs.get(db.ctrId)) {
+        out.push(`TUGRA_DBLOGIN|${m[1]}|absent`);
+        continue;
+      }
+      if (this.dbLoginUnreadable.has(db.dbId)) {
+        out.push(`TUGRA_DBLOGIN|${m[1]}|present`); // present, no variable: the engine's password is not there
+        continue;
+      }
+      const l = this.dbLoginOf(db);
+      out.push(`TUGRA_DBLOGIN|${m[1]}|present`);
+      const env: Record<string, string> =
+        db.engine === "POSTGRES"
+          ? { POSTGRES_USER: l.username, POSTGRES_PASSWORD: l.password, POSTGRES_DB: l.database }
+          : db.engine === "MYSQL" || db.engine === "MARIADB"
+            ? { MYSQL_USER: l.username, MYSQL_PASSWORD: l.password, MYSQL_DATABASE: l.database, ...(l.rootPassword ? { MYSQL_ROOT_PASSWORD: l.rootPassword } : {}) }
+            : db.engine === "MONGO"
+              ? { MONGO_INITDB_ROOT_USERNAME: l.username, MONGO_INITDB_ROOT_PASSWORD: l.password }
+              : { REDIS_PASSWORD: l.password };
+      for (const [k, v] of Object.entries(env)) out.push(`TUGRA_DBLOGIN|${m[1]}|env|${k}|${b64(v)}`);
+    }
+    this.events.push("dblogin");
+    return out.join("\n");
+  }
+
   /** Coolify's container shows `rows`; Tugra's shows the same unless `dbDiffers` says it lost or gained some. Nothing readable from a stopped container. */
   private dbfpOut(s: string): string {
     const out: string[] = [];
-    const line = (ref: string, db: BoxDb, running: boolean, extra: number): void => {
+    const line = (ref: string, db: BoxDb, running: boolean, extra: number, tugra = false): void => {
       const level = ["POSTGRES", "MYSQL", "MARIADB"].includes(db.engine) ? "counts" : "alive";
+      if (tugra && this.dbLoginRefused.has(db.dbId)) return void out.push(`TUGRA_IP_DBFP|${ref}|${level}|login_failed|-|-|-`);
+      if (tugra && this.dbNotReady.has(db.dbId)) return void out.push(`TUGRA_IP_DBFP|${ref}|${level}|not_ready|-|-|-`);
       if (!running) return void out.push(`TUGRA_IP_DBFP|${ref}|${level}|failed|-|-|-`);
       const rows = (db.rows ?? 10) + extra;
       out.push(level === "counts" ? `TUGRA_IP_DBFP|${ref}|counts|ok|1|${rows}|${sha(`t|${rows}`)}` : `TUGRA_IP_DBFP|${ref}|alive|ok|-|-|-`);
@@ -531,14 +575,16 @@ export class Box implements InPlaceWorld {
       if (tv) {
         const tm = tv.members.find((x) => this.tugraSvcName(tv, x.service) === m[1])!;
         const as: BoxDb = { dbId: tv.appId, itemRef: tv.itemRef, name: tm.service, engine: m[2], ctrId: tm.ctrId, ctrName: m[1], image: tm.image };
-        line(m[1], as, this.tugraSvcRunning.has(tv.appId) && !this.svcExits.has(`${tv.appId}:${tm.service}`), this.dbDiffers.has(`${tv.appId}:${tm.service}`) ? 1 : 0);
+        line(m[1], as, this.tugraSvcRunning.has(tv.appId) && !this.svcExits.has(`${tv.appId}:${tm.service}`), this.dbDiffers.has(`${tv.appId}:${tm.service}`) ? 1 : 0, true);
         continue;
       }
       const db = this.dbs.find((d) => dbContainerName({ id: d.dbId }) === m[1]);
       if (!db) out.push(`TUGRA_IP_DBFP|${m[1]}|-|absent|-|-|-`);
-      else line(m[1], db, this.tugraDbRunning.has(db.dbId), this.dbDiffers.has(db.dbId) ? 1 : 0);
+      else line(m[1], db, this.tugraDbRunning.has(db.dbId), this.dbDiffers.has(db.dbId) ? 1 : 0, true);
     }
     this.events.push("dbfp");
+    // the bounded wait each call asked for (0 = none): the engine of a database that was just started gets time to open
+    this.dbfpWaits.push(Number(/-ge (\d+)/.exec(s)?.[1] ?? 0));
     return out.join("\n");
   }
 
@@ -625,6 +671,19 @@ export class Box implements InPlaceWorld {
   async database(id: string): Promise<WorldDatabase | null> {
     const d = this.dbs.find((x) => x.dbId === id);
     return d ? { id, teamId: this.teamId, serverId: this.serverId, name: d.name, engine: d.engine, image: d.tugraImage ?? d.image, dataMount: d.dataMount ?? "/var/lib/postgresql/data", volumes: d.volumes ?? [] } : null;
+  }
+  async databaseLogin(id: string): Promise<WorldLogin | null> {
+    const d = this.dbs.find((x) => x.dbId === id);
+    return d ? (this.dbRecord.get(id) ?? this.dbLoginOf(d)) : null;
+  }
+  async alignDatabaseLogin(_u: string, opId: string, id: string, login: WorldLogin): Promise<AlignResult> {
+    this.alignCalls.push({ opId, databaseId: id });
+    if (this.failAlign.has(id)) return { result: "failed", staleApps: 0 };
+    const cur = await this.databaseLogin(id);
+    const same = !!cur && cur.username === login.username && cur.password === login.password && cur.database === login.database && (cur.rootPassword ?? null) === (login.rootPassword ?? null);
+    this.dbRecord.set(id, { ...login });
+    if (!same) this.events.push(`align:${id}`);
+    return { result: same ? "same" : "aligned", staleApps: this.staleApps.get(id) ?? 0 };
   }
   async runDatabase(_u: string, id: string): Promise<{ ok: boolean }> {
     const d = this.dbs.find((x) => x.dbId === id)!;

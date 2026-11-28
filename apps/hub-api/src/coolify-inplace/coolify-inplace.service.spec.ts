@@ -913,11 +913,97 @@ describe("databases in the takeover", () => {
     await t.svc.test(ACTOR, p.id);
     const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
     expect(v.status).toBe("FAILED");
-    expect(v.failureCode).toBe("database_verify_failed");
-    expect(dbItem(v).verify).toEqual({ level: "counts", state: "failed" });
+    expect(v.failureCode).toBe("database_rows_differ");
+    expect(dbItem(v).verify).toEqual({ level: "counts", state: "failed", reason: "differs" });
     expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
     expect(t.box.tugraDbRunning.size).toBe(0);
     expect(t.box.scripts.some((s) => /docker\s+(rm|rmi|volume rm|system prune)\b/.test(s))).toBe(false);
+  });
+  describe("the login of a database is the one its data has", () => {
+    it("a record that carries the login Coolify's container has is left as it is: same login, nothing written", async () => {
+      const t = withDb();
+      const p = await plan(t);
+      const v = await t.svc.test(ACTOR, p.id);
+      expect(dbItem(v)).toMatchObject({ login: { state: "same" } });
+      expect(t.box.events.some((e) => e.startsWith("align:"))).toBe(false);
+      expect(t.box.alignCalls).toHaveLength(1);
+      expect(JSON.stringify(v)).not.toContain("pw-db1");
+    });
+    it("a record that carries another login (a fresh one a move of an older release made) is set to Coolify's before anything of Coolify's is stopped, and the apps are repaired with it", async () => {
+      const t = withDb();
+      t.box.dbRecord.set("db1", { username: "tugra", password: "fresh-pw-canary", database: "pguuid_slug" });
+      const p = await plan(t);
+      const v = await t.svc.test(ACTOR, p.id);
+      expect(dbItem(v)).toMatchObject({ login: { state: "same" } });
+      expect(dbItem(v).skipped).toBeUndefined();
+      expect(t.box.events).toContain("align:db1");
+      expect(t.box.events.indexOf("align:db1")).toBeLessThan(t.box.events.indexOf("dbfp"));
+      expect(t.box.dbRecord.get("db1")).toEqual({ username: "app", password: "pw-db1", database: "appdb" });
+      expect(t.box.alignCalls[0]).toEqual({ opId: "op1", databaseId: "db1" });
+      expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+      // no value reaches the view, the stored items, the audit or the events
+      const seen = JSON.stringify([v, t.rows.get(p.id), t.audit.log.mock.calls, t.box.events]);
+      expect(seen).not.toMatch(/fresh-pw-canary|pw-db1/);
+    });
+    it("aligning again after a crash is the same call: it answers with the record already right and starts nothing", async () => {
+      const t = withDb();
+      t.box.dbRecord.set("db1", { username: "tugra", password: "fresh", database: "slug" });
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      const again = await plan(t);
+      await t.svc.test(ACTOR, again.id);
+      expect(t.box.events.filter((e) => e === "align:db1")).toHaveLength(1);
+    });
+    it("a login Coolify's container does not give is `unreadable`: the database stays out, by name, and the swap does not start for it", async () => {
+      const t = withDb();
+      t.box.dbLoginUnreadable.add("db1");
+      const p = await plan(t);
+      const v = await t.svc.test(ACTOR, p.id);
+      expect(dbItem(v)).toMatchObject({ skipped: true, issues: ["db_login_unreadable"], login: { state: "unreadable" } });
+      expect(t.box.alignCalls).toHaveLength(0);
+    });
+    it("a login that cannot be put on the record, or apps that still hold the old password, keep the database out: `unaligned`, nothing started", async () => {
+      const a = withDb();
+      a.box.failAlign.add("db1");
+      expect(dbItem(await a.svc.test(ACTOR, (await plan(a)).id))).toMatchObject({ skipped: true, issues: ["db_login_unaligned"] });
+      const b = withDb();
+      b.box.staleApps.set("db1", 2);
+      expect(dbItem(await b.svc.test(ACTOR, (await plan(b)).id))).toMatchObject({ skipped: true, issues: ["db_login_unaligned"] });
+      expect(a.box.tugraDbRunning.size + b.box.tugraDbRunning.size).toBe(0);
+    });
+    it("the swap compares the logins again before it starts: a record that changed since the test is set to Coolify's again, and one that cannot be refuses the swap by name and stops nothing", async () => {
+      const t = withDb();
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      t.box.dbRecord.set("db1", { username: "tugra", password: "someone-changed-it", database: "x" });
+      t.box.failAlign.add("db1");
+      await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_db_login", database: "main" } });
+      expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+      expect(t.rows.get(p.id)!.status).toBe("TESTING");
+      t.box.failAlign.delete("db1");
+      const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(v.status).toBe("SWAPPED");
+      expect(t.box.dbRecord.get("db1")).toEqual({ username: "app", password: "pw-db1", database: "appdb" });
+      expect(t.box.events.indexOf("align:db1")).toBeLessThan(t.box.events.indexOf("coolify-ctr:stop:pguuid"));
+    });
+    it("a database that refuses its login after the start, one that never opens, and one whose rows differ are three different failures, each put back", async () => {
+      const refused = withDb();
+      refused.box.dbLoginRefused.add("db1");
+      const p1 = await plan(refused);
+      await refused.svc.test(ACTOR, p1.id);
+      const v1 = await refused.svc.swap(ACTOR, p1.id, { confirm: "edge-box" });
+      expect(v1.failureCode).toBe("database_login_failed");
+      expect(dbItem(v1).verify).toEqual({ level: "counts", state: "failed", reason: "login_failed" });
+      expect(refused.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+      const down = withDb();
+      down.box.dbNotReady.add("db1");
+      const p2 = await plan(down);
+      await down.svc.test(ACTOR, p2.id);
+      const v2 = await down.svc.swap(ACTOR, p2.id, { confirm: "edge-box" });
+      expect(v2.failureCode).toBe("database_not_ready");
+      expect(dbItem(v2).verify).toMatchObject({ reason: "not_ready" });
+      expect(down.box.tugraDbRunning.size).toBe(0);
+    });
   });
   it("give back restores Coolify's database container with its recorded restart policy and stops Tugra's", async () => {
     const t = withDb({ db: { restart: "always" } });
