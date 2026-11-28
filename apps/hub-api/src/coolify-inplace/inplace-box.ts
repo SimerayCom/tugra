@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { buildProxyStopScript } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
-import type { AlignResult, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
+import type { AlignResult, CarryResult, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -681,6 +681,18 @@ export class Box implements InPlaceWorld {
     this.dbRecord.set(id, { ...login });
     if (!same) this.events.push(`align:${id}`);
     return { result: same ? "same" : "aligned", staleApps: this.staleApps.get(id) ?? 0 };
+  }
+  /** What the carry of an import made before this release answers; `pending` is how many resources still lack it. */
+  carry: { state: CarryResult["state"]; apps?: string[] } = { state: "current" };
+  carryPendingCount = 0;
+  carryCalls: Array<{ runId: string; opId: string }> = [];
+  async carryBackfill(_u: string, runId: string, opId: string): Promise<CarryResult> {
+    this.carryCalls.push({ runId, opId });
+    if (this.carry.state === "carried") this.carryPendingCount = 0;
+    return { state: this.carry.state, carried: this.carry.state === "carried" ? 1 : 0, apps: this.carry.apps ?? [] };
+  }
+  async carryPending(): Promise<number> {
+    return this.carryPendingCount;
   }
   async runDatabase(_u: string, id: string): Promise<{ ok: boolean }> {
     const d = this.dbs.find((x) => x.dbId === id)!;

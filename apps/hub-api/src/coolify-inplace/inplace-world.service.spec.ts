@@ -33,6 +33,31 @@ describe("InPlaceWorldService", () => {
     expect(await w.opApps("op1", "team1", "srv1")).toEqual([{ appId: "a1", itemRef: "app:s:u1", containerPrefix: "pre" }]);
     expect(prisma.application.findMany).toHaveBeenCalledWith({ where: { id: { in: ["a1", "a2"] }, teamId: "team1", serverId: "srv1" }, select: { id: true } });
   });
+  describe("carryBackfill", () => {
+    const withImporter = (pending: number, result?: { state: string; carried: number; blocked: Array<{ name: string }>; failed: string[] }) => {
+      const m = make();
+      const importer = { carryPending: jest.fn(async () => pending), backfillCarry: jest.fn(async () => result) };
+      const w = new InPlaceWorldService(m.prisma as never, m.agentWs as never, m.apps as never, m.proxyOps as never, m.databases as never, m.crypto as never, importer as never);
+      return { ...m, w, importer };
+    };
+    it("an import that is up to date needs no run row, no session and no source", async () => {
+      const { w, importer, prisma } = withImporter(0);
+      expect(await w.carryBackfill("u1", "run1", "op1")).toEqual({ state: "current", carried: 0, apps: [] });
+      expect(importer.backfillCarry).not.toHaveBeenCalled();
+      expect(prisma.migrationRun).not.toHaveProperty("findUnique");
+    });
+    it("a stale import is carried through the run's session, and the apps that failed or are blocked are named once", async () => {
+      const { w, importer, prisma } = withImporter(2, { state: "blocked", carried: 1, blocked: [{ name: "shop-web" }], failed: ["shop-web", "blog"] });
+      (prisma.migrationRun as unknown as { findUnique: jest.Mock }).findUnique = jest.fn(async () => ({ sessionId: "s-1" }));
+      expect(await w.carryBackfill("u1", "run1", "op1")).toEqual({ state: "blocked", carried: 1, apps: ["shop-web", "blog"] });
+      expect(importer.backfillCarry).toHaveBeenCalledWith("u1", { opId: "op1", sessionId: "s-1" });
+    });
+    it("a world without the importer carries nothing", async () => {
+      const { w } = make();
+      expect(await w.carryBackfill("u1", "run1", "op1")).toMatchObject({ state: "current" });
+      expect(await w.carryPending("op1")).toBe(0);
+    });
+  });
   it("opApps is null for an unknown op", async () => {
     const { w, prisma } = make();
     prisma.bulkOperation.findUnique.mockResolvedValueOnce(null as never);

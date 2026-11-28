@@ -519,6 +519,16 @@ describe("codes", () => {
     for (const f of TAKEOVER_FAILURE_CODES) expect(INPLACE_RUN_CODES).toContain(CUTOVER_FAILURE[f]);
     expect(new Set(INPLACE_RUN_CODES).size).toBe(INPLACE_RUN_CODES.length);
   });
+  it("refusalOf gives each reason of a failed carry its own code and names the apps", () => {
+    const e = (reason: string) => new ConflictException({ statusCode: 409, message: "takeover_carry", code: "takeover_carry", reason, apps: "shop-web" });
+    for (const reason of ["session", "consent", "source", "failed"]) {
+      expect(refusalOf("cutover", e(reason))).toEqual({ code: `cutover.inplace-carry-${reason}`, params: { apps: "shop-web" }, retryable: true });
+      expect(refusalOf("deploy-dark", e(reason))?.code).toBe(`deploy-dark.inplace-carry-${reason}`);
+    }
+    expect(refusalOf("cutover", e("blocked"))?.code).toBe("cutover.inplace-carry-gate");
+    // apps tested before their settings were carried must be started again: trying the same swap again would not change that
+    expect(refusalOf("cutover", e("stale"))).toMatchObject({ code: "cutover.inplace-carry-stale", retryable: false });
+  });
   it("refusalOf maps HTTP refusals and leaves every other error to the caller", () => {
     expect(refusalOf("cutover", new ForbiddenException("x"))?.code).toBe("cutover.inplace-owner-only");
     expect(refusalOf("cutover", new ConflictException("takeover_server_busy"))).toMatchObject({ code: "cutover.inplace-server-busy", retryable: true });

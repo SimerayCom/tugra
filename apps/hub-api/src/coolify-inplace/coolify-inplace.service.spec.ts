@@ -1403,3 +1403,38 @@ describe("the exact image the source runs is kept in the records (digest and ver
     expect(t.box.exactPins).toContainEqual({ kind: "database", id: "db1", image: "postgres:16-alpine", repoDigests: [`postgres@${D2}`], version: "16.4" });
   });
 });
+
+describe("settings carried onto an import made before this release", () => {
+  const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
+
+  it("an up-to-date import is prepared as before, and the carry is asked once per prepare", async () => {
+    const t = build();
+    const st = await t.svc.runPrepare(ACTOR, ids);
+    expect(st.status).toBe("TESTING");
+    expect(t.box.carryCalls).toEqual([{ runId: "run1", opId: "op1" }]);
+  });
+
+  it("a carry that was done is not a refusal", async () => {
+    const t = build();
+    t.box.carry = { state: "carried" };
+    await expect(t.svc.runPrepare(ACTOR, ids)).resolves.toMatchObject({ status: "TESTING" });
+  });
+
+  it.each(["session", "consent", "source", "blocked", "failed"] as const)("%s: the run is refused before anything is planned or stopped, naming the apps", async (state) => {
+    const t = build();
+    t.box.carry = { state, apps: ["shop-web", "blog"] };
+    await expect(t.svc.runPrepare(ACTOR, ids)).rejects.toMatchObject({ response: { code: "takeover_carry", reason: state, apps: "shop-web, blog" } });
+    expect(t.rows.size).toBe(0);
+    expect(t.box.events.filter((e) => e.startsWith("coolify-proxy") || e.startsWith("bind:"))).toEqual([]);
+  });
+
+  it("a swap on apps that were tested before their settings were carried is refused and stops nothing", async () => {
+    const t = build();
+    await t.svc.runPrepare(ACTOR, ids);
+    t.box.carryPendingCount = 2;
+    await expect(t.svc.runSwap(ACTOR, "run1")).rejects.toMatchObject({ response: { code: "takeover_carry", reason: "stale" } });
+    expect(t.box.events.filter((e) => e.startsWith("coolify-proxy"))).toEqual([]);
+    t.box.carryPendingCount = 0;
+    expect((await t.svc.runSwap(ACTOR, "run1")).status).toBe("SWAPPED");
+  });
+});

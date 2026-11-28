@@ -43,7 +43,7 @@ import type { DatabaseView } from "../databases/databases.service";
 
 import { SetBasicAuthSchema } from "../applications/dto";
 import type { ImportSource, FetchedDbCredentials, SourceAppExtras } from "./import-source";
-import { REMOTE_SOURCE_KINDS, type ImportApplyInput, type RemoteSourceKind, type ServiceChoice } from "./dto";
+import { REMOTE_SOURCE_KINDS, isRemoteSourceKind, type ImportApplyInput, type RemoteSourceKind, type ServiceChoice } from "./dto";
 import { ImportMappingService } from "./import-mapping.service";
 import { hasServerMap, placementFor, serverRefOfItemRef, unplacedRefs } from "./server-map";
 import { assertPlacementTargetReady } from "./placement-target";
@@ -56,6 +56,13 @@ import { VX_DATA_PREFIX, isVxDataTask, vxEnabled } from "./volume-stream/vx-cons
 import { VxApplyService } from "./volume-stream/vx-apply.service";
 
 const CONCURRENCY = 5;
+
+/**
+ * What an import carries from the source, as a number. A task made by this release says so in its result (`carry`); a task made before it
+ * has no mark, which means "created without the basic-auth gate, limits, ports, health check, run options, hooks and host-name aliases".
+ * {@link ImportExecutorService.backfillCarry} brings such a task up to this number.
+ */
+export const IMPORT_CARRY_VERSION = 2;
 
 const STALE_RUNNING_MS = 10 * 60_000; // a RUNNING task older than this is treated as a dead worker's leftover
 /** Source kinds that create FRESH Tugra resources (copy-mode): rollback REMOVES them, and only these may
@@ -117,6 +124,38 @@ export interface ApplyOpts {
   keepConsent?: boolean;
   inPlace?: boolean;
 }
+
+/** What a back-fill set: the carried app fields (the limits, health check, run options, hooks and network aliases) and the ingress ones (published ports, the basic-auth gate). */
+const BACKFILL_POST_FIELDS: ReadonlySet<string> = new Set(["limits", "healthcheck", "dockerOptions", "deployHooks", "networkAliases"]);
+const BACKFILL_INGRESS_FIELDS: ReadonlySet<string> = new Set(["extraPorts", "basicAuth"]);
+
+/** The outcome of {@link ImportExecutorService.backfillCarry}. `session` / `consent` / `source`: the source could not be read again (nothing was changed). Names and counts only. */
+export interface CarryBackfill {
+  state: "current" | "carried" | "blocked" | "failed" | "session" | "consent" | "source";
+  carried: number;
+  /** Apps whose basic-auth gate could not be carried (named, never a value). */
+  blocked: Array<{ name: string; field: string }>;
+  failed: string[];
+}
+
+interface CarryTask {
+  kind: string;
+  status: string;
+  resourceId: string | null;
+  result: unknown;
+}
+
+/** A finished app or database task that was made before the current carry. */
+const isStaleCarry = (t: CarryTask): boolean => {
+  if (t.status !== "DONE" || !t.resourceId || (t.kind !== "app" && t.kind !== "database")) return false;
+  const carry = typeof t.result === "object" && t.result ? (t.result as { carry?: unknown }).carry : undefined;
+  return typeof carry !== "number" || carry < IMPORT_CARRY_VERSION;
+};
+
+const taskLabel = (t: { itemRef: string | null; result: unknown }): string => {
+  const name = typeof t.result === "object" && t.result ? (t.result as { name?: unknown }).name : undefined;
+  return (typeof name === "string" && name ? name : t.itemRef ?? "").slice(0, 80);
+};
 
 /** "KEY1, KEY2 (+M more)" — names only, never values. */
 const keyList = (keys: string[], cap: number): string => (keys.length > cap ? `${keys.slice(0, cap).join(", ")} (+${keys.length - cap} more)` : keys.join(", "));
@@ -926,7 +965,7 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
@@ -1061,12 +1100,15 @@ export class ImportExecutorService {
     app: ForeignApp,
     targetServerId: string,
     extras?: SourceAppExtras,
+    only?: ReadonlySet<string>,
   ): Promise<{ applied: string[]; unmapped: Unmapped[]; aliases?: Array<{ from: string; to: string }> }> {
     const applied: string[] = [];
     let aliases: Array<{ from: string; to: string }> | undefined;
     const cfg = foreignAppToPostCreateConfig(app, extras);
-    const unmapped = [...cfg.unmapped];
+    // `only`: a back-fill sets just these fields on an app that already exists (never push-to-deploy, which the run switched off on purpose)
+    const unmapped = only ? cfg.unmapped.filter((u) => only.has(u.field)) : [...cfg.unmapped];
     const run = async (field: string, fn: () => Promise<unknown>, reason: Reasoned = why("setting_rejected")) => {
+      if (only && !only.has(field)) return;
       try {
         await fn();
         applied.push(field);
@@ -1076,7 +1118,7 @@ export class ImportExecutorService {
     };
     if (cfg.build) {
       await run("build", () => this.apps.setBuild(userId, appId, cfg.build!));
-      if (cfg.build.inlineDockerfile) {
+      if (cfg.build.inlineDockerfile && !only) {
         // setBuild is one call: it either carried the text or was rejected (`build` is then in `unmapped`, and the
         // inline text is named separately so the failure says which field was lost).
         if (applied.includes("build")) applied.push("inlineDockerfile");
@@ -1096,7 +1138,7 @@ export class ImportExecutorService {
       await run("networkAliases", () => this.apps.setNetworkAliases(userId, appId, cfg.networkAliases!.map((a) => a.to)));
       if (applied.includes("networkAliases")) aliases = cfg.networkAliases; // the remap reads them back from the task result
     }
-    if (cfg.replicas !== undefined) {
+    if (cfg.replicas !== undefined && !only) {
       // Replicas map to setClusterConfig, which CONVERTS the app into a swarm service (re-homes its domain, pins
       // a stateful app to the cluster manager instead of the chosen target server, and needs apps:deploy + a
       // registry) — far too surprising to apply silently during an import. Carry it as unmapped; the planner
@@ -1117,6 +1159,7 @@ export class ImportExecutorService {
     appId: string,
     app: ForeignApp,
     source: ImportSource,
+    only?: ReadonlySet<string>,
   ): Promise<{ applied: string[]; unmapped: Unmapped[] }> {
     const applied: string[] = [];
     let plan: ReturnType<typeof foreignAppToIngressPlan>;
@@ -1125,9 +1168,11 @@ export class ImportExecutorService {
     } catch {
       return { applied, unmapped: [{ field: "ingress", ...why("ingress_uninterpretable") }] };
     }
-    const unmapped = [...plan.unmapped];
+    // `only`: a back-fill sets just these fields (published ports, the basic-auth gate) on an app that already exists
+    const unmapped = only ? plan.unmapped.filter((u) => only.has(u.field.split(/[ :]/)[0])) : [...plan.unmapped];
     const rejected = why("setting_rejected");
     const run = async (field: string, fn: () => Promise<unknown>, reason: Reasoned = rejected) => {
+      if (only && !only.has(field)) return;
       try {
         await fn();
         applied.push(field);
@@ -1139,7 +1184,7 @@ export class ImportExecutorService {
     /** Replace-set list: try it whole; if rejected, rebuild it item by item (each call replaces the whole set,
      *  so the growing prefix is valid) and report only the items Tugra refuses. */
     const runList = async <T>(field: string, items: T[], label: (t: T) => string, set: (items: T[]) => Promise<unknown>) => {
-      if (!items.length) return;
+      if (!items.length || (only && !only.has(field))) return;
       try {
         await set(items);
         applied.push(field);
@@ -1373,7 +1418,7 @@ export class ImportExecutorService {
           status: "DONE",
           resourceType: "database",
           resourceId: created.id,
-          result: { name: created.name, ...(eff ? { sourceName: db.name, mapped: true } : {}), databaseId: created.id, ...flags, ...(wantsTls ? { tls: true } : {}), ...(configFile ? { configFile: true } : {}) }, // flags only — never a credential value
+          result: { name: created.name, ...(eff ? { sourceName: db.name, mapped: true } : {}), databaseId: created.id, carry: IMPORT_CARRY_VERSION, ...flags, ...(wantsTls ? { tls: true } : {}), ...(configFile ? { configFile: true } : {}) }, // flags only — never a credential value
           ...(notes.length ? { output: notes.join("; ") } : {}),
           finishedAt: new Date(),
         },
@@ -1699,6 +1744,117 @@ export class ImportExecutorService {
     const fields = (["username", "password", "database", "rootPassword"] as const).filter((k) => (before[k] ?? null) !== (login[k] ?? null));
     await this.audit.log({ actor: userId, action: "import.db_login_aligned", target: opId, meta: { databaseId, fields, remapRepaired, staleApps } });
     return { result: set === "set" || remapRepaired || needsRepair ? "aligned" : "same", staleApps };
+  }
+
+  /**
+   * How many apps and databases of this import were made before the current carry (see {@link IMPORT_CARRY_VERSION}) and still lack what
+   * Coolify runs them with. 0 for an op of another source, a rolled-back op, or an op that is up to date. Reads task rows only.
+   */
+  async carryPending(opId: string): Promise<number> {
+    const op = await this.prisma.bulkOperation.findUnique({ where: { id: opId }, select: { kind: true, meta: true, tasks: { select: { kind: true, status: true, resourceId: true, result: true } } } });
+    if (!op || op.kind !== "import") return 0;
+    const meta = (typeof op.meta === "object" && op.meta ? op.meta : {}) as { sourceKind?: string; rolledBackAt?: string };
+    if (meta.sourceKind !== "coolify" || meta.rolledBackAt) return 0;
+    return op.tasks.filter((t) => isStaleCarry(t)).length;
+  }
+
+  /**
+   * Bring the apps and databases of an import that was made before this release up to what Coolify runs them with: the basic-auth gate,
+   * resource limits, published ports, health check, custom run options, deploy hooks and the host names other apps use (network aliases).
+   * Only those fields are set, whole-value and idempotent, on the resources that already exist; the source is read again through the
+   * run's session (an agent session needs the owner's consent for secrets to stand). A task is marked `carry` only when everything it needed
+   * was set; an app whose gate cannot be carried is reported as `blocked` and left unmarked, because moving it without its gate would open it
+   * to everyone. Names, field names and counts only: never a value.
+   */
+  async backfillCarry(userId: string, input: { opId: string; sessionId: string | null }): Promise<CarryBackfill> {
+    const op = await this.loadOwnedOp(userId, input.opId, { reapData: false });
+    const meta = (typeof op.meta === "object" && op.meta ? op.meta : {}) as { sourceKind?: string; serverId?: string; rolledBackAt?: string };
+    const stale = op.tasks.filter((t) => isStaleCarry(t));
+    const out: CarryBackfill = { state: "current", carried: 0, blocked: [], failed: [] };
+    if (meta.sourceKind !== "coolify" || meta.rolledBackAt || stale.length === 0) return out;
+    if (!input.sessionId || !isRemoteSourceKind(meta.sourceKind)) return { ...out, state: "session" };
+    let opened: Awaited<ReturnType<ImporterService["openSession"]>>;
+    try {
+      opened = await this.importer.openSession(userId, input.sessionId, meta.sourceKind, { renew: false });
+    } catch {
+      return { ...out, state: "session" };
+    }
+    const { source } = opened;
+    try {
+      try {
+        await source.beginApply?.();
+      } catch {
+        return { ...out, state: "consent" };
+      }
+      const fleet = await source.discover();
+      const appByRef = new Map(fleet.apps.map((a) => [ns("app", a.serverRef, a.sourceRef), a]));
+      const dbByRef = new Map(fleet.databases.map((d) => [ns("database", d.serverRef, d.sourceRef), d]));
+      for (const task of stale) {
+        const label = taskLabel(task);
+        const res = (typeof task.result === "object" && task.result ? task.result : {}) as Record<string, unknown>;
+        const id = task.resourceId as string;
+        try {
+          const done = task.kind === "app" ? await this.backfillApp(userId, id, appByRef.get(task.itemRef ?? ""), task.serverId ?? meta.serverId ?? "", source) : await this.backfillDb(userId, id, dbByRef.get(task.itemRef ?? ""));
+          if (done.blocked) out.blocked.push({ name: label, field: done.blocked });
+          else if (done.failed) out.failed.push(label);
+          else {
+            const note = [done.applied.length ? `carried from Coolify: ${done.applied.join(", ")}` : "", done.unmapped.length ? `not carried: ${done.unmapped.join(", ")}` : ""].filter(Boolean).join("; ");
+            await this.prisma.bulkTask.update({
+              where: { id: task.id },
+              data: { result: { ...res, carry: IMPORT_CARRY_VERSION, carriedLater: { applied: done.applied, unmapped: done.unmapped } } as Prisma.InputJsonValue, ...(note ? { output: [task.output, note].filter(Boolean).join("; ") } : {}) },
+            });
+            out.carried += 1;
+          }
+        } catch {
+          out.failed.push(label);
+        }
+      }
+    } catch {
+      return { ...out, state: "source" };
+    } finally {
+      await source.finishApply?.({ keepConsent: true })?.catch(() => undefined);
+      await source.close();
+    }
+    await this.audit.log({ actor: userId, action: "import.carry_backfill", target: input.opId, meta: { carried: out.carried, blocked: out.blocked.length, failed: out.failed.length } });
+    out.state = out.blocked.length > 0 ? "blocked" : out.failed.length > 0 ? "failed" : "carried";
+    return out;
+  }
+
+  /** The fields a back-fill sets on an existing app: what this release newly carries. Never push-to-deploy, labels or the build. */
+  private async backfillApp(userId: string, appId: string, app: ForeignApp | undefined, serverId: string, source: ImportSource): Promise<{ applied: string[]; unmapped: string[]; blocked?: string; failed?: true }> {
+    if (!app) return { applied: [], unmapped: [], failed: true };
+    // a gate that cannot be read stops the move of this app: it would arrive open to everyone
+    if (app.basicAuth?.unreadable) return { applied: [], unmapped: [], blocked: "basicAuth" };
+    const extras = await this.readExtras(source, app);
+    if (extras?.unmapped.some((u) => u.field === "sourceExtras")) return { applied: [], unmapped: [], failed: true };
+    const post = await this.applyPostCreateConfig(userId, appId, app, serverId, extras, BACKFILL_POST_FIELDS);
+    const ingress = await this.applyIngress(userId, appId, app, source, BACKFILL_INGRESS_FIELDS);
+    if (ingress.unmapped.some((u) => u.field === "basicAuth")) return { applied: [], unmapped: [], blocked: "basicAuth" };
+    return { applied: [...post.applied, ...ingress.applied], unmapped: [...post.unmapped, ...ingress.unmapped].map((u) => u.field) };
+  }
+
+  /** A database's carried settings: its limits and the host name Coolify's container answered to. */
+  private async backfillDb(userId: string, dbId: string, db: ForeignDb | undefined): Promise<{ applied: string[]; unmapped: string[]; blocked?: string; failed?: true }> {
+    if (!db) return { applied: [], unmapped: [], failed: true };
+    const applied: string[] = [];
+    const unmapped: string[] = [];
+    if (db.limits && (db.limits.memoryMb !== undefined || db.limits.cpus !== undefined)) {
+      try {
+        await this.dbs.setLimits(userId, dbId, { memoryMb: db.limits.memoryMb ?? null, cpus: db.limits.cpus ?? null });
+        applied.push("limits");
+      } catch {
+        unmapped.push("limits");
+      }
+    }
+    if (db.hostInternal && db.hostInternal === db.sourceRef) {
+      try {
+        await this.dbs.setNetworkAliases(userId, dbId, [db.hostInternal]);
+        applied.push("networkAliases");
+      } catch {
+        unmapped.push("networkAliases");
+      }
+    }
+    return { applied, unmapped };
   }
 
   /**

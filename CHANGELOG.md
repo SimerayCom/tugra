@@ -29,6 +29,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The host names other apps use keep working.** A Coolify app and database also answer to the name Coolify gave them (the
   resource uuid) and to their custom network aliases, dotted ones such as `api.internal` included, as Docker network aliases.
   In place, the Tugra copy of an app starts with the restart policy Coolify's container had.
+- **A move that was imported by an earlier release is brought up to date before anything is stopped.** Apps and databases created before
+  this release have no basic-auth gate, limits, published ports, health check, run options, deploy hooks or host-name aliases.
+  "Try again" (and the first test of a run) now reads Coolify again through the run's source session and sets exactly those on the
+  existing records; push-to-deploy, builds and domains are not touched, and a second try changes nothing. An app whose gate cannot
+  be read stops the run by name (moving it would open it to everyone), as does a source session that ended or an agent consent that
+  no longer stands, each with its own message. A swap on apps tested before their settings were carried is refused: undo the move
+  and start it again.
+- **A gated app is held back on the API path too.** A Coolify token without `read:sensitive` cannot give Tugra the gate's password,
+  so the plan now blocks the app instead of creating it open. The agent path's health check also carries the response text Coolify
+  expects.
 
 ## [0.1.0-beta.40] - 2026-11-28
 
