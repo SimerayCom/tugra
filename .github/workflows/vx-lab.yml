@@ -30,10 +30,15 @@ on:
   workflow_dispatch:
     inputs:
       items:
-        description: "all, fleet, or a comma list of: tar (L4), core (L0 L1a L1b), restart (L2), postgres (L6), memory (L7), seats (L8), throttle (L3 mechanics), fleetpg (L9), fleetdb (L10), fleetminio (L11), fleethosts (L12), fleetcoolify (L13, Coolify 4.1.2 and 4.7.5 profiles), ubuntu (L14), streamdump (L15), pgtls (L16); fleet = the six fleet-shaped ones, stream = streamdump and pgtls"
+        description: "all, fleet, or a comma list of: tar (L4), core (L0 L1a L1b), restart (L2), postgres (L6), memory (L7), seats (L8), throttle (L3 mechanics), fleetpg (L9), fleetdb (L10), fleetminio (L11), fleethosts (L12), fleetcoolify (L13, Coolify 4.1.2 and 4.7.5 profiles), ubuntu (L14), streamdump (L15), pgtls (L16), inplace (L17 in-place takeover of a Coolify-shaped box: none, hub-kill, agent-restart faults and the special-character MariaDB leg), inplaceretry (L17 after an upgrade: the previous release fails CUTOVER, Try again on this build), copy (L18 copy to a second box, PostgreSQL 17 physical and 18 logical); fleet = the six fleet-shaped ones, stream = streamdump and pgtls, coolify = inplace, inplaceretry and copy"
         required: false
         default: all
         type: string
+      strict:
+        description: "inplace, inplaceretry, copy: every TRACKED difference of the container manifest (restart policy, healthcheck, limits, labels, networks, aliases, mounts, the host name inside a connection URL, the separate MariaDB root password) fails the run, not only the CRITICAL ones"
+        required: false
+        default: false
+        type: boolean
       pg_gib:
         description: "fleetpg: GiB of time-series data in the L9 PostgreSQL (the real one is about 31 GB; a runner has room for about 4-6)"
         required: false
@@ -795,6 +800,8 @@ jobs:
         run: scripts/lab/up.sh
       - name: "L17 the guided in-place takeover of a Coolify-shaped box (credentials carried, the app logs in, give back)"
         env:
+          L17_STRICT_FIDELITY: ${{ inputs.strict && '1' || '0' }}
+          L17_STRICT_HOST: ${{ inputs.strict && '1' || '0' }}
           L17_FAULT: ${{ matrix.fault }}
           L17_PW_SPECIAL: ${{ matrix.special || '0' }}
           L17_ENGINES: ${{ matrix.engines || 'pg,redis' }}
@@ -852,6 +859,8 @@ jobs:
       - name: "L17-retry the previous release to its CUTOVER failure, restart the hub on this build against the same database, press Try again"
         env:
           L17_FAULT: retry-after-upgrade
+          L17_STRICT_FIDELITY: ${{ inputs.strict && '1' || '0' }}
+          L17_STRICT_HOST: ${{ inputs.strict && '1' || '0' }}
         run: scripts/lab/l17-coolify-inplace.sh
       - name: Collect logs
         if: always()
@@ -897,7 +906,7 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
           df -h /
-      - name: Ports 80 and 443 must be free (the in-place takeover takes them from Coolify's proxy)
+      - name: Ports 80 and 443 must be free (the lab's coolify-proxy on box A binds them)
         run: |
           sudo systemctl stop apache2 nginx 2>/dev/null || true
           ! (ss -ltn | grep -E ':(80|443)\s') || { ss -ltnp | grep -E ':(80|443)\s'; exit 1; }
@@ -911,6 +920,8 @@ jobs:
         run: scripts/lab/up.sh
       - name: "L18 the guided copy of a Coolify-shaped box to a second box (credentials carried, the app on box B logs in, abort)"
         env:
+          L17_STRICT_FIDELITY: ${{ inputs.strict && '1' || '0' }}
+          L17_STRICT_HOST: ${{ inputs.strict && '1' || '0' }}
           L18_PG_IMAGE: ${{ matrix.image }}
           L18_DATA_LANE: ${{ matrix.lane }}
         run: scripts/lab/l18-coolify-copy.sh
