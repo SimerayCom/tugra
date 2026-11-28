@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Role } from "@prisma/client";
-import { CoolifyInPlaceService } from "./coolify-inplace.service";
+import { CoolifyInPlaceService, phaseOf } from "./coolify-inplace.service";
 import { Box, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
 import type { TakeoverItemView } from "@tugra/shared";
@@ -1686,5 +1686,29 @@ describe("an app with no domain is part of the takeover", () => {
     first.status = "SWAPPED";
     await expect(t.svc.runPrepare(ACTOR, ids)).resolves.toMatchObject({ status: "SWAPPED" });
     expect(t.rows.size).toBe(1);
+  });
+});
+
+describe("the page says which sub-step the hub is on", () => {
+  it("a test records each item it starts, then the sites it tests, and clears the line when it is done; the switch says so too", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const phases = t.prisma.coolifyTakeover.update.mock.calls.map((c) => (c[0] as { data: { phase?: unknown } }).data).filter((d) => "phase" in d).map((d) => d.phase);
+    expect(phases).toEqual(["starting|n=web", "starting|n=api", "testing|c=2", null]);
+    expect(phases.at(-1)).toBeNull();
+    expect((await t.svc.get(ACTOR, p.id)).phase).toBeNull();
+    t.prisma.coolifyTakeover.update.mockClear();
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    const swapPhases = t.prisma.coolifyTakeover.update.mock.calls.map((c) => (c[0] as { data: { phase?: unknown } }).data).filter((d) => "phase" in d).map((d) => d.phase);
+    expect(swapPhases[0]).toBe("switching");
+    expect(swapPhases.at(-1)).toBeNull();
+  });
+
+  it("reads a stored line back as code, name or count, and ignores one it does not know", () => {
+    expect(phaseOf("aligning|n=orders-db")).toEqual({ code: "aligning", name: "orders-db" });
+    expect(phaseOf("testing|c=4")).toEqual({ code: "testing", count: 4 });
+    expect(phaseOf("rm -rf")).toBeNull();
+    expect(phaseOf(null)).toBeNull();
   });
 });

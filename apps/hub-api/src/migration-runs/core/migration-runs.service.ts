@@ -792,7 +792,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
 
     if (step.status === "FAILED") {
       if (!manual && !(run.status === "FAILED" && run.failureStep === key)) throw conflict("step-not-retryable");
-      const reset = await this.store.updateStepIf(run.id, key, ["FAILED"], { status: "RUNNING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null });
+      // a new attempt: its time counts from now and the old attempt's progress line is gone (the handler writes its own as it goes)
+      const reset = await this.store.updateStepIf(run.id, key, ["FAILED"], { status: "RUNNING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null, startedAt: this.engine.clock.now(), progress: null });
       if (!reset) throw conflict("step-not-retryable");
       if (!manual) {
         const moved = await this.store.updateRun(run.id, { statusIn: ["FAILED"] }, { status: "RUNNING", failureStep: null, failureCode: null });

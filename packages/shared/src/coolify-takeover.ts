@@ -187,6 +187,16 @@ export interface CampaignTeamPlan {
 export const TAKEOVER_STATUSES = ["PLANNED", "TESTING", "SWAPPING", "SWAPPED", "VERIFIED", "GIVING_BACK", "GIVEN_BACK", "FAILED"] as const;
 export type TakeoverStatus = (typeof TAKEOVER_STATUSES)[number];
 
+/** The sub-step a takeover is on right now (aligning a database's login, starting an app beside Coolify, testing the sites, switching, giving back). */
+export const TAKEOVER_PHASES = ["aligning", "starting", "testing", "switching", "giving-back"] as const;
+export type TakeoverPhase = (typeof TAKEOVER_PHASES)[number];
+/** The live sub-step: its code, the item it is on (a name) or how many sites it tests. */
+export interface TakeoverPhaseView {
+  code: TakeoverPhase;
+  name?: string;
+  count?: number;
+}
+
 /** Certificates: Coolify's one is a short fallback only; a new Let's Encrypt one is the goal. */
 export const TAKEOVER_CERT_STATES = ["pending", "fallback", "issued", "failed"] as const;
 export type TakeoverCertState = (typeof TAKEOVER_CERT_STATES)[number];
@@ -327,6 +337,8 @@ export interface TakeoverView {
   serverId: string;
   status: TakeoverStatus;
   tempPort: number | null;
+  /** What the hub is doing on the box right now (a sub-step of the test, the switch or the give-back); null when nothing runs. Absent on an older hub. */
+  phase?: TakeoverPhaseView | null;
   items: TakeoverItemView[];
   giveBackAvailable: boolean;
   /** Set when the last step failed. */
@@ -353,6 +365,8 @@ export interface RunInPlaceView {
   /** Every domain works through Tugra's proxy and holds a new certificate. */
   verified: boolean;
   items: TakeoverItemView[];
+  /** What the hub is doing on the box right now (see {@link TakeoverView.phase}); null when nothing runs. Absent on an older hub. */
+  phase?: TakeoverPhaseView | null;
 }
 
 // ── cleanup and completeness (lane G) ──────────────────────────────────────────────────────────────

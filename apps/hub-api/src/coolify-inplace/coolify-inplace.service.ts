@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
-import type { RunInPlaceView, TakeoverCertState, TakeoverDbLoginField, TakeoverDbVerifyReason, TakeoverFailureCode, TakeoverStatus, TakeoverView } from "@tugra/shared";
+import { TAKEOVER_PHASES, type RunInPlaceView, type TakeoverCertState, type TakeoverDbLoginField, type TakeoverDbVerifyReason, type TakeoverFailureCode, type TakeoverPhase, type TakeoverPhaseView, type TakeoverStatus, type TakeoverView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -120,6 +120,7 @@ interface Row {
   items: Prisma.JsonValue;
   giveBackAvailable: boolean;
   failureCode: string | null;
+  phase?: string | null;
   createdAt: Date;
   finishedAt: Date | null;
 }
@@ -590,11 +591,20 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveRollback(row.id, rb);
       }
 
-      for (const item of items) {
-        if (item.state === "planned") await this.prepare(userId, row, items, item);
+      let failure: TakeoverFailureCode | null;
+      try {
+        for (const item of items) {
+          // the page says which item the test is on: a database's login is aligned first, an app is started beside Coolify
+          if (item.state === "planned") await this.setPhase(row.id, item.kind === "database" ? "aligning" : "starting", { name: item.name });
+          if (item.state === "planned") await this.prepare(userId, row, items, item);
+        }
+        const active = items.filter((i) => i.state !== "skipped");
+        await this.setPhase(row.id, "testing", { count: domainsOf(active).length });
+        failure = await this.measure(server.id, active);
+      } finally {
+        await this.setPhase(row.id, null);
       }
       const active = items.filter((i) => i.state !== "skipped");
-      const failure = await this.measure(server.id, active);
       await this.saveItems(row.id, items);
       await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { failureCode: failure } });
       await this.audit.log({ actor: userId, action: "coolify.takeover.test", target: row.id, meta: { apps: active.length, ready: active.filter((i) => i.state === "prepared").length, domains: domainsOf(items).length, failure } });
@@ -1154,12 +1164,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * to put it back until the owner noticed. An error before the status became SWAPPING (the gate) changed nothing and is thrown as it was.
    */
   private async doSwap(userId: string, row: Row, server: { id: string; name: string }): Promise<TakeoverView> {
+    await this.setPhase(row.id, "switching");
     try {
       return await this.swapSteps(userId, row, server);
     } catch (e) {
       if (row.status !== "SWAPPING") throw e;
       const saved = await this.rowOf(row.id);
       return this.abandon(userId, row, this.itemsOf(saved), "swap_error");
+    } finally {
+      await this.setPhase(row.id, null);
     }
   }
 
@@ -1572,8 +1585,16 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   private async doGiveBack(userId: string, row: Row): Promise<TakeoverView> {
+    try {
+      return await this.giveBackSteps(userId, row);
+    } finally {
+      await this.setPhase(row.id, null);
+    }
+  }
+
+  private async giveBackSteps(userId: string, row: Row): Promise<TakeoverView> {
     const items = this.itemsOf(row);
-    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { status: "GIVING_BACK", failureCode: null } });
+    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { status: "GIVING_BACK", failureCode: null, phase: "giving-back" } });
     // an error here must not leave GIVING_BACK behind: it ends FAILED and the give-back is pressed again
     const r: UndoResult = await this.undo(userId, row.id, items)
       .then(async (u) => {
@@ -1750,7 +1771,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const row = await this.requireRunRow(runId);
     await this.requireMember(userId, row.teamId);
     const st = this.stateOf(row);
-    return { id: st.id, status: st.status, failureCode: st.failureCode, pending: st.pending, verified: st.verified, items: st.items };
+    return { id: st.id, status: st.status, failureCode: st.failureCode, pending: st.pending, verified: st.verified, items: st.items, phase: phaseOf(row.phase) };
   }
 
   /** The newest takeover the run carries. */
@@ -1872,6 +1893,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return row as Row;
   }
 
+  /** Record the sub-step the takeover is on (or none). Best effort: the page's line is not worth failing a test or a switch for. */
+  private async setPhase(id: string, code: TakeoverPhase | null, at: { name?: string; count?: number } = {}): Promise<void> {
+    const phase = code ? [code, at.name !== undefined ? `n=${at.name.slice(0, 120)}` : at.count !== undefined ? `c=${at.count}` : ""].filter(Boolean).join("|") : null;
+    await this.prisma.coolifyTakeover.update({ where: { id }, data: { phase } }).catch(() => undefined);
+  }
+
   private async fresh(id: string): Promise<TakeoverView> {
     return this.view(await this.rowOf(id));
   }
@@ -1920,6 +1947,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       items: this.itemsOf(row).map(toItemView),
       giveBackAvailable: row.giveBackAvailable,
       failureCode: (row.failureCode as TakeoverFailureCode | null) ?? null,
+      phase: phaseOf(row.phase),
       runId: live ? row.runId : null,
       reversed: taking.length > 0 && taking.every((i) => i.state === "given-back"),
       createdAt: row.createdAt.toISOString(),
@@ -1931,4 +1959,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 /** From the swap on, Tugra's proxy may own the ports: a test is no longer allowed (only a give-back undoes it). */
 function portsOwnedByTugra(row: Row): boolean {
   return row.status === "SWAPPING" || row.status === "SWAPPED" || row.status === "VERIFIED";
+}
+
+/** The stored sub-step (`code|n=<name>` or `code|c=<count>`) as the page reads it; null when none or not one we know. */
+export function phaseOf(v: string | null | undefined): TakeoverPhaseView | null {
+  if (!v) return null;
+  const [code, rest] = v.split("|", 2) as [string, string | undefined];
+  if (!(TAKEOVER_PHASES as readonly string[]).includes(code)) return null;
+  const out: TakeoverPhaseView = { code: code as TakeoverPhase };
+  if (rest?.startsWith("n=")) out.name = rest.slice(2);
+  else if (rest?.startsWith("c=") && Number.isFinite(Number(rest.slice(2)))) out.count = Number(rest.slice(2));
+  return out;
 }

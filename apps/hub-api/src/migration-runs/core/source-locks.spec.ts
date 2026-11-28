@@ -26,3 +26,21 @@ describe("the source hosts of a copy run are locked", () => {
     expect(w.store.serverLocks.has("srv-src")).toBe(false);
   });
 });
+
+describe("a retried step counts from the retry", () => {
+  it("startedAt is the retry's time and the old attempt's progress is gone", async () => {
+    const w = new RunWorld();
+    w.port.failItems.add("app:_:web");
+    const id = await w.run();
+    for (let i = 0; i < 6 && w.status(id) !== "FAILED"; i++) await w.settle(id);
+    expect(w.status(id)).toBe("FAILED");
+    const key = w.store.row(id).failureStep as "IMPORT";
+    const before = (await w.store.steps(id)).find((s) => s.key === key)!;
+    w.clock.advance(4 * 3_600_000);
+    await w.service.retry(ACTOR, id, key, {});
+    const after = (await w.store.steps(id)).find((s) => s.key === key)!;
+    expect(after.startedAt!.getTime()).toBe(w.clock.now().getTime());
+    expect(after.startedAt!.getTime()).toBeGreaterThan(before.startedAt!.getTime());
+    expect(after.progress).toBeNull();
+  });
+});
