@@ -50,6 +50,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A gated app is held back on the API path too.** A Coolify token without `read:sensitive` cannot give Tugra the gate's password,
   so the plan now blocks the app instead of creating it open. The agent path's health check also carries the response text Coolify
   expects.
+- **The migration lab runs a real-Coolify-shaped move.** Two new scenarios build a Coolify box the way a customer's looks (a
+  `coolify-proxy` with an `acme.json`, uuid-named PostgreSQL and Redis with their own random users, databases and passwords, an app
+  that logs in to them by the Coolify host name), install the Tugra agents with the real installer line, and drive the guided run through
+  the REST API: L17 takes the box over in place (credentials, the app's login, data, certificates, ports, give back, and the same after an
+  upgrade and a retry of CUTOVER), L18 copies it to a second box. A password is checked by logging in over TCP from a container, with a
+  wrong-password control, not through the database's unix socket. They fail today on the credentials a move mints instead of carrying.
+- **The Coolify-shaped lab judges what a move really keeps.** The container check no longer expects Coolify's proxy to be recreated, so it can
+  pass once credentials are carried; a Redis is judged by the password it starts with, not by how its command line is spelled; MariaDB is
+  recorded, logged in to, hashed and compared end to end (its separate root password is a printed finding); the copy scenario's physical leg
+  really asks the plan for the volume copy and its logical leg records the roles, ownership and grants the dump lane drops. The Actions tab
+  lists the new items and has a `strict` switch that fails every tracked difference.
 
 ## [0.1.0-beta.40] - 2026-11-28
 

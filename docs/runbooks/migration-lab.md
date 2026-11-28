@@ -1,4 +1,4 @@
-# Migration lab (volume stream, L0-L16)
+# Migration lab (volume stream, L0-L18)
 
 The data-plane chain of the one-click migrator has two halves that unit specs only ever test against fakes: the Go specs
 fake the hub, the hub specs fake the target agent. The lab runs the **real** chain on one Linux docker host:
@@ -436,6 +436,90 @@ and ACL of `lab_own` are not: **that is a product finding, the dump lanes do not
    (L9, 18).
 6. **A token is a scope, `/teams` is not** (L13).
 7. **Ubuntu 26.04** (L14): the userland is tested in CI, the kernel and engine are Tier B.
+
+## Coolify-shaped lab (L17, L18)
+
+The first fixtures were Tugra-shaped: the source PostgreSQL ran as the user `tugra` (what Tugra itself mints), every check was a
+`docker exec psql` on the local socket (the official image trusts it, so a missing password never showed), the import result was written
+by `seed.mjs op` with `credentialsCarried: true`, and no scenario ran the guided run, the proxy swap or an app that logs in. So
+`role "tugra" does not exist` first happened on a customer's box. L17 and L18 are the answer; they share `coolify-scenario.sh`.
+
+What they build (`coolify-box.sh`, identities from `coolify-box.mjs plan`, all random: a 12 character role, a random database, a 32
+character password, a second role with its own password; `L17_PW_SPECIAL=1` adds characters a URL must percent-encode):
+
+| Box | Runs | Why |
+|---|---|---|
+| A, the runner itself (the worker) | `coolify-proxy` (Traefik on :80/:443, `acme.json` with a certificate), the network `coolify`, PostgreSQL and Redis named by their 24 character uuid (own user, database, passwords, published port, memory limit, healthcheck, volume), an app `<uuid>-<13 digits>` whose `DATABASE_URL` and `REDIS_URL` point at them by the uuid host, a Tugra agent | the box that is taken over |
+| C, docker in docker | `coolify` (holds `APP_KEY`), `coolify-db` (a Coolify-shaped schema, secrets encrypted the way Laravel does), a Tugra agent | the control plane; the takeover refuses a box that runs it, so it cannot be box A |
+| B, docker in docker (L18) | a Tugra agent, then Tugra's databases and app | the copy target: its own dockerd, default bridge, :80/:443 and /data |
+
+The agents are installed by `curl .../install/agent.sh | sh -s -- --hub ... --hub-insecure --token ... --image ...`, not by a hand-written
+`docker run`. The scenario asserts what production has (Docker's default bridge, no host pid, exactly the docker socket, the state volume and
+`/etc/tugra`, `TUGRA_AGENT_IMAGE`), and the canaries that prove the isolation which bit us: `/data/coolify` is absent inside the agent and
+`127.0.0.1:443` inside it is not the host's proxy. No `TUGRA_HOST_UNAVAILABLE` marker may appear in an agent log and no `tugra-hx-*`
+helper may be left.
+
+`run-driver.mjs` drives the run the way the screen does (connect through box C's agent, team map, host link, consent to the sealed
+credential read, plan, campaign, start, approve, retry, give back); with `--operate` it runs the migrator command the hub mints for the
+operator steps. Nothing is seeded by hand and `selftest.mjs` fails if L17 or L18 ever call `seed.mjs op` or write `credentialsCarried`.
+
+**L17** (`l17-coolify-inplace.sh`): PREFLIGHT, IMPORT, REMAP_ENV, DEPLOY_DARK, VERIFY (approved), CUTOVER, give back. Judged against the
+SOURCE, never against what Tugra would mint:
+- IMPORT: the Tugra database records carry the source user, database and password (a hash is compared). **This is the assertion that fails
+  today**: every Coolify database gets `username null, database <slug>, a fresh password`.
+- CUTOVER: it must end swapped. `cutover.inplace-database-verify-failed` is the live failure and fails the scenario.
+- A manifest of the container before and after (`manifest-diff.mjs`). It covers the containers a move recreates (`cs_source_ctrs`: the
+  PostgreSQL, the Redis, the MariaDB when the box has one, and the app), each paired with its Tugra counterpart; `coolify-proxy` is stopped, not
+  recreated, and is judged by section E. The image id and registry digests, the credential env keys, the published ports and the shape of every
+  connection URL are CRITICAL. An engine that carries its password on the command line (Redis family) is judged by THAT password: a hash of the
+  value the server really starts with, whether it is spelled as a literal (Tugra) or as `"$REDIS_PASSWORD"` read from the env (Coolify), so
+  the byte shape of the command and the mirror env var are only TRACKED. The restart policy, healthcheck, limits, labels, networks, aliases,
+  mounts, the host name inside a URL and the separate MariaDB/MySQL root password (Tugra uses one password for the user and root, which the
+  importer says in its notes) are TRACKED: printed as findings; `L17_STRICT_FIDELITY=1` fails them (all but the container's own name),
+  `L17_STRICT_HOST=1` only the host name. The workflow's `strict` input sets both.
+- MariaDB (`L17_ENGINES=pg,redis,mariadb`, the special-character leg): the Tugra record carries the source user, database and password, the
+  user logs in over TCP (wrong password refused), a hash of the dump read with the source user is equal after the move, the app reads and
+  writes it, the container is in the manifest and in the give-back checks. The source root password is a separate secret: it is asserted as a
+  login on the source and printed as a FINDING on the moved estate when it is refused.
+- Every source credential logs in over TCP from a container on the app's network (`cb_logins`: the main role, the second role with its own
+  password, Redis AUTH, MariaDB), each paired with a wrong-password control, against the host name the moved app uses.
+- Data: `pg_dumpall --roles-only` (with password hashes) and `pg_dump` hashes equal the ones taken before the move.
+- The app, in its own container, reads and writes its databases with the env it started with; the host name in its own `DATABASE_URL` resolves
+  inside it, and a changed host name (the source's uuid versus a Tugra name) is printed as a FINDING (the manifest's `[host]` line).
+- Certificates and ports: Tugra's proxy owns :80/:443, `coolify-proxy` is stopped (restart policy `no`) and not removed, `acme.json` is
+  byte-identical, Coolify's containers are stopped, not removed, same ids.
+- Give back: Coolify's proxy runs again with its original restart policy, the same containers run again, the rows written during the Tugra
+  period are there, every source credential logs in again.
+- Faults (`L17_FAULT`): `hub-kill` and `agent-restart` during CUTOVER; `retry-after-upgrade` builds the release before HEAD, runs it to
+  the CUTOVER failure, restarts the hub on this build against the same hub database, presses Try again and requires success with no other action.
+
+A runner cannot obtain a Let's Encrypt certificate. CUTOVER then swaps, every domain answers, and it ends `cutover.inplace-certs-pending`: the
+scenario accepts exactly that, prints it as a FINDING, and OBSERVE and FINALIZE run only when CUTOVER passes. Proving the `issued` half needs an
+ACME test CA (Pebble) and a product hook for its address; that is open.
+
+**L18** (`l18-coolify-copy.sh`): the same estate copied to box B (`other-server`), through DEPLOY_DARK, with the data crossing the relay
+(the migrator line the run mints is run on the source host). Judged on box B with the same credential, data and app checks. The lane is
+asked for, not labelled: the **physical** leg (`L18_DATA_LANE=physical`, PostgreSQL 17) sends `dbDataModes {<database item>: volume}` with the
+plan and the campaign (the owner's "Volume copy", part of the plan hash; the driver fails by name when the plan refuses it), so the whole
+cluster crosses and the roles with their password hashes, ownership, grants and rows must be byte-identical, the second role logging in with
+its own password. The **logical** leg (`logical`, PostgreSQL 18, whose layout refuses the volume copy) sends no data mode, so the dump lane
+runs `pg_dump -Fc --no-owner --no-acl`: the rows, schema and sequences must be identical (a dump hash taken without roles, ownership and
+grants), and the dropped roles, the second role, ownership and grants are recorded as a FINDING (`PG_ACCESS=dropped` in `l18.summary`;
+`L_INTEGRITY_ACCESS=require` fails it). Then the run is aborted before CUTOVER and Coolify is authoritative again. CUTOVER on two boxes flips
+DNS through a provider: Tier B.
+
+Not provable on a laptop, left to the CI run (read the first red run for these before blaming the product): (a) the docker-in-docker boxes B
+and C reach the hub at the outer `docker0` gateway from an inner default bridge, which works only when the inner dockerd picks a subnet that
+does not overlap it, otherwise their agents never go ONLINE; (b) the `ancestor=<image id>` filter that finds the moved app assumes Docker's
+classic image store, where the image id is the same on box B after a pull; (c) the retry job builds the previous release with
+`pnpm install --frozen-lockfile` into a worktree and runs that hub against a database this build migrated; (d) the labels, schema columns
+and Optional column handling of the fixture are not calibrated against a real Coolify, so an early PREFLIGHT failure can look like "fails
+today" for the wrong reason.
+
+Not calibrated yet: the container labels, volume names, healthcheck numbers and network names are written from knowledge of Coolify, not from
+a captured `docker inspect`. The first real capture (a pinned Coolify, nightly, `docker inspect` of its resources) should replace them, and
+validates the LAB-DOĞRULA column assumptions of the agent reader. A beta tag should be cut only from a commit with a green `coolify` run
+(`items: coolify` in the Actions tab).
 
 ## The two risks the runbook found, and what changed
 
