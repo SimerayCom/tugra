@@ -2982,6 +2982,18 @@ export const api = {
     return apiFetch<CampaignView>(`/migration-campaigns/${encodeURIComponent(id)}/start`, { method: "POST" });
   },
   /** Stop starting new servers; runs already started keep going. */
+  /** "Make a new run for <server>": the server's run was aborted or given back; a new one is made, queued for its turn. */
+  remakeCampaignServer(id: string, sourceServerRef: string) {
+    return apiFetch<CampaignView>(`/migration-campaigns/${encodeURIComponent(id)}/remake-server`, { method: "POST", body: JSON.stringify({ sourceServerRef }) });
+  },
+  /** "Leave <server> on Coolify and go on". */
+  leaveCampaignServer(id: string, sourceServerRef: string) {
+    return apiFetch<CampaignView>(`/migration-campaigns/${encodeURIComponent(id)}/leave-server`, { method: "POST", body: JSON.stringify({ sourceServerRef }) });
+  },
+  /** "Reconnect all servers": every open run whose read access to Coolify ended reads through a new session. */
+  reconnectCampaign(id: string) {
+    return apiFetch<CampaignView & { reconnected: number; failed: Array<{ runId: string; code: string }> }>(`/migration-campaigns/${encodeURIComponent(id)}/reconnect`, { method: "POST" });
+  },
   pauseCampaign(id: string) {
     return apiFetch<CampaignView>(`/migration-campaigns/${encodeURIComponent(id)}/pause`, { method: "POST" });
   },

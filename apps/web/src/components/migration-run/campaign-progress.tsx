@@ -112,7 +112,10 @@ export function NeedsYouList({ items, views, nameOf }: { items: string[]; views:
           const name = nameOf(id);
           const step = na.stepKey ? run.steps.find((s) => s.key === na.stepKey) : undefined;
           const approvable = na.kind === "approval" && !!step && !!na.approval;
-          const waitsForTurn = approvable && [...views.values()].some((o) => o && o.id !== id && isSwitching(o));
+          // only the switch itself goes one server at a time (the hub refuses the VERIFY approval of an in-place run while another one switches):
+          // every other approval is given now. The server that holds the turn is named, and a switch that stopped half way says what to press there.
+          const blocker = approvable && na.stepKey === "VERIFY" && run.inPlace ? [...views.values()].find((o): o is MigrationRunView => !!o && o.id !== id && isSwitching(o)) : undefined;
+          const waitsForTurn = !!blocker;
           const title = approvable ? t("migrationRun.campaignRun.needsApprove", { name }) : na.kind === "failed" ? t("migrationRun.campaignRun.needsFailed", { name }) : t("migrationRun.campaignRun.needsWaiting", { name });
           const expanded = open === id;
           return (
@@ -121,7 +124,14 @@ export function NeedsYouList({ items, views, nameOf }: { items: string[]; views:
               <div style={{ fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5, wordBreak: "break-word" }}>{codeText(t, na.code, na.params)}</div>
               {na.kind === "failed" && step?.lastError && <div style={{ fontSize: 12, color: "var(--c-r)", wordBreak: "break-word" }}>{codeText(t, step.lastError)}</div>}
               {step && na.kind === "gate" && blockingChecks(step.gate).length > 0 && <GateChecks checks={blockingChecks(step.gate)} />}
-              {waitsForTurn && <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t("migrationRun.campaignRun.swapBusy")}</p>}
+              {blocker && (
+                <p role="note" data-testid="swap-turn" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>
+                  {blocker.status === "FAILED" ? t("migrationRun.campaignRun.swapBlockedBy", { name: nameOf(blocker.id) }) : t("migrationRun.campaignRun.swapWaitsFor", { name: nameOf(blocker.id) })}{" "}
+                  <Link href={`/import/runs/${blocker.id}`} className="tg-link" style={{ fontWeight: 600 }}>
+                    {t("migrationRun.campaignRun.openRun")}
+                  </Link>
+                </p>
+              )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 {approvable && !waitsForTurn && (
                   <Btn onClick={() => setOpen(expanded ? null : id)} aria-expanded={expanded} style={{ minHeight: 44 }}>

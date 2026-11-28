@@ -1718,7 +1718,11 @@
       "preparing": "Preparing the runs: {made} of {total} made",
       "preparingSub": "The servers appear below as their runs are made.",
       "waiting": "Waiting for the next server",
-      "waitingSub": "The hub starts the next server by itself when the one before is ready. You can close this page."
+      "waitingSub": "The hub starts the next server by itself when the one before is ready. You can close this page.",
+      "held": "Stopped: {name} was given back to Coolify",
+      "heldSub": "{name} runs on Coolify as before. The next servers wait until you choose: make a new run for {name}, or leave it on Coolify and go on with the others.",
+      "refused": "Stopped: Tugra could not start {name}",
+      "refusedSub": "{reason} The hub tries again by itself every few seconds."
     },
     "startAll": "Start moving {count} servers",
     "continue": "Continue",
@@ -1743,7 +1747,28 @@
     "moreActions": "More actions",
     "stepsDone": "{done} of {total} steps",
     "stepList": "Steps of {name}",
-    "appsSwitched": "{moved} of {total} apps switched"
+    "appsSwitched": "{moved} of {total} apps switched",
+    "remake": "Make a new run for {name}",
+    "leave": "Leave {name} on Coolify and go on",
+    "remade": "A new run was made. It starts in its turn.",
+    "left": "The server stays on Coolify. The campaign goes on with the others.",
+    "openRunConsent": "Open the run to allow reading secret values",
+    "swapBlockedBy": "{name} stopped half way through its switch. Open it and press Give back or Try again there, then approve this one.",
+    "swapWaitsFor": "{name} is switching now. You can approve this one when it has finished.",
+    "sessionEnds": "Tugra's read access to Coolify ends at {time}. Reconnect before then so the next servers can start.",
+    "sessionEnded": "Tugra's read access to Coolify ended. Reconnect all servers to go on.",
+    "reconnectAll": "Reconnect all servers",
+    "reconnected": "Reconnected {count} servers.",
+    "reconnectPartial": "Reconnected {done} servers. {failed} could not be reconnected: open them to see why.",
+    "refusal": {
+      "consent-required": "This server's move needs your consent to read secret values again, because Tugra's read access was renewed.",
+      "session-expired": "Tugra's read access to Coolify ended.",
+      "steps-unavailable": "This hub is missing a part the move needs. Update the hub, then it goes on.",
+      "target-offline": "Tugra's agent on this server is not online.",
+      "campaign-cancelled": "The campaign was cancelled.",
+      "run-not-startable": "The run was started or changed at the same moment.",
+      "other": "The run could not be started."
+    }
   },
   "decision": {
     "title": "Dry run result",

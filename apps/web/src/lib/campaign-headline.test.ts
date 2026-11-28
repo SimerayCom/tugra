@@ -77,3 +77,30 @@ describe("waveRanks", () => {
     expect(r.rankOf.get("r3")).toBe(3);
   });
 });
+
+describe("campaignHeadline: the page says the truth for a 27-server campaign", () => {
+  const two: CampaignRunPlan[] = plan.slice(0, 2);
+  it("a campaign that began with a dry run reads done once the real runs completed (the dry runs do not count)", () => {
+    const v = { id: "c1", plan: two, status: "done" as const, driving: false, standingRunIds: ["r1", "r2"] };
+    const h = campaignHeadline([v], [run("d1", "DRY_RUN_DONE", true), run("d2", "DRY_RUN_DONE", true), run("r1", "COMPLETED"), run("r2", "COMPLETED")], []);
+    expect(h).toMatchObject({ kind: "done", total: 2, made: 2, completed: 2 });
+  });
+
+  it("a server given back holds the campaign: held, naming its run and server, never 'waiting for the next server'", () => {
+    const v = { id: "c1", plan, status: "paused" as const, driving: true, hold: { code: "run-ended" as const, runId: "1", sourceServerRef: "a" }, standingRunIds: ["1", "2", "3"] };
+    const h = campaignHeadline([v], [run("1", "ABORTED"), run("2", "QUEUED"), run("3", "QUEUED")], []);
+    expect(h).toMatchObject({ kind: "held", held: { campaignId: "c1", runId: "1", sourceServerRef: "a" } });
+  });
+
+  it("a server left on Coolify takes no part in the counts", () => {
+    const v = { id: "c1", plan: [{ ...plan[0], skipped: true as const }, plan[1], plan[2]], status: "done" as const, driving: false, standingRunIds: [null, "2", "3"] };
+    const h = campaignHeadline([v], [run("1", "ABORTED"), run("2", "COMPLETED"), run("3", "COMPLETED")], []);
+    expect(h).toMatchObject({ kind: "done", total: 2, completed: 2 });
+  });
+
+  it("a start the hub could not make is said with its code, not 'waiting'", () => {
+    const v = { id: "c1", plan, status: "running" as const, driving: true, startRefusal: { runId: "2", code: "consent-required", at: "2026-11-28T09:00:00.000Z", attempts: 4 }, standingRunIds: ["1", "2", "3"] };
+    const h = campaignHeadline([v], [run("1", "COMPLETED"), run("2", "QUEUED"), run("3", "QUEUED")], []);
+    expect(h).toMatchObject({ kind: "refused", refused: { runId: "2", code: "consent-required", attempts: 4 } });
+  });
+});

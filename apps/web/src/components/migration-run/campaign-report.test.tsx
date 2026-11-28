@@ -270,8 +270,48 @@ describe("CampaignReport", () => {
       setup({ "run-aaaa1111": switching, "run-bbbb2222": waiting("run-bbbb2222", "srv-b", "Section Server") }, summaries({ status: "RUNNING", currentStep: "CUTOVER" }, { status: "WAITING", currentStep: "VERIFY", nextActionKind: "approval" }), [camp({ driving: true, status: "running" })]);
       wrap();
       const item = await screen.findByTestId("needs-you-item");
-      expect(within(item).getByText(/Another server is switching now/)).toBeTruthy();
+      expect(within(item).getByTestId("swap-turn").textContent).toMatch(/Olgu Server is switching now/);
       expect(within(item).queryByRole("button", { name: "Review and approve" })).toBeNull();
+    });
+
+    it("a switch that stopped half way is named with what to press there; an approval of another step is not held by it", async () => {
+      const halfWay = view("run-aaaa1111", "srv-a", "Olgu Server", { status: "FAILED", currentStep: "CUTOVER", nextAction: { kind: "failed", stepKey: "CUTOVER", code: "step.failed", since: "2026-11-24T10:00:00.000Z" }, steps: steps({ PREFLIGHT: "PASSED", IMPORT: "PASSED", REMAP_ENV: "PASSED", DEPLOY_DARK: "PASSED", VERIFY: "PASSED", CUTOVER: "FAILED" }) });
+      setup({ "run-aaaa1111": halfWay, "run-bbbb2222": waiting("run-bbbb2222", "srv-b", "Section Server") }, summaries({ status: "FAILED", currentStep: "CUTOVER" }, { status: "WAITING", currentStep: "VERIFY", nextActionKind: "approval" }), [camp({ driving: true, status: "paused" })]);
+      wrap();
+      const item = await screen.findByTestId("needs-you-item");
+      expect(within(item).getByTestId("swap-turn").textContent).toMatch(/Olgu Server stopped half way.*Give back or Try again/);
+      expect(within(within(item).getByTestId("swap-turn")).getByRole("link").getAttribute("href")).toBe("/import/runs/run-aaaa1111");
+
+      const preflightNext = { kind: "approval" as const, stepKey: "PREFLIGHT" as const, code: "preflight.blocked", since: "2026-11-24T10:00:00.000Z", approval: binding({ confirm: "none" }) };
+      const preflight = view("run-bbbb2222", "srv-b", "Section Server", { status: "WAITING", currentStep: "PREFLIGHT", nextAction: preflightNext, steps: steps({ PREFLIGHT: "WAITING_APPROVAL" }) });
+      cleanup();
+      setup({ "run-aaaa1111": halfWay, "run-bbbb2222": preflight }, summaries({ status: "FAILED", currentStep: "CUTOVER" }, { status: "WAITING", currentStep: "PREFLIGHT", nextActionKind: "approval" }), [camp({ driving: true, status: "paused" })]);
+      wrap();
+      const item2 = await screen.findByTestId("needs-you-item");
+      expect(within(item2).queryByTestId("swap-turn")).toBeNull();
+      expect(within(item2).getByRole("button", { name: "Review and approve" })).toBeTruthy();
+    });
+
+    it("a server given back holds the campaign: the page names it and offers a new run for it or to leave it on Coolify", async () => {
+      const remake = vi.spyOn(api, "remakeCampaignServer").mockResolvedValue({} as never);
+      const ended = view("run-aaaa1111", "srv-a", "Olgu Server", { status: "ABORTED", currentStep: null, nextAction: { kind: "none", stepKey: null, code: "run.aborted", since: "2026-11-24T10:00:00.000Z" } });
+      setup({ "run-aaaa1111": ended, "run-bbbb2222": queued("run-bbbb2222", "srv-b", "Section Server") }, summaries({ status: "ABORTED", currentStep: null }, { status: "QUEUED", currentStep: null }), [camp({ driving: true, status: "paused", hold: { code: "run-ended", runId: "run-aaaa1111", sourceServerRef: "a" }, standingRunIds: ["run-aaaa1111", "run-bbbb2222"] })]);
+      wrap();
+      await screen.findByText("Stopped: Olgu Server was given back to Coolify");
+      expect(screen.getByRole("button", { name: "Leave Olgu Server on Coolify and go on" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Make a new run for Olgu Server" }));
+      await waitFor(() => expect(remake).toHaveBeenCalledWith("camp1", "a"));
+      expect(screen.queryByText(/Waiting for the next server/)).toBeNull();
+    });
+
+    it("says when Tugra's read access ends and offers to reconnect every server at once", async () => {
+      const rc = vi.spyOn(api, "reconnectCampaign").mockResolvedValue({ reconnected: 2, failed: [] } as never);
+      setup({ "run-aaaa1111": waiting("run-aaaa1111", "srv-a", "Olgu Server"), "run-bbbb2222": queued("run-bbbb2222", "srv-b", "Section Server") }, summaries({ status: "WAITING", currentStep: "VERIFY", nextActionKind: "approval" }, { status: "QUEUED", currentStep: null }), [camp({ driving: true, status: "running", sessionEndsAt: new Date(Date.now() - 60_000).toISOString() })]);
+      wrap();
+      const note = await screen.findByTestId("campaign-session");
+      expect(note.textContent).toMatch(/read access to Coolify ended/);
+      fireEvent.click(within(note).getByRole("button", { name: "Reconnect all servers" }));
+      await waitFor(() => expect(rc).toHaveBeenCalledWith("camp1"));
     });
 
     it("a failed server stops the line in plain words and points at it", async () => {
