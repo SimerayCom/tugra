@@ -27,9 +27,12 @@
 #   hub-kill             SIGKILL the hub while CUTOVER runs, start it again, the run must recover without a data change
 #   agent-restart        restart the agent container while CUTOVER runs, same expectation
 # L17_PW_SPECIAL=1       passwords with characters a URL must percent-encode (@ : / ? # %)
-# L17_ENGINES=pg,redis,mariadb  adds a MariaDB
-# L17_STRICT_FIDELITY=1  every TRACKED difference of the manifest fails (the restart policy, healthcheck, limits, labels, network, aliases)
-# L17_STRICT_HOST=1      the host name inside a connection URL must be unchanged too
+# L17_ENGINES=pg,redis,mariadb  adds a MariaDB: its Tugra record, login, data hash, manifest and give back are judged like the others. The separate
+#                        root password of the source is a decided FINDING (Tugra uses one password for the user and root, the importer records it);
+#                        L17_STRICT_FIDELITY=1 makes it a failure
+# L17_STRICT_FIDELITY=1  every TRACKED difference of the manifest fails (the restart policy, healthcheck, limits, labels, network, aliases, mounts,
+#                        the command line and env var that mirror a carried password, the MariaDB root password), except the container's own name
+# L17_STRICT_HOST=1      the host name inside a connection URL must be unchanged too (the workflow's `strict` input sets both)
 set -euo pipefail
 # shellcheck source=coolify-scenario.sh
 . "$(dirname "${BASH_SOURCE[0]}")/coolify-scenario.sh"

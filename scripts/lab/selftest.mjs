@@ -1310,7 +1310,7 @@ test("every scenario script the workflow runs is executable in git (L15/L16 fail
 // wrong password from a right one, and an import result written by hand are exactly what let `role "tugra" does not exist` reach a customer.
 import { createDecipheriv, createHmac, createHash } from "node:crypto";
 import { buildAcme, buildCoolifySql, laravelEncrypt, phpSerialize, planBox, randomIdent, randomPassword, urlParts } from "./coolify-box.mjs";
-import { CRITICAL_ENV, diffManifests, normalise } from "./manifest-diff.mjs";
+import { CRITICAL_ENV, carriedPassword, diffManifests, normalise } from "./manifest-diff.mjs";
 
 const COOLIFY_FILES = ["coolify-box.sh", "coolify-box.mjs", "coolify-scenario.sh", "l17-coolify-inplace.sh", "l18-coolify-copy.sh", "run-driver.mjs", "manifest-diff.mjs"];
 const BOX = { workerIp: "192.0.2.10", hosts: ["app.lab.test", "api.lab.test"], engines: ["pg", "redis", "mariadb"], appImage: "localhost:5000/lab-coolify-app", appTag: "1", pgImage: "postgres:17-alpine", redisImage: "redis:7.2-alpine", mariadbImage: "mariadb:11" };
@@ -1641,4 +1641,205 @@ test("down.sh also removes what the Coolify-shaped boxes made", () => {
   const clean = /^cb_cleanup\(\) \{[\s\S]*?^\}/m.exec(read("coolify-box.sh"))?.[0] ?? "";
   assert.match(clean, /lab_guard_destructive/);
   for (const a of ["^lab-box-", "tugra-proxy", "tugra_db_", "/data/coolify", "fleet_cleanup"]) assert.ok(clean.includes(a), `cb_cleanup does not remove ${a}`);
+});
+
+// ---- the review round: the container sets of the manifest, the carried Redis password, MariaDB, the physical lane -----------------------
+
+const coolifyRedis = (pw) => insp({
+  Name: "/redis1", Image: "sha256:" + "e".repeat(64),
+  Config: { Image: "redis:7.2-alpine", Env: [`REDIS_PASSWORD=${pw}`, "PATH=/bin"], Entrypoint: ["docker-entrypoint.sh"], Cmd: ["sh", "-c", 'exec redis-server --requirepass "$REDIS_PASSWORD" --appendonly yes'], User: "", Labels: {} },
+  HostConfig: { RestartPolicy: { Name: "unless-stopped" }, Memory: 0, NanoCpus: 0, PortBindings: {} },
+  Mounts: [{ Type: "volume", Name: "r", Destination: "/data", RW: true }],
+  NetworkSettings: { Networks: { coolify: { Aliases: ["redis1"] } } },
+});
+const tugraRedis = (pw) => insp({
+  Name: "/tugra_db_r", Image: "sha256:" + "e".repeat(64),
+  Config: { Image: "redis:7.2-alpine", Env: ["PATH=/bin"], Entrypoint: ["docker-entrypoint.sh"], Cmd: ["redis-server", "--requirepass", pw], User: "", Labels: {} },
+  HostConfig: { RestartPolicy: { Name: "unless-stopped" }, Memory: 0, NanoCpus: 0, PortBindings: {} },
+  Mounts: [{ Type: "volume", Name: "r", Destination: "/data", RW: true }],
+  NetworkSettings: { Networks: { tugra_db: { Aliases: ["tugra_db_r"] } } },
+});
+
+test("manifest-diff: a Redis that carries the SAME password on its command line is not critical, whatever the byte shape of the command and the env", () => {
+  const before = man(coolifyRedis("s3cr3t-pw"));
+  const same = diffManifests(before, man(tugraRedis("s3cr3t-pw")), { redis1: "tugra_db_r" });
+  assert.deepEqual(same.critical, [], "the carried password is equal: nothing critical");
+  assert.ok(same.tracked.some((l) => /env REDIS_PASSWORD was dropped \[carry\]/.test(l)), "the dropped mirror env var is tracked, not critical");
+  assert.ok(same.tracked.some((l) => /command line differs \[carry\]/.test(l)));
+  // another password: critical, named, and no value in any line
+  const other = diffManifests(before, man(tugraRedis("another-pw-value")), { redis1: "tugra_db_r" });
+  assert.ok(other.critical.some((l) => /password on the engine's command line changed/.test(l)));
+  // no password on the command line at all: critical too
+  const none = tugraRedis("x"); none.Config.Cmd = ["redis-server"];
+  assert.ok(diffManifests(before, man(none), { redis1: "tugra_db_r" }).critical.some((l) => /no longer there/.test(l)));
+  for (const d of [same, other]) for (const secret of ["s3cr3t-pw", "another-pw-value"]) assert.ok(!JSON.stringify(d).includes(secret), "a line leaked a password");
+  // the spellings of one password: literal, $VAR and ${VAR} in a script, =value
+  assert.equal(carriedPassword(["redis-server", "--requirepass", "lit"], {}), "lit");
+  assert.equal(carriedPassword(["sh", "-c", "exec redis-server --requirepass $P --x"], { P: "v" }), "v");
+  assert.equal(carriedPassword(["sh", "-c", 'exec redis-server --requirepass "${P}"'], { P: "v" }), "v");
+  assert.equal(carriedPassword(["redis-server", "--requirepass=lit2"], {}), "lit2");
+  assert.equal(carriedPassword(["sh", "-c", "exec redis-server --requirepass $UNSET"], {}), null);
+  assert.equal(carriedPassword(["postgres"], {}), null);
+  // a literal that merely looks like a variable is a literal when it is its own argument
+  assert.equal(carriedPassword(["redis-server", "--requirepass", "$weird"], { weird: "no" }), "$weird");
+  // the other engines: a different MARIADB root password is a recorded finding, the user's password is critical
+  const m = (root, user) => { const i = insp({ Name: "/maria" }); i.Config.Env = [`MARIADB_ROOT_PASSWORD=${root}`, `MARIADB_PASSWORD=${user}`, "MARIADB_USER=u", "MARIADB_DATABASE=d"]; i.Config.Cmd = null; return man(i); };
+  const r = diffManifests(m("root-a", "user-a"), m("root-b", "user-a"));
+  assert.deepEqual(r.critical, []);
+  assert.ok(r.tracked.some((l) => /MARIADB_ROOT_PASSWORD changed \[root\]/.test(l)));
+  assert.ok(diffManifests(m("root-a", "user-a"), m("root-a", "user-b")).critical.some((l) => /MARIADB_PASSWORD changed/.test(l)));
+});
+
+test("manifest-diff: --strict fails a tracked difference but never the container's own name", () => {
+  const dir = tmp();
+  const a = man(insp());
+  writeFileSync(join(dir, "a.json"), JSON.stringify(a));
+  writeFileSync(join(dir, "b.json"), JSON.stringify(man(insp({ Name: "/db2" }))));
+  const run = (...flags) => spawnSync("node", [join(LAB, "manifest-diff.mjs"), "diff", join(dir, "a.json"), join(dir, "b.json"), "--map", "db1=db2", ...flags], { encoding: "utf8" });
+  assert.match(run().stdout, /the container is now named db2 \[name\]/);
+  assert.equal(run("--strict").status, 0, "a renamed container with nothing else different passes --strict");
+  const rp = insp({ Name: "/db2" }); rp.HostConfig.RestartPolicy.Name = "always";
+  writeFileSync(join(dir, "b.json"), JSON.stringify(man(rp)));
+  assert.equal(run("--strict").status, 1);
+});
+
+test("manifest: every container the baseline captures has a counterpart after the move, coolify-proxy is in neither set (the L17 identity check can pass)", () => {
+  const scen = read("coolify-scenario.sh");
+  const fn = (name) => new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, "m").exec(scen)?.[0] ?? "";
+  const ctrs = fn("cs_source_ctrs");
+  assert.ok(ctrs.length > 0);
+  assert.doesNotMatch(ctrs.replace(/^\s*#.*$/gm, ""), /coolify-proxy/, "the proxy is stopped by the takeover, never recreated: it has no counterpart");
+  const baseline = fn("cs_baseline").replace(/^\s*#.*$/gm, "");
+  assert.match(baseline, /cs_source_ctrs/, "the baseline captures exactly cs_source_ctrs");
+  assert.doesNotMatch(baseline, /coolify-proxy\)|coolify-proxy"\)/, "the baseline must not capture the proxy");
+  assert.doesNotMatch(baseline.replace(/lab_check "[^"]*coolify-proxy[^"]*"/, "").replace(/lab_die "[^"]*"/, ""), /mdiff capture[^\n]*coolify-proxy|ctrs=\([^)]*coolify-proxy/);
+  // the roles the check maps are the roles cs_source_ctrs lists
+  const check = fn("cs_manifest_check");
+  const mapped = [...check.matchAll(/--map "\$(CB_[A-Z]+_CTR)=/g)].map((m) => m[1]).sort();
+  const listed = [...ctrs.matchAll(/\$\{?(CB_[A-Z]+_CTR)/g)].map((m) => m[1]).sort();
+  assert.deepEqual(mapped, listed, "cs_manifest_check maps a container the baseline does not capture, or the other way round");
+  assert.deepEqual(listed, ["CB_APP_CTR", "CB_MARIADB_CTR", "CB_PG_CTR", "CB_REDIS_CTR"]);
+  // and the real function, run with the box's names, lists exactly those (an engine the box does not have is skipped)
+  const out = spawnSync("bash", ["-c", `${ctrs}\ncs_source_ctrs`], { env: { ...CLEAN_ENV, CB_PG_CTR: "pg1", CB_REDIS_CTR: "rd1", CB_MARIADB_CTR: "ma1", CB_APP_CTR: "app1" }, encoding: "utf8" });
+  assert.deepEqual(out.stdout.trim().split("\n"), ["pg1", "rd1", "ma1", "app1"]);
+  const noMaria = spawnSync("bash", ["-c", `${ctrs}\ncs_source_ctrs`], { env: { ...CLEAN_ENV, CB_PG_CTR: "pg1", CB_REDIS_CTR: "rd1", CB_APP_CTR: "app1" }, encoding: "utf8" });
+  assert.deepEqual(noMaria.stdout.trim().split("\n"), ["pg1", "rd1", "app1"]);
+  // the diff itself: the sets the two functions build (source names, mapped moved names) are clean; a proxy in only one of them is the CRITICAL "missing"
+  const ctr = (name, imageId, env = []) => { const i = insp({ Name: `/${name}`, Image: imageId }); i.Config.Env = env; i.HostConfig.PortBindings = {}; return normalise(i, { RepoDigests: [] }); };
+  const names = [["pg1", "tugra_db_a"], ["rd1", "tugra_db_b"], ["ma1", "tugra_db_c"], ["app1", "tugra-app-1"]];
+  const img = (n) => "sha256:" + n.charCodeAt(0).toString(16).repeat(32).slice(0, 64);
+  const before = { ctrs: Object.fromEntries(names.map(([b]) => [b, ctr(b, img(b))])) };
+  const after = { ctrs: Object.fromEntries(names.map(([, a], i) => [a, ctr(a, img(names[i][0]))])) };
+  const pairs = Object.fromEntries(names);
+  assert.deepEqual(diffManifests(before, after, pairs).critical, [], "the baseline set and the moved set pair up without a missing container");
+  const withProxy = { ctrs: { ...before.ctrs, "coolify-proxy": ctr("coolify-proxy", img("p")) } };
+  const gone = diffManifests(withProxy, after, pairs);
+  assert.ok(gone.critical.some((l) => /coolify-proxy: the moved container coolify-proxy is missing/.test(l)), "this is the review's failure: a proxy in the baseline can never pass");
+  // the scenario only hides the proxy lines from the report: they must not be what decides the exit code any more
+  assert.doesNotMatch(check, /grep -v/);
+});
+
+test("scenarios: MariaDB is captured, mapped, recorded and compared end to end, and the separate root password is a decided FINDING", () => {
+  const scen = read("coolify-scenario.sh");
+  const box = read("coolify-box.sh");
+  const fn = (src, name) => new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, "m").exec(src)?.[0] ?? "";
+  const moved = fn(scen, "cs_assert_moved");
+  for (const part of ["CS_MARIA_DBID", "cb_maria_hash", "/cgi-bin/mariadb", "cs_manifest_check \"$box\" \"$app\" \"$pgc\" \"$rdc\" \"$mdc\""]) assert.ok(moved.includes(part), `cs_assert_moved lacks ${part}`);
+  assert.ok(fn(scen, "cs_db_ids").includes("MARIADB"), "the Tugra MariaDB database is looked up");
+  assert.ok(fn(scen, "cs_assert_db_records").includes("CS_MARIA_DBID"), "the Tugra MariaDB record is compared with the source's user, database and password hash");
+  assert.match(fn(scen, "cs_baseline"), /cb_maria_hash[\s\S]*cs\.maria\.m0/);
+  assert.match(fn(scen, "cs_manifest_check"), /--map "\$CB_MARIADB_CTR=\$mdc"/);
+  // the root password: strict on the source and on L17_STRICT_FIDELITY, a FINDING on a moved estate otherwise
+  const logins = fn(box, "cb_logins");
+  assert.match(logins, /rootPassword/);
+  assert.match(logins, /FINDING: the SOURCE mariadb root password is not accepted/);
+  assert.match(logins, /\[ -z "\$lane" \] \|\| \[ "\$\{L17_STRICT_FIDELITY:-0\}" = 1 \]/);
+  assert.match(read("coolify-box.mjs"), /rootPassword: randomPassword\(32, false\)/, "the fixture's root password is separate from the user's");
+  // the ids the give-back and abort checks use are the same list
+  assert.match(fn(scen, "cs_baseline"), /cs_source_ctrs/);
+  assert.ok(fn(scen, "same_containers_running").length > 0 && !/coolify-proxy/.test(fn(scen, "same_containers_running")));
+});
+
+test("scenarios: the logical lane is judged by the data hash and records the dropped roles, ownership and grants as a FINDING; the physical lane stays strict", () => {
+  const scen = read("coolify-scenario.sh");
+  const box = read("coolify-box.sh");
+  const moved = /^cs_assert_moved\(\) \{[\s\S]*?^\}/m.exec(scen)?.[0] ?? "";
+  assert.match(moved, /lane="\$\{CS_DATA_LANE:-physical\}"/);
+  assert.match(moved, /elif \[ "\$lane" = logical \]/);
+  assert.match(moved, /sed -n 's\/\^data=\/\/p'/, "the logical lane compares the dump taken without roles, ownership and grants");
+  assert.doesNotMatch(moved, /sed -n 's\/\^dump=/, "the plain dump hash (ownership and grants) is not what a logical lane is judged by");
+  assert.match(moved, /L_INTEGRITY_ACCESS:-report\}" != require/);
+  assert.match(moved, /PG_ACCESS=dropped/);
+  assert.match(moved, /cb_logins "container:\$app" "\$app" "\$lane"/);
+  assert.match(/^cb_pg_hashes\(\) \{[\s\S]*?^\}/m.exec(box)?.[0] ?? "", /--no-owner --no-acl/);
+  // the second role: strict everywhere but a moved logical lane
+  const logins = /^cb_logins\(\) \{[\s\S]*?^\}/m.exec(box)?.[0] ?? "";
+  assert.match(logins, /\[ "\$lane" = logical \]/);
+  assert.match(logins, /the second role does not exist on the destination/);
+  assert.ok(logins.includes("lab_check \"the second role logs in with its OWN password\""), "the strict second-role check remains for the source and the physical lane");
+  // the callers that are not a move pass no lane (strict)
+  assert.doesNotMatch(read("l18-coolify-copy.sh").replace(/^\s*#.*$/gm, ""), /cb_logins[^\n]*logical/);
+});
+
+test("L18: the physical leg asks the plan for the volume copy, the logical leg for nothing, and a refused volume copy fails by name", async () => {
+  const l18 = read("l18-coolify-copy.sh");
+  assert.match(l18, /physical\) CS_DB_MODE=volume/);
+  assert.match(l18, /logical\) CS_DB_MODE=""/);
+  assert.match(read("coolify-scenario.sh"), /\$\{CS_DB_MODE:\+--db-mode "\$CS_DB_MODE"\}/);
+  assert.match(read("coolify-scenario.sh"), /\$\{modes:\+--db-modes "\$modes"\}/);
+  const seen = { plans: [], campaign: null };
+  const items = (mode, blocker) => [
+    { itemRef: "database:srv1:pgref", kind: "database", proposed: { engine: "POSTGRES", ...(mode ? { dataMode: "volume" } : {}) }, risks: blocker ? [{ level: "blocker", code: "db.volume.unknown" }] : [] },
+    { itemRef: "database:srv1:rdref", kind: "database", proposed: { engine: "REDIS" }, risks: [] },
+    { itemRef: "app:srv1:appref", kind: "app", risks: [] },
+  ];
+  const mk = (blocker) => fakeHub((m, p, b) => {
+    if (p === "/auth/login") return { json: { tokens: { accessToken: "t" } } };
+    if (p === "/import/connect-agent") return { json: { sessionId: "sess1", teams: [] } };
+    if (p === "/servers/read1") return { json: { name: "srv-name" } };
+    if (p === "/import/plan") { seen.plans.push(b); return { json: { planHash: b.dbDataModes ? "H2" : "H1", items: items(!!b.dbDataModes, blocker && !!b.dbDataModes), blockers: [], warnings: [] } }; }
+    if (p === "/migration-campaigns") { seen.campaign = b; return { json: { id: "camp1", runIds: ["run1"] } }; }
+    return { json: {} };
+  });
+  const prep = ["prepare", "--team", "t1", "--read-server", "read1", "--worker-server", "w1", "--coolify-worker", "wu"];
+  let hub = await mk(false);
+  try {
+    const physical = await runDriver(hub.url, tmp(), ...prep, "--db-mode", "volume");
+    assert.equal(physical.code, 0, physical.err);
+    assert.deepEqual(seen.plans.map((p) => p.dbDataModes ?? null), [null, { "database:srv1:pgref": "volume" }], "the second plan carries the volume copy of the PostgreSQL only");
+    assert.match(physical.out, /PLAN_HASH=H2/, "the plan hash is the hash of the plan WITH the data mode");
+    assert.match(physical.out, /DB_MODES=\{"database:srv1:pgref":"volume"\}/);
+    const camp = await runDriver(hub.url, tmp(), "campaign", "--session", "sess1", "--plan-hash", "H2", "--source", "u", "--kind", "other-server", "--target", "b1", "--db-modes", '{"database:srv1:pgref":"volume"}');
+    assert.equal(camp.code, 0, camp.err);
+    assert.deepEqual(seen.campaign.dbDataModes, { "database:srv1:pgref": "volume" });
+    assert.equal(seen.campaign.planHash, "H2");
+    // the logical leg: one plan, no data mode, an empty DB_MODES and a campaign without dbDataModes
+    seen.plans = [];
+    const logical = await runDriver(hub.url, tmp(), ...prep);
+    assert.equal(logical.code, 0, logical.err);
+    assert.deepEqual(seen.plans.map((p) => p.dbDataModes ?? null), [null]);
+    assert.match(logical.out, /PLAN_HASH=H1/);
+    assert.match(logical.out, /^DB_MODES=$/m);
+    await runDriver(hub.url, tmp(), "campaign", "--session", "sess1", "--plan-hash", "H1", "--source", "u", "--kind", "other-server");
+    assert.equal("dbDataModes" in seen.campaign, false);
+  } finally { hub.close(); }
+  hub = await mk(true);
+  try {
+    const refused = await runDriver(hub.url, tmp(), ...prep, "--db-mode", "volume");
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /refuses the volume copy: db\.volume\.unknown database:srv1:pgref/);
+  } finally { hub.close(); }
+});
+
+test("workflow: the Actions tab text lists the Coolify-shaped items, and the strict input reaches the three jobs", () => {
+  const yml = readFileSync(join(ROOT, ".github/workflows/vx-lab.yml"), "utf8");
+  const desc = /items:\n\s+description: "([^"]*)"/.exec(yml)?.[1] ?? "";
+  for (const k of ["inplace", "inplaceretry", "copy", "coolify"]) assert.ok(desc.includes(k), `the items description does not name ${k}`);
+  const section = (key) => new RegExp(`^  ${key}:\n[\\s\\S]*?(?=^  [a-z]+:\n|(?![\\s\\S]))`, "m").exec(yml)?.[0] ?? "";
+  assert.match(yml, /strict:\n\s+description:[^\n]*\n\s+required: false\n\s+default: false\n\s+type: boolean/);
+  for (const key of ["inplace", "inplaceretry", "copy"]) {
+    assert.match(section(key), /L17_STRICT_FIDELITY: \$\{\{ inputs\.strict && '1' \|\| '0' \}\}/, `${key} does not pass strict`);
+    assert.match(section(key), /L17_STRICT_HOST: \$\{\{ inputs\.strict && '1' \|\| '0' \}\}/);
+  }
+  assert.doesNotMatch(section("copy"), /the in-place takeover takes them/, "the L18 ports step still carries the L17 wording");
 });

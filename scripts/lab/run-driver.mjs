@@ -3,11 +3,14 @@
 // Plain Node >= 22, stdlib only. The lab user comes from $LAB_DIR/lab.env (the same login seed.mjs uses). It prints ids, states and fixed codes
 // only: never a token, a credential or an env value.
 //
-//   run-driver.mjs prepare  --team T --read-server S --worker-server W --coolify-worker UUID [--coolify-host-name NAME]
+//   run-driver.mjs prepare  --team T --read-server S --worker-server W --coolify-worker UUID [--coolify-host-name NAME] [--db-mode volume]
 //        enable the read on S, connect through S's agent, map the Coolify team, link the Coolify worker to W (same machine), consent to the
-//        sealed credential read, plan.  -> SESSION_ID= PLAN_HASH= ITEMS=  (and a short summary of the plan on stderr)
+//        sealed credential read, plan.  -> SESSION_ID= PLAN_HASH= ITEMS= DB_MODES=  (and a short summary of the plan on stderr)
+//        --db-mode volume is the owner's "volume copy" of every PostgreSQL: the plan is made AGAIN with dbDataModes {<database item ref>: "volume"}
+//        (it is part of the plan hash, so PLAN_HASH is the hash of THAT plan) and DB_MODES is the JSON the campaign must carry; a plan that refuses
+//        the volume copy (a db.volume.* blocker) fails here, by name, so a "physical" run can never silently be a dump.
 //   run-driver.mjs campaign --session S --plan-hash H --source UUID --kind in-place|other-server [--target ID] [--mode copy|takeover]
-//        [--acme-email E] [--observe-minutes N]   create the campaign without starting it  -> CAMPAIGN_ID= RUN_ID=
+//        [--acme-email E] [--observe-minutes N] [--db-modes JSON]   create the campaign without starting it  -> CAMPAIGN_ID= RUN_ID=
 //   run-driver.mjs start RUN                 start the run
 //   run-driver.mjs drive RUN [--until STEP=STATUS[,STEP=STATUS...] | --until-run STATUS[,STATUS...]] [--approve] [--operate] [--timeout S]
 //        poll; with --approve, approve every approval the run waits on (typed name, acks and data risk as the binding asks; never a
@@ -95,6 +98,11 @@ const kv = (k, v) => console.log(`${k}=${v}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha = (v) => createHash("sha256").update(String(v)).digest("hex");
 
+/** {<itemRef>: "volume"} for every PostgreSQL database item of a plan: the owner's per-database "volume copy". Pure. */
+function volumeModes(items) {
+  return Object.fromEntries(items.filter((i) => i.kind === "database" && i.proposed?.engine === "POSTGRES").map((i) => [i.itemRef, "volume"]));
+}
+
 function stepOf(run, key) { return run.steps.find((s) => s.key === key); }
 
 /** What the run is doing, one line: no secret, only keys, statuses and fixed codes. */
@@ -179,7 +187,8 @@ async function drive(id, f) {
 async function main() {
   switch (cmd) {
     case "prepare": {
-      const f = flags({ team: "", "read-server": "", "worker-server": "", "coolify-worker": "", "coolify-host-name": "", hours: "2" });
+      const f = flags({ team: "", "read-server": "", "worker-server": "", "coolify-worker": "", "coolify-host-name": "", hours: "2", "db-mode": "" });
+      if (f["db-mode"] && f["db-mode"] !== "volume") throw new Error(`--db-mode takes volume, not ${f["db-mode"]}`);
       await api("POST", `/coolify-takeover/servers/${f["read-server"]}/enable`, { confirm: true });
       const conn = await api("POST", "/import/connect-agent", { sourceKind: "coolify", teamId: f.team, serverId: f["read-server"] });
       const sessionId = conn.sessionId;
@@ -190,20 +199,31 @@ async function main() {
       const srv = await api("GET", `/servers/${f["read-server"]}`);
       const hostName = f["coolify-host-name"] || srv.name || srv.server?.name;
       await api("POST", "/coolify-takeover/secrets/grants", { serverId: f["read-server"], confirm: hostName, hours: Number(f.hours), importSessionId: sessionId });
-      const plan = await api("POST", "/import/plan", { sourceKind: "coolify", sessionId });
+      let plan = await api("POST", "/import/plan", { sourceKind: "coolify", sessionId });
+      const dbDataModes = f["db-mode"] ? volumeModes(plan.items ?? []) : {};
+      if (f["db-mode"]) {
+        if (Object.keys(dbDataModes).length === 0) throw new Error("--db-mode volume: the plan holds no PostgreSQL database to copy by volume");
+        plan = await api("POST", "/import/plan", { sourceKind: "coolify", sessionId, dbDataModes });
+        const refused = (plan.items ?? []).flatMap((i) => (i.risks ?? []).filter((r) => String(r.code).startsWith("db.volume.") && r.level === "blocker").map((r) => `${r.code} ${i.itemRef}`));
+        if (refused.length) throw new Error(`the plan refuses the volume copy: ${refused.join(", ")}`);
+        const lanes = (plan.items ?? []).filter((i) => i.kind === "database" && i.proposed?.engine === "POSTGRES" && i.proposed?.dataMode !== "volume");
+        if (lanes.length) throw new Error(`a PostgreSQL stayed on the dump lane: ${lanes.map((i) => i.itemRef).join(", ")}`);
+      }
       const items = plan.items ?? [];
       kv("SESSION_ID", sessionId);
       kv("PLAN_HASH", plan.planHash);
+      kv("DB_MODES", Object.keys(dbDataModes).length ? JSON.stringify(dbDataModes) : "");
       kv("ITEMS", items.map((i) => `${i.kind}:${i.itemRef ?? i.ref ?? i.name}`).join(","));
       console.error(`[driver] plan: ${items.length} items, blockers ${(plan.blockers ?? []).length}, warnings ${(plan.warnings ?? []).length}`);
       for (const b of plan.blockers ?? []) console.error(`[driver] BLOCKER ${typeof b === "string" ? b : (b.code ?? "?")} ${b.itemRef ?? ""}`);
       break;
     }
     case "campaign": {
-      const f = flags({ session: "", "plan-hash": "", source: "", kind: "in-place", target: "", mode: "takeover", "acme-email": "lab@tugra.test", "observe-minutes": "1", options: "", label: `lab-${Date.now()}` });
+      const f = flags({ session: "", "plan-hash": "", source: "", kind: "in-place", target: "", mode: "takeover", "acme-email": "lab@tugra.test", "observe-minutes": "1", options: "", "db-modes": "", label: `lab-${Date.now()}` });
       const placement = { sourceServerRef: f.source, kind: f.kind, ...(f.target ? { targetServerId: f.target } : {}) };
       const made = await api("POST", "/migration-campaigns", {
         sessionId: f.session, sourceKind: "coolify", planHash: f["plan-hash"], placements: [placement], confirm: 1, start: false, label: f.label, mode: f.mode,
+        ...(f["db-modes"] ? { dbDataModes: JSON.parse(f["db-modes"]) } : {}),
         options: { observeMinutes: Number(f["observe-minutes"]), ...(f.options ? JSON.parse(f.options) : {}) }, inputs: { acmeEmail: f["acme-email"] },
       });
       kv("CAMPAIGN_ID", made.id);

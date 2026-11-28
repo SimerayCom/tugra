@@ -368,16 +368,24 @@ cb_login_mariadb_wrong() {
 # cb_app_url_host <ctr> <ENV_KEY>: "host port" of a connection URL in a container's env (the credentials never leave the pipe)
 cb_app_url_host() { cb_docker exec "$1" sh -c "printf %s \"\$$2\"" | cb_tool url-parts; }
 
-# cb_logins <netspec> <app-ctr>: every credential of the box, from the SOURCE spec, against the host name the app uses. Fails on a missing
-# login and on a negative control that logs in.
+# cb_logins <netspec> <app-ctr> [lane]: every credential of the box, from the SOURCE spec, against the host name the app uses. Fails on a missing
+# login and on a negative control that logs in. `lane` is given only when the estate has MOVED (physical | logical): on a logical PostgreSQL
+# lane the second role is not carried (pg_dump --no-owner --no-acl) and that is a FINDING, not a failure; the separate MariaDB root password is a
+# FINDING on a moved estate too (Tugra uses one password for the user and root) unless L17_STRICT_FIDELITY=1. Without `lane` (the source, give
+# back) everything is strict.
 cb_logins() {
-  local net="$1" app="$2" host port i n=0 kind
+  local net="$1" app="$2" lane="${3:-}" host port i n=0 kind
   while kind="$(cb_tool get "$CB_SPEC" "dbs.$n.engine" 2>/dev/null)"; do
     case "$kind" in
       postgres)
         read -r host port < <(cb_app_url_host "$app" DATABASE_URL)
         lab_check "the source user logs in to $host:$port over TCP with the SOURCE password" cb_login_pg "$net" "$host" "$port" "$(cb_get "dbs.$n.user")" "$(cb_get "dbs.$n.db")" "dbs.$n.password"
-        lab_check "the second role logs in with its OWN password" cb_login_pg "$net" "$host" "$port" "$(cb_get "dbs.$n.user2")" "$(cb_get "dbs.$n.db")" "dbs.$n.password2"
+        if [ "$lane" = logical ]; then
+          if cb_login_pg "$net" "$host" "$port" "$(cb_get "dbs.$n.user2")" "$(cb_get "dbs.$n.db")" "dbs.$n.password2"; then lab_log "ok: the second role logs in with its OWN password"
+          else lab_log "FINDING: the second role does not exist on the destination: the logical dump lane carries no roles (pg_dump --no-owner --no-acl)"; fi
+        else
+          lab_check "the second role logs in with its OWN password" cb_login_pg "$net" "$host" "$port" "$(cb_get "dbs.$n.user2")" "$(cb_get "dbs.$n.db")" "dbs.$n.password2"
+        fi
         lab_check "negative control: a wrong password is refused (password authentication is on)" cb_not cb_login_pg_wrong "$net" "$host" "$port" "$(cb_get "dbs.$n.user")" "$(cb_get "dbs.$n.db")" ;;
       redis)
         read -r host port < <(cb_app_url_host "$app" REDIS_URL)
@@ -386,6 +394,10 @@ cb_logins() {
       mariadb)
         read -r host port < <(cb_app_url_host "$app" MARIADB_URL)
         lab_check "the mariadb user logs in with the SOURCE password" cb_login_mariadb "$net" "$host" "$port" "$(cb_get "dbs.$n.user")" "$(cb_get "dbs.$n.db")" "dbs.$n.password"
+        if [ -z "$lane" ] || [ "${L17_STRICT_FIDELITY:-0}" = 1 ]; then
+          lab_check "the mariadb root logs in with the SOURCE root password (a separate secret)" cb_login_mariadb "$net" "$host" "$port" root "$(cb_get "dbs.$n.db")" "dbs.$n.rootPassword"
+        elif cb_login_mariadb "$net" "$host" "$port" root "$(cb_get "dbs.$n.db")" "dbs.$n.rootPassword"; then lab_log "ok: the mariadb root logs in with the SOURCE root password"
+        else lab_log "FINDING: the SOURCE mariadb root password is not accepted on the destination: Tugra uses one password for the user and root (the importer records it)"; fi
         lab_check "negative control: a wrong mariadb password is refused" cb_not cb_login_mariadb_wrong "$net" "$host" "$port" "$(cb_get "dbs.$n.user")" "$(cb_get "dbs.$n.db")" ;;
     esac
     n=$((n + 1))
@@ -402,6 +414,14 @@ cb_pg_hashes() {
   printf 'roles=%s\n' "$(cb_docker exec "$c" pg_dumpall -U "$u" --roles-only 2>/dev/null | grep -v -E '^--|^\\(un)?restrict ' | sha256sum | cut -c1-16)"
   # pg_dump 17.6+ prints a random restrict token on its first and last line: it is not data
   printf 'dump=%s\n' "$(cb_docker exec "$c" pg_dump -U "$u" -d "$d" --no-comments 2>/dev/null | grep -v -E '^\\(un)?restrict ' | sha256sum | cut -c1-16)"
+  # the same dump without ownership and grants: what a logical lane (pg_dump --no-owner --no-acl) can and must carry. Equal on every lane.
+  printf 'data=%s\n' "$(cb_docker exec "$c" pg_dump -U "$u" -d "$d" --no-comments --no-owner --no-acl 2>/dev/null | grep -v -E '^\\(un)?restrict ' | sha256sum | cut -c1-16)"
+}
+
+# cb_maria_hash <ctr> <user> <db> <password-spec-path>: a hash of the schema and the rows, read with the database's own user over the socket of its container
+cb_maria_hash() {
+  local pw; pw="$(cb_get "$4")"
+  MYSQL_PWD="$pw" cb_docker exec -e MYSQL_PWD "$1" mariadb-dump -u"$2" --skip-comments --single-transaction "$3" 2>/dev/null | sha256sum | cut -c1-16
 }
 
 # ---- a second and third box: docker in docker ----------------------------------------------------------------------------------

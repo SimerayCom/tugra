@@ -61,6 +61,14 @@ cs_boot() {
   CS_AGENT_ID_BEFORE="$(docker inspect -f '{{.Id}}' "$CB_AGENT_NAME")"
 }
 
+# cs_source_ctrs: the source containers a move RECREATES (the engines in this box and the app), one name per line. The baseline manifest, the
+# id list and the manifest check all start from this one list, so a container captured before the move always has a counterpart after it.
+# coolify-proxy is not one of them: the takeover stops it, never recreates it (cs_assert_certs_and_ports judges it).
+cs_source_ctrs() {
+  local c
+  for c in "${CB_PG_CTR:-}" "${CB_REDIS_CTR:-}" "${CB_MARIADB_CTR:-}" "$CB_APP_CTR"; do [ -z "$c" ] || printf '%s\n' "$c"; done
+}
+
 # cs_baseline: what the estate looks like before the move: the manifest of the containers, the data hashes, the served certificate, the
 # answers of the app. Everything is a hash or a name.
 cs_baseline() {
@@ -68,30 +76,46 @@ cs_baseline() {
   lab_check "the app answers /health through coolify-proxy over HTTPS (certificate verified against the lab CA)" bash -c "[ \"\$(curl -sS --max-time 15 --resolve '$h:${CB_PORT_HTTPS}:127.0.0.1' --cacert '$CB_DIR/pki/ca.pem' 'https://$h:${CB_PORT_HTTPS}/cgi-bin/health')\" = ok ]"
   lab_check "the app logs in to PostgreSQL with its own env (DATABASE_URL) and writes" bash -c "curl -fsS --max-time 15 --resolve '$h:${CB_PORT_HTTPS}:127.0.0.1' --cacert '$CB_DIR/pki/ca.pem' 'https://$h:${CB_PORT_HTTPS}/cgi-bin/db' | grep -q '^ok count='"
   lab_check "the app logs in to Redis with its own env (REDIS_URL) and writes" bash -c "curl -fsS --max-time 15 --resolve '$h:${CB_PORT_HTTPS}:127.0.0.1' --cacert '$CB_DIR/pki/ca.pem' 'https://$h:${CB_PORT_HTTPS}/cgi-bin/redis' | grep -q '^ok hits='"
+  if [ -n "${CB_MARIADB_CTR:-}" ]; then
+    lab_check "the app logs in to MariaDB with its own env (MARIADB_URL) and writes" bash -c "curl -fsS --max-time 15 --resolve '$h:${CB_PORT_HTTPS}:127.0.0.1' --cacert '$CB_DIR/pki/ca.pem' 'https://$h:${CB_PORT_HTTPS}/cgi-bin/mariadb' | grep -q '^ok count='"
+  fi
   lab_log "baseline: every SOURCE credential logs in over TCP and a wrong password does not"
   cb_logins "container:$CB_APP_CTR" "$CB_APP_CTR"
   i="$(cb_db_index postgres)"
   CS_PG_USER="$(cb_get "dbs.$i.user")"; CS_PG_DB="$(cb_get "dbs.$i.db")"
   cb_pg_hashes "$CB_PG_CTR" "$CS_PG_USER" "$CS_PG_DB" >"$LAB_DIR/cs.pg.m0"
+  if [ -n "${CB_MARIADB_CTR:-}" ]; then
+    i="$(cb_db_index mariadb)"
+    CS_MARIA_USER="$(cb_get "dbs.$i.user")"; CS_MARIA_DB="$(cb_get "dbs.$i.db")"
+    cb_maria_hash "$CB_MARIADB_CTR" "$CS_MARIA_USER" "$CS_MARIA_DB" "dbs.$i.password" >"$LAB_DIR/cs.maria.m0"
+    [ -s "$LAB_DIR/cs.maria.m0" ] || lab_die "could not take the MariaDB data hash of the source"
+  fi
+  # the host name the SOURCE app reaches its database by (a name, never a credential)
+  cb_app_url_host "$CB_APP_CTR" DATABASE_URL | cut -d' ' -f1 >"$LAB_DIR/cs.dbhost.m0"
   docker exec "$CB_PG_CTR" psql -U "$CS_PG_USER" -d "$CS_PG_DB" -Atc 'select count(*) from items' >"$LAB_DIR/cs.items.m0"
   cb_cert_serial "$h" >"$LAB_DIR/cs.cert.m0"
   cb_cert_issuer "$h" >"$LAB_DIR/cs.issuer.m0"
   sha256sum "$CB_PROXY_DIR/acme.json" | cut -d' ' -f1 >"$LAB_DIR/cs.acme.m0"
   [ -s "$LAB_DIR/cs.cert.m0" ] || lab_die "coolify-proxy serves no certificate for $h"
-  local ctrs=("$CB_PG_CTR" "$CB_REDIS_CTR" "$CB_APP_CTR" coolify-proxy)
-  [ -z "${CB_MARIADB_CTR:-}" ] || ctrs+=("$CB_MARIADB_CTR")
+  local ctrs=()
+  mapfile -t ctrs < <(cs_source_ctrs)
   mdiff capture "${ctrs[@]}" >"$LAB_DIR/cs.m0.json"
-  docker ps -a --no-trunc --format '{{.Names}} {{.ID}}' | grep -E "^($CB_PG_CTR|$CB_REDIS_CTR|$CB_APP_CTR|coolify-proxy) " | sort >"$LAB_DIR/cs.ids.m0"
+  local names; names="$(IFS='|'; echo "${ctrs[*]}")"
+  docker ps -a --no-trunc --format '{{.Names}} {{.ID}}' | grep -E "^($names) " | sort >"$LAB_DIR/cs.ids.m0"
+  [ "$(wc -l <"$LAB_DIR/cs.ids.m0" | tr -d ' ')" = "${#ctrs[@]}" ] || lab_die "the baseline holds $(wc -l <"$LAB_DIR/cs.ids.m0" | tr -d ' ') container ids for ${#ctrs[@]} source containers"
   lab_log "baseline recorded (manifest of ${#ctrs[@]} containers, data hashes, certificate serial)"
 }
 
-# cs_prepare <kind> [target-server-id]: connect through the control plane's agent, plan, create the campaign (not started). Sets CS_RUN_ID.
+# cs_prepare <kind> [target-server-id] [options-json]: connect through the control plane's agent, plan, create the campaign (not started). Sets
+# CS_RUN_ID. $CS_DB_MODE=volume puts every PostgreSQL on the PHYSICAL lane (the owner's "volume copy": dbDataModes in the plan, and so in the
+# plan hash, and in the campaign); anything else leaves the default, the logical dump lane.
 cs_prepare() {
-  local kind="$1" target="${2:-}" options="${3:-}" f="$LAB_DIR/cs.prepare.env" t="$LAB_DIR/cs.campaign.env"
-  drv prepare --team "$TEAM_ID" --read-server "$C_SERVER_ID" --worker-server "$W_SERVER_ID" --coolify-worker lab-srv-worker >"$f"
+  local kind="$1" target="${2:-}" options="${3:-}" f="$LAB_DIR/cs.prepare.env" t="$LAB_DIR/cs.campaign.env" modes
+  drv prepare --team "$TEAM_ID" --read-server "$C_SERVER_ID" --worker-server "$W_SERVER_ID" --coolify-worker lab-srv-worker ${CS_DB_MODE:+--db-mode "$CS_DB_MODE"} >"$f"
+  modes="$(kvget "$f" DB_MODES)"
   lab_check "the plan holds both databases and the app of the worker box" bash -c "grep -q 'ITEMS=.*database' '$f' && grep -q 'ITEMS=.*app' '$f'"
   drv campaign --session "$(kvget "$f" SESSION_ID)" --plan-hash "$(kvget "$f" PLAN_HASH)" --source lab-srv-worker --kind "$kind" ${target:+--target "$target"} \
-    --observe-minutes 1 ${options:+--options "$options"} >"$t"
+    --observe-minutes 1 ${options:+--options "$options"} ${modes:+--db-modes "$modes"} >"$t"
   CS_RUN_ID="$(kvget "$t" RUN_ID)"
   [ -n "$CS_RUN_ID" ] || lab_die "the campaign made no run"
   lab_log "run $CS_RUN_ID created ($kind)"
@@ -102,8 +126,10 @@ cs_db_ids() {
   local out; out="$(drv databases "$TEAM_ID")"
   CS_PG_DBID="$(awk '$3 == "POSTGRES" {print $1; exit}' <<<"$out")"
   CS_REDIS_DBID="$(awk '$3 == "REDIS" {print $1; exit}' <<<"$out")"
+  CS_MARIA_DBID="$(awk '$3 == "MARIADB" {print $1; exit}' <<<"$out")"
   [ -n "$CS_PG_DBID" ] || lab_die "the import made no PostgreSQL database in Tugra"
   [ -n "$CS_REDIS_DBID" ] || lab_die "the import made no Redis database in Tugra"
+  [ -z "${CB_MARIADB_CTR:-}" ] || [ -n "$CS_MARIA_DBID" ] || lab_die "the import made no MariaDB database in Tugra"
 }
 
 # cs_assert_db_records: THE assertion of the live failure. The Tugra record of every database carries the SOURCE credentials: the user and
@@ -120,6 +146,12 @@ cs_assert_db_records() {
   got="$(drv db-creds "$CS_REDIS_DBID" | awk '{print $3}')"
   want="$(printf %s "$(cb_get "dbs.$i.password")" | sha256sum | cut -c1-16)"
   lab_check "the Tugra Redis record carries the SOURCE password" test "$got" = "$want"
+  if [ -n "${CB_MARIADB_CTR:-}" ]; then
+    i="$(cb_db_index mariadb)"
+    got="$(drv db-creds "$CS_MARIA_DBID")"
+    want="$(cb_get "dbs.$i.user") $(cb_get "dbs.$i.db") $(printf %s "$(cb_get "dbs.$i.password")" | sha256sum | cut -c1-16)"
+    lab_check "the Tugra MariaDB record carries the SOURCE user, database and password (the separate root password is the [root] finding of the manifest)" test "$got" = "$want"
+  fi
 }
 
 # cs_tugra_ctr_of <db-id>: the container Tugra runs a database in
@@ -133,45 +165,73 @@ cs_moved_app() {
 
 # cs_app_get <ctr> <path> <regex>: the app, in its own container, answers a CGI path (it logs in to its databases with the env it was started with)
 cs_app_get() { cb_docker exec "$1" wget -qO- "http://127.0.0.1:8080$2" | grep "$3" >/dev/null; }
+# the host name in the MOVED app's own DATABASE_URL (whatever it is: the source's uuid, or a name the move wrote) resolves inside that app.
+# Whether it is still the source's name is the manifest's [host] line (L17_STRICT_HOST=1 fails it); cs_host_finding prints the pair of names.
 cs_app_resolves() { local h; h="$(cb_app_url_host "$1" DATABASE_URL | cut -d' ' -f1)"; cb_docker exec "$1" getent hosts "$h" >/dev/null; }
+cs_host_finding() {
+  local was now; was="$(cat "$LAB_DIR/cs.dbhost.m0")"; now="$(cb_app_url_host "$1" DATABASE_URL | cut -d' ' -f1)"
+  if [ "$was" = "$now" ]; then lab_log "ok: the moved app reaches PostgreSQL by the SAME host name as the source ($was)"
+  else
+    [ "${L17_STRICT_HOST:-0}" != 1 ] || lab_die "the moved app reaches PostgreSQL by $now, the source by $was (L17_STRICT_HOST=1)"
+    lab_log "FINDING: the moved app reaches PostgreSQL by the host name $now; the source app used $was"
+  fi
+}
 
 # cs_assert_moved <host|b>: the judgement of the moved estate, against the SOURCE: A identity, B logins, D data, C the app. The caller has set
-# CS_PG_DBID and CS_REDIS_DBID. `box` is where the moved estate runs.
+# CS_PG_DBID, CS_REDIS_DBID (and CS_MARIA_DBID when the box has a MariaDB). `box` is where the moved estate runs. $CS_DATA_LANE is the lane the
+# PostgreSQL data took: `physical` (default; the whole cluster is copied) or `logical` (a pg_dump --no-owner --no-acl: no roles, no ownership, no grants).
 cs_assert_moved() {
-  local box="$1" app pgc rdc want got
+  local box="$1" app pgc rdc mdc="" want got lane="${CS_DATA_LANE:-physical}"
   CB_BOX=""; [ "$box" = host ] || CB_BOX="$box"
   app="$(cs_moved_app "$box")"
   [ -n "$app" ] || lab_die "no moved app container is running on $box"
   pgc="$(cs_tugra_ctr_of "$CS_PG_DBID")"; rdc="$(cs_tugra_ctr_of "$CS_REDIS_DBID")"
-  lab_check "A. identity: the moved containers differ from the source only by declared, tracked attributes (image, credentials, command, ports, URL shape)" cs_manifest_check "$box" "$app" "$pgc" "$rdc"
+  [ -z "${CB_MARIADB_CTR:-}" ] || mdc="$(cs_tugra_ctr_of "$CS_MARIA_DBID")"
+  lab_check "A. identity: the moved containers differ from the source only by declared, tracked attributes (image, credentials, command, ports, URL shape)" cs_manifest_check "$box" "$app" "$pgc" "$rdc" "$mdc"
   lab_log "B. every SOURCE credential logs in over TCP to the host name the moved app uses; a wrong password is refused"
-  cb_logins "container:$app" "$app"
+  cb_logins "container:$app" "$app" "$lane"
   want="$(cat "$LAB_DIR/cs.pg.m0")"
   got="$(cb_pg_hashes "$pgc" "$CS_PG_USER" "$CS_PG_DB")"
   if [ "$got" = "$want" ]; then
     lab_log "ok: D. data: the roles (with password hashes), schema, ownership, grants and rows are byte-identical to before the move"
-  elif [ "${CS_DATA_LANE:-physical}" = logical ] && [ "$(sed -n 's/^dump=//p' <<<"$got")" = "$(sed -n 's/^dump=//p' <<<"$want")" ]; then
-    lab_log "FINDING: D. the logical dump lane keeps the rows, schema, ownership and grants but not the role password hashes (recorded to drop by the runbook)"
+  elif [ "$lane" = logical ]; then
+    # the dump lane runs pg_dump --no-owner --no-acl (agent/internal/migrate/recipe.go): the rows, the schema and the sequences must be identical
+    # (`data=`); the roles, ownership and grants are the recorded difference (L_INTEGRITY_ACCESS=require makes it a failure)
+    [ "$(sed -n 's/^data=//p' <<<"$got")" = "$(sed -n 's/^data=//p' <<<"$want")" ] || lab_die "D. data: the rows or schema of the moved database differ from the source (the data hash, taken without roles, ownership and grants, is not equal)"
+    echo "PG_ACCESS=dropped" >>"$LAB_DIR/${CS_NAME}.summary"
+    [ "${L_INTEGRITY_ACCESS:-report}" != require ] || lab_die "D. the logical dump lane did not carry the roles, ownership and grants (L_INTEGRITY_ACCESS=require)"
+    lab_log "ok: D. data: the rows, schema and sequences are identical to before the move (the data hash, taken without roles, ownership and grants)"
+    lab_log "FINDING: D. the logical dump lane does not carry the roles with their password hashes, table ownership or grants (pg_dump --no-owner --no-acl): recorded; the second role does not exist on the destination"
   else
-    lab_die "D. data: the moved database is NOT byte-identical to the source (roles or dump hash differ)"
+    lab_die "D. data: the moved database is NOT byte-identical to the source on the physical lane (roles, ownership, grants or rows differ)"
+  fi
+  if [ -n "$mdc" ]; then
+    local i; i="$(cb_db_index mariadb)"
+    want="$(cat "$LAB_DIR/cs.maria.m0")"
+    got="$(cb_maria_hash "$mdc" "$CS_MARIA_USER" "$CS_MARIA_DB" "dbs.$i.password")"
+    lab_check "D. data: the moved MariaDB dump (schema and rows, read with the SOURCE user and password) is identical to before the move" test "$got" = "$want"
   fi
   lab_check "C. the app, in its own container, reads and writes PostgreSQL with the env it was started with" cs_app_get "$app" /cgi-bin/db '^ok count='
   lab_check "C. the app reads and writes Redis with its REDIS_URL" cs_app_get "$app" /cgi-bin/redis '^ok hits='
-  lab_check "C. the Coolify uuid host name the app was configured with resolves inside the moved app" cs_app_resolves "$app"
+  [ -z "$mdc" ] || lab_check "C. the app reads and writes MariaDB with its MARIADB_URL" cs_app_get "$app" /cgi-bin/mariadb '^ok count='
+  lab_check "C. the host name inside the moved app's own DATABASE_URL resolves inside the moved app" cs_app_resolves "$app"
+  cs_host_finding "$app"
   CB_BOX=""
 }
 
-# the manifest of the moved containers against the one taken before the move (names mapped); TRACKED lines are printed as FINDINGs
+# the manifest of the moved containers against the one taken before the move (names mapped, one for each of cs_source_ctrs); TRACKED lines are printed as FINDINGs
 cs_manifest_check() {
-  local box="$1" app="$2" pgc="$3" rdc="$4" strict=() dk=docker
+  local box="$1" app="$2" pgc="$3" rdc="$4" mdc="${5:-}" strict=() maps=() dk=docker
   [ "$box" = host ] || dk="docker exec lab-box-$box docker"
   [ "${L17_STRICT_FIDELITY:-0}" != 1 ] || strict=(--strict)
   [ "${L17_STRICT_HOST:-0}" != 1 ] || strict+=(--strict-host)
-  mdiff capture --docker "$dk" "$pgc" "$rdc" "$app" >"$LAB_DIR/cs.m1.json"
+  maps=(--map "$CB_PG_CTR=$pgc" --map "$CB_REDIS_CTR=$rdc" --map "$CB_APP_CTR=$app")
+  local after=("$pgc" "$rdc" "$app")
+  if [ -n "$mdc" ]; then maps+=(--map "$CB_MARIADB_CTR=$mdc"); after+=("$mdc"); fi
+  mdiff capture --docker "$dk" "${after[@]}" >"$LAB_DIR/cs.m1.json"
   local rc=0
-  mdiff diff "$LAB_DIR/cs.m0.json" "$LAB_DIR/cs.m1.json" --map "$CB_PG_CTR=$pgc" --map "$CB_REDIS_CTR=$rdc" --map "$CB_APP_CTR=$app" ${strict[@]+"${strict[@]}"} >"$LAB_DIR/cs.diff.txt" || rc=$?
-  # the proxy is not a moved container: it is stopped, not recreated. Drop its lines from the report.
-  grep -v '^.*coolify-proxy' "$LAB_DIR/cs.diff.txt" | sed 's/^/[manifest] /' >&2 || true
+  mdiff diff "$LAB_DIR/cs.m0.json" "$LAB_DIR/cs.m1.json" "${maps[@]}" ${strict[@]+"${strict[@]}"} >"$LAB_DIR/cs.diff.txt" || rc=$?
+  sed 's/^/[manifest] /' "$LAB_DIR/cs.diff.txt" >&2
   return "$rc"
 }
 
@@ -191,11 +251,10 @@ cs_assert_certs_and_ports() {
   lab_check "E. the domain answers over HTTPS through tugra-proxy" test "$(cb_curl_code "$h" /cgi-bin/health -k)" = 200
 }
 
-# every Coolify database and app container of the source is still the same container (id) and runs
+# every Coolify database and app container of the source (cs_source_ctrs) is still the same container (id) and runs
 same_containers_running() {
   local n id
   while read -r n id; do
-    [ "$n" != coolify-proxy ] || continue
     [ "$(docker inspect -f '{{.Id}} {{.State.Running}}' "$n")" = "$id true" ] || return 1
   done <"$LAB_DIR/cs.ids.m0"
 }
@@ -204,7 +263,6 @@ same_containers_running() {
 cs_assert_source_stopped_not_removed() {
   local n id
   while read -r n id; do
-    [ "$n" != coolify-proxy ] || continue
     lab_check "Coolify's $n is stopped, not removed, and is the very same container (id)" bash -c "[ \"\$(docker inspect -f '{{.Id}} {{.State.Running}}' '$n')\" = '$id false' ]"
   done <"$LAB_DIR/cs.ids.m0"
 }
