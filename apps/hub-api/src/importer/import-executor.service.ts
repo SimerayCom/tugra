@@ -118,6 +118,9 @@ export interface ApplyOpts {
   inPlace?: boolean;
 }
 
+/** Engines whose data carries users apart from the login a database is created with (a copy does not bring them). */
+const ROLE_ENGINES: ReadonlySet<string> = new Set(["POSTGRES", "MYSQL", "MARIADB", "MONGO"]);
+
 /** "KEY1, KEY2 (+M more)" — names only, never values. */
 const keyList = (keys: string[], cap: number): string => (keys.length > cap ? `${keys.slice(0, cap).join(", ")} (+${keys.length - cap} more)` : keys.join(", "));
 
@@ -1650,6 +1653,8 @@ export class ImportExecutorService {
     const task = op.tasks.find((t) => t.resourceType === "database" && t.resourceId === databaseId && t.status === "DONE");
     const before = await this.dbs.readLogin(databaseId);
     if (!task || !before) return { result: "failed", staleApps: 0 };
+    // an engine with a password only (Redis family) has no user or database name to give: the record's own stand in, so nothing differs on them
+    login = { ...login, username: login.username || before.username, database: login.database || before.database };
     const set = await this.dbs.setLogin(userId, databaseId, login);
     if (set === "running") return { result: "failed", staleApps: 0 };
     const res = (typeof task.result === "object" && task.result ? task.result : {}) as Record<string, unknown>;
@@ -1719,6 +1724,7 @@ export class ImportExecutorService {
       services?: Array<{ itemRef: string; name: string; oldHost: string }>;
       serviceChoices?: Record<string, ServiceChoice>;
       plan?: { items?: Array<{ itemRef?: unknown; kind?: unknown; proposed?: { serviceDomains?: unknown } }> };
+      inPlace?: boolean;
     };
     const hostShape = remapHostShapeFor(meta.sourceKind);
     const baseServices = meta.sourceKind === "coolify" && Array.isArray(meta.services) ? meta.services.filter((sv) => sv && typeof sv.oldHost === "string" && typeof sv.itemRef === "string") : undefined;
@@ -1791,7 +1797,21 @@ export class ImportExecutorService {
     const DB_NAME_ENGINES = new Set(["POSTGRES", "MYSQL", "MARIADB"]); // engines whose URL path is the db-name (not a redis index / mongo params)
     // a carried database container keeps the name its operator gave it on the source (any `[A-Za-z0-9_-]` name, not only a uuid): the remap finds it by that name
     const carriedHosts = dbInfos.filter((d) => (op.tasks.find((t) => t.itemRef === d.itemRef)?.result as { carried?: unknown } | null | undefined)?.carried === true).map((d) => d.oldHost);
+    // A copy carries the data under the database's own login (--no-owner --no-acl): a SECOND role an app signs in as (another user in its URL)
+    // does not exist on the new database. Named per app and database (never a value) so the operator is told before the move, not by a
+    // failing login. An in-place takeover keeps the data directory with all its roles, so it needs none of this.
+    const secondRoleApps = new Map<string, Set<string>>();
     const targets: DbRemapTarget[] = dbInfos.map(({ itemRef, oldHost, dv }) => {
+      const carried = (op.tasks.find((t) => t.itemRef === itemRef)?.result as { credentialsCarried?: unknown } | null | undefined)?.credentialsCarried === true;
+      if (meta.inPlace !== true && carried && ROLE_ENGINES.has(dv.engine)) {
+        for (const a of appEnvs) {
+          const other = Object.values(a.env).some((v) => {
+            const c = credsFromUrlForHost(v, oldHost);
+            return !!c?.user && c.user !== dv.username;
+          });
+          if (other) secondRoleApps.set(a.itemRef, (secondRoleApps.get(a.itemRef) ?? new Set<string>()).add(itemRef));
+        }
+      }
       const distinct = new Map<string, { user?: string; password?: string; database?: string }>();
       for (const a of appEnvs) {
         for (const v of Object.values(a.env)) {
@@ -1862,6 +1882,8 @@ export class ImportExecutorService {
       writes.push({ appId: a.appId, name: a.name, itemRef: a.itemRef, entries: res.changes.map((c) => ({ key: c.key, newValue: c.newValue })), joinNetworks });
       for (const t of res.tlsNeeded ?? []) tlsWanted.add(t);
       const needsManual = res.needsManual.map((n) => ({ key: n.key, reason: n.reason, targetItemRef: n.target }));
+      const roleDbs = [...(secondRoleApps.get(a.itemRef) ?? [])].sort();
+      if (roleDbs.length) needsManual.push({ key: "(db-role)", reason: "db-role-missing", targetItemRef: roleDbs[0] });
       // A value that references a DB we could NOT load looks "unchanged" but actually needs this DB — surface
       // it so an app is never shown as cleanly remapped while a referenced destination was skipped.
       let unchangedCount = res.unchanged.length;

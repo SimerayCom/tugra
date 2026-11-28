@@ -525,6 +525,19 @@ describe("a database created with the login it HAS at the source is only ever mo
     expect(JSON.stringify(plan)).not.toMatch(/NEWpw|S3cr3t|Pw2/);
   });
 
+  it("a copy names the app that signs in as a second role (the new database does not have that user); an in-place takeover, which keeps the data directory, does not", async () => {
+    const env = { DATABASE_URL: `postgres://other:Pw2@${UUID}:5432/appdb` };
+    const copy = await harness({ env, dbTaskResult: { credentialsCarried: true } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(copy.apps[0].needsManual).toEqual([expect.objectContaining({ key: "(db-role)", reason: "db-role-missing" })]);
+    expect(copy.apps[0].changes).toHaveLength(1); // the host is still moved
+    expect(JSON.stringify(copy)).not.toMatch(/Pw2|S3cr3t/);
+    const inPlace = await harness({ env, dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(inPlace.apps[0].needsManual).toEqual([]);
+    // the database's own login is not a second role
+    const own = await harness({ env: { DATABASE_URL: `postgres://tugra:NEWpw@${UUID}:5432/appdb` }, dbTaskResult: { credentialsCarried: true } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(own.apps[0].needsManual).toEqual([]);
+  });
+
   it("repairs a run that is already past REMAP_ENV: the record gets the data's login, the remap is taken back and applied again host-only, the apps hold their own credentials", async () => {
     const h = harness();
     const plan = await h.svc.remapEnvPlan("user-1", "op-1");
@@ -577,6 +590,16 @@ describe("a database created with the login it HAS at the source is only ever mo
     const h = harness({ env: { DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb`, EXTRA_SECRET: "NEWpw" } });
     const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", REAL);
     expect(r.staleApps).toBe(1);
+  });
+
+  it("a login with no user or database name (the Redis family) is set with the record's own names, and only the password counts as changed", async () => {
+    const h = harness();
+    const r = await h.svc.alignDatabaseLogin("user-1", "op-1", "db-1", { username: "", password: "S3cr3t", database: "" });
+    expect(r.result).toBe("aligned");
+    const sent = h.dbs.setLogin.mock.calls[0][2] as { username: string; database: string };
+    expect(sent.username).toBe("tugra");
+    expect(sent.database).not.toBe("");
+    expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "import.db_login_aligned", meta: expect.objectContaining({ fields: ["password"] }) }));
   });
 
   it("refuses a database that is not in the op, and one whose record is up (nothing is written)", async () => {

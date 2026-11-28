@@ -242,7 +242,8 @@
   },
   "remap": {
     "serviceLinkReview": "points at an old service (e.g. MinIO); set the new endpoint after migrating its data",
-    "unresolvedHost": "points at a source container that is not part of this import (a database or app the source API does not list); it will not resolve after the move — carry that container or set the new host by hand"
+    "unresolvedHost": "points at a source container that is not part of this import (a database or app the source API does not list); it will not resolve after the move — carry that container or set the new host by hand",
+    "dbRoleMissing": "signs in to a database as another user than the database's own login; a copy does not bring that user or its grants, so create it on the new database (same name, password and grants) before this app starts"
   },
   "git": {
     "title": "Git repositories",

@@ -1069,3 +1069,35 @@ describe("DatabasesService custom config file", () => {
     expect(prisma.database.update).not.toHaveBeenCalled();
   });
 });
+
+describe("DatabasesService.setLogin: the login Coolify's container has", () => {
+  const rowOf = (engine: string, creds: Record<string, string>, status = "NEW") => ({ ...db, engine, status, credentials: `enc:${JSON.stringify(creds)}` });
+  const run = (row: Record<string, unknown>) => {
+    const update = jest.fn().mockResolvedValue(row);
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue(row), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    return { svc: make(prisma, access), update };
+  };
+  const stored = (update: jest.Mock): Record<string, string> => JSON.parse(String(update.mock.calls[0][0].data.credentials).replace(/^enc:/, ""));
+
+  it.each(["REDIS", "KEYDB", "DRAGONFLY"])("%s has a password only: an empty user and database from the source set the password and keep the record's own names", async (engine) => {
+    const { svc, update } = run(rowOf(engine, { username: "tugra", password: "fresh", database: "cache" }));
+    (audit.log as jest.Mock).mockClear();
+    await expect(svc.setLogin("u1", "db1", { username: "", password: "real-pw", database: "" })).resolves.toBe("set");
+    expect(stored(update)).toEqual({ username: "tugra", password: "real-pw", database: "cache" });
+    expect((audit.log as jest.Mock).mock.calls[0][0]).toMatchObject({ action: "database.login.align", meta: { fields: ["password"] } });
+    expect(JSON.stringify((audit.log as jest.Mock).mock.calls)).not.toContain("real-pw");
+  });
+
+  it("the same password again answers same and writes nothing", async () => {
+    const { svc, update } = run(rowOf("REDIS", { username: "tugra", password: "real-pw", database: "cache" }));
+    await expect(svc.setLogin("u1", "db1", { username: "", password: "real-pw", database: "" })).resolves.toBe("same");
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("an engine with a user and a database still refuses an empty one", async () => {
+    const { svc, update } = run(rowOf("POSTGRES", { username: "tugra", password: "fresh", database: "main" }));
+    await expect(svc.setLogin("u1", "db1", { username: "", password: "real-pw", database: "" })).rejects.toBeInstanceOf(BadRequestException);
+    expect(update).not.toHaveBeenCalled();
+  });
+});

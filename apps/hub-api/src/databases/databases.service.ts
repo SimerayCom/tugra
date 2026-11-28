@@ -977,14 +977,19 @@ export class DatabasesService {
    */
   async setLogin(userId: string, databaseId: string, login: DbCredentials): Promise<"set" | "same" | "running"> {
     const db = await this.requireWrite(userId, databaseId);
-    if (!DB_IDENT_RE.test(login.username) || !DB_IDENT_RE.test(login.database)) throw new BadRequestException("invalid database login");
+    const cur = this.creds(db);
+    // Redis, KeyDB and Dragonfly have a password only: their container never reads a user or a database name, so the login the source gives has
+    // none and the record keeps its own (what a connection string of the record names), whatever the caller passed.
+    const passwordOnly = db.engine === "REDIS" || db.engine === "KEYDB" || db.engine === "DRAGONFLY";
+    const username = passwordOnly ? cur.username : login.username;
+    const database = passwordOnly ? cur.database : login.database;
+    if (!DB_IDENT_RE.test(username) || !DB_IDENT_RE.test(database)) throw new BadRequestException("invalid database login");
     if (!login.password || login.password.length > 256) throw new BadRequestException("invalid database login");
     if (login.rootPassword !== undefined && (!login.rootPassword || login.rootPassword.length > 256)) throw new BadRequestException("invalid database login");
-    const cur = this.creds(db);
     const next: DbCredentials = {
-      username: login.username,
+      username,
       password: login.password,
-      database: login.database,
+      database,
       ...(login.rootPassword && (db.engine === "MYSQL" || db.engine === "MARIADB") && login.rootPassword !== login.password ? { rootPassword: login.rootPassword } : {}),
     };
     const changed = (["username", "password", "database", "rootPassword"] as const).filter((k) => (cur[k] ?? null) !== (next[k] ?? null));
