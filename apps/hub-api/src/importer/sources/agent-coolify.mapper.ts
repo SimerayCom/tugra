@@ -1,6 +1,6 @@
 import type { AgentReadMeta, PlanTeam } from "@tugra/shared";
 import type { AgentRead, Row } from "../../coolify-takeover/coolify-agent-read";
-import { APP_TEXT_PRESENT, DB_TEXT_PRESENT } from "../../coolify-takeover/coolify-agent-sql";
+import { APP_TEXT_PRESENT, DB_TEXT_PRESENT, HISTORY_SECTIONS } from "../../coolify-takeover/coolify-agent-sql";
 import { NO_OVERLAY, type SecretOverlay, type SecretRefPlan } from "./agent-secrets";
 
 /**
@@ -185,15 +185,34 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     fileVolumesOf.set(k, [...(fileVolumesOf.get(k) ?? []), v]);
   }
 
+  // the other servers an app is deployed to, and its open pull-request previews
+  const extraServersOf = new Map<string, string[]>();
+  for (const d of rows("additional_destinations")) {
+    const uuid = serverUuid.get(key(d.server_id));
+    if (!uuid) continue;
+    const k = key(d.application_id);
+    extraServersOf.set(k, [...new Set([...(extraServersOf.get(k) ?? []), uuid])]);
+  }
+  const deploymentsOf = new Map<string, Row[]>();
+  for (const d of rows("deployments")) deploymentsOf.set(key(d.application_id), [...(deploymentsOf.get(key(d.application_id)) ?? []), d]);
+  const previewsOf = new Map<string, number>();
+  for (const p of rows("app_previews")) previewsOf.set(key(p.application_id), (previewsOf.get(key(p.application_id)) ?? 0) + 1);
+
   // ── applications ─────────────────────────────────────────────────────────────────────────────────
   const apps = rows("applications").map((a) => {
     const out = withPresence(a, APP_TEXT_PRESENT);
     const st = settingsOf.get(key(a.id));
     if (st) {
       const settings: Record<string, unknown> = {};
-      for (const k of ["is_static", "is_spa", "custom_container_name_prefix"]) if (k in st) settings[k] = st[k];
+      for (const k of ["is_static", "is_spa", "custom_container_name_prefix", "is_preview_deployments_enabled"]) if (k in st) settings[k] = st[k];
       out.settings = settings;
     }
+    const extra = extraServersOf.get(key(a.id));
+    if (extra?.length) out.additional_servers = extra.map((uuid) => ({ uuid, name: str(servers.find((x) => x.uuid === uuid)?.name) ?? uuid }));
+    const previews = previewsOf.get(key(a.id));
+    if (previews) out.previews_count = previews;
+    const history = deploymentsOf.get(key(a.id))?.length;
+    if (history) out.deployments_count = history;
     return { row: out, id: key(a.id), uuid: str(a.uuid) ?? "", server: serverOfDestination(a.destination_type, a.destination_id), source: a };
   });
 
@@ -328,6 +347,12 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     });
   const serverSettingsOf = new Map<string, Row>();
   for (const x of rows("server_settings")) serverSettingsOf.set(key(x.server_id), x);
+  /** The zone Coolify reads a server's schedules in (`server_settings.server_timezone`), by server uuid. */
+  const timezoneOfServer = (uuid: string | undefined): string | undefined => {
+    const srv = uuid ? servers.find((x) => x.uuid === uuid) : undefined;
+    const tz = srv ? serverSettingsOf.get(key(srv.id))?.server_timezone : undefined;
+    return typeof tz === "string" && tz.trim() ? tz.trim() : undefined;
+  };
 
   // ── what runs on which server ────────────────────────────────────────────────────────────────────
   const resourcesOf = (serverUuidWanted: string): Array<{ uuid: string; type: string }> => [
@@ -396,7 +421,15 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       return tags.map((t) => ({ name: t.name }));
     }
     if (a === "s3-storages" && parts.length === 1) {
-      return s3.filter((x) => currentTeamId === undefined || key(x.team_id) === currentTeamId).map(s3Row);
+      return s3
+        .filter((x) => currentTeamId === undefined || key(x.team_id) === currentTeamId)
+        .map((x) => {
+          // the key and secret the sealed read opened (class `s3`); a storage the consent does not cover stays without them
+          const ref = typeof x.uuid === "string" ? `s3:${x.uuid}` : "";
+          const k = ref ? overlay.get(ref, "key") : undefined;
+          const sec = ref ? overlay.get(ref, "secret") : undefined;
+          return { ...s3Row(x), ...(k && sec ? { key: k, secret: sec } : {}) };
+        });
     }
     if (a === "notifications" && parts.length === 2) {
       const kind = kindOfNotification(b);
@@ -441,11 +474,12 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       if (c === "tags") return tagsOfResource(a === "applications" ? "application" : a === "services" ? "service" : (res as (typeof dbs)[number]).model, res.id);
       if (c === "scheduled-tasks" && a !== "databases") {
         const col = a === "applications" ? "application_id" : "service_id";
+        const timezone = timezoneOfServer((res as { server?: string }).server);
         return rows("scheduled_tasks")
           .filter((t) => key(t[col]) === res.id)
           .map((t) => {
             const command = typeof t.uuid === "string" ? overlay.get(`scheduled_task:${t.uuid}`, "command") : undefined;
-            return { uuid: t.uuid, name: t.name, frequency: t.frequency, container: t.container ?? null, timeout: t.timeout ?? null, enabled: t.enabled !== false, ...(command !== undefined ? { command } : {}) };
+            return { uuid: t.uuid, name: t.name, frequency: t.frequency, container: t.container ?? null, timeout: t.timeout ?? null, enabled: t.enabled !== false, ...(timezone ? { timezone } : {}), ...(command !== undefined ? { command } : {}) };
           });
       }
       if (c === "envs" && a === "applications") {
@@ -526,13 +560,22 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       if (parts.length === 3 && c === "backups") {
         return backups
           .filter((x) => kindOf(x.database_type) === db.model && key(x.database_id) === db.id)
-          .map((x) => ({
-            enabled: x.enabled,
-            save_s3: x.save_s3,
-            frequency: x.frequency,
-            s3_storage_id: x.s3_storage_id ?? null,
-            ...(s3UuidById.get(key(x.s3_storage_id)) ? { s3_storage_uuid: s3UuidById.get(key(x.s3_storage_id)) } : {}),
-          }));
+          .map((x) => {
+            const tz = timezoneOfServer(db.server);
+            return {
+              ...(typeof x.uuid === "string" ? { uuid: x.uuid } : {}),
+              enabled: x.enabled,
+              save_s3: x.save_s3,
+              frequency: x.frequency,
+              s3_storage_id: x.s3_storage_id ?? null,
+              ...(s3UuidById.get(key(x.s3_storage_id)) ? { s3_storage_uuid: s3UuidById.get(key(x.s3_storage_id)) } : {}),
+              ...(typeof x.databases_to_backup === "string" ? { databases_to_backup: x.databases_to_backup } : {}),
+              ...(typeof x.number_of_backups_locally === "number" ? { number_of_backups_locally: x.number_of_backups_locally } : {}),
+              ...(typeof x.database_backup_retention_amount_locally === "number" ? { database_backup_retention_amount_locally: x.database_backup_retention_amount_locally } : {}),
+              ...(typeof x.database_backup_retention_days_locally === "number" ? { database_backup_retention_days_locally: x.database_backup_retention_days_locally } : {}),
+              ...(tz ? { timezone: tz } : {}),
+            };
+          });
       }
     }
     if (a === "services" && b) {
@@ -544,6 +587,27 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     if (a === "projects" && b && parts.length === 2) {
       const p = projects.find((x) => x.uuid === b);
       if (p) return projectDetail(p);
+    }
+    // Coolify's deployment history of an app, newest first, as its API answers it (metadata only: the read has no log text)
+    if (a === "deployments" && b === "applications" && c && parts.length === 3) {
+      const app = byUuid(apps, c);
+      if (!app) throw miss();
+      const list = [...(deploymentsOf.get(app.id) ?? [])].sort((x, y) => num(y.id) - num(x.id));
+      return {
+        count: list.length,
+        deployments: list.map((d) => ({
+          deployment_uuid: d.deployment_uuid ?? null,
+          status: d.status ?? null,
+          commit: d.commit ?? null,
+          commit_message: d.commit_message ?? null,
+          is_webhook: d.is_webhook === true,
+          is_api: d.is_api === true,
+          pull_request_id: d.pull_request_id ?? 0,
+          rollback: d.rollback === true,
+          created_at: d.created_at ?? null,
+          updated_at: d.updated_at ?? null,
+        })),
+      };
     }
     throw miss();
   };
@@ -575,7 +639,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   };
 
   const warnings: string[] = [];
-  if (read.truncated.length) warnings.push(`the Coolify read hit its row limit for ${read.truncated.join(", ")} - the plan may be incomplete`);
+  const cut = read.truncated.filter((x) => !HISTORY_SECTIONS.has(x));
+  if (cut.length) warnings.push(`the Coolify read hit its row limit for ${cut.join(", ")} - the plan may be incomplete`);
   for (const core of ["servers", "applications"]) if (read.skipped.includes(core)) warnings.push(`this Coolify version has no ${core} table - nothing of that kind was read`);
 
   /** The refs of every secret this Coolify holds, per consent class (only rows the read says have a value). */
@@ -618,6 +683,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       // every database: its password is what a move carries (the apps keep their credentials and the data only knows this login), config text or not
       db_credentials: uniq(dbs.filter((d) => d.uuid).map((d) => `database:${d.uuid}`)),
       task_command: uniq(rows("scheduled_tasks").filter((t) => t.command_present === true && typeof t.uuid === "string").map((t) => `scheduled_task:${t.uuid}`)),
+      // the S3 storages of the chosen team that hold a key and a secret (carried with the backup schedules that upload to them)
+      s3: uniq(s3.filter((x) => x.key_present === true && x.secret_present === true && typeof x.uuid === "string" && (currentTeamId === undefined || key(x.team_id) === currentTeamId)).map((x) => `s3:${x.uuid}`)),
       notification: currentTeamId ? uniq([`notification:${currentTeamId}`]) : [],
     };
   };

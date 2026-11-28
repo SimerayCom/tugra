@@ -195,6 +195,9 @@ export interface ForeignApp {
    *  Set by the source mapper from presence (non-empty) only; read by the executor to decide whether to call
    *  `ImportSource.fetchAppExtras`. Deliberately NOT copied into plan item `proposed`, so planHash is unchanged. */
   sourceExtras?: { labels?: true; dockerfile?: true; runOptions?: true; hooks?: true };
+  /** The other servers the source deploys this same app to (Coolify's additional destinations), by name. A move takes one copy of an app,
+   *  so the planner holds such an app back: the other copies would keep being deployed by the source, two configs for one app. */
+  additionalServers?: string[];
   /** Fields PRESENT on the source that no Tugra setter carries. Field NAMES + FIXED reasons only, never values.
    *  Feeds the plan-time coverage report. NOT copied into `proposed`; no new `risks`; planHash unchanged. */
   notCarried?: Array<Unmapped & { level: "warn" | "info" }>;

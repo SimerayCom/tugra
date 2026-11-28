@@ -5,7 +5,7 @@
  */
 import type { EventType } from "@tugra/shared";
 import { isValidCron } from "../../common/cron";
-import type { ChannelGroup, ChannelKind, RawChannel, RawChannelEvent, RawMember, RawServerCleanup, RawSharedVar, RawStorage, RawTag, RawTask } from "./settings-types";
+import type { ChannelGroup, ChannelKind, RawBackup, RawChannel, RawChannelEvent, RawMember, RawServerCleanup, RawSharedVar, RawStorage, RawTag, RawTask } from "./settings-types";
 
 /**
  * Coolify notification event -> the Tugra events that carry the same information. An empty list means Tugra has no such
@@ -230,8 +230,40 @@ export function parseStorageRows(rows: unknown): RawStorage[] {
       bucket: str(r.bucket) ?? "",
       region: str(r.region) ?? "",
       skipTlsVerification: r.skip_tls_verification === true,
+      // only an answer that may read secrets has them (the agent's sealed read); the token API never returns them
+      ...(str(r.key) && str(r.secret) ? { accessKey: str(r.key), secretKey: str(r.secret) } : {}),
     });
   }
+  return out;
+}
+
+// ── database backup schedules ────────────────────────────────────────────────────────────────────
+
+/** The backups route of one database (`/databases/{uuid}/backups`): one row per schedule. A row without a uuid gets a stable index ref. */
+export function parseBackupRows(rows: unknown, db: { ref: string; name: string }): RawBackup[] {
+  if (!Array.isArray(rows)) return [];
+  const out: RawBackup[] = [];
+  rows.forEach((raw, i) => {
+    const r = obj(raw);
+    const frequency = str(r.frequency);
+    if (!frequency) return;
+    const amount = [r.database_backup_retention_amount_locally, r.number_of_backups_locally].find((v) => typeof v === "number" && Number.isFinite(v)) as number | undefined;
+    const storageRef = str(r.s3_storage_uuid);
+    const listed = typeof r.databases_to_backup === "string" ? r.databases_to_backup.trim() : "";
+    out.push({
+      databaseRef: db.ref,
+      databaseName: db.name,
+      ref: str(r.uuid) ?? `#${i}`,
+      frequency,
+      enabled: r.enabled !== false,
+      // 0 = the source keeps every backup: Tugra keeps its most (365)
+      ...(amount !== undefined ? { retention: amount > 0 ? Math.trunc(amount) : 365 } : {}),
+      ...(listed ? { databasesToBackup: listed } : {}),
+      saveS3: r.save_s3 === true,
+      ...(storageRef ? { storageRef } : {}),
+      ...(str(r.timezone) ? { timezone: str(r.timezone) } : {}),
+    });
+  });
   return out;
 }
 
@@ -282,6 +314,8 @@ export function parseTaskRows(rows: unknown, resource: { kind: RawTask["resource
       command,
       frequency: str(r.frequency) ?? "",
       ...(str(r.container) ? { container: str(r.container) } : {}),
+      // the zone the source reads the schedule in (its server's zone); a read without one leaves it unknown
+      ...(str(r.timezone) ? { timezone: str(r.timezone) } : {}),
       ...(timeout && timeout >= 1 && timeout <= 3600 ? { timeoutSec: timeout } : {}),
       enabled: r.enabled !== false,
     });

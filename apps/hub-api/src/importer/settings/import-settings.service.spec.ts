@@ -3,9 +3,9 @@ import { ImportSettingsService } from "./import-settings.service";
 import type { RawSettings } from "./settings-types";
 
 const unavailable = { ok: false, reason: "not_exposed" } as const;
-const raw = (over: Partial<RawSettings> = {}): RawSettings => ({ notifications: unavailable, sharedVariables: unavailable, storages: unavailable, scheduledTasks: unavailable, serverSettings: unavailable, tags: unavailable, members: unavailable, ...over });
+const raw = (over: Partial<RawSettings> = {}): RawSettings => ({ notifications: unavailable, sharedVariables: unavailable, storages: unavailable, backups: unavailable, scheduledTasks: unavailable, serverSettings: unavailable, tags: unavailable, members: unavailable, ...over });
 
-function make(settings: RawSettings, opts: { supported?: boolean; opTasks?: unknown[]; opActor?: string; session?: Record<string, unknown> } = {}) {
+function make(settings: RawSettings, opts: { supported?: boolean; opTasks?: unknown[]; opActor?: string; session?: Record<string, unknown>; runOp?: boolean } = {}) {
   const source = { readSettings: opts.supported === false ? undefined : jest.fn().mockResolvedValue(settings), close: jest.fn().mockResolvedValue(undefined) };
   const importer = { openSession: jest.fn().mockResolvedValue({ source, session: { id: "sess", teamId: "team-1", sourceKind: "coolify", ...(opts.session ?? {}) } }) };
   const prisma = {
@@ -19,6 +19,8 @@ function make(settings: RawSettings, opts: { supported?: boolean; opTasks?: unkn
     server: { findFirst: jest.fn().mockResolvedValue({ id: "tugra-srv" }) },
     application: { findMany: jest.fn().mockResolvedValue([{ id: "tugra-app-1", teamId: "team-1" }]), findFirst: jest.fn().mockResolvedValue({ tags: ["x"] }) },
     database: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue({ tags: [] }) },
+    migrationRun: { findUnique: jest.fn().mockResolvedValue(opts.runOp ? { id: "run-1" } : null) },
+    migrationHeldSetting: { upsert: jest.fn().mockResolvedValue({}) },
     bulkOperation: { findUnique: jest.fn().mockResolvedValue({ id: "op-1", kind: "import", actorId: opts.opActor ?? "u1", tasks: opts.opTasks ?? [{ itemRef: "app:_:app-1", resourceType: "application", resourceId: "tugra-app-1" }] }) },
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -31,8 +33,9 @@ function make(settings: RawSettings, opts: { supported?: boolean; opTasks?: unkn
   const apps = { setTags: jest.fn().mockResolvedValue(undefined) };
   const databases = { setTags: jest.fn().mockResolvedValue(undefined) };
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) };
-  const svc = new ImportSettingsService(prisma as never, audit as never, importer as never, notifications as never, destinations as never, sharedVars as never, tasks as never, cleanup as never, teams as never, apps as never, databases as never, access as never);
-  return { access, svc, source, importer, prisma, audit, notifications, destinations, sharedVars, tasks, cleanup, teams, apps, databases };
+  const backups = { setSchedule: jest.fn().mockResolvedValue({}) };
+  const svc = new ImportSettingsService(prisma as never, audit as never, importer as never, notifications as never, destinations as never, sharedVars as never, tasks as never, cleanup as never, teams as never, apps as never, databases as never, access as never, backups as never);
+  return { access, svc, source, importer, prisma, audit, notifications, destinations, sharedVars, tasks, cleanup, teams, apps, databases, backups };
 }
 
 const telegram: RawSettings["notifications"] = {
@@ -270,5 +273,54 @@ describe("ImportSettingsService.apply: other sections", () => {
     const { svc, audit } = make(raw({ members: m }));
     await svc.apply("u1", { sessionId: "sess", select: ["member:new@example.com"], confirmInvites: true });
     expect(audit.log).toHaveBeenCalledWith({ actor: "u1", action: "import.settings.apply", target: "sess", meta: { created: 1, skipped: 0, failed: 0, bySection: { members: 1 } } });
+  });
+});
+
+describe("ImportSettingsService.apply: a move keeps the jobs the source runs", () => {
+  const opTasks = [
+    { itemRef: "app:_:app-1", resourceType: "application", resourceId: "tugra-app-1" },
+    { itemRef: "database:_:db-1", resourceType: "database", resourceId: "tugra-db-1" },
+  ];
+  const withDb = (m: ReturnType<typeof make>) => {
+    m.prisma.database.findMany.mockResolvedValue([{ id: "tugra-db-1", teamId: "team-1", backupCron: null, backupDestinationId: null }]);
+    return m;
+  };
+  const storage = { ref: "s3-a", name: "offsite", type: "s3", endpoint: "https://s3.example.com", bucket: "bk", region: "eu", skipTlsVerification: false, accessKey: "AKIA-CANARY", secretKey: "SECRET-CANARY" };
+  const backup = { databaseRef: "db-1", databaseName: "web-db", ref: "b1", frequency: "daily", enabled: true, retention: 14, saveS3: true, storageRef: "s3-a" };
+
+  it("inside a move: the task is created switched off with its zone and service, and held until the switch", async () => {
+    const t: RawSettings["scheduledTasks"] = { ok: true, items: [{ resourceKind: "service", resourceRef: "app-1", resourceName: "stack", ref: "t1", name: "Nightly", command: "run-it", frequency: "daily", enabled: true, container: "worker", timezone: "Europe/Istanbul" }] };
+    const { svc, tasks, prisma } = withDb(make(raw({ scheduledTasks: t }), { opTasks, runOp: true }));
+    const out = await svc.apply("u1", { sessionId: "sess", opId: "op-1", select: ["task:app-1:t1"] });
+    expect(out.results[0].status).toBe("created");
+    expect(tasks.create).toHaveBeenCalledWith("u1", "tugra-app-1", expect.objectContaining({ enabled: false, timezone: "Europe/Istanbul", container: "worker" }));
+    expect(prisma.migrationHeldSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { opId: "op-1", kind: "task", targetId: "task-1", enabled: true } }));
+  });
+
+  it("outside a move the task runs as the source had it, and nothing is held", async () => {
+    const t: RawSettings["scheduledTasks"] = { ok: true, items: [{ resourceKind: "application", resourceRef: "app-1", resourceName: "web", ref: "t1", name: "Nightly", command: "run-it", frequency: "daily", enabled: true }] };
+    const { svc, tasks, prisma } = make(raw({ scheduledTasks: t }));
+    await svc.apply("u1", { sessionId: "sess", opId: "op-1", select: ["task:app-1:t1"] });
+    expect(tasks.create).toHaveBeenCalledWith("u1", "tugra-app-1", expect.objectContaining({ enabled: true }));
+    expect(prisma.migrationHeldSetting.upsert).not.toHaveBeenCalled();
+  });
+
+  it("the storage is created with the opened key first, then the backup schedule uploads to it, held until the switch", async () => {
+    const { svc, destinations, backups, prisma } = withDb(make(raw({ storages: { ok: true, items: [storage] }, backups: { ok: true, items: [backup] } }), { opTasks, runOp: true }));
+    // the backup is selected first: the apply still creates the storage before it
+    const out = await svc.apply("u1", { sessionId: "sess", opId: "op-1", select: ["backup:db-1:b1", "storage:s3-a"] });
+    expect(destinations.create).toHaveBeenCalledWith("u1", expect.objectContaining({ s3AccessKey: "AKIA-CANARY", s3SecretKey: "SECRET-CANARY", s3Bucket: "bk" }));
+    expect(backups.setSchedule).toHaveBeenCalledWith("u1", "tugra-db-1", { enabled: false, cron: "0 0 * * *", retention: 14, destinationId: "dest-1" });
+    expect(prisma.migrationHeldSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: { opId: "op-1", kind: "backup", targetId: "tugra-db-1", enabled: true } }));
+    expect(out.results.map((r) => [r.section, r.status])).toEqual([["storages", "created"], ["backups", "created"]]);
+    // the opened key never reaches the audit row
+    expect(JSON.stringify((svc as unknown as { audit: { log: jest.Mock } }).audit.log.mock.calls)).not.toMatch(/AKIA-CANARY|SECRET-CANARY/);
+  });
+
+  it("a backup whose storage is not carried keeps the schedule on the server and says the upload target is missing", async () => {
+    const { svc, backups } = withDb(make(raw({ storages: { ok: true, items: [{ ...storage, accessKey: undefined, secretKey: undefined }] }, backups: { ok: true, items: [backup] } }), { opTasks }));
+    const out = await svc.apply("u1", { sessionId: "sess", opId: "op-1", select: ["backup:db-1:b1"] });
+    expect(backups.setSchedule).toHaveBeenCalledWith("u1", "tugra-db-1", { enabled: true, cron: "0 0 * * *", retention: 14 });
+    expect(out.results[0]).toMatchObject({ status: "created", code: "s3_not_attached" });
   });
 });

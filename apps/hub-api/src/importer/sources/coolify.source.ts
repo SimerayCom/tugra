@@ -1,3 +1,4 @@
+import { parseCoolifyDeployments, type SourceDeployment } from "./coolify-map";
 import type { ForeignEnv, ForeignFleet, TugraDbEngine, ForeignProject, ServiceBundle } from "../foreign-fleet";
 import type { ImportSource, ImportSourceCapabilities, FetchedDbCredentials, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe } from "../import-source";
 import { isSensitiveVisible } from "./coolify-sensitive";
@@ -47,6 +48,9 @@ export interface CoolifyClient {
  * Coolify 4.7 the build / start commands, deploy hooks, Docker options, labels and Dockerfile are gated the same way
  * (and only for a token created by a team admin or owner): a row without them says so in the fleet's warnings.
  */
+/** How many past deployments of one app a move keeps (the newest). */
+export const DEPLOY_HISTORY_PAGE = 1000;
+
 export class CoolifySource implements ImportSource {
   readonly kind = "coolify" as const;
 
@@ -141,6 +145,11 @@ export class CoolifySource implements ImportSource {
       }
     });
     return [...coolifyHealthRows("app", apps, serverOf), ...coolifyHealthRows("database", databases, serverOf), ...coolifyHealthRows("service", services, serverOf)];
+  }
+
+  /** The app's past deployments (newest first; the API pages them, the newest {@link DEPLOY_HISTORY_PAGE} are read). Metadata only. */
+  async fetchDeployHistory(ref: string): Promise<SourceDeployment[]> {
+    return parseCoolifyDeployments(await this.client.get<unknown>(`/deployments/applications/${encodeURIComponent(ref)}?skip=0&take=${DEPLOY_HISTORY_PAGE}`));
   }
 
   /** The team's settings (notification channels, shared variables, storages, tasks, cleanup, tags, members). See {@link readCoolifySettings}. */

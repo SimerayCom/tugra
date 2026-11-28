@@ -32,7 +32,7 @@ export const COOLIFY_SECRET_TIER: Readonly<Record<CoolifySecretClass, CoolifySec
  * these; the other classes are not read by any import yet, so allowing them would grant nothing the import uses.
  */
 export const COOLIFY_IMPORT_APPLY_CLASSES: readonly CoolifySecretClass[] = ["env", "shared_env", "service_compose", "db_credentials", "basic_auth"];
-export const COOLIFY_IMPORT_SETTINGS_CLASSES: readonly CoolifySecretClass[] = ["notification", "task_command"];
+export const COOLIFY_IMPORT_SETTINGS_CLASSES: readonly CoolifySecretClass[] = ["notification", "task_command", "s3"];
 export const COOLIFY_IMPORT_READ_CLASSES: readonly CoolifySecretClass[] = [...COOLIFY_IMPORT_APPLY_CLASSES, ...COOLIFY_IMPORT_SETTINGS_CLASSES];
 
 /** Fixed codes the agent puts on the wire for one value it could not hand over. Never a message, never a value. */

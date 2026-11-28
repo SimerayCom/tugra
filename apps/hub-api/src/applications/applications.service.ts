@@ -23,7 +23,7 @@ import { AgentDisconnectedException, AgentOfflineException } from "../agent-gate
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 import { decideDeployOutcome, isDispatchPlan, isSwarmDispatch, type DispatchPlan } from "./deploy-outcome";
-import { classifyActor, classifyNote, finishedAtOf, predatesMove, toDeploymentRow } from "./deployment-view";
+import { classifyActor, classifyNote, finishedAtOf, predatesMove, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
 import { TeamAccessService, canAccessResource } from "../common/team-access.service";
@@ -3358,6 +3358,13 @@ export class ApplicationsService {
     return rows.map((d, i) => toDeploymentRow(d, { isCompose, prevSnapshot: (rows[i + 1]?.configSnapshot as ConfigSnapshot | null) ?? null, slim: opts.slim, currentServerId: app.serverId }));
   }
 
+  /** The source platform's deployments a move kept for this app (newest first). Metadata only, so any member who may see the app reads them. */
+  async archivedDeployments(userId: string, id: string): Promise<ArchivedDeploymentRow[]> {
+    await this.require(userId, id);
+    const rows = await this.prisma.archivedDeployment.findMany({ where: { appId: id }, orderBy: { startedAt: "desc" }, take: 1000 });
+    return rows.map((r) => ({ id: r.id, source: r.source, status: r.status, commitSha: r.commitSha, commitMessage: r.commitMessage, trigger: r.trigger, pullRequest: r.pullRequest, startedAt: r.startedAt, finishedAt: r.finishedAt }));
+  }
+
   /**
    * ONE deployment with everything the detail page shows: the shared row (full log, diff, rollbackable) plus
    * derived facts — the diff base (nearest OLDER row with a snapshot, not just the list's neighbour), whether it
@@ -4861,6 +4868,18 @@ export class ApplicationsService {
     }
     await this.prisma.application.update({ where: { id }, data });
     await this.audit.log({ actor: userId, action: "app.credentials.update", target: id });
+  }
+
+  /**
+   * Pull this app's image with the login of one of the team's registries (a moved app whose image is private: the source server was
+   * logged in to it). The registry's password is decrypted here and stored as the app's pull credentials, exactly as the owner would
+   * set them; it is never returned or logged.
+   */
+  async usePullRegistry(userId: string, id: string, registryId: string): Promise<void> {
+    const app = await this.requireMutate(userId, id);
+    const reg = await this.prisma.registry.findFirst({ where: { id: registryId, teamId: app.teamId } });
+    if (!reg) throw new NotFoundException("registry not found");
+    await this.setCredentials(userId, id, { registry: { url: reg.url ?? undefined, user: reg.username, token: this.crypto.decrypt(reg.passwordEnc) } });
   }
 
   /** Configure the build: which team registry to push to, whether to push, and an optional

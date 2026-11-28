@@ -13,7 +13,8 @@ export const APPLY_CLASSES: readonly CoolifySecretClass[] = COOLIFY_IMPORT_APPLY
 export const SETTINGS_CLASSES: Record<SettingsSection, readonly CoolifySecretClass[]> = {
   notifications: ["notification"],
   sharedVariables: ["shared_env"],
-  storages: [],
+  storages: ["s3"],
+  backups: [],
   scheduledTasks: ["task_command"],
   serverSettings: [],
   tags: [],
@@ -187,9 +188,11 @@ export class AgentCoolifySource extends CoolifySource {
     }
     const outcome = await this.ensure([...wanted]);
     const raw = await this.sensitive.readSettings(only);
-    // Without the consent a task's command is unknown: the section is refused, never half-read with empty commands.
+    // Without the consent a task's command is unknown: the section is refused, never half-read with empty commands. A Coolify that has no
+    // task with a command at all has nothing to refuse: the section is read (empty), so a move is not stopped for a consent it does not need.
     if (wanted.has("task_command") && outcome.task_command !== "loaded" && raw.scheduledTasks.ok) {
-      return { ...raw, scheduledTasks: { ok: false, reason: "forbidden" } };
+      const view = await this.agentClient.agentView();
+      if ((view.meta.secretCounts?.task_command ?? 1) > 0) return { ...raw, scheduledTasks: { ok: false, reason: "forbidden" } };
     }
     return raw;
   }

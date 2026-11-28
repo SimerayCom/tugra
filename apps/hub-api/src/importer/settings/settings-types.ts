@@ -9,7 +9,8 @@
  */
 import type { EventType } from "@tugra/shared";
 
-export const SETTINGS_SECTIONS = ["notifications", "sharedVariables", "storages", "scheduledTasks", "serverSettings", "tags", "members"] as const;
+/** In apply order too: a storage is created before the backup schedules that upload to it. */
+export const SETTINGS_SECTIONS = ["notifications", "sharedVariables", "storages", "backups", "scheduledTasks", "serverSettings", "tags", "members"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /** Why a whole section could not be read from the source. `not_exposed` = the source API has no such endpoint. */
@@ -102,6 +103,26 @@ export interface RawStorage {
   bucket: string;
   region: string;
   skipTlsVerification: boolean;
+  /** The access key and secret, when the sealed read opened them (SECRET, server only; the token API never returns them). */
+  accessKey?: string;
+  secretKey?: string;
+}
+
+/** One scheduled backup of a source database (Coolify `scheduled_database_backups`). */
+export interface RawBackup {
+  databaseRef: string;
+  databaseName: string;
+  ref: string;
+  frequency: string;
+  enabled: boolean;
+  /** How many backups the source keeps on its server. */
+  retention?: number;
+  /** The databases inside the server the source dumps (Coolify `databases_to_backup`), as written; absent = its default. */
+  databasesToBackup?: string;
+  /** Uploads to this storage (`RawStorage.ref`) too. */
+  storageRef?: string;
+  saveS3: boolean;
+  timezone?: string;
 }
 
 export interface RawTask {
@@ -112,7 +133,10 @@ export interface RawTask {
   name: string;
   command: string;
   frequency: string;
+  /** The compose service the task runs in (a stack); absent = the resource's only container. */
   container?: string;
+  /** The IANA zone the source reads the schedule in (Coolify: the server's `server_timezone`); absent = not reported. */
+  timezone?: string;
   timeoutSec?: number;
   enabled: boolean;
 }
@@ -143,6 +167,7 @@ export interface RawSettings {
   notifications: Read<RawChannel>;
   sharedVariables: Read<RawSharedVar>;
   storages: Read<RawStorage>;
+  backups: Read<RawBackup>;
   scheduledTasks: Read<RawTask>;
   serverSettings: Read<RawServerCleanup>;
   tags: Read<RawTag>;
@@ -162,6 +187,8 @@ export interface TargetContext {
   sharedVarKeys: ReadonlySet<string>;
   /** `endpoint|bucket` of the team's backup destinations (lower-cased, no trailing slash). */
   destinationKeys: ReadonlySet<string>;
+  /** The same keys to the destination id (a carried backup schedule uploads to the destination that already holds its bucket). */
+  destinationIdsByKey?: ReadonlyMap<string, string>;
   memberEmails: ReadonlySet<string>;
   pendingInviteEmails: ReadonlySet<string>;
   /** The importing user's own email (never invited). */
@@ -171,4 +198,11 @@ export interface TargetContext {
   hasOperation: boolean;
   /** `appId|name|command` of the tasks the imported apps already have. */
   taskKeys: ReadonlySet<string>;
+  /**
+   * The import operation belongs to a guided move (a run): what it carries that the source still runs (scheduled tasks, backup
+   * schedules) is created switched off and switched on when Tugra takes over, so the same job never runs on both sides.
+   */
+  holdUntilSwitch?: boolean;
+  /** The backup schedule the imported databases already have in Tugra, by database id. */
+  databaseBackups?: ReadonlyMap<string, { cron: string | null; destinationId: string | null }>;
 }

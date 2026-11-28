@@ -152,7 +152,13 @@ export interface CoolifyApp {
    *  list of `{name, domain}` is tolerated). Config, not a secret. */
   docker_compose_domains?: string | Record<string, unknown> | Array<unknown> | null;
   /** Nested `application_settings` of `GET /applications/{uuid}` (4.7: `is_static` / `is_spa` / `custom_container_name_prefix` are NOT top-level columns). */
-  settings?: { is_static?: boolean | null; is_spa?: boolean | null; custom_container_name_prefix?: string | null } | null;
+  settings?: { is_static?: boolean | null; is_spa?: boolean | null; custom_container_name_prefix?: string | null; is_preview_deployments_enabled?: boolean | null } | null;
+  /** The other servers Coolify deploys this app to (its additional destinations; the agent read). */
+  additional_servers?: Array<{ uuid?: string | null; name?: string | null }> | null;
+  /** How many pull-request previews Coolify runs for this app (the agent read). */
+  previews_count?: number | null;
+  /** How many past deployments Coolify keeps for this app (the agent read). */
+  deployments_count?: number | null;
   /** Top-level only on a response that flattens the settings; read through {@link appContainerPrefix}. */
   custom_container_name_prefix?: string | null;
   /** The list row's runtime state (`running:healthy`, `exited:unhealthy`, ...) and the container restart counter (see coolify-health). */
@@ -638,6 +644,13 @@ export function parseWatchPaths(raw: unknown): string[] {
   return out;
 }
 
+/** The names of the other servers Coolify deploys an app to (its additional destinations), sorted. */
+export function coolifyExtraServers(app: Pick<CoolifyApp, "additional_servers">): string[] {
+  const list = Array.isArray(app.additional_servers) ? app.additional_servers : [];
+  const names = list.map((s) => (typeof s?.name === "string" && s.name.trim() ? s.name.trim() : typeof s?.uuid === "string" ? s.uuid : "")).filter(Boolean);
+  return [...new Set(names.map((n) => n.slice(0, 80)))].sort();
+}
+
 /** Fixed-reason coverage rows for what is PRESENT on a Coolify app but has no Tugra carry path. Presence only. */
 function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["kind"]): NonNullable<ForeignApp["notCarried"]> {
   const out: NonNullable<ForeignApp["notCarried"]> = [];
@@ -654,6 +667,16 @@ function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["
   }
   const carriedLimits = coolifyAppLimits(app);
   if (carriedLimits.leftover.length) out.push({ field: "limits", level: "warn", ...why("coolify_limits", { fields: carriedLimits.leftover.join(", ") }) });
+  // Coolify deploys this app to more servers than this one: a move takes one copy (the planner holds the app back, see `additionalServers`).
+  const extra = coolifyExtraServers(app);
+  if (extra.length) out.push({ field: "servers", level: "warn", ...why("coolify_multi_server", { servers: extra.join(", ") }) });
+  // Open pull-request previews are separate containers of Coolify's: not moved, they stop answering at the switch; Tugra's previews start off.
+  const previews = typeof app.previews_count === "number" && app.previews_count > 0 ? Math.trunc(app.previews_count) : 0;
+  if (previews) out.push({ field: "previews", level: "warn", ...why("coolify_previews", { count: previews }) });
+  else if (app.settings?.is_preview_deployments_enabled === true) out.push({ field: "previews", level: "info", ...why("coolify_previews_enabled") });
+  // Coolify's deployment history is kept read-only on the moved app (metadata; the build logs are not read)
+  const history = typeof app.deployments_count === "number" && app.deployments_count > 0 ? Math.trunc(app.deployments_count) : 0;
+  if (history) out.push({ field: "deployHistory", level: "info", ...why("coolify_deploy_history", { count: history }) });
   // watch_paths are carried (ForeignApp.watchPaths), and so is the www / non-www redirect (ForeignApp.domainRedirect).
   // The planner's `app.git.missing` blocker case: a Dockerfile app with no real repo (and no image to fall back to).
   if (app.build_pack === "dockerfile" && !realGit && kind !== "image") {
@@ -790,6 +813,7 @@ export function mapApplication(
     ...(parseNetworkAliases(app.custom_network_aliases).length ? { networkAliases: parseNetworkAliases(app.custom_network_aliases) } : {}),
     serverRef: ctx.serverRef,
     ...(Object.keys(sourceExtras).length ? { sourceExtras } : {}),
+    ...(coolifyExtraServers(app).length ? { additionalServers: coolifyExtraServers(app) } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
@@ -837,13 +861,15 @@ export function mapDatabase(
   // (verified on Redis 7.2: it starts empty), so the copy starts with the default snapshots and the move SAYS which flag is not carried, never drops it quietly.
   if (engine === "REDIS" || engine === "KEYDB") notCarried.push({ field: "persistence", level: "warn", ...why("coolify_redis_appendonly") });
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
-  // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
+  // A scheduled backup (and its S3 target) is carried by the settings step (Database backups), not by the resource import: it is named here so
+  // the owner sees it on the plan, and a guided move carries it on its own.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
   if (backupSchedule) {
     const frequency = backupSchedule.interval ?? "schedule not reported";
     notCarried.push({
       field: "backupSchedule",
-      level: "warn",
+      // the upload target needs its S3 storage carried too (with the owner's consent for its key): a warning; a local schedule is carried as it is
+      level: backupSchedule.s3 ? "warn" : "info",
       ...(backupSchedule.s3 ? why("coolify_backup_schedule_s3", { frequency, target: backupSchedule.targets?.join(", ") || "(name not readable)" }) : why("coolify_backup_schedule", { frequency })),
     });
   }
@@ -1070,4 +1096,48 @@ export function buildCoolifyFleet(input: CoolifyFleetInput): ForeignFleet {
     warnings,
     ...(scopedWarnings.length ? { scopedWarnings } : {}),
   };
+}
+
+/** One past deployment of the source (Coolify's `application_deployment_queues`), metadata only. */
+export interface SourceDeployment {
+  ref: string;
+  status: string;
+  commitSha?: string;
+  commitMessage?: string;
+  trigger?: "webhook" | "api" | "manual" | "rollback";
+  pullRequest?: number;
+  startedAt: Date;
+  finishedAt?: Date;
+}
+
+const SHA_RE = /^[0-9a-f]{7,64}$/i;
+const REF_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Pure: Coolify's deployments answer (`{ deployments: [...] }` or a plain list) to the archive rows. A row without an id or a time is left out. */
+export function parseCoolifyDeployments(body: unknown): SourceDeployment[] {
+  const list = Array.isArray(body) ? body : body && typeof body === "object" && Array.isArray((body as { deployments?: unknown }).deployments) ? (body as { deployments: unknown[] }).deployments : [];
+  const out: SourceDeployment[] = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const ref = typeof r.deployment_uuid === "string" && REF_ID_RE.test(r.deployment_uuid) ? r.deployment_uuid : undefined;
+    const started = typeof r.created_at === "string" ? new Date(r.created_at) : undefined;
+    if (!ref || !started || Number.isNaN(started.getTime())) continue;
+    const finished = typeof r.updated_at === "string" ? new Date(r.updated_at) : undefined;
+    const commit = typeof r.commit === "string" && SHA_RE.test(r.commit.trim()) ? r.commit.trim().toLowerCase() : undefined;
+    // the first line, capped and without control characters (the same rule as Tugra's own deployments)
+    const message = typeof r.commit_message === "string" ? r.commit_message.split(/\r?\n/)[0].replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) : "";
+    const pr = typeof r.pull_request_id === "number" && Number.isInteger(r.pull_request_id) && r.pull_request_id > 0 ? r.pull_request_id : undefined;
+    out.push({
+      ref,
+      status: typeof r.status === "string" && r.status.trim() ? r.status.trim().slice(0, 40) : "unknown",
+      ...(commit ? { commitSha: commit } : {}),
+      ...(message ? { commitMessage: message } : {}),
+      trigger: r.rollback === true ? "rollback" : r.is_webhook === true ? "webhook" : r.is_api === true ? "api" : "manual",
+      ...(pr ? { pullRequest: pr } : {}),
+      startedAt: started,
+      ...(finished && !Number.isNaN(finished.getTime()) && finished >= started ? { finishedAt: finished } : {}),
+    });
+  }
+  return out;
 }

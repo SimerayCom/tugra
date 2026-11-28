@@ -1,3 +1,4 @@
+import { imageRegistryHost, registryUrlHost } from "./registry-host";
 import { gitSourcesUsableBy } from "../git-sources/source-scope";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -941,6 +942,10 @@ export class ImportExecutorService {
       // refuses swarm/compose/raw --network/reserved/taken). Same never-throw contract as the setters above — a
       // throw after the app row exists would orphan it and a retry would duplicate it.
       const alias = eff?.containerAlias ? await this.applyAlias(userId, created.id, eff.containerAlias) : undefined;
+      // The source's deployment history, kept read-only on the new app (who deployed which commit, when). Never throws.
+      const history = await this.archiveHistory(source, sourceKind, app, created.id);
+      // A registry image pulls with the team's login for that registry when the team has one (the source server was logged in to it).
+      const pullLogin = await this.linkPullRegistry(userId, created.id, app);
       // Surface a declare FAILURE or skipped mounts on the task itself (the view renders `output` as the task
       // message) — otherwise a silently-empty app contradicts the plan's "a volume is declared" promise. A clean
       // declare (or a no-volume app) leaves `output` unset, so those rows stay byte-identical to before.
@@ -959,7 +964,9 @@ export class ImportExecutorService {
       const envNote = notCarriedKeys.length ? `env not carried (acknowledged): ${keyList(notCarriedKeys, 20)}` : undefined;
       const git = link ? await this.gitOutcome(created.id, link) : undefined;
       const aliasNote = alias && !alias.applied ? `container alias not applied: ${alias.reason}` : undefined;
-      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note].filter(Boolean).join("; ") || undefined;
+      const historyNote = history.failed ? "deployment history could not be read from the source" : undefined;
+      const pullNote = pullLogin === "failed" ? "the team's registry login could not be set on this app: set it in the app's credentials" : undefined;
+      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, historyNote, pullNote].filter(Boolean).join("; ") || undefined;
       await this.prisma.bulkTask.update({
         where: { id: taskId },
         data: {
@@ -967,13 +974,60 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
       });
     } catch (e) {
       await this.prisma.bulkTask.update({ where: { id: taskId }, data: { status: "FAILED", output: msg(e), finishedAt: new Date() } });
+    }
+  }
+
+  /**
+   * Keep the source's past deployments of this app read-only on the created app (metadata only; no build log). Idempotent per source
+   * deployment id. NEVER throws: a history that cannot be read is a note on the task, never a failed app.
+   */
+  private async archiveHistory(source: ImportSource, sourceKind: string, app: ForeignApp, appId: string): Promise<{ kept: number; failed: boolean }> {
+    if (!source.fetchDeployHistory) return { kept: 0, failed: false };
+    try {
+      const rows = (await source.fetchDeployHistory(app.sourceRef)).slice(0, 1000);
+      if (!rows.length) return { kept: 0, failed: false };
+      const r = await this.prisma.archivedDeployment.createMany({
+        data: rows.map((d) => ({
+          appId,
+          source: sourceKind,
+          sourceRef: d.ref,
+          status: d.status,
+          commitSha: d.commitSha ?? null,
+          commitMessage: d.commitMessage ?? null,
+          trigger: d.trigger ?? null,
+          pullRequest: d.pullRequest ?? null,
+          startedAt: d.startedAt,
+          finishedAt: d.finishedAt ?? null,
+        })),
+        skipDuplicates: true,
+      });
+      return { kept: r.count, failed: false };
+    } catch {
+      return { kept: 0, failed: true };
+    }
+  }
+
+  /** An image app whose registry the team has a login for pulls with it. NEVER throws. `none` = not an image app, or no login for its registry. */
+  private async linkPullRegistry(userId: string, appId: string, app: ForeignApp): Promise<"set" | "none" | "failed"> {
+    if (!app.image || app.kind !== "image") return "none";
+    try {
+      const target = await this.prisma.application.findUnique({ where: { id: appId }, select: { teamId: true } });
+      if (!target?.teamId) return "none";
+      const host = imageRegistryHost(app.image);
+      const regs = await this.prisma.registry.findMany({ where: { teamId: target.teamId }, select: { id: true, url: true }, orderBy: { createdAt: "asc" } });
+      const reg = regs.find((r) => registryUrlHost(r.url) === host);
+      if (!reg) return "none";
+      await this.apps.usePullRegistry(userId, appId, reg.id);
+      return "set";
+    } catch {
+      return "failed";
     }
   }
 

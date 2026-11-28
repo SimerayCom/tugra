@@ -163,3 +163,17 @@ export const DeploymentDetailSchema = DeploymentRowSchema.extend({
   actor: z.object({ kind: z.enum(["user", "webhook", "preview", "rollout", "system", "unknown"]), name: z.string().nullable() }),
   note: z.enum(["interrupted", "recovering", "auto_rollback", "cancelled"]).nullable(),
 });
+
+/** One past deployment of the source platform a move kept (read-only history; no build log). */
+export const ArchivedDeploymentRowSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  status: z.string(),
+  commitSha: z.string().nullable(),
+  commitMessage: z.string().nullable(),
+  trigger: z.string().nullable(),
+  pullRequest: z.number().nullable(),
+  startedAt: z.date(),
+  finishedAt: z.date().nullable(),
+});
+export type ArchivedDeploymentRow = z.infer<typeof ArchivedDeploymentRowSchema>;

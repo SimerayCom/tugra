@@ -146,6 +146,25 @@ describe("AgentCoolifySource with the owner's consent: as complete as a read:sen
       expect(raw.members.ok).toBe(true); // what needs no secret is still read
     });
 
+    it("a Coolify with no scheduled task is not refused for want of that consent (nothing to read): a move is not stopped for it", async () => {
+      const port = fakePort({ granted: null, opened: OPENED });
+      const store = new AgentSecretStore(port, "srv-agent", "sess-1", "u1");
+      const read = secretsRead();
+      read.sections.set("scheduled_tasks", []);
+      const source = new AgentCoolifySource(new AgentCoolifyClient({ read: async () => read }, "srv-agent", { teamRef: "1" }), store);
+      const raw = await source.readSettings(new Set(["scheduledTasks"]));
+      expect(raw.scheduledTasks).toEqual({ ok: true, items: [] });
+    });
+
+    it("the S3 storages carry their opened key and secret when the consent covers them", async () => {
+      const m = make({ granted: [...T1, "s3"], opened: { ...OPENED, "s3:s3-off|key": "AKIA-CANARY", "s3:s3-off|secret": "SECRET-CANARY" } });
+      const raw = await m.source.readSettings(new Set(["storages"]));
+      expect(raw.storages).toMatchObject({ ok: true, items: [expect.objectContaining({ ref: "s3-off", accessKey: "AKIA-CANARY", secretKey: "SECRET-CANARY" })] });
+      // without the class they are not read
+      const none = await make().source.readSettings(new Set(["storages"]));
+      expect(JSON.stringify(none)).not.toMatch(/AKIA-CANARY|SECRET-CANARY/);
+    });
+
     it("reads only the classes of the sections asked for", async () => {
       const m = make({ granted: [...T1, "notification"] });
       await m.source.readSettings(new Set(["members", "tags"]));

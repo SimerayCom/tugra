@@ -1,3 +1,4 @@
+import type { SourceDeployment } from "./sources/coolify-map";
 import type { AgentPlanAdditions } from "@tugra/shared";
 import type { ForeignEnv, ForeignFleet, ServiceBundle } from "./foreign-fleet";
 import type { Unmapped } from "./reason";
@@ -144,6 +145,9 @@ export interface ImportSource {
    *  and keyed by the app's `sourceRef`. A genuine read error MUST throw; the executor records it as unmapped
    *  (fixed reason), never as a task failure. */
   fetchAppExtras?(ref: string): Promise<SourceAppExtras | undefined>;
+  /** OPTIONAL read-only: the app's past deployments at the source (metadata: status, commit, trigger, times; no build log), newest first. The
+   *  executor keeps them read-only on the created app. A failure MUST throw (the executor notes it; it never fails the app). */
+  fetchDeployHistory?(ref: string): Promise<SourceDeployment[]>;
   /** OPTIONAL secret path: a service's env values + config files, re-fetched server-side at apply/preview time and keyed
    *  by the discovered service's `sourceRef`. `undefined` when the token cannot read them (403/404). Any other error is
    *  re-thrown with a FIXED message. Dokploy/local-docker do not implement it. */

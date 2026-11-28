@@ -1,7 +1,7 @@
 import type { CoolifySecretClass } from "@tugra/shared";
 import type { AgentSecretsPort } from "../sources/agent-secrets";
 
-const kindClass: Record<string, CoolifySecretClass> = { env: "env", shared_env: "shared_env", database: "db_credentials", service: "service_compose", application: "service_compose", scheduled_task: "task_command", notification: "notification", file_volume: "service_compose" };
+const kindClass: Record<string, CoolifySecretClass> = { env: "env", shared_env: "shared_env", database: "db_credentials", service: "service_compose", application: "service_compose", scheduled_task: "task_command", notification: "notification", file_volume: "service_compose", s3: "s3" };
 
 /** A fake sealed pipeline: "opens" the values it is given, in `tk1.fake:` form, and records every call. */
 export function fakePort(o: { granted?: CoolifySecretClass[] | null; opened?: Record<string, string>; codes?: Record<string, string>; throwOn?: CoolifySecretClass; incompleteOn?: CoolifySecretClass; delayMs?: number } = {}) {
