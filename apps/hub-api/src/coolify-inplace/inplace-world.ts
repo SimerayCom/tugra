@@ -152,6 +152,11 @@ export interface InPlaceWorld {
   /** A successful deployment row that stands for the image Coolify built, so the rollback path can run it. Returns its id. */
   createAdoptDeployment(appId: string, commitSha: string | null): Promise<string>;
   dropAdoptDeployment(deploymentId: string): Promise<void>;
+  /**
+   * Give the Tugra app the restart policy Coolify's container ran with (the move changes nothing the container does): `unless-stopped` is Tugra's
+   * own default. A failure is not fatal (the container still starts with the default); the caller does not wait on it. OPTIONAL: a world without it keeps the default.
+   */
+  setRestartPolicy?(userId: string, appId: string, policy: "no" | "always" | "unless-stopped" | "on-failure"): Promise<void>;
   /** Run the adopted version (the app's rollback path: Tugra's env, labels, volumes and health gate). */
   runAdopted(userId: string, appId: string, deploymentId: string): Promise<{ ok: boolean }>;
   /** Tugra's own build of the app (queued); the state is read back with {@link deployState}. */

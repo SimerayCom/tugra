@@ -86,6 +86,15 @@ describe("database-script — extra engines (Dilim 17)", () => {
     expect(supportsBackup("CLICKHOUSE")).toBe(true);
   });
 
+  it("publishes the names the source answered to as network aliases, and never a reserved or malformed one", () => {
+    const s = buildDatabaseRunScript(spec("POSTGRES", { networkAliases: ["kzq3x1m9a0c8v7b6n5l4p2o1", "db.internal", "tugra-evil", "a b; rm -rf /"] }));
+    expect(s).toContain("--network tugra-net --network-alias 'kzq3x1m9a0c8v7b6n5l4p2o1' --network-alias 'db.internal' -v ");
+    expect(s).not.toContain("tugra-evil");
+    expect(s).not.toContain("rm -rf");
+    // no alias: the script is exactly what it was
+    expect(buildDatabaseRunScript(spec("POSTGRES", { networkAliases: [] }))).toBe(buildDatabaseRunScript(spec("POSTGRES")));
+  });
+
   it("run script joins tugra-net + volume for a new engine", () => {
     const s = buildDatabaseRunScript(spec("MARIADB"));
     expect(s).toContain("--network tugra-net");

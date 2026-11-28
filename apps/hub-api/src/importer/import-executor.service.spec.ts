@@ -80,7 +80,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
       return { projectId: idOf(`p:${spec.name}`), created: first, environments, createdEnvironments };
     }),
   };
-  const dbs = { create: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), createForImport: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), setLimits: jest.fn().mockResolvedValue(undefined), setConfigFile: jest.fn().mockResolvedValue({ restartRequired: false }) };
+  const dbs = { create: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), createForImport: jest.fn().mockResolvedValue({ id: "db-new", name: "orders" }), setLimits: jest.fn().mockResolvedValue(undefined), setNetworkAliases: jest.fn().mockResolvedValue(undefined), setConfigFile: jest.fn().mockResolvedValue({ restartRequired: false }) };
   const migrationTokens = { issue: jest.fn(), reissue: jest.fn(), revoke: jest.fn().mockResolvedValue(false), validate: jest.fn() };
   const svc = new ImportExecutorService(
     prisma as never,
@@ -952,6 +952,18 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
   });
   const creds = () => ({ user: "app_user", password: PW, rootPassword: undefined, database: "ordersdb" });
   const dbTaskUpdate = (h: ReturnType<typeof harness>) => h.prisma.bulkTask.update.mock.calls.map((c) => c[0].data).find((d: Record<string, unknown>) => d.resourceType === "database");
+
+  it("keeps the name Coolify's container answered to (its uuid) as a network alias of the Tugra database", async () => {
+    const f = dbFleet({ hostInternal: "db-1" });
+    const h = harness({ fleet: f, dbCreds: creds });
+    await run(h, f);
+    expect(h.dbs.setNetworkAliases).toHaveBeenCalledWith("user-1", "db-new", ["db-1"]);
+    h.dbs.setNetworkAliases.mockClear();
+    const g = dbFleet({ hostInternal: "orders-host" }); // a host name that is no resource uuid is left to the env rewrite
+    const h2 = harness({ fleet: g, dbCreds: creds });
+    await run(h2, g);
+    expect(h2.dbs.setNetworkAliases).not.toHaveBeenCalled();
+  });
 
   it("creates through createForImport with the PRESERVED credentials, the verbatim image and the host port (no fresh mint)", async () => {
     const f = dbFleet();

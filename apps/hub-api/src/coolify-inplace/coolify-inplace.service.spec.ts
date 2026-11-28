@@ -1125,6 +1125,25 @@ describe("give back after Coolify's leftovers were cleaned up", () => {
   });
 });
 
+describe("the restart policy Coolify gave a container is the one Tugra's copy runs with", () => {
+  it("an app that Coolify ran with `always` is started with `always`, one with the default keeps the default", async () => {
+    const t = build({ apps: [{ ...data, restart: "always" }] });
+    await swapOk(t);
+    expect(t.box.restartPolicies.get(data.appId)).toBe("always");
+    const d = build();
+    await swapOk(d);
+    expect(d.box.restartPolicies.get(data.appId)).toBe("unless-stopped"); // Tugra stores no override for its own default
+  });
+  it("a refusal of the setting never stops the swap", async () => {
+    const t = build({ apps: [{ ...data, restart: "no" }] });
+    t.box.setRestartPolicy = async () => {
+      throw new Error("refused");
+    };
+    const v = await swapOk(t);
+    expect(v.status).toBe("SWAPPED");
+  });
+});
+
 describe("an interrupted swap or give-back", () => {
   it("an error inside the swap reverses by itself: FAILED swap_error with Coolify running again, not SWAPPING with Coolify stopped", async () => {
     const t = build();

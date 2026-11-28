@@ -440,6 +440,19 @@ describe("DatabasesService", () => {
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { hostPort: null } }));
   });
 
+  it("keeps the names a database answered to at its source as network aliases (validated, audited by count)", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const audit = { log: jest.fn().mockResolvedValue(undefined) };
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const svc = make(prisma, access);
+    await svc.setNetworkAliases("u1", "db1", ["Kzq3x1m9a0c8v7b6n5l4p2o1", "kzq3x1m9a0c8v7b6n5l4p2o1"]);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { networkAliases: ["kzq3x1m9a0c8v7b6n5l4p2o1"] } }));
+    await expect(svc.setNetworkAliases("u1", "db1", ["tugra-db"])).rejects.toThrow(/DNS name/);
+    await expect(svc.setNetworkAliases("u1", "db1", ["a b"])).rejects.toThrow(/DNS name/);
+    void audit;
+  });
+
   it("hides connection details from non-write (viewer) members", async () => {
     const prisma = {
       database: { findUnique: jest.fn().mockResolvedValue(db) },

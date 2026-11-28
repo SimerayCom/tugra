@@ -37,6 +37,7 @@ import {
   pgLayoutUnsettled,
   enginePort,
   ENGINES,
+  isDbNetworkAlias,
   pgDataLayout,
   pgWantsParentMount,
   resolveImage,
@@ -924,6 +925,19 @@ export class DatabasesService {
     await this.audit.log({ actor: userId, action: "database.name.update", target: id });
   }
 
+  /**
+   * The extra DNS names the database container answers to on its network. A move from Coolify sets the name Coolify's container answered to,
+   * so a connection string that holds it keeps resolving. Applies at the next start of the container. Names are validated here (a reserved
+   * `tugra-` prefix or anything that is no DNS name is refused) and the audit row carries the count only.
+   */
+  async setNetworkAliases(userId: string, id: string, aliases: string[]): Promise<void> {
+    await this.requireWrite(userId, id);
+    const clean = [...new Set(aliases.map((a) => a.trim().toLowerCase()))];
+    if (clean.length > 20 || clean.some((a) => !isDbNetworkAlias(a))) throw new BadRequestException("a network alias must be a DNS name and cannot start with 'tugra-'");
+    await this.prisma.database.update({ where: { id }, data: { networkAliases: clean } });
+    await this.audit.log({ actor: userId, action: "db.network_aliases.update", target: id, meta: { count: clean.length } });
+  }
+
   async setPort(userId: string, id: string, hostPort: number | null): Promise<void> {
     await this.requireWrite(userId, id);
     await this.prisma.database.update({ where: { id }, data: { hostPort } });
@@ -1015,6 +1029,7 @@ export class DatabasesService {
       healthCmd: db.healthCmd,
       memoryMb: db.memoryMb,
       cpus: db.cpus,
+      networkAliases: db.networkAliases,
       pgLayout: pgDataLayout(db),
       // env is decrypted lazily at the provision call site only — view()/internalConnectionUri() never need
       // it, and keeping it out of the default spec narrows a corrupt-blob failure to the deploy path.

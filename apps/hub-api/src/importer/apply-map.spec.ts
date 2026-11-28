@@ -1,4 +1,4 @@
-import { aliasLabelOf, foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes, mapCustomLabels } from "./apply-map";
+import { importAliasOf, foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes, mapCustomLabels } from "./apply-map";
 import type { SourceAppExtras } from "./import-source";
 import { CreateAppSchema, SetVolumesSchema } from "../applications/dto";
 import type { ForeignApp, ForeignVolume } from "./foreign-fleet";
@@ -665,12 +665,25 @@ describe("service import flags (serviceImport / noPrimary / templateSlug)", () =
 });
 
 describe("foreignAppToPostCreateConfig: network aliases (C17)", () => {
-  it("a dotted source alias is carried as its single DNS label, keeping the pair for the env remap", () => {
+  it("a dotted source alias is published as it is, so no neighbour's connection string has to change", () => {
     const cfg = foreignAppToPostCreateConfig(base({ networkAliases: ["api.internal", "app.internal"] }));
-    expect(cfg.networkAliases).toEqual([{ from: "api.internal", to: "api-internal" }, { from: "app.internal", to: "app-internal" }]);
+    expect(cfg.networkAliases).toEqual([{ from: "api.internal", to: "api.internal" }, { from: "app.internal", to: "app.internal" }]);
     expect(cfg.unmapped.filter((u) => u.field === "networkAliases")).toEqual([]);
-    expect(aliasLabelOf("Api.Internal")).toBe("api-internal");
-    expect(aliasLabelOf("plain")).toBe("plain");
+    expect(importAliasOf("Api.Internal")).toBe("api.internal");
+    expect(importAliasOf("plain")).toBe("plain");
+    for (const bad of ["", "a..b", "-a.b", "a-.b", "tugra-x", "tugra_db_1", "a b", `${"x".repeat(64)}.io`]) expect(importAliasOf(bad)).toBeUndefined();
+  });
+  it("the source's own host name (a Coolify uuid) is published too, first, once", () => {
+    const uuid = "kzq3x1m9a0c8v7b6n5l4p2o1";
+    const cfg = foreignAppToPostCreateConfig(base({ sourceRef: uuid, internalHost: uuid, networkAliases: ["api.internal", uuid] }));
+    expect(cfg.networkAliases).toEqual([{ from: uuid, to: uuid }, { from: "api.internal", to: "api.internal" }]);
+    // a source whose internal host is no resource uuid (its own service name) is left to the env remap
+    expect(foreignAppToPostCreateConfig(base({ sourceRef: "a1", internalHost: "web" })).networkAliases).toBeUndefined();
+  });
+  it("one name Tugra refuses is reported and the others are still carried", () => {
+    const cfg = foreignAppToPostCreateConfig(base({ networkAliases: ["good.internal", "tugra-bad"] }));
+    expect(cfg.networkAliases).toEqual([{ from: "good.internal", to: "good.internal" }]);
+    expect(cfg.unmapped).toContainEqual(expect.objectContaining({ field: "networkAliases", reasonCode: "setting_rejected" }));
   });
   it("an alias Tugra refuses (reserved prefix) is reported, never carried; a compose app carries none", () => {
     const bad = foreignAppToPostCreateConfig(base({ networkAliases: ["tugra-x.internal"] }));

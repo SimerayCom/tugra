@@ -1,6 +1,6 @@
 import type { CreateDatabaseInput } from "../databases/dto";
 import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetHealthCheckInput, SetLimitsInput, SetRestartPolicyInput } from "../applications/dto";
-import { INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetNetworkAliasesSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
+import { INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
 import type { AppVolume } from "../deploy/deploy-script";
 import { CUSTOM_LABEL_KEY_RE, CUSTOM_LABEL_LIMITS, reservedLabelNamespace } from "../deploy/label-namespaces";
 import type { ImportReasonCode } from "@tugra/shared";
@@ -249,8 +249,16 @@ export interface PostCreateConfig {
   unmapped: Unmapped[];
 }
 
-/** The single DNS label Tugra answers to for a source network alias: dots become hyphens (`api.internal` is `api-internal`). */
-export const aliasLabelOf = (alias: string): string => alias.toLowerCase().replace(/\./g, "-");
+/**
+ * The DNS name Tugra answers to for a source network alias: the SAME name, lower-cased (`api.internal` stays `api.internal`). Docker takes
+ * any valid DNS name as a network alias, so a move never renames a host other apps connect to. Undefined for a name that is no valid DNS
+ * name (a label over 63 characters, an empty label, a hyphen at a label's edge) or that uses the reserved `tugra-` / `tugra_` prefix.
+ */
+export function importAliasOf(alias: string): string | undefined {
+  const a = alias.trim().toLowerCase();
+  if (!a || a.length > 253 || /^tugra[-_]/.test(a)) return undefined;
+  return a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) ? a : undefined;
+}
 
 /**
  * Pure: derive the setter inputs for the fields `foreignAppToCreateInput` cannot carry (autoDeploy, watch
@@ -385,17 +393,25 @@ export function foreignAppToPostCreateConfig(app: ForeignApp, extras?: SourceApp
     out.deployHooks = { before: extras.hooks.before ?? null, after: extras.hooks.after ?? null };
   }
 
-  // Extra network aliases (C17: the fleet's `*.internal` names). Tugra aliases are single DNS labels, so a dotted source name is
-  // carried as its label form (`api.internal` becomes `api-internal`); dependents are rewritten by the env remap. A compose app
-  // manages its own networks, so it carries none. An alias Tugra would refuse (reserved prefix, too long) is reported.
-  if (app.networkAliases?.length) {
+  // The names other containers reach this app by on the source: its Coolify uuid (the hostname every `*_URL` / `*_HOST` of a neighbour
+  // holds) and its custom network aliases, dotted ones included (`api.internal`). They are published VERBATIM as network aliases of the
+  // Tugra container, so a connection string that names the source host still resolves and no env value has to change. A compose app manages
+  // its own networks, so it carries none. A name Tugra would refuse (reserved prefix, not a DNS name) is reported, and the rest still apply.
+  const uuidAlias = app.internalHost && app.internalHost === app.sourceRef && !app.serviceRef ? [app.internalHost] : [];
+  const wanted = [...new Set([...uuidAlias, ...(app.networkAliases ?? [])])];
+  if (wanted.length) {
     if (build.source === "COMPOSE") {
-      skip("networkAliases", why("setting_rejected"));
+      if (app.networkAliases?.length) skip("networkAliases", why("setting_rejected"));
     } else {
-      const pairs = app.networkAliases.map((from) => ({ from, to: aliasLabelOf(from) }));
-      const ok = SetNetworkAliasesSchema.safeParse({ aliases: pairs.map((p) => p.to) });
-      if (ok.success) out.networkAliases = pairs;
-      else skip("networkAliases", why("setting_rejected"));
+      const pairs: Array<{ from: string; to: string }> = [];
+      let refused = false;
+      for (const from of wanted) {
+        const to = importAliasOf(from);
+        if (to && !pairs.some((p) => p.to === to) && pairs.length < 20) pairs.push({ from, to });
+        else if (!to || pairs.length >= 20) refused = true;
+      }
+      if (pairs.length) out.networkAliases = pairs;
+      if (refused) skip("networkAliases", why("setting_rejected"));
     }
   }
 

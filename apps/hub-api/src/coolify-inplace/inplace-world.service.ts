@@ -244,6 +244,10 @@ export class InPlaceWorldService implements InPlaceWorld {
     await this.prisma.deployment.deleteMany({ where: { id: deploymentId, trigger: "takeover" } });
   }
 
+  async setRestartPolicy(userId: string, appId: string, policy: "no" | "always" | "unless-stopped" | "on-failure"): Promise<void> {
+    await this.apps.setRestartPolicy(userId, appId, policy === "unless-stopped" ? null : policy);
+  }
+
   async runAdopted(userId: string, appId: string, deploymentId: string): Promise<{ ok: boolean }> {
     const dep = await this.apps.rollback(userId, appId, deploymentId);
     return { ok: dep?.status === "SUCCESS" };

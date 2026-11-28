@@ -1342,6 +1342,15 @@ export class ImportExecutorService {
           notes.push("the CPU/memory limit was not applied — set it on the Tugra database");
         }
       }
+      // The name Coolify's container answered to (its resource uuid) stays valid: published as a network alias of the Tugra container, so a connection
+      // string that still holds it (a config file, a tool outside the apps) resolves. Best-effort like the limits: the row exists, a failure is a fixed note.
+      if (db.hostInternal && db.hostInternal === db.sourceRef) {
+        try {
+          await this.dbs.setNetworkAliases(userId, created.id, [db.hostInternal]);
+        } catch {
+          notes.push("the source host name was not kept as a network alias - connections that still use it need the new host name");
+        }
+      }
       // Carry the custom config file (Coolify *_conf) as the database's config-file mount. Best-effort like the limits above: the
       // row exists, so a failure is a FIXED note (the text can hold secrets, so it is never echoed) and never fails the task.
       let configFile = false;

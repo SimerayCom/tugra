@@ -735,6 +735,11 @@ export class Box implements InPlaceWorld {
     this.dropped.push(id);
     this.adopted.delete(id);
   }
+  /** The restart policy the swap gave each Tugra app (what the app row would carry into its container). */
+  restartPolicies = new Map<string, string>();
+  async setRestartPolicy(_u: string, appId: string, policy: string): Promise<void> {
+    this.restartPolicies.set(appId, policy);
+  }
   async runAdopted(_u: string, appId: string, deploymentId: string): Promise<{ ok: boolean }> {
     if (this.failAdopted.has(appId)) return { ok: false };
     const sv = this.services.find((x) => x.appId === appId);

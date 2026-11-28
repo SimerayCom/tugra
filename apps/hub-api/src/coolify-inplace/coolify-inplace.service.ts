@@ -853,6 +853,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    */
   private async startItem(userId: string, row: Row, items: TakeoverItem[], serverId: string, item: TakeoverItem): Promise<TakeoverFailureCode | null> {
     if (item.kind !== "service") {
+      // the container runs with the restart policy Coolify gave it; best effort (a refusal leaves Tugra's default, which is what Coolify sets too)
+      if (item.container?.restart) await this.world.setRestartPolicy?.(userId, item.appId, item.container.restart).catch(() => undefined);
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
       return r.ok ? null : "exclusive_start_failed";
     }
