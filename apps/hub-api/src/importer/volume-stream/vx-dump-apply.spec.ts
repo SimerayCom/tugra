@@ -44,7 +44,9 @@ describe("buildDumpApplyScript (goldens)", () => {
     const s = buildDumpApplyScript({ transferId: ID, rawBytes: 3000, db: spec("MONGO", { credentials: { username: "root", password: "p'w d", database: "appdb" } }) });
     expect(s).toContain("vx_stream | TUGRA_DB_PW='p'\\''w d' docker exec -i -e TUGRA_DB_PW tugra_db_ckdb000000000000000000001 sh -c ");
     expect(s).toContain(" tugra-mongo 'root'");
-    expect(s).toContain('--archive --drop --nsExclude "admin.*"'); // a foreign dump never replaces the target's own root user
+    // a foreign dump's users and roles are staged and merged, so they never replace the target's own root user
+    expect(s).toContain('--archive --drop --nsExclude "admin.system.version"');
+    expect(s).toContain("_mergeAuthzCollections");
     expect(s).not.toContain("--password");
     expect(s).not.toContain("curl");
   });
