@@ -54,7 +54,15 @@ export interface ControlTransportResponse {
 
 /** The transport seam: the real one is the guarded HTTP client below, tests inject a recorder. */
 export interface CoolifyControlTransport {
-  request(method: "GET" | "POST", path: string): Promise<ControlTransportResponse>;
+  /** `body` (PATCH only) is a small JSON object of booleans the hub built; it never carries a secret. */
+  request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, boolean>): Promise<ControlTransportResponse>;
+}
+
+/** A scheduled task or a scheduled database backup as Coolify lists it: its uuid, a display name and whether it runs. Nothing else is kept. */
+export interface CoolifySchedule {
+  uuid: string;
+  name: string;
+  enabled: boolean;
 }
 
 const UUID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -110,6 +118,54 @@ export class CoolifyControl {
     await this.act(kind, uuid, "start");
   }
 
+  // ─────────── the settings an in-place takeover switches off for a moved resource (and gives back) ───────────
+  //
+  // Verified against Coolify's source: a git push (GitHub, GitHub App, GitLab, Gitea, Bitbucket webhooks) deploys only when the
+  // application's `settings.is_auto_deploy_enabled` is on (`Application::isDeployable`); `PATCH /applications/{uuid}` takes the flag
+  // alone and changes nothing else (no deploy unless `instant_deploy`). A scheduled task runs only while `enabled`
+  // (`PATCH /{applications|services}/{uuid}/scheduled-tasks/{task}`), a scheduled database backup likewise
+  // (`PATCH /databases/{uuid}/backups/{backup}`). Writing needs the token's `write` ability (a `deploy`-only token gets a 403:
+  // `forbidden`). A Coolify too old to have the endpoint answers 404: `not-found`, which the caller reads as "nothing of that kind".
+
+  /** Is git-push auto-deploy on for this application? `null` when Coolify did not say. */
+  async autoDeploy(uuid: string): Promise<boolean | null> {
+    const res = await this.transport.request("GET", this.path("application", uuid));
+    this.assertOk(res.status);
+    const st = res.body && typeof res.body === "object" ? (res.body as { settings?: { is_auto_deploy_enabled?: unknown } }).settings?.is_auto_deploy_enabled : undefined;
+    return typeof st === "boolean" ? st : st === 1 ? true : st === 0 ? false : null;
+  }
+
+  async setAutoDeploy(uuid: string, on: boolean): Promise<void> {
+    const res = await this.transport.request("PATCH", this.path("application", uuid), { is_auto_deploy_enabled: on });
+    this.assertOk(res.status);
+  }
+
+  /** The scheduled tasks of an application or a service. */
+  async scheduledTasks(kind: "application" | "service", uuid: string): Promise<CoolifySchedule[]> {
+    const res = await this.transport.request("GET", this.path(kind, uuid, "/scheduled-tasks"));
+    this.assertOk(res.status);
+    return schedules(res.body);
+  }
+
+  async setScheduledTask(kind: "application" | "service", uuid: string, taskUuid: string, enabled: boolean): Promise<void> {
+    if (!UUID_RE.test(taskUuid)) throw new ControlError("rejected");
+    const res = await this.transport.request("PATCH", this.path(kind, uuid, `/scheduled-tasks/${taskUuid}`), { enabled });
+    this.assertOk(res.status);
+  }
+
+  /** The scheduled backups of a database. */
+  async databaseBackups(uuid: string): Promise<CoolifySchedule[]> {
+    const res = await this.transport.request("GET", this.path("database", uuid, "/backups"));
+    this.assertOk(res.status);
+    return schedules(res.body);
+  }
+
+  async setDatabaseBackup(uuid: string, backupUuid: string, enabled: boolean): Promise<void> {
+    if (!UUID_RE.test(backupUuid)) throw new ControlError("rejected");
+    const res = await this.transport.request("PATCH", this.path("database", uuid, `/backups/${backupUuid}`), { enabled });
+    this.assertOk(res.status);
+  }
+
   private async act(kind: CoolifyResourceKind, uuid: string, verb: "stop" | "start"): Promise<void> {
     // docker_cleanup=false on a stop: Coolify's default runs a docker prune on the source host after the stop.
     const p = this.path(kind, uuid, `/${verb}`) + (verb === "stop" ? "?docker_cleanup=false" : "");
@@ -135,6 +191,21 @@ export class CoolifyControl {
     if (status >= 500 || status === 0) throw new ControlError("unreachable");
     throw new ControlError("rejected");
   }
+}
+
+/** The schedules of a list answer: uuid, a short display name (a task's name, a backup's frequency), enabled. A row that cannot be read is dropped. */
+function schedules(body: unknown): CoolifySchedule[] {
+  if (!Array.isArray(body)) throw new ControlError("bad-response");
+  const out: CoolifySchedule[] = [];
+  for (const r of body.slice(0, 200)) {
+    if (!r || typeof r !== "object") continue;
+    const x = r as { uuid?: unknown; name?: unknown; frequency?: unknown; enabled?: unknown };
+    if (typeof x.uuid !== "string" || !UUID_RE.test(x.uuid)) continue;
+    const label = typeof x.name === "string" && x.name ? x.name : typeof x.frequency === "string" ? x.frequency : "";
+    const enabled = x.enabled === true || x.enabled === 1;
+    out.push({ uuid: x.uuid, name: label.replace(/[^\x20-\x7e]/g, "").slice(0, 80), enabled });
+  }
+  return out;
 }
 
 const ALREADY_STOPPED_RE = /\balready\s+(stopped|exited)\b/i;
@@ -166,9 +237,9 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
   }
 
   /** Paced under Coolify's per-user limit; a 429 honours a bounded Retry-After; a token that keeps failing authorization is paused. */
-  async request(method: "GET" | "POST", path: string): Promise<ControlTransportResponse> {
+  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, boolean>): Promise<ControlTransportResponse> {
     try {
-      const res = await this.limits!.run(() => this.once(method, path));
+      const res = await this.limits!.run(() => this.once(method, path, body));
       return { status: res.status, body: res.body };
     } catch (e) {
       if (e instanceof RateLimitedError) return { status: 429, body: null };
@@ -179,7 +250,9 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
     }
   }
 
-  private once(method: "GET" | "POST", path: string): Promise<ControlTransportResponse & { retryAfter: string | null }> {
+  private once(method: "GET" | "POST" | "PATCH", path: string, payload?: Record<string, boolean>): Promise<ControlTransportResponse & { retryAfter: string | null }> {
+    // only booleans the hub built: nothing the remote said and no secret ever reaches the body
+    const sent = payload ? JSON.stringify(Object.fromEntries(Object.entries(payload).filter(([k, v]) => /^[a-z_]{1,40}$/.test(k) && typeof v === "boolean"))) : null;
     const url = new URL(`/api/v1${path}`, this.base);
     if (url.origin !== this.base.origin) return Promise.reject(new ControlError("rejected")); // defence in depth
     const doRequest = url.protocol === "https:" ? httpsRequest : httpRequest;
@@ -195,7 +268,11 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
         url,
         {
           method,
-          headers: { Accept: "application/json", Authorization: `Bearer ${this.token}`, ...(method === "POST" ? { "Content-Length": "0" } : {}) },
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${this.token}`,
+            ...(sent !== null ? { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(sent)) } : method === "POST" || method === "PATCH" ? { "Content-Length": "0" } : {}),
+          },
           lookup: guardedLookup,
           timeout: TIMEOUT_MS,
         },
@@ -234,7 +311,7 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
       const deadline = setTimeout(() => req.destroy(new Error("deadline")), DEADLINE_MS);
       req.on("timeout", () => req.destroy(new Error("timeout")));
       req.on("error", () => done(() => reject(new ControlError("unreachable"))));
-      req.end();
+      req.end(sent ?? undefined);
     });
   }
 }

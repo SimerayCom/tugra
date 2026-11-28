@@ -1,13 +1,42 @@
 import { CONTROL_ERROR_CODES, ControlError, CoolifyControl, coolifyRefOf, parseCoolifyStatus, type ControlTransportResponse, type CoolifyControlTransport } from "./coolify-control";
 
 class FakeTransport implements CoolifyControlTransport {
-  calls: Array<{ method: string; path: string }> = [];
+  calls: Array<{ method: string; path: string; body?: Record<string, boolean> }> = [];
   constructor(private readonly answer: (method: string, path: string) => ControlTransportResponse) {}
-  async request(method: "GET" | "POST", path: string): Promise<ControlTransportResponse> {
-    this.calls.push({ method, path });
+  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, boolean>): Promise<ControlTransportResponse> {
+    this.calls.push({ method, path, ...(body ? { body } : {}) });
     return this.answer(method, path);
   }
 }
+
+describe("the settings an in-place takeover switches off", () => {
+  it("reads git-push auto-deploy from the application's settings and switches it with the flag alone", async () => {
+    const tr = new FakeTransport((m) => (m === "GET" ? { status: 200, body: { uuid: "abc", settings: { is_auto_deploy_enabled: true } } } : { status: 200, body: {} }));
+    const c = new CoolifyControl(tr);
+    expect(await c.autoDeploy("abc")).toBe(true);
+    await c.setAutoDeploy("abc", false);
+    expect(tr.calls).toEqual([{ method: "GET", path: "/applications/abc" }, { method: "PATCH", path: "/applications/abc", body: { is_auto_deploy_enabled: false } }]);
+  });
+  it("lists scheduled tasks and backups (uuid, a short name, enabled; nothing else) and switches each by its uuid", async () => {
+    const tr = new FakeTransport((_m, p) => ({ status: 200, body: p.endsWith("/scheduled-tasks") ? [{ uuid: "t1", name: "report", command: "php artisan secret:thing", enabled: true }, { uuid: "../x", name: "bad", enabled: true }] : p.endsWith("/backups") ? [{ uuid: "b1", frequency: "0 3 * * *", enabled: 1, s3_storage_uuid: "s" }] : {} }));
+    const c = new CoolifyControl(tr);
+    expect(await c.scheduledTasks("application", "abc")).toEqual([{ uuid: "t1", name: "report", enabled: true }]);
+    expect(await c.databaseBackups("pg1")).toEqual([{ uuid: "b1", name: "0 3 * * *", enabled: true }]);
+    await c.setScheduledTask("service", "svc1", "t1", false);
+    await c.setDatabaseBackup("pg1", "b1", true);
+    expect(tr.calls.slice(-2)).toEqual([
+      { method: "PATCH", path: "/services/svc1/scheduled-tasks/t1", body: { enabled: false } },
+      { method: "PATCH", path: "/databases/pg1/backups/b1", body: { enabled: true } },
+    ]);
+    await expect(c.setScheduledTask("application", "abc", "../x", false)).rejects.toMatchObject({ code: "rejected" });
+  });
+  it("a token without write ability is `forbidden`; a Coolify without the endpoint is `not-found`", async () => {
+    const c403 = new CoolifyControl(new FakeTransport(() => ({ status: 403, body: { message: "secret detail" } })));
+    await expect(c403.setAutoDeploy("abc", false)).rejects.toMatchObject({ code: "forbidden", message: "forbidden" });
+    const c404 = new CoolifyControl(new FakeTransport(() => ({ status: 404, body: null })));
+    await expect(c404.scheduledTasks("application", "abc")).rejects.toMatchObject({ code: "not-found" });
+  });
+});
 
 describe("coolifyRefOf", () => {
   it("maps the importer itemRefs to a Coolify kind + uuid", () => {
