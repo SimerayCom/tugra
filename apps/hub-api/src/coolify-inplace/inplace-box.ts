@@ -8,7 +8,8 @@ import { buildProxyStopScript } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
-import type { AlignResult, CarryResult, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
+import { ControlError, type CoolifySchedule } from "../importer/sources/coolify-control";
+import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -54,6 +55,20 @@ export interface BoxDb {
   /** The command and the env Coolify's container runs with beyond its image's (default: a Redis with --appendonly, a Postgres with a -c setting). */
   coolifyCmd?: string[];
   coolifyEnv?: string[];
+  /** A public database: Coolify publishes this host port through its `<uuid>-proxy` nginx, and Tugra's record carries it as its host port. */
+  publicPort?: number;
+}
+
+/** Any other container on the box (a Coolify resource outside the move, a preview, a deploy helper, something that holds a volume). */
+export interface BoxStranger {
+  name: string;
+  running?: boolean;
+  managed?: boolean;
+  routed?: boolean;
+  preview?: boolean;
+  image?: string;
+  mounts?: Array<{ type: "volume" | "bind"; source: string; rw: boolean }>;
+  ports?: number[];
 }
 
 /** One container of a Coolify service on the box. */
@@ -98,6 +113,10 @@ interface Ctr {
   running: boolean;
   restart: string;
   mounts: NonNullable<BoxApp["mounts"]>;
+  /** What Coolify runs it as (the census's `coolify.type`), whether its proxy serves a domain from it, the host ports it publishes. */
+  ctype?: string;
+  routed?: boolean;
+  ports?: number[];
   repoDigests?: string[];
   version?: string;
   svc?: { itemRef: string; service: string; imageId: string; networks: Array<{ name: string; aliases: string[] }>; published: number; appId: string; noLabel: boolean };
@@ -202,7 +221,7 @@ export class Box implements InPlaceWorld {
 
   add(a: BoxApp): this {
     this.apps.push(a);
-    this.ctrs.set(a.ctrId, { name: a.ctrName, image: a.image, running: a.ctrRunning ?? true, restart: a.restart ?? "unless-stopped", mounts: a.mounts ?? [], repoDigests: a.repoDigests, version: a.version });
+    this.ctrs.set(a.ctrId, { name: a.ctrName, image: a.image, running: a.ctrRunning ?? true, restart: a.restart ?? "unless-stopped", mounts: a.mounts ?? [], repoDigests: a.repoDigests, version: a.version, ctype: "application", routed: !!a.host });
     this.images.add(a.image);
     for (const m of a.mounts ?? []) if (m.type === "volume") this.volumes.add(m.source);
     this.acme.add(a.host);
@@ -212,7 +231,8 @@ export class Box implements InPlaceWorld {
   addDb(d: BoxDb): this {
     this.dbs.push(d);
     const mounts = d.mounts ?? [{ type: "volume" as const, source: `${d.ctrName}-data`, dest: d.dataMount ?? "/var/lib/postgresql/data", rw: true }];
-    this.ctrs.set(d.ctrId, { name: d.ctrName, image: d.image, running: true, restart: d.restart ?? "unless-stopped", mounts, repoDigests: d.repoDigests, version: d.version });
+    this.ctrs.set(d.ctrId, { name: d.ctrName, image: d.image, running: true, restart: d.restart ?? "unless-stopped", mounts, repoDigests: d.repoDigests, version: d.version, ctype: "database" });
+    if (d.publicPort) this.ctrs.set(this.proxyIdOf(d), { name: `${d.itemRef.split(":")[2]}-proxy`, image: "nginx:stable-alpine", running: true, restart: "unless-stopped", mounts: [], ctype: "", ports: [d.publicPort] });
     this.images.add(d.image);
     for (const m of mounts) if (m.type === "volume") this.volumes.add(m.source);
     return this;
@@ -231,6 +251,8 @@ export class Box implements InPlaceWorld {
         repoDigests: m.repoDigests,
         version: m.version,
         svc: { itemRef: v.itemRef, service: m.service, imageId: m.imageId ?? `sha256:${H("e")}`, networks: m.networks ?? [], published: m.published ?? 0, appId: v.appId, noLabel: !!m.noLabel },
+        ctype: "service",
+        routed: v.hosts.length > 0,
       });
       this.images.add(m.image);
       for (const x of mounts) {
@@ -241,6 +263,159 @@ export class Box implements InPlaceWorld {
     for (const h of v.hosts) this.acme.add(h);
     this.netRows.set(v.appId, v.networks ?? []);
     return this;
+  }
+
+  // ───────────── the whole box: census, live clients, the guard, the pins ─────────────
+
+  /** Other containers on the box. */
+  strangers: BoxStranger[] = [];
+  /** The client addresses each Coolify database container sees (by container id). */
+  dbClients = new Map<string, string[]>();
+  censusFails = false;
+  /** The guard on the box: the uuids it keeps stopped, the names it stopped (with when), and whether it runs. */
+  guard: { uuids: string[]; running: boolean } | null = null;
+  guardHits: Array<{ at: string; name: string }> = [];
+  guardFails = false;
+  /** Coolify volumes kept in use by a Tugra pin, and pins that cannot be made. */
+  pins = new Set<string>();
+  failPins = false;
+  /** Things the box did that the takeover's own event list does not need to carry (the guard, the pins). */
+  hostEvents: string[] = [];
+  /** Tugra containers that do not stop when asked (a hung `docker stop`): the app ids. */
+  stuckTugra = new Set<string>();
+  /** Databases Tugra backs up on a schedule, the env key NAMES of apps, the notifications raised. */
+  backupOn = new Set<string>();
+  envKeys = new Map<string, string[] | null>();
+  notifications: Array<{ teamId: string; event: string; ctx: Record<string, unknown> }> = [];
+  /** Coolify's API as the takeover sees it (null: no token). */
+  api: FakeCoolifyApi | null = null;
+  private ips = new Map<string, string>();
+
+  proxyIdOf(d: BoxDb): string {
+    return sha(`proxy:${d.ctrId}`);
+  }
+  private ipOf(id: string): string {
+    if (!this.ips.has(id)) this.ips.set(id, `10.0.1.${this.ips.size + 2}`);
+    return this.ips.get(id) as string;
+  }
+  /** The address a container has on Coolify's network (what a database sees as its client's address). */
+  ipOfCtr(id: string): string {
+    return this.ipOf(id);
+  }
+  /** The address of the n-th other container. */
+  ipOfStranger(n: number): string {
+    return this.ipOf(sha(`stranger:${n}:${this.strangers[n].name}`));
+  }
+
+  /** Coolify deploys the app again (a git push, a Redeploy): a new container `<uuid>-<ts>` on the same data starts, and the old one is removed. The guard stops the new one at once when it keeps the app. */
+  coolifyRedeploy(a: BoxApp, newId: string, ts = "20261127T101010"): void {
+    const old = this.ctrs.get(a.ctrId)!;
+    const uuid = a.itemRef.split(":")[2];
+    const name = `${uuid}-${ts}`;
+    this.ctrs.set(newId, { ...old, name, running: true, restart: "unless-stopped" });
+    this.ctrs.delete(a.ctrId);
+    this.guardSees(newId);
+  }
+
+  /** Coolify starts a container again (a Start in Coolify): the guard stops it at once when it keeps that resource. */
+  coolifyStarts(id: string): void {
+    const c = this.ctrs.get(id)!;
+    c.running = true;
+    this.guardSees(id);
+  }
+
+  private guardSees(id: string): void {
+    const c = this.ctrs.get(id);
+    if (!c || !this.guard?.running) return;
+    if (this.guard.uuids.some((u) => c.name === u || c.name.startsWith(`${u}-`) || c.name.endsWith(`-${u}`))) {
+      c.running = false;
+      c.restart = "no";
+      this.guardHits.push({ at: "2026-11-27T10:10:10Z", name: c.name });
+      this.hostEvents.push(`guard:stopped:${c.name}`);
+    }
+  }
+
+  /** Every container of the box as the census prints it: Coolify's (from what it runs), Tugra's (from what the takeover started) and the others. */
+  private censusOut(): string {
+    const out: string[] = [];
+    const line = (id: string, name: string, running: boolean, image: string, restart: string, managed: boolean, ctype: string, pr: string, routed: boolean, mounts: Array<{ type: string; name: string; source: string; rw: boolean }>, ports: number[]) => {
+      out.push(`TUGRA_IP_BOX|${id}|/${name}|${running}|${image}|${restart}|${managed ? "true" : ""}|${ctype}|${pr}|${routed ? "true" : ""}|`);
+      for (const m of mounts) out.push(`TUGRA_IP_BOXM|${id}|${m.type}|${m.name}|${m.source}|${m.rw}`);
+      for (const p of ports) out.push(`TUGRA_IP_BOXP|${id}|${p}`);
+      out.push(`TUGRA_IP_BOXN|${id}|coolify|${this.ipOf(id)}|${name},`);
+    };
+    const vol = (v: string) => `/var/lib/docker/volumes/${v}/_data`;
+    for (const [id, c] of this.ctrs) line(id, c.name, c.running, c.image, c.restart, true, c.ctype ?? "", "", !!c.routed, c.mounts.map((m) => ({ type: m.type, name: m.type === "volume" ? m.source : "", source: m.type === "volume" ? vol(m.source) : m.source, rw: m.rw })), c.ports ?? []);
+    const aliasMounts = (prefix: string) => [...this.aliases.keys()].filter((t) => t.startsWith(prefix)).map((t) => ({ type: "volume", name: t, source: vol(t), rw: true }));
+    for (const appId of this.tugraRunning) line(sha(`tugra:${appId}`), `tugra_${appId}`, true, `tugra_${appId}:x`, "unless-stopped", false, "", "", false, aliasMounts(`tugra_appv_${appId}_`), []);
+    for (const id of this.tugraDbRunning) {
+      const d = this.dbs.find((x) => x.dbId === id);
+      line(sha(`tugra-db:${id}`), dbContainerName({ id }), true, d?.image ?? "postgres:16", "unless-stopped", false, "", "", false, aliasMounts(`tugra_dbv_${id}`), d?.publicPort ? [d.publicPort] : []);
+    }
+    for (const appId of this.tugraSvcRunning.keys()) {
+      const v = this.services.find((x) => x.appId === appId);
+      if (!v) continue;
+      for (const m of v.members) {
+        const mounts = [...this.svcAliases.entries()].filter(([, a]) => a.project === v.project).map(([to, a]) => (a.kind === "bind" ? { type: "bind", name: "", source: a.from, rw: true } : { type: "volume", name: to, source: vol(to), rw: true }));
+        line(sha(`tugra-svc:${appId}:${m.service}`), this.tugraSvcName(v, m.service), true, m.image, "unless-stopped", false, "", "", false, mounts, []);
+      }
+    }
+    this.strangers.forEach((x, n) => line(sha(`stranger:${n}:${x.name}`), x.name, x.running ?? true, x.image ?? "stranger:1", "unless-stopped", x.managed ?? true, "application", x.preview ? "1" : "", !!x.routed, (x.mounts ?? []).map((m) => ({ type: m.type, name: m.type === "volume" ? m.source : "", source: m.type === "volume" ? vol(m.source) : m.source, rw: m.rw })), x.ports ?? []));
+    for (const v of this.volumes) out.push(`TUGRA_IP_BOXV|${v}|${vol(v)}|`);
+    for (const [to, from] of this.aliases) out.push(`TUGRA_IP_BOXV|${to}|${vol(to)}|${vol(from)}`);
+    for (const [to, a] of this.svcAliases) if (a.kind === "volume") out.push(`TUGRA_IP_BOXV|${to}|${vol(to)}|${vol(a.from)}`);
+    out.push("TUGRA_IP_BOX_END");
+    return out.join("\n");
+  }
+
+  /** What the box answers to the scripts of the guard file (census, live clients, the guard, the pins), or null for any other script. */
+  private guardRoute(s: string): string | null {
+    if (s.includes("TUGRA_IP_BOX_END")) return this.censusFails ? "TUGRA_IP_BOX|FAIL" : this.censusOut();
+    if (s.includes("TUGRA_IP_DBCL_END")) {
+      const out: string[] = [];
+      for (const m of s.matchAll(/^clients '([0-9a-f]{64})'/gm)) {
+        for (const ip of this.dbClients.get(m[1]) ?? []) out.push(`TUGRA_IP_DBCL|${m[1]}|${ip}`);
+        out.push(`TUGRA_IP_DBCL_END|${m[1]}|${this.ctrs.has(m[1]) ? "ok" : "failed"}`);
+      }
+      return out.join("\n");
+    }
+    if (s.includes("TUGRA_IP_GHIT")) return [`TUGRA_IP_GUARD|${this.guard ? String(this.guard.running) : "absent"}`, ...(this.guard?.running ? this.guardHits.map((h) => `TUGRA_IP_GHIT|${h.at}|${h.name}`) : [])].join("\n");
+    if (s.includes("TUGRA_IP_GUARD") && s.includes("docker run -d --name tugra-coolify-guard")) {
+      if (this.guardFails) return "TUGRA_IP_GUARD|failed";
+      const loop = Buffer.from(/TUGRA_GUARD_B64='([A-Za-z0-9+/=]+)'/.exec(s)?.[1] ?? "", "base64").toString("utf8");
+      const pats = /^ {4}(.+)\) return 0 ;;$/m.exec(loop)?.[1] ?? "";
+      const uuids = [...new Set([...pats.matchAll(/'([A-Za-z0-9_-]+)'/g)].map((m) => m[1]))];
+      this.guard = { uuids, running: true };
+      this.hostEvents.push(`guard:on:${uuids.join(",")}`);
+      return "TUGRA_IP_GUARD|on";
+    }
+    if (s.includes("TUGRA_IP_GUARD") && s.includes("docker rm -f tugra-coolify-guard")) {
+      this.guard = null;
+      this.hostEvents.push("guard:off");
+      return "TUGRA_IP_GUARD|off";
+    }
+    if (s.includes("TUGRA_IP_PIN")) {
+      const out: string[] = [];
+      for (const m of s.matchAll(/^(pin|check|unpin) '([^']+)' '[^']+'$/gm)) {
+        const [, verb, v] = m;
+        if (!this.volumes.has(v)) out.push(`TUGRA_IP_PIN|${v}|absent`);
+        else if (verb === "pin") {
+          if (this.failPins) out.push(`TUGRA_IP_PIN|${v}|failed`);
+          else {
+            if (!this.pins.has(v)) this.hostEvents.push(`pin:${v}`);
+            this.pins.add(v);
+            out.push(`TUGRA_IP_PIN|${v}|ok`);
+          }
+        } else if (verb === "check") out.push(`TUGRA_IP_PIN|${v}|${this.pins.has(v) ? "ok" : "missing"}`);
+        else {
+          this.pins.delete(v);
+          this.hostEvents.push(`unpin:${v}`);
+          out.push(`TUGRA_IP_PIN|${v}|ok`);
+        }
+      }
+      return out.join("\n");
+    }
+    return null;
   }
 
   /** The Tugra container name docker compose gives a service of a project. */
@@ -264,6 +439,8 @@ export class Box implements InPlaceWorld {
     if (!app) return { status: 404, content: "404 page not found" };
     if (via === "coolify") return app.ctrId && this.ctrs.get(app.ctrId)?.running ? { status: 200, content: `page ${host}` } : { status: 502, content: "bad gateway" };
     if (!this.tugraRunning.has(app.appId)) return { status: 404, content: "404 page not found" };
+    // a container that is still coming up answers nothing yet: the proxy says bad gateway
+    if ((this.booting.get(app.appId) ?? 0) > 0) return { status: 502, content: "bad gateway" };
     return { status: 200, content: this.differs.has(host) ? `other ${host}` : `page ${host}` };
   }
   private answer(host: string, who: "coolify" | "tugra", n: number): { status: number; hash: string } {
@@ -302,6 +479,8 @@ export class Box implements InPlaceWorld {
   }
 
   private route(s: string): string {
+    const g = this.guardRoute(s);
+    if (g !== null) return g;
     if (s.includes("TUGRA_IP_APP_END")) return this.appReadyOut(s);
     if (s.includes("TUGRA_SWAP_END")) {
       return ["TUGRA_SWAP_ID=" + PROXY_ID, "TUGRA_SWAP_NAME=/coolify-proxy", "TUGRA_SWAP_IMAGE=traefik:v3.1", `TUGRA_SWAP_RESTART=${this.coolifyProxy.restart}`, `TUGRA_SWAP_RUNNING=${this.coolifyProxy.running}`, "TUGRA_SWAP_PORTS=80>80/tcp,443>443/tcp,", `TUGRA_SWAP_CONTROL_PLANE=${this.controlPlane}`, "TUGRA_SWAP_END"].join("\n");
@@ -433,6 +612,8 @@ export class Box implements InPlaceWorld {
         else {
           c.running = true;
           this.events.push(`coolify-ctr:start:${c.name}`);
+          // a guard still on the box would stop it again at once (the give-back must take it away first)
+          this.guardSees(id);
           out.push(`TUGRA_START\t${id}\tstarted`);
         }
       }
@@ -712,7 +893,7 @@ export class Box implements InPlaceWorld {
   }
   async database(id: string): Promise<WorldDatabase | null> {
     const d = this.dbs.find((x) => x.dbId === id);
-    return d ? { id, teamId: this.teamId, serverId: this.serverId, name: d.name, engine: d.engine, image: d.tugraImage ?? d.image, dataMount: d.dataMount ?? "/var/lib/postgresql/data", volumes: d.volumes ?? [] } : null;
+    return d ? { id, teamId: this.teamId, serverId: this.serverId, name: d.name, engine: d.engine, image: d.tugraImage ?? d.image, dataMount: d.dataMount ?? "/var/lib/postgresql/data", volumes: d.volumes ?? [], hostPort: d.publicPort ?? null } : null;
   }
   async databaseLogin(id: string): Promise<WorldLogin | null> {
     const d = this.dbs.find((x) => x.dbId === id);
@@ -752,6 +933,8 @@ export class Box implements InPlaceWorld {
     if (this.failDbStart.has(id)) return { ok: false };
     // two database containers on one data directory are never allowed to run at once
     if (this.ctrs.get(d.ctrId)!.running) throw new Error("two containers would share writable data");
+    // the host port Tugra's container publishes is taken while Coolify's public port proxy runs: `docker run -p` fails
+    if (d.publicPort && this.ctrs.get(this.proxyIdOf(d))?.running) return { ok: false };
     this.tugraDbRunning.add(id);
     this.events.push(`tugra-db:start:${id}`);
     return { ok: true };
@@ -839,6 +1022,11 @@ export class Box implements InPlaceWorld {
     return this.deployStates.get(id) ?? "unknown";
   }
   async stopApp(_u: string, appId: string): Promise<void> {
+    // a hung stop that still says nothing (the classic `docker stop ... || true`): the container keeps running
+    if (this.stuckTugra.has(appId)) {
+      this.stoppedApps.push(appId);
+      return;
+    }
     this.tugraRunning.delete(appId);
     this.tugraSvcRunning.delete(appId);
     this.stoppedApps.push(appId);
@@ -859,11 +1047,60 @@ export class Box implements InPlaceWorld {
     this.events.push(`exact:${target.kind}:${target.id}`);
     return this.exactAnswer;
   }
+  async coolifySettings(): Promise<CoolifySettingsPort | null> {
+    return this.api;
+  }
+  async databaseBackupOn(id: string): Promise<boolean> {
+    return this.backupOn.has(id);
+  }
+  async appEnvKeys(appId: string): Promise<string[] | null> {
+    return this.envKeys.has(appId) ? (this.envKeys.get(appId) ?? null) : [];
+  }
+  async notify(teamId: string, event: string, ctx: Record<string, unknown>): Promise<void> {
+    this.notifications.push({ teamId, event, ctx });
+  }
   async sleep(): Promise<void> {
     this.sleeps += 1;
     this.clock = new Date(this.clock.getTime() + 5_000);
   }
   now(): Date {
     return this.clock;
+  }
+}
+
+/** Coolify's API as a fake: what is on per resource, what a token may change, and every change made. */
+export class FakeCoolifyApi implements CoolifySettingsPort {
+  auto = new Map<string, boolean>();
+  tasks = new Map<string, CoolifySchedule[]>();
+  backups = new Map<string, CoolifySchedule[]>();
+  /** A token that may read but not change settings (`deploy` only): every write answers 403. */
+  readOnly = false;
+  calls: string[] = [];
+  private refuse(): void {
+    if (this.readOnly) throw new ControlError("forbidden");
+  }
+  async autoDeploy(uuid: string): Promise<boolean | null> {
+    return this.auto.get(uuid) ?? null;
+  }
+  async setAutoDeploy(uuid: string, on: boolean): Promise<void> {
+    this.refuse();
+    this.calls.push(`auto:${uuid}:${on}`);
+    this.auto.set(uuid, on);
+  }
+  async scheduledTasks(_k: "application" | "service", uuid: string): Promise<CoolifySchedule[]> {
+    return (this.tasks.get(uuid) ?? []).map((t) => ({ ...t }));
+  }
+  async setScheduledTask(_k: "application" | "service", uuid: string, task: string, enabled: boolean): Promise<void> {
+    this.refuse();
+    this.calls.push(`task:${uuid}:${task}:${enabled}`);
+    for (const t of this.tasks.get(uuid) ?? []) if (t.uuid === task) t.enabled = enabled;
+  }
+  async databaseBackups(uuid: string): Promise<CoolifySchedule[]> {
+    return (this.backups.get(uuid) ?? []).map((t) => ({ ...t }));
+  }
+  async setDatabaseBackup(uuid: string, backup: string, enabled: boolean): Promise<void> {
+    this.refuse();
+    this.calls.push(`backup:${uuid}:${backup}:${enabled}`);
+    for (const t of this.backups.get(uuid) ?? []) if (t.uuid === backup) t.enabled = enabled;
   }
 }

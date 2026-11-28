@@ -176,7 +176,7 @@ describe("InPlaceWorldService", () => {
   it("database reads the engine, the image Tugra runs it on, the data mount and the declared extra volumes", async () => {
     const { w, prisma } = make();
     prisma.database.findUnique.mockResolvedValue({ id: "d1", teamId: "t", serverId: "s", name: "main", engine: "POSTGRES", version: "16", image: null, pgParentMount: false, volumes: [{ name: "ext", path: "/ext" }, { bad: 1 }] });
-    expect(await w.database("d1")).toEqual({ id: "d1", teamId: "t", serverId: "s", name: "main", engine: "POSTGRES", image: "postgres:16", dataMount: "/var/lib/postgresql/data", volumes: [{ name: "ext", path: "/ext" }] });
+    expect(await w.database("d1")).toEqual({ id: "d1", teamId: "t", serverId: "s", name: "main", engine: "POSTGRES", image: "postgres:16", dataMount: "/var/lib/postgresql/data", volumes: [{ name: "ext", path: "/ext" }], hostPort: null });
   });
   it("a database is started and stopped through the database service, and only a RUNNING provision is ok", async () => {
     const { w, databases, prisma, agentWs } = make();

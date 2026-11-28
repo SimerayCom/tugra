@@ -17,6 +17,7 @@ import { buildScanScript, classifyScan, listHash, parseScan, removable, ScanErro
 import { DnsLookupService } from "../dns/dns-lookup.service";
 import { NetProbe } from "../cutover/net-probe";
 import { checkTraffic } from "./traffic-check";
+import { aliasedVolumes, buildBoxCensusScript, buildPinScript, parseBoxCensus, parsePins } from "../coolify-inplace/inplace-guard";
 import { buildRemoveScript, parseRemoveOutput } from "./remnant-remove";
 import type { ConfirmInput } from "./dto";
 
@@ -50,6 +51,9 @@ const remnantsOf = (row: CoolifyCleanup): CleanupRemnant[] => (Array.isArray(row
  * work is a signed script under the `coolify_cleanup` capability, which the hub grants for the duration of each call and takes away again.
  * Team OWNER only; every step is audited with names and counts, never a value.
  */
+/** The cleanup stopped before removing anything: a Coolify volume Tugra runs on could not be pinned. */
+class PinRefused extends Error {}
+
 @Injectable()
 export class CoolifyCleanupService {
   private readonly log = new Logger(CoolifyCleanupService.name);
@@ -191,7 +195,14 @@ export class CoolifyCleanupService {
     let after: CleanupRemnant[] | null = null;
     let failureCode: string | null = null;
     try {
+      // Tugra may run on aliases of Coolify's volumes (an in-place takeover): once Coolify's containers are removed, nothing else would keep those volumes
+      // in use, and Coolify's cleanup or "Delete volumes" would delete the data under Tugra. Every such volume gets its pin (kept in use) FIRST; one that
+      // cannot be pinned stops the cleanup before anything is removed.
       const out = await this.withCapability(serverId, async () => {
+        if (items.some((i) => i.kind === "container") && !(await this.pinAliased(serverId))) {
+          failureCode = "volume_pin_failed";
+          throw new PinRefused();
+        }
         const removal = items.length ? await this.agentWs.sendCommand(serverId, onHostNamespaces(buildRemoveScript(items), { deadlineSec: REMOVE_DEADLINE_SEC }), CAPABILITY, REMOVE_TIMEOUT_MS) : { exitCode: 0, output: "TUGRA_CU_DONE" };
         const verify = await this.agentWs.sendCommand(serverId, onHostNamespaces(buildScanScript(), { deadlineSec: SCAN_DEADLINE_SEC }), CAPABILITY, SCAN_TIMEOUT_MS);
         return { removal, verify };
@@ -206,8 +217,10 @@ export class CoolifyCleanupService {
       // it waits for the next look.
       else if (left.length > 0) failureCode = "recheck";
     } catch (e) {
-      failureCode = e instanceof ScanError ? "scan_unreadable" : "agent_error";
-      this.log.warn(`cleanup removal failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+      if (!(e instanceof PinRefused)) {
+        failureCode = e instanceof ScanError ? "scan_unreadable" : "agent_error";
+        this.log.warn(`cleanup removal failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+      }
     }
     const done = failureCode === null;
     await this.prisma.coolifyCleanup.update({
@@ -227,6 +240,20 @@ export class CoolifyCleanupService {
   }
 
   // ───────────────────────────── internals ─────────────────────────────
+
+  /** Pin every Coolify volume an alias on the box points into (see `inplace-guard`). True when each one is pinned (or there is none). */
+  private async pinAliased(serverId: string): Promise<boolean> {
+    try {
+      const census = parseBoxCensus((await this.agentWs.sendCommand(serverId, onHostNamespaces(buildBoxCensusScript(), { deadlineSec: SCAN_DEADLINE_SEC }), CAPABILITY, SCAN_TIMEOUT_MS)).output);
+      if (!census) return false;
+      const vols = aliasedVolumes(census);
+      if (vols.length === 0) return true;
+      const res = parsePins((await this.agentWs.sendCommand(serverId, onHostNamespaces(buildPinScript(vols), { deadlineSec: SCAN_DEADLINE_SEC }), CAPABILITY, SCAN_TIMEOUT_MS)).output, vols);
+      return !!res && vols.every((v) => res.get(v) === "ok");
+    } catch {
+      return false;
+    }
+  }
 
   /**
    * Nothing may be removed from Coolify while something can still need it: a guided run that holds the server (it may still undo or give

@@ -4,7 +4,7 @@
  * runs a script itself. The run's own typed confirmations (the VERIFY approval, the PONR) stand in for the server name the standalone
  * takeover asks for, so the port has no `confirm`. Names, ids, counts and codes only.
  */
-import type { TakeoverFailureCode, TakeoverItemView, TakeoverStatus } from "@tugra/shared";
+import type { TakeoverCoolifySideView, TakeoverFailureCode, TakeoverItemView, TakeoverStatus } from "@tugra/shared";
 import type { CoolifyProxySnapshot } from "../migration-runs/steps/cutover/proxy-swap";
 import type { SwapGate } from "./inplace-plan";
 
@@ -27,6 +27,8 @@ export interface RunTakeoverState {
   /** Coolify's proxy as it was found (identity and restart policy, no environment) and the bind Tugra's proxy had: what the run's swap record keeps. */
   proxy: CoolifyProxySnapshot;
   bindBefore: string;
+  /** What was switched off on Coolify's side, and what on the box blocks the switch (by name). */
+  coolifySide?: TakeoverCoolifySideView;
 }
 
 export interface InPlaceRunPort {

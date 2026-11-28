@@ -1,0 +1,536 @@
+/**
+ * Never two writers (Coolify hub takeover, lane F): what the in-place takeover reads of the WHOLE server before and around the switch, and
+ * what it leaves on the box so Coolify can never start a second copy of a moved resource.
+ *
+ *  - the census: every container (any state) with its Coolify labels, mounts, published host ports and network addresses, and every volume
+ *    with the directory it is an alias of. Read-only. The judgments below answer from it: who else holds the data Tugra is about to start on,
+ *    which Coolify containers on the box the switch would leave without their address or their database, which container holds a host port;
+ *  - the live clients of a Coolify database (peer addresses only, read inside its container with its own login, like the fingerprint);
+ *  - the guard: one small container of the agent's own image (never pulled) that stops any Coolify container of a moved resource the moment
+ *    it starts (a git push deploy, a Start or Redeploy in Coolify) and writes the NAME down for the hub to raise an alert. It only ever runs
+ *    `docker update --restart=no` and `docker stop`; it is removed before the give-back starts Coolify's containers again;
+ *  - the pins: a created, never started Tugra container that mounts a Coolify volume BY NAME, so Docker counts the volume as used for as long
+ *    as Tugra's alias of it exists. Coolify's cleanup (`docker volume prune -af`) and its "Delete volumes" (`docker volume rm -f`) then
+ *    refuse it instead of deleting the directory under a running Tugra database.
+ *
+ * Every value that reaches a shell is validated first and then single-quoted. Environment values are never read (`.Config.Env` is never
+ * asked for); nothing here prints a secret. The only containers this file removes are its own (the guard, a pin), by name AND label.
+ */
+import { createHash } from "node:crypto";
+import { shq } from "../deploy/deploy-script";
+import { containerNameMatches } from "../migration-runs/steps/data/source-control/source-scripts";
+import type { CoolifyResourceKind } from "../importer/sources/coolify-control";
+import type { FingerprintEngine, InPlaceRestartPolicy, RecordedCtr } from "./inplace-scripts";
+
+export const GUARD_MARK = {
+  box: "TUGRA_IP_BOX",
+  mount: "TUGRA_IP_BOXM",
+  port: "TUGRA_IP_BOXP",
+  net: "TUGRA_IP_BOXN",
+  vol: "TUGRA_IP_BOXV",
+  end: "TUGRA_IP_BOX_END",
+  guard: "TUGRA_IP_GUARD",
+  hit: "TUGRA_IP_GHIT",
+  pin: "TUGRA_IP_PIN",
+  client: "TUGRA_IP_DBCL",
+  clientEnd: "TUGRA_IP_DBCL_END",
+} as const;
+
+/** The guard's container and its state volume (one per server: only one takeover holds a server at a time). */
+export const GUARD_NAME = "tugra-coolify-guard";
+export const GUARD_STATE_VOLUME = "tugra-coolify-guard-state";
+const GUARD_ROLE = "coolify-guard";
+const PIN_ROLE = "volume-pin";
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
+const VOL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
+const PATH_RE = /^\/[\x21-\x7e]{0,500}$/;
+const UUID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const IP_RE = /^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]{2,39}$/;
+const POLICIES = ["no", "always", "unless-stopped", "on-failure"] as const;
+const TAKEOVER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+const cut = (out: string): boolean => out.includes("…(truncated)");
+
+// ───────────────────────────── the census ─────────────────────────────
+
+export interface BoxCtr {
+  id: string;
+  name: string;
+  running: boolean;
+  image: string;
+  restart: InPlaceRestartPolicy;
+  /** `coolify.managed=true`. */
+  managed: boolean;
+  /** `coolify.type` (application, database, service), empty when none. */
+  ctype: string;
+  /** A preview deployment (`coolify.pullRequestId` set and not 0). */
+  preview: boolean;
+  /** The container has proxy routing labels (Traefik or Caddy): Coolify's proxy serves a domain from it. */
+  routed: boolean;
+  /** `volume` mounts carry the volume name, `bind` mounts the host path. */
+  mounts: Array<{ type: "volume" | "bind" | "other"; name: string; source: string; rw: boolean }>;
+  ports: number[];
+  nets: Array<{ net: string; ip: string; aliases: string[] }>;
+}
+export interface BoxVolume {
+  name: string;
+  mountpoint: string;
+  /** The `device` option of a local bind volume (an alias: the directory it stands for); empty for a plain volume. */
+  device: string;
+}
+export interface BoxCensus {
+  ctrs: BoxCtr[];
+  volumes: Map<string, BoxVolume>;
+}
+
+/**
+ * Read-only: every container of the server (any state) and every volume. Names, ids, labels the takeover needs (never all of them), mounts,
+ * published host ports, network addresses and aliases. No environment, no command line.
+ */
+export function buildBoxCensusScript(): string {
+  const M = GUARD_MARK;
+  const label = (k: string) => `{{index .Config.Labels "${k}"}}`;
+  const ctrFmt = [
+    `${M.box}|{{.Id}}|{{.Name}}|{{.State.Running}}|{{.Config.Image}}|{{.HostConfig.RestartPolicy.Name}}|${label("coolify.managed")}|${label("coolify.type")}|${label("coolify.pullRequestId")}|${label("traefik.enable")}|{{if index .Config.Labels "caddy_0"}}caddy{{end}}{{"\\n"}}`,
+    `{{range .Mounts}}${M.mount}|{{$.Id}}|{{.Type}}|{{.Name}}|{{.Source}}|{{.RW}}{{"\\n"}}{{end}}`,
+    `{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}${M.port}|{{$.Id}}|{{.HostPort}}{{"\\n"}}{{end}}{{end}}`,
+    `{{range $n, $s := .NetworkSettings.Networks}}${M.net}|{{$.Id}}|{{$n}}|{{$s.IPAddress}}|{{join $s.Aliases ","}}{{"\\n"}}{{end}}`,
+  ].join("");
+  return [
+    "set -u",
+    `ids=$(docker ps -aq --no-trunc 2>/dev/null) || { echo "${M.box}|FAIL"; exit 0; }`,
+    `if [ -n "$ids" ]; then docker inspect -f '${ctrFmt}' $ids 2>/dev/null || { echo "${M.box}|FAIL"; exit 0; }; fi`,
+    `vols=$(docker volume ls -q 2>/dev/null) || { echo "${M.box}|FAIL"; exit 0; }`,
+    `if [ -n "$vols" ]; then docker volume inspect -f '${M.vol}|{{.Name}}|{{.Mountpoint}}|{{index .Options "device"}}' $vols 2>/dev/null || { echo "${M.box}|FAIL"; exit 0; }; fi`,
+    `echo ${M.end}`,
+    "",
+  ].join("\n");
+}
+
+/** Parse the census. `null` for a cut or failed read: nothing is then judged safe. A line that fails a check is dropped. */
+export function parseBoxCensus(out: string): BoxCensus | null {
+  if (cut(out)) return null;
+  const lines = out.split(/\r?\n/).map((l) => l.replace(/\r$/, ""));
+  if (!lines.includes(GUARD_MARK.end) || lines.includes(`${GUARD_MARK.box}|FAIL`)) return null;
+  const byId = new Map<string, BoxCtr>();
+  const volumes = new Map<string, BoxVolume>();
+  for (const l of lines) {
+    const f = l.split("|");
+    if (f[0] !== GUARD_MARK.box) continue;
+    // a container line that cannot be read makes the whole census unreadable: a container nobody could see is never judged harmless
+    if (f.length !== 11 || !HEX64.test(f[1])) return null;
+    {
+      const [, id, rawName, running, image, restart, managed, ctype, pr, traefik, caddy] = f;
+      const name = rawName.replace(/^\//, "");
+      if (!NAME_RE.test(name)) return null;
+      byId.set(id, {
+        id,
+        name,
+        running: running === "true",
+        image: IMAGE_RE.test(image) ? image : "",
+        restart: ((POLICIES as readonly string[]).includes(restart) ? restart : "no") as InPlaceRestartPolicy,
+        managed: managed === "true",
+        ctype: /^[a-z]{1,20}$/.test(ctype) ? ctype : "",
+        preview: /^[1-9][0-9]{0,8}$/.test(pr),
+        routed: traefik === "true" || caddy === "caddy",
+        mounts: [],
+        ports: [],
+        nets: [],
+      });
+    }
+  }
+  for (const l of lines) {
+    const f = l.split("|");
+    const c = byId.get(f[1] ?? "");
+    if (f[0] === GUARD_MARK.mount && f.length === 6 && c) {
+      const t = f[2] === "volume" || f[2] === "bind" ? f[2] : "other";
+      if (t === "volume" && !VOL_RE.test(f[3])) continue;
+      if (f[4] && !PATH_RE.test(f[4])) continue;
+      // a mount whose access cannot be read counts as writable
+      c.mounts.push({ type: t, name: t === "volume" ? f[3] : "", source: f[4], rw: f[5] !== "false" });
+    } else if (f[0] === GUARD_MARK.port && f.length === 3 && c && /^\d{1,5}$/.test(f[2])) {
+      const p = Number(f[2]);
+      if (p > 0 && p < 65536 && !c.ports.includes(p)) c.ports.push(p);
+    } else if (f[0] === GUARD_MARK.net && f.length === 5 && c && NAME_RE.test(f[2])) {
+      c.nets.push({ net: f[2], ip: IP_RE.test(f[3]) ? f[3] : "", aliases: f[4].split(",").filter((a) => NAME_RE.test(a)) });
+    } else if (f[0] === GUARD_MARK.vol && f.length === 4 && VOL_RE.test(f[1])) {
+      volumes.set(f[1], { name: f[1], mountpoint: PATH_RE.test(f[2]) ? f[2] : "", device: PATH_RE.test(f[3]) ? f[3] : "" });
+    }
+  }
+  return { ctrs: [...byId.values()], volumes };
+}
+
+/**
+ * The running containers (other than the `expected` ones) that WRITE to the data of these Coolify volumes or host folders: a container that mounts the volume
+ * by name, one that mounts any alias of it (a local bind volume whose device is the volume's directory, Tugra's or anyone's), and one that
+ * bind-mounts the directory itself or the host folder. Names, sorted.
+ */
+export function holdersOf(census: BoxCensus, data: { volumes: readonly string[]; binds: readonly string[] }, expected: (c: BoxCtr) => boolean = () => false): string[] {
+  const dirs = new Set<string>();
+  for (const v of data.volumes) {
+    const mp = census.volumes.get(v)?.mountpoint;
+    if (mp) dirs.add(mp);
+  }
+  const names = new Set(data.volumes);
+  for (const vol of census.volumes.values()) if (vol.device && dirs.has(vol.device)) names.add(vol.name);
+  const paths = new Set([...data.binds, ...dirs]);
+  const out = new Set<string>();
+  for (const c of census.ctrs) {
+    if (!c.running || expected(c)) continue;
+    // a writer: a read-only mount never makes a second writer
+    if (c.mounts.some((m) => m.rw && ((m.type === "volume" && names.has(m.name)) || (m.type === "bind" && (paths.has(m.source) || [...paths].some((p) => m.source.startsWith(`${p}/`))))))) out.add(c.name);
+  }
+  return [...out].sort();
+}
+
+/** Who publishes this host port, other than `except` (names). */
+export function portHolders(census: BoxCensus, port: number, except: ReadonlySet<string> = new Set()): string[] {
+  return census.ctrs.filter((c) => c.running && !except.has(c.id) && !except.has(c.name) && c.ports.includes(port)).map((c) => c.name);
+}
+
+/** Coolify's own containers (its proxy, its control plane, its agents): never a resource of the owner's. */
+const COOLIFY_INFRA = new Set(["coolify-proxy", "coolify", "coolify-db", "coolify-redis", "coolify-realtime", "coolify-sentinel", "coolify-log-drain", "coolify-testing-host"]);
+const isHelper = (c: BoxCtr): boolean => /(^|\/)coollabsio\/coolify-helper(:|@|$)/.test(c.image);
+const isInfra = (c: BoxCtr): boolean => COOLIFY_INFRA.has(c.name) || /(^|\/)coollabsio\/(sentinel|coolify)(:|@|$)/.test(c.image);
+
+/** One Coolify resource of the takeover, as the census matches containers to it. */
+export interface CensusItem {
+  itemRef: string;
+  name: string;
+  uuid: string;
+  kind: CoolifyResourceKind;
+  containerPrefix?: string;
+  /** Part of the switch (not left out). */
+  active: boolean;
+}
+
+/** Which item a Coolify container belongs to (by name, the way the freeze matches them; a database's public proxy `<uuid>-proxy` too). */
+export function itemOfCtr(name: string, items: readonly CensusItem[]): CensusItem | null {
+  for (const i of items) {
+    if (!i.uuid) continue;
+    if (containerNameMatches(name, i.uuid, i.kind, i.containerPrefix ? [i.containerPrefix] : [])) return i;
+    if (i.kind === "database" && name === `${i.uuid}-proxy`) return i;
+  }
+  return null;
+}
+
+/**
+ * The Coolify containers on the box the switch would leave behind with no address: a running container Coolify serves a domain from (it has
+ * routing labels) that belongs to no item of this takeover, a preview deployment (of any app: Coolify's proxy stops for all of them), and a
+ * deploy that runs right now (its helper). Left-out items are not here: the review already names each and asks for the owner's word.
+ */
+export function strandedCoolify(census: BoxCensus, items: readonly CensusItem[]): Array<{ name: string; reason: "not_moved" | "preview" | "deploying" }> {
+  const out: Array<{ name: string; reason: "not_moved" | "preview" | "deploying" }> = [];
+  for (const c of census.ctrs) {
+    if (!c.running || !c.managed || c.name.startsWith("tugra")) continue;
+    if (isHelper(c)) {
+      out.push({ name: c.name, reason: "deploying" });
+      continue;
+    }
+    if (isInfra(c)) continue;
+    if (c.preview || /-pr-[0-9]+$/.test(c.name)) {
+      if (c.routed) out.push({ name: c.name, reason: "preview" });
+      continue;
+    }
+    if (!itemOfCtr(c.name, items) && c.routed) out.push({ name: c.name, reason: "not_moved" });
+  }
+  return out;
+}
+
+/** The container behind a network address on this box (any network), or null (a client from the host or from outside). */
+export function ctrOfIp(census: BoxCensus, ip: string): BoxCtr | null {
+  return census.ctrs.find((c) => c.nets.some((n) => n.ip === ip)) ?? null;
+}
+
+/** The network aliases a container answers to (besides its name), deduplicated. */
+export const aliasesOf = (c: BoxCtr): string[] => [...new Set(c.nets.flatMap((n) => n.aliases))].filter((a) => a !== c.name && !/^[0-9a-f]{12}$/.test(a));
+
+/** The public port proxy Coolify runs for a database (`<uuid>-proxy`, compose project `proxy`), when there is one. */
+export function dbProxyOf(census: BoxCensus, uuid: string): (RecordedCtr & { restart: InPlaceRestartPolicy; running: boolean; ports: number[] }) | null {
+  if (!UUID_RE.test(uuid)) return null;
+  const c = census.ctrs.find((x) => x.name === `${uuid}-proxy` && x.managed !== false);
+  return c && c.image ? { id: c.id, name: c.name, image: c.image, restart: c.restart, running: c.running, ports: c.ports } : null;
+}
+
+// ───────────────────────────── live clients of a database ─────────────────────────────
+
+/**
+ * The peer addresses of every live client session of each database, read INSIDE Coolify's container with the login the container itself was
+ * started with (never a value the hub knows): Postgres `pg_stat_activity`, MySQL / MariaDB the process list, the redis family `CLIENT LIST`,
+ * mongo `currentOp`. Addresses only (never a user, a query or a value); the probe's own session and the container's own address are left out.
+ * Prints `TUGRA_IP_DBCL|<id>|<ip>` per client and `TUGRA_IP_DBCL_END|<id>|ok|failed` per database.
+ */
+export function buildDbClientsScript(targets: ReadonlyArray<{ ctr: RecordedCtr; engine: FingerprintEngine }>): string {
+  for (const t of targets) if (!HEX64.test(t.ctr.id) || !NAME_RE.test(t.ctr.name) || !IMAGE_RE.test(t.ctr.image)) throw new Error("inplace: invalid recorded container");
+  const M = GUARD_MARK;
+  const pg = `set -- $(hostname -i 2>/dev/null); H="\${1:-$(hostname)}"; PGPASSWORD="\${POSTGRES_PASSWORD:-}"; if [ -z "$PGPASSWORD" ] && [ -n "\${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE" 2>/dev/null); fi; export PGPASSWORD; U="\${POSTGRES_USER:-postgres}"; psql -X -q -At -h "$H" -U "$U" -d "\${POSTGRES_DB:-$U}" -c "select host(client_addr) from pg_stat_activity where client_addr is not null and pid <> pg_backend_pid()"`;
+  const my = `C=$(command -v mariadb || command -v mysql) || exit 127; MP="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; if [ -z "$MP" ]; then F="\${MARIADB_ROOT_PASSWORD_FILE:-\${MYSQL_ROOT_PASSWORD_FILE:-}}"; [ -n "$F" ] && MP=$(cat "$F" 2>/dev/null); fi; echo "select substring_index(host, char(58), 1) from information_schema.processlist where id <> connection_id()" | "$C" -uroot -p"$MP" -N -B`;
+  const redis = `p="\${REDIS_PASSWORD:-\${KEYDB_PASSWORD:-\${DRAGONFLY_PASSWORD:-}}}"; export REDISCLI_AUTH="$p"; C=$(command -v redis-cli || command -v keydb-cli) || exit 127; "$C" client list | tr " " "\\n" | sed -n "s/^addr=\\(.*\\):[0-9]*$/\\1/p"`;
+  const mongo = `set --; if [ -n "\${MONGO_INITDB_ROOT_PASSWORD:-}" ]; then set -- -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin; fi; S=$(command -v mongosh || command -v mongo) || exit 127; "$S" --quiet "$@" --eval "db.currentOp(true).inprog.forEach(function(o){ if (o.client) print(o.client.split(String.fromCharCode(58))[0]) })"`;
+  return [
+    "set -u",
+    'ident() { cur="$(docker inspect -f \'{{.Name}}|{{.Config.Image}}\' "$1" 2>/dev/null)" || return 2; [ "$cur" = "/$2|$3" ] || return 1; return 0; }',
+    "clients() {",
+    `  ident "$1" "$2" "$3" || { printf '${M.clientEnd}|%s|failed\\n' "$1"; return; }`,
+    `  self=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" 2>/dev/null)`,
+    '  case "$4" in',
+    `    POSTGRES) o=$(docker exec "$1" sh -c '${pg}' 2>/dev/null) ;;`,
+    `    MYSQL|MARIADB) o=$(docker exec -i "$1" sh -c '${my}' 2>/dev/null) ;;`,
+    `    REDIS|KEYDB|DRAGONFLY) o=$(docker exec "$1" sh -c '${redis}' 2>/dev/null) ;;`,
+    `    MONGO) o=$(docker exec "$1" sh -c '${mongo}' 2>/dev/null) ;;`,
+    "    *) false ;;",
+    "  esac",
+    `  [ $? -eq 0 ] || { printf '${M.clientEnd}|%s|failed\\n' "$1"; return; }`,
+    '  printf "%s\\n" "$o" | sort -u | while IFS= read -r ip; do',
+    '    case "$ip" in ""|127.0.0.1|::1|localhost) continue ;; esac',
+    '    case " $self " in *" $ip "*) continue ;; esac',
+    `    printf '${M.client}|%s|%s\\n' "$1" "$ip"`,
+    "  done",
+    `  printf '${M.clientEnd}|%s|ok\\n' "$1"`,
+    "}",
+    ...targets.map((t) => `clients ${shq(t.ctr.id)} ${shq(t.ctr.name)} ${shq(t.ctr.image)} ${shq(t.engine)}`),
+    "",
+  ].join("\n");
+}
+
+/** Per database id: the client addresses, or `null` when they could not be read (never "no clients"). */
+export function parseDbClients(out: string, ids: readonly string[]): Map<string, string[] | null> {
+  const res = new Map<string, string[] | null>();
+  if (cut(out)) {
+    for (const id of ids) res.set(id, null);
+    return res;
+  }
+  const want = new Set(ids);
+  const ips = new Map<string, string[]>();
+  const done = new Map<string, boolean>();
+  for (const l of out.split(/\r?\n/)) {
+    const f = l.split("|");
+    if (f[0] === GUARD_MARK.client && f.length === 3 && want.has(f[1]) && IP_RE.test(f[2])) ips.set(f[1], [...new Set([...(ips.get(f[1]) ?? []), f[2]])]);
+    else if (f[0] === GUARD_MARK.clientEnd && f.length === 3 && want.has(f[1])) done.set(f[1], f[2] === "ok");
+  }
+  for (const id of ids) res.set(id, done.get(id) === true ? (ips.get(id) ?? []).slice(0, 200) : null);
+  return res;
+}
+
+// ───────────────────────────── the guard ─────────────────────────────
+
+/** What the guard keeps stopped: the uuids of the moved resources and the custom container prefixes of moved apps. */
+export interface GuardSpec {
+  uuids: readonly string[];
+  prefixes?: readonly string[];
+}
+
+function assertGuard(spec: GuardSpec): void {
+  if (spec.uuids.length === 0 || spec.uuids.length > 500) throw new Error("inplace: guard needs between 1 and 500 resources");
+  for (const u of spec.uuids) if (!UUID_RE.test(u)) throw new Error("inplace: invalid uuid");
+  for (const p of spec.prefixes ?? []) if (!UUID_RE.test(p)) throw new Error("inplace: invalid prefix");
+}
+
+/**
+ * The loop the guard runs (bash, inside its container, with the docker socket). A container counts as Coolify's copy of a moved resource when
+ * it carries `coolify.managed=true` and its name is the resource's (`<uuid>`, `<uuid>-<anything>`: a deploy, a public port proxy, a preview;
+ * `<x>-<uuid>`: a service's part; `<prefix>-<digits>`: an app with a custom name prefix). Anything named `tugra*` is never touched. Such a
+ * container is given restart policy `no` and stopped, and its NAME is written down once per start. A full look runs every 20 s besides each
+ * start event, so an event missed while the daemon restarted is still caught.
+ */
+export function guardLoop(spec: GuardSpec, takeoverId: string): string {
+  assertGuard(spec);
+  if (!TAKEOVER_ID_RE.test(takeoverId)) throw new Error("inplace: invalid takeover id");
+  const hits = `/state/hits-${takeoverId}`;
+  // the names are validated (letters, digits, `_`, `-`) and quoted; the glob parts stay outside the quotes so they still match
+  const pats = [...spec.uuids.flatMap((u) => [shq(u), `${shq(u)}-*`, `*-${shq(u)}`]), ...(spec.prefixes ?? []).map((p) => `${shq(p)}-[0-9]*`)];
+  return [
+    "set -u",
+    "mkdir -p /state",
+    "moved() {",
+    '  case "$1" in tugra*) return 1 ;; esac',
+    '  case "$1" in',
+    `    ${pats.join("|")}) return 0 ;;`,
+    "  esac",
+    "  return 1",
+    "}",
+    "block() {",
+    '  docker update --restart=no "$1" >/dev/null 2>&1',
+    `  if docker stop -t 30 "$1" >/dev/null 2>&1; then printf "%s|%s\\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" >> ${hits}; fi`,
+    "}",
+    "sweep() {",
+    "  docker ps --no-trunc --filter label=coolify.managed=true --format '{{.ID}}|{{.Names}}' 2>/dev/null | while IFS='|' read -r id name; do",
+    '    moved "$name" && block "$id" "$name"',
+    "  done",
+    "}",
+    "( while :; do sweep; sleep 20; done ) &",
+    "while :; do",
+    "  docker events --filter type=container --filter event=start --filter label=coolify.managed=true --format '{{.ID}}' 2>/dev/null | while read -r _; do sweep; done",
+    "  sleep 2",
+    "done",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Put the guard on the box (replacing an older one): the agent's OWN image, never pulled, no network, the docker socket and a small state
+ * volume. Restarts with the box. Prints `TUGRA_IP_GUARD|on` once it runs, else `failed` (or `noimage`).
+ */
+export function buildGuardInstallScript(spec: GuardSpec, takeoverId: string): string {
+  const loop = Buffer.from(guardLoop(spec, takeoverId), "utf8").toString("base64");
+  const M = GUARD_MARK.guard;
+  return [
+    "set -u",
+    'IMG="${TUGRA_AGENT_IMAGE:-}"',
+    `[ -n "$IMG" ] || { echo "${M}|noimage"; exit 0; }`,
+    `old=$(docker inspect -f '{{index .Config.Labels "tugra.role"}}' ${GUARD_NAME} 2>/dev/null) && [ "$old" = ${shq(GUARD_ROLE)} ] && docker rm -f ${GUARD_NAME} >/dev/null 2>&1`,
+    `docker run -d --name ${GUARD_NAME} --pull never --restart unless-stopped --network none --label tugra.role=${GUARD_ROLE} --label tugra.takeover=${shq(takeoverId)} \\`,
+    `  -v /var/run/docker.sock:/var/run/docker.sock -v ${GUARD_STATE_VOLUME}:/state -e TUGRA_GUARD_B64='${loop}' --entrypoint bash "$IMG" \\`,
+    `  -c 'printf %s "$TUGRA_GUARD_B64" | base64 -d > /tmp/guard.sh; exec bash /tmp/guard.sh' >/dev/null 2>&1 || { echo "${M}|failed"; exit 0; }`,
+    "sleep 1",
+    `if [ "$(docker inspect -f '{{.State.Running}}' ${GUARD_NAME} 2>/dev/null)" = true ]; then echo "${M}|on"; else echo "${M}|failed"; fi`,
+    "",
+  ].join("\n");
+}
+
+/** Take the guard away (before Coolify's containers are started again on a give-back). Only a container with the guard's label is removed. Prints `TUGRA_IP_GUARD|off`. */
+export function buildGuardRemoveScript(): string {
+  const M = GUARD_MARK.guard;
+  return [
+    "set -u",
+    `role=$(docker inspect -f '{{index .Config.Labels "tugra.role"}}' ${GUARD_NAME} 2>/dev/null) || { echo "${M}|off"; exit 0; }`,
+    `[ "$role" = ${shq(GUARD_ROLE)} ] || { echo "${M}|foreign"; exit 0; }`,
+    `if docker rm -f ${GUARD_NAME} >/dev/null 2>&1; then echo "${M}|off"; else echo "${M}|failed"; fi`,
+    "",
+  ].join("\n");
+}
+
+/** Read-only: does the guard run, and which containers it stopped for this takeover (`TUGRA_IP_GHIT|<when>|<name>`, newest 50). */
+export function buildGuardReadScript(takeoverId: string): string {
+  if (!TAKEOVER_ID_RE.test(takeoverId)) throw new Error("inplace: invalid takeover id");
+  const M = GUARD_MARK;
+  return [
+    "set -u",
+    `st=$(docker inspect -f '{{.State.Running}}' ${GUARD_NAME} 2>/dev/null) || st=absent`,
+    `echo "${M.guard}|$st"`,
+    `[ "$st" = true ] && docker exec ${GUARD_NAME} sh -c 'tail -n 50 /state/hits-${takeoverId} 2>/dev/null' | while IFS='|' read -r at name; do printf '${M.hit}|%s|%s\\n' "$at" "$name"; done`,
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+export type GuardInstall = "on" | "failed" | "noimage";
+export function parseGuardInstall(out: string): GuardInstall | null {
+  const v = out.split(/\r?\n/).find((l) => l.startsWith(`${GUARD_MARK.guard}|`))?.split("|")[1];
+  return v === "on" || v === "failed" || v === "noimage" ? v : null;
+}
+export function parseGuardRemove(out: string): "off" | "failed" | "foreign" | null {
+  const v = out.split(/\r?\n/).find((l) => l.startsWith(`${GUARD_MARK.guard}|`))?.split("|")[1];
+  return v === "off" || v === "failed" || v === "foreign" ? v : null;
+}
+export function parseGuardRead(out: string): { running: boolean | null; hits: Array<{ at: string; name: string }> } | null {
+  if (cut(out)) return null;
+  const lines = out.split(/\r?\n/);
+  const st = lines.find((l) => l.startsWith(`${GUARD_MARK.guard}|`))?.split("|")[1];
+  if (st === undefined) return null;
+  const hits: Array<{ at: string; name: string }> = [];
+  for (const l of lines) {
+    const f = l.split("|");
+    if (f[0] === GUARD_MARK.hit && f.length === 3 && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(f[1]) && NAME_RE.test(f[2])) hits.push({ at: f[1], name: f[2] });
+  }
+  return { running: st === "true" ? true : st === "false" || st === "absent" ? false : null, hits };
+}
+
+// ───────────────────────────── the pins ─────────────────────────────
+
+/** The pin container of one Coolify volume (a hash keeps it a valid, short name for any volume name). */
+export const pinName = (volume: string): string => `tugra-pin-${createHash("sha256").update(volume).digest("hex").slice(0, 20)}`;
+
+/**
+ * Keep each Coolify volume in use for as long as Tugra runs on an alias of it: a created, never started container of the agent's own image
+ * (never pulled, no network) that mounts the volume BY NAME, read-only. Idempotent: a pin that is there is left as it is. Prints
+ * `TUGRA_IP_PIN|<volume>|ok|absent|failed` (`absent`: the volume is not there, so there is nothing to keep).
+ */
+export function buildPinScript(volumes: readonly string[]): string {
+  for (const v of volumes) if (!VOL_RE.test(v)) throw new Error("inplace: invalid volume name");
+  const M = GUARD_MARK.pin;
+  return [
+    "set -u",
+    'IMG="${TUGRA_AGENT_IMAGE:-}"',
+    "pin() {",
+    `  docker volume inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$1"; return; }`,
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.pin.volume"}}' "$2" 2>/dev/null) && [ "$have" = "$1" ] && { printf '${M}|%s|ok\\n' "$1"; return; }`,
+    `  [ -n "$IMG" ] || { printf '${M}|%s|failed\\n' "$1"; return; }`,
+    `  if docker create --name "$2" --pull never --network none --restart no --label tugra.role=${PIN_ROLE} --label "tugra.pin.volume=$1" -v "$1:/pinned:ro" --entrypoint true "$IMG" >/dev/null 2>&1; then printf '${M}|%s|ok\\n' "$1"; else printf '${M}|%s|failed\\n' "$1"; fi`,
+    "}",
+    ...volumes.map((v) => `pin ${shq(v)} ${shq(pinName(v))}`),
+    "",
+  ].join("\n");
+}
+
+/** Read-only: is each volume pinned? Prints `TUGRA_IP_PIN|<volume>|ok|missing|absent`. */
+export function buildPinCheckScript(volumes: readonly string[]): string {
+  for (const v of volumes) if (!VOL_RE.test(v)) throw new Error("inplace: invalid volume name");
+  const M = GUARD_MARK.pin;
+  return [
+    "set -u",
+    "check() {",
+    `  docker volume inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$1"; return; }`,
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.pin.volume"}}|{{range .Mounts}}{{.Name}},{{end}}' "$2" 2>/dev/null) || { printf '${M}|%s|missing\\n' "$1"; return; }`,
+    `  case "$have" in "$1|"*"$1,"*) printf '${M}|%s|ok\\n' "$1" ;; *) printf '${M}|%s|missing\\n' "$1" ;; esac`,
+    "}",
+    ...volumes.map((v) => `check ${shq(v)} ${shq(pinName(v))}`),
+    "",
+  ].join("\n");
+}
+
+/** Take the pins away (the give-back: Coolify's own containers use the volumes again). Only a container with the pin label for that volume is removed. */
+export function buildUnpinScript(volumes: readonly string[]): string {
+  for (const v of volumes) if (!VOL_RE.test(v)) throw new Error("inplace: invalid volume name");
+  const M = GUARD_MARK.pin;
+  return [
+    "set -u",
+    "unpin() {",
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.role"}}|{{index .Config.Labels "tugra.pin.volume"}}' "$2" 2>/dev/null) || { printf '${M}|%s|ok\\n' "$1"; return; }`,
+    `  [ "$have" = "${PIN_ROLE}|$1" ] || { printf '${M}|%s|failed\\n' "$1"; return; }`,
+    `  if docker rm "$2" >/dev/null 2>&1; then printf '${M}|%s|ok\\n' "$1"; else printf '${M}|%s|failed\\n' "$1"; fi`,
+    "}",
+    ...volumes.map((v) => `unpin ${shq(v)} ${shq(pinName(v))}`),
+    "",
+  ].join("\n");
+}
+
+export type PinOutcome = "ok" | "absent" | "failed" | "missing";
+export function parsePins(out: string, volumes: readonly string[]): Map<string, PinOutcome> | null {
+  if (cut(out)) return null;
+  const want = new Set(volumes);
+  const res = new Map<string, PinOutcome>();
+  for (const l of out.split(/\r?\n/)) {
+    const f = l.split("|");
+    if (f[0] === GUARD_MARK.pin && f.length === 3 && want.has(f[1]) && ["ok", "absent", "failed", "missing"].includes(f[2])) res.set(f[1], f[2] as PinOutcome);
+  }
+  return res.size === want.size ? res : null;
+}
+
+/**
+ * Every Coolify volume some local bind volume on the box is an alias of (its device is the volume's directory): what must stay pinned for as
+ * long as the alias exists. Used by the cleanup, which removes Coolify's containers: a pin is what then keeps the volume counted as used.
+ */
+export function aliasedVolumes(census: BoxCensus): string[] {
+  const byDir = new Map<string, string>();
+  for (const v of census.volumes.values()) if (v.mountpoint) byDir.set(v.mountpoint, v.name);
+  const out = new Set<string>();
+  for (const v of census.volumes.values()) {
+    if (!v.device) continue;
+    const src = byDir.get(v.device);
+    if (src && src !== v.name && !src.startsWith("tugra")) out.add(src);
+  }
+  return [...out].sort();
+}
+
+// ───────────────────────────── background work (names only) ─────────────────────────────
+
+/**
+ * Environment key NAMES that say an app does work on its own besides answering requests (a queue consumer, a scheduler, a mailer, a message
+ * bus): such an app is never started next to Coolify's copy, it would do that work twice. Judged on names only; a value is never looked at.
+ */
+const BACKGROUND_KEY_RE = /(^|_)(QUEUE|QUEUES|WORKER|WORKERS|CRON|CRONJOB|SCHEDULE|SCHEDULER|HORIZON|SIDEKIQ|CELERY|BULL|BULLMQ|BEE|AGENDA|JOBS?|RABBITMQ|AMQP|KAFKA|NATS|SQS|MAIL|MAILER|SMTP|SENDGRID|MAILGUN|POSTMARK|RESEND|SES|TWILIO|SMS|PUSH|FCM|APNS|WEBHOOKS?|TELEGRAM|DISCORD|SLACK)(_|$)/;
+export const hasBackgroundSignal = (keys: readonly string[]): boolean => keys.some((k) => BACKGROUND_KEY_RE.test(k.toUpperCase()));

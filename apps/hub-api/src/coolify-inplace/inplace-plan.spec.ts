@@ -46,18 +46,18 @@ describe("mapMounts", () => {
   const app = { id: "app1", volumes: [{ name: "data", path: "/data" }], hostMounts: [{ hostPath: "/srv/media", containerPath: "/media" }] };
   it("a Coolify volume becomes an alias of the Tugra volume declared for that path, and the app is exclusive", () => {
     const r = mapMounts({ mounts: [{ type: "volume", source: "abc-data", destination: "/data", rw: true }] }, app);
-    expect(r).toEqual({ volumes: [{ from: "abc-data", to: "tugra_appv_app1_data" }], binds: 0, exclusive: true, issues: [] });
+    expect(r).toEqual({ volumes: [{ from: "abc-data", to: "tugra_appv_app1_data" }], binds: 0, bindPaths: [], exclusive: true, issues: [] });
   });
   it("a bind mount declared on the Tugra app counts and makes the app exclusive", () => {
     const r = mapMounts({ mounts: [{ type: "bind", source: "/srv/media", destination: "/media", rw: true }] }, app);
-    expect(r).toEqual({ volumes: [], binds: 1, exclusive: true, issues: [] });
+    expect(r).toEqual({ volumes: [], binds: 1, bindPaths: ["/srv/media"], exclusive: true, issues: [] });
   });
   it("a writable volume or bind with no counterpart is an issue", () => {
     expect(mapMounts({ mounts: [{ type: "volume", source: "abc-x", destination: "/other", rw: true }] }, app).issues).toEqual(["volume_unmapped"]);
     expect(mapMounts({ mounts: [{ type: "bind", source: "/srv/x", destination: "/x", rw: true }] }, app).issues).toEqual(["bind_unmapped"]);
   });
   it("a read-only mount with no counterpart is not an issue, and a read-only one with a counterpart does not make the app exclusive", () => {
-    expect(mapMounts({ mounts: [{ type: "bind", source: "/etc/x", destination: "/x", rw: false }] }, app)).toEqual({ volumes: [], binds: 0, exclusive: false, issues: [] });
+    expect(mapMounts({ mounts: [{ type: "bind", source: "/etc/x", destination: "/x", rw: false }] }, app)).toEqual({ volumes: [], binds: 0, bindPaths: [], exclusive: false, issues: [] });
     expect(mapMounts({ mounts: [{ type: "volume", source: "abc-data", destination: "/data", rw: false }] }, app).exclusive).toBe(false);
   });
   it("an app with no mounts runs alongside Coolify's copy", () => {

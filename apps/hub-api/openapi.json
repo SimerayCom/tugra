@@ -7272,7 +7272,8 @@
                         "image_update_available",
                         "app_move_completed",
                         "app_move_rolled_back",
-                        "app_move_failed"
+                        "app_move_failed",
+                        "coolify_start_blocked"
                       ]
                     }
                   },
@@ -7593,7 +7594,8 @@
                         "image_update_available",
                         "app_move_completed",
                         "app_move_rolled_back",
-                        "app_move_failed"
+                        "app_move_failed",
+                        "coolify_start_blocked"
                       ]
                     }
                   },
@@ -7862,7 +7864,8 @@
                         "image_update_available",
                         "app_move_completed",
                         "app_move_rolled_back",
-                        "app_move_failed"
+                        "app_move_failed",
+                        "coolify_start_blocked"
                       ]
                     }
                   },

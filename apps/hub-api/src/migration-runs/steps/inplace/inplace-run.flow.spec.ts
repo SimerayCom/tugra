@@ -234,6 +234,38 @@ describe("DEPLOY_DARK of an in-place run", () => {
   });
 });
 
+describe("what on the box would be left without its address or its database, in the run", () => {
+  it("a Coolify app outside the move that serves a domain stops DEPLOY_DARK by name (fixable, retryable); VERIFY shows it as a block no acknowledgement clears", async () => {
+    const r = rig();
+    r.box.strangers.push({ name: "otherapp-20261125T101010", routed: true });
+    const s = steps(r);
+    const c = ctxOf();
+    await expect(prepare(s, c)).rejects.toMatchObject({ code: "deploy-dark.inplace-box-blocked", params: { name: "otherapp-20261125T101010", why: "not_moved", count: "1" }, retryable: true });
+    const suite = s.dark.review(await s.dark.state(c.ctx)).suite;
+    const box = suite.find((x) => x.checkId === "inplace-box");
+    expect(box).toMatchObject({ status: "fail", code: "verify.inplace-box-blocked", params: { name: "otherapp-20261125T101010", why: "not_moved" } });
+    expect((box as { ackable?: boolean }).ackable).toBeUndefined();
+    // the owner stops it in Coolify: Try again passes
+    r.box.strangers = [];
+    expect(await prepare(s, c)).toEqual({ outcome: "done" });
+  });
+  it("refusalOf says a box block and a pin refusal with their own codes and the names (never the raw reason when it is unknown)", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_box_blocked", code: "takeover_box_blocked", container: "reporting-cron", reason: "uses_moved_db", count: 2 });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-box-blocked", params: { name: "reporting-cron", why: "uses_moved_db", count: "2" }, retryable: true });
+    expect(refusalOf("deploy-dark", e)?.code).toBe("deploy-dark.inplace-box-blocked");
+    const odd = new ConflictException({ statusCode: 409, message: "takeover_box_blocked", code: "takeover_box_blocked", container: "x", reason: "<script>" });
+    expect(refusalOf("cutover", odd)?.params.why).toBe("unreadable");
+    const pin = new ConflictException({ statusCode: 409, message: "takeover_volume_pin", code: "takeover_volume_pin", app: "api" });
+    expect(refusalOf("cutover", pin)).toEqual({ code: "cutover.inplace-volume-pin", params: { app: "api" }, retryable: true });
+  });
+  it("every new failure of the switch has its run code", () => {
+    expect(CUTOVER_FAILURE.exclusive_gone).toBe("cutover.inplace-exclusive-gone");
+    expect(CUTOVER_FAILURE.volume_in_use).toBe("cutover.inplace-volume-in-use");
+    expect(CUTOVER_FAILURE.guard_failed).toBe("cutover.inplace-guard-failed");
+    expect(CUTOVER_FAILURE.give_back_unproven).toBe("cutover.inplace-give-back-unproven");
+  });
+});
+
 describe("VERIFY of an in-place run", () => {
   it("shows the dark test as the review: passing domains pass, an exclusive app is a warning, nothing blocks", async () => {
     const r = rig();
@@ -541,6 +573,15 @@ describe("a database keeps the login its data has, in the run", () => {
   };
   const obsOf = async (s: ReturnType<typeof steps>, c: ReturnType<typeof ctxOf>) => ({ opId: "op1", servers: [{ serverId: "srv1", name: "edge-box", acmeEmailOk: true }], swap: (await s.world.getSwap(RUN, "srv1")) as never, inPlace: await s.cut.state(c.ctx) });
 
+  it("Try again after a login that could not be read reads it again: once the owner fixed the cause, DEPLOY_DARK passes (it used to fail the same way forever)", async () => {
+    const { r, s } = withDb();
+    r.box.dbLoginUnreadable.add("db1");
+    const c = ctxOf();
+    await expect(prepare(s, c)).rejects.toMatchObject({ code: "deploy-dark.inplace-db-login", params: { database: "main-db", issue: "db_login_unreadable" }, retryable: true });
+    r.box.dbLoginUnreadable.delete("db1");
+    expect(await prepare(s, c)).toEqual({ outcome: "done" });
+    expect((await s.dark.state(c.ctx))?.items.find((i) => i.itemRef === pg.itemRef)).toMatchObject({ login: { state: "same" } });
+  });
   it("DEPLOY_DARK shows one line per database: the same login as Coolify, compared by hash, with no value anywhere", async () => {
     const { r, s } = withDb();
     r.box.dbRecord.set("db1", FRESH); // an older release made a fresh login: it is set to Coolify's before the test is read

@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { CoolifyInPlaceService } from "./coolify-inplace.service";
-import { Box, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
+import { ownRemovals } from "./inplace-guard.testing";
+import { Box, FakeCoolifyApi, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
 import type { TakeoverItemView } from "@tugra/shared";
 
@@ -379,8 +380,9 @@ describe("swap", () => {
     expect(at("bind:public")).toBeLessThan(ev.lastIndexOf("proxy:start:public"));
     expect(t.box.coolifyProxy).toEqual({ running: false, restart: "no" });
     expect(t.box.tugraProxy).toEqual({ state: "running", published: true });
-    // the side-by-side app's Coolify container is left running; only the one sharing data was stopped
-    expect(t.box.ctrs.get(H("a"))!.running).toBe(true);
+    // every moved app's Coolify copy is stopped once Tugra serves it: the one sharing data before Tugra's starts, the side-by-side one once the ports moved
+    expect(t.box.ctrs.get(H("a"))!.running).toBe(false);
+    expect(t.box.ctrs.get(H("a"))!.restart).toBe("no");
     expect(t.box.ctrs.get(H("b"))!.running).toBe(false);
     // every domain was checked again through the proxy that now owns the box, and Coolify's certificate stands in until a new one is verified
     expect(v.items.flatMap((i) => i.domains).map((d) => [d.finalCheck, d.cert])).toEqual([["ok", "fallback"], ["ok", "fallback"]]);
@@ -735,7 +737,8 @@ describe("safety across the whole flow", () => {
     await t.svc.verify(ACTOR, p.id);
     await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
     expect(t.box.scripts.length).toBeGreaterThan(10);
-    for (const s of t.box.scripts) {
+    for (const raw of t.box.scripts) {
+      const s = ownRemovals(raw);
       expect(s).not.toMatch(/docker\s+(rm|kill|prune|rmi|system)\b/);
       expect(s).not.toMatch(/volume\s+(rm|prune)|image\s+(rm|prune)/);
       expect(s).not.toMatch(/\.Config\.Env|printenv|docker\s+exec/);
@@ -918,7 +921,7 @@ describe("databases in the takeover", () => {
     expect(dbItem(v).verify).toEqual({ level: "counts", state: "failed", reason: "differs" });
     expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
     expect(t.box.tugraDbRunning.size).toBe(0);
-    expect(t.box.scripts.some((s) => /docker\s+(rm|rmi|volume rm|system prune)\b/.test(s))).toBe(false);
+    expect(t.box.scripts.some((s) => /docker\s+(rm|rmi|volume rm|system prune)\b/.test(ownRemovals(s)))).toBe(false);
   });
   describe("the login of a database is the one its data has", () => {
     it("a record that carries the login Coolify's container has is left as it is: same login, nothing written", async () => {
@@ -1181,7 +1184,7 @@ describe("a guided run's rebuild choice", () => {
       ["app:s1:webuuid", "rebuild-verify", false],
       ["app:s1:dbuuid", "reuse-image", true],
     ]);
-    expect(Object.keys(v).sort()).toEqual(["failureCode", "id", "items", "pending", "status", "verified"]);
+    expect(Object.keys(v).sort()).toEqual(["coolifySide", "failureCode", "id", "items", "pending", "status", "verified"]);
     expect(JSON.stringify(v)).not.toMatch(/sha256|tugra_app|[0-9a-f]{64}|"restart"|"image"|bindBefore|proxy/);
   });
   it("the run view is for the team's owner and admin; another team's member sees nothing, and a run with no takeover is a 404", async () => {
@@ -1576,8 +1579,8 @@ describe("an app with no domain is part of the takeover", () => {
     expect(t.box.tugraRunning.has("appwrk")).toBe(true);
     expect(wItem(v)).toMatchObject({ ready: "ok" });
     expect(t.box.events.filter((e) => e === "appready").length).toBeGreaterThanOrEqual(2); // stable over two polls
-    // the web app that has a domain is not stopped on Coolify's side by this
-    expect(t.box.events).not.toContain("coolify-ctr:stop:webuuid-20261125T101010");
+    // the web app that has a domain is stopped on Coolify's side only once Tugra's proxy serves it (nothing runs twice after the switch)
+    expect(t.box.events.indexOf("coolify-ctr:stop:webuuid-20261125T101010")).toBeGreaterThan(t.box.events.indexOf("proxy:start:public"));
   });
   it("starts it after the database it talks to, with Coolify's copy quiet before the database is read and stopped", async () => {
     const t = withDb({ apps: [web, worker] });
@@ -1686,5 +1689,299 @@ describe("an app with no domain is part of the takeover", () => {
     first.status = "SWAPPED";
     await expect(t.svc.runPrepare(ACTOR, ids)).resolves.toMatchObject({ status: "SWAPPED" });
     expect(t.rows.size).toBe(1);
+  });
+});
+
+// ───────────────────────────── never two writers ─────────────────────────────
+
+describe("never two writers: Coolify can never start a second copy of a moved resource", () => {
+  const api = (t: ReturnType<typeof build>) => {
+    const a = new FakeCoolifyApi();
+    a.auto.set("webuuid", true).set("dbuuid", true);
+    a.tasks.set("dbuuid", [{ uuid: "task1", name: "nightly report", enabled: true }, { uuid: "task2", name: "off already", enabled: false }]);
+    t.box.api = a;
+    return a;
+  };
+  it("at the switch, Coolify's auto-deploy and scheduled tasks of every moved app are switched off through its API (recorded), the page says which, and the give-back turns them on again", async () => {
+    const t = build();
+    const a = api(t);
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(a.calls.sort()).toEqual(["auto:dbuuid:false", "auto:webuuid:false", "task:dbuuid:task1:false"]);
+    expect(p.coolifySide).toMatchObject({ api: "done", guard: "on" });
+    expect(p.coolifySide?.switchedOff).toEqual(expect.arrayContaining([{ name: "web", what: "auto_deploy" }, { name: "api", what: "auto_deploy" }, { name: "api: nightly report", what: "scheduled_task" }]));
+    // a task that was already off is not touched, and nothing names a uuid on the page
+    expect(JSON.stringify(p.coolifySide)).not.toMatch(/uuid|task2/);
+    const back = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(back.status).toBe("GIVEN_BACK");
+    expect(a.calls.filter((c) => c.endsWith(":true")).sort()).toEqual(["auto:dbuuid:true", "auto:webuuid:true", "task:dbuuid:task1:true"]);
+    expect(back.coolifySide?.switchedOff).toEqual([]);
+  });
+  it("a token that may not change settings switches nothing off: the page says so and the guard still keeps Coolify's copies stopped", async () => {
+    const t = build();
+    api(t).readOnly = true;
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(p.coolifySide).toMatchObject({ api: "refused", guard: "on" });
+    expect(p.coolifySide?.notSwitched.length).toBeGreaterThan(0);
+  });
+  it("with no Coolify API token at all the page says auto-deploy stays on in Coolify, and the guard stands", async () => {
+    const t = build();
+    const p = await swapOk(t);
+    expect(p.coolifySide).toMatchObject({ api: "no_token", guard: "on" });
+  });
+  it("a git push deploy after the switch (a new Coolify container on the same data) is stopped at once by the guard and raised as an alert by name", async () => {
+    const t = build();
+    const p = await swapOk(t);
+    expect(t.box.guard?.uuids.sort()).toEqual(["dbuuid", "webuuid"]);
+    t.box.coolifyRedeploy(data, H("9"));
+    expect(t.box.ctrs.get(H("9"))!.running).toBe(false);
+    await t.svc.sweepFallbacks();
+    expect(t.box.notifications).toEqual([expect.objectContaining({ teamId: "team1", event: "coolify_start_blocked", ctx: expect.objectContaining({ serverName: "edge-box", names: "dbuuid-20261127T101010" }) })]);
+    const v = await t.svc.get(ACTOR, p.id);
+    expect(v.coolifySide?.blockedStarts).toEqual([{ name: "dbuuid-20261127T101010", at: "2026-11-27T10:10:10Z" }]);
+    expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "coolify.takeover.guard", meta: expect.objectContaining({ stopped: 1 }) }));
+    // the same stop is raised once
+    await t.svc.sweepFallbacks();
+    expect(t.box.notifications).toHaveLength(1);
+  });
+  it("a Start pressed in Coolify for a moved app is stopped by the guard; the give-back takes the guard away first, so Coolify's own containers do start again", async () => {
+    const t = build();
+    const p = await swapOk(t);
+    t.box.coolifyStarts(H("b"));
+    expect(t.box.ctrs.get(H("b"))!.running).toBe(false);
+    const back = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(back.status).toBe("GIVEN_BACK");
+    expect(t.box.guard).toBeNull();
+    expect(t.box.ctrs.get(H("a"))!.running).toBe(true);
+    expect(t.box.ctrs.get(H("b"))!.running).toBe(true);
+  });
+  it("a guard that cannot be put on the box puts the switch back: Coolify serves as before", async () => {
+    const t = build();
+    t.box.guardFails = true;
+    const v = await swapOk(t);
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "guard_failed" });
+    expect(t.box.coolifyProxy.running).toBe(true);
+    expect(t.box.ctrs.get(H("b"))!.running).toBe(true);
+    expect(t.box.tugraRunning.has("appdb")).toBe(false);
+  });
+  it("a guard that stopped running is put back by the timer", async () => {
+    const t = build();
+    await swapOk(t);
+    t.box.guard!.running = false;
+    await t.svc.sweepFallbacks();
+    expect(t.box.guard?.running).toBe(true);
+  });
+
+  it("a recorded Coolify container that is gone or was replaced at the switch is never taken as stopped: nothing is stopped and the test is put back", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.coolifyRedeploy(data, H("9")); // a push deploy between the test and the switch: the recorded id is gone, a new container runs on the data
+    const before = t.box.events.length;
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "exclusive_gone", reversed: true });
+    expect(t.box.events.slice(before).some((e) => e.startsWith("coolify-ctr:stop") || e.startsWith("policy:") || e === "coolify-proxy:stop")).toBe(false);
+    expect(t.box.ctrs.get(H("9"))!.running).toBe(true);
+    expect(t.box.tugraRunning.has("appdb")).toBe(false);
+  });
+  it("any other container that writes to the data Tugra's copy is about to start on refuses the start by name, and the switch is put back", async () => {
+    const t = build();
+    t.box.strangers.push({ name: "backup-sidecar", managed: false, mounts: [{ type: "volume", source: "dbuuid-data", rw: true }] });
+    const v = await swapOk(t);
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "volume_in_use" });
+    expect(v.coolifySide?.holder).toBe("backup-sidecar");
+    expect(t.box.tugraRunning.has("appdb")).toBe(false);
+    expect(t.box.ctrs.get(H("b"))!.running).toBe(true);
+  });
+  it("a container that only reads the data is not a second writer", async () => {
+    const t = build();
+    t.box.strangers.push({ name: "reader", managed: false, mounts: [{ type: "volume", source: "dbuuid-data", rw: false }] });
+    expect((await swapOk(t)).status).toBe("SWAPPED");
+  });
+
+  it("every Coolify volume Tugra runs on is pinned at the test, so neither Coolify's cleanup nor \"Delete volumes\" can remove it, and the pins go on give-back", async () => {
+    const t = build();
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect([...t.box.pins]).toEqual(["dbuuid-data"]);
+    expect(v.coolifySide?.pinned).toBe(1);
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    // checked again at the switch: a pin that went away is made again before anything stops
+    expect(t.box.scripts.some((x) => x.includes("check 'dbuuid-data'"))).toBe(true);
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.pins.size).toBe(0);
+  });
+  it("a volume that cannot be pinned leaves the app out, named, and Tugra never runs on it", async () => {
+    const t = build();
+    t.box.failPins = true;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items.find((i) => i.itemRef === data.itemRef)).toMatchObject({ skipped: true, issues: ["volume_pin_failed"] });
+  });
+
+  it("a Coolify app that is not part of the move but serves a domain blocks the switch by name, before anything is stopped", async () => {
+    const t = build();
+    t.box.strangers.push({ name: "otherapp-20261125T101010", routed: true });
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(tested.coolifySide?.blockers).toEqual([{ name: "otherapp-20261125T101010", reason: "not_moved" }]);
+    const before = t.box.events.length;
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", container: "otherapp-20261125T101010", reason: "not_moved" } });
+    expect(t.box.events.slice(before)).toEqual([]);
+    expect(t.box.coolifyProxy.running).toBe(true);
+  });
+  it("a preview deployment and a deploy that runs right now block it too; a worker outside the move with no domain does not", async () => {
+    const t = build();
+    t.box.strangers.push({ name: "webuuid-pr-12", routed: true, preview: true }, { name: "abcd1234", image: "ghcr.io/coollabsio/coolify-helper:1.0.8" }, { name: "lonely-worker-1", routed: false });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toEqual([
+      { name: "webuuid-pr-12", reason: "preview" },
+      { name: "abcd1234", reason: "deploying" },
+    ]);
+  });
+  it("an app left out of the move that uses a database that is switched blocks the switch by its name", async () => {
+    const t = withDb({ apps: [web, { ...data, volumes: [] }] }); // the data app is left out: its volume has no counterpart
+    t.box.mentions.add("appdb");
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: "api", reason: "uses_moved_db" });
+  });
+  it("a database that Coolify backs up and Tugra does not blocks the switch by name (Coolify cannot back it up after the move); with Tugra's backup on it is fine", async () => {
+    const t = withDb();
+    const a = new FakeCoolifyApi();
+    a.backups.set("pguuid", [{ uuid: "bk1", name: "0 3 * * *", enabled: true }]);
+    t.box.api = a;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: "main", reason: "db_backup_missing" });
+    t.box.backupOn.add("db1");
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(again.coolifySide?.blockers).toEqual([]);
+    // and at the switch Coolify's backup schedule is switched off (Tugra's runs now), given back on the way back
+    const sw = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(sw.status).toBe("SWAPPED");
+    expect(a.calls).toContain("backup:pguuid:bk1:false");
+  });
+
+  it("a public database: Coolify's port proxy is stopped with the apps before Tugra's database publishes the port, and started again on give-back", async () => {
+    const t = withDb({ db: { publicPort: 5433 } });
+    const proxy = t.box.proxyIdOf({ ...pg, publicPort: 5433 });
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(t.box.ctrs.get(proxy)!.running).toBe(false);
+    expect(t.box.ctrs.get(proxy)!.restart).toBe("no");
+    expect(t.box.tugraDbRunning.has("db1")).toBe(true);
+    // the guard keeps it stopped too (its name is the database's)
+    t.box.coolifyStarts(proxy);
+    expect(t.box.ctrs.get(proxy)!.running).toBe(false);
+    const back = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(back.status).toBe("GIVEN_BACK");
+    expect(t.box.ctrs.get(proxy)!.running).toBe(true);
+    expect(t.box.ctrs.get(proxy)!.restart).toBe("unless-stopped");
+  });
+  it("another container holding the host port a database publishes blocks the switch by name", async () => {
+    const t = withDb({ db: { publicPort: 5433 } });
+    t.box.strangers.push({ name: "old-pgbouncer", managed: false, ports: [5433] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: "old-pgbouncer", reason: "port_held" });
+  });
+  it("a database whose Coolify container publishes a host port itself that Tugra's copy would not is blocked by name: its clients would lose it", async () => {
+    const t = withDb();
+    t.box.ctrs.get(pg.ctrId)!.ports = [5432];
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: "main (5432)", reason: "port_not_carried" });
+  });
+  it("an app that reaches the database by the server's public port is never tested alongside (the port is one of the names looked for)", async () => {
+    const t = withDb({ db: { publicPort: 5433 } });
+    const seen: string[][] = [];
+    (t.box as unknown as { appMentions: (id: string, needles: readonly string[]) => Promise<boolean> }).appMentions = async (_id, needles) => {
+      seen.push([...needles]);
+      return false;
+    };
+    await plan(t);
+    expect(seen[0]).toEqual(expect.arrayContaining(["tugra_db_db1", "pguuid", ":5433"]));
+  });
+
+  it("an app whose Coolify container is a live client of a switched database (by address, whatever its environment says) is switched, never run alongside", async () => {
+    const t = withDb();
+    t.box.dbClients.set(pg.ctrId, [t.box.ipOfCtr(web.ctrId)]);
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items.find((i) => i.itemRef === web.itemRef)).toMatchObject({ afterSwitch: true, switchReason: "db_client" });
+    expect(t.box.tugraRunning.has("appweb")).toBe(false);
+  });
+  it("a container outside the move connected to a switched database blocks the switch by name; a client from outside the server is only said", async () => {
+    const t = withDb();
+    t.box.strangers.push({ name: "reporting-cron", managed: false });
+    t.box.dbClients.set(pg.ctrId, [t.box.ipOfStranger(0), "203.0.113.50"]);
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: "reporting-cron", reason: "uses_moved_db" });
+    expect(v.coolifySide?.warnings).toContainEqual({ name: "main (203.0.113.50)", reason: "external_client" });
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", container: "reporting-cron", reason: "uses_moved_db" } });
+    expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+  });
+  it("an app whose variables say it sends mail or runs jobs is never started next to Coolify's copy: it would do that work twice", async () => {
+    const t = build({ apps: [web] });
+    t.box.envKeys.set("appweb", ["APP_URL", "MAIL_HOST", "DB_PASSWORD"]);
+    const p = await plan(t);
+    expect(p.items[0]).toMatchObject({ afterSwitch: true, switchReason: "background" });
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.tugraRunning.has("appweb")).toBe(false);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    // switched: Coolify's copy stopped before Tugra's started
+    expect(t.box.events.indexOf("coolify-ctr:stop:webuuid-20261125T101010")).toBeLessThan(t.box.events.indexOf("tugra-app:start:appweb"));
+  });
+
+  it("the give-back proves Tugra's copy stopped before Coolify's starts on the same data: a stop that hangs leaves Coolify's stopped and names what still runs", async () => {
+    const t = build();
+    const p = await swapOk(t);
+    t.box.stuckTugra.add("appdb");
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "give_back_unproven" });
+    expect(v.coolifySide?.holder).toBe("tugra_appdb");
+    expect(t.box.ctrs.get(H("b"))!.running).toBe(false);
+    // once it stops, the give-back goes through
+    t.box.stuckTugra.delete("appdb");
+    const again = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(again.status).toBe("GIVEN_BACK");
+    expect(t.box.ctrs.get(H("b"))!.running).toBe(true);
+  });
+
+  it("an app started at the switch that is still coming up is not judged failed: its domain waits (still starting) and the next check judges it", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.booting.set("appdb", 40);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(v.items.find((i) => i.itemRef === data.itemRef)?.domains[0].finalCheck).toBe("pending");
+    t.box.booting.delete("appdb");
+    const later = await t.svc.verify(ACTOR, p.id);
+    expect(later.items.find((i) => i.itemRef === data.itemRef)?.domains[0].finalCheck).toBe("ok");
+  });
+
+  it("Test again after a database login failure reads the login again: a fixed cause is picked up", async () => {
+    const t = withDb();
+    t.box.dbLoginUnreadable.add("db1");
+    const p = await plan(t);
+    const first = await t.svc.test(ACTOR, p.id);
+    expect(dbItem(first)).toMatchObject({ skipped: true, issues: ["db_login_unreadable"] });
+    t.box.dbLoginUnreadable.delete("db1"); // the owner fixed it
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(dbItem(again).skipped).toBeUndefined();
+    expect((again.items.find((i) => i.itemRef === pg.itemRef) as { login?: { state: string } }).login).toEqual({ state: "same" });
+  });
+  it("a structural reason (Coolify does not run it) is never cleared by Test again", async () => {
+    const t = build({ apps: [web, { ...web, appId: "appgone", itemRef: "app:s1:gone", ctrId: H("c"), ctrName: "gone-20261125T101010", host: "gone.example.com", image: "gone:1", ctrRunning: false }] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(again.items.find((i) => i.itemRef === "app:s1:gone")).toMatchObject({ skipped: true, issues: ["container_absent"] });
   });
 });

@@ -19,6 +19,8 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   appId: string;
   /** Coolify's uuid of the app (the container-name prefix). */
   uuid: string;
+  /** The app's custom container name prefix at Coolify (`<prefix>-<deploy timestamp>`), when it has one. */
+  containerPrefix?: string;
   /** Git commit Coolify built (hex), when the app is git-based; carried onto the adopted deployment. */
   commitSha: string | null;
   /** The container Coolify runs for it, recorded with its identity; null when none runs (nothing to take over). */
@@ -26,6 +28,16 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   /** Mounts Coolify's container had that the Tugra app must see: its volume aliases and the bind mounts. */
   volumes: Array<{ from: string; to: string }>;
   binds: number;
+  /** The host folders of those bind mounts (what no other container may hold while Tugra's copy runs on them). Absent on an item planned before. */
+  bindPaths?: string[];
+  /** Databases only: the public port proxy Coolify runs for it (`<uuid>-proxy`), recorded before the switch stops it; given back started. */
+  dbProxy?: RecordedCtr & { restart: InPlaceRestartPolicy; running: boolean };
+  /** Databases only: the host port Tugra's container publishes (Coolify's public port, carried). */
+  hostPort?: number | null;
+  /** Apps tested next to Coolify's copy: Coolify's copy was stopped (restart policy `no`) once Tugra's proxy took the ports, so nothing runs twice; given back started. */
+  coolifyStopped?: boolean;
+  /** The Coolify volumes kept in use by a Tugra pin (see inplace-guard). */
+  pins?: string[];
   /** The container shares writable data (a volume or a bind) with Tugra's copy, so the two cannot run together: it is switched, not tested alongside. */
   exclusive: boolean;
   /**
@@ -82,9 +94,10 @@ export type TakeoverIssue = TakeoverIssueCode;
 export function mapMounts(
   detail: Pick<CtrDetail, "mounts">,
   app: { id: string; volumes: ReadonlyArray<{ name: string; path: string }>; hostMounts: ReadonlyArray<{ hostPath: string; containerPath: string }> },
-): { volumes: Array<{ from: string; to: string }>; binds: number; exclusive: boolean; issues: TakeoverIssue[] } {
+): { volumes: Array<{ from: string; to: string }>; binds: number; bindPaths: string[]; exclusive: boolean; issues: TakeoverIssue[] } {
   const volumes: Array<{ from: string; to: string }> = [];
   const issues: TakeoverIssue[] = [];
+  const bindPaths: string[] = [];
   let binds = 0;
   let exclusive = false;
   for (const m of detail.mounts) {
@@ -104,10 +117,11 @@ export function mapMounts(
         continue;
       }
       binds += 1;
+      bindPaths.push(m.source);
       if (m.rw) exclusive = true;
     }
   }
-  return { volumes, binds, exclusive, issues: [...new Set(issues)] };
+  return { volumes, binds, bindPaths, exclusive, issues: [...new Set(issues)] };
 }
 
 /**
@@ -323,6 +337,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.exclusive ? { exclusive: true } : {}),
     ...(i.rebuildDeclined ? { rebuildDeclined: true } : {}),
     ...(i.afterSwitch ? { afterSwitch: true } : {}),
+    ...(i.switchReason ? { switchReason: i.switchReason } : i.exclusive ? { switchReason: "shares_data" as const } : {}),
     ...(i.ready ? { ready: i.ready } : {}),
     ...(i.issues.length ? { issues: i.issues } : {}),
     domains: i.domains.map((d) => ({ host: d.host, tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}) })),

@@ -194,6 +194,12 @@
     "field": { "app": "App", "exitCode": "Exit code" },
     "link": { "openApp": "Open app" }
   },
+  "coolifyGuard": {
+    "title": "Coolify started a moved app again — {server}",
+    "summary": "Coolify started {names} on {server}, which now runs on Tugra. Tugra stopped it at once so the data never has two writers. Turn off auto-deploy and do not press Start or Redeploy for it in Coolify.",
+    "field": { "server": "Server", "containers": "Stopped" },
+    "link": { "openServer": "Open server" }
+  },
   "dockerCleanup": {
     "succeeded": { "title": "Cleanup succeeded — {server}", "summary": "Docker cleanup on {server} completed." },
     "failed": { "title": "Cleanup failed — {server}", "summary": "Docker cleanup on {server} failed." },

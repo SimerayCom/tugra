@@ -644,7 +644,9 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     ...(pitr ? [`mkdir -p ${walHostDir(db.id)} && chmod 700 ${walHostDir(db.id)}`] : []),
     ...(ssl ? [sslPrepareScript(db.id)] : []),
     ...(configFile ? [dbConfigPrepareScript(db.id, db.configFile!, db.engine)] : []),
-    `docker pull ${shq(db.image)}`,
+    // an image pinned by digest is the same bytes wherever it comes from: when the box has it, nothing is asked of the registry (a rate limit or an
+    // outage can then never fail a start, which matters most inside an in-place switch's downtime window). A tag is pulled as before.
+    /@sha256:[0-9a-f]{64}$/.test(db.image) ? `docker image inspect ${shq(db.image)} >/dev/null 2>&1 || docker pull ${shq(db.image)}` : `docker pull ${shq(db.image)}`,
     ...(legacyAnon ? legacyAnonRecreate(name, runArgs) : [`docker rm -f ${name} 2>/dev/null || true`, runArgs]),
     ...(pitr ? [`docker exec -u root ${name} chown postgres:postgres ${WAL_CONTAINER_DIR}`] : []),
     `docker ps --filter name=${name} --format '{{.Status}}'`,
