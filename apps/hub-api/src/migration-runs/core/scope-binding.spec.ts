@@ -125,3 +125,23 @@ describe("a scoped run follows a fleet that changed elsewhere", () => {
     await expect(w2.service.sourceSession(ACTOR, id2, { agent: true })).rejects.toThrow(/plan-changed/);
   });
 });
+
+describe("a server whose run was given back gets a new run", () => {
+  it("recreate makes a new queued run with the same frozen inputs and binding; any other run is refused", async () => {
+    const w = new RunWorld();
+    w.port.plan_ = fleet(BASE);
+    const id = await w.create({ scope: { sourceServers: ["srvA"] }, campaign: "move-1" });
+    await expect(w.service.recreate(ACTOR, id)).rejects.toThrow(/run-not-recreatable/);
+    await w.service.abort(ACTOR, id, { confirmName: id });
+    await w.settle(id);
+    expect(w.status(id)).toBe("ABORTED");
+    const made = await w.service.recreate(ACTOR, id);
+    expect(made.id).not.toBe(id);
+    expect(w.status(made.id)).toBe("QUEUED");
+    const row = w.store.row(made.id);
+    expect(row.campaign).toBe("move-1");
+    expect(row.scopeBinding).toEqual(w.store.row(id).scopeBinding);
+    expect(row.applyInput).toEqual(w.store.row(id).applyInput);
+    expect(w.store.codes(made.id)).toContain("run.recreated");
+  });
+});

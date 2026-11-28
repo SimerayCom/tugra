@@ -12,7 +12,7 @@ import { runActorFromAuth } from "../migration-runs/core/run-contract";
 import { CampaignAdvancerService } from "./campaign-advancer.service";
 import { PlanIconService } from "./plan-icons.service";
 import { MigrationCampaignsService } from "./migration-campaigns.service";
-import { CampaignCreateSchema, CampaignListQuerySchema, CampaignPlanSchema, CampaignViewsQuerySchema, PlanIconQuerySchema, type CampaignViewsQuery, type PlanIconQuery, type CampaignCreateInput, type CampaignListQuery, type CampaignPlanInput } from "./dto";
+import { CampaignCreateSchema, CampaignListQuerySchema, CampaignPlanSchema, CampaignServerSchema, CampaignViewsQuerySchema, PlanIconQuerySchema, type CampaignServerInput, type CampaignViewsQuery, type PlanIconQuery, type CampaignCreateInput, type CampaignListQuery, type CampaignPlanInput } from "./dto";
 import { z } from "zod";
 
 /**
@@ -115,6 +115,30 @@ export class MigrationCampaignsController {
   @RequireScopes("deploy")
   start(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.advancer.start(runActorFromAuth(user), id);
+  }
+
+  /** "Leave <server> on Coolify and go on": a server whose run ended without moving it takes no part any more, and the hub starts the next one. Owner only. */
+  @Post(":id/leave-server")
+  @HttpCode(200)
+  @RequireScopes("deploy")
+  leaveServer(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(CampaignServerSchema)) body: CampaignServerInput) {
+    return this.campaigns.leaveServer(runActorFromAuth(user), id, body.sourceServerRef);
+  }
+
+  /** "Make a new run for <server>": the run of a server that was aborted or given back is made again, queued for its turn. Owner only. */
+  @Post(":id/remake-server")
+  @HttpCode(200)
+  @RequireScopes("deploy", "read:secrets")
+  remakeServer(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(CampaignServerSchema)) body: CampaignServerInput) {
+    return this.campaigns.remakeServer(runActorFromAuth(user), id, body.sourceServerRef);
+  }
+
+  /** "Reconnect all servers": every open run whose read access to Coolify ended reads through a new session of the same agent. Owner only. */
+  @Post(":id/reconnect")
+  @HttpCode(200)
+  @RequireScopes("deploy", "read:secrets")
+  reconnect(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.campaigns.reconnect(runActorFromAuth(user), id);
   }
 
   /** Stop starting new servers; a run already started keeps going. Creator and team owner only. */

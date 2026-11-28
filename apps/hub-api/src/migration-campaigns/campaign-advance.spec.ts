@@ -1,5 +1,5 @@
 import type { CampaignRunPlan } from "@tugra/shared";
-import { decideAdvance, reachedSafePoint, runOfPlan, type AdvanceRun } from "./campaign-advance";
+import { decideAdvance, reachedSafePoint, runOfPlan, standingRuns, type AdvanceRun } from "./campaign-advance";
 import { swapInFlight } from "../migration-runs/core/swap-turn";
 
 const plan = (...waves: Array<[string, CampaignRunPlan["kind"], number]>): CampaignRunPlan[] =>
@@ -39,7 +39,10 @@ describe("decideAdvance (Start all)", () => {
     // s2 is queued and s3 waits behind it: s2 has not reached its safe point yet
     expect(decideAdvance(p3, rs).start).toEqual([rs[1].id]);
     const later = [rs[0], { ...rs[1], status: "WAITING", steps: [{ key: "VERIFY", status: "WAITING_APPROVAL" }] }, rs[2]] as AdvanceRun[];
-    expect(decideAdvance(p3, later).start).toEqual([rs[2].id]);
+    // two servers wait for the owner's approval: the third is not tested yet (at most one ahead of the swap)
+    expect(decideAdvance(p3, later).start).toEqual([]);
+    const s1Approved = { ...rs[0], steps: [{ key: "DEPLOY_DARK", status: "PASSED" }, { key: "VERIFY", status: "PASSED" }, { key: "CUTOVER", status: "RUNNING" }] };
+    expect(decideAdvance(p3, [s1Approved, later[1], rs[2]] as AdvanceRun[]).start).toEqual([rs[2].id]);
   });
 
   it("a copy (another server) wave must complete before the next one starts", () => {
@@ -109,5 +112,35 @@ describe("safe point and swap turn", () => {
     expect(swapInFlight({ ...base, status: "FAILED", steps: [{ key: "VERIFY", status: "PASSED" }, { key: "CUTOVER", status: "FAILED" }] })).toBe(true);
     expect(swapInFlight({ ...base, status: "ABORTED", steps: [{ key: "VERIFY", status: "PASSED" }, { key: "CUTOVER", status: "FAILED" }] })).toBe(false);
     expect(swapInFlight({ inPlace: false, status: "RUNNING", steps: [{ key: "CUTOVER", status: "RUNNING" }] })).toBe(false);
+  });
+});
+
+describe("decideAdvance: a 27-server campaign the owner presses through", () => {
+  const p4 = plan(["s1", "in-place", 0], ["s2", "in-place", 1], ["s3", "in-place", 2], ["s4", "in-place", 3]);
+
+  it("tests at most one server ahead of the swap: with two servers waiting for the owner's approval, the next one is not started", () => {
+    const rs = [run("s1", { status: "WAITING", steps: VERIFY_WAITING }), run("s2", { status: "WAITING", steps: VERIFY_WAITING }), run("s3"), run("s4")];
+    expect(decideAdvance(p4, rs).start).toEqual([]);
+    // the owner approved s1 (it switches now): s3's dark test starts, still one ahead of the swap
+    const approved = [{ ...rs[0], steps: [{ key: "DEPLOY_DARK", status: "PASSED" }, { key: "VERIFY", status: "WAITING_APPROVAL", approved: true }] }, rs[1], rs[2], rs[3]];
+    expect(decideAdvance(p4, approved).start).toEqual([rs[2].id]);
+  });
+
+  it("a server the owner left on Coolify no longer holds the campaign; a run made again for a server stands for it", () => {
+    const ended = run("s1", { status: "ABORTED" });
+    const rs = [ended, run("s2"), run("s3"), run("s4")];
+    expect(decideAdvance(p4, rs).hold).toMatchObject({ code: "run-ended", runId: ended.id });
+    const left = p4.map((p, i) => (i === 0 ? { ...p, skipped: true as const } : p));
+    expect(decideAdvance(left, rs)).toMatchObject({ start: [rs[1].id], hold: null });
+    const again = run("s1");
+    expect(decideAdvance(p4, [...rs, again]).start).toEqual([again.id]);
+    expect(standingRuns(p4, [...rs, again]).map((r) => r.id)).toEqual([again.id, rs[1].id, rs[2].id, rs[3].id]);
+    expect(standingRuns(left, rs)).toHaveLength(3);
+  });
+
+  it("a campaign whose last servers were left on Coolify is finished once the others completed", () => {
+    const rs = [run("s1", { status: "COMPLETED" }), run("s2", { status: "ABORTED" }), run("s3", { status: "COMPLETED" }), run("s4", { status: "COMPLETED" })];
+    expect(decideAdvance(p4, rs).finished).toBe(false);
+    expect(decideAdvance(p4.map((p, i) => (i === 1 ? { ...p, skipped: true as const } : p)), rs).finished).toBe(true);
   });
 });

@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
-import type { CampaignCreateResult, CampaignRunPlan, CampaignStatus, CampaignTeamPlan, CampaignView, SourcePlacement, SourceServerPlacementView } from "@tugra/shared";
+import type { CampaignCreateResult, CampaignHoldCode, CampaignRunPlan, CampaignStatus, CampaignTeamPlan, CampaignView, SourcePlacement, SourceServerPlacementView } from "@tugra/shared";
+import { sessionHardEnd } from "../importer/session-renewal";
+import { activePlan, decideAdvance, runOfPlan, standingRuns, type AdvanceRun } from "./campaign-advance";
+import { refusalCode, refusalOf } from "./campaign-refusal";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -209,19 +212,128 @@ export class MigrationCampaignsService {
     return { ok: true, planned: planned.teams, scopes: scoped.scopes };
   }
 
-  private async runsOf(row: { teamId: string; label: string }): Promise<Array<{ id: string; status: string }>> {
-    return this.prisma.migrationRun.findMany({ where: { teamId: row.teamId, campaign: row.label }, select: { id: true, status: true }, orderBy: { createdAt: "asc" } });
+  private async runsOf(row: { teamId: string; label: string }): Promise<CampaignRunRow[]> {
+    const rows = await this.prisma.migrationRun.findMany({
+      where: { teamId: row.teamId, campaign: row.label },
+      select: { id: true, status: true, targetServerId: true, inPlace: true, dryRun: true, createdAt: true, sessionId: true, steps: { select: { key: true, status: true, approval: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+    return rows.map((r) => ({ ...r, createdAt: r.createdAt ?? new Date(0), steps: (r.steps ?? []).map((s) => ({ key: s.key, status: s.status, approved: s.approval != null })) }));
   }
 
+  /**
+   * The campaign as the page reads it. Its status comes from the run that stands for each server still taking part (a promoted dry run, a run
+   * made again and a server left on Coolify do not count), the hold says why the hub does not start the next server, and the earliest end of
+   * Tugra's read access among the open runs says when to reconnect.
+   */
   private async hydrate(row: CampaignRow): Promise<CampaignView> {
     const runs = await this.runsOf(row);
-    const status = deriveCampaignStatus(row.status as CampaignStatus, runs.map((r) => r.status), row.driving === true);
+    const plan = planOf(row);
+    const standing = plan.map((p) => (p.skipped ? null : (runOfPlan(p, runs) ?? null)));
+    const allMade = activePlan(plan).every((p) => runOfPlan(p, runs));
+    const counted = allMade && plan.length > 0 ? standingRuns(plan, runs) : runs;
+    const status = deriveCampaignStatus(row.status as CampaignStatus, counted.map((r) => r.status), row.driving === true);
     if (status !== row.status) await this.prisma.migrationCampaign.update({ where: { id: row.id }, data: { status } }).catch(() => undefined);
-    return this.view({ ...row, status }, runs.map((r) => r.id));
+    const decision = status === "cancelled" || status === "done" ? null : decideAdvance(plan, runs);
+    const hold = decision?.hold && decision.hold.code !== "runs-pending" ? decision.hold : null;
+    const holdRef = hold?.runId ? plan[standing.findIndex((r) => r?.id === hold.runId)]?.sourceServerRef : undefined;
+    const open = standing.filter((r): r is CampaignRunRow => !!r && !r.dryRun && OPEN.has(r.status));
+    return {
+      ...this.view({ ...row, status }, runs.map((r) => r.id)),
+      hold: hold ? { code: hold.code as CampaignHoldCode, runId: hold.runId, ...(holdRef ? { sourceServerRef: holdRef } : {}) } : null,
+      startRefusal: status === "cancelled" || status === "done" ? null : refusalOf(row.startRefusal),
+      standingRunIds: standing.map((r) => r?.id ?? null),
+      sessionEndsAt: await this.sessionEnd(open),
+    };
+  }
+
+  /** The earliest hard end of the import sessions the open runs read through (an ended session counts as now: it needs a reconnect). */
+  private async sessionEnd(open: readonly CampaignRunRow[]): Promise<string | null> {
+    const ids = [...new Set(open.map((r) => r.sessionId).filter((x): x is string => !!x))];
+    if (ids.length === 0) return null;
+    const rows = await this.prisma.importSession.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, expiresAt: true, createdAt: true } }).catch(() => []);
+    const now = Date.now();
+    const ends = ids.map((id) => {
+      const s = rows.find((r) => r.id === id);
+      if (!s || s.status !== "active" || s.expiresAt.getTime() <= now) return now;
+      return sessionHardEnd(s.createdAt);
+    });
+    return new Date(Math.min(...ends)).toISOString();
+  }
+
+  /**
+   * "Leave <server> on Coolify and go on": the server takes no part any more and the hub starts the next one. Only a server whose run ended
+   * without moving it (aborted, rolled back, given back), or that never started (its queued run is aborted), can be left; a server whose
+   * run is still open is given back or finished first. Owner only, audited.
+   */
+  async leaveServer(actor: RunActor, id: string, sourceServerRef: string): Promise<CampaignView> {
+    const { row, plan, index, run } = await this.entry(actor, id, sourceServerRef);
+    if (run && run.status === "QUEUED") await this.abortQueued(actor, [run.id]);
+    else if (run && !ENDED_UNMOVED.has(run.status)) throw new ConflictException("campaign-server-open");
+    const next = plan.map((p, i) => (i === index ? { ...p, skipped: true as const } : p));
+    const updated = await this.prisma.migrationCampaign.update({ where: { id }, data: { plan: next as unknown as Prisma.InputJsonValue } });
+    await this.audit.log({ actor: actor.userId, action: "migration.campaign.leave-server", target: id, meta: { teamId: row.teamId, sourceServerRef, ...(run ? { runId: run.id, runStatus: run.status } : {}) } });
+    return this.hydrate(updated);
+  }
+
+  /** "Make a new run for <server>": a run that was aborted, rolled back or given back is made again (same frozen inputs), queued for its turn. Owner only. */
+  async remakeServer(actor: RunActor, id: string, sourceServerRef: string): Promise<CampaignView> {
+    const { row, run } = await this.entry(actor, id, sourceServerRef);
+    if (!run || !ENDED_UNMOVED.has(run.status)) throw new ConflictException("run-not-recreatable");
+    const made = await this.runs.recreate(actor, run.id);
+    await this.audit.log({ actor: actor.userId, action: "migration.campaign.remake-server", target: id, meta: { teamId: row.teamId, sourceServerRef, fromRunId: run.id, runId: made.id } });
+    return this.hydrate(row);
+  }
+
+  /**
+   * "Reconnect all servers": every open run of the campaign whose read access to Coolify ended gets a new session through the same agent (each
+   * run is checked against its own items, see the run core). Returns how many were reconnected and, for the others, the stable refusal code.
+   */
+  async reconnect(actor: RunActor, id: string): Promise<CampaignView & { reconnected: number; failed: Array<{ runId: string; code: string }> }> {
+    const row = await this.prisma.migrationCampaign.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException("campaign-not-found");
+    const role = await this.access.teamRole(actor.userId, row.teamId);
+    if (!role) throw new NotFoundException("campaign-not-found");
+    if (role !== Role.OWNER) throw new ForbiddenException("insufficient role for this team");
+    const runs = await this.runsOf(row);
+    const plan = planOf(row);
+    const open = standingRuns(plan, runs).filter((r) => !r.dryRun && OPEN.has(r.status));
+    const ids = [...new Set(open.map((r) => r.sessionId).filter((x): x is string => !!x))];
+    const sessions = ids.length ? await this.prisma.importSession.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, expiresAt: true } }) : [];
+    const now = Date.now();
+    const live = new Set(sessions.filter((s) => s.status === "active" && s.expiresAt.getTime() > now).map((s) => s.id));
+    let reconnected = 0;
+    const failed: Array<{ runId: string; code: string }> = [];
+    for (const r of open) {
+      if (r.sessionId && live.has(r.sessionId)) continue;
+      try {
+        await this.runs.sourceSession(actor, r.id, { agent: true });
+        reconnected++;
+      } catch (e) {
+        failed.push({ runId: r.id, code: refusalCode(e) });
+      }
+    }
+    await this.audit.log({ actor: actor.userId, action: "migration.campaign.reconnect", target: id, meta: { teamId: row.teamId, reconnected, failed: failed.length } });
+    return { ...(await this.hydrate(row)), reconnected, failed };
+  }
+
+  /** The plan entry of a source server, the run that stands for it, and the campaign row (owner only; a cancelled campaign has nothing to change). */
+  private async entry(actor: RunActor, id: string, sourceServerRef: string) {
+    const row = await this.prisma.migrationCampaign.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException("campaign-not-found");
+    const role = await this.access.teamRole(actor.userId, row.teamId);
+    if (!role) throw new NotFoundException("campaign-not-found");
+    if (role !== Role.OWNER) throw new ForbiddenException("insufficient role for this team");
+    if (row.status === "cancelled") throw new ConflictException("campaign-cancelled");
+    const plan = planOf(row);
+    const index = plan.findIndex((p) => p.sourceServerRef === sourceServerRef || (p.sourceServerRefs ?? []).includes(sourceServerRef));
+    if (index < 0 || plan[index].skipped) throw new NotFoundException("campaign-server-not-found");
+    const run = runOfPlan(plan[index], await this.runsOf(row)) ?? null;
+    return { row, plan, index, run };
   }
 
   private view(row: CampaignRow, runIds: string[]): CampaignView {
-    return { id: row.id, teamId: row.teamId, label: row.label, sessionId: row.sessionId, status: row.status as CampaignStatus, plan: Array.isArray(row.plan) ? (row.plan as unknown as CampaignRunPlan[]) : [], runIds, driving: row.driving === true, createdAt: row.createdAt.toISOString() };
+    return { id: row.id, teamId: row.teamId, label: row.label, sessionId: row.sessionId, status: row.status as CampaignStatus, plan: planOf(row), runIds, driving: row.driving === true, createdAt: row.createdAt.toISOString() };
   }
 
   private async abortQueued(actor: RunActor, ids: readonly string[]): Promise<void> {
@@ -243,8 +355,16 @@ interface CampaignRow {
   status: string;
   plan: Prisma.JsonValue;
   driving?: boolean;
+  startRefusal?: Prisma.JsonValue | null;
   createdAt: Date;
 }
+
+type CampaignRunRow = AdvanceRun & { sessionId: string | null };
+
+const planOf = (row: { plan: Prisma.JsonValue }): CampaignRunPlan[] => (Array.isArray(row.plan) ? (row.plan as unknown as CampaignRunPlan[]) : []);
+const OPEN = new Set(["QUEUED", "RUNNING", "WAITING", "PAUSED", "FAILED"]);
+/** A run that ended without moving its server: the server can get a new run, or be left on Coolify. */
+const ENDED_UNMOVED = new Set(["ABORTED", "ROLLED_BACK", "REVERSED"]);
 
 const normalise = (xs: CampaignPlanInput["placements"]): SourcePlacement[] => xs.map((p) => ({ sourceServerRef: p.sourceServerRef, kind: p.kind, targetServerId: p.targetServerId ?? null }));
 

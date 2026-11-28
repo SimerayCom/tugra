@@ -116,6 +116,28 @@ export interface CampaignRunPlan {
   wave: number;
   /** In-place runs only: the apps (plan item refs) of this run that are built with Tugra and verified instead of reusing Coolify's image. Absent = none. */
   rebuild?: string[];
+  /** The owner left this server on Coolify and let the campaign go on without it (after its run was given back or aborted). Absent = it takes part. */
+  skipped?: true;
+}
+
+/** Why the hub stopped starting the next server of a campaign (a stable code the page words, never shown raw). */
+export const CAMPAIGN_HOLD_CODES = ["run-failed", "run-paused", "run-ended", "dry-run-pending"] as const;
+export type CampaignHoldCode = (typeof CAMPAIGN_HOLD_CODES)[number];
+
+/** A held campaign: the code and the run that holds it. */
+export interface CampaignHoldView {
+  code: CampaignHoldCode;
+  runId: string | null;
+  /** The source server of the plan entry that run stands for (so the page can offer a new run for it, or to leave it on Coolify). */
+  sourceServerRef?: string;
+}
+
+/** The last time the hub could not start the next server: the run, the refusal code (a stable code the page words), when and how often in a row. */
+export interface CampaignStartRefusalView {
+  runId: string;
+  code: string;
+  at: string;
+  attempts: number;
 }
 
 export const CAMPAIGN_STATUSES = ["draft", "running", "paused", "done", "cancelled"] as const;
@@ -134,6 +156,14 @@ export interface CampaignView {
   /** The owner pressed "Start all": the hub starts each wave itself (absent on an older hub = false). */
   driving?: boolean;
   createdAt: string;
+  /** Why the hub does not start the next server now; null when nothing holds it (absent on an older hub). */
+  hold?: CampaignHoldView | null;
+  /** The hub tried to start the next server and was refused; cleared on the next start. */
+  startRefusal?: CampaignStartRefusalView | null;
+  /** The run that stands for each plan entry, in plan order (null where none was made yet): a dry run that was promoted, or a run made again, is replaced by the newest. */
+  standingRunIds?: Array<string | null>;
+  /** The earliest end of Tugra's read access to Coolify among the open runs (ISO); absent when no open run reads through a session. */
+  sessionEndsAt?: string | null;
 }
 
 /**

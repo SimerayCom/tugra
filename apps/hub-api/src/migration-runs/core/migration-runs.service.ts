@@ -99,6 +99,8 @@ const sessionSource = (s: Pick<RunSessionInfo, "baseUrl" | "sourceTeamRef">): { 
 };
 
 const conflict = (code: string): ConflictException => new ConflictException(code);
+/** A run that ended without moving the server: a campaign may make a new run for it. */
+const RECREATABLE = new Set<string>(["ABORTED", "ROLLED_BACK", "REVERSED"]);
 const bad = (code: string): BadRequestException => new BadRequestException(code);
 const unprocessable = (code: string, extra: Record<string, unknown> = {}): UnprocessableEntityException => new UnprocessableEntityException({ statusCode: 422, message: code, code, ...extra });
 
@@ -593,6 +595,47 @@ export class MigrationRunsService implements MigrationRunsFacade {
     await this.store.updateRun(run.id, { statusIn: ["QUEUED"] }, { status: "RUNNING" });
     await this.audit(actor, "promote", run.id, { fromRunId: from.id });
     this.engine.kick(run.id, "enter");
+    return this.view(run);
+  }
+
+  /**
+   * A server of a campaign whose run was aborted, rolled back or reversed gets a new run: the same frozen inputs, queued, for the hub to start
+   * in its turn. Nothing of the old run is changed. PREFLIGHT checks the plan (a scoped run re-binds to the live plan or names what changed).
+   */
+  async recreate(actor: RunActor, id: string): Promise<MigrationRunView> {
+    this.scope(actor, "deploy", "read:secrets");
+    const from = await this.loadActing(actor, id);
+    if (from.dryRun || !RECREATABLE.has(from.status)) throw conflict("run-not-recreatable");
+    if (from.campaign && this.env.campaignCancelled && (await this.env.campaignCancelled(from.teamId, from.campaign))) throw conflict("campaign-cancelled");
+    this.assertHandlers(from.mode as RunMode);
+    const serverMap = serverMapOf(from.serverMap);
+    await this.assertTargetsInTeam(from.teamId, serverMap);
+    await this.assertTargetsReady([from.targetServerId, ...Object.values(serverMap)]);
+    const run = await this.insert(actor, {
+      teamId: from.teamId,
+      sourceKind: from.sourceKind,
+      sourceHost: from.sourceHost,
+      sourceVersion: from.sourceVersion,
+      agentServerId: from.agentServerId,
+      sourceTeamRef: from.sourceTeamRef,
+      sessionId: from.sessionId,
+      targetServerId: from.targetServerId,
+      serverMap,
+      campaign: from.campaign,
+      planHash: from.planHash,
+      scopeBinding: bindingFrom(from.scopeBinding),
+      mode: from.mode,
+      topology: from.topology,
+      inPlace: from.inPlace,
+      dryRun: false,
+      promotedFromId: null,
+      applyInput: from.applyInput,
+      options: from.options,
+      inputs: from.inputs,
+    });
+    await this.event(run.id, actor, "run.created", "info", null, { dryRun: false, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length, ...(run.inPlace ? { inPlace: true } : {}) });
+    await this.event(run.id, actor, "run.recreated", "info", null, { fromRunId: from.id });
+    await this.audit(actor, "recreate", run.id, { fromRunId: from.id, ...(run.campaign ? { campaign: run.campaign } : {}) });
     return this.view(run);
   }
 

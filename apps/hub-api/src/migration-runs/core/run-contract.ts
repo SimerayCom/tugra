@@ -1029,6 +1029,11 @@ export interface MigrationRunsFacade {
   decommission(actor: RunActor, id: string, body: DecommissionRunInput): Promise<MigrationRunView>;
   /** `POST /:id/source-session`: re-enter the source token (never returned). */
   sourceSession(actor: RunActor, id: string, body: SourceSessionInput): Promise<SourceSessionResult>;
+  /**
+   * A new QUEUED run with the frozen inputs of a run that was aborted, rolled back or reversed (a campaign's "Make a new run for this server").
+   * Its plan is checked at PREFLIGHT (a scoped run against its own items). 409 `run-not-recreatable` for any other run.
+   */
+  recreate(actor: RunActor, id: string): Promise<MigrationRunView>;
   /** `GET /:id/source-agents`: the source servers a promotion of this finished dry run would refuse on (no online agent). 409 `not-a-finished-dry-run` otherwise. */
   sourceAgents(actor: RunActor, id: string, query: SourceAgentsQuery): Promise<SourceAgentsResult>;
   /** Does the owner's consent for secret values stand for the session this run (or the session a promotion would use) reads through? Read-only. */

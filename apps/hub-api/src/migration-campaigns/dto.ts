@@ -97,3 +97,7 @@ export type CampaignViewsQuery = z.infer<typeof CampaignViewsQuerySchema>;
 /** `GET /migration-campaigns/icon`: what to find an icon for. The name is checked again by the service (a DNS name or a GitHub login, nothing else). */
 export const PlanIconQuerySchema = z.object({ kind: z.enum(["site", "github"]), name: z.string().min(1).max(253) }).strict();
 export type PlanIconQuery = z.infer<typeof PlanIconQuerySchema>;
+
+/** One source server of a campaign (its Coolify server uuid), for "make a new run" and "leave it on Coolify". */
+export const CampaignServerSchema = z.object({ sourceServerRef: z.string().min(1).max(100) }).strict();
+export type CampaignServerInput = z.infer<typeof CampaignServerSchema>;
