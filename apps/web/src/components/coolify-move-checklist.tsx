@@ -113,8 +113,8 @@ function Prelude({ v }: { v: MoveOffStatusView }) {
           )}
           <li style={li}>
             <span style={{ fontWeight: 600, flex: "1 1 150px" }}>{t("coolifyMove.line.agents.label")}</span>
-            <Badge tone={hub.ssh ? (hub.ssh.failed > 0 ? "warn" : hub.ssh.finished ? "ok" : "lapis") : "muted"}>
-              {hub.ssh ? t("coolifyMove.line.agents.some", { online: hub.ssh.online, total: hub.ssh.total, failed: hub.ssh.failed, pending: hub.ssh.pending }) : t("coolifyMove.line.agents.none")}
+            <Badge tone={hub.agents ? (hub.agents.total > 0 && hub.agents.online === hub.agents.total ? "ok" : hub.agents.installing > 0 ? "lapis" : hub.agents.online > 0 ? "warn" : "muted") : hub.ssh ? (hub.ssh.failed > 0 ? "warn" : hub.ssh.finished ? "ok" : "lapis") : "muted"}>
+              {hub.agents ? agentsLine(t, hub.agents) : hub.ssh ? t("coolifyMove.line.agents.some", { online: hub.ssh.online, total: hub.ssh.total, failed: hub.ssh.failed, pending: hub.ssh.pending }) : t("coolifyMove.line.agents.none")}
             </Badge>
           </li>
           <li style={li}>
@@ -135,6 +135,16 @@ function Prelude({ v }: { v: MoveOffStatusView }) {
 }
 
 /** The four steps with what is done, per server. Pure view of one status. */
+/** The agents line from what the servers are now: online of all, then what is not (offline, no agent yet, installing now), only the parts that apply. */
+export function agentsLine(t: (k: string, p?: Record<string, string | number>) => string, a: { total: number; online: number; offline: number; missing: number; installing: number }): string {
+  if (a.total === 0) return t("coolifyMove.line.agents.none");
+  const parts = [t("coolifyMove.line.agents.online", { online: a.online, total: a.total })];
+  if (a.offline > 0) parts.push(t("coolifyMove.line.agents.offline", { count: a.offline }));
+  if (a.missing > 0) parts.push(t("coolifyMove.line.agents.missing", { count: a.missing }));
+  if (a.installing > 0) parts.push(t("coolifyMove.line.agents.installing", { count: a.installing }));
+  return parts.join(", ");
+}
+
 export function MoveOffBody({ v, teamId }: { v: MoveOffStatusView; teamId: string }) {
   const t = useT();
   const movers = sortRows(coolifyRows(v.servers));

@@ -106,6 +106,20 @@ describe("CoolifyMoveChecklist", () => {
     expect(lines.textContent).toMatch(/Allowed until/);
   });
 
+  it("the agents line counts the servers as they are now, not the last install run: 23 online after a host-identity check reads all online", async () => {
+    const v = view();
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue({ ...v, hub: { ...v.hub!, ssh: { runId: "r", finished: true, online: 0, failed: 0, skipped: 23, pending: 0, total: 23 }, agents: { total: 23, online: 23, offline: 0, missing: 0, installing: 0 } } });
+    wrap(<CoolifyMoveChecklist />);
+    const lines = await screen.findByTestId("prelude-lines");
+    expect(lines.textContent).toMatch(/23 of 23 online/);
+    expect(lines.textContent).not.toMatch(/in progress/);
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue({ ...v, hub: { ...v.hub!, agents: { total: 5, online: 2, offline: 1, missing: 1, installing: 1 } } });
+    wrap(<CoolifyMoveChecklist />);
+    expect((await screen.findByTestId("prelude-lines")).textContent).toMatch(/2 of 5 online, 1 offline, 1 without a Tugra server yet, 1 installing now/);
+  });
+
   it("says how many of Coolify's servers are not matched yet and links to the host page, and says nothing when all are matched", async () => {
     const v = view();
     vi.spyOn(api, "coolifyMoveStatus").mockResolvedValue({ ...v, hub: { ...v.hub!, unlinkedServers: 23 } });

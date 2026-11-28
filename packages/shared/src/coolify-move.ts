@@ -45,6 +45,11 @@ export interface MoveOffHub {
   secretsExpiresAt: string | null;
   /** Newest agent install over SSH: how many servers are in which state. Absent before the first run. */
   ssh: { runId: string; finished: boolean; online: number; failed: number; skipped: number; pending: number; total: number } | null;
+  /**
+   * The agents as they are now, read from the Tugra servers matched to Coolify's servers (not from the last install run): online, matched but
+   * offline, Coolify servers with no Tugra server yet, and how many the newest install run is still installing. Absent on an older hub.
+   */
+  agents?: { total: number; online: number; offline: number; missing: number; installing: number };
 }
 
 export interface MoveOffCampaignRow {

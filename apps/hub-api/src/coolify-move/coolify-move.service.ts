@@ -103,12 +103,21 @@ function grantState(g: { revokedAt: Date | null; expiresAt: Date } | undefined, 
   return g.expiresAt.getTime() > now.getTime() ? "active" : "expired";
 }
 
-function sshCounts(states: string[]): Omit<NonNullable<MoveOffHub["ssh"]>, "runId"> {
+/** The states of an install run that are work in progress (a probe-only identity check, an agent already there, a probed target are not). */
+const SSH_IN_PROGRESS = new Set(["PLANNED", "PROBING", "TOKEN_MINTED", "INSTALLING", "WAIT_ENROLL", "UNINSTALLING"]);
+
+export function sshCounts(states: string[]): Omit<NonNullable<MoveOffHub["ssh"]>, "runId"> {
   const online = states.filter((s) => s === "ONLINE").length;
   const failed = states.filter((s) => s === "FAILED").length;
-  const skipped = states.filter((s) => s.startsWith("SKIPPED") || s === "REMOVED").length;
+  const skipped = states.filter((s) => s.startsWith("SKIPPED") || s === "REMOVED" || s === "VERIFIED" || s === "READY").length;
   const finished = states.every((s) => (COOLIFY_SSH_TERMINAL_STATES as readonly string[]).includes(s));
-  return { finished, online, failed, skipped, pending: states.length - online - failed - skipped, total: states.length };
+  return { finished, online, failed, skipped, pending: states.filter((s) => SSH_IN_PROGRESS.has(s)).length, total: states.length };
+}
+
+/** The agents as they are: the Tugra servers matched to Coolify's servers (online or not), the Coolify servers with none yet, the ones installing now. */
+export function agentCounts(matched: ReadonlyArray<Pick<MoveOffServerRow, "agentOnline">>, missing: number, sshStates: readonly string[]): NonNullable<MoveOffHub["agents"]> {
+  const online = matched.filter((r) => r.agentOnline).length;
+  return { total: matched.length + missing, online, offline: matched.length - online, missing, installing: sshStates.filter((s) => SSH_IN_PROGRESS.has(s)).length };
 }
 
 /**
@@ -195,7 +204,7 @@ export class CoolifyMoveService {
       createdAt: c.createdAt.toISOString(),
     }));
 
-    const hub = hubInv ? await this.hubOf(hubInv, rows, unlinked, now) : null;
+    const hub = hubInv ? await this.hubOf(hubInv, rows, unlinked, now, knownBy) : null;
     const left: MoveOffLeft = { host: hubInv ? await this.hostLeft(hubInv) : null, runs: await this.runsLeft(campaignRows) };
     return { teamId, hub, servers: rows, campaigns: campaignsOut, projectMoves, left, steps: moveOffSteps(rows, projectMoves, hub?.readAt ?? null, left) };
   }
@@ -280,7 +289,7 @@ export class CoolifyMoveService {
     });
   }
 
-  private async hubOf(inv: HubInventory, rows: MoveOffServerRow[], unlinked: ReadonlyMap<string, number | null>, now: Date): Promise<MoveOffHub> {
+  private async hubOf(inv: HubInventory, rows: MoveOffServerRow[], unlinked: ReadonlyMap<string, number | null>, now: Date, knownBy: ReadonlyMap<string, readonly string[]> = new Map()): Promise<MoveOffHub> {
     const teamId = inv.teamId;
     const name = rows.find((r) => r.serverId === inv.serverId)?.name ?? inv.server?.name ?? "";
     const counts = inv.counts as { servers?: unknown } | null;
@@ -290,10 +299,15 @@ export class CoolifyMoveService {
     ]);
     const state = grantState(grant ?? undefined, now);
     let ssh: MoveOffHub["ssh"] = null;
+    let sshStates: string[] = [];
     if (lastSsh?.runId) {
       const targets = await this.prisma.coolifySshTarget.findMany({ where: { teamId, serverId: inv.serverId, runId: lastSsh.runId }, select: { state: true } });
-      ssh = { runId: lastSsh.runId, ...sshCounts(targets.map((t) => t.state)) };
+      sshStates = targets.map((t) => t.state);
+      ssh = { runId: lastSsh.runId, ...sshCounts(sshStates) };
     }
+    // the agents as they are now: the Tugra servers matched to Coolify's (the Coolify host itself included), never the last install run's words
+    const ids = new Set([...(knownBy.get(inv.serverId) ?? []), inv.serverId]);
+    const agents = agentCounts(rows.filter((r) => ids.has(r.serverId)), unlinked.get(inv.serverId) ?? 0, sshStates);
     return {
       serverId: inv.serverId,
       teamId,
@@ -304,6 +318,7 @@ export class CoolifyMoveService {
       secrets: state,
       secretsExpiresAt: state === "active" && grant ? grant.expiresAt.toISOString() : null,
       ssh,
+      agents,
     };
   }
 

@@ -34,6 +34,10 @@
     "agents": {
       "label": "Agents on Coolify's servers",
       "some": "{online} of {total} online, {failed} failed, {pending} in progress",
+      "online": "{online} of {total} online",
+      "offline": "{count} offline",
+      "missing": "{count} without a Tugra server yet",
+      "installing": "{count} installing now",
       "none": "No install started",
       "open": "Install agents"
     },
