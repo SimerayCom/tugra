@@ -13,6 +13,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the REST API: L17 takes the box over in place (credentials, the app's login, data, certificates, ports, give back, and the same after an
   upgrade and a retry of CUTOVER), L18 copies it to a second box. A password is checked by logging in over TCP from a container, with a
   wrong-password control, not through the database's unix socket. They fail today on the credentials a move mints instead of carrying.
+- **The Coolify-shaped lab judges what a move really keeps.** The container check no longer expects Coolify's proxy to be recreated, so it can
+  pass once credentials are carried; a Redis is judged by the password it starts with, not by how its command line is spelled; MariaDB is
+  recorded, logged in to, hashed and compared end to end (its separate root password is a printed finding); the copy scenario's physical leg
+  really asks the plan for the volume copy and its logical leg records the roles, ownership and grants the dump lane drops. The Actions tab
+  lists the new items and has a `strict` switch that fails every tracked difference.
 
 ## [0.1.0-beta.40] - 2026-11-28
 
