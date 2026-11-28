@@ -118,6 +118,8 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
     // What the run held back until after the point of no return is released here at the latest (OBSERVE does it when its window
     // opens; with the window skipped this is the first chance). Idempotent: a second release changes nothing and says nothing.
     await this.release?.run(ctx, { retry: ctx.trigger === "retry" });
+    // the carried tasks and backups run here from the end of the move at the latest (also for a run that marked no point of no return)
+    await this.release?.releaseSettings(ctx);
     return { outcome: "done" };
   }
 

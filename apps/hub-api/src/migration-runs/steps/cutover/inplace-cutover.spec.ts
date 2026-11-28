@@ -237,3 +237,40 @@ describe("CUTOVER of an in-place run: a takeover planned before apps with no dom
     expect(t.port.runSwap).not.toHaveBeenCalled();
   });
 });
+
+describe("CUTOVER of an in-place run: the carried jobs start with the ports", () => {
+  const withSettings = () => {
+    const t = build();
+    const importPort = { releaseHeldSettings: jest.fn(async () => ({ tasks: 2, backups: 1, failed: 0 })), reholdSettings: jest.fn(async () => ({ tasks: 2, backups: 1, failed: 0 })) };
+    const h = new InPlaceCutover(t.port as never, t.world as never, importPort);
+    return { ...t, h, importPort };
+  };
+
+  it("switches the held tasks and backups on once the swap is made, once", async () => {
+    const t = withSettings();
+    const { ctx, events, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await t.h.act(ctx, obsOf(base));
+    expect(t.port.runSwap).toHaveBeenCalledTimes(1);
+    expect(t.importPort.releaseHeldSettings).toHaveBeenCalledWith("user1", "op1");
+    expect(events.find((e) => e.code === "release.settings-on")?.params).toEqual({ tasks: 2, backups: 1 });
+    expect(comp.inPlaceSettingsReleased).toBe(true);
+    // the next poll does not switch again
+    const again = makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.approved, CUTOVER: { compensation: { ...comp } } } });
+    await t.h.act(again.ctx, obsOf(swapped));
+    expect(t.importPort.releaseHeldSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("never before the swap: a swap that failed and was put back releases nothing", async () => {
+    const t = withSettings();
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await expect(t.h.act(ctx, obsOf(st({ status: "FAILED", failureCode: "swap_start_failed" })))).rejects.toBeInstanceOf(StepFailure);
+    expect(t.importPort.releaseHeldSettings).not.toHaveBeenCalled();
+  });
+
+  it("the give-back switches them off again (Coolify runs them)", async () => {
+    const t = withSettings();
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await expect(t.h.compensate(ctx, "reverse")).resolves.toMatchObject({ outcome: "done" });
+    expect(t.importPort.reholdSettings).toHaveBeenCalledWith("user1", "op1");
+  });
+});

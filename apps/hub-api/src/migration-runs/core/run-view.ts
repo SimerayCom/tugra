@@ -132,6 +132,7 @@ export function toView(r: RunRow, steps: readonly StepRow[], serverName: string 
     sourceVersionVerdict: classifySourceVersion(r.sourceKind as MigrationRunView["sourceKind"], r.sourceVersion),
     campaign: r.campaign,
     baselineAt: baseline?.capturedAt ?? null,
+    sessionId: r.sessionId ?? null,
     opId: r.opId,
     opHistory: [...r.opHistory],
     planHash: r.planHash,

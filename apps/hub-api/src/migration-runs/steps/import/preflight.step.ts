@@ -32,7 +32,7 @@ import {
   type StepHandlerRegistry,
 } from "../../core/run-contract";
 import { SESSION_EXPIRED_CODE, applyAcks, hashOf } from "../../core/run-logic";
-import { IMPORT_STEPS_PORT, type ImportStepsPort, type SessionState, type TargetFacts } from "./import-ports";
+import { IMPORT_STEPS_PORT, type ImportStepsPort, type RegistryPull, type SessionState, type TargetFacts } from "./import-ports";
 import { Memo, failureOf, includedItems, isPassive, itemsFromChecks, softenAckable, unackedBlockers } from "./step-utils";
 import { deployWindow } from "./baseline/build-window";
 import { preflightCrossCheck } from "./baseline/preflight-crosscheck";
@@ -108,6 +108,27 @@ export interface PreflightObs extends Observation {
   consent?: "ok" | "missing";
   /** The other target servers of a multi-host run (the `serverMap`'s), each with what PREFLIGHT could read of it; `facts: null` = unreadable. */
   extraTargets?: Array<{ serverId: string; facts: TargetFacts | null }>;
+  /** The plan's registry images: can the target pull each without a login, and does the team hold one. Absent = not checked. */
+  registries?: RegistryPull[];
+}
+
+/**
+ * A registry image that needs a login the team does not have: a copy pulls it on the target after the freeze, and that deploy would fail,
+ * so the run does not start until the registry is added in Tugra (the import then links it to the app). In place the running image is
+ * kept, so it is a warning: the first redeploy or rollback that pulls would fail. The apps are named; the registry login is never read.
+ */
+export function registryChecks(run: RunSnapshot, obs: PreflightObs, plan: ImportPlanResponse): GateCheck[] {
+  if (!obs.registries?.length) return [];
+  const inPlace = isInPlaceRun(run);
+  const appsOf = (image: string): string[] => includedItems(plan, run).filter((i) => i.kind === "app" && i.proposed.image === image).map((i) => i.name);
+  const out: GateCheck[] = [];
+  for (const r of obs.registries) {
+    if (r.state !== "auth") continue;
+    const apps = names(appsOf(r.image));
+    if (r.teamLogin) out.push({ id: "preflight.registry-login", subject: r.registry, status: "pass", code: "preflight.registry-login-ok", params: { registry: r.registry, apps }, ...ev });
+    else out.push({ id: "preflight.registry-login", subject: r.registry, status: inPlace ? "warn" : "fail", code: inPlace ? "preflight.registry-login-later" : "preflight.registry-login-needed", params: { registry: r.registry, apps }, ...ev });
+  }
+  return out;
 }
 
 const ev = { evidence: "hub-verified" as const };
@@ -397,6 +418,7 @@ export function preflightChecks(run: RunSnapshot, obs: PreflightObs): GateCheck[
   if (generated.length && !inPlace) c.push({ id: "preflight.generated-hosts", status: "warn", code: "preflight.generated-hosts", params: { count: generated.length }, ...ev });
 
   c.push(...safetyChecks(run, obs, plan));
+  c.push(...registryChecks(run, obs, plan));
   // R2/C6: the docker-vs-API inventory cross-check, as a warning only (DATA_SEED stays the gate that blocks on it)
   if (!inPlace) c.push(...preflightCrossCheck(run, plan, obs.hosts, items));
   c.push(...hostChecks(plan, items));
@@ -490,6 +512,7 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
   private readonly probes = new Memo<ServicePreview[]>(MEMO_MS);
   private readonly versions = new Memo<string | null>(MEMO_MS);
   private readonly baselines = new Memo<SourceBaseline | null>(MEMO_MS);
+  private readonly pulls = new Memo<RegistryPull[]>(MEMO_MS);
   /** `runId|version` already written this process: a second observe of the same tick (or a stale snapshot) never re-emits. */
   private readonly versionWritten = new Set<string>();
   /** `runId|project|ops` whose sibling-project note was written this process. */
@@ -582,7 +605,12 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
     const hints = this.hintStore ? await this.hintStore.list(run.id, run.promotedFromId).catch(() => []) : [];
     const hostView = this.reports ? await loadHostView(this.reports, run.id).catch(() => emptyHostView()) : undefined;
     const consent = await this.consentOf(ctx);
-    return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}) };
+    const images = [...new Set(included.filter((i) => i.kind === "app" && i.proposed.source === "IMAGE").map((i) => i.proposed.image).filter((x): x is string => typeof x === "string" && x.length > 0))].sort();
+    const registries =
+      this.port.registryPullCheck && images.length
+        ? await this.pulls.get(`${run.id}|${run.targetServerId}|${images.join(",")}`, bypass, now, () => this.port.registryPullCheck!(userId, { serverId: run.targetServerId, teamId: run.teamId, images })).catch(() => undefined)
+        : undefined;
+    return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}), ...(registries ? { registries } : {}) };
   }
 
   /**

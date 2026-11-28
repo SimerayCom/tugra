@@ -24,6 +24,8 @@ export interface ReleaseReport {
   workersStarted: number;
   workersFailed: number;
   autoDeployRestored: number;
+  /** Scheduled tasks and backup schedules the import carried switched off, switched on now. */
+  settingsReleased: number;
 }
 
 /** Where the held workers stand after the release (see {@link PostPonrRelease.verify}). Names, never ids. */
@@ -59,7 +61,7 @@ export class PostPonrRelease {
     const run = ctx.run;
     if (ctx.dryRun || !run.ponrAt || !run.opId || NOT_ACTING.has(run.status)) return null;
     const userId = ctx.actor.userId;
-    const report: ReleaseReport = { workersStarted: 0, workersFailed: 0, autoDeployRestored: 0 };
+    const report: ReleaseReport = { workersStarted: 0, workersFailed: 0, autoDeployRestored: 0, settingsReleased: 0 };
 
     // 1) workers
     const op = await this.port.opSnapshot(userId, run.opId);
@@ -116,7 +118,25 @@ export class PostPonrRelease {
         await ctx.emit({ level: "warn", code: "release.webhooks-repoint", params: { count: report.autoDeployRestored } });
       }
     }
+
+    // 3) the scheduled tasks and backup schedules the import carried switched off: Tugra runs them from now on (the source's stopped with its containers)
+    report.settingsReleased = await this.releaseSettings(ctx);
     return report;
+  }
+
+  /**
+   * Switch on the scheduled tasks and backup schedules the import carried switched off. Called by {@link run} after the point of no return,
+   * and by FINALIZE for every run that got there (a run whose hosts hold no data never marks the point of no return, and its jobs must not
+   * stay off for good). Idempotent; never on a dry run or a run being aborted, rolled back or reversed. Returns how many were switched on.
+   */
+  async releaseSettings(ctx: StepContext): Promise<number> {
+    const run = ctx.run;
+    if (ctx.dryRun || !run.opId || NOT_ACTING.has(run.status) || !this.port.releaseHeldSettings) return 0;
+    await ctx.assertLease();
+    const r = await this.port.releaseHeldSettings(ctx.actor.userId, run.opId);
+    if (r.tasks || r.backups) await ctx.emit({ level: "info", code: "release.settings-on", params: { tasks: r.tasks, backups: r.backups } });
+    if (r.failed) await ctx.emit({ level: "warn", code: "release.settings-failed", params: { count: r.failed } });
+    return r.tasks + r.backups;
   }
 
   private hintsOf(run: { id: string; promotedFromId: string | null }): Promise<RunHint[]> {
@@ -178,6 +198,12 @@ export class PostPonrRelease {
         changed += r.stopped;
         failed += r.failed + r.active;
       }
+    }
+    // the carried tasks and backups go back off: the source runs them again
+    if (run.opId && this.port.reholdSettings) {
+      const r = await this.port.reholdSettings(userId, run.opId);
+      changed += r.tasks + r.backups;
+      failed += r.failed;
     }
     if (this.port.autoDeployState && this.port.setAutoDeploy) {
       for (const id of heldAutoDeployIds(ctx)) {

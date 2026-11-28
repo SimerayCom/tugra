@@ -218,7 +218,7 @@ describe("view schemas", () => {
   const view = {
     id: "r1", teamId: "t1", actorId: "u1", targetServerId: "s1", targetServerName: "tugra-1", serverMap: {}, targetServers: [{ serverId: "s1", serverName: "tugra-1", primary: true }],
     sourceKind: "coolify", sourceHost: "coolify.example.com", sourceVersion: null, sourceVersionVerdict: "unknown", campaign: null, baselineAt: null,
-    opId: null, opHistory: [], planHash: H32, mode: "copy", topology: "two-box", dryRun: false, inPlace: false, promotedFromId: null, status: "QUEUED", currentStep: null, ponrAt: null,
+    sessionId: null, opId: null, opHistory: [], planHash: H32, mode: "copy", topology: "two-box", dryRun: false, inPlace: false, promotedFromId: null, status: "QUEUED", currentStep: null, ponrAt: null,
     pauseRequested: false, abortRequested: false, options: RunOptionsSchema.parse({}), inputs: {}, windowEstimate: null, freezeStartedAt: null, freezeEndedAt: null,
     measuredDowntimeSec: null, failure: null,
     nextAction: { kind: "none", stepKey: null, code: "run.queued", since: NOW },

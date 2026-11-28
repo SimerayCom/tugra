@@ -71,7 +71,7 @@ describe("PostPonrRelease.run", () => {
   it("starts the held workers (once, under the run's own key) and leaves the ordinary app alone", async () => {
     const s = setup();
     const r = await s.release.run(s.ctx());
-    expect(r).toEqual({ workersStarted: 2, workersFailed: 0, autoDeployRestored: 3 });
+    expect(r).toEqual({ workersStarted: 2, workersFailed: 0, autoDeployRestored: 3, settingsReleased: 0 });
     expect(s.deploys.map((d) => [d.appId, d.key]).sort()).toEqual([["a2", "migrun:run1:a2"], ["a3", "migrun:run1:a3"]]);
     expect(s.status.get("a2")).toBe("RUNNING");
     expect(s.driver.eventCodes()).toEqual(expect.arrayContaining(["release.workers-started", "release.auto-deploy-restored", "release.webhooks-repoint"]));
@@ -83,7 +83,7 @@ describe("PostPonrRelease.run", () => {
     await s.release.run(s.ctx());
     const events = s.driver.events.length;
     const calls = s.calls.length;
-    expect(await s.release.run(s.ctx())).toEqual({ workersStarted: 0, workersFailed: 0, autoDeployRestored: 0 });
+    expect(await s.release.run(s.ctx())).toEqual({ workersStarted: 0, workersFailed: 0, autoDeployRestored: 0, settingsReleased: 0 });
     expect(s.driver.events).toHaveLength(events);
     expect(s.calls).toHaveLength(calls);
   });
@@ -107,11 +107,11 @@ describe("PostPonrRelease.run", () => {
   it("start-dark and exclude have no held workers to start; push-to-deploy is restored, except for a worker the run excludes", async () => {
     const policy = (v: string) => ({ inputs: OwnerInputsSchema.parse({ workerPolicy: { value: v, source: "request", setBy: "u1", at: "2026-11-20T00:00:00.000Z" } }) });
     const dark = setup(policy("start-dark"));
-    expect(await dark.release.run(dark.ctx())).toEqual({ workersStarted: 0, workersFailed: 0, autoDeployRestored: 3 });
+    expect(await dark.release.run(dark.ctx())).toEqual({ workersStarted: 0, workersFailed: 0, autoDeployRestored: 3, settingsReleased: 0 });
     expect(dark.deploys).toEqual([]);
     // a2 and a3 are excluded workers: Tugra created them but a push must never deploy what this run promised not to run
     const excl = setup(policy("exclude"));
-    expect(await excl.release.run(excl.ctx())).toEqual({ workersStarted: 0, workersFailed: 0, autoDeployRestored: 1 });
+    expect(await excl.release.run(excl.ctx())).toEqual({ workersStarted: 0, workersFailed: 0, autoDeployRestored: 1, settingsReleased: 0 });
     expect(excl.deploys).toEqual([]);
     expect(excl.switches).toEqual(new Map([["a1", true], ["a2", false], ["a3", false]]));
   });
@@ -255,5 +255,49 @@ describe("PostPonrRelease: digest pin, verify, retry and the withheld set", () =
     expect([...(await dark.release.withheldAppIds(dark.ctx()))]).toEqual([]);
     const none = setup({ opId: null });
     expect([...(await none.release.withheldAppIds(none.ctx()))]).toEqual([]);
+  });
+});
+
+describe("PostPonrRelease: the jobs the import carried switched off", () => {
+  it("switches them on after the point of no return (once, said once) and back off on the reverse", async () => {
+    const s = setup();
+    const release = jest.fn().mockResolvedValue({ tasks: 3, backups: 2, failed: 0 });
+    const rehold = jest.fn().mockResolvedValue({ tasks: 3, backups: 2, failed: 0 });
+    Object.assign(s.port, { releaseHeldSettings: release, reholdSettings: rehold });
+    const r = await s.release.run(s.ctx());
+    expect(release).toHaveBeenCalledWith(expect.any(String), "op1");
+    expect(r?.settingsReleased).toBe(5);
+    expect(s.driver.events.find((e) => e.code === "release.settings-on")?.params).toEqual({ tasks: 3, backups: 2 });
+    const u = await s.release.undo(s.ctx());
+    expect(rehold).toHaveBeenCalledWith(expect.any(String), "op1");
+    expect(u.changed).toBeGreaterThanOrEqual(5);
+  });
+
+  it("never before the point of no return", async () => {
+    const s = setup({ ponrAt: null });
+    const release = jest.fn();
+    Object.assign(s.port, { releaseHeldSettings: release });
+    expect(await s.release.run(s.ctx())).toBeNull();
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it("one that could not be switched on is said, never silent", async () => {
+    const s = setup();
+    Object.assign(s.port, { releaseHeldSettings: jest.fn().mockResolvedValue({ tasks: 0, backups: 0, failed: 2 }) });
+    await s.release.run(s.ctx());
+    expect(s.driver.events.find((e) => e.code === "release.settings-failed")?.params).toEqual({ count: 2 });
+  });
+});
+
+describe("PostPonrRelease.releaseSettings at the end of the move", () => {
+  it("switches the carried jobs on for a run that marked no point of no return, never for a dry run", async () => {
+    const s = setup({ ponrAt: null });
+    const release = jest.fn().mockResolvedValue({ tasks: 1, backups: 0, failed: 0 });
+    Object.assign(s.port, { releaseHeldSettings: release });
+    expect(await s.release.releaseSettings(s.ctx())).toBe(1);
+    const dry = setup({ ponrAt: null, dryRun: true });
+    Object.assign(dry.port, { releaseHeldSettings: release });
+    expect(await dry.release.releaseSettings(dry.ctx())).toBe(0);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });

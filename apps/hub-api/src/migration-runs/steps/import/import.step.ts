@@ -50,6 +50,7 @@ import { appTasksOf, duePinsOf, earlyHeldForImage, pinExactImages, pinFloatingIm
 import { RUN_HINTS, type RunHint, type RunHintStore } from "./baseline/run-hints";
 import { floatingImages, imageParams } from "./baseline/image-pins";
 import { withExactPins } from "./baseline/exact-images";
+import type { RunSettingsReport } from "../../../importer/settings/import-settings.service";
 
 /** How long a redo waits for orphaned RUNNING tasks to settle before it gives up (the importer's reaper frees them after 10 min). */
 const REDO_PATIENCE_MS = 15 * 60_000;
@@ -99,10 +100,36 @@ interface Comp {
   prebuilt?: string[];
   /** R11: the image apps of THIS op were pointed at the digests the source runs (before any deploy path can start them). */
   imagesPinned?: boolean;
+  /** The settings carry of THIS op (tasks and backups held until the switch, tags): what it carried, per section. */
+  settings?: RunSettingsReport;
   [CLEANUP_REQUEST_KEY]?: CleanupRequest;
 }
 
 const compOf = (ctx: StepContext): Comp => (ctx.step.compensation ?? {}) as Comp;
+
+/** The run codes of the settings a move carries on its own, per section (the web has a sentence for each; no section key reaches the owner). */
+type CarriedSection = "backups" | "scheduledTasks" | "tags";
+const SETTINGS_CARRIED_CODES: Record<CarriedSection, string> = { backups: "import.settings-backups-carried", scheduledTasks: "import.settings-tasks-carried", tags: "import.settings-tags-carried" };
+const SETTINGS_UNREADABLE_CODES: Record<CarriedSection, string> = { backups: "import.settings-backups-unreadable", scheduledTasks: "import.settings-tasks-unreadable", tags: "import.settings-tags-unreadable" };
+const SETTINGS_FAILED_CODES: Record<CarriedSection, string> = { backups: "import.settings-backups-failed", scheduledTasks: "import.settings-tasks-failed", tags: "import.settings-tags-failed" };
+/** What the source has that Tugra cannot carry as written, by the plan's blocked code. */
+const SETTINGS_NOT_CARRIED_CODES: Record<string, string> = {
+  invalid_schedule: "import.settings-schedule-invalid",
+  one_schedule_per_database: "import.settings-backup-second-schedule",
+  invalid_name: "import.settings-tag-invalid",
+};
+const sectionKey = (s: string): CarriedSection => (s === "backups" || s === "tags" ? s : "scheduledTasks");
+
+/** A section the carry could not read, or an entry it could not create: the jobs it holds would not run under Tugra. */
+const settingsIncomplete = (r: RunSettingsReport): boolean => r.sections.some((s) => !!s.unreadable || s.failed > 0);
+
+/** The in-place move stops before the switch, at the first section that is short, until the owner fixes it (the consent, then Retry). */
+function settingsFailure(r: RunSettingsReport): ActResult {
+  const bad = r.sections.find((s) => !!s.unreadable) ?? r.sections.find((s) => s.failed > 0)!;
+  return bad.unreadable
+    ? { outcome: "fail", code: SETTINGS_UNREADABLE_CODES[sectionKey(bad.section)], params: {}, retryable: true }
+    : { outcome: "fail", code: SETTINGS_FAILED_CODES[sectionKey(bad.section)], params: { count: bad.failed }, retryable: true };
+}
 
 /** True while the run has no usable op: the next thing to do is `apply`. */
 const needsApply = (obs: ImportObs): boolean => !obs.op || obs.op.rolledBack;
@@ -288,7 +315,23 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       const left = obs.build.pending.length;
       checks.push({ id: "import.early-build", status: left ? "fail" : "pass", code: left ? "import.early-build-pending" : "import.early-build-done", params: { built: obs.build.total - left, total: obs.build.total }, evidence: "hub-verified" });
     }
-    void ctx;
+    // what the move keeps running besides the apps: carried once the op settled, then one line per section, carried against what the source has
+    if (this.port.carrySettings && ctx.run.sessionId && !ctx.dryRun && !active && !bad.length && !compOf(ctx).settings) {
+      checks.push({ id: "import.settings", status: "fail", code: "import.settings-pending", evidence: "hub-verified" });
+    }
+    for (const sec of compOf(ctx).settings?.sections ?? []) {
+      if (!sec.unreadable && sec.source === 0) continue;
+      const short = !!sec.unreadable || sec.failed > 0;
+      const k = sectionKey(sec.section);
+      checks.push({
+        id: "import.settings",
+        subject: sec.section,
+        status: short ? (isInPlaceRun(ctx.run) ? "fail" : "warn") : sec.carried < sec.source ? "warn" : "pass",
+        code: sec.unreadable ? SETTINGS_UNREADABLE_CODES[k] : SETTINGS_CARRIED_CODES[k],
+        params: sec.unreadable ? {} : { carried: sec.carried, total: sec.source },
+        evidence: "hub-verified",
+      });
+    }
     return makeGate(checks);
   }
 
@@ -316,6 +359,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       }
       if (comp.imagesPinned !== true) return this.pinImages(ctx, op);
       if (obs.autoDeployOn?.length) return this.holdAutoDeploy(ctx, obs.autoDeployOn);
+      const carried = await this.carrySettings(ctx, op);
+      if (carried) return carried;
       const built = await this.earlyBuild(ctx, obs);
       if (built) return built;
       return this.earlyWave(ctx, obs);
@@ -358,6 +403,39 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       }
     }
     await ctx.emit({ level: "info", code: "import.auto-deploy-held", params: { count: on.length } });
+    return { outcome: "continue", pollAfterMs: 1000 };
+  }
+
+  /**
+   * The move keeps what the source runs besides its apps: its scheduled tasks and database backup schedules (created switched off and
+   * switched on at the point of no return, so the same job never runs on both sides) and its tags. Once per op (a retry carries again: what
+   * is there already counts as carried). An in-place move does not go on while a section could not be read or an entry failed: the jobs
+   * would silently stop at the switch. Returns null when there is nothing (left) to do.
+   */
+  private async carrySettings(ctx: StepContext, op: OpSnapshot): Promise<ActResult | null> {
+    const run = ctx.run;
+    if (!this.port.carrySettings || !run.sessionId || ctx.dryRun) return null;
+    const prev = compOf(ctx).settings;
+    if (prev && !(ctx.trigger === "retry" && settingsIncomplete(prev))) return settingsIncomplete(prev) && isInPlaceRun(run) ? settingsFailure(prev) : null;
+    await ctx.assertLease();
+    let report: RunSettingsReport;
+    try {
+      report = await this.port.carrySettings(ctx.actor.userId, { sessionId: run.sessionId, sourceKind: run.sourceKind, opId: op.id });
+    } catch (e) {
+      if (e instanceof RunLeaseLostError || e instanceof RunAbortRequestedError) throw e;
+      report = { sections: [{ section: "scheduledTasks", source: 0, carried: 0, failed: 0, notCarried: {}, unreadable: "error" }], ownerSections: [] };
+    }
+    await ctx.recordCompensation({ settings: report });
+    for (const s of report.sections) {
+      const k = sectionKey(s.section);
+      if (s.unreadable) await ctx.emit({ level: "warn", code: SETTINGS_UNREADABLE_CODES[k], params: {} });
+      else if (s.source > 0) await ctx.emit({ level: s.failed ? "warn" : "info", code: SETTINGS_CARRIED_CODES[k], params: { carried: s.carried, total: s.source } });
+      for (const [why, count] of Object.entries(s.notCarried)) await ctx.emit({ level: "warn", code: SETTINGS_NOT_CARRIED_CODES[why] ?? "import.settings-entry-not-carried", params: { count } });
+      if (s.localOnly) await ctx.emit({ level: "warn", code: "import.settings-backup-local", params: { count: s.localOnly } });
+    }
+    const ownerEntries = report.ownerSections.reduce((n, o) => n + o.entries, 0);
+    if (ownerEntries) await ctx.emit({ level: "info", code: "import.settings-owner", params: { count: ownerEntries } });
+    if (settingsIncomplete(report) && isInPlaceRun(run)) return settingsFailure(report);
     return { outcome: "continue", pollAfterMs: 1000 };
   }
 

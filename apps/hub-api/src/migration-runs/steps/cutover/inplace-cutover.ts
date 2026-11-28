@@ -9,7 +9,8 @@
  * give-back and lose nothing. That is why no point of no return is marked here (it would only add a data-loss acknowledgement to an undo that
  * loses none). Codes + params only.
  */
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import { IMPORT_STEPS_PORT, type ImportStepsPort } from "../import/import-ports";
 import type { GateCheck, GateResult } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
@@ -34,7 +35,22 @@ export class InPlaceCutover {
   constructor(
     @Inject(INPLACE_RUN_PORT) private readonly port: InPlaceRunPort,
     private readonly world: CutoverWorld,
+    @Optional() @Inject(IMPORT_STEPS_PORT) private readonly importPort?: Pick<ImportStepsPort, "releaseHeldSettings" | "reholdSettings">,
   ) {}
+
+  /**
+   * The ports are Tugra's: Coolify's containers are stopped, so the scheduled tasks and backup schedules the import carried switched off
+   * run here from now on (once; a give-back switches them off again). Never before the swap: the source still ran them.
+   */
+  private async releaseSettings(ctx: StepContext): Promise<void> {
+    const run = ctx.run;
+    if (!run.opId || !this.importPort?.releaseHeldSettings || ctx.step.compensation?.inPlaceSettingsReleased === true) return;
+    await ctx.assertLease();
+    const r = await this.importPort.releaseHeldSettings(ctx.actor.userId, run.opId);
+    await ctx.recordCompensation({ inPlaceSettingsReleased: true });
+    if (r.tasks || r.backups) await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "release.settings-on", params: { tasks: r.tasks, backups: r.backups } });
+    if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.settings-failed", params: { count: r.failed } });
+  }
 
   async state(ctx: StepContext): Promise<RunTakeoverState | null> {
     try {
@@ -182,6 +198,7 @@ export class InPlaceCutover {
       throw new StepFailure(st.failureCode ? CUTOVER_FAILURE[st.failureCode] : "cutover.inplace-swap-interrupted", dbFailureParams(st), isCleanPutBack(st));
     }
 
+    if (SWAPPED_STATES.has(st.status)) await this.releaseSettings(ctx);
     const comp = ctx.step.compensation;
     // a retry is the owner asking for another go: it also starts the certificate clock over (one attempt per domain is about a minute, so an old
     // swap would otherwise run out of time after the first). Remembered, because only the first drive of a retry carries the trigger and a busy
@@ -246,6 +263,12 @@ export class InPlaceCutover {
     if (!st) return { outcome: "nothing-to-do" };
     if (st.status !== "GIVEN_BACK") return { outcome: "failed", code: "cutover.inplace-give-back-failed", params: { status: st.status } };
     await this.world.setSwapState(run.id, run.targetServerId, UNDO_FROM, "REVERSED").catch(() => undefined);
+    // Coolify runs its tasks and backups again: the carried ones go back off (they would run twice)
+    if (run.opId && this.importPort?.reholdSettings) {
+      const r = await this.importPort.reholdSettings(ctx.actor.userId, run.opId).catch(() => ({ tasks: 0, backups: 0, failed: 1 }));
+      await ctx.recordCompensation({ inPlaceSettingsReleased: false });
+      if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.settings-rehold-failed", params: { count: r.failed } });
+    }
     await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.swap-reversed" });
     return { outcome: "done" };
   }
