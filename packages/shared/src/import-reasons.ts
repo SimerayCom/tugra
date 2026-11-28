@@ -82,6 +82,8 @@ export const IMPORT_REASON_CODES = [
   "coolify_redis_appendonly",
   "coolify_limits",
   "coolify_force_https_off",
+  "coolify_run_options_ignored",
+  "coolify_run_options_unsupported",
   "coolify_db_tls_cert",
   "coolify_db_tls",
   "coolify_gzip_compose",

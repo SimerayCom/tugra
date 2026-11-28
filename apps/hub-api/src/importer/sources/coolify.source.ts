@@ -26,6 +26,7 @@ import {
   type CoolifyVolume,
 } from "./coolify-map";
 import { readCoolifySettings } from "../settings/coolify-settings.reader";
+import { coolifyEffectiveRunOptions } from "./coolify-run-options";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
 import { coolifyHealthRows, coolifyVersionToken, type CoolifyHealthRow } from "./coolify-health";
 
@@ -495,7 +496,13 @@ export class CoolifySource implements ImportSource {
     const r = row as CoolifyApp;
     const out: SourceAppExtras = { unmapped: [] };
     const runOptions = nonEmptyStr(r.custom_docker_run_options);
-    if (runOptions) out.runOptions = runOptions.trim();
+    if (runOptions) {
+      // what Coolify itself applies of the text (its own parser and allowlist): never a flag Coolify dropped, never a value it cut differently
+      const eff = coolifyEffectiveRunOptions(runOptions.trim());
+      if (eff.flags) out.runOptions = eff.flags;
+      if (eff.ignored.length) out.unmapped.push({ field: "dockerOptions", ...why("coolify_run_options_ignored", { flags: eff.ignored.join(", ").slice(0, 200) }) });
+      if (eff.unsupported.length) out.unmapped.push({ field: "dockerOptions", ...why("coolify_run_options_unsupported", { flags: eff.unsupported.join(", ") }) });
+    }
     const before = nonEmptyStr(r.pre_deployment_command);
     const after = nonEmptyStr(r.post_deployment_command);
     if (before || after) out.hooks = { ...(before ? { before: before.trim() } : {}), ...(after ? { after: after.trim() } : {}) };

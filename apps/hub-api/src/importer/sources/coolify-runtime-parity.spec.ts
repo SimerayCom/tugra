@@ -1,5 +1,6 @@
 import { coolifyRouting, coolifyRuntimeEnv, mapApplication, mapDatabase } from "./coolify-map";
 import { foreignAppToCreateInput, foreignAppToIngressPlan } from "../apply-map";
+import { coolifyEffectiveRunOptions } from "./coolify-run-options";
 
 const git = { uuid: "u1abc", name: "web", build_pack: "nixpacks", git_repository: "o/r", git_branch: "main", ports_exposes: "8080,9000" } as const;
 
@@ -84,5 +85,22 @@ describe("database TLS on a copy", () => {
     expect(p.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "tls", reasonCode: "coolify_db_tls_cert" })]));
     const off = mapDatabase({ uuid: "d4", name: "pg", database_type: "standalone-postgresql", image: "postgres:16" }, { volumes: [] });
     expect((off.notCarried ?? []).some((n) => n.field === "tls")).toBe(false);
+  });
+});
+
+describe("Coolify's custom Docker run options, as Coolify applies them", () => {
+  it("keeps the options Coolify honours and drops the ones it never applied (-e, -v, --network, --memory, --label, --add-host, ...)", () => {
+    const r = coolifyEffectiveRunOptions("--cap-add=NET_ADMIN --cap-add SYS_NICE --ulimit nofile=262144:262144 --init --privileged --shm-size 1g -e SECRET=x -v /a:/b --network host --memory 512m --label a=b --add-host x:1.2.3.4 --restart always");
+    expect(r.flags).toBe("--cap-add NET_ADMIN --cap-add SYS_NICE --ulimit nofile=262144:262144 --init --privileged --shm-size 1g");
+    expect(r.ignored).toEqual(["--add-host", "--label", "--memory", "--network", "--restart"]);
+    expect(r.flags).not.toContain("SECRET");
+  });
+  it("a value is cut at its first '-' the way Coolify's expression cuts it (that is what ran on Coolify)", () => {
+    expect(coolifyEffectiveRunOptions("--security-opt apparmor=docker-default").flags).toBe("--security-opt apparmor=docker");
+  });
+  it("gpus, hostname and a one-word entrypoint come along; an entrypoint of several words is named instead", () => {
+    expect(coolifyEffectiveRunOptions("--gpus device=0,1 --hostname box1").flags).toBe("--gpus device=0,1 --hostname box1");
+    expect(coolifyEffectiveRunOptions("--entrypoint /start.sh").flags).toBe("--entrypoint /start.sh");
+    expect(coolifyEffectiveRunOptions('--entrypoint "python -c run"')).toMatchObject({ flags: "", unsupported: ["--entrypoint"] });
   });
 });
