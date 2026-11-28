@@ -20,6 +20,10 @@ export const TaskViewSchema = z.object({
   command: z.string(),
   enabled: z.boolean(),
   timeoutSec: z.number().nullable(),
+  /** The IANA zone the schedule is read in (null = the hub's zone). */
+  timezone: z.string().nullable(),
+  /** The compose service the command runs in (null = the app's own container). */
+  container: z.string().nullable(),
   lastRunAt: z.date().nullable(),
 });
 export type TaskView = z.infer<typeof TaskViewSchema>;
@@ -66,9 +70,11 @@ export class ScheduledTasksService {
         command: dto.command,
         enabled: dto.enabled ?? true,
         timeoutSec: dto.timeoutSec ?? null,
+        timezone: dto.timezone ?? null,
+        container: dto.container ?? null,
       },
     });
-    if (task.enabled) await this.scheduler.schedule(task.id, task.schedule);
+    if (task.enabled) await this.scheduler.schedule(task.id, task.schedule, task.timezone);
     await this.audit.log({ actor: userId, action: "task.create", target: appId, meta: { taskId: task.id } });
     return view(task);
   }
@@ -87,9 +93,11 @@ export class ScheduledTasksService {
         // undefined = keep, null = clear to the 300s default, a number = set. (Not `?? undefined`: that
         // would turn an explicit null into a no-op and the user could never reset to the default.)
         timeoutSec: dto.timeoutSec,
+        timezone: dto.timezone,
+        container: dto.container,
       },
     });
-    if (task.enabled) await this.scheduler.schedule(task.id, task.schedule);
+    if (task.enabled) await this.scheduler.schedule(task.id, task.schedule, task.timezone);
     else await this.scheduler.unschedule(task.id);
     await this.audit.log({ actor: userId, action: "task.update", target: appId, meta: { taskId } });
     return view(task);
@@ -161,6 +169,8 @@ function view(t: ScheduledTask): TaskView {
     command: t.command,
     enabled: t.enabled,
     timeoutSec: t.timeoutSec,
+    timezone: t.timezone ?? null,
+    container: t.container ?? null,
     lastRunAt: t.lastRunAt,
   };
 }

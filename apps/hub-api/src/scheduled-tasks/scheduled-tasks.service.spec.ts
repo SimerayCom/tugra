@@ -53,8 +53,22 @@ describe("ScheduledTasksService", () => {
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     const v = await make(prisma, access, scheduler).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo" });
-    expect(scheduler.schedule).toHaveBeenCalledWith("tk1", "0 2 * * *");
+    expect(scheduler.schedule).toHaveBeenCalledWith("tk1", "0 2 * * *", undefined);
     expect(v.enabled).toBe(true);
+  });
+
+  it("keeps a moved task's time zone and compose service, and schedules it in that zone", async () => {
+    const create = jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: "tk1", lastRunAt: null, ...data }));
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(app) },
+      scheduledTask: { create },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
+    const v = await make(prisma, access, scheduler).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo", timezone: "Europe/Istanbul", container: "worker" });
+    expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ timezone: "Europe/Istanbul", container: "worker" }) });
+    expect(scheduler.schedule).toHaveBeenCalledWith("tk1", "0 2 * * *", "Europe/Istanbul");
+    expect(v).toMatchObject({ timezone: "Europe/Istanbul", container: "worker" });
   });
 
   it("persists a per-task timeout on create and clears it with null on update", async () => {
@@ -154,5 +168,27 @@ describe("ScheduledTasksService", () => {
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
     await expect(make(prisma, access, scheduler).listRuns("u1", "app1", "nope")).rejects.toThrow(/not found/);
+  });
+});
+
+describe("task DTO: time zone and compose service", () => {
+  const { CreateTaskSchema } = jest.requireActual("./dto") as typeof import("./dto");
+  it("accepts a known IANA zone and a compose service name, refuses others", () => {
+    expect(CreateTaskSchema.safeParse({ name: "x", schedule: "0 2 * * *", command: "e", timezone: "Europe/Istanbul", container: "worker-1" }).success).toBe(true);
+    expect(CreateTaskSchema.safeParse({ name: "x", schedule: "0 2 * * *", command: "e", timezone: "Mars/Olympus" }).success).toBe(false);
+    expect(CreateTaskSchema.safeParse({ name: "x", schedule: "0 2 * * *", command: "e", container: "a b" }).success).toBe(false);
+  });
+});
+
+describe("ScheduledTasksSchedulerService: the zone reaches the repeat", () => {
+  const { ScheduledTasksSchedulerService: S } = jest.requireActual("./scheduled-tasks.scheduler.service") as typeof import("./scheduled-tasks.scheduler.service");
+  it("passes tz to the repeatable job, and none when no zone is set", async () => {
+    const add = jest.fn().mockResolvedValue(undefined);
+    const svc = new S({} as never, {} as never, {} as never);
+    (svc as unknown as { queue: unknown }).queue = { add, getRepeatableJobs: jest.fn().mockResolvedValue([]), removeRepeatableByKey: jest.fn() };
+    await svc.schedule("tk1", "0 2 * * *", "Europe/Istanbul");
+    await svc.schedule("tk2", "0 2 * * *");
+    expect(add.mock.calls[0][2]).toEqual({ repeat: { pattern: "0 2 * * *", tz: "Europe/Istanbul" } });
+    expect(add.mock.calls[1][2]).toEqual({ repeat: { pattern: "0 2 * * *" } });
   });
 });

@@ -167,3 +167,29 @@ describe("ScheduledTaskRunnerService", () => {
     );
   });
 });
+
+describe("taskExecCommand (a stack's task runs in its compose service)", () => {
+  const { taskExecCommand } = jest.requireActual("./scheduled-task-runner.service") as typeof import("./scheduled-task-runner.service");
+
+  it("keeps the plain app's own container", () => {
+    expect(taskExecCommand({ id: "a1", source: "GIT" }, { command: "echo hi", container: "worker" })).toBe("docker exec tugra_a1 sh -c 'echo hi'");
+  });
+
+  it("runs a stack's task in the named compose service of the stack's project", () => {
+    const cmd = taskExecCommand({ id: "a1", source: "COMPOSE" }, { command: "php artisan schedule:run", container: "worker" });
+    expect(cmd).toContain("--filter 'label=com.docker.compose.project=tugra_a1'");
+    expect(cmd).toContain("--filter 'label=com.docker.compose.service=worker'");
+    expect(cmd).toContain(`docker exec "$c" sh -c 'php artisan schedule:run'`);
+  });
+
+  it("uses the project name an adopted stack ran under", () => {
+    const cmd = taskExecCommand({ id: "a1", source: "COMPOSE", composeAdopt: { project: "svc-uuid1", files: [] } }, { command: "x", container: "app" });
+    expect(cmd).toMatch(/com\.docker\.compose\.project=(svc-uuid1|tugra_a1)/);
+  });
+
+  it("never splices a service name that is not a plain compose name", () => {
+    const cmd = taskExecCommand({ id: "a1", source: "COMPOSE" }, { command: "x", container: "a; rm -rf /" });
+    expect(cmd).not.toContain("rm -rf");
+    expect(cmd).not.toContain("compose.service=");
+  });
+});
