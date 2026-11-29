@@ -13,7 +13,8 @@ import { PROXY_DYNAMIC_DIR } from "../deploy/panel-router";
 export const PXCFG_MARK = "TUGRA_IP_PXCFG";
 const PXCFG_END = "TUGRA_IP_PXCFG_END";
 const HEX64 = /^[0-9a-f]{64}$/;
-const FILE_RE = /^[A-Za-z0-9._-]{1,128}$/;
+// a path below the dynamic directory: Traefik reads its sub-directories too
+const FILE_RE = /^[A-Za-z0-9._/-]{1,200}$/;
 
 /** The file Coolify writes for unknown hosts (Server::setupDefaultRedirect): a 503, or a redirect to the configured URL. */
 export const COOLIFY_CATCHALL_FILE = "default_redirect_503.yaml";
@@ -23,6 +24,8 @@ export const TUGRA_CATCHALL_FILE = `${PROXY_DYNAMIC_DIR}/coolify-catchall.yml`;
 /**
  * Read-only: the dynamic directory of Coolify's proxy (wherever its `/traefik` mount is on this host) and the option names of its command.
  * Per file: `file|<name>|yaml` (or `other` for a format Tugra does not read), then its kept lines. Run in the host's namespaces.
+ * Only what Traefik's file provider loads is listed: it walks the directory recursively and takes `.yml`, `.yaml` and `.toml`, nothing else
+ * (a Caddyfile, `*.caddy`, a certificate, a README are never read by it, so they never block). `<name>` is the path below the directory.
  */
 export function buildProxyConfigReadScript(containerId: string): string {
   if (!HEX64.test(containerId)) throw new Error("inplace: invalid proxy container");
@@ -44,11 +47,16 @@ export function buildProxyConfigReadScript(containerId: string): string {
     `docker inspect -f '{{range .Config.Cmd}}{{println .}}{{end}}' "$C" 2>/dev/null | sed 's/=.*//' | grep -E '^--[A-Za-z0-9._-]{1,120}$' | head -n 200 | sed 's/^/${M}|flag|/'`,
     `D="$S/dynamic"`,
     `[ -d "$D" ] || { echo "${M}|nodir"; echo ${PXCFG_END}; exit 0; }`,
-    `for f in "$D"/*; do`,
+    // a loaded kind whose path holds a newline cannot be listed one per line: it blocks, unnamed (the trailing slash reads a symlinked directory)
+    `find "$D/" \\( -type f -o -type l \\) \\( -iname '*.yml' -o -iname '*.yaml' -o -iname '*.toml' \\) -path '*\n*' 2>/dev/null | head -n 1 | grep -q . && echo "${M}|file|-|badname"`,
+    // no depth limit, as Traefik has none (find does not follow directory symlinks, so it cannot loop)
+    `find "$D/" \\( -type f -o -type l \\) 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do`,
     `  [ -f "$f" ] || continue`,
-    `  n=$(basename "$f")`,
-    `  case "$n" in *[!A-Za-z0-9._-]*) echo "${M}|file|-|badname"; continue;; esac`,
-    `  case "$n" in *.yaml|*.yml) ;; *) printf '${M}|file|%s|other\\n' "$n"; continue;; esac`,
+    `  n="\${f#"$D"/}"; n="\${n#/}"`,
+    `  low=$(printf %s "$n" | tr 'A-Z' 'a-z')`,
+    `  case "$low" in *.yaml|*.yml|*.toml) ;; *) continue;; esac`,
+    `  case "$n" in *[!A-Za-z0-9._/-]*) echo "${M}|file|-|badname"; continue;; esac`,
+    `  case "$low" in *.toml) printf '${M}|file|%s|other\\n' "$n"; continue;; esac`,
     `  printf '${M}|file|%s|yaml\\n' "$n"`,
     `  tr -d '\\r' < "$f" | grep -v -e '-----' -e 'PRIVATE' | sed -E 's#://[^@/[:space:]]*@#://#' | grep -E ${shq(`^[[:space:]]*(${keep.join("|")})`)} | head -n 2000 | while IFS= read -r l; do printf '${M}|line|%s|%s\\n' "$n" "$l"; done`,
     "done",
@@ -201,7 +209,7 @@ export const blockingFiles = (c: ProxyConfig | null | undefined): ProxyFile[] =>
 
 /**
  * Write Tugra's copy of Coolify's catch-all (an unknown host answers 503, or is redirected to Coolify's redirect URL) into Tugra's own dynamic
- * directory, with Tugra's entry points. Lowest priority: every real route wins over it, as on Coolify.
+ * directory, with Tugra's entry points. Lowest priority: every real route wins over it, as on Coolify. No tls section, as in Coolify's file.
  */
 export function buildCatchallInstallScript(c: NonNullable<ProxyConfig["catchall"]>): string {
   const yml =
@@ -215,7 +223,6 @@ export function buildCatchallInstallScript(c: NonNullable<ProxyConfig["catchall"
           "      priority: -1000",
           "      service: coolify-catchall-noop",
           "      middlewares: [coolify-catchall-redirect]",
-          "      tls: {}",
           "  middlewares:",
           "    coolify-catchall-redirect:",
           "      redirectRegex:",
@@ -236,7 +243,6 @@ export function buildCatchallInstallScript(c: NonNullable<ProxyConfig["catchall"
           "      rule: PathPrefix(`/`)",
           "      priority: -1000",
           "      service: coolify-catchall-noop",
-          "      tls: {}",
           "  services:",
           "    coolify-catchall-noop:",
           "      loadBalancer:",
