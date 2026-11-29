@@ -232,6 +232,13 @@ describe("CUTOVER of an in-place run: the approval window counts from the first 
     await expect(t.h.act(late.ctx, obsOf(base))).rejects.toMatchObject({ code: "cutover.approval-expired", retryable: false });
     expect(t.port.runSwap).not.toHaveBeenCalled();
   });
+  it("an approval given after the first attempt began is judged by its own window, not by the old stamp", async () => {
+    const t = windowed();
+    const regranted = { ...t, steps: { VERIFY: { status: "PASSED" as const, approval: { ...t.steps.VERIFY.approval, at: T("12:00"), expiresAt: T("12:30") } } } };
+    const c = at(regranted, "14:00", { inPlaceSwapAt: T("10:25"), inPlaceFirstSwapAt: T("10:25"), inPlaceDriftPending: true });
+    await expect(t.h.act(c.ctx, obsOf(base))).rejects.toMatchObject({ code: "cutover.approval-expired", retryable: false });
+    expect(t.port.runSwap).not.toHaveBeenCalled();
+  });
   it("older runs only have the last stamp: it stands in for the first", async () => {
     const t = windowed();
     const c = at(t, "14:00", { inPlaceSwapAt: T("10:25"), inPlaceDriftPending: true });

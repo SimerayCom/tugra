@@ -43,9 +43,13 @@ function firstSwapAtOf(comp: Readonly<Record<string, unknown>> | null | undefine
   return at !== null && Number.isFinite(at.getTime()) ? at : null;
 }
 
-/** The owner's approval counts while its window is open, or (to try a refused swap again) when it was open as the first attempt began. */
+/**
+ * The owner's approval counts while its window is open, or (to try a refused swap again) when it was open as the first attempt began: one given
+ * after that attempt is judged by its own window only, or an old stamp would keep an expired new approval alive.
+ */
 function approvedFor(approval: StepApprovalRecord | null, now: Date, firstSwapAt: Date | null): boolean {
-  return approvalValid(approval, now) || (firstSwapAt !== null && approvalValid(approval, firstSwapAt));
+  if (approvalValid(approval, now)) return true;
+  return approval !== null && firstSwapAt !== null && Date.parse(approval.at) <= firstSwapAt.getTime() && approvalValid(approval, firstSwapAt);
 }
 
 @Injectable()
