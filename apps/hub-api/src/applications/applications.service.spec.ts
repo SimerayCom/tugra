@@ -4404,6 +4404,24 @@ describe("ApplicationsService.setPlacement", () => {
   });
 });
 
+describe("ApplicationsService.releaseCommitPin (migration commit pin)", () => {
+  it("clears the pin only while it is still the commit the copy set, gated by apps:config and audited", async () => {
+    const requirePermission = jest.fn().mockResolvedValue(undefined);
+    const updateMany = jest.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, gitCommit: "abc1234" }), updateMany } } as unknown as PrismaService;
+    const svc = make(prisma, { requirePermission }, {} as AgentWsServer);
+    (audit.log as jest.Mock).mockClear();
+    await expect(svc.releaseCommitPin("u1", "app1", "abc1234")).resolves.toBe(true);
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: "app1", gitCommit: "abc1234" }, data: { gitCommit: null } });
+    expect(requirePermission).toHaveBeenCalledWith("u1", app.teamId, "apps:config");
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.commit_pin.release", target: "app1" }));
+    // the owner moved the pin since: nothing cleared, nothing audited
+    (audit.log as jest.Mock).mockClear();
+    await expect(svc.releaseCommitPin("u1", "app1", "abc1234")).resolves.toBe(false);
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+});
+
 describe("ApplicationsService stateful auto-pin", () => {
   const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
   const stateful = (over = {}) => ({ ...app, source: "IMAGE", volumes: [{ name: "data", path: "/data" }], ...over });

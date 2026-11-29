@@ -4376,6 +4376,16 @@ export class ApplicationsService {
     await this.audit.log({ actor: userId, action: "app.auto_deploy.update", target: id, meta: { enabled } });
   }
 
+  /** Clear a migration's temporary commit pin (the copy built the commit the old platform ran) so the next deploy
+   *  tracks the branch again. Compare-and-clear: a pin the owner moved to another commit since is left alone. */
+  async releaseCommitPin(userId: string, id: string, commit: string): Promise<boolean> {
+    await this.requireWrite(userId, id);
+    const r = await this.prisma.application.updateMany({ where: { id, gitCommit: commit }, data: { gitCommit: null } });
+    if (r.count !== 1) return false;
+    await this.audit.log({ actor: userId, action: "app.commit_pin.release", target: id, meta: { commit } });
+    return true;
+  }
+
   /** Per-app opt-out of the scheduled "image update available" probe (IMAGE apps). Disabling keeps the stored
    *  verdict so re-enabling is instant. */
   async setImageUpdateCheck(userId: string, id: string, enabled: boolean): Promise<void> {

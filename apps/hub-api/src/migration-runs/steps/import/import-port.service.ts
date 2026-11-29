@@ -526,11 +526,9 @@ export class ImportPortService implements ImportStepsPort {
     return out;
   }
 
-  async releaseCommitPin(userId: string, appId: string, commit: string): Promise<boolean> {
-    void userId;
-    // compare-and-clear in one statement: a pin the owner moved to another commit since is left alone
-    const r = await this.prisma.application.updateMany({ where: { id: appId, gitCommit: commit }, data: { gitCommit: null } });
-    return r.count === 1;
+  releaseCommitPin(userId: string, appId: string, commit: string): Promise<boolean> {
+    // the write goes through ApplicationsService (permission + audit); this adapter only reads Prisma
+    return this.apps.releaseCommitPin(userId, appId, commit);
   }
 
   setAutoDeploy(userId: string, appId: string, enabled: boolean): Promise<void> {
