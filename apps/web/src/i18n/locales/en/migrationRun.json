@@ -1844,6 +1844,7 @@
       "target-offline": "Tugra's agent on this server is not online.",
       "campaign-cancelled": "The campaign was cancelled.",
       "run-not-startable": "The run was started or changed at the same moment.",
+      "server-has-live-run": "Another run is still open on this server. Open the run that holds the server and finish or stop it.",
       "other": "The run could not be started."
     }
   },

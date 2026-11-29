@@ -1,5 +1,5 @@
 import { ConflictException } from "@nestjs/common";
-import { Role } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import type { CampaignRunPlan } from "@tugra/shared";
 import { MigrationCampaignsService } from "./migration-campaigns.service";
 import type { RunActor } from "../migration-runs/core/run-contract";
@@ -58,6 +58,17 @@ describe("the campaign page says the truth about a held campaign", () => {
   it("a stored start refusal is shown until the next start", async () => {
     const t = build([run("r1", "s1")], { campaign: { startRefusal: { runId: "r1", code: "consent-required", at: "2026-11-28T09:00:00.000Z", attempts: 3 } } });
     expect((await t.svc.get("u1", "c1")).startRefusal).toEqual({ runId: "r1", code: "consent-required", at: "2026-11-28T09:00:00.000Z", attempts: 3 });
+  });
+
+  it("a stored refusal is dropped once its run is no longer waiting: started or aborted by hand, or its server left on Coolify", async () => {
+    const refusal = { runId: "r1", code: "server-has-live-run", at: "2026-11-28T09:00:00.000Z", attempts: 2 };
+    const started = build([run("r1", "s1", { status: "RUNNING" }), run("r2", "s2")], { campaign: { startRefusal: refusal } });
+    expect((await started.svc.get("u1", "c1")).startRefusal).toBeNull();
+    expect(started.campaign.startRefusal).toBe(Prisma.DbNull);
+    const aborted = build([run("r1", "s1", { status: "ABORTED" }), run("r2", "s2")], { campaign: { startRefusal: refusal } });
+    expect((await aborted.svc.get("u1", "c1")).startRefusal).toBeNull();
+    const left = build([run("r1", "s1"), run("r2", "s2")], { campaign: { startRefusal: refusal, plan: [{ ...plan[0], skipped: true }, plan[1]] } });
+    expect((await left.svc.get("u1", "c1")).startRefusal).toBeNull();
   });
 
   it("a campaign that began with a dry run reads done once every real run completed (the promoted dry runs do not count)", async () => {

@@ -242,10 +242,18 @@ export class MigrationCampaignsService {
     const hold = decision?.hold && decision.hold.code !== "runs-pending" ? decision.hold : null;
     const holdRef = hold?.runId ? plan[standing.findIndex((r) => r?.id === hold.runId)]?.sourceServerRef : undefined;
     const open = standing.filter((r): r is CampaignRunRow => !!r && !r.dryRun && OPEN.has(r.status));
+    // a refusal stands only while its run still waits to be started: the owner starting or aborting it by hand, or leaving that server on
+    // Coolify, ends it (the hub clears it at its own next start, which can be hours away at an approval)
+    let refusal = status === "cancelled" || status === "done" ? null : refusalOf(row.startRefusal);
+    const refusedId = refusal?.runId;
+    if (refusal && !standing.some((r) => !!r && r.id === refusedId && r.status === "QUEUED")) {
+      refusal = null;
+      await this.prisma.migrationCampaign.update({ where: { id: row.id }, data: { startRefusal: Prisma.DbNull } }).catch(() => undefined);
+    }
     return {
       ...this.view({ ...row, status }, runs.map((r) => r.id)),
       hold: hold ? { code: hold.code as CampaignHoldCode, runId: hold.runId, ...(holdRef ? { sourceServerRef: holdRef } : {}) } : null,
-      startRefusal: status === "cancelled" || status === "done" ? null : refusalOf(row.startRefusal),
+      startRefusal: refusal,
       standingRunIds: standing.map((r) => r?.id ?? null),
       sessionEndsAt: await this.sessionEnd(open),
     };

@@ -333,3 +333,13 @@ describe("CampaignReport", () => {
     });
   });
 });
+
+describe("a refused start reads as a sentence", () => {
+  it("every stored refusal code has its own sentence, the run that holds the server among them", async () => {
+    const { REFUSAL_KEY } = await import("./campaign-report");
+    const en = (await import("../../i18n/locales/en/migrationRun.json")).default as Record<string, unknown>;
+    const lookup = (k: string): unknown => k.split(".").slice(1).reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), en);
+    expect(REFUSAL_KEY["server-has-live-run"]).toBe("migrationRun.campaignRun.refusal.server-has-live-run");
+    for (const [code, key] of Object.entries(REFUSAL_KEY)) expect(typeof lookup(key), code).toBe("string");
+  });
+});

@@ -52,8 +52,9 @@ const HEADLINE_SUB_KEY = {
   refused: "migrationRun.campaignRun.headline.refusedSub",
 } as const;
 /** Why the hub could not start the next server, in words (the stable code the hub kept); anything else is the general sentence. */
-const REFUSAL_KEY: Record<string, string> = {
+export const REFUSAL_KEY: Record<string, string> = {
   "consent-required": "migrationRun.campaignRun.refusal.consent-required",
+  "server-has-live-run": "migrationRun.campaignRun.refusal.server-has-live-run",
   "session-expired": "migrationRun.campaignRun.refusal.session-expired",
   "steps-unavailable": "migrationRun.campaignRun.refusal.steps-unavailable",
   "target-offline": "migrationRun.campaignRun.refusal.target-offline",
