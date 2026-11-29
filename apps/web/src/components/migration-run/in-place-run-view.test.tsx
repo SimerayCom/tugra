@@ -179,6 +179,27 @@ describe("the page of an in-place run is short", () => {
     expect(screen.getByText("Live on Tugra, certificate on its way")).toBeTruthy();
   });
 
+  it("the switch says what is true about certificates: Coolify's stays until its renewal window, nothing claims a new one", async () => {
+    const stepsAt = FLOW.map((k) => mkStep(k, k === "CUTOVER" ? "RUNNING" : "PASSED"));
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "CUTOVER" }, stepsAt));
+    const kept = { host: "a.example.com", tempCheck: "ok" as const, finalCheck: "ok" as const, cert: "kept" as const };
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ status: "SWAPPED", items: [item({ itemRef: "app:s:a", name: "a", domains: [kept] })] }));
+    wrap();
+    await waitFor(() => expect(text()).toContain("Coolify's certificate stays until its renewal window, then Tugra orders a new one."));
+    expect(text()).not.toMatch(/getting a new certificate/);
+  });
+
+  it("a finished verify says the sites have a valid certificate and the stage is 'Certificates in place'", async () => {
+    const stepsAt = FLOW.map((k) => mkStep(k, k === "CUTOVER" ? "RUNNING" : "PASSED"));
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "CUTOVER" }, stepsAt));
+    const kept = { host: "a.example.com", tempCheck: "ok" as const, finalCheck: "ok" as const, cert: "kept" as const };
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ status: "VERIFIED", verified: true, items: [item({ itemRef: "app:s:a", name: "a", domains: [kept] })] }));
+    wrap();
+    await waitFor(() => expect(text()).toContain("every site works and has a valid certificate."));
+    expect(text()).toContain("Certificates in place");
+    expect(text()).not.toMatch(/New certificates|has a new certificate/);
+  });
+
   it("folds a long list behind 'Show all N'", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "VERIFY" }));
     vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: Array.from({ length: 9 }, (_, i) => item({ itemRef: `app:s:a${i}`, name: `a${i}` })) }));
