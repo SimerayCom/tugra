@@ -36,6 +36,7 @@ import { IMPORT_STEPS_PORT, type ImportStepsPort, type RegistryPull, type Sessio
 import { Memo, failureOf, includedItems, isPassive, itemsFromChecks, softenAckable, unackedBlockers } from "./step-utils";
 import { deployWindow } from "./baseline/build-window";
 import { preflightCrossCheck } from "./baseline/preflight-crosscheck";
+import { outsideConsumerChecks, type OutsideConsumer } from "./baseline/outside-consumers";
 import { scopedPreflight } from "./scoped-preflight";
 import { emptyHostView, loadHostView, type HostView } from "../data/inventory/host-view";
 import { HOST_REPORT_PORT, type HostReportPort } from "../data/inventory/inventory-contract";
@@ -110,6 +111,18 @@ export interface PreflightObs extends Observation {
   extraTargets?: Array<{ serverId: string; facts: TargetFacts | null }>;
   /** The plan's registry images: can the target pull each without a login, and does the team hold one. Absent = not checked. */
   registries?: RegistryPull[];
+  /** In place: the containers outside the move that name a moved database by its source uuid. Absent = not checked; null = unreadable. */
+  dbUsers?: OutsideConsumer[] | null;
+}
+
+/** The source uuid of a plan item (`kind:server:uuid`). */
+const uuidOf = (itemRef: string): string => itemRef.split(":").slice(2).join(":");
+
+/** In place: every container outside the move that reaches a moved database by its Coolify name (it loses it at the switch). */
+export function dbUserChecks(run: RunSnapshot, obs: PreflightObs, plan: ImportPlanResponse): GateCheck[] {
+  if (!isInPlaceRun(run) || obs.dbUsers === undefined) return [];
+  const dbs = includedItems(plan, run).filter((i) => i.kind === "database");
+  return outsideConsumerChecks(obs.dbUsers, new Map(dbs.map((d) => [uuidOf(d.itemRef), d.name] as const)));
 }
 
 /**
@@ -419,6 +432,7 @@ export function preflightChecks(run: RunSnapshot, obs: PreflightObs): GateCheck[
 
   c.push(...safetyChecks(run, obs, plan));
   c.push(...registryChecks(run, obs, plan));
+  c.push(...dbUserChecks(run, obs, plan));
   // R2/C6: the docker-vs-API inventory cross-check, as a warning only (DATA_SEED stays the gate that blocks on it)
   if (!inPlace) c.push(...preflightCrossCheck(run, plan, obs.hosts, items));
   c.push(...hostChecks(plan, items));
@@ -513,6 +527,7 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
   private readonly versions = new Memo<string | null>(MEMO_MS);
   private readonly baselines = new Memo<SourceBaseline | null>(MEMO_MS);
   private readonly pulls = new Memo<RegistryPull[]>(MEMO_MS);
+  private readonly dbUsers = new Memo<OutsideConsumer[] | null>(MEMO_MS);
   /** `runId|version` already written this process: a second observe of the same tick (or a stale snapshot) never re-emits. */
   private readonly versionWritten = new Set<string>();
   /** `runId|project|ops` whose sibling-project note was written this process. */
@@ -610,7 +625,15 @@ export class PreflightStep implements StepHandler<PreflightObs>, OnModuleInit {
       this.port.registryPullCheck && images.length
         ? await this.pulls.get(`${run.id}|${run.targetServerId}|${images.join(",")}`, bypass, now, () => this.port.registryPullCheck!(userId, { serverId: run.targetServerId, teamId: run.teamId, images })).catch(() => undefined)
         : undefined;
-    return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}), ...(registries ? { registries } : {}) };
+    // in place: who else on the box uses a database this move takes over (the move's own containers carry their uuids in their names)
+    const movedDbs = included.filter((i) => i.kind === "database").map((i) => uuidOf(i.itemRef));
+    const dbUsers =
+      isInPlaceRun(run) && this.port.outsideConsumers && movedDbs.length
+        ? await this.dbUsers
+            .get(`${run.id}|${run.targetServerId}`, bypass, now, () => this.port.outsideConsumers!(userId, { serverId: run.targetServerId, dbUuids: movedDbs, movedUuids: included.map((i) => uuidOf(i.itemRef)) }))
+            .catch(() => null)
+        : undefined;
+    return { session, plan, planError: null, target, mapping, storedMappingBlocks, services, sourceVersion, ...(baseline ? { baseline } : {}), hints, ...(hostView ? { hosts: hostView } : {}), ...(extraTargets.length ? { extraTargets } : {}), ...(consent ? { consent } : {}), ...(registries ? { registries } : {}), ...(dbUsers !== undefined ? { dbUsers } : {}) };
   }
 
   /**

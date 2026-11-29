@@ -6,6 +6,7 @@
  */
 import type { RunSettingsReport } from "../../../importer/settings/import-settings.service";
 import type { HeldSettingsReport } from "../../../importer/settings/move-held-settings.service";
+import type { OutsideConsumer } from "./baseline/outside-consumers";
 import type { ImportApplyInput, ImportMappingResolveInput, RemoteSourceKind, ServiceChoice } from "../../../importer/dto";
 import type { ImportPlanResponse } from "../../../importer/importer.service";
 import type { ResolvedMapping } from "../../../importer/import-mapping";
@@ -207,6 +208,11 @@ export interface ImportStepsPort extends RunImportPort {
    * image's registry? Read-only (a manifest read, no layer). Names and fixed states only.
    */
   registryPullCheck?(userId: string, input: { serverId: string; teamId: string; images: readonly string[] }): Promise<RegistryPull[]>;
+  /**
+   * The running containers on the server that are not part of the move and name one of the moved databases by its source uuid (in their
+   * variables or command): they lose that database when its container stops at the switch. Names only; null = the read could not be made.
+   */
+  outsideConsumers?(userId: string, input: { serverId: string; dbUuids: readonly string[]; movedUuids: readonly string[] }): Promise<OutsideConsumer[] | null>;
   /** The app's push-to-deploy switch; null when the app is gone. */
   autoDeployState?(userId: string, appId: string): Promise<boolean | null>;
   setAutoDeploy?(userId: string, appId: string, enabled: boolean): Promise<void>;

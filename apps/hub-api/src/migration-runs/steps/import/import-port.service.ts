@@ -39,6 +39,7 @@ import { applyScope, hostOfItemRef, leftOutRefs, resolveScope, taskLeftOut } fro
 import type { RunImportPort } from "../../core/run-ports";
 import { diskReadingOf } from "./baseline/host-class";
 import { imageRegistryHost, parsePullCheck, pullCheckScript, registryUrlHost } from "../../../importer/registry-host";
+import { outsideConsumersScript, parseOutsideConsumers, type OutsideConsumer } from "./baseline/outside-consumers";
 import type {
   DeploymentRef,
   RegistryPull,
@@ -115,6 +116,16 @@ export class ImportPortService implements ImportStepsPort {
       /* unreadable: every image stays unknown, never ok */
     }
     return images.map((image) => ({ image, registry: imageRegistryHost(image), state: states.get(image) ?? "unknown", teamLogin: hosts.has(imageRegistryHost(image)) }));
+  }
+
+  /** Who else on the server reaches a moved database by its source name (see outside-consumers). Read-only; names only. */
+  async outsideConsumers(_userId: string, input: { serverId: string; dbUuids: readonly string[]; movedUuids: readonly string[] }): Promise<OutsideConsumer[] | null> {
+    try {
+      const r = await this.agentWs.sendCommand(input.serverId, outsideConsumersScript(input.dbUuids, input.movedUuids), "deploy", 90_000);
+      return parseOutsideConsumers(r.output ?? "", input.dbUuids);
+    } catch {
+      return null;
+    }
   }
 
   releaseHeldSettings(userId: string, opId: string): Promise<HeldSettingsReport> {
