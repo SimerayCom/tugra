@@ -359,6 +359,12 @@ describe("TakeoverPanel", () => {
     expect(within(rows[1]).getByText(/Differs from Coolify's: env:PORT, ulimit:nofile/)).toBeTruthy();
     expect(within(rows[1]).getByText(/would not run exactly like Coolify's container/)).toBeTruthy();
   });
+  it("names the variables Coolify's deploy added to an app so its copy runs the same (never a value)", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ itemRef: "app:s:web", name: "web", spec: { state: "same" }, envCarried: ["COOLIFY_FQDN", "COOLIFY_URL", "HOST"] })])]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("web: Added from Coolify's container so Tugra's copy runs the same: COOLIFY_FQDN, COOLIFY_URL, HOST")).toBeTruthy();
+  });
   it("an app that starts after its database does not block taking the ports for lack of a test", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ afterSwitch: true, domains: [dom({ tempCheck: "pending" })] }), item({ itemRef: "database:s:pg", name: "main", kind: "database", exclusive: true, domains: [], verify: { level: "counts", state: "pending" } })])]);
     mount();

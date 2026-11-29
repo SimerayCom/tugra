@@ -243,6 +243,33 @@ export class InPlaceWorldService implements InPlaceWorld {
     return "set";
   }
 
+  async appEnvMap(appId: string): Promise<Record<string, string> | null> {
+    if (!this.crypto) return null;
+    const r = await this.prisma.application.findUnique({ where: { id: appId }, select: { env: true, envEnc: true } });
+    if (!r) return null;
+    try {
+      const env = r.envEnc ? (JSON.parse(this.crypto.decrypt(r.envEnc)) as unknown) : (r.env ?? {});
+      if (!env || typeof env !== "object" || Array.isArray(env)) return null;
+      return Object.fromEntries(Object.entries(env as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
+    } catch {
+      return null;
+    }
+  }
+
+  async carryAppEnv(userId: string, appId: string, vars: Readonly<Record<string, string>>): Promise<"set" | "same" | "refused"> {
+    const have = await this.appEnvMap(appId);
+    if (!have) return "refused";
+    const next = { ...have, ...vars };
+    if (Object.keys(vars).every((k) => have[k] === vars[k])) return "same";
+    try {
+      // the app's own write path: validates the values, keeps the other variables and their flags, encrypts, audits counts only
+      await this.apps.setEnv(userId, appId, next);
+      return "set";
+    } catch {
+      return "refused";
+    }
+  }
+
   async carryBackfill(userId: string, runId: string, opId: string): Promise<CarryResult> {
     // an import made by this release has everything: no session and no source is needed
     if (!this.importer || (await this.importer.carryPending(opId)) === 0) return { state: "current", carried: 0, apps: [] };

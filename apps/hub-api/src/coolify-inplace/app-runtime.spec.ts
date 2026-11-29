@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validRunCarry } from "../deploy/run-carry";
-import { APPRUN_MARK, appRuntimeDiff, buildAppRunReadScript, carryOf, commitOfImage, envEntryHash, parseAppRunRead, type AppRuntime } from "./app-runtime";
+import { APPRUN_MARK, appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadScript, carryOf, commitOfImage, envEntryHash, envToLearn, parseAppEnvValues, parseAppRunRead, type AppRuntime } from "./app-runtime";
 
 const SALT = "0123456789abcdef0123456789abcdef";
 const ID = "a".repeat(64);
@@ -147,3 +147,55 @@ function createHashOfMulti(): string {
   const { createHash } = jest.requireActual<typeof import("node:crypto")>("node:crypto");
   return createHash("sha256").update(`${SALT}"MULTI=a\\nb"`).digest("hex");
 }
+
+describe("Coolify's own runtime variables", () => {
+  const id = "a".repeat(64);
+  const target = { id, name: "webuuid-1", image: "webuuid:abc" };
+  const bash = (script: string): string => execFileSync("bash", ["-c", script], { encoding: "utf8" });
+  /** A fake docker: the identity line, then the env entries whose name the template keeps, JSON-quoted like `{{json .}}`. */
+  const docker = (env: string[]): string => {
+    const q = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
+    return [
+      "docker() {",
+      '  case "$3" in',
+      "    *Config.Env*)",
+      ...env.map((e) => `      case "$3" in *${q(`"${e.slice(0, e.indexOf("="))}"`)}*) printf '%s\\n' ${q(JSON.stringify(e))} ;; esac`),
+      "      ;;",
+      `    *) echo ${q(`/${target.name}|${target.image}`)} ;;`,
+      "  esac",
+      "}",
+    ].join("\n");
+  };
+
+  it("asks for the named variables only, validated, and a script carries no value", () => {
+    const s = buildAppEnvValuesScript(target, ["COOLIFY_FQDN", "HOST"]);
+    expect(s).toContain('{{if eq $k "COOLIFY_FQDN" "HOST"}}{{json .}}{{println}}{{end}}');
+    expect(s).not.toMatch(/docker\s+(rm|exec|run|stop|kill)\b/);
+    expect(() => buildAppEnvValuesScript(target, ['A"B'])).toThrow();
+    expect(() => buildAppEnvValuesScript(target, [])).toThrow();
+    expect(() => buildAppEnvValuesScript({ ...target, id: "x" }, ["A"])).toThrow();
+  });
+
+  it("reads the values back exactly, an equals sign and a quote inside a value included, and nothing else", () => {
+    const out = bash(`${docker(["COOLIFY_FQDN=web.example.com,legacy.example.org", 'MSG=a "quoted" b=c', "SECRET=hunter2", "HOST=0.0.0.0"])}\n${buildAppEnvValuesScript(target, ["COOLIFY_FQDN", "MSG", "HOST"])}`);
+    expect(out).not.toContain("hunter2");
+    const v = parseAppEnvValues(out, id, ["COOLIFY_FQDN", "MSG", "HOST"]);
+    expect(v).toEqual(new Map([["COOLIFY_FQDN", "web.example.com,legacy.example.org"], ["MSG", 'a "quoted" b=c'], ["HOST", "0.0.0.0"]]));
+  });
+
+  it("is null for a container that is gone, changed or cut, and for a value it was not asked for", () => {
+    expect(parseAppEnvValues(`TUGRA_IP_APPENV|${id}|absent`, id, ["A"])).toBeNull();
+    expect(parseAppEnvValues(`TUGRA_IP_APPENV|${id}|changed`, id, ["A"])).toBeNull();
+    expect(parseAppEnvValues(`TUGRA_IP_APPENV|${id}|present\nTUGRA_IP_APPENV|${id}|v|${Buffer.from('"A=1"').toString("base64")}`, id, ["A"])).toBeNull();
+    expect(parseAppEnvValues(`TUGRA_IP_APPENV|${id}|present\nTUGRA_IP_APPENV|${id}|v|${Buffer.from('"B=1"').toString("base64")}\nTUGRA_IP_APPENV|${id}|end`, id, ["A"])).toBeNull();
+    expect(parseAppEnvValues(`TUGRA_IP_APPENV|${id}|present\nTUGRA_IP_APPENV|${id}|end\n…(truncated)`, id, ["A"])).toBeNull();
+  });
+
+  it("learns what the record lacks or has differently, leaves what the carry brings, and keeps a remapped host", () => {
+    const salt = "0".repeat(32);
+    const h = (k: string, v: string): string => `${k}=h:${envEntryHash(salt, k, v)}`;
+    const coolify = { spec: { v: 1, image: "i", env: [h("PORT", "8080"), h("HOST", "0.0.0.0"), h("COOLIFY_FQDN", "x"), h("COOLIFY_CONTAINER_NAME", "n"), h("DATABASE_URL", "postgres://pguuid/db"), h("HOSTNAME", "abc")] }, aliases: [] } as unknown as Parameters<typeof envToLearn>[0];
+    const r = envToLearn(coolify, { PORT: "8080", DATABASE_URL: "postgres://tugra_db_db1/db" }, { salt, carried: ["COOLIFY_CONTAINER_NAME"], tugraHosts: ["tugra_db_db1"] });
+    expect(r).toEqual({ fetch: ["HOST", "COOLIFY_FQDN"], kept: ["DATABASE_URL"] });
+  });
+});

@@ -107,6 +107,26 @@ describe("the page of an in-place run is short", () => {
     expect(screen.queryByTestId("in-place-rollup")).toBeNull();
   });
 
+  it("an app left out because its copy would not run like Coolify's shows the names that differ, and an app that was given Coolify's variables says which (names only)", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "DEPLOY_DARK" }));
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(
+      view({
+        items: [
+          item({ itemRef: "app:s:left", name: "left", skipped: true, issues: ["app_runtime_differs"], spec: { state: "differs", flags: ["env:COOLIFY_FQDN", "env:COOLIFY_URL", "env:HOST"] } }),
+          item({ itemRef: "app:s:fed", name: "fed", spec: { state: "same" }, envCarried: ["COOLIFY_FQDN", "HOST"] }),
+        ],
+      }),
+    );
+    wrap();
+    const rows = await screen.findAllByTestId("in-place-app");
+    const left = rows.find((r) => within(r).queryByText("left"))!;
+    expect(within(left).getByText(/would not run exactly like Coolify's container/)).toBeTruthy();
+    expect(within(left).getByTestId("in-place-spec-flags").textContent).toBe("Differs from Coolify's: env:COOLIFY_FQDN, env:COOLIFY_URL, env:HOST");
+    const fed = rows.find((r) => within(r).queryByText("fed"))!;
+    expect(within(fed).queryByTestId("in-place-spec-flags")).toBeNull();
+    expect(within(fed).getByTestId("in-place-env-carried").textContent).toBe("Added from Coolify's container so Tugra's copy runs the same: COOLIFY_FQDN, HOST");
+  });
+
   it("shows why a domain differs and what Coolify and Tugra each answered, side by side, from the hub's check", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "DEPLOY_DARK", status: "FAILED", nextAction: { kind: "failed", stepKey: "DEPLOY_DARK", code: "step.failed", since: "2026-11-16T10:00:00.000Z" } }));
     const bad = { ...dom("app.example.com", "failed"), check: { reason: "status_differs" as const, coolify: { status: 200, bytes: 5120, location: null }, tugra: { status: 302, bytes: 0, location: "https://app.example.com/login" } } };

@@ -27,7 +27,7 @@ import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
 import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
-import { appRuntimeDiff, buildAppRunReadScript, carryOf, commitOfImage, newSalt, parseAppRunRead } from "./app-runtime";
+import { appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadScript, carryOf, commitOfImage, envToLearn, newSalt, parseAppEnvValues, parseAppRunRead, type AppRuntime } from "./app-runtime";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { ControlError, coolifyRefOf } from "../importer/sources/coolify-control";
 import {
@@ -44,7 +44,8 @@ import {
   hasBackgroundSignal,
   holdersOf,
   itemOfCtr,
-  readBoxCensus,
+  cleanDetail,
+  readBoxCensusReport,
   parseDbClients,
   parseGuardInstall,
   parseGuardRead,
@@ -205,6 +206,8 @@ const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>
 /** What the box looked like at one moment: the census and, per database item, the addresses of its live clients (null = not read). */
 interface BoxLook {
   census: BoxCensus | null;
+  /** Why the census is null: the part that failed and the first line of its error. */
+  censusWhy?: string;
   clients: Map<string, string[] | null>;
 }
 
@@ -1238,7 +1241,60 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, image: ctr.image, uuid: item.uuid, hosts: app.hosts, branch: app.gitBranch ?? null, salt });
     if (!carry) return { state: "unaligned", flags: unsupported.slice(0, 20) };
     const res = await this.world.alignAppRunCarry(userId, item.appId, carry).catch(() => "refused" as const);
-    return res === "refused" ? { state: "unaligned" } : { state: "same" };
+    if (res === "refused") return { state: "unaligned" };
+    // the variables Coolify's deploy put into the container that the app's record does not have (COOLIFY_FQDN, COOLIFY_URL, HOST, ...)
+    const env = await this.alignAppEnv(userId, row, item, r.rt, carry.env ?? [], salt);
+    return env.state === "same" ? { state: "same" } : env;
+  }
+
+  /**
+   * In place, Tugra's container runs exactly like Coolify's. Coolify's deploy puts variables into the container that are not in its API rows
+   * (`COOLIFY_FQDN`, `COOLIFY_URL`, `HOST`, `PORT`, `COOLIFY_BRANCH`, `SERVICE_FQDN_*`, ...), so an import does not carry them. Every variable of
+   * Coolify's container that the Tugra app's environment lacks is added to it with Coolify's exact value; one it has with another value is set to
+   * Coolify's, except where the env remap rewrote a database host (the one allowed change: kept, and named on the item so the comparison lets it pass).
+   * Values are read into memory, written to the app's encrypted environment and never logged, audited or put in a parameter: only NAMES are
+   * recorded (on the item and in one audit row). Idempotent: when nothing differs nothing is read and nothing is written.
+   */
+  private async alignAppEnv(userId: string, row: Row, item: TakeoverItem, coolify: AppRuntime, carried: readonly string[], salt: string): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+    if (!this.world.appEnvMap || !this.world.carryAppEnv) return { state: "same" };
+    const ctr = item.container;
+    if (!ctr) return { state: "unreadable" };
+    const have = await this.world.appEnvMap(item.appId);
+    if (!have) return { state: "unreadable" };
+    // a Tugra container's host name in a value: the remap put it there (the databases and apps of this takeover)
+    const tugraHosts = this.itemsOf(row).flatMap((i) => (i.appId ? [i.kind === "database" ? dbContainerName({ id: i.appId }) : containerName({ id: i.appId })] : []));
+    const { fetch, kept } = envToLearn(coolify, have, { salt, carried: carried.map((e) => e.slice(0, e.indexOf("="))), tugraHosts });
+    const oldTokens = this.itemsOf(row).flatMap((i) => [i.uuid, i.container?.name ?? ""]).filter((x) => x.length >= 8);
+    const keep = new Set(kept);
+    const set: Record<string, string> = {};
+    if (fetch.length > 0) {
+      const vals = await this.run(row.serverId, buildAppEnvValuesScript({ id: ctr.id, name: ctr.name, image: ctr.image }, fetch), (o) => parseAppEnvValues(o, ctr.id, fetch));
+      if (!vals) return { state: "unreadable" };
+      for (const k of fetch) {
+        const cv = vals.get(k);
+        if (cv === undefined) return { state: "unreadable" };
+        if (have[k] === cv) continue;
+        // the value the remap rewrote to a Tugra host holds none of Coolify's old names any more, and Coolify's holds one
+        if (have[k] !== undefined && oldTokens.some((t) => cv.includes(t) && !have[k].includes(t))) {
+          keep.add(k);
+          continue;
+        }
+        set[k] = cv;
+      }
+    }
+    item.envKept = [...keep].sort().slice(0, 40);
+    if (item.envKept.length === 0) delete item.envKept;
+    const names = Object.keys(set).sort();
+    if (names.length === 0) return { state: "same" };
+    const res = await this.world.carryAppEnv(userId, item.appId, set).catch(() => "refused" as const);
+    // `set` is gone from here: only the names stay
+    for (const k of names) delete set[k];
+    if (res === "refused") return { state: "unaligned", flags: names.slice(0, 20).map((k) => `env:${k}`) };
+    if (res === "set") {
+      item.envCarried = [...new Set([...(item.envCarried ?? []), ...names])].sort().slice(0, 60);
+      await this.audit.log({ actor: userId, action: "coolify.takeover.env_carried", target: row.id, meta: { app: item.name, keys: names.slice(0, 60) } });
+    }
+    return { state: "same" };
   }
 
   /** An app left out because it would not run exactly like Coolify's container: the names of what differs are on the item, never a value. */
@@ -1261,7 +1317,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const c = reads?.get(ctr.id);
     const t = reads?.get(name);
     if (!c?.ok || !t?.ok) return null;
-    return appRuntimeDiff(c.rt, t.rt, { volumes: item.volumes, coolifyName: ctr.name });
+    // a variable whose value the env remap rewrote to a Tugra host is the one allowed difference
+    const kept = new Set((item.envKept ?? []).map((k) => `env:${k}`));
+    return appRuntimeDiff(c.rt, t.rt, { volumes: item.volumes, coolifyName: ctr.name }).filter((f) => !kept.has(f));
   }
 
   /**
@@ -1411,8 +1469,26 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /** The census of the whole box (every container and volume), or null when it could not be read. */
   private async census(serverId: string): Promise<BoxCensus | null> {
+    return (await this.censusRead(serverId)).census;
+  }
+
+  /** The census, and when it could not be read, which part failed and the first line of why (English, no secrets: it becomes the blocker's detail). */
+  private async censusRead(serverId: string): Promise<{ census: BoxCensus | null; why: string }> {
     // read page by page when the box has more than one command may return (see readBoxCensus)
-    return readBoxCensus((script) => this.world.exec(serverId, script, HOST_T).then((r) => r.output, () => null));
+    let execWhy = "the agent could not run the command";
+    const r = await readBoxCensusReport(
+      (script) =>
+        this.world.exec(serverId, script, HOST_T).then(
+          (x) => x.output,
+          (e: unknown) => {
+            execWhy = `the agent could not run the command (${cleanDetail(e instanceof Error ? e.message : String(e), 80)})`;
+            return null;
+          },
+        ),
+      undefined,
+      () => execWhy,
+    );
+    return r;
   }
 
   /** The items as the census matches Coolify containers to them. */
@@ -1425,7 +1501,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /** The box now: its census and the live clients of every database that takes part (read inside Coolify's running container, addresses only). */
   private async look(serverId: string, items: readonly TakeoverItem[]): Promise<BoxLook> {
-    const census = await this.census(serverId);
+    const { census, why: censusWhy } = await this.censusRead(serverId);
     const dbs = items.filter((i) => i.kind === "database" && i.state !== "skipped" && !!i.container && isFingerprintEngine(i.engine ?? ""));
     const clients = new Map<string, string[] | null>();
     if (dbs.length > 0) {
@@ -1433,7 +1509,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const read = await this.run(serverId, buildDbClientsScript(dbs.map((i) => ({ ctr: recorded(i), engine: i.engine as DbTarget["engine"] }))), (o) => parseDbClients(o, ids), undefined, Math.min(600_000, HOST_T + 15_000 * ids.length));
       for (const i of dbs) clients.set(i.itemRef, read?.get((i.container as NonNullable<TakeoverItem["container"]>).id) ?? null);
     }
-    return { census, clients };
+    return { census, ...(census ? {} : { censusWhy }), clients };
   }
 
   /**
@@ -1478,7 +1554,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const warnings: SideDoc["warnings"] = [];
     const census = look.census;
     const activeDbs = items.filter((i) => i.kind === "database" && i.state !== "skipped");
-    if (!census) blockers.push({ name: "", reason: "unreadable" });
+    if (!census) blockers.push({ name: (look.censusWhy ?? "").slice(0, 200), reason: "unreadable" });
     else {
       const ci = this.censusItems(items);
       blockers.push(...strandedCoolify(census, ci));

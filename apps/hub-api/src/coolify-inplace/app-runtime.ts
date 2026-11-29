@@ -249,3 +249,97 @@ export function appRuntimeDiff(coolify: AppRuntime, tugra: AppRuntime, ctx: { vo
   for (const a of coolify.aliases) if (a !== ctx.coolifyName && !tugra.aliases.includes(a)) out.add(`alias:${a}`);
   return [...out].sort().slice(0, 40);
 }
+
+// ───────────────────────────── Coolify's own runtime variables ─────────────────────────────
+
+export const APPENV_MARK = "TUGRA_IP_APPENV";
+/** The most variables read in one go, and the largest value taken (the agent returns 64 KiB per command). */
+export const APPENV_MAX_NAMES = 60;
+const APPENV_MAX_VALUE = 8 * 1024;
+
+/**
+ * The VALUES of some named variables of Coolify's container (its `Config.Env`): the ones the app's own record lacks, which Coolify's deploy put into
+ * the container (`COOLIFY_FQDN`, `COOLIFY_URL`, `HOST`, `PORT`, ...). Read-only `docker inspect`; the container is checked by id, name and image first,
+ * like the run read. Each match is printed as `TUGRA_IP_APPENV|<id>|v|<base64 of the JSON string "NAME=value">`. The names are validated and
+ * go into the template as quoted words; no value is ever part of a script. The hub keeps what it reads in memory and in the app's encrypted
+ * environment: nothing here is logged, audited or put in a parameter.
+ */
+export function buildAppEnvValuesScript(target: { id: string; name: string; image: string }, names: readonly string[]): string {
+  if (!HEX64.test(target.id) || !REF_RE.test(target.name) || !IMAGE_RE.test(target.image)) throw new Error("app-env: invalid container");
+  if (names.length === 0 || names.length > APPENV_MAX_NAMES || !names.every((n) => KEY_RE.test(n))) throw new Error("app-env: invalid names");
+  const M = APPENV_MARK;
+  const id = shq(target.id);
+  const list = names.map((n) => `"${n}"`).join(" ");
+  const fmt = `{{range .Config.Env}}{{$k := index (split . "=") 0}}{{if eq $k ${list}}}{{json .}}{{println}}{{end}}{{end}}`;
+  return [
+    "set -u",
+    `cur="$(docker inspect -f '{{.Name}}|{{.Config.Image}}' ${id} 2>/dev/null)" || { echo '${M}|${target.id}|absent'; exit 0; }`,
+    `[ "$cur" = ${shq(`/${target.name}|${target.image}`)} ] || { echo '${M}|${target.id}|changed'; exit 0; }`,
+    `echo '${M}|${target.id}|present'`,
+    `docker inspect -f '${fmt}' ${id} 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${M}|%s|v|%s\\n' ${id} "$(printf %s "$l" | base64 | tr -d '\\n')"; done`,
+    `echo '${M}|${target.id}|end'`,
+    "",
+  ].join("\n");
+}
+
+/** The values read, by name; `null` for a cut, absent or changed container or one whose answer is not complete (never a partial read). */
+export function parseAppEnvValues(out: string, id: string, names: readonly string[]): Map<string, string> | null {
+  if (out.includes("…(truncated)")) return null;
+  const want = new Set(names);
+  const vals = new Map<string, string>();
+  let present = false;
+  let end = false;
+  for (const l of out.split(/\r?\n/)) {
+    const f = l.split("|");
+    if (f[0] !== APPENV_MARK || f[1] !== id) continue;
+    if (f.length === 3 && f[2] === "present") present = true;
+    else if (f.length === 3 && f[2] === "end") end = true;
+    else if (f.length === 4 && f[2] === "v" && /^[A-Za-z0-9+/]*={0,2}$/.test(f[3]) && f[3].length <= APPENV_MAX_VALUE * 2) {
+      try {
+        const s: unknown = JSON.parse(Buffer.from(f[3], "base64").toString("utf8"));
+        if (typeof s !== "string") return null;
+        const eq = s.indexOf("=");
+        const k = eq > 0 ? s.slice(0, eq) : "";
+        const v = s.slice(eq + 1);
+        if (!want.has(k) || v.length > APPENV_MAX_VALUE || v.includes("\0")) return null;
+        vals.set(k, v);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return present && end ? vals : null;
+}
+
+/** Variable names that are never carried: the ones the run itself decides for every container (docker's own and Tugra's). */
+const ENV_NEVER = new Set(["HOSTNAME", "HOME", "PATH", "TERM"]);
+
+/**
+ * Which of Coolify's container variables Tugra's app record has to learn: Coolify's `env` entries (salted hashes, from the run read) that the record
+ * does not have (`absent`) or has with another value (`differs`, by the hash of the value the hub knows itself; a value the hash cannot judge, such as
+ * one with a quote, is fetched and compared exactly). Names only. A name the carry already brings (a recorded `carry.env`) is left to it, and one whose
+ * value in the record already holds a Tugra container's name (the env remap rewrote a database host there) is the one allowed change, kept.
+ */
+export function envToLearn(
+  coolify: AppRuntime,
+  tugraEnv: Readonly<Record<string, string>>,
+  opts: { salt: string; carried: readonly string[]; tugraHosts: readonly string[] },
+): { fetch: string[]; kept: string[] } {
+  const fetch: string[] = [];
+  const kept: string[] = [];
+  const carried = new Set(opts.carried);
+  for (const e of coolify.spec.env) {
+    const eq = e.indexOf("=");
+    const k = e.slice(0, eq);
+    const h = e.slice(eq + 3);
+    if (!KEY_RE.test(k) || ENV_NEVER.has(k) || carried.has(k)) continue;
+    const tv = Object.prototype.hasOwnProperty.call(tugraEnv, k) ? tugraEnv[k] : undefined;
+    if (tv !== undefined && envEntryHash(opts.salt, k, tv) === h) continue;
+    if (tv !== undefined && opts.tugraHosts.some((x) => x && tv.includes(x))) {
+      kept.push(k);
+      continue;
+    }
+    fetch.push(k);
+  }
+  return { fetch: fetch.slice(0, APPENV_MAX_NAMES), kept };
+}

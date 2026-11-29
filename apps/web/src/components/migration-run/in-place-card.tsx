@@ -115,6 +115,12 @@ function AppRow({ item, takeover }: { item: TakeoverItemView; takeover: Takeover
         {item.issues?.map((c) => (
           <p key={c} role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t(`coolifyInPlace.issue.${c}`)}</p>
         ))}
+        {item.kind !== "service" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
+          <p data-testid="in-place-spec-flags" role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{t("coolifyInPlace.database.specFlags", { flags: item.spec.flags.join(", ") })}</p>
+        )}
+        {item.envCarried && item.envCarried.length > 0 && (
+          <p data-testid="in-place-env-carried" role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{t("coolifyInPlace.envCarried", { names: item.envCarried.join(", ") })}</p>
+        )}
         {detail && <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{detail}</span>}
         {item.switchReason && !item.skipped && <span data-testid="in-place-switch-reason" style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t(`coolifyInPlace.switchReason.${item.switchReason}`)}</span>}
       </div>

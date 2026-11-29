@@ -24,6 +24,17 @@ describe("CoolifySide", () => {
     expect(box.textContent).toContain("Turn on a backup for billing in Tugra first");
     expect(box.textContent).not.toMatch(/db_backup_missing|preview\b.*_|\{name\}/);
   });
+  it("an unreadable box says which part failed and why, and keeps the advice to try again; an older row without a reason still reads well", () => {
+    mount(side({ blockers: [{ name: "inspect: Error response from daemon: permission denied", reason: "unreadable" }] }), "TESTING");
+    const box = screen.getByTestId("coolify-side-blockers").textContent ?? "";
+    expect(box).toContain("could not be read in full (inspect: Error response from daemon: permission denied)");
+    expect(box).toContain("Try again in a minute");
+    cleanup();
+    mount(side({ blockers: [{ name: "", reason: "unreadable" }] }), "TESTING");
+    const old = screen.getByTestId("coolify-side-blockers").textContent ?? "";
+    expect(old).toContain("could not be read in full, so nothing can be said to be safe");
+    expect(old).not.toContain("(-)");
+  });
   it("after the switch says what was switched off in Coolify and what stays on, and that the guard stands", () => {
     mount(side({ guard: "on", api: "partial", switchedOff: [{ name: "web", what: "auto_deploy" }], notSwitched: [{ name: "pg", what: "backup" }], pinned: 2, blockedStarts: [{ name: "webuuid-20261127T101010", at: "2026-11-27T10:10:10Z" }] }), "SWAPPED");
     const all = screen.getByTestId("coolify-side").textContent ?? "";

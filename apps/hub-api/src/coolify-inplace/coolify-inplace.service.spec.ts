@@ -795,7 +795,7 @@ describe("give back", () => {
 });
 
 describe("safety across the whole flow", () => {
-  it("no script ever removes, kills, prunes or deletes anything, and none asks for an environment or a key", async () => {
+  it("no script ever removes, kills, prunes or deletes anything, and none asks for an environment or a key (but the named variables Coolify's deploy added, read by name and base64)", async () => {
     const t = build();
     const p = await swapOk(t);
     await t.svc.verify(ACTOR, p.id);
@@ -809,6 +809,8 @@ describe("safety across the whole flow", () => {
       // the app runtime read is the one script that reads the environment, and every line that does pipes it to the host-side hash
       const envLines = s.split("\n").filter((l) => l.includes(".Config.Env"));
       if (s.includes("TUGRA_IP_APPRUN")) expect(envLines.every((l) => /\| envh "\$1" i?env$/.test(l.trim()))).toBe(true);
+      // the read of Coolify's own variables names each one it wants (a template that keeps only those) and prints it base64-wrapped, never in plain
+      else if (s.includes("TUGRA_IP_APPENV")) expect(envLines.every((l) => /\{\{if eq \$k "[A-Za-z_][A-Za-z0-9_.-]*"( "[A-Za-z_][A-Za-z0-9_.-]*")*\}\}.*\| while IFS= read -r l;.*base64/.test(l.trim()))).toBe(true);
       else expect(envLines).toEqual([]);
     }
   });
@@ -2252,6 +2254,102 @@ describe("an app runs exactly like Coolify's container", () => {
     // Coolify's container runs again, Tugra's is stopped
     expect(t.box.ctrs.get(data.ctrId)?.running).toBe(true);
     expect(t.box.tugraRunning.has("appdb")).toBe(false);
+  });
+});
+
+describe("an app carries the variables Coolify's deploy put into its container", () => {
+  const coolifyEnv = ["PORT=8080", "HOST=0.0.0.0", `COOLIFY_CONTAINER_NAME=${web.ctrName}`, "COOLIFY_FQDN=web.example.com,legacy.example.org", "COOLIFY_URL=https://web.example.com,https://legacy.example.org"];
+  const injected: BoxApp = { ...web, run: { env: coolifyEnv } };
+
+  it("adds the keys Tugra's env lacks with Coolify's exact value, names only on the record, the audit and the page; the running copy then matches and the app is not skipped", async () => {
+    const t = build({ apps: [injected] });
+    // what the import carried: the app's own rows and PORT, none of the variables the deploy added
+    t.box.appEnv.set("appweb", { PORT: "8080" });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+    expect(item.envCarried).toEqual(["COOLIFY_FQDN", "COOLIFY_URL", "HOST"]);
+    expect(t.box.appEnv.get("appweb")).toEqual({ PORT: "8080", HOST: "0.0.0.0", COOLIFY_FQDN: "web.example.com,legacy.example.org", COOLIFY_URL: "https://web.example.com,https://legacy.example.org" });
+    // only the three missing names were read
+    expect(t.box.envValueReads.map((r) => [...r].sort())).toEqual([["COOLIFY_FQDN", "COOLIFY_URL", "HOST"]]);
+    const audit = t.audit.log.mock.calls.map((c) => c[0] as { action: string; meta?: Record<string, unknown> }).find((c) => c.action === "coolify.takeover.env_carried")!;
+    expect(audit.meta).toEqual({ app: "web", keys: ["COOLIFY_FQDN", "COOLIFY_URL", "HOST"] });
+    // no value anywhere a person or a log can see
+    for (const text of [JSON.stringify(v), JSON.stringify(t.audit.log.mock.calls), JSON.stringify(t.prisma.coolifyTakeover.update.mock.calls)]) {
+      expect(text).not.toContain("legacy.example.org");
+      expect(text).not.toContain("0.0.0.0");
+    }
+  });
+
+  it("is idempotent: a second test reads and changes nothing, and the app stays in", async () => {
+    const t = build({ apps: [injected] });
+    t.box.appEnv.set("appweb", { PORT: "8080" });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const reads = t.box.envValueReads.length;
+    const writes = t.box.events.filter((e) => e.startsWith("app-env:")).length;
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(t.box.envValueReads.length).toBe(reads);
+    expect(t.box.events.filter((e) => e.startsWith("app-env:")).length).toBe(writes);
+    const item = again.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+    expect(t.audit.log.mock.calls.filter((c) => (c[0] as { action: string }).action === "coolify.takeover.env_carried")).toHaveLength(1);
+  });
+
+  it("sets a key Tugra has with another value to Coolify's value", async () => {
+    const t = build({ apps: [injected] });
+    t.box.appEnv.set("appweb", { PORT: "3000", HOST: "127.0.0.1", COOLIFY_FQDN: "web.example.com,legacy.example.org", COOLIFY_URL: "https://web.example.com,https://legacy.example.org" });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.envCarried).toEqual(["HOST", "PORT"]);
+    expect(t.box.appEnv.get("appweb")).toMatchObject({ PORT: "8080", HOST: "0.0.0.0" });
+  });
+
+  it("keeps a database URL the env remap rewrote to Tugra's database, and the comparison lets it pass (the one allowed change)", async () => {
+    const remapped: BoxApp = { ...web, run: { env: [...coolifyEnv, "DATABASE_URL=postgres://app:s3cret@pguuid:5432/main"] } };
+    const t = withDb({ apps: [remapped] });
+    t.box.appEnv.set("appweb", { PORT: "8080", DATABASE_URL: "postgres://app:s3cret@tugra_db_db1:5432/main" });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+    expect(t.box.appEnv.get("appweb")!.DATABASE_URL).toBe("postgres://app:s3cret@tugra_db_db1:5432/main");
+    expect(item.envCarried).toEqual(["COOLIFY_FQDN", "COOLIFY_URL", "HOST"]);
+    // the remapped key was not even read
+    expect(t.box.envValueReads.flat()).not.toContain("DATABASE_URL");
+    expect(JSON.stringify(v)).not.toContain("s3cret");
+  });
+
+  it("an app whose environment cannot be written is left out by the names it needed, never a value", async () => {
+    const t = build({ apps: [injected] });
+    t.box.appEnv.set("appweb", { PORT: "8080" });
+    t.box.failAppEnv.add("appweb");
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBe(true);
+    expect(item.issues).toContain("app_runtime_differs");
+    expect(item.spec).toEqual({ state: "differs", flags: ["env:COOLIFY_FQDN", "env:COOLIFY_URL", "env:HOST"] });
+    expect(JSON.stringify(v)).not.toContain("legacy.example.org");
+    expect(t.box.events.filter((e) => e.startsWith("tugra-app:start"))).toEqual([]);
+  });
+
+  it("without the carry the same app is the case that was skipped: the three names differ", async () => {
+    const t = build({ apps: [injected] });
+    t.box.appEnv.set("appweb", { PORT: "8080" });
+    // a world that cannot write variables keeps the old behaviour: the running copy is compared and named
+    (t.box as { carryAppEnv?: unknown }).carryAppEnv = undefined;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBe(true);
+    expect(item.spec).toEqual({ state: "differs", flags: ["env:COOLIFY_FQDN", "env:COOLIFY_URL", "env:HOST"] });
   });
 });
 
