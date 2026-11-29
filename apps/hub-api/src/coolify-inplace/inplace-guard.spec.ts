@@ -190,7 +190,7 @@ describe("background work, by variable names only", () => {
 });
 
 describe("the census of a big box", () => {
-  const bash = (script: string): string => execFileSync("bash", ["-c", script], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const bash = (script: string): string => execFileSync("bash", ["-s"], { input: script, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   /** The agent's own cap: at most 64 KiB of output, then a truncation note. */
   const capped = (out: string): string => (Buffer.byteLength(out) > 64 * 1024 ? `${Buffer.from(out).subarray(0, 64 * 1024).toString("latin1")}\n…(truncated)` : out);
   /** A fake docker of `n` containers, each with a volume mount, a bind mount and a network with aliases (about a kilobyte each, like a real one). */
@@ -256,7 +256,8 @@ describe("the census of a big box", () => {
 });
 
 describe("the census of a box that moves while it is read", () => {
-  const bash = (script: string, env: NodeJS.ProcessEnv = process.env): string => execFileSync("bash", ["-c", script], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env });
+  // the script goes in on stdin: a big fake docker passed as one `-c` argument exceeds Linux's 128 KiB per-argument limit (E2BIG)
+  const bash = (script: string, env: NodeJS.ProcessEnv = process.env): string => execFileSync("bash", ["-s"], { input: script, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env });
   const id = (n: number): string => n.toString(16).padStart(64, "0");
   const line = (n: number): string => `printf 'TUGRA_IP_BOX|${id(n)}|/ctr-${n}|true|img:1|no|true|application||true|\\n'; printf 'TUGRA_IP_BOXN|${id(n)}|coolify|10.0.0.${n}|\\n'`;
   /** A fake docker: `ps` lists the ids of PS (one list per call number, the last repeats); `inspect` prints the lines of the ids it knows, and fails on ids in GONE (no such object) or BROKEN (an error). */
