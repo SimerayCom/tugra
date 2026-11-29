@@ -212,7 +212,7 @@ export const blockingFiles = (c: ProxyConfig | null | undefined): ProxyFile[] =>
 
 /**
  * Write Tugra's copy of Coolify's catch-all (an unknown host answers 503, or is redirected to Coolify's redirect URL) into Tugra's own dynamic
- * directory, with Tugra's entry points. Lowest priority: every real route wins over it, as on Coolify. No tls section, as in Coolify's file.
+ * directory, with Tugra's entry points. Lowest priority: every real route wins over it, as on Coolify. A tls section, as in Coolify's file (its catch-all router carries tls with its resolver): unknown hosts are answered over HTTPS, as on Coolify.
  */
 export function buildCatchallInstallScript(c: NonNullable<ProxyConfig["catchall"]>): string {
   const yml =
@@ -225,6 +225,7 @@ export function buildCatchallInstallScript(c: NonNullable<ProxyConfig["catchall"
           "      rule: PathPrefix(`/`)",
           "      priority: -1000",
           "      service: coolify-catchall-noop",
+          "      tls: {}",
           "      middlewares: [coolify-catchall-redirect]",
           "  middlewares:",
           "    coolify-catchall-redirect:",
@@ -246,6 +247,7 @@ export function buildCatchallInstallScript(c: NonNullable<ProxyConfig["catchall"
           "      rule: PathPrefix(`/`)",
           "      priority: -1000",
           "      service: coolify-catchall-noop",
+          "      tls: {}",
           "  services:",
           "    coolify-catchall-noop:",
           "      loadBalancer:",

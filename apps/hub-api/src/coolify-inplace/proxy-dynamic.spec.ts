@@ -237,10 +237,10 @@ describe("what Coolify's proxy serves from its own files", () => {
     expect(() => buildCatchallInstallScript({ kind: "redirect", url: "javascript:x" })).toThrow();
   });
 
-  it("Tugra's copy has no tls section, as Coolify's has none: unknown hosts get the 503 or the redirect on both entry points", () => {
+  it("Tugra's copy has a tls section, as Coolify's catch-all has (tls with its resolver on a real Coolify box): unknown hosts are answered over HTTPS", () => {
     for (const c of [{ kind: "503" }, { kind: "redirect", url: "https://www.example.com" }] as const) {
       const yml = Buffer.from(/printf %s '([A-Za-z0-9+/=]+)'/.exec(buildCatchallInstallScript(c))![1], "base64").toString("utf8");
-      expect(yml).not.toMatch(/tls/);
+      expect(yml).toContain("      tls: {}");
       expect(yml).toContain("entryPoints: [web, websecure]");
       expect(yml).toContain("priority: -1000");
       expect(yml).toContain("  services:");

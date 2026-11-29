@@ -749,6 +749,10 @@ describe("a database runs exactly what Coolify's container ran, in the run", () 
   it("refusalOf turns a switch refused because Coolify redeployed an app into a retry that tests again, naming the app", () => {
     const e = new ConflictException({ statusCode: 409, message: "takeover_source_changed", code: "takeover_source_changed", app: "api" });
     expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-source-changed", params: { app: "api" }, retryable: true });
+    const rt = new ConflictException({ statusCode: 409, message: "takeover_app_runtime", code: "takeover_app_runtime", app: "api", flags: "env:HOST" });
+    expect(refusalOf("cutover", rt)).toEqual({ code: "cutover.inplace-app-runtime", params: { app: "api", flags: "env:HOST" }, retryable: true });
+    const px = new ConflictException({ statusCode: 409, message: "takeover_proxy_changed", code: "takeover_proxy_changed" });
+    expect(refusalOf("cutover", px)).toEqual({ code: "cutover.inplace-proxy-changed", params: {}, retryable: true });
   });
 });
 
