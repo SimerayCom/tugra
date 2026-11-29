@@ -451,6 +451,7 @@ export const DATA_CODES = {
   freezeRestartRedeployed: "freeze.restart-redeployed",
   freezeAutoDeployHeld: "freeze.auto-deploy-held",
   freezeAutoDeployNotHeld: "freeze.auto-deploy-not-held",
+  freezeAutoDeployUnknown: "freeze.auto-deploy-unknown",
   freezeAutoDeployRestoreFailed: "freeze.auto-deploy-restore-failed",
   freezeDryApiRestart: "freeze.dry.api-restart",
   // final

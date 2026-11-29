@@ -95,7 +95,6 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   coolify_deploy_hooks: "the pre and post deployment commands are carried as written",
   coolify_deploy_hooks_compose: "this compose app has pre or post deployment commands, which are not carried: Tugra needs the compose service they run in - set them in the app's Deploy hooks",
   coolify_db_docker_options: "the source database runs with custom Docker run options (extra flags on its container), which Tugra does not carry for a database: re-apply them by hand after the import or the database runs without them",
-  coolify_redis_appendonly: "the source Redis runs with --appendonly yes (Coolify starts it that way), which Tugra does not carry on a copy: the copy starts with Redis's default snapshots so the dump loads (a Redis with the append-only file on ignores a restored dump). Move this server in place to keep Coolify's exact command, or turn the append-only file on in the copy's config file after the data is loaded",
   coolify_db_init_scripts: "the source database has init scripts, which Tugra does not carry: they only matter for a new data directory (a move keeps the existing data), re-add them if you rebuild it",
   coolify_limits: "these resource limits have no Tugra equivalent and are not carried: {fields}",
   coolify_healthcheck: "health check not carried",

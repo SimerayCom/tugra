@@ -422,6 +422,18 @@ describe("FREEZE abort with the API controller puts the source back at the code 
     expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: 2 } });
   });
 
+  it("R28: an app whose auto-deploy setting cannot be read is named for the owner, never taken as off", async () => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    api.unreadAutoDeploy.set("abc", "error");
+    api.unreadAutoDeploy.set("def", "null");
+    const h = ctx({ run, approval: APPROVAL });
+    await handler.act(h.ctx, await handler.observe(h.ctx));
+    const ev = h.events.find((e) => e.code === DATA_CODES.freezeAutoDeployUnknown)!;
+    expect(ev).toMatchObject({ level: "warn", params: { count: 2 } });
+    expect((ev.params as { names: string[] }).names.some((n) => n.startsWith("app:"))).toBe(false);
+  });
+
   it("the dry run says what an abort does to the applications before the owner relies on the API controller", async () => {
     const { handler, ctx } = build(apiRun());
     const items = await handler.dryRun(ctx({ run: apiRun({ dryRun: true }) }).ctx);

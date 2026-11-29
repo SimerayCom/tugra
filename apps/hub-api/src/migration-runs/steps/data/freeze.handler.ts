@@ -505,10 +505,13 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       // R28: a git push would otherwise make Coolify deploy a NEW container of a frozen app inside the window. The apps whose auto-deploy is
       // on are recorded as held BEFORE the switch (an abort switching on what was on is right even if the switch never happened)
       const apps = running.filter((r) => r.kind === "application");
+      // an app whose setting could not be read is named (it may be on): a failed read is never a silent "off"
+      const unread: string[] = [];
       if (this.api.autoDeploy && this.api.setAutoDeploy) {
         for (const r of apps) {
           const a = await this.api.autoDeploy(run, r.uuid).catch(() => null);
           if (a?.ok && a.on === true) r.autoDeployHeld = true;
+          else if (!a?.ok || a.on === null) unread.push(r.itemRef);
         }
       }
       record = { controller: "api", api: running };
@@ -524,6 +527,7 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
       }
       if (held.length) await ctx.emit({ stepKey: "FREEZE", level: "info", code: DATA_CODES.freezeAutoDeployHeld, params: { count: held.length } });
       if (notHeld.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployNotHeld, params: { count: notHeld.length, names: notHeld.slice(0, 20) } });
+      if (unread.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployUnknown, params: { count: unread.length, names: unread.map(nameOf).slice(0, 20) } });
     }
     if (obs.states && obs.states.running === 0 && obs.states.unknown === 0) return { outcome: "done" };
     // an explicit retry opens a fresh confirmation window (and sends the stops again): otherwise the first timeout is final

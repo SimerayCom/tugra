@@ -61,7 +61,7 @@ export function explainApplyExit(code: number | null): string {
 export function explainDumpApplyExit(code: number | null): string {
   if (code === MIGRATION_EXIT.noParts) return "the staged parts are missing on the target; the dump has to be copied again";
   if (code === DUMP_REFUSED_EXIT)
-    return "the dump was not restored: it holds a statement that would run a program on the Tugra server (COPY ... PROGRAM) or a psql client command, which no plain pg_dump writes. Check the source database's functions and dump it again";
+    return "the dump was not restored: it holds a statement that would run a program on the Tugra server (COPY ... PROGRAM) or a psql client command (a line starting with a backslash, such as \\connect), which a pg_dump of one database does not write. Dump that one database again; if it is still refused, a function or quoted text in the source database holds COPY ... PROGRAM";
   return "restoring the dump into the database failed on the target; the staged parts are kept, re-run the migrator to apply them again (a PostgreSQL restore was rolled back, a MySQL-family restore is safe to repeat)";
 }
 

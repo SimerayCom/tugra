@@ -363,7 +363,12 @@ export class FakeSourceApi implements SourceApiPort {
   /** Auto-deploy per application (absent = on, as Coolify's default); `failAutoDeploy` = the token cannot write. */
   autoDeploys = new Map<string, boolean>();
   failAutoDeploy = false;
-  async autoDeploy(_r: unknown, uuid: string): Promise<{ ok: true; on: boolean | null }> {
+  /** Applications whose auto-deploy setting cannot be read (`null` = Coolify gave no value, `error` = the read failed). */
+  unreadAutoDeploy = new Map<string, "null" | "error">();
+  async autoDeploy(_r: unknown, uuid: string): Promise<{ ok: true; on: boolean | null } | { ok: false; reason: ApiFailure }> {
+    const u = this.unreadAutoDeploy.get(uuid);
+    if (u === "error") return { ok: false, reason: "unreachable" };
+    if (u === "null") return { ok: true, on: null };
     return { ok: true, on: this.autoDeploys.get(uuid) ?? true };
   }
   async setAutoDeploy(_r: unknown, uuid: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
