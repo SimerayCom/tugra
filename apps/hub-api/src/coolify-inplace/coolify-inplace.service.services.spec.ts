@@ -973,6 +973,25 @@ describe("an app that talks to a service that is switched", () => {
     await t.svc.test(ACTOR, p.id);
     expect(t.box.appNets.get("appapi")).toEqual(["e8800uuid"]);
   });
+  it("an app that talks to a service that stays under Coolify (left out of the move) is said to lose it, by name; one that does not, and a service that is simply not running, say nothing", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    t.box.failAppEnv.add("appmeili"); // the service cannot be carried: it stays under Coolify
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(tested.items.find((i) => i.name === "meili")).toMatchObject({ skipped: true });
+    expect(tested.coolifySide?.warnings).toContainEqual({ name: "api", reason: "service_left_out" });
+    const quiet = build({ services: [meili()], apps: [api] });
+    apiEnv(quiet, ["postgres://elsewhere:5432/x"]);
+    quiet.box.failAppEnv.add("appmeili");
+    const q = await plan(quiet);
+    expect((await quiet.svc.test(ACTOR, q.id)).coolifySide?.warnings.some((w) => w.reason === "service_left_out")).toBe(false);
+    const down = build({ services: [meili()], apps: [api] });
+    apiEnv(down);
+    for (const m of down.box.services[0].members) down.box.ctrs.get(m.ctrId)!.running = false;
+    const d = await plan(down);
+    expect((await down.svc.test(ACTOR, d.id)).coolifySide?.warnings.some((w) => w.reason === "service_left_out")).toBe(false);
+  });
 });
 
 describe("a service starts with the keys Coolify's containers run with", () => {
@@ -1045,6 +1064,38 @@ describe("a service starts with the keys Coolify's containers run with", () => {
     expect(v.status).toBe("SWAPPED");
     expect(t.box.appEnv.get("appmeili")).toEqual({ SERVICE_PASSWORD_MEILISEARCH: "rotated-key" });
   });
+  it("a service left out for its keys is looked at again by the next test once the cause is fixed, with nothing of the first attempt kept", async () => {
+    const t = build({ services: [meili()] });
+    t.box.failAppEnv.add("appmeili");
+    const p = await plan(t);
+    expect((await t.svc.test(ACTOR, p.id)).items[0]).toMatchObject({ skipped: true, issues: ["service_env_differs"], spec: { state: "differs" } });
+    t.box.failAppEnv.delete("appmeili");
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(again.items[0].skipped).toBeUndefined();
+    expect(again.items[0].issues).toBeUndefined();
+    expect(again.items[0].spec).toBeUndefined();
+    expect(again.items[0]).toMatchObject({ envCarried: ["SERVICE_PASSWORD_MEILISEARCH"] });
+    // and an unreadable one the same
+    const u = build({ services: [meili()] });
+    u.box.appEnvUnreadable.add("appmeili");
+    const q = await plan(u);
+    expect((await u.svc.test(ACTOR, q.id)).items[0]).toMatchObject({ skipped: true, issues: ["service_env_unreadable"] });
+    u.box.appEnvUnreadable.delete("appmeili");
+    expect((await u.svc.test(ACTOR, q.id)).items[0].skipped).toBeUndefined();
+  });
+  it("a refusal at the switch that the owner fixed leaves no stale mark on the service: the next switch goes through and the view carries none", async () => {
+    const t = build({ services: [meili({ env: { SERVICE_PASSWORD_MEILISEARCH: "coolify-secret-key" } })] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.services[0].members[0].run = { env: ["SERVICE_PASSWORD_MEILISEARCH=rotated-key"] };
+    t.box.failAppEnv.add("appmeili");
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_service_env" } });
+    expect(itemsOf(t)[0]).toMatchObject({ spec: { state: "differs" } });
+    t.box.failAppEnv.delete("appmeili");
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(v.items[0].spec).toBeUndefined();
+  });
 });
 
 describe("give back starts Coolify's containers in the order they need each other", () => {
@@ -1073,8 +1124,11 @@ describe("give back starts Coolify's containers in the order they need each othe
       // the database exits as soon as docker started it
       return script.includes("TUGRA_IP_APP_END") ? { ...r, output: r.output.replace("|running|", "|exited|") } : r;
     };
+    const before = t.box.sleeps;
     const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
     expect(v.status).toBe("GIVEN_BACK");
     expect(t.box.ctrs.get(H("a"))!.running).toBe(true);
+    // the first look found it gone and the wait ended there: it did not poll on until its bound
+    expect(t.box.sleeps - before).toBeLessThan(6);
   });
 });

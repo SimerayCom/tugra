@@ -312,9 +312,10 @@ export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
  *  - `no_tugra_backup`: a database has no backup in Tugra,
  *  - `clients_unread`: who is connected to a database could not be read (an app that reaches it by the server's address would not be seen),
  *  - `tested_alongside`: an app is tested next to Coolify's copy until the switch; work it does on its own (a scheduler or a queue inside
- *    the app that no variable name gives away) would run twice for that time.
+ *    the app that no variable name gives away) would run twice for that time,
+ *  - `service_left_out`: an app that is switched talks to a service that stays under Coolify (it could not be carried); Coolify's shared network is not carried, so the app would not reach it.
  */
-export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup", "clients_unread", "tested_alongside"] as const;
+export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup", "clients_unread", "tested_alongside", "service_left_out"] as const;
 export type TakeoverBoxWarning = (typeof TAKEOVER_BOX_WARNINGS)[number];
 /** Why an app is switched (stopped on Coolify's side, started under Tugra) instead of being tested next to Coolify's copy. */
 export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "service", "no_domain", "background"] as const;

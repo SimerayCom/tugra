@@ -422,6 +422,15 @@ describe("TakeoverPanel", () => {
     expect(screen.getByTestId("takeover-rollup").textContent).toBe("0 apps (0 left out), 1 domains. Tested: 0. Checked after the switch: 1. New certificates: 1.");
     expect(screen.getByRole("alert").textContent).toMatch(/containers did not come up ready/);
   });
+  it("names the credential variables a service was left out for, and says why", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      view("TESTING", [item({ itemRef: "service:s:search", name: "search", kind: "service", skipped: true, issues: ["service_env_differs"], spec: { state: "differs", flags: ["env:MEILI_MASTER_KEY"] }, domains: [] })]),
+    ]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText(/another key or password than Coolify's containers have/)).toBeTruthy();
+    expect(within(rows[0]).getByText(/env:MEILI_MASTER_KEY/)).toBeTruthy();
+  });
   it("a service that shares data and serves nothing publicly does not block taking the ports", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ itemRef: "service:s:q", name: "queue", kind: "service", exclusive: true, domains: [], members: [{ name: "q", ready: "pending" }] })])]);
     mount();

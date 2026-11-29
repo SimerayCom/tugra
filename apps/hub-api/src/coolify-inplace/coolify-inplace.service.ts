@@ -205,7 +205,7 @@ const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits
  * Issues a "Try again" may clear: the login, the settings, the yardstick or the data alias of an item could not be done, an app could not be made to run
  * like Coolify's container (or Coolify's could not be read), or a build failed, and the cause may be fixed since.
  */
-const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned", "db_spec_unreadable", "db_spec_unaligned", "db_verify_failed", "prepare_failed", "volume_alias_failed", "volume_pin_failed", "adopt_failed", "app_runtime_differs", "app_runtime_unreadable", "rebuild_failed"]);
+const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned", "db_spec_unreadable", "db_spec_unaligned", "db_verify_failed", "prepare_failed", "volume_alias_failed", "volume_pin_failed", "adopt_failed", "app_runtime_differs", "app_runtime_unreadable", "service_env_unreadable", "service_env_differs", "rebuild_failed"]);
 
 /** What the box looked like at one moment: the census and, per database item, the addresses of its live clients (null = not read). */
 interface BoxLook {
@@ -1842,6 +1842,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const cur = await this.world.appNetworks(app.appId).catch(() => null);
       if (!cur || !want.every((n) => cur.networks.includes(n))) blockers.push({ name: app.name, reason: "service_unreachable" });
     }
+    // an app that is switched and talks to a service left under Coolify (its keys or data could not be carried) would lose it: the shared network is not carried
+    const leftSvcs = items.filter((i) => i.kind === "service" && i.state === "skipped" && !i.issues.includes("container_absent"));
+    if (leftSvcs.length > 0) {
+      const needles = [...new Set(leftSvcs.flatMap((s) => this.serviceNeedles(s, census)))];
+      for (const i of items) if (i.kind !== "database" && i.kind !== "service" && i.state !== "skipped" && (await this.world.appMentions(i.appId, needles)) !== false) warnings.push({ name: i.name, reason: "service_left_out" });
+    }
     // backups: after the switch Coolify's backup job finds its container stopped. A database Coolify backs up must have Tugra's backup first
     for (const db of activeDbs) {
       const tugra = this.world.databaseBackupOn ? await this.world.databaseBackupOn(db.appId).catch(() => false) : false;
@@ -2197,7 +2203,14 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // run: after the stop a wrong master key is only found when the service does not come up). One that cannot be aligned is refused, by name.
     for (const i of items.filter((x) => x.state === "prepared" && x.kind === "service" && (x.exclusive || x.afterSwitch))) {
       const env = await this.alignServiceEnv(userId, row, i);
-      if (env.state === "same") continue;
+      if (env.state === "same") {
+        // a refusal of an earlier try that was fixed since: nothing of it stays on the item
+        if (i.spec) {
+          delete i.spec;
+          await this.saveItems(row.id, items);
+        }
+        continue;
+      }
       i.spec = env.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(env.flags?.length ? { flags: env.flags } : {}) };
       await this.saveItems(row.id, items);
       throw new ConflictException({ statusCode: 409, message: "takeover_service_env", code: "takeover_service_env", service: i.name.slice(0, 80), ...(env.flags?.length ? { flags: env.flags.join(", ").slice(0, 200) } : {}) });

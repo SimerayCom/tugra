@@ -197,6 +197,8 @@ export class Box implements InPlaceWorld {
   appEnv = new Map<string, Record<string, string>>();
   /** Apps whose environment cannot be written, and the names asked for in each read of Coolify's variable values. */
   failAppEnv = new Set<string>();
+  /** apps whose environment cannot be read from the record (the compose app of a service among them) */
+  appEnvUnreadable = new Set<string>();
   envValueReads: string[][] = [];
   /** How Tugra's container of a service member runs differently from Coolify's (`appId:service`). */
   tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown> }>();
@@ -1150,6 +1152,7 @@ export class Box implements InPlaceWorld {
     this.events.push(`tugra-db:stop:${id}`);
   }
   async appEnvMap(appId: string): Promise<Record<string, string> | null> {
+    if (this.appEnvUnreadable.has(appId)) return null;
     const rec = this.appEnv.get(appId);
     if (rec) return { ...rec };
     const sv = this.services.find((x) => x.appId === appId);

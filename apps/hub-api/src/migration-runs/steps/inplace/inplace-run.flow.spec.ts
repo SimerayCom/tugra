@@ -754,6 +754,11 @@ describe("a database runs exactly what Coolify's container ran, in the run", () 
     const px = new ConflictException({ statusCode: 409, message: "takeover_proxy_changed", code: "takeover_proxy_changed" });
     expect(refusalOf("cutover", px)).toEqual({ code: "cutover.inplace-proxy-changed", params: {}, retryable: true });
   });
+  it("refusalOf names the service and the credential variables of a switch refused because Coolify's containers run other keys than the record can take", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_service_env", code: "takeover_service_env", service: "search", flags: "env:MEILI_MASTER_KEY" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-service-env", params: { service: "search", flags: "env:MEILI_MASTER_KEY" }, retryable: true });
+    expect(INPLACE_RUN_CODES).toContain("cutover.inplace-service-env");
+  });
 });
 
 describe("codes", () => {
