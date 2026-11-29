@@ -3,6 +3,7 @@ import { StepFailure } from "../../core/run-contract";
 import type { RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { makeCtx, makeRun } from "../data/testing/fakes";
 import { checkKey } from "../data/data-logic";
+import { PostPonrRelease } from "../import/baseline/post-ponr";
 import { InPlaceCutover, type InPlaceCutoverObs } from "./inplace-cutover";
 
 const base: RunTakeoverState = {
@@ -357,6 +358,84 @@ describe("CUTOVER of an in-place run: the carried jobs start once the swap is ve
     const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
     await expect(t.h.compensate(ctx, "reverse")).resolves.toMatchObject({ outcome: "done" });
     expect(t.importPort.reholdSettings).toHaveBeenCalledWith("user1", "op1");
+  });
+});
+
+describe("CUTOVER of an in-place run: the push-to-deploy the import held", () => {
+  // the earlier run's import was reused: it held a and b, the current run's own import held nothing (they come back through the inherited ids)
+  const IMPORT = { status: "PASSED" as const, compensation: { autoDeployHeld: [], reuse: { state: "done", run: "runA", opId: "op1", count: 2 } } };
+  const verified = st({ status: "VERIFIED", verified: true, items: [{ ...base.items[0], domains: [{ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "issued" }] }] });
+  const withPush = (held: string[] = ["a", "b"]) => {
+    const t = build();
+    const switches = new Map<string, boolean>(held.map((id) => [id, false]));
+    const calls: string[] = [];
+    const releasePort = {
+      opSnapshot: async () => ({ id: "op1", rolledBack: false, cancelRequested: false, tasks: [], planItems: [] }),
+      autoDeployState: async (_u: string, id: string) => switches.get(id) ?? null,
+      setAutoDeploy: async (_u: string, id: string, v: boolean) => {
+        calls.push(`${id}:${v ? "on" : "off"}`);
+        switches.set(id, v);
+      },
+      priorAutoDeployHeld: async () => held,
+    };
+    const importPort = { releaseHeldSettings: jest.fn(async () => ({ tasks: 0, backups: 0, failed: 0 })), reholdSettings: jest.fn(async () => ({ tasks: 0, backups: 0, failed: 0 })) };
+    const h = new InPlaceCutover(t.port as never, t.world as never, importPort, new PostPonrRelease(releasePort as never));
+    return { ...t, h, calls, switches };
+  };
+  const steps = (t: ReturnType<typeof withPush>, comp: Record<string, unknown> = {}) => ({ ...t.approved, IMPORT, CUTOVER: { compensation: comp } });
+
+  it("switches the held apps' push-to-deploy on once the takeover is verified (there is no point of no return to wait for), once", async () => {
+    const t = withPush();
+    const { ctx, events, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t, { inPlaceSwapAt: "2026-11-28T10:00:00.000Z" }) });
+    await expect(t.h.act(ctx, obsOf(verified))).resolves.toMatchObject({ outcome: "done" });
+    expect(t.calls).toEqual(["a:on", "b:on"]);
+    expect(events.find((e) => e.code === "release.auto-deploy-restored")?.params).toEqual({ count: 2 });
+    expect(comp.inPlaceAutoDeployReleased).toBe(true);
+    const again = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t, { ...comp }) });
+    await expect(t.h.act(again.ctx, obsOf(verified))).resolves.toMatchObject({ outcome: "done" });
+    expect(t.calls).toEqual(["a:on", "b:on"]);
+  });
+
+  it("not before the takeover is verified: the bare swap leaves Coolify's copies the only ones a push could reach", async () => {
+    const t = withPush();
+    const { ctx, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t) });
+    await expect(t.h.act(ctx, obsOf(base))).resolves.toMatchObject({ outcome: "continue" });
+    expect(t.calls).toEqual([]);
+    expect(comp.inPlaceAutoDeployReleased).toBeUndefined();
+  });
+
+  it("a put-back after the release (seen on the next drive, or by the verify itself) switches exactly those apps off again", async () => {
+    for (const back of [st({ status: "GIVEN_BACK" }), st({ status: "FAILED", failureCode: "swap_start_failed" })]) {
+      const t = withPush();
+      t.switches.set("a", true).set("b", true);
+      const { ctx, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t, { inPlaceSettingsReleased: true, inPlaceAutoDeployReleased: true }) });
+      await expect(t.h.act(ctx, obsOf(back))).rejects.toBeInstanceOf(StepFailure);
+      expect(t.calls).toEqual(["a:off", "b:off"]);
+      expect(comp.inPlaceAutoDeployReleased).toBe(false);
+    }
+    const t = withPush();
+    t.switches.set("a", true).set("b", true);
+    t.port.runVerify.mockResolvedValueOnce(st({ status: "FAILED", failureCode: "swap_start_failed" }));
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t, { inPlaceSwapAt: "2026-11-28T10:00:00.000Z", inPlaceAutoDeployReleased: true }) });
+    await expect(t.h.act(ctx, obsOf(swapped))).rejects.toBeInstanceOf(StepFailure);
+    expect(t.calls).toEqual(["a:off", "b:off"]);
+  });
+
+  it("the give-back (abort, reverse, an owner's put-back) switches them off again, so Coolify and Tugra never both deploy a push", async () => {
+    const t = withPush();
+    t.switches.set("a", true).set("b", true);
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t) });
+    await expect(t.h.compensate(ctx, "reverse")).resolves.toMatchObject({ outcome: "done" });
+    expect(t.calls).toEqual(["a:off", "b:off"]);
+  });
+
+  it("a push-to-deploy that could not be switched off is said, never silent", async () => {
+    const t = withPush();
+    t.switches.set("a", true).set("b", true);
+    jest.spyOn(PostPonrRelease.prototype, "reholdAutoDeploy").mockResolvedValueOnce({ changed: 1, failed: 1 });
+    const { ctx, events } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t) });
+    await t.h.compensate(ctx, "reverse");
+    expect(events.find((e) => e.code === "release.auto-deploy-rehold-failed")?.params).toEqual({ count: 1 });
   });
 });
 
