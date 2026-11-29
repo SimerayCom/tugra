@@ -23,7 +23,7 @@ import { AgentDisconnectedException, AgentOfflineException } from "../agent-gate
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 import { decideDeployOutcome, isDispatchPlan, isSwarmDispatch, type DispatchPlan } from "./deploy-outcome";
-import { classifyActor, classifyNote, finishedAtOf, predatesMove, toDeploymentRow } from "./deployment-view";
+import { classifyActor, classifyNote, finishedAtOf, predatesMove, toDeploymentRow, type ArchivedDeploymentRow } from "./deployment-view";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService, type AuditFilters } from "../audit/audit.service";
 import { TeamAccessService, canAccessResource } from "../common/team-access.service";
@@ -100,7 +100,7 @@ import {
   type RegistryAuth,
 } from "../deploy/deploy-script";
 import { parseCustomCert, certCoversHost } from "./custom-cert";
-import { generateEd25519DeployKey } from "../git-sources/ssh-keygen";
+import { carriedSshKey, generateEd25519DeployKey, type CarriedSshKey } from "../git-sources/ssh-keygen";
 import { assertSafeDockerOptions, dockerOptionLabels, validateHostMounts } from "../deploy/docker-options-safety";
 import { assertSafeCustomLabels } from "../deploy/custom-labels";
 import { buildAppliedLabels } from "./applied-labels";
@@ -1156,6 +1156,29 @@ export class ApplicationsService {
     });
     await this.audit.log({ actor: userId, action: "app.git_ssh_key.generate", target: id });
     return { publicKey: key.publicKey, fingerprint: key.fingerprint };
+  }
+
+  /**
+   * A move keeps what the repository already trusts: the source's deploy key (an SSH repository then clones with the key that is already
+   * on it) and the secret its push webhook signs with (the webhook then only needs Tugra's URL). Each value is checked, encrypted at rest
+   * and never returned, logged or audited; the audit row names only what was kept. Returns what was kept.
+   */
+  async adoptPushCredentials(userId: string, id: string, input: { webhookSecret?: string; deployKey?: string }): Promise<{ webhookSecret: boolean; deployKey: CarriedSshKey | null }> {
+    const app = await this.requireWrite(userId, id);
+    const data: Prisma.ApplicationUpdateInput = {};
+    const secret = input.webhookSecret?.trim();
+    const keepSecret = !!secret && secret.length >= 8 && secret.length <= 512 && !/[\u0000-\u001f\u007f]/.test(secret);
+    if (keepSecret) data.webhookSecret = this.crypto.encrypt(secret);
+    const gitSourced = app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl);
+    const key = input.deployKey && gitSourced && isSshGitUrl(app.gitUrl ?? "") ? carriedSshKey(input.deployKey) : null;
+    if (key) {
+      data.gitSshKeyEnc = this.crypto.encrypt(key.privateKeyOpenSsh);
+      data.gitSshPublicKey = key.publicKey;
+    }
+    if (!keepSecret && !key) return { webhookSecret: false, deployKey: null };
+    await this.prisma.application.update({ where: { id }, data });
+    await this.audit.log({ actor: userId, action: "app.push_credentials.carried", target: id, meta: { webhookSecret: keepSecret, deployKey: !!key } });
+    return { webhookSecret: keepSecret, deployKey: key };
   }
 
   async removeGitSshKey(userId: string, id: string): Promise<void> {
@@ -3358,6 +3381,30 @@ export class ApplicationsService {
     return rows.map((d, i) => toDeploymentRow(d, { isCompose, prevSnapshot: (rows[i + 1]?.configSnapshot as ConfigSnapshot | null) ?? null, slim: opts.slim, currentServerId: app.serverId }));
   }
 
+  /** The source platform's deployments a move kept for this app (newest first). Metadata only, so any member who may see the app reads them. */
+  async archivedDeployments(userId: string, id: string): Promise<ArchivedDeploymentRow[]> {
+    await this.require(userId, id);
+    // the log text stays out of the list (it is read one at a time, like Tugra's own, with the scope that may read secrets)
+    const rows = await this.prisma.archivedDeployment.findMany({
+      where: { appId: id },
+      orderBy: { startedAt: "desc" },
+      take: 1000,
+      select: { id: true, source: true, status: true, commitSha: true, commitMessage: true, trigger: true, pullRequest: true, startedAt: true, finishedAt: true, logCut: true, log: false },
+    });
+    const withLog = new Set(
+      (await this.prisma.archivedDeployment.findMany({ where: { appId: id, log: { not: null } }, select: { id: true }, take: 1000 })).map((r) => r.id),
+    );
+    return rows.map((r) => ({ id: r.id, source: r.source, status: r.status, commitSha: r.commitSha, commitMessage: r.commitMessage, trigger: r.trigger, pullRequest: r.pullRequest, startedAt: r.startedAt, finishedAt: r.finishedAt, hasLog: withLog.has(r.id), logCut: r.logCut }));
+  }
+
+  /** The build log of one kept source deployment (writer-only, like Tugra's own deployment logs). 404 for one of another app or without a log. */
+  async archivedDeploymentLog(userId: string, id: string, depId: string): Promise<{ log: string; logCut: boolean }> {
+    await this.requireWrite(userId, id);
+    const d = await this.prisma.archivedDeployment.findFirst({ where: { id: depId, appId: id }, select: { log: true, logCut: true } });
+    if (!d || d.log === null) throw new NotFoundException("no build log was kept for this deployment");
+    return { log: d.log, logCut: d.logCut };
+  }
+
   /**
    * ONE deployment with everything the detail page shows: the shared row (full log, diff, rollbackable) plus
    * derived facts — the diff base (nearest OLDER row with a snapshot, not just the list's neighbour), whether it
@@ -4861,6 +4908,18 @@ export class ApplicationsService {
     }
     await this.prisma.application.update({ where: { id }, data });
     await this.audit.log({ actor: userId, action: "app.credentials.update", target: id });
+  }
+
+  /**
+   * Pull this app's image with the login of one of the team's registries (a moved app whose image is private: the source server was
+   * logged in to it). The registry's password is decrypted here and stored as the app's pull credentials, exactly as the owner would
+   * set them; it is never returned or logged.
+   */
+  async usePullRegistry(userId: string, id: string, registryId: string): Promise<void> {
+    const app = await this.requireMutate(userId, id);
+    const reg = await this.prisma.registry.findFirst({ where: { id: registryId, teamId: app.teamId } });
+    if (!reg) throw new NotFoundException("registry not found");
+    await this.setCredentials(userId, id, { registry: { url: reg.url ?? undefined, user: reg.username, token: this.crypto.decrypt(reg.passwordEnc) } });
   }
 
   /** Configure the build: which team registry to push to, whether to push, and an optional

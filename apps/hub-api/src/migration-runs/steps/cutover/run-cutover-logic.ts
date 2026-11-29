@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { CutoverEntryView, CutoverView } from "../../../cutover/cutover.dto";
 import type { GateCheck, GateResult, StepApprovalRecord, StepEvidence } from "../../core/dto";
 import { makeGate, type GateCheckStatus } from "../../core/run-contract";
+import type { GitWebhookApp } from "./cutover-world.service";
 
 /**
  * Pure helpers shared by the cutover-side step handlers (no I/O): host classification over the cutover view, gate-check
@@ -138,3 +139,16 @@ export function earliestVerified(entries: readonly Entry[]): Date | null {
 
 /** Cap a list of hostnames for a code param (params hold at most 200 items of 300 chars). */
 export const capHosts = (hosts: readonly string[], max = 100): string[] => hosts.slice(0, max);
+
+/**
+ * One warning per git app whose push webhook still points at the source (R64), never a failure: a GitHub App source shares one webhook
+ * (its URL is named), every other app has its own deploy webhook on its page. An in-place takeover says it differently: Coolify still
+ * receives the pushes on the same machine, so the line names which push path is live and that Coolify's webhook must go.
+ */
+export function webhookRepointChecks(webhooks: readonly GitWebhookApp[], base: string, inPlace = false): GateCheck[] {
+  return webhooks.slice(0, 100).map((w) =>
+    w.kind === "github-app" && w.sourceId
+      ? chk("cutover.webhook", "warn", inPlace ? "cutover.webhook-repoint-inplace" : "cutover.webhook-repoint", { subject: w.name, params: { repo: w.repo ?? "", autoDeploy: w.autoDeploy, url: `${base}/webhooks/github/${w.sourceId}` } })
+      : chk("cutover.webhook", "warn", inPlace ? "cutover.webhook-repoint-app-inplace" : "cutover.webhook-repoint-app", { subject: w.name, params: { repo: w.repo ?? "", autoDeploy: w.autoDeploy } }),
+  );
+}

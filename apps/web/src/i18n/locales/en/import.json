@@ -209,8 +209,8 @@
   "reason_coolify_watch_paths": "watch paths not carried from Coolify yet",
   "reason_coolify_redirect": "the source redirects to the {mode} host name; Tugra serves both names without a redirect — add a redirect rule in Tugra if the canonical name matters",
   "reason_coolify_redis_conf": "the source Redis uses a custom redis.conf, which Tugra does not carry; re-apply its settings by hand after the import",
-  "reason_coolify_backup_schedule": "the source runs a scheduled backup of this database ({frequency}, kept on its server); Tugra does not carry the schedule - recreate it in the database's Backups after the import",
-  "reason_coolify_backup_schedule_s3": "the source runs a scheduled backup of this database ({frequency}) that uploads to the S3 target {target}; Tugra does not carry the schedule or the S3 credentials - add the destination in Tugra's Backups and recreate the schedule after the import",
+  "reason_coolify_backup_schedule": "the source runs a scheduled backup of this database ({frequency}, kept on its server); it is carried with the settings (Database backups): a guided move carries it on its own and switches it on when Tugra takes over",
+  "reason_coolify_backup_schedule_s3": "the source runs a scheduled backup of this database ({frequency}) that uploads to the S3 target {target}; the schedule is carried with the settings (Database backups) and uploads to {target} once that S3 storage is carried too (its key is read with your consent)",
   "reason_coolify_valkey": "the source runs Valkey, which Tugra has no engine for: it is created as Redis (same protocol) with the source image kept so its dump loads; if that image cannot be carried, a stock Redis is created and a Valkey 9 dump will not load into it",
   "reason_coolify_inline_dockerfile": "an inline-Dockerfile app has no git repository; Tugra builds Dockerfile apps from a repo, so this app cannot be imported yet (repo-less Dockerfile apps are a planned feature)",
   "reason_dokploy_registry": "the registry credential is not carried; add the registry in Tugra before deploying a private image",
@@ -286,6 +286,7 @@
     "sshConverted": "SSH URL will be converted to https",
     "deployKey": {
       "title": "Add this public deploy key to the repository",
+      "carried": "This app clones with the deploy key Coolify used. The repository already has it: nothing to add.",
       "copy": "Copy key"
     },
     "gitlabNote": "GitLab and Bitbucket sources are not supported yet. These repositories are created unlinked.",
@@ -948,6 +949,10 @@
         "title": "Backup storages",
         "hint": "S3 destinations for your backups."
       },
+      "backups": {
+        "title": "Database backups",
+        "hint": "The backup schedule of each database, with the S3 storage it uploads to."
+      },
       "scheduledTasks": {
         "title": "Scheduled tasks",
         "hint": "Cron commands of your apps."
@@ -991,7 +996,10 @@
       "server": "Cleans {schedule}",
       "serverThreshold": "Cleans {schedule}, above {pct}% disk",
       "tag": "{imported} of {total} resources imported",
-      "member": "Suggested role: {role}"
+      "member": "Suggested role: {role}",
+      "backup": "Backs up {schedule}",
+      "backupS3": "Backs up {schedule} to {storage}",
+      "taskZone": "{resource}, {schedule} ({timezone})"
     },
     "blocked": {
       "needs_sensitive": "Needs a Coolify token with read:sensitive.",
@@ -1014,7 +1022,9 @@
       "invalid_name": "Not a valid tag name.",
       "no_imported_resources": "No imported app or database has it.",
       "self": "That is you.",
-      "not_configured": "Not set up in Coolify."
+      "not_configured": "Not set up in Coolify.",
+      "database_not_imported": "Its database was not imported.",
+      "one_schedule_per_database": "Tugra keeps one schedule per database: another one of this database is carried."
     },
     "note": {
       "events_not_carried": "Not carried, Tugra has no event for: {events}.",
@@ -1034,7 +1044,21 @@
       "tag_normalized": "Saved as {as}.",
       "role_unknown": "Coolify did not report a role. Pick one.",
       "owner_not_carried": "Ownership is not transferred. Invited as admin.",
-      "invite_pending": "An invitation is already pending."
+      "invite_pending": "An invitation is already pending.",
+      "credentials_carried": "The access key and secret are read from Coolify with your consent.",
+      "used_by_backups": "{n} database backup schedules upload here.",
+      "container_carried": "Runs in the {service} service, as in Coolify.",
+      "timezone_carried": "Runs on {timezone} time, as in Coolify.",
+      "timezone_unknown": "Coolify reads it on {timezone} time, which Tugra does not know. It runs on the hub's time: check the hour.",
+      "timezone_not_reported": "Coolify did not report its time zone. It runs on the hub's time: check the hour.",
+      "held_until_switch": "Off until the switch, then on. Coolify runs it until then, so it never runs twice.",
+      "s3_target_unknown": "It uploads to an S3 storage Coolify does not list. The backups stay on the server.",
+      "s3_destination_exists": "Uploads to {storage}, which is already in Tugra.",
+      "s3_carry_storage": "Uploads to {storage}. Carry that storage too, or the backups stay on the server.",
+      "databases_listed": "Coolify backs up these databases of the server: {databases}. Tugra backs up the database's own data.",
+      "backup_timezone": "Coolify runs it on {timezone} time. Tugra runs backups on the hub's time: check the hour.",
+      "backup_retention_days": "Coolify also deletes copies older than {days} days. Tugra keeps the newest {copies} copies, whatever their age: lower the number in the database's backup settings if the server's disk is small.",
+      "backup_runs_now": "It starts right away, next to Coolify's backups."
     },
     "field": {
       "accessKey": "Access key",
@@ -1065,7 +1089,8 @@
         "server_required": "Choose a target server.",
         "server_not_found": "That server is not in this team.",
         "server_duplicate": "Another entry already uses that server.",
-        "confirmation_required": "Confirm the invitations first."
+        "confirmation_required": "Confirm the invitations first.",
+        "s3_not_attached": "Carried. The backups stay on the server until its S3 storage is carried."
       }
     },
     "test": "Send test message",
@@ -1201,5 +1226,10 @@
     "reviewSessionEnded": "This import session ended. Connect again; the review will start from the saved profile.",
     "connectAgain": "Connect again"
   },
-  "rollbackDone": "Rolled back."
+  "rollbackDone": "Rolled back.",
+  "reason_coolify_multi_server": "Coolify deploys this app to more servers ({servers}). A move takes one copy, and Coolify would keep deploying the others from the same push, so the app is held back: remove the extra servers from the app in Coolify, then move it",
+  "reason_coolify_previews": "Coolify runs {count} pull-request previews of this app. They are not moved: they stop answering at the switch and their data stays on the server. Previews are off in Tugra until you turn them on in the app (Coolify gave previews their own variables; Tugra previews copy the app's)",
+  "reason_coolify_previews_listed": "Coolify runs {count} pull-request previews of this app ({pullRequests}). They are not moved: they stop answering at the switch and their data stays on the server. Previews are off in Tugra until you turn them on in the app; then a new push to one of those pull requests builds its preview here (Coolify gave previews their own variables; Tugra previews copy the app's)",
+  "reason_coolify_previews_enabled": "Coolify builds a preview for each pull request of this app. Previews are off in Tugra until you turn them on in the app (Coolify gave previews their own variables; Tugra previews copy the app's)",
+  "reason_coolify_deploy_history": "{count} past deployments are kept read-only in the app's Deployments (who deployed which commit, and when), with the build logs of the newest 100 when reading secret values is allowed for this import"
 }

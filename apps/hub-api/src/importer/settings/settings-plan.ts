@@ -4,6 +4,7 @@
  * exactly what the apply can do (an entry id the preview did not offer, or offered as blocked, is never applied).
  */
 import { isValidEnvKey, isSafeEnvValue } from "../../common/env-key";
+import { isTimeZone } from "../../scheduled-tasks/dto";
 import { normalizeTags } from "../../common/tags";
 import {
   COOLIFY_EVENT_MAP,
@@ -16,6 +17,7 @@ import {
 import {
   SETTINGS_SECTIONS,
   type ChannelGroup,
+  type RawBackup,
   type RawChannel,
   type RawMember,
   type RawServerCleanup,
@@ -36,7 +38,9 @@ export type PlannedEntry =
   | { section: "notifications"; channel: RawChannel; groups: ChannelGroup[] }
   | { section: "sharedVariables"; variable: RawSharedVar }
   | { section: "storages"; storage: RawStorage }
-  | { section: "scheduledTasks"; task: RawTask; cron: string; appId: string }
+  /** `storageId`: the entry that carries the storage the schedule uploads to (`storage:<ref>`), or the Tugra destination that already holds it. */
+  | { section: "backups"; backup: RawBackup; cron: string; databaseId: string; storageEntryId?: string; destinationId?: string; hold: boolean }
+  | { section: "scheduledTasks"; task: RawTask; cron: string; appId: string; timezone?: string; hold: boolean }
   | { section: "serverSettings"; cleanup: RawServerCleanup; cron: string }
   | { section: "tags"; tag: RawTag; targets: Array<{ kind: "application" | "database"; id: string }>; tugraName: string }
   | { section: "members"; member: RawMember };
@@ -161,13 +165,16 @@ const storages: Builder = (raw, ctx, planned) => {
               ? "exists"
               : undefined;
     const notes: SettingsNote[] = [];
+    // The sealed read opened the key and secret (agent path): nothing to type. The token API never returns them: the owner types them.
+    const carried = !!s.accessKey && !!s.secretKey;
     if (s.type === "s3") {
-      notes.push(note("info", "credentials_not_exposed"));
-      notes.push(note("info", "schedules_not_carried"));
+      notes.push(note("info", carried ? "credentials_carried" : "credentials_not_exposed"));
+      const uses = raw.backups.ok ? raw.backups.items.filter((b) => b.storageRef === s.ref).length : 0;
+      if (uses) notes.push(note("info", "used_by_backups", { n: uses }));
       if (s.skipTlsVerification) notes.push(note("warn", "tls_verification_skipped"));
     }
     if (!blocked) planned.set(id, { section: "storages", storage: s });
-    return entry({ id, section: "storages", name: s.name, blocked, defaultSelected: false, needs: blocked ? undefined : ["s3Credentials"], notes, detail: { type: s.type, endpoint: s.endpoint, bucket: s.bucket, region: s.region } });
+    return entry({ id, section: "storages", name: s.name, blocked, defaultSelected: false, needs: blocked || carried ? undefined : ["s3Credentials"], notes, detail: { type: s.type, endpoint: s.endpoint, bucket: s.bucket, region: s.region } });
   });
 };
 
@@ -180,23 +187,103 @@ const scheduledTasks: Builder = (raw, ctx, planned) => {
     const appId = target?.kind === "application" ? target.id : undefined;
     const name = t.name.length > TASK_NAME_MAX ? t.name.slice(0, TASK_NAME_MAX) : t.name;
     const blocked = !ctx.hasOperation ? "needs_import" : !appId ? "app_not_imported" : !cron ? "invalid_schedule" : ctx.taskKeys.has(taskKey(appId, name, t.command)) ? "exists" : undefined;
+    const hold = ctx.holdUntilSwitch === true;
+    const timezone = t.timezone && isTimeZone(t.timezone) ? t.timezone : undefined;
     const notes: SettingsNote[] = [];
-    if (t.container) notes.push(note("info", "container_ignored"));
+    // The compose service the task runs in is kept: a stack's task runs in that service's container.
+    if (t.container) notes.push(note("info", "container_carried", { service: t.container }));
+    if (timezone) notes.push(note("info", "timezone_carried", { timezone }));
+    else if (t.timezone) notes.push(note("warn", "timezone_unknown", { timezone: t.timezone.slice(0, 64) }));
+    else notes.push(note("info", "timezone_not_reported"));
     if (t.name.length > TASK_NAME_MAX) notes.push(note("info", "name_truncated"));
     if (!t.enabled) notes.push(note("info", "source_disabled"));
-    // Until cutover the source keeps running the same task against the old stack.
-    notes.push(note("warn", "double_run"));
-    if (!blocked && appId && cron) planned.set(id, { section: "scheduledTasks", task: { ...t, name }, cron, appId });
+    // A move holds the task off until Tugra takes over (the source keeps running it until then); a carry outside a move runs it twice until cutover.
+    notes.push(hold ? note("info", "held_until_switch") : note("warn", "double_run"));
+    if (!blocked && appId && cron) planned.set(id, { section: "scheduledTasks", task: { ...t, name }, cron, appId, ...(timezone ? { timezone } : {}), hold });
     return entry({
       id,
       section: "scheduledTasks",
       name: t.name,
       blocked,
-      // Not pre-selected: the source still runs the same task until cutover, so scheduling it here is a deliberate choice.
-      defaultSelected: false,
+      // Pre-selected inside a move (held until the switch, so it never runs twice). Outside one the source still runs the same task until
+      // cutover, so scheduling it here is a deliberate choice.
+      defaultSelected: hold,
       notes,
       // The command is NOT shown: it can carry secrets.
-      detail: { resource: t.resourceName, resourceKind: t.resourceKind, ...(cron ? { schedule: cron } : {}), enabled: t.enabled, ...(t.timeoutSec ? { timeoutSec: t.timeoutSec } : {}) },
+      detail: {
+        resource: t.resourceName,
+        resourceKind: t.resourceKind,
+        ...(cron ? { schedule: cron } : {}),
+        enabled: t.enabled,
+        ...(t.timeoutSec ? { timeoutSec: t.timeoutSec } : {}),
+        ...(timezone ? { timezone } : {}),
+        ...(t.container ? { container: t.container } : {}),
+      },
+    });
+  });
+};
+
+/** Coolify's frequency words for a backup are the task words; the backup keeps `number_of_backups_locally` copies (Tugra's retention: 1..365). */
+const RETENTION_MAX = 365;
+
+const backups: Builder = (raw, ctx, planned) => {
+  if (!raw.backups.ok) return [];
+  const storages = raw.storages.ok ? raw.storages.items : [];
+  const seenDb = new Set<string>();
+  // an enabled schedule of a database first: a Tugra database holds one backup schedule
+  const ordered = [...raw.backups.items].sort((a, b) => Number(b.enabled) - Number(a.enabled));
+  return ordered.map((b) => {
+    const id = `backup:${b.databaseRef}:${b.ref}`;
+    const cron = cronFromFrequency(b.frequency);
+    const target = ctx.imported.get(b.databaseRef);
+    const databaseId = target?.kind === "database" ? target.id : undefined;
+    const storage = b.saveS3 && b.storageRef ? storages.find((x) => x.ref === b.storageRef) : undefined;
+    const existingDest = storage && storage.endpoint && storage.bucket ? ctx.destinationIdsByKey?.get(destinationKey(storage.endpoint, storage.bucket)) : undefined;
+    const current = databaseId ? ctx.databaseBackups?.get(databaseId) : undefined;
+    // already carried: the database has this schedule and (when it uploads) a destination; a schedule without its destination can be completed
+    const done = !!current && !!cron && current.cron === cron && (!b.saveS3 || !!current.destinationId);
+    const blocked = !ctx.hasOperation
+      ? "needs_import"
+      : !databaseId
+        ? "database_not_imported"
+        : !cron
+          ? "invalid_schedule"
+          : seenDb.has(b.databaseRef)
+            ? "one_schedule_per_database"
+            : done
+              ? "exists"
+              : undefined;
+    if (databaseId && !blocked) seenDb.add(b.databaseRef);
+    const hold = ctx.holdUntilSwitch === true;
+    const notes: SettingsNote[] = [];
+    if (b.saveS3) {
+      if (!storage) notes.push(note("warn", "s3_target_unknown"));
+      else if (existingDest) notes.push(note("info", "s3_destination_exists", { storage: storage.name }));
+      else notes.push(note("warn", "s3_carry_storage", { storage: storage.name }));
+    }
+    if (b.databasesToBackup) notes.push(note("info", "databases_listed", { databases: b.databasesToBackup.slice(0, 200) }));
+    if (b.timezone && b.timezone !== "UTC") notes.push(note("warn", "backup_timezone", { timezone: b.timezone.slice(0, 64) }));
+    // Coolify also prunes by age; Tugra keeps a number of copies only (the count it keeps is the plan's)
+    if (b.retentionDays) notes.push(note("warn", "backup_retention_days", { days: b.retentionDays, copies: Math.max(1, Math.min(365, b.retention ?? 365)) }));
+    if (!b.enabled) notes.push(note("info", "source_disabled"));
+    notes.push(hold ? note("info", "held_until_switch") : note("info", "backup_runs_now"));
+    const storageEntryId = storage ? `storage:${storage.ref}` : undefined;
+    if (!blocked && databaseId && cron) planned.set(id, { section: "backups", backup: b, cron, databaseId, ...(storageEntryId ? { storageEntryId } : {}), ...(existingDest ? { destinationId: existingDest } : {}), hold });
+    return entry({
+      id,
+      section: "backups",
+      name: b.databaseName,
+      blocked,
+      // a database must not lose its backups in a move: pre-selected (it is held off until the switch inside a move)
+      defaultSelected: b.enabled,
+      notes,
+      detail: {
+        database: b.databaseName,
+        ...(cron ? { schedule: cron } : {}),
+        enabled: b.enabled,
+        ...(b.retention ? { retention: Math.min(RETENTION_MAX, b.retention) } : {}),
+        ...(storage ? { storage: storage.name } : {}),
+      },
     });
   });
 };
@@ -260,4 +347,4 @@ const members: Builder = (raw, ctx, planned) => {
   });
 };
 
-const BUILD: Record<SettingsSection, Builder> = { notifications, sharedVariables, storages, scheduledTasks, serverSettings, tags, members };
+const BUILD: Record<SettingsSection, Builder> = { notifications, sharedVariables, storages, backups, scheduledTasks, serverSettings, tags, members };

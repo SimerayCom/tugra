@@ -1,3 +1,5 @@
+import { imageRegistryHost, registryUrlHost } from "./registry-host";
+import { DEPLOY_LOGS_PER_APP, type SourceDeployment } from "./sources/coolify-map";
 import { gitSourcesUsableBy } from "../git-sources/source-scope";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -941,6 +943,12 @@ export class ImportExecutorService {
       // refuses swarm/compose/raw --network/reserved/taken). Same never-throw contract as the setters above — a
       // throw after the app row exists would orphan it and a retry would duplicate it.
       const alias = eff?.containerAlias ? await this.applyAlias(userId, created.id, eff.containerAlias) : undefined;
+      // The source's deployment history, kept read-only on the new app (who deployed which commit, when). Never throws.
+      const history = await this.archiveHistory(source, sourceKind, app, created.id, Object.values(values));
+      // A registry image pulls with the team's login for that registry when the team has one (the source server was logged in to it).
+      const pullLogin = await this.linkPullRegistry(userId, created.id, app);
+      // Push-to-deploy keeps what the repository trusts: the deploy key already on it and its webhook's secret. Never throws.
+      const push = await this.carryPushCredentials(userId, created.id, app, source);
       // Surface a declare FAILURE or skipped mounts on the task itself (the view renders `output` as the task
       // message) — otherwise a silently-empty app contradicts the plan's "a volume is declared" promise. A clean
       // declare (or a no-volume app) leaves `output` unset, so those rows stay byte-identical to before.
@@ -957,9 +965,20 @@ export class ImportExecutorService {
       const flagNote = flagWarnings.length ? `env flags not carried: ${flagWarnings.join("; ")}` : undefined;
       const notCarriedKeys = [...unresolvedKeys, ...droppedInvalid.filter((k) => !unresolvedKeys.includes(k))];
       const envNote = notCarriedKeys.length ? `env not carried (acknowledged): ${keyList(notCarriedKeys, 20)}` : undefined;
-      const git = link ? await this.gitOutcome(created.id, link) : undefined;
+      const git = link ? await this.gitOutcome(created.id, link, push.deployKey) : undefined;
       const aliasNote = alias && !alias.applied ? `container alias not applied: ${alias.reason}` : undefined;
-      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note].filter(Boolean).join("; ") || undefined;
+      const historyNote = history.failed
+        ? "deployment history could not be read from the source"
+        : history.logsMissing === "no_consent"
+          ? "deployment history kept without build logs: allow reading secret values for this import to keep them"
+          : history.logsMissing === "unread"
+            ? "deployment history kept, but its build logs could not be read from the source"
+            : history.logsMissing === "too_large"
+              ? "some build logs were too large to keep; their deployments are listed without a log"
+              : undefined;
+      const pullNote = pullLogin === "failed" ? "the team's registry login could not be set on this app: set it in the app's credentials" : undefined;
+      const pushNote = push.webhookSecret ? "push webhook: the secret is kept; in the repository's webhook settings change only the URL to this app's deploy webhook (app → Git)" : undefined;
+      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, historyNote, pullNote, pushNote].filter(Boolean).join("; ") || undefined;
       await this.prisma.bulkTask.update({
         where: { id: taskId },
         data: {
@@ -967,13 +986,84 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept, deployLogs: history.logs } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}), ...(push.webhookSecret || push.deployKey ? { push: { webhookSecret: push.webhookSecret, deployKey: push.deployKey } } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
       });
     } catch (e) {
       await this.prisma.bulkTask.update({ where: { id: taskId }, data: { status: "FAILED", output: msg(e), finishedAt: new Date() } });
+    }
+  }
+
+  /**
+   * Keep the source's past deployments of this app read-only on the created app, with the build logs of the newest (the app's values masked). Idempotent per source
+   * deployment id. NEVER throws: a history that cannot be read is a note on the task, never a failed app.
+   */
+  private async archiveHistory(source: ImportSource, sourceKind: string, app: ForeignApp, appId: string, knownValues: readonly string[] = []): Promise<{ kept: number; failed: boolean; logs: number; logsMissing?: NonNullable<SourceDeployment["logMissing"]> }> {
+    if (!source.fetchDeployHistory) return { kept: 0, failed: false, logs: 0 };
+    try {
+      const rows = (await source.fetchDeployHistory(app.sourceRef)).slice(0, 1000);
+      if (!rows.length) return { kept: 0, failed: false, logs: 0 };
+      // the newest logs are kept, with every value the app runs with masked (a build can echo one)
+      const withLog = (d: SourceDeployment, i: number): string | null => (i < DEPLOY_LOGS_PER_APP && d.log ? maskKnownValues(d.log, knownValues) : null);
+      const missing = rows.slice(0, DEPLOY_LOGS_PER_APP).map((d) => d.logMissing).filter((x): x is NonNullable<SourceDeployment["logMissing"]> => !!x);
+      const r = await this.prisma.archivedDeployment.createMany({
+        data: rows.map((d, i) => ({
+          appId,
+          source: sourceKind,
+          sourceRef: d.ref,
+          status: d.status,
+          commitSha: d.commitSha ?? null,
+          commitMessage: d.commitMessage ?? null,
+          trigger: d.trigger ?? null,
+          pullRequest: d.pullRequest ?? null,
+          startedAt: d.startedAt,
+          finishedAt: d.finishedAt ?? null,
+          log: withLog(d, i),
+          logCut: !!withLog(d, i) && d.logCut === true,
+        })),
+        skipDuplicates: true,
+      });
+      // the most telling reason first: no consent covers every log, a failed read most of them, a too-large one only itself
+      const logsMissing = (["no_consent", "unread", "too_large"] as const).find((w) => missing.includes(w));
+      return { kept: r.count, failed: false, logs: rows.filter((d, i) => withLog(d, i) !== null).length, ...(logsMissing ? { logsMissing } : {}) };
+    } catch {
+      return { kept: 0, failed: true, logs: 0 };
+    }
+  }
+
+  /**
+   * Keep what the app's repository already trusts for push-to-deploy (see ImportSource.fetchPushCredentials): the webhook secret, so the
+   * repository's webhook only needs the new URL, and (opt-in) the deploy key, so an SSH repository clones with the key that is already on
+   * it. Only for a git app. The values go source -> setter -> encrypted column; the result is two booleans. NEVER throws.
+   */
+  private async carryPushCredentials(userId: string, appId: string, app: ForeignApp, source: ImportSource): Promise<{ webhookSecret: boolean; deployKey: boolean }> {
+    if (!source.fetchPushCredentials || !app.git?.url) return { webhookSecret: false, deployKey: false };
+    try {
+      const creds = await source.fetchPushCredentials(app.sourceRef);
+      if (!creds?.webhookSecret && !creds?.deployKey) return { webhookSecret: false, deployKey: false };
+      const r = await this.apps.adoptPushCredentials(userId, appId, creds);
+      return { webhookSecret: r.webhookSecret, deployKey: !!r.deployKey };
+    } catch {
+      return { webhookSecret: false, deployKey: false };
+    }
+  }
+
+  /** An image app whose registry the team has a login for pulls with it. NEVER throws. `none` = not an image app, or no login for its registry. */
+  private async linkPullRegistry(userId: string, appId: string, app: ForeignApp): Promise<"set" | "none" | "failed"> {
+    if (!app.image || app.kind !== "image") return "none";
+    try {
+      const target = await this.prisma.application.findUnique({ where: { id: appId }, select: { teamId: true } });
+      if (!target?.teamId) return "none";
+      const host = imageRegistryHost(app.image);
+      const regs = await this.prisma.registry.findMany({ where: { teamId: target.teamId }, select: { id: true, url: true }, orderBy: { createdAt: "asc" } });
+      const reg = regs.find((r) => registryUrlHost(r.url) === host);
+      if (!reg) return "none";
+      await this.apps.usePullRegistry(userId, appId, reg.id);
+      return "set";
+    } catch {
+      return "failed";
     }
   }
 
@@ -1059,8 +1149,8 @@ export class ImportExecutorService {
 
   /** The per-task git outcome (status + source NAME + the app's PUBLIC deploy key) and its note. Never a credential.
    *  Best-effort: a failed deploy-key read degrades the note, it never throws (the app row already exists). */
-  private async gitOutcome(appId: string, link: GitLinkRow): Promise<{ result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string }; note: string }> {
-    const result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string } = { status: link.status };
+  private async gitOutcome(appId: string, link: GitLinkRow, keyCarried = false): Promise<{ result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string; deployKeyCarried?: boolean }; note: string }> {
+    const result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string; deployKeyCarried?: boolean } = { status: link.status };
     if (link.sourceName) result.sourceName = link.sourceName;
     if (link.rewriteUrl) result.rewritten = true;
     if (link.status === "linked") return { result, note: `git: linked to "${link.sourceName ?? "source"}"${link.rewriteUrl ? " (ssh URL converted to https)" : ""}` };
@@ -1074,6 +1164,8 @@ export class ImportExecutorService {
         pub = undefined;
       }
       if (pub) result.deployKeyPublic = pub;
+      // the source's own deploy key was kept: the repository already trusts it, nothing to add
+      if (keyCarried) return { result: { ...result, deployKeyCarried: true }, note: "git: SSH repository, cloned with the deploy key the source used (already on the repository)" };
       return { result, note: pub ? `git: SSH deploy key generated - add this PUBLIC key to the repo: ${pub}` : "git: SSH deploy key generated - copy its public key from the app's Git settings and add it to the repo" };
     }
     return { result, note: `git: NOT LINKED (${link.status}) - a private repo will fail its first clone; connect a GitHub source then use Re-check` };
@@ -2637,14 +2729,15 @@ function readNameList(v: unknown, cap = 50): string[] | undefined {
 
 const GIT_STATUSES = new Set(["linked", "public_ok", "needs_source", "ambiguous", "ssh_deploy_key", "unsupported_host", "unknown"]);
 /** Defensively read a task's persisted git outcome (status + source NAME + the PUBLIC deploy key only). */
-function readGitResult(v: unknown): { status: string; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string } | undefined {
+function readGitResult(v: unknown): { status: string; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string; deployKeyCarried?: boolean } | undefined {
   if (!v || typeof v !== "object") return undefined;
-  const r = v as { status?: unknown; sourceName?: unknown; rewritten?: unknown; deployKeyPublic?: unknown };
+  const r = v as { status?: unknown; sourceName?: unknown; rewritten?: unknown; deployKeyPublic?: unknown; deployKeyCarried?: unknown };
   if (typeof r.status !== "string" || !GIT_STATUSES.has(r.status)) return undefined;
   return {
     status: r.status,
     ...(typeof r.sourceName === "string" ? { sourceName: r.sourceName.slice(0, 120) } : {}),
     ...(r.rewritten === true ? { rewritten: true } : {}),
+    ...(r.deployKeyCarried === true ? { deployKeyCarried: true } : {}),
     ...(typeof r.deployKeyPublic === "string" && /^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+/.test(r.deployKeyPublic) ? { deployKeyPublic: r.deployKeyPublic.slice(0, 600) } : {}),
   };
 }
@@ -2774,4 +2867,15 @@ export function toStatusView(op: {
       };
     }),
   };
+}
+
+/**
+ * Mask every value the app runs with in a kept build log (a build can echo one). Short values (under 6 characters: `true`, a port) would
+ * mask ordinary words and stay; the longest are masked first, so one value inside another is masked whole.
+ */
+export function maskKnownValues(text: string, values: readonly string[]): string {
+  const vs = [...new Set(values.filter((v) => typeof v === "string" && v.length >= 6))].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const v of vs) if (out.includes(v)) out = out.split(v).join("********");
+  return out;
 }

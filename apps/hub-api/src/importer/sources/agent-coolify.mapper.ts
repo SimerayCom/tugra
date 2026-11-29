@@ -1,7 +1,8 @@
 import type { AgentReadMeta, PlanTeam } from "@tugra/shared";
 import type { AgentRead, Row } from "../../coolify-takeover/coolify-agent-read";
-import { APP_TEXT_PRESENT, DB_TEXT_PRESENT } from "../../coolify-takeover/coolify-agent-sql";
+import { APP_TEXT_PRESENT, DB_TEXT_PRESENT, DEPLOYMENT_HISTORY_CAP, HISTORY_SECTIONS } from "../../coolify-takeover/coolify-agent-sql";
 import { NO_OVERLAY, type SecretOverlay, type SecretRefPlan } from "./agent-secrets";
+import { COOLIFY_WEBHOOK_SECRET_COLUMNS } from "./coolify-map";
 
 /**
  * Coolify database rows (the agent read) to the JSON Coolify's own REST API would have answered, path by path. The importer's
@@ -61,7 +62,9 @@ function withPresence(r: Row, textColumns: readonly string[]): Record<string, un
 }
 
 /** The text columns the sealed pipeline carries (the others stay presence flags). */
-const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "http_basic_auth_password"] as const;
+const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "http_basic_auth_password", ...COOLIFY_WEBHOOK_SECRET_COLUMNS] as const;
+/** The app columns kept as presence marks: the free-form text, and the manual push webhook secrets (sealed with the basic-auth password). */
+const APP_PRESENT = [...APP_TEXT_PRESENT, ...COOLIFY_WEBHOOK_SECRET_COLUMNS] as const;
 const DB_CONF_TEXT = ["postgres_conf", "mysql_conf", "mariadb_conf", "mongo_conf", "redis_conf", "keydb_conf", "dragonfly_conf"] as const;
 
 /** The sealed password column of each database engine (the columns the agent opens under the `db_credentials` class). */
@@ -116,6 +119,8 @@ export interface AgentView {
    * answers nothing. The names-only preview of a service stack is built from this, so it needs no sealed read of any value.
    */
   presence(): SecretOverlay;
+  /** The sealed ref of the deploy key an app clones its repository with (`private_key:<uuid>`, a key Coolify marks git related), or undefined. */
+  deployKeyRefOf(appUuid: string): string | undefined;
   /** The Coolify team the settings routes answer for, or null when there are several and none was chosen. */
   currentTeam: { ref: string; name: string } | null;
   /** Several Coolify teams have projects and none was chosen: the settings of the team cannot be told apart. */
@@ -185,15 +190,38 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     fileVolumesOf.set(k, [...(fileVolumesOf.get(k) ?? []), v]);
   }
 
+  // the other servers an app is deployed to, and its open pull-request previews
+  const extraServersOf = new Map<string, string[]>();
+  for (const d of rows("additional_destinations")) {
+    const uuid = serverUuid.get(key(d.server_id));
+    if (!uuid) continue;
+    const k = key(d.application_id);
+    extraServersOf.set(k, [...new Set([...(extraServersOf.get(k) ?? []), uuid])]);
+  }
+  const deploymentsOf = new Map<string, Row[]>();
+  for (const d of rows("deployments")) deploymentsOf.set(key(d.application_id), [...(deploymentsOf.get(key(d.application_id)) ?? []), d]);
+  const previewsOf = new Map<string, number[]>();
+  for (const p of rows("app_previews")) previewsOf.set(key(p.application_id), [...(previewsOf.get(key(p.application_id)) ?? []), typeof p.pull_request_id === "number" && Number.isFinite(p.pull_request_id) ? Math.trunc(p.pull_request_id) : 0]);
+
   // ── applications ─────────────────────────────────────────────────────────────────────────────────
   const apps = rows("applications").map((a) => {
-    const out = withPresence(a, APP_TEXT_PRESENT);
+    const out = withPresence(a, APP_PRESENT);
     const st = settingsOf.get(key(a.id));
     if (st) {
       const settings: Record<string, unknown> = {};
-      for (const k of ["is_static", "is_spa", "custom_container_name_prefix", "is_stripprefix_enabled", "is_force_https_enabled", "is_gzip_enabled"]) if (k in st) settings[k] = st[k];
+      for (const k of ["is_static", "is_spa", "custom_container_name_prefix", "is_preview_deployments_enabled", "is_stripprefix_enabled", "is_force_https_enabled", "is_gzip_enabled"]) if (k in st) settings[k] = st[k];
       out.settings = settings;
     }
+    const extra = extraServersOf.get(key(a.id));
+    if (extra?.length) out.additional_servers = extra.map((uuid) => ({ uuid, name: str(servers.find((x) => x.uuid === uuid)?.name) ?? uuid }));
+    const previews = previewsOf.get(key(a.id));
+    if (previews?.length) {
+      out.previews_count = previews.length;
+      const prs = [...new Set(previews.filter((n) => n > 0))].sort((x, y) => x - y);
+      if (prs.length) out.preview_pull_requests = prs.slice(0, 20);
+    }
+    const history = deploymentsOf.get(key(a.id))?.length;
+    if (history) out.deployments_count = history;
     return { row: out, id: key(a.id), uuid: str(a.uuid) ?? "", server: serverOfDestination(a.destination_type, a.destination_id), source: a };
   });
 
@@ -328,6 +356,12 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     });
   const serverSettingsOf = new Map<string, Row>();
   for (const x of rows("server_settings")) serverSettingsOf.set(key(x.server_id), x);
+  /** The zone Coolify reads a server's schedules in (`server_settings.server_timezone`), by server uuid. */
+  const timezoneOfServer = (uuid: string | undefined): string | undefined => {
+    const srv = uuid ? servers.find((x) => x.uuid === uuid) : undefined;
+    const tz = srv ? serverSettingsOf.get(key(srv.id))?.server_timezone : undefined;
+    return typeof tz === "string" && tz.trim() ? tz.trim() : undefined;
+  };
 
   // ── what runs on which server ────────────────────────────────────────────────────────────────────
   const resourcesOf = (serverUuidWanted: string): Array<{ uuid: string; type: string }> => [
@@ -396,7 +430,15 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       return tags.map((t) => ({ name: t.name }));
     }
     if (a === "s3-storages" && parts.length === 1) {
-      return s3.filter((x) => currentTeamId === undefined || key(x.team_id) === currentTeamId).map(s3Row);
+      return s3
+        .filter((x) => currentTeamId === undefined || key(x.team_id) === currentTeamId)
+        .map((x) => {
+          // the key and secret the sealed read opened (class `s3`); a storage the consent does not cover stays without them
+          const ref = typeof x.uuid === "string" ? `s3:${x.uuid}` : "";
+          const k = ref ? overlay.get(ref, "key") : undefined;
+          const sec = ref ? overlay.get(ref, "secret") : undefined;
+          return { ...s3Row(x), ...(k && sec ? { key: k, secret: sec } : {}) };
+        });
     }
     if (a === "notifications" && parts.length === 2) {
       const kind = kindOfNotification(b);
@@ -441,11 +483,12 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       if (c === "tags") return tagsOfResource(a === "applications" ? "application" : a === "services" ? "service" : (res as (typeof dbs)[number]).model, res.id);
       if (c === "scheduled-tasks" && a !== "databases") {
         const col = a === "applications" ? "application_id" : "service_id";
+        const timezone = timezoneOfServer((res as { server?: string }).server);
         return rows("scheduled_tasks")
           .filter((t) => key(t[col]) === res.id)
           .map((t) => {
             const command = typeof t.uuid === "string" ? overlay.get(`scheduled_task:${t.uuid}`, "command") : undefined;
-            return { uuid: t.uuid, name: t.name, frequency: t.frequency, container: t.container ?? null, timeout: t.timeout ?? null, enabled: t.enabled !== false, ...(command !== undefined ? { command } : {}) };
+            return { uuid: t.uuid, name: t.name, frequency: t.frequency, container: t.container ?? null, timeout: t.timeout ?? null, enabled: t.enabled !== false, ...(timezone ? { timezone } : {}), ...(command !== undefined ? { command } : {}) };
           });
       }
       if (c === "envs" && a === "applications") {
@@ -526,13 +569,22 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
       if (parts.length === 3 && c === "backups") {
         return backups
           .filter((x) => kindOf(x.database_type) === db.model && key(x.database_id) === db.id)
-          .map((x) => ({
-            enabled: x.enabled,
-            save_s3: x.save_s3,
-            frequency: x.frequency,
-            s3_storage_id: x.s3_storage_id ?? null,
-            ...(s3UuidById.get(key(x.s3_storage_id)) ? { s3_storage_uuid: s3UuidById.get(key(x.s3_storage_id)) } : {}),
-          }));
+          .map((x) => {
+            const tz = timezoneOfServer(db.server);
+            return {
+              ...(typeof x.uuid === "string" ? { uuid: x.uuid } : {}),
+              enabled: x.enabled,
+              save_s3: x.save_s3,
+              frequency: x.frequency,
+              s3_storage_id: x.s3_storage_id ?? null,
+              ...(s3UuidById.get(key(x.s3_storage_id)) ? { s3_storage_uuid: s3UuidById.get(key(x.s3_storage_id)) } : {}),
+              ...(typeof x.databases_to_backup === "string" ? { databases_to_backup: x.databases_to_backup } : {}),
+              ...(typeof x.number_of_backups_locally === "number" ? { number_of_backups_locally: x.number_of_backups_locally } : {}),
+              ...(typeof x.database_backup_retention_amount_locally === "number" ? { database_backup_retention_amount_locally: x.database_backup_retention_amount_locally } : {}),
+              ...(typeof x.database_backup_retention_days_locally === "number" ? { database_backup_retention_days_locally: x.database_backup_retention_days_locally } : {}),
+              ...(tz ? { timezone: tz } : {}),
+            };
+          });
       }
     }
     if (a === "services" && b) {
@@ -544,6 +596,27 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     if (a === "projects" && b && parts.length === 2) {
       const p = projects.find((x) => x.uuid === b);
       if (p) return projectDetail(p);
+    }
+    // Coolify's deployment history of an app, newest first, as its API answers it (metadata only: the read has no log text)
+    if (a === "deployments" && b === "applications" && c && parts.length === 3) {
+      const app = byUuid(apps, c);
+      if (!app) throw miss();
+      const list = [...(deploymentsOf.get(app.id) ?? [])].sort((x, y) => num(y.id) - num(x.id));
+      return {
+        count: list.length,
+        deployments: list.map((d) => ({
+          deployment_uuid: d.deployment_uuid ?? null,
+          status: d.status ?? null,
+          commit: d.commit ?? null,
+          commit_message: d.commit_message ?? null,
+          is_webhook: d.is_webhook === true,
+          is_api: d.is_api === true,
+          pull_request_id: d.pull_request_id ?? 0,
+          rollback: d.rollback === true,
+          created_at: d.created_at ?? null,
+          updated_at: d.updated_at ?? null,
+        })),
+      };
     }
     throw miss();
   };
@@ -575,7 +648,10 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   };
 
   const warnings: string[] = [];
-  if (read.truncated.length) warnings.push(`the Coolify read hit its row limit for ${read.truncated.join(", ")} - the plan may be incomplete`);
+  const cut = read.truncated.filter((x) => !HISTORY_SECTIONS.has(x));
+  if (cut.length) warnings.push(`the Coolify read hit its row limit for ${cut.join(", ")} - the plan may be incomplete`);
+  // the deployment history is read newest first up to its cap: nothing the plan needs is missing, but the oldest entries of some apps are not kept
+  if (read.truncated.includes("deployments")) warnings.push(`Coolify has more than ${DEPLOYMENT_HISTORY_CAP.toLocaleString("en-US")} deployments - only the newest were read, so older deployment history is not kept`);
   for (const core of ["servers", "applications"]) if (read.skipped.includes(core)) warnings.push(`this Coolify version has no ${core} table - nothing of that kind was read`);
 
   /** The refs of every secret this Coolify holds, per consent class (only rows the read says have a value). */
@@ -587,6 +663,14 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     });
   const presenceOverlay: SecretOverlay = {
     get: (ref, field) => (field === "value" && presentRefs().env.has(ref)) || (field === "content" && presentRefs().files.has(ref)) ? "" : undefined,
+  };
+
+  const gitKeys = new Map(rows("private_keys").filter((k) => k.is_git_related === true && k.private_key_present === true && typeof k.uuid === "string").map((k) => [key(k.id), k.uuid as string] as const));
+  const deployKeyRefOf = (appUuid: string): string | undefined => {
+    const app = apps.find((x) => x.uuid === appUuid);
+    const id = app ? key(app.source.private_key_id) : "";
+    const uuid = id ? gitKeys.get(id) : undefined;
+    return uuid ? `private_key:${uuid}` : undefined;
   };
 
   /** The refs of the compose text the plan reads (see {@link AgentView.planRefs}). */
@@ -605,6 +689,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     );
     // A gated app (HTTP basic auth on) whose password the Coolify row holds: read so the imported app is gated by the same credentials.
     const gatedApps = rows("applications").filter((a) => a.is_http_basic_auth_enabled === true && a.http_basic_auth_password_present === true && typeof a.uuid === "string");
+    // An app whose repository pushes to Coolify's manual webhook: its secret is read so the repository's webhook keeps signing with it.
+    const hookedApps = rows("applications").filter((a) => COOLIFY_WEBHOOK_SECRET_COLUMNS.some((c) => a[`${c}_present`] === true) && typeof a.uuid === "string");
     const textServices = rows("services").filter((x) => x.docker_compose_raw_present === true);
     return {
       env: uniq(rows("env_vars").filter((e) => e.is_preview !== true && e.value_present === true && typeof e.uuid === "string").map((e) => `env:${e.uuid}`)),
@@ -614,15 +700,19 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
         ...textServices.filter((x) => typeof x.uuid === "string").map((x) => `service:${x.uuid}`),
         ...rows("file_volumes").filter((v) => kindOf(v.resource_type) === "service" && v.content_present === true && v.id !== undefined).map((v) => `file_volume:${key(v.id)}`),
       ]),
-      basic_auth: uniq(gatedApps.map((a) => `application:${a.uuid}`)),
+      basic_auth: uniq([...gatedApps, ...hookedApps].map((a) => `application:${a.uuid}`)),
+      // the deploy keys an app clones with (opt-in): only a key Coolify marks git related, and only one an app uses
+      deploy_key: uniq(apps.map((x) => deployKeyRefOf(x.uuid)).filter((r): r is string => !!r)),
       // every database: its password is what a move carries (the apps keep their credentials and the data only knows this login), config text or not
       db_credentials: uniq(dbs.filter((d) => d.uuid).map((d) => `database:${d.uuid}`)),
       task_command: uniq(rows("scheduled_tasks").filter((t) => t.command_present === true && typeof t.uuid === "string").map((t) => `scheduled_task:${t.uuid}`)),
+      // the S3 storages of the chosen team that hold a key and a secret (carried with the backup schedules that upload to them)
+      s3: uniq(s3.filter((x) => x.key_present === true && x.secret_present === true && typeof x.uuid === "string" && (currentTeamId === undefined || key(x.team_id) === currentTeamId)).map((x) => `s3:${x.uuid}`)),
       notification: currentTeamId ? uniq([`notification:${currentTeamId}`]) : [],
     };
   };
 
-  return { route, secretRefs, planRefs, presence: () => presenceOverlay, currentTeam, needsTeamChoice, versionText: () => imageVersion(read.image), meta, teams, warnings };
+  return { route, secretRefs, planRefs, presence: () => presenceOverlay, deployKeyRefOf, currentTeam, needsTeamChoice, versionText: () => imageVersion(read.image), meta, teams, warnings };
 }
 
 /** The version token of an image reference (`ghcr.io/coollabsio/coolify:4.0.0-beta.463` -> `4.0.0-beta.463`). */

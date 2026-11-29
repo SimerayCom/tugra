@@ -33,6 +33,7 @@ const SECTION_TITLE: Record<SettingsSection, string> = {
   notifications: "import.settings.section.notifications.title",
   sharedVariables: "import.settings.section.sharedVariables.title",
   storages: "import.settings.section.storages.title",
+  backups: "import.settings.section.backups.title",
   scheduledTasks: "import.settings.section.scheduledTasks.title",
   serverSettings: "import.settings.section.serverSettings.title",
   tags: "import.settings.section.tags.title",
@@ -42,6 +43,7 @@ const SECTION_HINT: Record<SettingsSection, string> = {
   notifications: "import.settings.section.notifications.hint",
   sharedVariables: "import.settings.section.sharedVariables.hint",
   storages: "import.settings.section.storages.hint",
+  backups: "import.settings.section.backups.hint",
   scheduledTasks: "import.settings.section.scheduledTasks.hint",
   serverSettings: "import.settings.section.serverSettings.hint",
   tags: "import.settings.section.tags.hint",
@@ -90,8 +92,14 @@ export function entrySummary(t: T, e: SettingsEntry): string {
           : t("import.settings.summary.scopeEnvironment", { project: String(d.project ?? ""), environment: String(d.environment ?? "") });
     case "storages":
       return t("import.settings.summary.storage", { bucket: String(d.bucket ?? ""), endpoint: String(d.endpoint ?? "") });
+    case "backups":
+      return d.storage
+        ? t("import.settings.summary.backupS3", { schedule: String(d.schedule ?? ""), storage: String(d.storage) })
+        : t("import.settings.summary.backup", { schedule: String(d.schedule ?? "") });
     case "scheduledTasks":
-      return t("import.settings.summary.task", { resource: String(d.resource ?? ""), schedule: String(d.schedule ?? "") });
+      return d.timezone
+        ? t("import.settings.summary.taskZone", { resource: String(d.resource ?? ""), schedule: String(d.schedule ?? ""), timezone: String(d.timezone) })
+        : t("import.settings.summary.task", { resource: String(d.resource ?? ""), schedule: String(d.schedule ?? "") });
     case "serverSettings":
       return d.thresholdPct ? t("import.settings.summary.serverThreshold", { schedule: String(d.schedule ?? ""), pct: String(d.thresholdPct) }) : t("import.settings.summary.server", { schedule: String(d.schedule ?? "") });
     case "tags":

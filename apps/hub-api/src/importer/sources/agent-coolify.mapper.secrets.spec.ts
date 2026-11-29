@@ -230,6 +230,28 @@ describe("agent view with the opened secrets (the answers of a token that may re
       expect(refs.service_compose).toEqual(["application:app-web", "application:app-img", "application:app-stack", "service:svc-analytics", "file_volume:11"]);
     });
 
+    it("push-to-deploy: reads the manual webhook secret of an app that has one, and the git deploy key it clones with (never a server key)", () => {
+      const read = secretsRead();
+      const apps = read.sections.get("applications")!;
+      const web = apps.find((a) => a.uuid === "app-web")!;
+      web.manual_webhook_secret_github_present = true;
+      web.private_key_id = 31;
+      apps.find((a) => a.uuid === "app-img")!.private_key_id = 32;
+      read.sections.set("private_keys", [
+        { id: 31, uuid: "pk-git", name: "deploy", team_id: 1, is_git_related: true, private_key_present: true },
+        { id: 32, uuid: "pk-server", name: "server", team_id: 1, is_git_related: false, private_key_present: true },
+      ]);
+      const v = buildAgentView(read, "s", { teamRef: "1" });
+      expect(v.secretRefs().basic_auth).toContain("application:app-web");
+      expect(v.secretRefs().deploy_key).toEqual(["private_key:pk-git"]);
+      expect(v.deployKeyRefOf("app-web")).toBe("private_key:pk-git");
+      expect(v.deployKeyRefOf("app-img")).toBeUndefined();
+      // the plain row never carries the secret; the sensitive one carries it once opened
+      expect(JSON.stringify(v.route("/applications/app-web"))).not.toContain("CANARY-hook");
+      const row = v.route("/applications/app-web", overlayOf({ ...OPENED, "application:app-web|manual_webhook_secret_github": "CANARY-hook" }), true) as Record<string, unknown>;
+      expect(row.manual_webhook_secret_github).toBe("CANARY-hook");
+    });
+
     it("asks for no notification without a team, and only for refs the agent will accept", () => {
       expect(view().secretRefs().notification).toEqual([]);
       const read = secretsRead();

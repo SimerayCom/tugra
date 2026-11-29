@@ -1,5 +1,6 @@
+import { coolifyWebhookSecret, parseCoolifyDeployments, type SourceDeployment } from "./coolify-map";
 import type { ForeignEnv, ForeignFleet, TugraDbEngine, ForeignProject, ServiceBundle } from "../foreign-fleet";
-import type { ImportSource, ImportSourceCapabilities, FetchedDbCredentials, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe } from "../import-source";
+import type { ImportSource, ImportSourceCapabilities, FetchedDbCredentials, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe, SourcePushCredentials } from "../import-source";
 import { isSensitiveVisible } from "./coolify-sensitive";
 import { coolifyDbLogin, dbLoginNeedsEnvs } from "./coolify-db-creds";
 import { why } from "../reason";
@@ -49,6 +50,9 @@ export interface CoolifyClient {
  * Coolify 4.7 the build / start commands, deploy hooks, Docker options, labels and Dockerfile are gated the same way
  * (and only for a token created by a team admin or owner): a row without them says so in the fleet's warnings.
  */
+/** How many past deployments of one app a move keeps (the newest). */
+export const DEPLOY_HISTORY_PAGE = 1000;
+
 export class CoolifySource implements ImportSource {
   readonly kind = "coolify" as const;
 
@@ -143,6 +147,11 @@ export class CoolifySource implements ImportSource {
       }
     });
     return [...coolifyHealthRows("app", apps, serverOf), ...coolifyHealthRows("database", databases, serverOf), ...coolifyHealthRows("service", services, serverOf)];
+  }
+
+  /** The app's past deployments (newest first; the API pages them, the newest {@link DEPLOY_HISTORY_PAGE} are read). Metadata only. */
+  async fetchDeployHistory(ref: string): Promise<SourceDeployment[]> {
+    return parseCoolifyDeployments(await this.client.get<unknown>(`/deployments/applications/${encodeURIComponent(ref)}?skip=0&take=${DEPLOY_HISTORY_PAGE}`));
   }
 
   /** The team's settings (notification channels, shared variables, storages, tasks, cleanup, tags, members). See {@link readCoolifySettings}. */
@@ -529,6 +538,17 @@ export class CoolifySource implements ImportSource {
     const user = nonEmptyStr(r.http_basic_auth_username)?.trim();
     const password = nonEmptyStr(r.http_basic_auth_password);
     return user && password ? [{ user, password }] : undefined;
+  }
+
+  /**
+   * The manual push webhook secret of the app (for its repository's host), when the read can see it (`read:sensitive`; sealed on the agent
+   * read). The API has no deploy key value, so none is returned here. `undefined` when there is nothing to keep.
+   */
+  async fetchPushCredentials(ref: string): Promise<SourcePushCredentials | undefined> {
+    const row = await this.client.get<unknown>(`/applications/${encodeURIComponent(ref)}`);
+    if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
+    const webhookSecret = coolifyWebhookSecret(row as CoolifyApp);
+    return webhookSecret ? { webhookSecret } : undefined;
   }
 
   async close(): Promise<void> {}

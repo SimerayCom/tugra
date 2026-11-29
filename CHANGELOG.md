@@ -94,6 +94,33 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stripping the prefix before the app sees the request (off only where Coolify had it off, never for a Ghost image), Coolify's gzip
   compression is carried as the app's compress option, and an app whose Force HTTPS was off is named in the plan (Tugra redirects http to
   https). The in-place test probes such a domain at its own path instead of the host root.
+- **A move keeps the jobs Coolify ran next to the apps.** A guided move (and every run of a campaign) now carries the source's scheduled
+  tasks, database backup schedules and tags on its own once the import settled. Tasks and backups are created switched off and switched on
+  when Tugra takes over (once an in-place move's swap passed its domain, certificate and database checks, after the point of no return or
+  at the end of a copy), so a job never runs on both sides; giving the machine back, by the owner or by itself, switches them off again. A
+  task or backup carried after that moment runs at once instead of waiting for a switch that already happened. A task keeps its server's time zone and the compose service it runs in. An
+  in-place move does not reach the switch while the tasks or backups could not be read or created; the run says per section what was carried.
+  The rest of the settings (notification channels, S3 storages, shared variables, server cleanup, members) can be carried from the run page,
+  and the run names each of them with its count. Backups that Coolify ran on another time zone, or also pruned by age, say so.
+- **Database backups and their S3 storages are carried.** The settings import has a "Database backups" section: each database's schedule and
+  retention, uploading to the S3 storage it used. The storage's access key and secret are read from Coolify with the owner's consent, so
+  nothing has to be typed; a backup whose storage is not carried yet keeps its copies on the server and says so.
+- **An app Coolify deploys to more than one server is held back** with a plain reason (a move takes one copy, Coolify would keep deploying
+  the others). Open pull-request previews (with their pull-request numbers) and preview settings are named as not moved.
+- **Coolify's deployment history is kept, with its build logs.** Each moved app shows its past Coolify deployments (status, commit,
+  trigger, time) under "Before the move" on its Deployments tab, and the build logs of the newest 100 open from there (the lines Coolify
+  showed, every value the app runs with masked, read only when reading secret values is allowed for the import). A log that was not kept
+  says why on the import. A Coolify with more than 20,000 deployments says that only the newest were read.
+- **Push-to-deploy keeps working after a move without redoing each repository.** The secret a repository's webhook signs with is kept, so
+  the webhook only needs Tugra's URL. With the new opt-in "Deploy keys" consent, an SSH repository keeps cloning with the deploy key Coolify
+  used (already on the repository) instead of a new one to add. After an in-place swap the run names each git app whose pushes still reach
+  Coolify's webhook, with the Tugra webhook to point it at.
+- **An in-place move does not take a database away from something it does not move.** PREFLIGHT names every running container on the
+  server that is not part of the move and reaches a moved database by its Coolify name (an app of another team, a stack left out), so it
+  is moved too or pointed at the new address first; the owner can accept one that no longer needs it.
+- **A private registry image is checked before a copy starts.** PREFLIGHT asks the target whether each image pulls without a login; one that
+  needs a login the team does not have stops a copy until the registry is added (an in-place move warns), and the import gives the team's
+  registry login to those apps. An image the target could not classify (no answer, a timeout) is named too.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup

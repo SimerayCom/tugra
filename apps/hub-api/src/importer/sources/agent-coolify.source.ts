@@ -1,19 +1,23 @@
-import { COOLIFY_IMPORT_APPLY_CLASSES, type AgentPlanAdditions, type CoolifySecretClass } from "@tugra/shared";
+import { COOLIFY_IMPORT_APPLY_CLASSES, COOLIFY_IMPORT_PUSH_CLASSES, type AgentPlanAdditions, type CoolifySecretClass } from "@tugra/shared";
 import { ForbiddenException, HttpException } from "@nestjs/common";
 import type { ForeignApp, ForeignFleet, ServiceBundle } from "../foreign-fleet";
-import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras } from "../import-source";
+import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras, SourcePushCredentials } from "../import-source";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
 import { CoolifySource } from "./coolify.source";
+import { coolifyDeployLogText, DEPLOY_LOGS_PER_APP, type SourceDeployment } from "./coolify-map";
 import { AgentSensitiveClient, type AgentCoolifyClient } from "./agent-coolify.client";
 import { NO_OVERLAY, type AgentSecretStore, type SecretOverlay } from "./agent-secrets";
 
 /** The classes an apply reads: environment values, shared variables (they expand into env values), compose/Dockerfile/label/config text and engine config. */
 export const APPLY_CLASSES: readonly CoolifySecretClass[] = COOLIFY_IMPORT_APPLY_CLASSES;
+/** The opt-in classes an apply also reads when the owner allowed them: the deploy key an SSH repository already trusts. */
+export const PUSH_CLASSES: readonly CoolifySecretClass[] = COOLIFY_IMPORT_PUSH_CLASSES;
 /** The classes the settings import reads. `notification` is opt-in and is simply absent when the owner did not consent to it. */
 export const SETTINGS_CLASSES: Record<SettingsSection, readonly CoolifySecretClass[]> = {
   notifications: ["notification"],
   sharedVariables: ["shared_env"],
-  storages: [],
+  storages: ["s3"],
+  backups: [],
   scheduledTasks: ["task_command"],
   serverSettings: [],
   tags: [],
@@ -175,6 +179,51 @@ export class AgentCoolifySource extends CoolifySource {
     return this.sensitive.fetchBasicAuthCredentials(ref);
   }
 
+  /**
+   * What the app's repository already trusts: the manual push webhook secret (read with the basic-auth password, class `basic_auth`) and,
+   * when the owner opted in (`deploy_key`), the deploy key Coolify clones it with. The key is asked for on its own, so a consent without it
+   * (or an agent that cannot open it) only means a new key is made; it never fails the apply.
+   */
+  override async fetchPushCredentials(ref: string): Promise<SourcePushCredentials | undefined> {
+    await this.ensure(APPLY_CLASSES);
+    const base = await this.sensitive.fetchPushCredentials(ref);
+    let deployKey: string | undefined;
+    const keyRef = (await this.agentClient.agentView()).deployKeyRefOf(ref);
+    if (keyRef && this.store) {
+      const got = await this.ensure(PUSH_CLASSES).catch(() => ({}) as Record<string, string>);
+      if (got.deploy_key === "loaded" || got.deploy_key === "incomplete") deployKey = this.overlay.get(keyRef, "private_key") || undefined;
+    }
+    return base || deployKey ? { ...(base ?? {}), ...(deployKey ? { deployKey } : {}) } : undefined;
+  }
+
+  /**
+   * The app's past deployments (from the read) with the build logs of the newest {@link DEPLOY_LOGS_PER_APP}: the log is read only when the
+   * owner allowed reading values for this import (Coolify itself shows a log only to a token that may read sensitive fields). A log that
+   * could not be read leaves its deployment in the history and says why, never silently.
+   */
+  override async fetchDeployHistory(ref: string): Promise<SourceDeployment[]> {
+    // the read's own rows never carry a log: what is said about it is decided here
+    const rows = (await super.fetchDeployHistory(ref)).map(({ logMissing: _none, ...r }) => r);
+    const newest = rows.slice(0, DEPLOY_LOGS_PER_APP);
+    if (!newest.length) return rows;
+    const mark = (why: NonNullable<SourceDeployment["logMissing"]>): SourceDeployment[] => rows.map((r, i) => (i < newest.length ? { ...r, logMissing: why } : r));
+    if (!(await this.envValuesAllowed())) return mark("no_consent");
+    let logs: Map<string, string | null>;
+    try {
+      logs = await this.agentClient.deployLogs(newest.map((r) => r.ref));
+    } catch {
+      return mark("unread");
+    }
+    return rows.map((r, i) => {
+      if (i >= newest.length) return r;
+      const raw = logs.get(r.ref);
+      if (raw === null) return { ...r, logMissing: "too_large" as const };
+      if (raw === undefined) return r;
+      const text = coolifyDeployLogText(raw);
+      return text ? { ...r, log: text.text, ...(text.cut ? { logCut: true } : {}) } : r;
+    });
+  }
+
   override async fetchAppExtras(ref: string): Promise<SourceAppExtras | undefined> {
     await this.ensure(APPLY_CLASSES);
     return this.sensitive.fetchAppExtras(ref);
@@ -187,9 +236,11 @@ export class AgentCoolifySource extends CoolifySource {
     }
     const outcome = await this.ensure([...wanted]);
     const raw = await this.sensitive.readSettings(only);
-    // Without the consent a task's command is unknown: the section is refused, never half-read with empty commands.
+    // Without the consent a task's command is unknown: the section is refused, never half-read with empty commands. A Coolify that has no
+    // task with a command at all has nothing to refuse: the section is read (empty), so a move is not stopped for a consent it does not need.
     if (wanted.has("task_command") && outcome.task_command !== "loaded" && raw.scheduledTasks.ok) {
-      return { ...raw, scheduledTasks: { ok: false, reason: "forbidden" } };
+      const view = await this.agentClient.agentView();
+      if ((view.meta.secretCounts?.task_command ?? 1) > 0) return { ...raw, scheduledTasks: { ok: false, reason: "forbidden" } };
     }
     return raw;
   }

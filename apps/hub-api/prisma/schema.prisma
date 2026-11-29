@@ -1778,6 +1778,7 @@ model Application {
   parent                       Application?         @relation("AppPreviews", fields: [parentAppId], references: [id], onDelete: Cascade)
   previews                     Application[]        @relation("AppPreviews")
   deployments                  Deployment[]
+  archivedDeployments          ArchivedDeployment[]
   scheduledTasks               ScheduledTask[]
   domains                      Domain[]
   cutoverDomains               CutoverDomain[]
@@ -1936,6 +1937,8 @@ model ScheduledTask {
   command     String
   enabled     Boolean            @default(true)
   timeoutSec  Int? // per-run timeout (seconds); null = the built-in default (300s). Long jobs raise it.
+  timezone    String? // IANA zone the cron is read in (a move keeps the source's server zone); null = the hub's zone
+  container   String? // compose service the command runs in (a stack); null = the app's own container
   lastRunAt   DateTime?
   createdAt   DateTime           @default(now())
   runs        ScheduledTaskRun[]
@@ -3297,4 +3300,44 @@ model ProjectMove {
   @@index([projectId, createdAt(sort: Desc)])
   @@index([phase])
   @@index([teamId])
+}
+
+/// A setting a move carried but holds off until Tugra is authoritative (the run's point of no return): a scheduled task or a
+/// database backup schedule. While the source still runs the same job, starting it here would run it twice (two writers).
+/// The run's release turns it on; giving the machine back turns it off again. `opId` is the import op of the run.
+model MigrationHeldSetting {
+  id         String    @id @default(cuid())
+  opId       String
+  kind       String // "task" | "backup"
+  targetId   String // ScheduledTask.id | Database.id
+  enabled    Boolean // what the source had: a task disabled at the source stays disabled after the release
+  releasedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([opId, kind, targetId])
+  @@index([opId])
+}
+
+/// One deployment of the source platform kept by a move (Coolify's deployment history): who deployed what and when, read-only.
+/// The build log is kept like Tugra's own (readable with the read:secrets scope): the lines the source showed, the app's known values
+/// masked, the newest part when it was long. It is read only with the owner's consent to read values.
+model ArchivedDeployment {
+  id            String      @id @default(cuid())
+  application   Application @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId         String
+  source        String // "coolify"
+  sourceRef     String // the source's own deployment id
+  status        String // the source's status word (finished, failed, cancelled-by-user, ...)
+  commitSha     String?
+  commitMessage String?
+  trigger       String? // "webhook" | "api" | "manual" | "rollback"
+  pullRequest   Int?
+  startedAt     DateTime
+  finishedAt    DateTime?
+  log           String? // the build log the source showed (hidden lines left out, the app's values masked); null = not kept
+  logCut        Boolean     @default(false) // only the newest part of a long log was kept
+  createdAt     DateTime    @default(now())
+
+  @@unique([appId, source, sourceRef])
+  @@index([appId, startedAt])
 }

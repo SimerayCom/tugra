@@ -6,6 +6,8 @@ import { NO_OVERLAY, type SecretOverlay } from "./agent-secrets";
 /** Where the agent read comes from: the production one asks the agent on the Coolify host, a test hands over a canned read. */
 export interface AgentReadPort {
   read(agentServerId: string): Promise<AgentRead>;
+  /** The stored build logs of these deployments (Coolify's raw log text, by deployment uuid; null = too large to read). Optional; absent = no log read. */
+  readDeployLogs?(agentServerId: string, deploymentUuids: readonly string[]): Promise<Map<string, string | null>>;
 }
 
 /**
@@ -41,6 +43,11 @@ export class AgentCoolifyClient implements CoolifyClient {
 
   async get<T>(path: string): Promise<T> {
     return (await this.agentView()).route(path, this.planOverlay) as T;
+  }
+
+  /** The stored build logs of these deployments, by uuid (see {@link AgentReadPort.readDeployLogs}); empty when the port has no log read. */
+  deployLogs(deploymentUuids: readonly string[]): Promise<Map<string, string | null>> {
+    return this.port.readDeployLogs ? this.port.readDeployLogs(this.agentServerId, deploymentUuids) : Promise.resolve(new Map());
   }
 
   async getText(path: string): Promise<string> {

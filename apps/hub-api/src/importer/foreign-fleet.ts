@@ -203,6 +203,9 @@ export interface ForeignApp {
   runtimeEnv?: Array<{ key: string; value: string }>;
   /** The source compresses this app's responses (Coolify's `gzip` middleware, on by default): Tugra's compress middleware is set too. */
   gzip?: boolean;
+  /** The other servers the source deploys this same app to (Coolify's additional destinations), by name. A move takes one copy of an app,
+   *  so the planner holds such an app back: the other copies would keep being deployed by the source, two configs for one app. */
+  additionalServers?: string[];
   /** Fields PRESENT on the source that no Tugra setter carries. Field NAMES + FIXED reasons only, never values.
    *  Feeds the plan-time coverage report. NOT copied into `proposed`; no new `risks`; planHash unchanged. */
   notCarried?: Array<Unmapped & { level: "warn" | "info" }>;

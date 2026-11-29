@@ -43,6 +43,8 @@ const apiRoutes = (): Record<string, unknown> => ({
   "/applications/app-stack/tags": [],
   "/databases/db-pg/tags": [{ name: "prod" }],
   "/databases/db-cache/tags": [],
+  "/databases/db-pg/backups": [{ uuid: "bk-1", enabled: true, save_s3: true, frequency: "0 2 * * *", s3_storage_id: 1, s3_storage_uuid: "s3-off" }],
+  "/databases/db-cache/backups": [],
   "/services/svc-analytics/tags": [{ name: "prod" }],
   "/team/members": [{ email: "ada@example.com", name: "Ada", role: "owner" }, { email: "lin@example.com", name: "Lin", role: "member" }],
 });

@@ -162,12 +162,26 @@ export interface CoolifyApp {
     is_stripprefix_enabled?: boolean | null;
     is_force_https_enabled?: boolean | null;
     is_gzip_enabled?: boolean | null;
+    is_preview_deployments_enabled?: boolean | null;
   } | null;
+  /** The other servers Coolify deploys this app to (its additional destinations; the agent read). */
+  additional_servers?: Array<{ uuid?: string | null; name?: string | null }> | null;
+  /** How many pull-request previews Coolify runs for this app (the agent read). */
+  previews_count?: number | null;
+  /** The pull-request numbers of those previews, at most 20 (the agent read). */
+  preview_pull_requests?: number[] | null;
+  /** How many past deployments Coolify keeps for this app (the agent read). */
+  deployments_count?: number | null;
   /** Top-level only on a response that flattens the settings; read through {@link appContainerPrefix}. */
   custom_container_name_prefix?: string | null;
   /** The list row's runtime state (`running:healthy`, `exited:unhealthy`, ...) and the container restart counter (see coolify-health). */
   status?: string | null;
   restart_count?: number | string | null;
+  /** The secrets Coolify's manual push webhooks check, one per git host (`read:sensitive`-gated; sealed on the agent read). */
+  manual_webhook_secret_github?: string | null;
+  manual_webhook_secret_gitlab?: string | null;
+  manual_webhook_secret_bitbucket?: string | null;
+  manual_webhook_secret_gitea?: string | null;
   /** Agent read only: free-form text columns that HOLD text whose content was withheld (see {@link rowHas}). */
   presence?: Record<string, boolean> | null;
 }
@@ -648,6 +662,13 @@ export function parseWatchPaths(raw: unknown): string[] {
   return out;
 }
 
+/** The names of the other servers Coolify deploys an app to (its additional destinations), sorted. */
+export function coolifyExtraServers(app: Pick<CoolifyApp, "additional_servers">): string[] {
+  const list = Array.isArray(app.additional_servers) ? app.additional_servers : [];
+  const names = list.map((s) => (typeof s?.name === "string" && s.name.trim() ? s.name.trim() : typeof s?.uuid === "string" ? s.uuid : "")).filter(Boolean);
+  return [...new Set(names.map((n) => n.slice(0, 80)))].sort();
+}
+
 /** Fixed-reason coverage rows for what is PRESENT on a Coolify app but has no Tugra carry path. Presence only. */
 function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["kind"]): NonNullable<ForeignApp["notCarried"]> {
   const out: NonNullable<ForeignApp["notCarried"]> = [];
@@ -664,6 +685,18 @@ function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["
   }
   const carriedLimits = coolifyAppLimits(app);
   if (carriedLimits.leftover.length) out.push({ field: "limits", level: "warn", ...why("coolify_limits", { fields: carriedLimits.leftover.join(", ") }) });
+  // Coolify deploys this app to more servers than this one: a move takes one copy (the planner holds the app back, see `additionalServers`).
+  const extra = coolifyExtraServers(app);
+  if (extra.length) out.push({ field: "servers", level: "warn", ...why("coolify_multi_server", { servers: extra.join(", ") }) });
+  // Open pull-request previews are separate containers of Coolify's: not moved, they stop answering at the switch; Tugra's previews start off.
+  const previews = typeof app.previews_count === "number" && app.previews_count > 0 ? Math.trunc(app.previews_count) : 0;
+  const prs = Array.isArray(app.preview_pull_requests) ? app.preview_pull_requests.filter((n) => typeof n === "number" && n > 0) : [];
+  if (previews && prs.length) out.push({ field: "previews", level: "warn", ...why("coolify_previews_listed", { count: previews, pullRequests: prs.map((n) => `#${n}`).join(", ") + (previews > prs.length ? ", ..." : "") }) });
+  else if (previews) out.push({ field: "previews", level: "warn", ...why("coolify_previews", { count: previews }) });
+  else if (app.settings?.is_preview_deployments_enabled === true) out.push({ field: "previews", level: "info", ...why("coolify_previews_enabled") });
+  // Coolify's deployment history is kept read-only on the moved app (metadata; the build logs are not read)
+  const history = typeof app.deployments_count === "number" && app.deployments_count > 0 ? Math.trunc(app.deployments_count) : 0;
+  if (history) out.push({ field: "deployHistory", level: "info", ...why("coolify_deploy_history", { count: history }) });
   // watch_paths are carried (ForeignApp.watchPaths), and so is the www / non-www redirect (ForeignApp.domainRedirect).
   // The planner's `app.git.missing` blocker case: a Dockerfile app with no real repo (and no image to fall back to).
   if (app.build_pack === "dockerfile" && !realGit && kind !== "image") {
@@ -858,6 +891,7 @@ export function mapApplication(
     ...(parseNetworkAliases(app.custom_network_aliases).length ? { networkAliases: parseNetworkAliases(app.custom_network_aliases) } : {}),
     serverRef: ctx.serverRef,
     ...(Object.keys(sourceExtras).length ? { sourceExtras } : {}),
+    ...(coolifyExtraServers(app).length ? { additionalServers: coolifyExtraServers(app) } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
@@ -911,13 +945,15 @@ export function mapDatabase(
     if (engine === "POSTGRES") notCarried.push({ field: "tls", level: "warn", ...why("coolify_db_tls_cert") });
     else notCarried.push({ field: "tls", level: "warn", ...why("coolify_db_tls", { engine, impact: TLS_CLIENT_IMPACT[engine] ?? "a client that requires TLS cannot connect" }) });
   }
-  // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
+  // A scheduled backup (and its S3 target) is carried by the settings step (Database backups), not by the resource import: it is named here so
+  // the owner sees it on the plan, and a guided move carries it on its own.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
   if (backupSchedule) {
     const frequency = backupSchedule.interval ?? "schedule not reported";
     notCarried.push({
       field: "backupSchedule",
-      level: "warn",
+      // the upload target needs its S3 storage carried too (with the owner's consent for its key): a warning; a local schedule is carried as it is
+      level: backupSchedule.s3 ? "warn" : "info",
       ...(backupSchedule.s3 ? why("coolify_backup_schedule_s3", { frequency, target: backupSchedule.targets?.join(", ") || "(name not readable)" }) : why("coolify_backup_schedule", { frequency })),
     });
   }
@@ -1154,4 +1190,114 @@ export function buildCoolifyFleet(input: CoolifyFleetInput): ForeignFleet {
     warnings,
     ...(scopedWarnings.length ? { scopedWarnings } : {}),
   };
+}
+
+/** One past deployment of the source (Coolify's `application_deployment_queues`), metadata only. */
+export interface SourceDeployment {
+  ref: string;
+  status: string;
+  commitSha?: string;
+  commitMessage?: string;
+  trigger?: "webhook" | "api" | "manual" | "rollback";
+  pullRequest?: number;
+  startedAt: Date;
+  finishedAt?: Date;
+  /** The build log as the source showed it (its hidden lines left out). Only on a read that may see it (`read:sensitive`, or the owner's consent). */
+  log?: string;
+  /** Only the newest part of a long log is in {@link log}. */
+  logCut?: boolean;
+  /** Why a log the source has is not in {@link log}: too large to read, the read failed, or the owner did not allow reading values. */
+  logMissing?: "too_large" | "unread" | "no_consent";
+}
+
+/** How many of an app's newest deployments keep their build log (the older ones keep who, what and when). */
+export const DEPLOY_LOGS_PER_APP = 100;
+
+/** How much of one build log a move keeps (the newest part). */
+export const DEPLOY_LOG_KEEP_CHARS = 256 * 1024;
+
+/**
+ * Pure: Coolify's stored deployment log (a JSON list of `{ output, type, hidden, order, ... }`, as a string or parsed) to the text its own
+ * deployment page shows: the visible lines in order, the hidden ones (Coolify's own internal commands) left out, NUL and other control
+ * characters except newline, tab and the colour escape removed. The newest {@link DEPLOY_LOG_KEEP_CHARS} are kept. Undefined when it is not
+ * a log of that shape.
+ */
+export function coolifyDeployLogText(raw: unknown): { text: string; cut: boolean } | undefined {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(list)) return undefined;
+  const entries = list
+    .filter((e): e is Record<string, unknown> => !!e && typeof e === "object" && !Array.isArray(e))
+    .filter((e) => e.hidden !== true && e.hidden !== 1 && e.hidden !== "1" && typeof e.output === "string" && e.output.length > 0)
+    .map((e, i) => ({ order: typeof e.order === "number" ? e.order : i, text: String(e.output) }))
+    .sort((a, b) => a.order - b.order);
+  // eslint-disable-next-line no-control-regex
+  const text = entries.map((e) => e.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f]/g, "")).join("\n");
+  if (!text) return undefined;
+  return text.length > DEPLOY_LOG_KEEP_CHARS ? { text: text.slice(text.length - DEPLOY_LOG_KEEP_CHARS), cut: true } : { text, cut: false };
+}
+
+const SHA_RE = /^[0-9a-f]{7,64}$/i;
+const REF_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Pure: Coolify's deployments answer (`{ deployments: [...] }` or a plain list) to the archive rows. A row without an id or a time is left out. */
+export function parseCoolifyDeployments(body: unknown): SourceDeployment[] {
+  const list = Array.isArray(body) ? body : body && typeof body === "object" && Array.isArray((body as { deployments?: unknown }).deployments) ? (body as { deployments: unknown[] }).deployments : [];
+  const out: SourceDeployment[] = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw as Record<string, unknown>;
+    const ref = typeof r.deployment_uuid === "string" && REF_ID_RE.test(r.deployment_uuid) ? r.deployment_uuid : undefined;
+    const started = typeof r.created_at === "string" ? new Date(r.created_at) : undefined;
+    if (!ref || !started || Number.isNaN(started.getTime())) continue;
+    const finished = typeof r.updated_at === "string" ? new Date(r.updated_at) : undefined;
+    const commit = typeof r.commit === "string" && SHA_RE.test(r.commit.trim()) ? r.commit.trim().toLowerCase() : undefined;
+    // the first line, capped and without control characters (the same rule as Tugra's own deployments)
+    const message = typeof r.commit_message === "string" ? r.commit_message.split(/\r?\n/)[0].replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) : "";
+    const pr = typeof r.pull_request_id === "number" && Number.isInteger(r.pull_request_id) && r.pull_request_id > 0 ? r.pull_request_id : undefined;
+    // a read that may see the log (Coolify shows it only to a read:sensitive token) carries it
+    const log = r.logs !== undefined && r.logs !== null ? coolifyDeployLogText(r.logs) : undefined;
+    out.push({
+      ref,
+      ...(log ? { log: log.text, ...(log.cut ? { logCut: true } : {}) } : {}),
+      // Coolify leaves the log out of the answer for a token that may not read sensitive fields
+      ...(!("logs" in r) ? { logMissing: "no_consent" as const } : {}),
+      status: typeof r.status === "string" && r.status.trim() ? r.status.trim().slice(0, 40) : "unknown",
+      ...(commit ? { commitSha: commit } : {}),
+      ...(message ? { commitMessage: message } : {}),
+      trigger: r.rollback === true ? "rollback" : r.is_webhook === true ? "webhook" : r.is_api === true ? "api" : "manual",
+      ...(pr ? { pullRequest: pr } : {}),
+      startedAt: started,
+      ...(finished && !Number.isNaN(finished.getTime()) && finished >= started ? { finishedAt: finished } : {}),
+    });
+  }
+  return out;
+}
+
+/** Coolify's manual push webhook secrets, one per git host it has an endpoint for. */
+export const COOLIFY_WEBHOOK_SECRET_COLUMNS = ["manual_webhook_secret_github", "manual_webhook_secret_gitlab", "manual_webhook_secret_bitbucket", "manual_webhook_secret_gitea"] as const;
+
+/**
+ * Pure: the manual push webhook secret of an app, for the host its repository lives on (github.com, a GitLab, Bitbucket, otherwise a Gitea
+ * or Forgejo). A repository's webhook points at one of Coolify's endpoints and signs with that endpoint's secret; Tugra checks one secret per
+ * app with every scheme, so the one of the repository's host is kept. A host that names none of them takes the only secret set, if one is.
+ */
+export function coolifyWebhookSecret(app: Pick<CoolifyApp, (typeof COOLIFY_WEBHOOK_SECRET_COLUMNS)[number] | "git_repository">): string | undefined {
+  const val = (c: (typeof COOLIFY_WEBHOOK_SECRET_COLUMNS)[number]): string | undefined => {
+    const v = app[c];
+    return typeof v === "string" && v.trim() ? v.trim() : undefined;
+  };
+  const repo = String(app.git_repository ?? "").toLowerCase();
+  // a bare `owner/repo` is how Coolify stores a GitHub repository
+  const host = /^[\w.-]+\/[\w.-]+$/.test(repo) ? "github.com" : (/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^:/]+)/.exec(repo)?.[1] ?? "");
+  const byHost = host.includes("github") ? "manual_webhook_secret_github" : host.includes("gitlab") ? "manual_webhook_secret_gitlab" : host.includes("bitbucket") ? "manual_webhook_secret_bitbucket" : host ? "manual_webhook_secret_gitea" : undefined;
+  if (byHost && val(byHost)) return val(byHost);
+  const set = COOLIFY_WEBHOOK_SECRET_COLUMNS.map(val).filter((v): v is string => !!v);
+  return set.length === 1 ? set[0] : undefined;
 }

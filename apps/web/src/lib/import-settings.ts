@@ -5,7 +5,7 @@
 import type { ImportRemoteKind } from "./types";
 import { isReadByImport, type CoolifySecretClass } from "./coolify-agent";
 
-export const SETTINGS_SECTIONS = ["notifications", "sharedVariables", "storages", "scheduledTasks", "serverSettings", "tags", "members"] as const;
+export const SETTINGS_SECTIONS = ["notifications", "sharedVariables", "storages", "backups", "scheduledTasks", "serverSettings", "tags", "members"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export type UnavailableReason = "not_exposed" | "forbidden" | "error";
 
@@ -159,6 +159,8 @@ export const BLOCKED_KEY: Record<string, string> = {
   no_imported_resources: "import.settings.blocked.no_imported_resources",
   self: "import.settings.blocked.self",
   not_configured: "import.settings.blocked.not_configured",
+  database_not_imported: "import.settings.blocked.database_not_imported",
+  one_schedule_per_database: "import.settings.blocked.one_schedule_per_database",
 };
 
 /** Which consent class a settings section reads its secret values with (agent session). */
@@ -198,10 +200,23 @@ export const NOTE_KEY: Record<string, string> = {
   role_unknown: "import.settings.note.role_unknown",
   owner_not_carried: "import.settings.note.owner_not_carried",
   invite_pending: "import.settings.note.invite_pending",
+  credentials_carried: "import.settings.note.credentials_carried",
+  used_by_backups: "import.settings.note.used_by_backups",
+  container_carried: "import.settings.note.container_carried",
+  timezone_carried: "import.settings.note.timezone_carried",
+  timezone_unknown: "import.settings.note.timezone_unknown",
+  timezone_not_reported: "import.settings.note.timezone_not_reported",
+  held_until_switch: "import.settings.note.held_until_switch",
+  s3_target_unknown: "import.settings.note.s3_target_unknown",
+  s3_destination_exists: "import.settings.note.s3_destination_exists",
+  s3_carry_storage: "import.settings.note.s3_carry_storage",
+  databases_listed: "import.settings.note.databases_listed",
+  backup_timezone: "import.settings.note.backup_timezone",
+  backup_runs_now: "import.settings.note.backup_runs_now",
 };
 
 /** Notes that matter BEFORE the operator ticks the entry (they stay visible, not behind "More"). */
-export const INLINE_NOTE_CODES: ReadonlySet<string> = new Set(["volumes_pruned", "double_send", "double_run"]);
+export const INLINE_NOTE_CODES: ReadonlySet<string> = new Set(["volumes_pruned", "double_send", "double_run", "s3_carry_storage", "timezone_unknown"]);
 
 export const RESULT_CODE_KEY: Record<string, string> = {
   ...BLOCKED_KEY,
@@ -216,4 +231,5 @@ export const RESULT_CODE_KEY: Record<string, string> = {
   server_not_found: "import.settings.result.code.server_not_found",
   server_duplicate: "import.settings.result.code.server_duplicate",
   confirmation_required: "import.settings.result.code.confirmation_required",
+  s3_not_attached: "import.settings.result.code.s3_not_attached",
 };

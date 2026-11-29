@@ -769,6 +769,8 @@ export const MigrationRunViewSchema = z.object({
   campaign: z.string().nullable(),
   /** When the source health baseline was captured (the baseline itself is not in the view), null until captured. */
   baselineAt: Iso.nullable(),
+  /** The import session the run reads the source with (usable only by its own actor): the run page carries the source's settings with it. */
+  sessionId: Id.nullable(),
   opId: Id.nullable(),
   opHistory: z.array(Id),
   planHash: Hash32,

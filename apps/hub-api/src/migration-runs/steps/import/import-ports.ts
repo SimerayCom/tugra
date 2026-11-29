@@ -4,6 +4,9 @@
  * services; `testing/run-world.ts` ships a scripted fake. Every method is called AS the run's actor and re-checks
  * permissions in the service it wraps.
  */
+import type { RunSettingsReport } from "../../../importer/settings/import-settings.service";
+import type { HeldSettingsReport } from "../../../importer/settings/move-held-settings.service";
+import type { OutsideConsumer } from "./baseline/outside-consumers";
 import type { ImportApplyInput, ImportMappingResolveInput, RemoteSourceKind, ServiceChoice } from "../../../importer/dto";
 import type { ImportPlanResponse } from "../../../importer/importer.service";
 import type { ResolvedMapping } from "../../../importer/import-mapping";
@@ -87,6 +90,14 @@ export interface ResourceState {
 }
 
 /** What PREFLIGHT knows about the target server (read-only). */
+/** One image of the plan and whether a deploy can pull it: `auth` = the registry wants a login; `teamLogin` = the team has one for it. */
+export interface RegistryPull {
+  image: string;
+  registry: string;
+  state: "ok" | "auth" | "unknown";
+  teamLogin: boolean;
+}
+
 export interface TargetFacts {
   serverName: string;
   agentOnline: boolean;
@@ -183,6 +194,25 @@ export interface ImportStepsPort extends RunImportPort {
   // ── safety lane (grup-7). OPTIONAL: a port without one reads as "the world cannot do that", never as an error. ──
   /** How every source resource is doing right now (the PREFLIGHT baseline). `null` = the source has no health read. Writes nothing. */
   sourceHealth?(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind }): Promise<SourceHealthRow[] | null>;
+  /**
+   * The move's settings carry, once the import settled: the source's scheduled tasks, database backup schedules and tags of this run's
+   * resources, the tasks and backups switched off until the switch (the source still runs them). Counts and codes only.
+   */
+  carrySettings?(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind; opId: string }): Promise<RunSettingsReport>;
+  /** Switch on what the carry held (after the point of no return); idempotent. */
+  releaseHeldSettings?(userId: string, opId: string): Promise<HeldSettingsReport>;
+  /** Switch them off again (the machine is given back); idempotent. */
+  reholdSettings?(userId: string, opId: string): Promise<HeldSettingsReport>;
+  /**
+   * Can the server pull these images without a login (its agent's docker client has none), and does the team hold a login for each
+   * image's registry? Read-only (a manifest read, no layer). Names and fixed states only.
+   */
+  registryPullCheck?(userId: string, input: { serverId: string; teamId: string; images: readonly string[] }): Promise<RegistryPull[]>;
+  /**
+   * The running containers on the server that are not part of the move and name one of the moved databases by its source uuid (in their
+   * variables or command): they lose that database when its container stops at the switch. Names only; null = the read could not be made.
+   */
+  outsideConsumers?(userId: string, input: { serverId: string; dbUuids: readonly string[]; movedUuids: readonly string[] }): Promise<OutsideConsumer[] | null>;
   /** The app's push-to-deploy switch; null when the app is gone. */
   autoDeployState?(userId: string, appId: string): Promise<boolean | null>;
   setAutoDeploy?(userId: string, appId: string, enabled: boolean): Promise<void>;

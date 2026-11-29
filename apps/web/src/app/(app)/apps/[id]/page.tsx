@@ -59,7 +59,7 @@ import { ExtraDomainsCard, ServiceDomainsCard, DomainOptionsCard, CustomCertCard
 import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-storage-cards";
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
 import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
-import { DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
+import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
 
 export default function AppDetailPage() {
   const t = useT();
@@ -594,6 +594,7 @@ export default function AppDetailPage() {
           onCancel={(did) => cancelDeploy.mutate(did)}
         />
       )}
+      {tab === "deployments" && <ArchivedDeployments appId={id} />}
 
       {tab === "metrics" && <MetricsTab id={id} events={deployEvents} />}
 

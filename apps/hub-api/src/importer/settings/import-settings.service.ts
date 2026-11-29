@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { TeamAccessService } from "../../common/team-access.service";
@@ -11,10 +12,11 @@ import { CleanupService } from "../../server-ops/cleanup.service";
 import { TeamsService } from "../../teams/teams.service";
 import { ApplicationsService } from "../../applications/applications.service";
 import { DatabasesService } from "../../databases/databases.service";
+import { BackupsService } from "../../backups/backups.service";
 import { channelName, providerConfig } from "./coolify-settings-map";
 import { buildSettingsPlan, destinationKey, taskKey, type PlannedEntry, type SettingsPlan } from "./settings-plan";
 import type { ImportSettingsApplyInput, ImportSettingsPreviewInput } from "./settings.dto";
-import type { RawSettings, SettingsPreview, SettingsSection, TargetContext } from "./settings-types";
+import { SETTINGS_SECTIONS, type RawSettings, type SettingsPreview, type SettingsSection, type TargetContext } from "./settings-types";
 
 /** Outcome of one selected entry. Codes are fixed strings (the web translates them); no source text, no secret. */
 export interface SettingsEntryResult {
@@ -34,7 +36,38 @@ export interface SettingsApplyResult {
   counts: { created: number; skipped: number; failed: number };
 }
 
-/** The status a thrown service error maps to, as a fixed code. */
+/** The sections a guided move carries on its own: they are held until the switch (tasks, backups) or change nothing that runs (tags). */
+export const RUN_CARRIED_SECTIONS: readonly SettingsSection[] = ["backups", "scheduledTasks", "tags"];
+/** Blocked codes that mean "not this run's resource" (another server's app, nothing imported yet): never counted against the run. */
+const NOT_THIS_RUN = new Set(["needs_import", "app_not_imported", "database_not_imported", "no_imported_resources"]);
+
+/** What a guided move carried of the settings, per section. Counts and fixed codes only. */
+export interface RunSettingsReport {
+  sections: Array<{
+    section: SettingsSection;
+    /** The source's entries for this run's resources. */
+    source: number;
+    /** Carried now or by an earlier run (already in Tugra). */
+    carried: number;
+    failed: number;
+    /** Entries Tugra cannot carry as written (an invalid schedule, a second schedule of one database), by code. */
+    notCarried: Record<string, number>;
+    /** The section could not be read (`forbidden`: the consent does not cover it; `error`: the read failed). */
+    unreadable?: "forbidden" | "error";
+    /** Backups carried that keep their copies on the server until their S3 storage is carried. */
+    localOnly?: number;
+    /** Backups carried whose source ran them on another time zone than UTC (Tugra runs them on the hub's time): the zones, at most 20. */
+    zones?: string[];
+  }>;
+  /** The sections the owner carries from the run page (they send mail, change every app, or show a one-time key). */
+  ownerSections: Array<{ section: SettingsSection; entries: number }>;
+}
+
+/** What earlier entries of the same apply created that later ones use (a storage's destination, by entry id). */
+interface AppliedSoFar {
+  destinations: Map<string, string>;
+}
+
 interface ImportedRow {
   ref: string;
   kind: "application" | "database";
@@ -74,6 +107,7 @@ export class ImportSettingsService {
     private readonly apps: ApplicationsService,
     private readonly databases: DatabasesService,
     private readonly access: TeamAccessService,
+    private readonly backups: BackupsService,
   ) {}
 
   async preview(userId: string, input: ImportSettingsPreviewInput): Promise<SettingsPreview> {
@@ -89,14 +123,17 @@ export class ImportSettingsService {
     const blockedById = new Map(plan.sections.flatMap((s) => s.entries.map((e) => [e.id, e.blocked] as const)));
     const results: SettingsEntryResult[] = [];
     const usedServers = new Set<string>();
-    for (const id of [...new Set(input.select)]) {
+    const made: AppliedSoFar = { destinations: new Map() };
+    // in section order: a storage is created before the backup schedules that upload to it
+    const order = (id: string): number => SETTINGS_SECTIONS.indexOf(sectionOf(id));
+    for (const id of [...new Set(input.select)].sort((a, b) => order(a) - order(b))) {
       const entry = plan.planned.get(id);
       if (!entry) {
         results.push({ id, section: sectionOf(id), status: "skipped", code: blockedById.get(id) ?? "unknown_entry" });
         continue;
       }
       try {
-        results.push(await this.applyOne(userId, teamId, id, entry, input, usedServers));
+        results.push(await this.applyOne(userId, teamId, id, entry, input, usedServers, made));
       } catch (e) {
         this.logger.warn(`settings import: ${entry.section} entry failed (${failureCode(e)})`);
         results.push({ id, section: entry.section, status: "failed", code: failureCode(e) });
@@ -108,6 +145,51 @@ export class ImportSettingsService {
     for (const r of results) if (r.status === "created") bySection[r.section] = (bySection[r.section] ?? 0) + 1;
     await this.audit.log({ actor: userId, action: "import.settings.apply", target: input.sessionId, meta: { ...counts, bySection, ...(input.opId ? { opId: input.opId } : {}) } });
     return { results, counts };
+  }
+
+  /**
+   * A guided move's own carry (once its import settled): every pre-selected entry of the sections it carries on its own, applied with the
+   * run's import operation, so tasks and backups are held until the switch. Entries carried before (an earlier run of the same source) are
+   * "exists" and counted as carried: a campaign carries a team's settings once and later runs only add what is new.
+   */
+  async carryForRun(userId: string, input: { sessionId: string; sourceKind?: ImportSettingsPreviewInput["sourceKind"]; opId: string }): Promise<RunSettingsReport> {
+    const preview = await this.preview(userId, input);
+    const report: RunSettingsReport = { sections: [], ownerSections: [] };
+    if (!preview.supported) return report;
+    const select: string[] = [];
+    for (const s of preview.sections) {
+      if (!RUN_CARRIED_SECTIONS.includes(s.section)) {
+        const n = s.entries.filter((e) => e.selectable).length;
+        if (n) report.ownerSections.push({ section: s.section, entries: n });
+        continue;
+      }
+      const mine = s.entries.filter((e) => !e.blocked || !NOT_THIS_RUN.has(e.blocked));
+      const notCarried: Record<string, number> = {};
+      for (const e of mine) if (e.blocked && e.blocked !== "exists") notCarried[e.blocked] = (notCarried[e.blocked] ?? 0) + 1;
+      report.sections.push({
+        section: s.section,
+        source: mine.length,
+        carried: mine.filter((e) => e.blocked === "exists").length,
+        failed: 0,
+        notCarried,
+        ...(!s.available && (s.reason === "forbidden" || s.reason === "error") ? { unreadable: s.reason } : {}),
+      });
+      for (const e of mine) if (e.selectable && e.defaultSelected) select.push(e.id);
+      if (s.section === "backups") {
+        const zones = [...new Set(mine.filter((e) => e.selectable || e.blocked === "exists").flatMap((e) => e.notes.filter((n) => n.code === "backup_timezone").map((n) => String(n.params?.timezone ?? ""))).filter(Boolean))];
+        if (zones.length) report.sections[report.sections.length - 1].zones = zones.slice(0, 20);
+      }
+    }
+    if (!select.length) return report;
+    const out = await this.apply(userId, { sessionId: input.sessionId, ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}), opId: input.opId, select });
+    for (const r of out.results) {
+      const row = report.sections.find((x) => x.section === r.section);
+      if (!row) continue;
+      if (r.status === "created" || (r.status === "skipped" && r.code === "exists")) row.carried++;
+      else row.failed++;
+      if (r.section === "backups" && r.code === "s3_not_attached") row.localOnly = (row.localOnly ?? 0) + 1;
+    }
+    return report;
   }
 
   // ── reading ────────────────────────────────────────────────────────────────────────────────────
@@ -129,19 +211,38 @@ export class ImportSettingsService {
       const teamId = mapped ?? imp?.teamId ?? input.teamId ?? session.teamId;
       if (teamId !== session.teamId) await this.access.requirePermission(userId, teamId, "apps:config");
       const raw: RawSettings = await source.readSettings(only);
-      const ctx = await this.targetContext(userId, teamId, imp ? (imp.teamId === teamId ? imp.rows : []) : undefined);
+      // an operation of a guided move: what the source still runs (tasks, backups) is held off until Tugra takes over
+      const holdUntilSwitch = !!input.opId && (await this.holdsUntilSwitch(input.opId));
+      const ctx = await this.targetContext(userId, teamId, imp ? (imp.teamId === teamId ? imp.rows : []) : undefined, holdUntilSwitch);
       return { plan: buildSettingsPlan(raw, ctx), teamId };
     } finally {
       await source.close();
     }
   }
 
+  /**
+   * Whether a carried task or backup of this operation is still written switched off and held: only while its move has not switched the
+   * held jobs on. Once it has (a held row was released, an in-place swap was verified and released, FINALIZE passed or the run completed)
+   * nothing would ever switch a new hold on again, so the job is written as the source had it: Tugra already runs this op's resources.
+   */
+  private async holdsUntilSwitch(opId: string): Promise<boolean> {
+    const run = await this.prisma.migrationRun.findUnique({ where: { opId }, select: { id: true, status: true, inPlace: true } });
+    if (!run) return false;
+    if (run.status === "COMPLETED") return false;
+    if (await this.prisma.migrationHeldSetting.findFirst({ where: { opId, releasedAt: { not: null } }, select: { id: true } })) return false;
+    const steps = await this.prisma.migrationRunStep.findMany({ where: { runId: run.id, key: { in: ["CUTOVER", "FINALIZE"] } }, select: { key: true, status: true, compensation: true } });
+    if (steps.some((s) => s.key === "FINALIZE" && s.status === "PASSED")) return false;
+    const cutover = steps.find((s) => s.key === "CUTOVER")?.compensation as Record<string, unknown> | null | undefined;
+    if (run.inPlace && cutover?.inPlaceSettingsReleased === true) return false;
+    return true;
+  }
+
   /** What the session's team already has (names/keys only), and which source resources the operation imported. */
-  private async targetContext(userId: string, teamId: string, importedRows?: ImportedRow[]): Promise<TargetContext> {
+  private async targetContext(userId: string, teamId: string, importedRows?: ImportedRow[], holdUntilSwitch = false): Promise<TargetContext> {
     const [channels, vars, dests, members, invites, actor] = await Promise.all([
       this.prisma.notificationChannel.findMany({ where: { teamId }, select: { name: true } }),
       this.prisma.sharedVariable.findMany({ where: { teamId }, select: { key: true } }),
-      this.prisma.backupDestination.findMany({ where: { teamId, type: "S3" }, select: { s3Endpoint: true, s3Bucket: true } }),
+      this.prisma.backupDestination.findMany({ where: { teamId, type: "S3" }, select: { id: true, s3Endpoint: true, s3Bucket: true } }),
       this.prisma.membership.findMany({ where: { teamId }, select: { user: { select: { email: true } } } }),
       this.prisma.teamInvitation.findMany({ where: { teamId }, select: { email: true } }),
       this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } }),
@@ -149,6 +250,10 @@ export class ImportSettingsService {
     const imported = new Map((importedRows ?? []).map((r) => [r.ref, { kind: r.kind, id: r.id }] as const));
     const appIds = [...imported.values()].filter((v) => v.kind === "application").map((v) => v.id);
     const existingTasks = appIds.length ? await this.prisma.scheduledTask.findMany({ where: { appId: { in: appIds } }, select: { appId: true, name: true, command: true } }) : [];
+    const dbIds = [...imported.values()].filter((v) => v.kind === "database").map((v) => v.id);
+    const dbRows = dbIds.length ? await this.prisma.database.findMany({ where: { id: { in: dbIds } }, select: { id: true, backupCron: true, backupDestinationId: true } }) : [];
+    const destIds = new Map<string, string>();
+    for (const d of dests) if (d.s3Endpoint && d.s3Bucket) destIds.set(destinationKey(d.s3Endpoint, d.s3Bucket), d.id);
     return {
       channelNames: new Set(channels.map((c) => c.name)),
       sharedVarKeys: new Set(vars.map((v) => v.key)),
@@ -159,6 +264,9 @@ export class ImportSettingsService {
       imported,
       hasOperation: !!importedRows,
       taskKeys: new Set(existingTasks.map((t) => taskKey(t.appId, t.name, t.command))),
+      destinationIdsByKey: destIds,
+      databaseBackups: new Map(dbRows.map((d) => [d.id, { cron: d.backupCron, destinationId: d.backupDestinationId }] as const)),
+      holdUntilSwitch,
     };
   }
 
@@ -189,7 +297,20 @@ export class ImportSettingsService {
 
   // ── applying ───────────────────────────────────────────────────────────────────────────────────
 
-  private async applyOne(userId: string, teamId: string, id: string, p: PlannedEntry, input: ImportSettingsApplyInput, usedServers: Set<string>): Promise<SettingsEntryResult> {
+  /**
+   * Record the hold BEFORE the switched-off job is written: a crash in between then leaves a row the release switches on (or skips when
+   * the job never came), never a switched-off job no row knows about (a retry would count it as carried and it would never run).
+   * Returns an undo for the row when it is new, for a write that failed.
+   */
+  private async hold(opId: string, kind: "task" | "backup", targetId: string, enabled: boolean): Promise<() => Promise<void>> {
+    const had = await this.prisma.migrationHeldSetting.findUnique({ where: { opId_kind_targetId: { opId, kind, targetId } }, select: { id: true } });
+    await this.prisma.migrationHeldSetting.upsert(holdRow(opId, kind, targetId, enabled));
+    return async () => {
+      if (!had) await this.prisma.migrationHeldSetting.deleteMany({ where: { opId, kind, targetId } }).catch(() => undefined);
+    };
+  }
+
+  private async applyOne(userId: string, teamId: string, id: string, p: PlannedEntry, input: ImportSettingsApplyInput, usedServers: Set<string>, made: AppliedSoFar): Promise<SettingsEntryResult> {
     switch (p.section) {
       case "notifications": {
         const channels: NonNullable<SettingsEntryResult["channels"]> = [];
@@ -220,9 +341,10 @@ export class ImportSettingsService {
         return { id, section: "sharedVariables", status: "created", targetId: v.id };
       }
       case "storages": {
-        const creds = input.s3Credentials?.[id];
-        if (!creds) return { id, section: "storages", status: "failed", code: "credentials_required" };
         const s = p.storage;
+        // what the owner typed wins; otherwise the key and secret the sealed read opened (never logged, encrypted by the destination service)
+        const creds = input.s3Credentials?.[id] ?? (s.accessKey && s.secretKey ? { accessKey: s.accessKey, secretKey: s.secretKey } : undefined);
+        if (!creds) return { id, section: "storages", status: "failed", code: "credentials_required" };
         const created = await this.destinations.create(userId, {
           teamId,
           name: s.name,
@@ -233,11 +355,51 @@ export class ImportSettingsService {
           s3AccessKey: creds.accessKey,
           s3SecretKey: creds.secretKey,
         });
+        made.destinations.set(id, created.id);
         return { id, section: "storages", status: "created", targetId: created.id, ...(created.recoveryKey ? { recoveryKey: created.recoveryKey } : {}) };
+      }
+      case "backups": {
+        const b = p.backup;
+        const destinationId = p.destinationId ?? (p.storageEntryId ? made.destinations.get(p.storageEntryId) : undefined);
+        // inside a move the schedule is written switched off and switched on when Tugra takes over (the source keeps backing up until then)
+        const on = b.enabled && !p.hold;
+        const undo = p.hold && input.opId ? await this.hold(input.opId, "backup", p.databaseId, b.enabled) : undefined;
+        try {
+          await this.backups.setSchedule(userId, p.databaseId, {
+            enabled: on,
+            cron: p.cron,
+            ...(b.retention ? { retention: Math.max(1, Math.min(365, b.retention)) } : {}),
+            ...(destinationId ? { destinationId } : {}),
+          });
+        } catch (e) {
+          await undo?.();
+          throw e;
+        }
+        // an upload target that is not in Tugra yet: the schedule is kept on the server and the entry says so (the storage can be carried next)
+        const s3Missing = b.saveS3 && !destinationId;
+        return { id, section: "backups", status: "created", targetId: p.databaseId, ...(s3Missing ? { code: "s3_not_attached" } : {}) };
       }
       case "scheduledTasks": {
         const t = p.task;
-        const view = await this.tasks.create(userId, p.appId, { name: t.name, schedule: p.cron, command: t.command, enabled: t.enabled, ...(t.timeoutSec ? { timeoutSec: t.timeoutSec } : {}) });
+        // a held task's id is chosen first so its hold row is written before the task exists
+        const taskId = p.hold && input.opId ? randomUUID() : undefined;
+        const undo = taskId && input.opId ? await this.hold(input.opId, "task", taskId, t.enabled) : undefined;
+        const dto = {
+          name: t.name,
+          schedule: p.cron,
+          command: t.command,
+          enabled: t.enabled && !p.hold,
+          ...(t.timeoutSec ? { timeoutSec: t.timeoutSec } : {}),
+          ...(p.timezone ? { timezone: p.timezone } : {}),
+          ...(t.container ? { container: t.container } : {}),
+        };
+        let view: { id: string };
+        try {
+          view = taskId ? await this.tasks.create(userId, p.appId, dto, { id: taskId }) : await this.tasks.create(userId, p.appId, dto);
+        } catch (e) {
+          await undo?.();
+          throw e;
+        }
         return { id, section: "scheduledTasks", status: "created", targetId: view.id };
       }
       case "serverSettings": {
@@ -282,6 +444,11 @@ export class ImportSettingsService {
   }
 }
 
+/** Record a carried setting that is held off until the move's switch (idempotent: one row per op, kind and target). */
+function holdRow(opId: string, kind: "task" | "backup", targetId: string, enabled: boolean) {
+  return { where: { opId_kind_targetId: { opId, kind, targetId } }, create: { opId, kind, targetId, enabled }, update: { enabled, releasedAt: null } };
+}
+
 function sectionOf(id: string): SettingsSection {
   const head = id.split(":")[0];
   switch (head) {
@@ -291,6 +458,8 @@ function sectionOf(id: string): SettingsSection {
       return "sharedVariables";
     case "storage":
       return "storages";
+    case "backup":
+      return "backups";
     case "task":
       return "scheduledTasks";
     case "server":

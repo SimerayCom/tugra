@@ -38,7 +38,7 @@ export class ScheduledTasksSchedulerService implements OnApplicationBootstrap {
       // hub at boot — BullMQ throws inside queue.add for an invalid pattern, and this loop is unguarded in
       // onApplicationBootstrap, so a single bad row would crash-loop the process. Skip it and keep going.
       try {
-        await this.schedule(t.id, t.schedule);
+        await this.schedule(t.id, t.schedule, t.timezone);
         ok++;
       } catch (e) {
         this.logger.warn(`skipped scheduled task ${t.id} (bad schedule "${t.schedule}"): ${e instanceof Error ? e.message : e}`);
@@ -47,10 +47,11 @@ export class ScheduledTasksSchedulerService implements OnApplicationBootstrap {
     this.logger.log(`scheduled ${ok}/${tasks.length} task(s)`);
   }
 
-  async schedule(taskId: string, cron: string): Promise<void> {
+  /** `tz` is the IANA zone the cron is read in (a moved task keeps its source server's zone); none = the hub's zone. */
+  async schedule(taskId: string, cron: string, tz?: string | null): Promise<void> {
     if (!this.queue) return;
     await this.unschedule(taskId);
-    await this.queue.add(`task:${taskId}`, { taskId }, { repeat: { pattern: cron } });
+    await this.queue.add(`task:${taskId}`, { taskId }, { repeat: { pattern: cron, ...(tz ? { tz } : {}) } });
   }
 
   async unschedule(taskId: string): Promise<void> {

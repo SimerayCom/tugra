@@ -445,6 +445,8 @@ export function TaskRow({ appId, task }: { appId: string; task: ScheduledTask })
         <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", width: 110 }}>{task.schedule}</span>
         <span className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{task.command}</span>
         {task.timeoutSec != null && <span style={{ fontSize: 11, color: "var(--c-tx3)" }} title={t("apps.taskTimeoutHint")}>{t("apps.taskTimeoutShort", { n: task.timeoutSec })}</span>}
+        {task.timezone && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskZone", { timezone: task.timezone })}</span>}
+        {task.container && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskService", { service: task.container })}</span>}
         {task.lastRunAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskLastRun")}: {new Date(task.lastRunAt).toLocaleString()}</span>}
         <IconBtn label={t("apps.taskRunNow")} onClick={() => run.mutate()} disabled={run.isPending}><Play size={14} /></IconBtn>
         <IconBtn label={t("apps.taskHistory")} onClick={() => setShowHistory((v) => !v)}><History size={14} /></IconBtn>

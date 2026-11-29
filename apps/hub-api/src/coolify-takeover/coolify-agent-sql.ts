@@ -81,6 +81,11 @@ const GIT_APP = (name: string, table: string): SectionSpec => ({
  */
 const NOTIFY_AGENT = (name: string, table: string, plain: string[], prefix: string): SectionSpec => ({ name, table, plain: ["id", "team_id", ...plain], prefixes: [prefix], limit: 1000 });
 
+/** How many of Coolify's past deployments the read keeps (the newest): a history, so a cut is no gap in the plan. */
+export const DEPLOYMENT_HISTORY_CAP = 20_000;
+/** Sections whose cap keeps the newest rows of a history: hitting it says nothing about the plan being incomplete. */
+export const HISTORY_SECTIONS: ReadonlySet<string> = new Set(["deployments"]);
+
 /** Sections the agent read adds to or replaces from the v1 list. Anything not replaced keeps its v1 definition. */
 const REPLACED: SectionSpec[] = [
   { name: "team_members", table: "team_user", plain: ["team_id", "user_id", "role"], limit: 5000 },
@@ -103,6 +108,8 @@ const REPLACED: SectionSpec[] = [
       "server_id", "is_reachable", "is_usable", "is_build_server", "is_swarm_manager", "is_swarm_worker", "is_jump_server", "is_cloudflare_tunnel", "wildcard_domain",
       // The server's own docker cleanup settings (they are settings of the team, carried by the settings import).
       "docker_cleanup_frequency", "docker_cleanup_threshold", "delete_unused_volumes", "delete_unused_networks", "force_docker_cleanup",
+      // The zone Coolify reads the server's scheduled tasks and backups in (a move keeps it).
+      "server_timezone",
     ],
     limit: 2000,
   },
@@ -143,7 +150,11 @@ const REPLACED: SectionSpec[] = [
   {
     name: "backups",
     table: "scheduled_database_backups",
-    plain: ["id", "uuid", "enabled", "frequency", "save_s3", "s3_storage_id", "database_id", "database_type", "databases_to_backup", "number_of_backups_locally", "team_id"],
+    plain: [
+      "id", "uuid", "enabled", "frequency", "save_s3", "s3_storage_id", "database_id", "database_type", "databases_to_backup", "team_id",
+      // how many the source keeps (the column was renamed in 4.0.0-beta.3xx; whichever this version has is read)
+      "number_of_backups_locally", "database_backup_retention_amount_locally", "database_backup_retention_days_locally",
+    ],
     limit: 20000,
   },
   {
@@ -176,6 +187,19 @@ const ADDED: SectionSpec[] = [
   // Members of a team: the user's name and email (no password, no 2FA secret: those columns are never listed and only flagged as present).
   { name: "users", table: "users", plain: ["id", "name", "email"], limit: 5000 },
   { name: "tags", table: "tags", plain: ["id", "name", "team_id"], limit: 20000 },
+  // The other servers Coolify deploys an application to (its "additional destinations"): a move of one server must not split such an app.
+  { name: "additional_destinations", table: "additional_destinations", plain: ["id", "application_id", "server_id", "standalone_docker_id", "status"], limit: 20000 },
+  // Coolify's deployment history (who deployed which commit, when), the newest first. The build log is presence only: it can echo a secret.
+  {
+    name: "deployments",
+    table: "application_deployment_queues",
+    plain: ["id", "deployment_uuid", "application_id", "status", "commit", "commit_message", "is_webhook", "is_api", "pull_request_id", "rollback", "created_at", "updated_at"],
+    present: ["logs"],
+    limit: DEPLOYMENT_HISTORY_CAP,
+    newestFirst: true,
+  },
+  // The pull-request previews Coolify runs for an application (open ones only: the soft-deleted are filtered like every section).
+  { name: "app_previews", table: "application_previews", plain: ["id", "application_id", "pull_request_id", "status"], limit: 20000 },
   { name: "taggables", table: "taggables", plain: ["tag_id", "taggable_id", "taggable_type"], limit: 100000 },
 ];
 

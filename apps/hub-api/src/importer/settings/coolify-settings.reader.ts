@@ -15,8 +15,8 @@
  */
 import type { CoolifyClient } from "../sources/coolify.source";
 import { mapLimit } from "../sources/map-limit";
-import type { Read, RawChannel, SettingsSection, RawServerCleanup, RawSharedVar, RawSettings, RawTag, RawTask, UnavailableReason } from "./settings-types";
-import { CHANNEL_KINDS, mergeTags, parseCleanup, parseCoolifyChannel, parseMembers, parseResourceTags, parseSharedRows, parseStorageRows, parseTagNames, parseTaskRows } from "./coolify-settings-map";
+import type { Read, RawBackup, RawChannel, SettingsSection, RawServerCleanup, RawSharedVar, RawSettings, RawTag, RawTask, UnavailableReason } from "./settings-types";
+import { CHANNEL_KINDS, mergeTags, parseBackupRows, parseCleanup, parseCoolifyChannel, parseMembers, parseResourceTags, parseSharedRows, parseStorageRows, parseTagNames, parseTaskRows } from "./coolify-settings-map";
 
 const CONCURRENCY = 6;
 
@@ -66,16 +66,18 @@ export async function readCoolifySettings(client: CoolifyClient, only?: Readonly
 
   const skipped = { ok: false, reason: "not_exposed" } as const;
   const want = (section: SettingsSection) => !only || only.has(section);
-  const [notifications, sharedVariables, storages, scheduledTasks, serverSettings, tags, members] = await Promise.all([
+  // a backup schedule that uploads names its storage: the storages are read with the schedules (the plan resolves the target)
+  const [notifications, sharedVariables, storages, backups, scheduledTasks, serverSettings, tags, members] = await Promise.all([
     want("notifications") ? readNotifications(client) : skipped,
     want("sharedVariables") ? readSharedVariables(client) : skipped,
-    want("storages") ? readStorages(client) : skipped,
+    want("storages") || want("backups") ? readStorages(client) : skipped,
+    want("backups") ? readBackups(client, listing) : skipped,
     want("scheduledTasks") ? readTasks(client, listing) : skipped,
     want("serverSettings") ? readCleanup(client, listing) : skipped,
     want("tags") ? readTags(client, listing) : skipped,
     want("members") ? readMembers(client) : skipped,
   ]);
-  return { notifications, sharedVariables, storages, scheduledTasks, serverSettings, tags, members };
+  return { notifications, sharedVariables, storages, backups, scheduledTasks, serverSettings, tags, members };
 }
 
 async function readNotifications(client: CoolifyClient): Promise<Read<RawChannel>> {
@@ -118,6 +120,18 @@ async function readStorages(client: CoolifyClient): Promise<Read<ReturnType<type
 }
 
 type Listing = (kind: "applications" | "services" | "databases" | "servers") => Promise<Got<unknown>>;
+
+/** The backup schedules of every database the read can list (`/databases/{uuid}/backups`). */
+async function readBackups(client: CoolifyClient, listing: Listing): Promise<Read<RawBackup>> {
+  const dbs = await listing("databases");
+  if (!dbs.ok) return { ok: false, reason: dbs.reason };
+  const targets = listOf(dbs.data);
+  const results = await mapLimit(targets, CONCURRENCY, async (d) => ({ d, res: await attempt<unknown>(client, `/databases/${encodeURIComponent(d.uuid)}/backups`) }));
+  const failed = results.flatMap((x) => (x.res.ok ? [] : [x.res.reason]));
+  if (targets.length > 0 && failed.length === targets.length) return { ok: false, reason: worst(failed) };
+  const items = results.flatMap((x) => (x.res.ok ? parseBackupRows(x.res.data, { ref: x.d.uuid, name: x.d.name }) : []));
+  return { ok: true, items, ...(failed.length ? { partial: true } : {}) };
+}
 
 async function readTasks(client: CoolifyClient, listing: Listing): Promise<Read<RawTask>> {
   const [apps, services] = await Promise.all([listing("applications"), listing("services")]);

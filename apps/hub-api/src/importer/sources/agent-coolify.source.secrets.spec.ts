@@ -1,6 +1,6 @@
 import { ForbiddenException } from "@nestjs/common";
 import { COOLIFY_IMPORT_READ_CLASSES } from "@tugra/shared";
-import { AgentCoolifySource, APPLY_CLASSES, SETTINGS_CLASSES } from "./agent-coolify.source";
+import { AgentCoolifySource, APPLY_CLASSES, PUSH_CLASSES, SETTINGS_CLASSES } from "./agent-coolify.source";
 import { AgentCoolifyClient } from "./agent-coolify.client";
 import { AgentSecretStore } from "./agent-secrets";
 import { planImport } from "../import-planner";
@@ -146,6 +146,25 @@ describe("AgentCoolifySource with the owner's consent: as complete as a read:sen
       expect(raw.members.ok).toBe(true); // what needs no secret is still read
     });
 
+    it("a Coolify with no scheduled task is not refused for want of that consent (nothing to read): a move is not stopped for it", async () => {
+      const port = fakePort({ granted: null, opened: OPENED });
+      const store = new AgentSecretStore(port, "srv-agent", "sess-1", "u1");
+      const read = secretsRead();
+      read.sections.set("scheduled_tasks", []);
+      const source = new AgentCoolifySource(new AgentCoolifyClient({ read: async () => read }, "srv-agent", { teamRef: "1" }), store);
+      const raw = await source.readSettings(new Set(["scheduledTasks"]));
+      expect(raw.scheduledTasks).toEqual({ ok: true, items: [] });
+    });
+
+    it("the S3 storages carry their opened key and secret when the consent covers them", async () => {
+      const m = make({ granted: [...T1, "s3"], opened: { ...OPENED, "s3:s3-off|key": "AKIA-CANARY", "s3:s3-off|secret": "SECRET-CANARY" } });
+      const raw = await m.source.readSettings(new Set(["storages"]));
+      expect(raw.storages).toMatchObject({ ok: true, items: [expect.objectContaining({ ref: "s3-off", accessKey: "AKIA-CANARY", secretKey: "SECRET-CANARY" })] });
+      // without the class they are not read
+      const none = await make().source.readSettings(new Set(["storages"]));
+      expect(JSON.stringify(none)).not.toMatch(/AKIA-CANARY|SECRET-CANARY/);
+    });
+
     it("reads only the classes of the sections asked for", async () => {
       const m = make({ granted: [...T1, "notification"] });
       await m.source.readSettings(new Set(["members", "tags"]));
@@ -189,8 +208,61 @@ describe("AgentCoolifySource with the owner's consent: as complete as a read:sen
     });
 
     it("the classes the apply and the settings import read are all offered by the consent card (the shared list)", () => {
-      for (const c of [...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat()]) expect(COOLIFY_IMPORT_READ_CLASSES).toContain(c);
-      for (const c of COOLIFY_IMPORT_READ_CLASSES) expect([...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat()]).toContain(c);
+      for (const c of [...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat(), ...PUSH_CLASSES]) expect(COOLIFY_IMPORT_READ_CLASSES).toContain(c);
+      for (const c of COOLIFY_IMPORT_READ_CLASSES) expect([...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat(), ...PUSH_CLASSES]).toContain(c);
+    });
+
+    it("deployment history: the build logs are read only with the consent to read values, and a failed read says so", async () => {
+      const read = () => {
+        const r = secretsRead();
+        const web = r.sections.get("applications")!.find((a) => a.uuid === "app-web")!;
+        r.sections.set("deployments", [
+          { id: 2, deployment_uuid: "dep-new", application_id: web.id, status: "finished", commit: "abcdef1", created_at: "2026-10-02T10:00:00Z", updated_at: "2026-10-02T10:01:00Z", logs_present: true },
+          { id: 1, deployment_uuid: "dep-old", application_id: web.id, status: "failed", created_at: "2026-10-01T10:00:00Z", logs_present: true },
+        ]);
+        return r;
+      };
+      const run = async (granted: any, logs: (ids: readonly string[]) => Promise<Map<string, string | null>>) => {
+        const asked: string[][] = [];
+        const port = fakePort({ granted, opened: OPENED });
+        const store = new AgentSecretStore(port, "srv-agent", "sess-1", "u1");
+        const client = new AgentCoolifyClient({ read: async () => read(), readDeployLogs: async (_s, ids) => (asked.push([...ids]), logs(ids)) }, "srv-agent", { teamRef: "1" });
+        return { asked, rows: await new AgentCoolifySource(client, store).fetchDeployHistory("app-web") };
+      };
+      const log = JSON.stringify([{ output: "Step 1/3 : FROM node:22", hidden: false }, { output: "internal helper", hidden: true }]);
+      const ok = await run([...T1], async () => new Map<string, string | null>([["dep-new", log], ["dep-old", null]]));
+      expect(ok.asked).toEqual([["dep-new", "dep-old"]]);
+      expect(ok.rows.map((r) => [r.ref, r.log ?? null, r.logMissing ?? null])).toEqual([["dep-new", "Step 1/3 : FROM node:22", null], ["dep-old", null, "too_large"]]);
+      const none = await run(null, async () => new Map());
+      expect(none.asked).toEqual([]);
+      expect(none.rows.every((r) => r.logMissing === "no_consent" && !r.log)).toBe(true);
+      const failed = await run([...T1], async () => Promise.reject(new Error("agent gone")));
+      expect(failed.rows.every((r) => r.logMissing === "unread")).toBe(true);
+    });
+
+    it("push-to-deploy: the webhook secret comes with the basic-auth class, the deploy key only with its own opt-in", async () => {
+      const read = () => {
+        const r = secretsRead();
+        const web = r.sections.get("applications")!.find((a) => a.uuid === "app-web")!;
+        web.manual_webhook_secret_github_present = true;
+        web.private_key_id = 31;
+        web.git_repository = "git@github.com:acme/web.git";
+        r.sections.set("private_keys", [{ id: 31, uuid: "pk-git", name: "deploy", team_id: 1, is_git_related: true, private_key_present: true }]);
+        return r;
+      };
+      const opened = { ...OPENED, "application:app-web|manual_webhook_secret_github": "CANARY-hook", "private_key:pk-git|private_key": "CANARY-KEY" };
+      const run = async (granted: any[]) => {
+        const port = fakePort({ granted, opened });
+        const store = new AgentSecretStore(port, "srv-agent", "sess-1", "u1");
+        const source = new AgentCoolifySource(new AgentCoolifyClient({ read: async () => read() }, "srv-agent", { teamRef: "1" }), store);
+        return { port, got: await source.fetchPushCredentials("app-web") };
+      };
+      const without = await run([...T1, "basic_auth"]);
+      expect(without.got).toEqual({ webhookSecret: "CANARY-hook" });
+      expect(without.port.calls.some((c) => c.classes.includes("deploy_key"))).toBe(false);
+      const withKey = await run([...T1, "basic_auth", "deploy_key"]);
+      expect(withKey.got).toEqual({ webhookSecret: "CANARY-hook", deployKey: "CANARY-KEY" });
+      expect(withKey.port.calls.find((c) => c.classes.includes("deploy_key"))?.refs).toEqual(["private_key:pk-git"]);
     });
 
     it("finishApply ends the consent of this run and forgets every value", async () => {

@@ -35,6 +35,8 @@ export interface SectionSpec {
   /** Constant keys added to every row (e.g. the database type). */
   literal?: Record<string, string>;
   limit: number;
+  /** Keep the NEWEST rows when the cap cuts (a history: its id grows with time); default is the stored order. */
+  newestFirst?: boolean;
 }
 
 /** Column names that look secret: reported as present-only unless allow-listed. */
@@ -80,7 +82,7 @@ export function buildSectionSql(spec: SectionSpec, opts: { probe?: boolean } = {
     // Soft delete: Coolify keeps removed servers, applications, services and databases with `deleted_at` set. Reading the
     // column through to_jsonb keeps one script valid for a table (or version) that has no such column.
     `  where (to_jsonb(t)->>'deleted_at') is null`,
-    `  order by to_jsonb(t)->>'id'`,
+    spec.newestFirst ? `  order by (case when (to_jsonb(t)->>'id') ~ '^[0-9]{1,18}$' then (to_jsonb(t)->>'id')::bigint end) desc nulls last` : `  order by to_jsonb(t)->>'id'`,
     `  limit ${limit}`,
     `) s;`,
   ].join("\n");

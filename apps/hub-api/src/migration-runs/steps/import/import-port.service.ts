@@ -3,7 +3,7 @@
  * {@link RunImportPort}) to the existing importer, executor, apps, databases, DNS and proxy-config services. It adds no
  * business logic: every call is made AS the run's actor and re-checks permissions inside the wrapped service.
  */
-import { ConflictException, Injectable } from "@nestjs/common";
+import { ConflictException, Injectable, Optional } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { AgentWsServer } from "../../../agent-gateway/agent-ws.server";
@@ -14,6 +14,8 @@ import { ProxyConfigService } from "../../../proxy-config/proxy-config.service";
 import { validateAcmeEmail } from "../../../deploy/panel-router";
 import { ImportExecutorService, type RollbackOptions } from "../../../importer/import-executor.service";
 import { ImporterService, type ImportPlanResponse } from "../../../importer/importer.service";
+import { ImportSettingsService, type RunSettingsReport } from "../../../importer/settings/import-settings.service";
+import { MoveHeldSettingsService, type HeldSettingsReport } from "../../../importer/settings/move-held-settings.service";
 import { ns, planImport } from "../../../importer/import-planner";
 import { validateServiceChoices } from "../../../importer/service-choices";
 import { buildServicePreview, serviceNameClashes } from "../../../importer/service-preview";
@@ -36,8 +38,11 @@ import { stable } from "../../core/run-logic";
 import { applyScope, hostOfItemRef, leftOutRefs, resolveScope, taskLeftOut } from "../../core/run-scope";
 import type { RunImportPort } from "../../core/run-ports";
 import { diskReadingOf } from "./baseline/host-class";
+import { imageRegistryHost, parsePullCheck, pullCheckScript, registryUrlHost } from "../../../importer/registry-host";
+import { outsideConsumersScript, parseOutsideConsumers, type OutsideConsumer } from "./baseline/outside-consumers";
 import type {
   DeploymentRef,
+  RegistryPull,
   ImportStepsPort,
   ServiceLink,
   OpSnapshot,
@@ -87,7 +92,49 @@ export class ImportPortService implements ImportStepsPort {
     private readonly agentWs: AgentWsServer,
     private readonly proxyConfig: ProxyConfigService,
     private readonly dns: DnsAutomationService,
+    @Optional() private readonly settings?: ImportSettingsService,
+    @Optional() private readonly held?: MoveHeldSettingsService,
   ) {}
+
+  /** The move's own settings carry (tasks and backups held until the switch, tags). Absent without the settings services. */
+  carrySettings(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind; opId: string }): Promise<RunSettingsReport> {
+    if (!this.settings) return Promise.resolve({ sections: [], ownerSections: [] });
+    return this.settings.carryForRun(userId, input);
+  }
+
+  /** The pull check of the plan's images on the server (the agent's docker client has no login) and the team's registry logins, by host. */
+  async registryPullCheck(_userId: string, input: { serverId: string; teamId: string; images: readonly string[] }): Promise<RegistryPull[]> {
+    const images = [...new Set(input.images)].slice(0, 100);
+    if (!images.length) return [];
+    const regs = await this.prisma.registry.findMany({ where: { teamId: input.teamId }, select: { url: true } });
+    const hosts = new Set(regs.map((r) => registryUrlHost(r.url)));
+    let states = new Map(images.map((i) => [i, "unknown" as const] as [string, "ok" | "auth" | "unknown"]));
+    try {
+      const r = await this.agentWs.sendCommand(input.serverId, pullCheckScript(images), "deploy", 30_000 + images.length * 30_000);
+      states = parsePullCheck(r.output ?? "", images);
+    } catch {
+      /* unreadable: every image stays unknown, never ok */
+    }
+    return images.map((image) => ({ image, registry: imageRegistryHost(image), state: states.get(image) ?? "unknown", teamLogin: hosts.has(imageRegistryHost(image)) }));
+  }
+
+  /** Who else on the server reaches a moved database by its source name (see outside-consumers). Read-only; names only. */
+  async outsideConsumers(_userId: string, input: { serverId: string; dbUuids: readonly string[]; movedUuids: readonly string[] }): Promise<OutsideConsumer[] | null> {
+    try {
+      const r = await this.agentWs.sendCommand(input.serverId, outsideConsumersScript(input.dbUuids, input.movedUuids), "deploy", 90_000);
+      return parseOutsideConsumers(r.output ?? "", input.dbUuids);
+    } catch {
+      return null;
+    }
+  }
+
+  releaseHeldSettings(userId: string, opId: string): Promise<HeldSettingsReport> {
+    return this.held ? this.held.release(userId, opId) : Promise.resolve({ tasks: 0, backups: 0, failed: 0 });
+  }
+
+  reholdSettings(userId: string, opId: string): Promise<HeldSettingsReport> {
+    return this.held ? this.held.rehold(userId, opId) : Promise.resolve({ tasks: 0, backups: 0, failed: 0 });
+  }
 
   async sessionState(userId: string, sessionId: string | null): Promise<SessionState> {
     if (!sessionId) return "missing";

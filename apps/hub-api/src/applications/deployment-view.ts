@@ -163,3 +163,22 @@ export const DeploymentDetailSchema = DeploymentRowSchema.extend({
   actor: z.object({ kind: z.enum(["user", "webhook", "preview", "rollout", "system", "unknown"]), name: z.string().nullable() }),
   note: z.enum(["interrupted", "recovering", "auto_rollback", "cancelled"]).nullable(),
 });
+
+/** One past deployment of the source platform a move kept (read-only history; its build log is read on its own, see the log route). */
+export const ArchivedDeploymentLogSchema = z.object({ log: z.string(), logCut: z.boolean() });
+export const ArchivedDeploymentRowSchema = z.object({
+  id: z.string(),
+  source: z.string(),
+  status: z.string(),
+  commitSha: z.string().nullable(),
+  commitMessage: z.string().nullable(),
+  trigger: z.string().nullable(),
+  pullRequest: z.number().nullable(),
+  startedAt: z.date(),
+  finishedAt: z.date().nullable(),
+  /** A build log was kept (read it with the log route). */
+  hasLog: z.boolean(),
+  /** Only the newest part of a long log was kept. */
+  logCut: z.boolean(),
+});
+export type ArchivedDeploymentRow = z.infer<typeof ArchivedDeploymentRowSchema>;

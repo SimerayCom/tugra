@@ -32,7 +32,7 @@ import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.intercept
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { SetTagsSchema, type SetTagsInput } from "../common/tags";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
-import { DeploymentDetailSchema, DeploymentRowSchema } from "./deployment-view";
+import { ArchivedDeploymentLogSchema, ArchivedDeploymentRowSchema, DeploymentDetailSchema, DeploymentRowSchema } from "./deployment-view";
 import { ApplicationsService, AppViewSchema, CloneAppResultSchema, GitSshKeyResultSchema, DomainViewSchema } from "./applications.service";
 import { ImageUpdateCheckResultSchema } from "./image-update";
 import { ComposePreviewResultSchema } from "../deploy/compose-preview";
@@ -227,6 +227,21 @@ export class ApplicationsController {
   deployments(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("slim") slim?: string) {
     // ?slim=1 omits each row's `logs` (the panel's list view; the detail endpoint serves one row's full log).
     return this.apps.deployments(user.userId, id, { slim: slim === "1" || slim === "true" });
+  }
+
+  // The source platform's deployment history a move kept (no log text in the list: readable with the plain read scope).
+  @Get(":id/archived-deployments")
+  @RequireScopes("read")
+  @ApiZodResponse(ArchivedDeploymentRowSchema, { isArray: true })
+  archivedDeployments(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.apps.archivedDeployments(user.userId, id);
+  }
+
+  @Get(":id/archived-deployments/:depId/log")
+  @RequireScopes("read:secrets") // a kept build log may contain secrets, like Tugra's own
+  @ApiZodResponse(ArchivedDeploymentLogSchema)
+  archivedDeploymentLog(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
+    return this.apps.archivedDeploymentLog(user.userId, id, depId);
   }
 
   @Post(":id/deployments/:depId/analyze")

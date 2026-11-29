@@ -8,6 +8,7 @@ const baseRaw = (over: Partial<RawSettings> = {}): RawSettings => ({
   notifications: unavailable,
   sharedVariables: unavailable,
   storages: unavailable,
+  backups: unavailable,
   scheduledTasks: unavailable,
   serverSettings: unavailable,
   tags: unavailable,
@@ -31,7 +32,7 @@ const find = (plan: ReturnType<typeof buildSettingsPlan>, id: string) => plan.se
 describe("buildSettingsPlan", () => {
   it("marks every section unavailable (with the reason) and offers nothing when the API has none of it", () => {
     const plan = buildSettingsPlan(baseRaw(), ctx());
-    expect(plan.sections).toHaveLength(7);
+    expect(plan.sections).toHaveLength(8);
     expect(plan.sections.every((s) => !s.available && s.reason === "not_exposed" && s.entries.length === 0)).toBe(true);
     expect(plan.planned.size).toBe(0);
   });
@@ -134,9 +135,9 @@ describe("buildSettingsPlan", () => {
   it("scheduled tasks: need an import operation, the imported app, and a valid schedule; the command is never shown", () => {
     const t = (ref: string, over = {}) => ({ resourceKind: "application" as const, resourceRef: "app-1", resourceName: "web", ref, name: ref, command: "rm -rf /secret-command", frequency: "daily", enabled: true, ...over });
     const raw = baseRaw({ scheduledTasks: { ok: true, items: [t("a"), t("b", { frequency: "whenever" }), t("c", { resourceRef: "app-9" }), t("d", { container: "web" })] } });
-    expect(buildSettingsPlan(raw, ctx()).sections[3].entries.every((e) => e.blocked === "needs_import")).toBe(true);
+    expect(buildSettingsPlan(raw, ctx()).sections[4].entries.every((e) => e.blocked === "needs_import")).toBe(true);
     const plan = buildSettingsPlan(raw, ctx({ hasOperation: true, imported: new Map([["app-1", { kind: "application", id: "tugra-app-1" }]]), taskKeys: new Set([taskKey("tugra-app-1", "d", "rm -rf /secret-command")]) }));
-    expect(plan.sections[3].entries.map((e) => e.blocked ?? "ok")).toEqual(["ok", "invalid_schedule", "app_not_imported", "exists"]);
+    expect(plan.sections[4].entries.map((e) => e.blocked ?? "ok")).toEqual(["ok", "invalid_schedule", "app_not_imported", "exists"]);
     expect(plan.planned.get("task:app-1:a")).toMatchObject({ section: "scheduledTasks", appId: "tugra-app-1", cron: "0 0 * * *" });
     expect(JSON.stringify(plan.sections)).not.toContain("secret-command");
     // the source keeps running the same task until cutover: warned about and never pre-selected
@@ -155,7 +156,7 @@ describe("buildSettingsPlan", () => {
 
   it("tags: only tags that reach an imported resource are offered", () => {
     const raw = baseRaw({ tags: { ok: true, items: [{ name: "Prod Env", resources: [{ kind: "application", ref: "app-1", name: "web" }, { kind: "database", ref: "db-9", name: "x" }] }, { name: "lonely", resources: [{ kind: "application", ref: "app-7", name: "y" }] }] } });
-    expect(buildSettingsPlan(raw, ctx()).sections[5].entries.every((e) => e.blocked === "needs_import")).toBe(true);
+    expect(buildSettingsPlan(raw, ctx()).sections[6].entries.every((e) => e.blocked === "needs_import")).toBe(true);
     const plan = buildSettingsPlan(raw, ctx({ hasOperation: true, imported: new Map([["app-1", { kind: "application", id: "A" }]]) }));
     expect(find(plan, "tag:Prod Env")).toMatchObject({ selectable: true, detail: { resources: 2, imported: 1 } });
     expect(find(plan, "tag:Prod Env").notes[0]).toMatchObject({ code: "tag_normalized", params: { as: "prod-env" } });
@@ -164,8 +165,8 @@ describe("buildSettingsPlan", () => {
 
   it("members: never preselected, skip self and existing members, flag owners", () => {
     const plan = buildSettingsPlan(baseRaw({ members: { ok: true, items: [{ email: "me@example.com", name: "Me" }, { email: "in@example.com", name: "In" }, { email: "new@example.com", name: "New", role: "owner" }, { email: "p@example.com", name: "P" }] } }), ctx({ memberEmails: new Set(["in@example.com"]), pendingInviteEmails: new Set(["p@example.com"]) }));
-    expect(plan.sections[6].entries.map((e) => e.blocked ?? "ok")).toEqual(["self", "exists", "ok", "ok"]);
-    expect(plan.sections[6].entries.every((e) => !e.defaultSelected)).toBe(true);
+    expect(plan.sections[7].entries.map((e) => e.blocked ?? "ok")).toEqual(["self", "exists", "ok", "ok"]);
+    expect(plan.sections[7].entries.every((e) => !e.defaultSelected)).toBe(true);
     expect(find(plan, "member:new@example.com")).toMatchObject({ needs: ["role"], detail: { suggestedRole: "ADMIN" } });
     expect(find(plan, "member:new@example.com").notes.map((n) => n.code)).toContain("owner_not_carried");
     expect(find(plan, "member:p@example.com").notes.map((n) => n.code)).toContain("invite_pending");
@@ -173,6 +174,80 @@ describe("buildSettingsPlan", () => {
 
   it("keeps the partial flag of a section that was only partly readable", () => {
     const plan = buildSettingsPlan(baseRaw({ tags: { ok: true, items: [], partial: true } }), ctx());
-    expect(plan.sections[5]).toMatchObject({ available: true, partial: true });
+    expect(plan.sections[6]).toMatchObject({ available: true, partial: true });
+  });
+});
+
+describe("buildSettingsPlan: what a move keeps running", () => {
+  const imported = new Map<string, { kind: "application" | "database"; id: string }>([
+    ["app-1", { kind: "application", id: "A1" }],
+    ["db-1", { kind: "database", id: "D1" }],
+  ]);
+  const task = { resourceKind: "service" as const, resourceRef: "app-1", resourceName: "stack", ref: "t1", name: "nightly", command: "php artisan x", frequency: "0 3 * * *", enabled: true };
+
+  it("a task keeps its server's time zone and its compose service, and inside a move it is held until the switch and pre-selected", () => {
+    const raw = baseRaw({ scheduledTasks: { ok: true, items: [{ ...task, container: "worker", timezone: "Europe/Istanbul" }] } });
+    const plan = buildSettingsPlan(raw, ctx({ hasOperation: true, imported, holdUntilSwitch: true }));
+    const e = find(plan, "task:app-1:t1");
+    expect(e).toMatchObject({ selectable: true, defaultSelected: true, detail: { timezone: "Europe/Istanbul", container: "worker" } });
+    expect(e.notes.map((n) => n.code)).toEqual(expect.arrayContaining(["container_carried", "timezone_carried", "held_until_switch"]));
+    expect(e.notes.map((n) => n.code)).not.toContain("double_run");
+    expect(plan.planned.get("task:app-1:t1")).toMatchObject({ timezone: "Europe/Istanbul", hold: true, task: { container: "worker" } });
+  });
+
+  it("outside a move a task is not pre-selected (it would run twice) and an unknown zone is said, never guessed", () => {
+    const plan = buildSettingsPlan(baseRaw({ scheduledTasks: { ok: true, items: [{ ...task, timezone: "Mars/Olympus" }] } }), ctx({ hasOperation: true, imported }));
+    const e = find(plan, "task:app-1:t1");
+    expect(e.defaultSelected).toBe(false);
+    expect(e.notes.map((n) => n.code)).toEqual(expect.arrayContaining(["timezone_unknown", "double_run"]));
+    expect(plan.planned.get("task:app-1:t1")).not.toHaveProperty("timezone");
+  });
+
+  const storage = { ref: "s3-a", name: "offsite", type: "s3", endpoint: "https://s3.example.com", bucket: "bk", region: "eu", skipTlsVerification: false };
+  const backup = { databaseRef: "db-1", databaseName: "web-db", ref: "b1", frequency: "daily", enabled: true, retention: 14, saveS3: true, storageRef: "s3-a" };
+
+  it("a database's backup schedule is carried (pre-selected) with the storage it uploads to", () => {
+    const raw = baseRaw({ storages: { ok: true, items: [storage] }, backups: { ok: true, items: [backup] } });
+    const plan = buildSettingsPlan(raw, ctx({ hasOperation: true, imported, holdUntilSwitch: true }));
+    const e = find(plan, "backup:db-1:b1");
+    expect(e).toMatchObject({ section: "backups", selectable: true, defaultSelected: true, detail: { schedule: "0 0 * * *", retention: 14, storage: "offsite" } });
+    expect(e.notes.map((n) => n.code)).toEqual(expect.arrayContaining(["s3_carry_storage", "held_until_switch"]));
+    expect(plan.planned.get("backup:db-1:b1")).toMatchObject({ databaseId: "D1", cron: "0 0 * * *", storageEntryId: "storage:s3-a", hold: true });
+    // the storage that holds the backups says so
+    expect(find(plan, "storage:s3-a").notes.map((n) => n.code)).toContain("used_by_backups");
+  });
+
+  it("a backup the source also prunes by age says that Tugra keeps a number of copies only, with that number; its zone is named", () => {
+    const raw = baseRaw({ backups: { ok: true, items: [{ ...backup, saveS3: false, retentionDays: 7, timezone: "Europe/Istanbul" }] } });
+    const e = find(buildSettingsPlan(raw, ctx({ hasOperation: true, imported, holdUntilSwitch: true })), "backup:db-1:b1");
+    expect(e.notes).toEqual(expect.arrayContaining([{ level: "warn", code: "backup_retention_days", params: { days: 7, copies: 14 } }, { level: "warn", code: "backup_timezone", params: { timezone: "Europe/Istanbul" } }]));
+    const plain = find(buildSettingsPlan(baseRaw({ backups: { ok: true, items: [{ ...backup, saveS3: false }] } }), ctx({ hasOperation: true, imported })), "backup:db-1:b1");
+    expect(plain.notes.map((n) => n.code)).not.toContain("backup_retention_days");
+  });
+
+  it("a backup uploads to the destination Tugra already has for that bucket; one schedule per database; not imported = blocked", () => {
+    const raw = baseRaw({ storages: { ok: true, items: [storage] }, backups: { ok: true, items: [backup, { ...backup, ref: "b2" }, { ...backup, databaseRef: "db-9", ref: "b3" }] } });
+    const plan = buildSettingsPlan(raw, ctx({ hasOperation: true, imported, destinationIdsByKey: new Map([[destinationKey(storage.endpoint, storage.bucket), "dest-7"]]) }));
+    expect(plan.planned.get("backup:db-1:b1")).toMatchObject({ destinationId: "dest-7" });
+    expect(find(plan, "backup:db-1:b2").blocked).toBe("one_schedule_per_database");
+    expect(find(plan, "backup:db-9:b3").blocked).toBe("database_not_imported");
+    expect(buildSettingsPlan(raw, ctx()).sections[3].entries.every((x) => x.blocked === "needs_import")).toBe(true);
+  });
+
+  it("a schedule already carried is 'exists', but one carried without its upload target can be completed", () => {
+    const raw = baseRaw({ storages: { ok: true, items: [storage] }, backups: { ok: true, items: [backup] } });
+    const done = buildSettingsPlan(raw, ctx({ hasOperation: true, imported, databaseBackups: new Map([["D1", { cron: "0 0 * * *", destinationId: "dest-7" }]]) }));
+    expect(find(done, "backup:db-1:b1").blocked).toBe("exists");
+    const half = buildSettingsPlan(raw, ctx({ hasOperation: true, imported, databaseBackups: new Map([["D1", { cron: "0 0 * * *", destinationId: null }]]) }));
+    expect(find(half, "backup:db-1:b1").selectable).toBe(true);
+  });
+
+  it("a storage whose key and secret the sealed read opened needs nothing typed, and the preview never shows them", () => {
+    const raw = baseRaw({ storages: { ok: true, items: [{ ...storage, accessKey: "AKIA-CANARY", secretKey: "SECRET-CANARY" }] } });
+    const plan = buildSettingsPlan(raw, ctx());
+    const e = find(plan, "storage:s3-a");
+    expect(e.needs).toBeUndefined();
+    expect(e.notes.map((n) => n.code)).toContain("credentials_carried");
+    expect(JSON.stringify(plan.sections)).not.toMatch(/AKIA-CANARY|SECRET-CANARY/);
   });
 });

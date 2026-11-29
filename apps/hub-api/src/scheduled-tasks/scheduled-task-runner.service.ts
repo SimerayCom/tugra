@@ -4,6 +4,7 @@ import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { containerName } from "../deploy/deploy-script";
+import { composeProject } from "../deploy/compose-script";
 
 const TASK_TIMEOUT_MS = 300_000;
 const OUTPUT_TAIL = 16_384; // cap stored run output (arbitrary command stdout) to the last 16 KB
@@ -18,6 +19,29 @@ function sanitizeOutput(raw: string): string {
     .slice(-OUTPUT_TAIL)
     .replace(/\u0000/g, "")
     .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "�");
+}
+
+/** A compose service name a task may name (the DTO checks it too): letters, digits, `.`, `_`, `-`. */
+export const TASK_CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
+
+/**
+ * The command that runs a task. A plain app runs it in its one container. A compose stack (a moved Coolify service or compose app) runs
+ * it in the running container of the named compose service, found by the stack's compose labels (an adopted stack keeps the project
+ * name it ran under); with no service named the stack must have exactly one running container, as the source required.
+ */
+export function taskExecCommand(app: { id: string; source?: string | null; composeAdopt?: unknown }, task: { command: string; container?: string | null }): string {
+  const run = `sh -c ${shq(task.command)}`;
+  if (app.source !== "COMPOSE") return `docker exec ${containerName(app)} ${run}`;
+  const filters = [`--filter ${shq(`label=com.docker.compose.project=${composeProject(app)}`)}`];
+  const service = task.container && TASK_CONTAINER_RE.test(task.container) ? task.container : null;
+  if (service) filters.push(`--filter ${shq(`label=com.docker.compose.service=${service}`)}`);
+  const what = service ? `service ${service}` : "this stack";
+  return [
+    `c=$(docker ps -q ${filters.join(" ")})`,
+    `[ -n "$c" ] || { echo ${shq(`no running container for ${what}`)} >&2; exit 125; }`,
+    `[ "$(printf '%s\\n' "$c" | wc -l)" -eq 1 ] || { echo ${shq(`more than one running container for ${what}: name the compose service the task runs in`)} >&2; exit 125; }`,
+    `docker exec "$c" ${run}`,
+  ].join("; ");
 }
 
 /** Runs a scheduled task inside the app's container via the agent. */
@@ -64,7 +88,7 @@ export class ScheduledTaskRunnerService implements OnApplicationBootstrap {
     if (!task) return;
     if (!task.enabled && !opts.force) return;
     const app = task.application;
-    const cmd = `docker exec ${containerName(app)} sh -c ${shq(task.command)}`;
+    const cmd = taskExecCommand(app, task);
 
     // Record this run for the history view. Best-effort: a history-write failure must never stop the task
     // from running, so a null row just means this run isn't recorded.

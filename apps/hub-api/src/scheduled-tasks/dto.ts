@@ -13,12 +13,28 @@ const cron = z
 // can't wedge a run for hours (mirrors the healthcheck timing caps).
 const timeoutSec = z.number().int().min(1).max(3600).nullable().optional();
 
+/** An IANA time zone name the runtime knows (`Europe/Istanbul`, `UTC`). */
+export function isTimeZone(v: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: v });
+    return true;
+  } catch {
+    return false;
+  }
+}
+// The zone the cron is read in; null clears it back to the hub's own zone.
+const timezone = z.string().min(1).max(64).refine(isTimeZone, "not a known time zone").nullable().optional();
+// The compose service a stack's task runs in; null = the app's own (single) container.
+const container = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/, "must be a compose service name").nullable().optional();
+
 export const CreateTaskSchema = z.object({
   name: z.string().min(1).max(80),
   schedule: cron,
   command: z.string().min(1),
   enabled: z.boolean().optional(),
   timeoutSec,
+  timezone,
+  container,
 });
 export type CreateTaskInput = z.infer<typeof CreateTaskSchema>;
 
@@ -28,5 +44,7 @@ export const UpdateTaskSchema = z.object({
   command: z.string().min(1).optional(),
   enabled: z.boolean().optional(),
   timeoutSec,
+  timezone,
+  container,
 });
 export type UpdateTaskInput = z.infer<typeof UpdateTaskSchema>;

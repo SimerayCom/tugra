@@ -87,6 +87,36 @@ describe("CUTOVER hands an in-place run to the in-place engine and nothing else"
   });
 });
 
+describe("CUTOVER of an in-place run names, per git app, that pushes still reach Coolify's webhook", () => {
+  const swappedState: RunTakeoverState = { ...tested, status: "SWAPPED", items: [...tested.items, { itemRef: "app:s:left", name: "left", buildMode: "reuse-image", skipped: true, domains: [] } as never] };
+  const rig = (state: RunTakeoverState) => {
+    const h = bare(CutoverHandler) as unknown as Record<string, unknown>;
+    const gitWebhookApps = jest.fn(async (ids: readonly string[]) => ids.map((id) => ({ appId: id, name: id === "a-web" ? "web" : "left", kind: "github-app" as const, repo: "example.test/org/web", sourceId: "src1", autoDeploy: true })));
+    h.inplace = { state: jest.fn(async () => state) };
+    h.cutover = { view: async () => ({ entries: [], servers: [], run: null }) };
+    h.world = { opApps: async () => [{ appId: "a-web", itemRef: "app:s:web" }, { appId: "a-left", itemRef: "app:s:left" }], serverFacts: async () => null, getSwap: async () => null, gitWebhookApps, hubPublicUrl: () => "https://hub.example.test" };
+    h.webhookGuided = new Set<string>();
+    return { h: h as unknown as CutoverHandler, gitWebhookApps };
+  };
+  it("once the swap is made: the taken-over apps only (not one left with Coolify), said once as a warning event", async () => {
+    const { h, gitWebhookApps } = rig(swappedState);
+    const { ctx, events } = makeCtx({ key: "CUTOVER", run: inPlaceRun() });
+    const obs = await h.observe(ctx);
+    expect(gitWebhookApps).toHaveBeenCalledWith(["a-web"]);
+    expect(obs.webhooks.map((w) => w.name)).toEqual(["web"]);
+    const ev = events.filter((e) => e.code === "cutover.webhooks-repoint-inplace");
+    expect(ev).toHaveLength(1);
+    expect(ev[0].level).toBe("warn");
+  });
+  it("before the swap nothing is read or said (Coolify still serves)", async () => {
+    const { h, gitWebhookApps } = rig(tested);
+    const { ctx, events } = makeCtx({ key: "CUTOVER", run: inPlaceRun() });
+    await h.observe(ctx);
+    expect(gitWebhookApps).not.toHaveBeenCalled();
+    expect(events.some((e) => String(e.code).startsWith("cutover.webhooks-repoint"))).toBe(false);
+  });
+});
+
 describe("DEPLOY_DARK hands an in-place run to the in-place engine: no build, no database, no service is started", () => {
   const port = { target: jest.fn(async () => ({ agentOnline: true })), opSnapshot: jest.fn() };
   const state = jest.fn(async () => tested);
