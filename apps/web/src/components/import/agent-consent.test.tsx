@@ -37,18 +37,22 @@ describe("AgentConsentCard", () => {
     expect((screen.getByRole("checkbox", { name: /Environment variables/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText("1240 found")).toBeTruthy();
     expect((screen.getByRole("checkbox", { name: /Notification tokens/ }) as HTMLInputElement).checked).toBe(false);
-    expect(screen.getAllByText("Off by default").length).toBe(1);
+    // notification tokens and deploy keys (the key an SSH repository already trusts) are opt-in
+    expect(screen.getAllByText("Off by default").length).toBe(2);
+    expect((screen.getByRole("checkbox", { name: /Deploy keys/ }) as HTMLInputElement).checked).toBe(false);
     expect(screen.getByText(/Never read: the Coolify encryption key/)).toBeTruthy();
   });
 
-  it("offers only what the import reads: a class with no reader is listed as not used yet, unticked and cannot be ticked (no promise of deploy keys)", () => {
+  it("offers only what the import reads: a class with no reader is listed as not used yet, unticked and cannot be ticked (no promise of Git app keys)", () => {
     mount({ secretCounts: { env: 1, s3: 2, basic_auth: 3 } });
-    for (const c of [/Git app private keys/, /Deploy keys/]) {
+    for (const c of [/Git app private keys/]) {
       const box = screen.getByRole("checkbox", { name: c }) as HTMLInputElement;
       expect(box.checked).toBe(false);
       expect(box.disabled).toBe(true);
     }
-    expect(screen.getAllByText("Not read by the import yet").length).toBe(2);
+    expect(screen.getAllByText("Not read by the import yet").length).toBe(1);
+    // deploy keys are read when ticked (opt-in), so the box can be ticked
+    expect((screen.getByRole("checkbox", { name: /Deploy keys/ }) as HTMLInputElement).disabled).toBe(false);
     // S3 storage keys are read: a move recreates the storages its database backups upload to
     for (const c of [/Environment variables/, /Shared variables/, /Database credentials/, /Basic-auth passwords/, /Compose files/, /Scheduled task commands/, /S3 storage keys/]) expect((screen.getByRole("checkbox", { name: c }) as HTMLInputElement).checked).toBe(true);
   });
@@ -89,7 +93,7 @@ describe("AgentConsentCard", () => {
     expect(body).toMatchObject({ serverId: "s0", confirm: "coolify-host", importSessionId: "sess-1" });
     expect(body).not.toHaveProperty("hours");
     expect(body.classes).toEqual(expect.arrayContaining(["env", "notification", "s3"]));
-    for (const unread of ["git_app_key", "deploy_key"]) expect(body.classes).not.toContain(unread);
+    for (const unread of ["git_app_key", "deploy_key"]) expect(body.classes).not.toContain(unread); // deploy keys stay off unless ticked
     await screen.findByText("Secret values are allowed for this import");
     expect(screen.getByText("Allowed")).toBeTruthy();
     expect(screen.getByText(/This permission ends when the import is finished, when this connection ends/)).toBeTruthy();

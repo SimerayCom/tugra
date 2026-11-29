@@ -946,6 +946,8 @@ export class ImportExecutorService {
       const history = await this.archiveHistory(source, sourceKind, app, created.id);
       // A registry image pulls with the team's login for that registry when the team has one (the source server was logged in to it).
       const pullLogin = await this.linkPullRegistry(userId, created.id, app);
+      // Push-to-deploy keeps what the repository trusts: the deploy key already on it and its webhook's secret. Never throws.
+      const push = await this.carryPushCredentials(userId, created.id, app, source);
       // Surface a declare FAILURE or skipped mounts on the task itself (the view renders `output` as the task
       // message) — otherwise a silently-empty app contradicts the plan's "a volume is declared" promise. A clean
       // declare (or a no-volume app) leaves `output` unset, so those rows stay byte-identical to before.
@@ -962,11 +964,12 @@ export class ImportExecutorService {
       const flagNote = flagWarnings.length ? `env flags not carried: ${flagWarnings.join("; ")}` : undefined;
       const notCarriedKeys = [...unresolvedKeys, ...droppedInvalid.filter((k) => !unresolvedKeys.includes(k))];
       const envNote = notCarriedKeys.length ? `env not carried (acknowledged): ${keyList(notCarriedKeys, 20)}` : undefined;
-      const git = link ? await this.gitOutcome(created.id, link) : undefined;
+      const git = link ? await this.gitOutcome(created.id, link, push.deployKey) : undefined;
       const aliasNote = alias && !alias.applied ? `container alias not applied: ${alias.reason}` : undefined;
       const historyNote = history.failed ? "deployment history could not be read from the source" : undefined;
       const pullNote = pullLogin === "failed" ? "the team's registry login could not be set on this app: set it in the app's credentials" : undefined;
-      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, historyNote, pullNote].filter(Boolean).join("; ") || undefined;
+      const pushNote = push.webhookSecret ? "push webhook: the secret is kept; in the repository's webhook settings change only the URL to this app's deploy webhook (app → Git)" : undefined;
+      const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, historyNote, pullNote, pushNote].filter(Boolean).join("; ") || undefined;
       await this.prisma.bulkTask.update({
         where: { id: taskId },
         data: {
@@ -974,7 +977,7 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}), ...(push.webhookSecret || push.deployKey ? { push: { webhookSecret: push.webhookSecret, deployKey: push.deployKey } } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
@@ -1011,6 +1014,23 @@ export class ImportExecutorService {
       return { kept: r.count, failed: false };
     } catch {
       return { kept: 0, failed: true };
+    }
+  }
+
+  /**
+   * Keep what the app's repository already trusts for push-to-deploy (see ImportSource.fetchPushCredentials): the webhook secret, so the
+   * repository's webhook only needs the new URL, and (opt-in) the deploy key, so an SSH repository clones with the key that is already on
+   * it. Only for a git app. The values go source -> setter -> encrypted column; the result is two booleans. NEVER throws.
+   */
+  private async carryPushCredentials(userId: string, appId: string, app: ForeignApp, source: ImportSource): Promise<{ webhookSecret: boolean; deployKey: boolean }> {
+    if (!source.fetchPushCredentials || !app.git?.url) return { webhookSecret: false, deployKey: false };
+    try {
+      const creds = await source.fetchPushCredentials(app.sourceRef);
+      if (!creds?.webhookSecret && !creds?.deployKey) return { webhookSecret: false, deployKey: false };
+      const r = await this.apps.adoptPushCredentials(userId, appId, creds);
+      return { webhookSecret: r.webhookSecret, deployKey: !!r.deployKey };
+    } catch {
+      return { webhookSecret: false, deployKey: false };
     }
   }
 
@@ -1113,8 +1133,8 @@ export class ImportExecutorService {
 
   /** The per-task git outcome (status + source NAME + the app's PUBLIC deploy key) and its note. Never a credential.
    *  Best-effort: a failed deploy-key read degrades the note, it never throws (the app row already exists). */
-  private async gitOutcome(appId: string, link: GitLinkRow): Promise<{ result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string }; note: string }> {
-    const result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string } = { status: link.status };
+  private async gitOutcome(appId: string, link: GitLinkRow, keyCarried = false): Promise<{ result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string; deployKeyCarried?: boolean }; note: string }> {
+    const result: { status: GitLinkRow["status"]; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string; deployKeyCarried?: boolean } = { status: link.status };
     if (link.sourceName) result.sourceName = link.sourceName;
     if (link.rewriteUrl) result.rewritten = true;
     if (link.status === "linked") return { result, note: `git: linked to "${link.sourceName ?? "source"}"${link.rewriteUrl ? " (ssh URL converted to https)" : ""}` };
@@ -1128,6 +1148,8 @@ export class ImportExecutorService {
         pub = undefined;
       }
       if (pub) result.deployKeyPublic = pub;
+      // the source's own deploy key was kept: the repository already trusts it, nothing to add
+      if (keyCarried) return { result: { ...result, deployKeyCarried: true }, note: "git: SSH repository, cloned with the deploy key the source used (already on the repository)" };
       return { result, note: pub ? `git: SSH deploy key generated - add this PUBLIC key to the repo: ${pub}` : "git: SSH deploy key generated - copy its public key from the app's Git settings and add it to the repo" };
     }
     return { result, note: `git: NOT LINKED (${link.status}) - a private repo will fail its first clone; connect a GitHub source then use Re-check` };
@@ -2691,14 +2713,15 @@ function readNameList(v: unknown, cap = 50): string[] | undefined {
 
 const GIT_STATUSES = new Set(["linked", "public_ok", "needs_source", "ambiguous", "ssh_deploy_key", "unsupported_host", "unknown"]);
 /** Defensively read a task's persisted git outcome (status + source NAME + the PUBLIC deploy key only). */
-function readGitResult(v: unknown): { status: string; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string } | undefined {
+function readGitResult(v: unknown): { status: string; sourceName?: string; rewritten?: boolean; deployKeyPublic?: string; deployKeyCarried?: boolean } | undefined {
   if (!v || typeof v !== "object") return undefined;
-  const r = v as { status?: unknown; sourceName?: unknown; rewritten?: unknown; deployKeyPublic?: unknown };
+  const r = v as { status?: unknown; sourceName?: unknown; rewritten?: unknown; deployKeyPublic?: unknown; deployKeyCarried?: unknown };
   if (typeof r.status !== "string" || !GIT_STATUSES.has(r.status)) return undefined;
   return {
     status: r.status,
     ...(typeof r.sourceName === "string" ? { sourceName: r.sourceName.slice(0, 120) } : {}),
     ...(r.rewritten === true ? { rewritten: true } : {}),
+    ...(r.deployKeyCarried === true ? { deployKeyCarried: true } : {}),
     ...(typeof r.deployKeyPublic === "string" && /^ssh-[a-z0-9-]+ [A-Za-z0-9+/=]+/.test(r.deployKeyPublic) ? { deployKeyPublic: r.deployKeyPublic.slice(0, 600) } : {}),
   };
 }

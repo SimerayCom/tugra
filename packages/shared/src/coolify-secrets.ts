@@ -33,7 +33,9 @@ export const COOLIFY_SECRET_TIER: Readonly<Record<CoolifySecretClass, CoolifySec
  */
 export const COOLIFY_IMPORT_APPLY_CLASSES: readonly CoolifySecretClass[] = ["env", "shared_env", "service_compose", "db_credentials", "basic_auth"];
 export const COOLIFY_IMPORT_SETTINGS_CLASSES: readonly CoolifySecretClass[] = ["notification", "task_command", "s3"];
-export const COOLIFY_IMPORT_READ_CLASSES: readonly CoolifySecretClass[] = [...COOLIFY_IMPORT_APPLY_CLASSES, ...COOLIFY_IMPORT_SETTINGS_CLASSES];
+/** Opt-in (tier 2): the deploy key of an SSH repository, so the moved app clones with the key the repository already trusts. Without it a new key is made. */
+export const COOLIFY_IMPORT_PUSH_CLASSES: readonly CoolifySecretClass[] = ["deploy_key"];
+export const COOLIFY_IMPORT_READ_CLASSES: readonly CoolifySecretClass[] = [...COOLIFY_IMPORT_APPLY_CLASSES, ...COOLIFY_IMPORT_SETTINGS_CLASSES, ...COOLIFY_IMPORT_PUSH_CLASSES];
 
 /** Fixed codes the agent puts on the wire for one value it could not hand over. Never a message, never a value. */
 export const COOLIFY_SECRET_WIRE_CODES = ["ok", "bad_mac", "bad_payload", "no_key", "key_prev", "unsupported_cipher", "unsupported_serialization", "column_missing", "too_large"] as const;

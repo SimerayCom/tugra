@@ -92,10 +92,12 @@ var kindTables = map[string][]Table{
 		{Col: "pre_deployment_command", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
 		{Col: "post_deployment_command", Class: ClassServiceYAML, Form: FormPlain, Optional: true},
 		{Col: "http_basic_auth_password", Class: ClassBasicAuth, Form: FormString},
-		{Col: "manual_webhook_secret_github", Class: ClassBasicAuth, Form: FormString},
-		{Col: "manual_webhook_secret_gitlab", Class: ClassBasicAuth, Form: FormString},
-		{Col: "manual_webhook_secret_bitbucket", Class: ClassBasicAuth, Form: FormString},
-		{Col: "manual_webhook_secret_gitea", Class: ClassBasicAuth, Form: FormString},
+		// The manual push webhook secrets: encrypted only since Coolify's 2026-04 backfill, so an older row may still be readable as it is.
+		// The gitea column is newer than the others (a version without it answers column_missing for that field only).
+		{Col: "manual_webhook_secret_github", Class: ClassBasicAuth, Form: FormString, PlainOK: true},
+		{Col: "manual_webhook_secret_gitlab", Class: ClassBasicAuth, Form: FormString, PlainOK: true},
+		{Col: "manual_webhook_secret_bitbucket", Class: ClassBasicAuth, Form: FormString, PlainOK: true, Optional: true},
+		{Col: "manual_webhook_secret_gitea", Class: ClassBasicAuth, Form: FormString, PlainOK: true, Optional: true},
 		{Col: "git_https_password", Class: ClassGitAppKey, Form: FormString},
 	}}},
 	"scheduled_task": {{Name: "scheduled_tasks", Key: "uuid", Fields: []Field{{Col: "command", Class: ClassTaskCommand, Form: FormPlain}}}},

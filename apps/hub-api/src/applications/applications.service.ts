@@ -100,7 +100,7 @@ import {
   type RegistryAuth,
 } from "../deploy/deploy-script";
 import { parseCustomCert, certCoversHost } from "./custom-cert";
-import { generateEd25519DeployKey } from "../git-sources/ssh-keygen";
+import { carriedSshKey, generateEd25519DeployKey, type CarriedSshKey } from "../git-sources/ssh-keygen";
 import { assertSafeDockerOptions, dockerOptionLabels, validateHostMounts } from "../deploy/docker-options-safety";
 import { assertSafeCustomLabels } from "../deploy/custom-labels";
 import { buildAppliedLabels } from "./applied-labels";
@@ -1156,6 +1156,29 @@ export class ApplicationsService {
     });
     await this.audit.log({ actor: userId, action: "app.git_ssh_key.generate", target: id });
     return { publicKey: key.publicKey, fingerprint: key.fingerprint };
+  }
+
+  /**
+   * A move keeps what the repository already trusts: the source's deploy key (an SSH repository then clones with the key that is already
+   * on it) and the secret its push webhook signs with (the webhook then only needs Tugra's URL). Each value is checked, encrypted at rest
+   * and never returned, logged or audited; the audit row names only what was kept. Returns what was kept.
+   */
+  async adoptPushCredentials(userId: string, id: string, input: { webhookSecret?: string; deployKey?: string }): Promise<{ webhookSecret: boolean; deployKey: CarriedSshKey | null }> {
+    const app = await this.requireWrite(userId, id);
+    const data: Prisma.ApplicationUpdateInput = {};
+    const secret = input.webhookSecret?.trim();
+    const keepSecret = !!secret && secret.length >= 8 && secret.length <= 512 && !/[\u0000-\u001f\u007f]/.test(secret);
+    if (keepSecret) data.webhookSecret = this.crypto.encrypt(secret);
+    const gitSourced = app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl);
+    const key = input.deployKey && gitSourced && isSshGitUrl(app.gitUrl ?? "") ? carriedSshKey(input.deployKey) : null;
+    if (key) {
+      data.gitSshKeyEnc = this.crypto.encrypt(key.privateKeyOpenSsh);
+      data.gitSshPublicKey = key.publicKey;
+    }
+    if (!keepSecret && !key) return { webhookSecret: false, deployKey: null };
+    await this.prisma.application.update({ where: { id }, data });
+    await this.audit.log({ actor: userId, action: "app.push_credentials.carried", target: id, meta: { webhookSecret: keepSecret, deployKey: !!key } });
+    return { webhookSecret: keepSecret, deployKey: key };
   }
 
   async removeGitSshKey(userId: string, id: string): Promise<void> {

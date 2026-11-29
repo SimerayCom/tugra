@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 
 /**
  * Generate an ed25519 SSH deploy key for cloning a private repo. PURE (no DB/network).
@@ -75,4 +75,67 @@ export function generateEd25519DeployKey(): GeneratedSshKey {
   const fingerprint = `SHA256:${createHash("sha256").update(pubBlob).digest("base64").replace(/=+$/, "")}`;
 
   return { privateKeyOpenSsh, publicKey: publicKeyLine, fingerprint };
+}
+
+/** The public half of a carried key, or null when it cannot be used as a deploy key here. */
+export interface CarriedSshKey {
+  privateKeyOpenSsh: string;
+  publicKey: string;
+  fingerprint: string;
+}
+
+const readSshString = (buf: Buffer, at: number): { value: Buffer; next: number } | null => {
+  if (at + 4 > buf.length) return null;
+  const len = buf.readUInt32BE(at);
+  if (len > buf.length - at - 4) return null;
+  return { value: buf.subarray(at + 4, at + 4 + len), next: at + 4 + len };
+};
+
+const SSH_KEY_TYPE_RE = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))$/;
+
+/**
+ * Take a deploy key another platform made (an SSH private key in the `openssh-key-v1` container, or an RSA key in PEM) and work out its
+ * public line, so the moved app clones with the key the repository already trusts. PURE: no DB, no network, never logs the key.
+ * A key with a passphrase, a shape `ssh -i` would refuse, or anything that does not parse is null (a new key is made instead).
+ */
+export function carriedSshKey(raw: string): CarriedSshKey | null {
+  const text = raw.replace(/\r\n/g, "\n").trim();
+  if (text.length > 16_384) return null;
+  let pubBlob: Buffer | null = null;
+  let type = "";
+  const openssh = /^-----BEGIN OPENSSH PRIVATE KEY-----\n([A-Za-z0-9+/=\n]+)\n-----END OPENSSH PRIVATE KEY-----$/.exec(text);
+  if (openssh) {
+    const body = Buffer.from(openssh[1].replace(/\n/g, ""), "base64");
+    const magic = Buffer.from("openssh-key-v1\0", "binary");
+    if (body.length < magic.length || !body.subarray(0, magic.length).equals(magic)) return null;
+    const cipher = readSshString(body, magic.length);
+    const kdf = cipher && readSshString(body, cipher.next);
+    const opts = kdf && readSshString(body, kdf.next);
+    if (!cipher || !kdf || !opts || cipher.value.toString() !== "none" || kdf.value.toString() !== "none") return null;
+    if (opts.next + 4 > body.length || body.readUInt32BE(opts.next) !== 1) return null;
+    const blob = readSshString(body, opts.next + 4);
+    const t = blob && readSshString(blob.value, 0);
+    if (!blob || !t) return null;
+    pubBlob = Buffer.from(blob.value);
+    type = t.value.toString();
+  } else if (/^-----BEGIN RSA PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+\n-----END RSA PRIVATE KEY-----$/.test(text) && !/Proc-Type:\s*4,ENCRYPTED/.test(text)) {
+    try {
+      const jwk = createPublicKey(createPrivateKey(text)).export({ format: "jwk" }) as { kty?: string; e?: string; n?: string };
+      if (jwk.kty !== "RSA" || !jwk.e || !jwk.n) return null;
+      const mpint = (b64url: string): Buffer => {
+        const b = Buffer.from(b64url, "base64url");
+        return b.length && b[0] & 0x80 ? Buffer.concat([Buffer.alloc(1), b]) : b;
+      };
+      type = "ssh-rsa";
+      pubBlob = Buffer.concat([sshString(Buffer.from(type)), sshString(mpint(jwk.e)), sshString(mpint(jwk.n))]);
+    } catch {
+      return null;
+    }
+  }
+  if (!pubBlob || !SSH_KEY_TYPE_RE.test(type)) return null;
+  return {
+    privateKeyOpenSsh: `${text}\n`,
+    publicKey: `${type} ${pubBlob.toString("base64")}`,
+    fingerprint: `SHA256:${createHash("sha256").update(pubBlob).digest("base64").replace(/=+$/, "")}`,
+  };
 }

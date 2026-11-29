@@ -280,6 +280,7 @@
     "sshConverted": "SSH URL will be converted to https",
     "deployKey": {
       "title": "Add this public deploy key to the repository",
+      "carried": "This app clones with the deploy key Coolify used. The repository already has it: nothing to add.",
       "copy": "Copy key"
     },
     "gitlabNote": "GitLab and Bitbucket sources are not supported yet. These repositories are created unlinked.",

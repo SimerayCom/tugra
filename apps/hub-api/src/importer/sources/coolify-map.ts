@@ -164,6 +164,11 @@ export interface CoolifyApp {
   /** The list row's runtime state (`running:healthy`, `exited:unhealthy`, ...) and the container restart counter (see coolify-health). */
   status?: string | null;
   restart_count?: number | string | null;
+  /** The secrets Coolify's manual push webhooks check, one per git host (`read:sensitive`-gated; sealed on the agent read). */
+  manual_webhook_secret_github?: string | null;
+  manual_webhook_secret_gitlab?: string | null;
+  manual_webhook_secret_bitbucket?: string | null;
+  manual_webhook_secret_gitea?: string | null;
   /** Agent read only: free-form text columns that HOLD text whose content was withheld (see {@link rowHas}). */
   presence?: Record<string, boolean> | null;
 }
@@ -1140,4 +1145,26 @@ export function parseCoolifyDeployments(body: unknown): SourceDeployment[] {
     });
   }
   return out;
+}
+
+/** Coolify's manual push webhook secrets, one per git host it has an endpoint for. */
+export const COOLIFY_WEBHOOK_SECRET_COLUMNS = ["manual_webhook_secret_github", "manual_webhook_secret_gitlab", "manual_webhook_secret_bitbucket", "manual_webhook_secret_gitea"] as const;
+
+/**
+ * Pure: the manual push webhook secret of an app, for the host its repository lives on (github.com, a GitLab, Bitbucket, otherwise a Gitea
+ * or Forgejo). A repository's webhook points at one of Coolify's endpoints and signs with that endpoint's secret; Tugra checks one secret per
+ * app with every scheme, so the one of the repository's host is kept. A host that names none of them takes the only secret set, if one is.
+ */
+export function coolifyWebhookSecret(app: Pick<CoolifyApp, (typeof COOLIFY_WEBHOOK_SECRET_COLUMNS)[number] | "git_repository">): string | undefined {
+  const val = (c: (typeof COOLIFY_WEBHOOK_SECRET_COLUMNS)[number]): string | undefined => {
+    const v = app[c];
+    return typeof v === "string" && v.trim() ? v.trim() : undefined;
+  };
+  const repo = String(app.git_repository ?? "").toLowerCase();
+  // a bare `owner/repo` is how Coolify stores a GitHub repository
+  const host = /^[\w.-]+\/[\w.-]+$/.test(repo) ? "github.com" : (/^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]+@)?([^:/]+)/.exec(repo)?.[1] ?? "");
+  const byHost = host.includes("github") ? "manual_webhook_secret_github" : host.includes("gitlab") ? "manual_webhook_secret_gitlab" : host.includes("bitbucket") ? "manual_webhook_secret_bitbucket" : host ? "manual_webhook_secret_gitea" : undefined;
+  if (byHost && val(byHost)) return val(byHost);
+  const set = COOLIFY_WEBHOOK_SECRET_COLUMNS.map(val).filter((v): v is string => !!v);
+  return set.length === 1 ? set[0] : undefined;
 }

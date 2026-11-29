@@ -1,6 +1,6 @@
-import { parseCoolifyDeployments, type SourceDeployment } from "./coolify-map";
+import { coolifyWebhookSecret, parseCoolifyDeployments, type SourceDeployment } from "./coolify-map";
 import type { ForeignEnv, ForeignFleet, TugraDbEngine, ForeignProject, ServiceBundle } from "../foreign-fleet";
-import type { ImportSource, ImportSourceCapabilities, FetchedDbCredentials, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe } from "../import-source";
+import type { ImportSource, ImportSourceCapabilities, FetchedDbCredentials, FetchedSecrets, SourceAppExtras, SourceHealthRow, SourceProbe, SourcePushCredentials } from "../import-source";
 import { isSensitiveVisible } from "./coolify-sensitive";
 import { coolifyDbLogin, dbLoginNeedsEnvs } from "./coolify-db-creds";
 import { why } from "../reason";
@@ -519,6 +519,17 @@ export class CoolifySource implements ImportSource {
     const user = nonEmptyStr(r.http_basic_auth_username)?.trim();
     const password = nonEmptyStr(r.http_basic_auth_password);
     return user && password ? [{ user, password }] : undefined;
+  }
+
+  /**
+   * The manual push webhook secret of the app (for its repository's host), when the read can see it (`read:sensitive`; sealed on the agent
+   * read). The API has no deploy key value, so none is returned here. `undefined` when there is nothing to keep.
+   */
+  async fetchPushCredentials(ref: string): Promise<SourcePushCredentials | undefined> {
+    const row = await this.client.get<unknown>(`/applications/${encodeURIComponent(ref)}`);
+    if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
+    const webhookSecret = coolifyWebhookSecret(row as CoolifyApp);
+    return webhookSecret ? { webhookSecret } : undefined;
   }
 
   async close(): Promise<void> {}

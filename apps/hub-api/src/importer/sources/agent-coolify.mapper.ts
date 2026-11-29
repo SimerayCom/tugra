@@ -2,6 +2,7 @@ import type { AgentReadMeta, PlanTeam } from "@tugra/shared";
 import type { AgentRead, Row } from "../../coolify-takeover/coolify-agent-read";
 import { APP_TEXT_PRESENT, DB_TEXT_PRESENT, HISTORY_SECTIONS } from "../../coolify-takeover/coolify-agent-sql";
 import { NO_OVERLAY, type SecretOverlay, type SecretRefPlan } from "./agent-secrets";
+import { COOLIFY_WEBHOOK_SECRET_COLUMNS } from "./coolify-map";
 
 /**
  * Coolify database rows (the agent read) to the JSON Coolify's own REST API would have answered, path by path. The importer's
@@ -61,7 +62,9 @@ function withPresence(r: Row, textColumns: readonly string[]): Record<string, un
 }
 
 /** The text columns the sealed pipeline carries (the others stay presence flags). */
-const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "http_basic_auth_password"] as const;
+const APP_SEALED_TEXT = ["docker_compose_raw", "dockerfile", "custom_labels", "custom_docker_run_options", "pre_deployment_command", "post_deployment_command", "http_basic_auth_password", ...COOLIFY_WEBHOOK_SECRET_COLUMNS] as const;
+/** The app columns kept as presence marks: the free-form text, and the manual push webhook secrets (sealed with the basic-auth password). */
+const APP_PRESENT = [...APP_TEXT_PRESENT, ...COOLIFY_WEBHOOK_SECRET_COLUMNS] as const;
 const DB_CONF_TEXT = ["postgres_conf", "mysql_conf", "mariadb_conf", "mongo_conf", "redis_conf", "keydb_conf", "dragonfly_conf"] as const;
 
 /** The sealed password column of each database engine (the columns the agent opens under the `db_credentials` class). */
@@ -116,6 +119,8 @@ export interface AgentView {
    * answers nothing. The names-only preview of a service stack is built from this, so it needs no sealed read of any value.
    */
   presence(): SecretOverlay;
+  /** The sealed ref of the deploy key an app clones its repository with (`private_key:<uuid>`, a key Coolify marks git related), or undefined. */
+  deployKeyRefOf(appUuid: string): string | undefined;
   /** The Coolify team the settings routes answer for, or null when there are several and none was chosen. */
   currentTeam: { ref: string; name: string } | null;
   /** Several Coolify teams have projects and none was chosen: the settings of the team cannot be told apart. */
@@ -200,7 +205,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
 
   // ── applications ─────────────────────────────────────────────────────────────────────────────────
   const apps = rows("applications").map((a) => {
-    const out = withPresence(a, APP_TEXT_PRESENT);
+    const out = withPresence(a, APP_PRESENT);
     const st = settingsOf.get(key(a.id));
     if (st) {
       const settings: Record<string, unknown> = {};
@@ -654,6 +659,14 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     get: (ref, field) => (field === "value" && presentRefs().env.has(ref)) || (field === "content" && presentRefs().files.has(ref)) ? "" : undefined,
   };
 
+  const gitKeys = new Map(rows("private_keys").filter((k) => k.is_git_related === true && k.private_key_present === true && typeof k.uuid === "string").map((k) => [key(k.id), k.uuid as string] as const));
+  const deployKeyRefOf = (appUuid: string): string | undefined => {
+    const app = apps.find((x) => x.uuid === appUuid);
+    const id = app ? key(app.source.private_key_id) : "";
+    const uuid = id ? gitKeys.get(id) : undefined;
+    return uuid ? `private_key:${uuid}` : undefined;
+  };
+
   /** The refs of the compose text the plan reads (see {@link AgentView.planRefs}). */
   const planRefs = (stacks?: ReadonlySet<string> | null): SecretRefPlan => {
     const uniq = (xs: string[]): string[] => [...new Set(xs.filter((r) => REF_RE.test(r)))];
@@ -670,6 +683,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     );
     // A gated app (HTTP basic auth on) whose password the Coolify row holds: read so the imported app is gated by the same credentials.
     const gatedApps = rows("applications").filter((a) => a.is_http_basic_auth_enabled === true && a.http_basic_auth_password_present === true && typeof a.uuid === "string");
+    // An app whose repository pushes to Coolify's manual webhook: its secret is read so the repository's webhook keeps signing with it.
+    const hookedApps = rows("applications").filter((a) => COOLIFY_WEBHOOK_SECRET_COLUMNS.some((c) => a[`${c}_present`] === true) && typeof a.uuid === "string");
     const textServices = rows("services").filter((x) => x.docker_compose_raw_present === true);
     return {
       env: uniq(rows("env_vars").filter((e) => e.is_preview !== true && e.value_present === true && typeof e.uuid === "string").map((e) => `env:${e.uuid}`)),
@@ -679,7 +694,9 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
         ...textServices.filter((x) => typeof x.uuid === "string").map((x) => `service:${x.uuid}`),
         ...rows("file_volumes").filter((v) => kindOf(v.resource_type) === "service" && v.content_present === true && v.id !== undefined).map((v) => `file_volume:${key(v.id)}`),
       ]),
-      basic_auth: uniq(gatedApps.map((a) => `application:${a.uuid}`)),
+      basic_auth: uniq([...gatedApps, ...hookedApps].map((a) => `application:${a.uuid}`)),
+      // the deploy keys an app clones with (opt-in): only a key Coolify marks git related, and only one an app uses
+      deploy_key: uniq(apps.map((x) => deployKeyRefOf(x.uuid)).filter((r): r is string => !!r)),
       // every database: its password is what a move carries (the apps keep their credentials and the data only knows this login), config text or not
       db_credentials: uniq(dbs.filter((d) => d.uuid).map((d) => `database:${d.uuid}`)),
       task_command: uniq(rows("scheduled_tasks").filter((t) => t.command_present === true && typeof t.uuid === "string").map((t) => `scheduled_task:${t.uuid}`)),
@@ -689,7 +706,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     };
   };
 
-  return { route, secretRefs, planRefs, presence: () => presenceOverlay, currentTeam, needsTeamChoice, versionText: () => imageVersion(read.image), meta, teams, warnings };
+  return { route, secretRefs, planRefs, presence: () => presenceOverlay, deployKeyRefOf, currentTeam, needsTeamChoice, versionText: () => imageVersion(read.image), meta, teams, warnings };
 }
 
 /** The version token of an image reference (`ghcr.io/coollabsio/coolify:4.0.0-beta.463` -> `4.0.0-beta.463`). */

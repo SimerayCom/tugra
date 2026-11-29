@@ -17,8 +17,8 @@ describe("consent", () => {
   });
 
   it("knows which classes an import reads (the hub's own list), and which a missing one leaves an apply without", () => {
-    for (const c of ["env", "shared_env", "service_compose", "db_credentials", "basic_auth", "task_command", "notification", "s3"] as const) expect(isReadByImport(c)).toBe(true);
-    for (const c of ["git_app_key", "deploy_key"] as const) expect(isReadByImport(c)).toBe(false);
+    for (const c of ["env", "shared_env", "service_compose", "db_credentials", "basic_auth", "task_command", "notification", "s3", "deploy_key"] as const) expect(isReadByImport(c)).toBe(true);
+    for (const c of ["git_app_key"] as const) expect(isReadByImport(c)).toBe(false);
     expect(missingForApply(new Set(defaultClasses()))).toEqual([]);
     expect(missingForApply(new Set(["env", "service_compose"]))).toEqual(["shared_env", "db_credentials", "basic_auth"]);
   });

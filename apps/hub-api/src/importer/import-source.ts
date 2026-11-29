@@ -54,6 +54,12 @@ export interface FetchedDbCredentials {
   database?: string;
 }
 
+/** What a repository already trusts for push-to-deploy (see ImportSource.fetchPushCredentials). Values, in memory only. */
+export interface SourcePushCredentials {
+  webhookSecret?: string;
+  deployKey?: string;
+}
+
 /** Secret-capable per-app extras, re-fetched SERVER-SIDE at apply time (same pattern as fetchBasicAuthCredentials).
  *  NEVER part of discover()/the fleet/the plan/logs/task output. In-memory only: source -> setter -> DB.
  *  Field names are `labels`/`dockerfile`, NOT customLabels/inlineDockerfile (those key names are scrubbed by
@@ -145,6 +151,10 @@ export interface ImportSource {
    *  and keyed by the app's `sourceRef`. A genuine read error MUST throw; the executor records it as unmapped
    *  (fixed reason), never as a task failure. */
   fetchAppExtras?(ref: string): Promise<SourceAppExtras | undefined>;
+  /** OPTIONAL secret path: what the app's repository already trusts for push-to-deploy at the source: the secret its manual push webhook
+   *  signs with (for the app's git host) and its SSH deploy key (only with the owner's opt-in). Re-fetched SERVER-SIDE at apply time; in memory
+   *  only (source -> setter -> encrypted column), never in the fleet, the plan, a log or a task output. `undefined` when there is none. */
+  fetchPushCredentials?(ref: string): Promise<SourcePushCredentials | undefined>;
   /** OPTIONAL read-only: the app's past deployments at the source (metadata: status, commit, trigger, times; no build log), newest first. The
    *  executor keeps them read-only on the created app. A failure MUST throw (the executor notes it; it never fails the app). */
   fetchDeployHistory?(ref: string): Promise<SourceDeployment[]>;

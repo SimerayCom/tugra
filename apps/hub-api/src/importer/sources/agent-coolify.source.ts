@@ -1,7 +1,7 @@
-import { COOLIFY_IMPORT_APPLY_CLASSES, type AgentPlanAdditions, type CoolifySecretClass } from "@tugra/shared";
+import { COOLIFY_IMPORT_APPLY_CLASSES, COOLIFY_IMPORT_PUSH_CLASSES, type AgentPlanAdditions, type CoolifySecretClass } from "@tugra/shared";
 import { ForbiddenException, HttpException } from "@nestjs/common";
 import type { ForeignApp, ForeignFleet, ServiceBundle } from "../foreign-fleet";
-import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras } from "../import-source";
+import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras, SourcePushCredentials } from "../import-source";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
 import { CoolifySource } from "./coolify.source";
 import { AgentSensitiveClient, type AgentCoolifyClient } from "./agent-coolify.client";
@@ -9,6 +9,8 @@ import { NO_OVERLAY, type AgentSecretStore, type SecretOverlay } from "./agent-s
 
 /** The classes an apply reads: environment values, shared variables (they expand into env values), compose/Dockerfile/label/config text and engine config. */
 export const APPLY_CLASSES: readonly CoolifySecretClass[] = COOLIFY_IMPORT_APPLY_CLASSES;
+/** The opt-in classes an apply also reads when the owner allowed them: the deploy key an SSH repository already trusts. */
+export const PUSH_CLASSES: readonly CoolifySecretClass[] = COOLIFY_IMPORT_PUSH_CLASSES;
 /** The classes the settings import reads. `notification` is opt-in and is simply absent when the owner did not consent to it. */
 export const SETTINGS_CLASSES: Record<SettingsSection, readonly CoolifySecretClass[]> = {
   notifications: ["notification"],
@@ -174,6 +176,23 @@ export class AgentCoolifySource extends CoolifySource {
   override async fetchBasicAuthCredentials(ref: string): Promise<Array<{ user: string; password: string }> | undefined> {
     await this.ensure(APPLY_CLASSES);
     return this.sensitive.fetchBasicAuthCredentials(ref);
+  }
+
+  /**
+   * What the app's repository already trusts: the manual push webhook secret (read with the basic-auth password, class `basic_auth`) and,
+   * when the owner opted in (`deploy_key`), the deploy key Coolify clones it with. The key is asked for on its own, so a consent without it
+   * (or an agent that cannot open it) only means a new key is made; it never fails the apply.
+   */
+  override async fetchPushCredentials(ref: string): Promise<SourcePushCredentials | undefined> {
+    await this.ensure(APPLY_CLASSES);
+    const base = await this.sensitive.fetchPushCredentials(ref);
+    let deployKey: string | undefined;
+    const keyRef = (await this.agentClient.agentView()).deployKeyRefOf(ref);
+    if (keyRef && this.store) {
+      const got = await this.ensure(PUSH_CLASSES).catch(() => ({}) as Record<string, string>);
+      if (got.deploy_key === "loaded" || got.deploy_key === "incomplete") deployKey = this.overlay.get(keyRef, "private_key") || undefined;
+    }
+    return base || deployKey ? { ...(base ?? {}), ...(deployKey ? { deployKey } : {}) } : undefined;
   }
 
   override async fetchAppExtras(ref: string): Promise<SourceAppExtras | undefined> {

@@ -1125,7 +1125,11 @@ function Timeline({ opId, onReset, settings }: { opId: string; onReset: () => vo
               </span>
             )}
             {task.message && <span style={{ color: "var(--c-tx3)", flexBasis: "100%", paddingLeft: 98 }}>{task.message}</span>}
-            {task.git?.deployKeyPublic && <DeployKeyBlock publicKey={task.git.deployKeyPublic} />}
+            {task.git?.deployKeyCarried ? (
+              <span data-testid="deploy-key-carried" style={{ color: "var(--c-tx3)", flexBasis: "100%", paddingLeft: 98 }}>{t("import.git.deployKey.carried")}</span>
+            ) : (
+              task.git?.deployKeyPublic && <DeployKeyBlock publicKey={task.git.deployKeyPublic} />
+            )}
             <TaskNotCarried task={task} />
             {task.service && <ServiceTaskDetails task={task} />}
           </div>

@@ -1,6 +1,6 @@
 import { ForbiddenException } from "@nestjs/common";
 import { COOLIFY_IMPORT_READ_CLASSES } from "@tugra/shared";
-import { AgentCoolifySource, APPLY_CLASSES, SETTINGS_CLASSES } from "./agent-coolify.source";
+import { AgentCoolifySource, APPLY_CLASSES, PUSH_CLASSES, SETTINGS_CLASSES } from "./agent-coolify.source";
 import { AgentCoolifyClient } from "./agent-coolify.client";
 import { AgentSecretStore } from "./agent-secrets";
 import { planImport } from "../import-planner";
@@ -208,8 +208,33 @@ describe("AgentCoolifySource with the owner's consent: as complete as a read:sen
     });
 
     it("the classes the apply and the settings import read are all offered by the consent card (the shared list)", () => {
-      for (const c of [...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat()]) expect(COOLIFY_IMPORT_READ_CLASSES).toContain(c);
-      for (const c of COOLIFY_IMPORT_READ_CLASSES) expect([...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat()]).toContain(c);
+      for (const c of [...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat(), ...PUSH_CLASSES]) expect(COOLIFY_IMPORT_READ_CLASSES).toContain(c);
+      for (const c of COOLIFY_IMPORT_READ_CLASSES) expect([...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat(), ...PUSH_CLASSES]).toContain(c);
+    });
+
+    it("push-to-deploy: the webhook secret comes with the basic-auth class, the deploy key only with its own opt-in", async () => {
+      const read = () => {
+        const r = secretsRead();
+        const web = r.sections.get("applications")!.find((a) => a.uuid === "app-web")!;
+        web.manual_webhook_secret_github_present = true;
+        web.private_key_id = 31;
+        web.git_repository = "git@github.com:acme/web.git";
+        r.sections.set("private_keys", [{ id: 31, uuid: "pk-git", name: "deploy", team_id: 1, is_git_related: true, private_key_present: true }]);
+        return r;
+      };
+      const opened = { ...OPENED, "application:app-web|manual_webhook_secret_github": "CANARY-hook", "private_key:pk-git|private_key": "CANARY-KEY" };
+      const run = async (granted: any[]) => {
+        const port = fakePort({ granted, opened });
+        const store = new AgentSecretStore(port, "srv-agent", "sess-1", "u1");
+        const source = new AgentCoolifySource(new AgentCoolifyClient({ read: async () => read() }, "srv-agent", { teamRef: "1" }), store);
+        return { port, got: await source.fetchPushCredentials("app-web") };
+      };
+      const without = await run([...T1, "basic_auth"]);
+      expect(without.got).toEqual({ webhookSecret: "CANARY-hook" });
+      expect(without.port.calls.some((c) => c.classes.includes("deploy_key"))).toBe(false);
+      const withKey = await run([...T1, "basic_auth", "deploy_key"]);
+      expect(withKey.got).toEqual({ webhookSecret: "CANARY-hook", deployKey: "CANARY-KEY" });
+      expect(withKey.port.calls.find((c) => c.classes.includes("deploy_key"))?.refs).toEqual(["private_key:pk-git"]);
     });
 
     it("finishApply ends the consent of this run and forgets every value", async () => {

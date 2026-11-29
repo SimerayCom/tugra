@@ -1733,6 +1733,8 @@ export interface ImportTaskGit {
   sourceName?: string;
   rewritten?: boolean;
   deployKeyPublic?: string;
+  /** The source's own deploy key was kept (the repository already trusts it). */
+  deployKeyCarried?: boolean;
 }
 export interface ImportOpTask {
   itemRef: string | null;
