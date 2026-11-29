@@ -203,6 +203,8 @@ export class Box implements InPlaceWorld {
   mentionsUnreadable = new Set<string>();
   ctrs = new Map<string, Ctr>();
   coolifyProxy = { running: true, restart: "unless-stopped" };
+  /** The id the container named `coolify-proxy` has now (a recreated proxy has another one). */
+  proxyId = PROXY_ID;
   tugraProxy: { state: "absent" | "running" | "exited"; published: boolean } = { state: "absent", published: false };
   tugraRunning = new Set<string>();
   images = new Set<string>();
@@ -521,7 +523,7 @@ export class Box implements InPlaceWorld {
     if (g !== null) return g;
     if (s.includes("TUGRA_IP_APP_END")) return this.appReadyOut(s);
     if (s.includes("TUGRA_SWAP_END")) {
-      return ["TUGRA_SWAP_ID=" + PROXY_ID, "TUGRA_SWAP_NAME=/coolify-proxy", "TUGRA_SWAP_IMAGE=traefik:v3.1", `TUGRA_SWAP_RESTART=${this.coolifyProxy.restart}`, `TUGRA_SWAP_RUNNING=${this.coolifyProxy.running}`, "TUGRA_SWAP_PORTS=80>80/tcp,443>443/tcp,", `TUGRA_SWAP_CONTROL_PLANE=${this.controlPlane}`, "TUGRA_SWAP_END"].join("\n");
+      return ["TUGRA_SWAP_ID=" + this.proxyId, "TUGRA_SWAP_NAME=/coolify-proxy", "TUGRA_SWAP_IMAGE=traefik:v3.1", `TUGRA_SWAP_RESTART=${this.coolifyProxy.restart}`, `TUGRA_SWAP_RUNNING=${this.coolifyProxy.running}`, "TUGRA_SWAP_PORTS=80>80/tcp,443>443/tcp,", `TUGRA_SWAP_CONTROL_PLANE=${this.controlPlane}`, "TUGRA_SWAP_END"].join("\n");
     }
     if (s.includes('docker update --restart=no "$ID"') && s.includes('docker stop "$ID"')) {
       if (this.failProxyStop) return "TUGRA_SWAP_UPDATE_FAILED";
@@ -532,6 +534,8 @@ export class Box implements InPlaceWorld {
     if (s.includes("docker stop tugra-proxy") && s.includes('docker start "$ID"')) {
       this.events.push("proxy:reverse");
       this.tugraProxy = { state: this.tugraProxy.state === "absent" ? "absent" : "exited", published: false };
+      // the recorded id is not the proxy any more (it was recreated): nothing of it can be started
+      if (/^ID='([^']+)'/m.exec(s)?.[1] !== this.proxyId) return [`TUGRA_SWAP_SOURCE_RUNNING=absent`, `TUGRA_SWAP_TARGET=${this.tugraProxy.state}`].join("\n");
       const pol = /docker update --restart=([a-z-]+) "\$ID"/.exec(s)?.[1] ?? "no";
       this.coolifyProxy = { running: true, restart: pol };
       return [`TUGRA_SWAP_SOURCE_RUNNING=true`, `TUGRA_SWAP_TARGET=${this.tugraProxy.state}`].join("\n");
@@ -863,7 +867,7 @@ export class Box implements InPlaceWorld {
     if (this.failAppCarry.has(appId)) return "refused";
     const same = JSON.stringify(this.appCarry.get(appId)) === JSON.stringify(carry);
     this.appCarry.set(appId, carry);
-    this.events.push(`app-carry:${appId}`);
+    if (!same) this.events.push(`app-carry:${appId}`);
     return same ? "same" : "set";
   }
 

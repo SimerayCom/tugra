@@ -2390,3 +2390,247 @@ describe("the switch rests on what Coolify runs now, not on what the test saw", 
     expect(t.box.events.filter((e) => e.startsWith("coolify-ctr:stop"))).toEqual([]);
   });
 });
+
+// ───────────────────────────── a test again starts from the facts again ─────────────────────────────
+
+describe("a test again looks at the box again", () => {
+  // the host list Coolify gives is not the one the app's record has, so the three names are learned from the container, not guessed
+  const coolifyEnv = (name: string) => ["PORT=8080", "HOST=0.0.0.0", `COOLIFY_CONTAINER_NAME=${name}`, "COOLIFY_FQDN=web.example.com,legacy.example.org", "COOLIFY_URL=https://web.example.com,https://legacy.example.org"];
+  const injected: BoxApp = { ...web, run: { env: coolifyEnv(web.ctrName) } };
+  const caddyfile = ["TUGRA_IP_PXCFG|file|Caddyfile|other", "TUGRA_IP_PXCFG_END"].join("\n");
+  const swapRefusal = (t: ReturnType<typeof build>, id: string) => t.svc.swap(ACTOR, id, { confirm: "edge-box" });
+  const stops = (t: ReturnType<typeof build>) => t.box.events.filter((e) => e.startsWith("coolify-ctr:stop") || e === "coolify-proxy:stop");
+
+  it("an app left out because it ran differently is planned again by the next test and carries Coolify's variables; a third test changes nothing", async () => {
+    const t = build({ apps: [injected] });
+    t.box.appEnv.set("appweb", { PORT: "8080" });
+    t.box.failAppEnv.add("appweb");
+    const p = await plan(t);
+    const v1 = await t.svc.test(ACTOR, p.id);
+    expect(v1.items[0]).toMatchObject({ skipped: true, issues: ["app_runtime_differs"] });
+    t.box.failAppEnv.delete("appweb");
+    const v2 = await t.svc.test(ACTOR, p.id);
+    const item = v2.items[0];
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+    expect(item.envCarried).toEqual(["COOLIFY_FQDN", "COOLIFY_URL", "HOST"]);
+    expect(t.box.appEnv.get("appweb")).toMatchObject({ HOST: "0.0.0.0", COOLIFY_FQDN: "web.example.com,legacy.example.org" });
+    expect(item.domains[0].tempCheck).toBe("ok");
+    const writes = t.box.events.filter((e) => e.startsWith("app-env:")).length;
+    const starts = t.box.events.filter((e) => e === "tugra-app:start:appweb").length;
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.events.filter((e) => e.startsWith("app-env:")).length).toBe(writes);
+    expect(t.box.events.filter((e) => e === "tugra-app:start:appweb").length).toBe(starts);
+  });
+  it("an app left out because Coolify's container could not be read is planned again too, with nothing of the old attempt kept", async () => {
+    const t = build({ apps: [injected] });
+    t.box.appRunUnreadable.add("appweb");
+    const p = await plan(t);
+    const v1 = await t.svc.test(ACTOR, p.id);
+    expect(v1.items[0]).toMatchObject({ skipped: true, issues: ["app_runtime_unreadable"] });
+    t.box.appRunUnreadable.delete("appweb");
+    const v2 = await t.svc.test(ACTOR, p.id);
+    expect(v2.items[0].skipped).toBeUndefined();
+    expect(v2.items[0].spec).toEqual({ state: "same" });
+  });
+  it("a failed build is not reused: the next test starts a new one", async () => {
+    const t = build({ apps: [web] });
+    const p = await plan(t, ["app:s1:webuuid"]);
+    await t.svc.test(ACTOR, p.id);
+    t.box.deployStates.set("build1", "FAILED");
+    expect((await t.svc.test(ACTOR, p.id)).items[0]).toMatchObject({ skipped: true, issues: ["rebuild_failed"] });
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0].skipped).toBeUndefined();
+    expect(t.box.deployStates.get("build2")).toBe("RUNNING");
+  });
+  it("what Coolify's proxy serves from its files is read again at every test and kept on the takeover", async () => {
+    const t = build({ apps: [web] });
+    t.box.proxyCfg = caddyfile;
+    const p = await plan(t);
+    expect(p.proxyConfig?.files).toEqual([expect.objectContaining({ file: "Caddyfile", state: "unreadable" })]);
+    // the file is gone (or no longer counted): the next test sees it
+    t.box.proxyCfg = "TUGRA_IP_PXCFG_END";
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.proxyConfig?.files).toEqual([]);
+    expect((t.rows.get(p.id)!.plan as { proxyConfig: { files: unknown[] } }).proxyConfig.files).toEqual([]);
+    // a read that failed at the plan is not carried either
+    const u = build({ apps: [web] });
+    u.box.proxyCfg = "";
+    const q = await plan(u);
+    expect(q.proxyConfig).toMatchObject({ unread: true });
+    u.box.proxyCfg = "TUGRA_IP_PXCFG_END";
+    expect((await u.svc.test(ACTOR, q.id)).proxyConfig?.unread).toBeUndefined();
+  });
+
+  describe("an app that starts at the switch", () => {
+    // talks to the database, so it is not started beside Coolify's copy: its first comparison would be at the switch
+    const afterSwitchApp = () => {
+      const t = withDb({ apps: [injected] });
+      t.box.mentions.add("appweb");
+      t.box.appEnv.set("appweb", { PORT: "8080" });
+      return t;
+    };
+    /** a prepared record the way an earlier hub left it: no variables of Coolify's deploy on it */
+    const prepareOld = async (t: ReturnType<typeof build>) => {
+      const world = t.box as unknown as { carryAppEnv?: unknown };
+      const own = world.carryAppEnv;
+      world.carryAppEnv = undefined;
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      world.carryAppEnv = own; // the instance never had its own property: put the prototype's back
+      delete world.carryAppEnv;
+      expect(t.box.appEnv.get("appweb")).toEqual({ PORT: "8080" });
+      return p;
+    };
+
+    it("is compared with Coolify's container at the next test, not first at the switch: it carries the variables then", async () => {
+      const t = afterSwitchApp();
+      const p = await prepareOld(t);
+      const v = await t.svc.test(ACTOR, p.id);
+      const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+      expect(item).toMatchObject({ afterSwitch: true, envCarried: ["COOLIFY_FQDN", "COOLIFY_URL", "HOST"] });
+      expect(item.skipped).toBeUndefined();
+      expect(t.box.appEnv.get("appweb")).toMatchObject({ HOST: "0.0.0.0", COOLIFY_FQDN: "web.example.com,legacy.example.org" });
+      expect(t.box.tugraRunning.has("appweb")).toBe(false); // nothing started beside Coolify
+      // idempotent: the next test writes nothing
+      const writes = t.box.events.filter((e) => e.startsWith("app-env:")).length;
+      await t.svc.test(ACTOR, p.id);
+      expect(t.box.events.filter((e) => e.startsWith("app-env:")).length).toBe(writes);
+      // and the switch then starts it without a difference
+      const s = await swapRefusal(t, p.id);
+      expect(s.status).toBe("SWAPPED");
+    });
+    it("one that cannot be carried is left out at the test, by name", async () => {
+      const t = afterSwitchApp();
+      const p = await prepareOld(t);
+      t.box.failAppEnv.add("appweb");
+      const v = await t.svc.test(ACTOR, p.id);
+      expect(v.items.find((i) => i.itemRef === web.itemRef)).toMatchObject({ skipped: true, issues: ["app_runtime_differs"], spec: { state: "differs", flags: ["env:COOLIFY_FQDN", "env:COOLIFY_URL", "env:HOST"] } });
+    });
+    it("the switch compares it again before anything is stopped, and refuses by name when it still differs", async () => {
+      const t = afterSwitchApp();
+      const p = await prepareOld(t);
+      // the hub was upgraded without a new test, and the variables cannot be written
+      t.box.failAppEnv.add("appweb");
+      await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_app_runtime", app: "web", flags: "env:COOLIFY_FQDN, env:COOLIFY_URL, env:HOST" } });
+      expect(stops(t)).toEqual([]);
+      expect(t.box.events.some((e) => e.startsWith("tugra-db:start"))).toBe(false);
+      expect(t.box.ctrs.get(web.ctrId)!.running).toBe(true);
+      // fixed: the same press goes through, and the carry happened before the first stop
+      t.box.failAppEnv.delete("appweb");
+      const v = await swapRefusal(t, p.id);
+      expect(v.status).toBe("SWAPPED");
+      expect(t.box.events.findIndex((e) => e.startsWith("app-env:appweb"))).toBeLessThan(t.box.events.findIndex((e) => e.startsWith("coolify-ctr:stop")));
+    });
+    it("an exclusive app that shares data is held to the same rule", async () => {
+      const t = build({ apps: [{ ...data, run: { env: coolifyEnv(data.ctrName) } }] });
+      t.box.appEnv.set("appdb", { PORT: "8080" });
+      const world = t.box as unknown as { carryAppEnv?: unknown };
+      world.carryAppEnv = undefined;
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      delete world.carryAppEnv;
+      t.box.failAppEnv.add("appdb");
+      await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_app_runtime", app: "api" } });
+      expect(stops(t)).toEqual([]);
+    });
+  });
+  it("an app that cannot be carried is named by 'carry' when the refusal has no setting to name, never by an empty list", async () => {
+    const t = build({ apps: [web] });
+    t.box.failAppCarry.add("appweb");
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0]).toMatchObject({ skipped: true, spec: { state: "differs", flags: ["carry"] } });
+  });
+  it("a copy that runs beside Coolify and whose record changed is stopped and made again with the new record", async () => {
+    const live: BoxApp = { ...web, run: { env: coolifyEnv(web.ctrName) } };
+    const t = build({ apps: [live] });
+    t.box.appEnv.set("appweb", { PORT: "8080", HOST: "0.0.0.0", COOLIFY_FQDN: "web.example.com,legacy.example.org", COOLIFY_URL: "https://web.example.com,https://legacy.example.org" });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.tugraRunning.has("appweb")).toBe(true);
+    // Coolify's container has a variable more (a redeploy), and the record gets it at the next test
+    live.run!.env!.push("COOLIFY_BRANCH=main");
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0].skipped).toBeUndefined();
+    expect(v.items[0].spec).toEqual({ state: "same" });
+    expect(t.box.appEnv.get("appweb")).toMatchObject({ COOLIFY_BRANCH: "main" });
+    expect(t.box.events.filter((e) => e === "tugra-app:stop:appweb")).toHaveLength(1);
+    expect(t.box.events.filter((e) => e === "tugra-app:start:appweb")).toHaveLength(2);
+    expect(t.box.tugraRunning.has("appweb")).toBe(true);
+    expect(v.items[0].domains[0].tempCheck).toBe("ok");
+  });
+
+  it("the switch looks at Coolify's proxy again: one that was recreated since the test stops it before anything is touched", async () => {
+    const t = build({ apps: [web, data] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const before = t.box.events.length;
+    t.box.proxyId = H("9");
+    await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_proxy_changed" } });
+    expect(t.box.events.slice(before)).toEqual([]);
+    // and a proxy that cannot be read is no better
+    t.box.proxyId = PROXY_ID;
+    t.box.controlPlane = "ghcr.io/coollabsio/coolify:4.7.8";
+    await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_proxy_changed" } });
+    expect(t.box.events.slice(before)).toEqual([]);
+  });
+  it("a proxy recreated since the plan is taken over by the next test, so 'test again' really clears the refusal", async () => {
+    const t = build({ apps: [web, data] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.proxyId = H("9");
+    await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_proxy_changed" } });
+    await t.svc.test(ACTOR, p.id);
+    expect((t.rows.get(p.id)!.plan as { proxy: { containerId: string } }).proxy.containerId).toBe(H("9"));
+    expect((await swapRefusal(t, p.id)).status).toBe("SWAPPED");
+  });
+  it("a give-back finds Coolify's proxy by name when the recorded one is gone and runs again", async () => {
+    const t = build({ apps: [web] });
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    // Coolify (or the owner) made the proxy again while Tugra served: another id, and it runs once Tugra lets go of the ports
+    t.box.proxyId = H("9");
+    t.box.coolifyProxy.running = true;
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("GIVEN_BACK");
+    // one that does not run is still a failed put-back
+    const u = build({ apps: [web] });
+    const q = await swapOk(u);
+    u.box.proxyId = H("9");
+    u.box.coolifyProxy.running = false;
+    expect((await u.svc.giveBack(ACTOR, q.id, { confirm: "edge-box" })).status).toBe("FAILED");
+  });
+
+  it("the stop of Coolify's containers is given the time the containers need: 120 s each, one after another", async () => {
+    const t = build({ apps: [web, data, worker] });
+    const seen: Array<{ n: number; ms: number }> = [];
+    const orig = t.box.exec.bind(t.box);
+    t.box.exec = async (sid, script, ms, opts) => {
+      if (script.includes("stop_one()")) seen.push({ n: [...script.matchAll(/^stop_one '/gm)].length, ms: ms ?? 0 });
+      return orig(sid, script, ms, opts);
+    };
+    await swapOk(t);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const s of seen) expect(s.ms).toBe(30_000 + 130_000 * s.n);
+    expect(seen.reduce((a, s) => a + s.n, 0)).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a left-out app whose environment cannot be read counts as using a moved database, and the names looked for are the same as everywhere else", async () => {
+    const left: BoxApp = { ...data, appId: "appleft", itemRef: "app:s1:leftuuid", name: "left", host: "left.example.com", ctrId: H("d"), ctrName: "leftuuid-20261125T101010", image: "leftuuid:ccc", volumes: [] };
+    const t = withDb({ db: { publicPort: 5433 }, apps: [web, left] });
+    t.box.mentionsUnreadable.add("appleft");
+    const asked: string[][] = [];
+    const orig = t.box.appMentions.bind(t.box);
+    (t.box as unknown as { appMentions: (id: string, needles: readonly string[]) => Promise<boolean | null> }).appMentions = async (id, needles) => {
+      if (id === "appleft") asked.push([...needles]);
+      return orig(id);
+    };
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items.find((i) => i.itemRef === left.itemRef)?.skipped).toBe(true);
+    expect(v.coolifySide?.blockers).toContainEqual({ name: "left", reason: "uses_moved_db" });
+    expect(asked.length).toBeGreaterThan(0);
+    for (const needles of asked) expect(needles).toEqual(expect.arrayContaining(["tugra_db_db1", "pguuid", ":5433"]));
+  });
+});

@@ -200,8 +200,11 @@ interface SideDoc {
 }
 const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], blockers: [], warnings: [] });
 
-/** Issues a "Try again" may clear: the login, the settings, the yardstick or the data alias of an item could not be done, and the cause may be fixed since. */
-const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned", "db_spec_unreadable", "db_spec_unaligned", "db_verify_failed", "prepare_failed", "volume_alias_failed", "volume_pin_failed", "adopt_failed"]);
+/**
+ * Issues a "Try again" may clear: the login, the settings, the yardstick or the data alias of an item could not be done, an app could not be made to run
+ * like Coolify's container (or Coolify's could not be read), or a build failed, and the cause may be fixed since.
+ */
+const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned", "db_spec_unreadable", "db_spec_unaligned", "db_verify_failed", "prepare_failed", "volume_alias_failed", "volume_pin_failed", "adopt_failed", "app_runtime_differs", "app_runtime_unreadable", "rebuild_failed"]);
 
 /** What the box looked like at one moment: the census and, per database item, the addresses of its live clients (null = not read). */
 interface BoxLook {
@@ -218,6 +221,13 @@ interface PlanDoc {
   proxy: CoolifyProxySnapshot;
   /** What Coolify's proxy serves from its own files and options, read at the plan and again at the swap. */
   proxyConfig?: TakeoverProxyConfigView;
+}
+
+/** How far an app's container was made to run like Coolify's: `changed` = the record (carry, variables, kept names) was written, so a copy made before it is out of date. */
+interface AppRuntimeResult {
+  state: "same" | "unreadable" | "unaligned";
+  flags?: string[];
+  changed?: boolean;
 }
 
 /** The read as the view keeps it: names, hosts and counts; a read that failed is `unread` (never taken as "nothing there"). */
@@ -643,6 +653,21 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   /**
+   * Every way an app names a database: Tugra's container name, Coolify's uuid, the other names Coolify's container answers to on its networks, and the
+   * host port it is published on (an app that reaches it by the server's address and the public port). One list for every judgement of the takeover.
+   */
+  private dbNeedles(dbs: TakeoverItem[], census: BoxCensus | null): string[] {
+    return [
+      ...new Set(
+        dbs.flatMap((i) => {
+          const ctr = census && i.container ? census.ctrs.find((c) => c.id === (i.container as NonNullable<TakeoverItem["container"]>).id) : undefined;
+          return [dbContainerName({ id: i.appId }), ...(i.uuid ? [i.uuid] : []), ...(ctr ? aliasesOf(ctr) : []), ...(i.hostPort ? [`:${i.hostPort}`] : [])];
+        }),
+      ),
+    ];
+  }
+
+  /**
    * An app that talks to a database that is taken over cannot be tested alongside: the database is not there for Tugra's copy until the
    * switch. Judged from the app's environment (names only, never values kept); an environment that cannot be read counts as talking to it.
    */
@@ -657,16 +682,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
     const dbs = items.filter((i) => i.kind === "database" && i.state !== "skipped");
     if (dbs.length > 0) {
-      // every way an app names the database: Tugra's container name, Coolify's uuid, the other names Coolify's container answers to on its networks,
-      // and the host port it is published on (an app that reaches it by the server's address and the public port)
-      const needles = [
-        ...new Set(
-          dbs.flatMap((i) => {
-            const ctr = census && i.container ? census.ctrs.find((c) => c.id === (i.container as NonNullable<TakeoverItem["container"]>).id) : undefined;
-            return [dbContainerName({ id: i.appId }), ...(i.uuid ? [i.uuid] : []), ...(ctr ? aliasesOf(ctr) : []), ...(i.hostPort ? [`:${i.hostPort}`] : [])];
-          }),
-        ),
-      ];
+      const needles = this.dbNeedles(dbs, census);
       for (const i of items) {
         if (i.kind === "database" || i.state === "skipped" || i.exclusive || i.afterSwitch) continue;
         const m = await this.world.appMentions(i.appId, needles);
@@ -689,6 +705,14 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   // ───────────────────────────── test ─────────────────────────────
+
+  /** Coolify's proxy files, read now and kept on the plan: a file added, fixed or removed since the last read counts at every test and at the switch. */
+  private async readProxyConfig(row: Row, serverId: string): Promise<TakeoverProxyConfigView> {
+    const pc = proxyConfigView(await this.run(serverId, buildProxyConfigReadScript(this.planOf(row).proxy.containerId), parseProxyConfig, { hostNamespaces: true }));
+    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: { ...this.planOf(row), proxyConfig: pc } as unknown as Prisma.InputJsonValue } });
+    (row.plan as unknown as PlanDoc).proxyConfig = pc;
+    return pc;
+  }
 
   /**
    * Prepare Tugra's side and test it. Idempotent: it may be pressed again after a fix. Nothing on the box's public ports changes: Tugra's
@@ -721,6 +745,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveRollback(row.id, rb);
       }
 
+      // the proxy Coolify runs now: one recreated since the plan (an update, the owner) has another id, and the switch refuses until a test took it over
+      const proxyNow = await inspectSourceProxy(this.host, server.id);
+      if (proxyNow.ok && proxyNow.snapshot.running && proxyNow.snapshot.containerId !== this.planOf(row).proxy.containerId) {
+        await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: { ...this.planOf(row), proxy: proxyNow.snapshot } as unknown as Prisma.InputJsonValue } });
+        (row.plan as unknown as PlanDoc).proxy = proxyNow.snapshot;
+      }
+      // what Coolify's proxy serves from its own files, as it is now: a read kept from the plan would judge a file the owner has fixed or removed since
+      await this.readProxyConfig(row, server.id);
+
       // "Try again" after a fix: an item that was left out for a cause the owner can fix (a login that could not be read or set, settings that could
       // not be carried, a yardstick or a data alias that could not be made) is looked at again from the start, with nothing of the old attempt kept
       if (this.replanFixable(items)) await this.saveItems(row.id, items);
@@ -728,6 +761,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // environment says (a host address and a public port, a name built at run time); one already running alongside is stopped first
       const look = await this.look(server.id, items);
       await this.markClients(userId, row, items, look);
+      // an app prepared by an earlier test is compared with Coolify's container again: its record may lack what this hub carries now
+      await this.realignPrepared(userId, row, items);
       let failure: TakeoverFailureCode | null;
       try {
         for (const item of items) {
@@ -749,6 +784,42 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       await this.audit.log({ actor: userId, action: "coolify.takeover.test", target: row.id, meta: { apps: active.length, ready: active.filter((i) => i.state === "prepared").length, domains: domainsOf(items).length, failure } });
       return this.fresh(row.id);
     });
+  }
+
+  /** An app Tugra can make from Coolify's image: the ones whose record is compared with Coolify's container (a build runs with its own settings). */
+  private realignable = (i: TakeoverItem): boolean => i.kind !== "database" && i.kind !== "service" && i.buildMode === "reuse-image" && i.state === "prepared";
+
+  /**
+   * Every prepared app is made to run like Coolify's container again at each test (idempotent: nothing differs, nothing is read or written). A record that
+   * was prepared by an earlier hub lacks what this one carries (the variables Coolify's deploy added, ...), and an app that starts at the switch is
+   * otherwise first compared when Coolify's containers are already stopped. A copy that runs beside Coolify's is stopped and made again from the new
+   * record; one that starts at the switch has no container yet, the record carries it; one that cannot be aligned is left out, by name.
+   */
+  private async realignPrepared(userId: string, row: Row, items: TakeoverItem[]): Promise<void> {
+    const save = () => this.saveItems(row.id, items);
+    let dirty = false;
+    for (const item of items.filter(this.realignable)) {
+      const rt = await this.alignAppRuntime(userId, row, item);
+      if (rt.state === "same" && !rt.changed) continue;
+      dirty = true;
+      if (item.startedAt) {
+        await this.world.stopApp(userId, item.appId);
+        delete item.startedAt;
+        delete item.readyAt;
+      }
+      if (rt.state !== "same") {
+        await this.runtimeSkip(item, rt, save);
+        continue;
+      }
+      if (item.exclusive || item.afterSwitch) continue; // no container yet: the record carries it
+      item.state = "planned";
+      delete item.spec;
+      for (const d of item.domains) {
+        d.tempCheck = "pending";
+        delete d.check;
+      }
+    }
+    if (dirty) await save();
   }
 
   /**
@@ -1229,7 +1300,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * cannot reproduce (`flags` names it) or the record could not be written; `unreadable`: Coolify's container could not be read. A world that cannot
    * record a carry compares nothing (the old behaviour).
    */
-  private async alignAppRuntime(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+  private async alignAppRuntime(userId: string, row: Row, item: TakeoverItem): Promise<AppRuntimeResult> {
     if (!this.world.alignAppRunCarry) return { state: "same" };
     const ctr = item.container;
     if (!ctr) return { state: "unreadable" };
@@ -1239,12 +1310,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const app = await this.world.app(item.appId);
     if (!r?.ok || !app) return { state: "unreadable" };
     const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, image: ctr.image, uuid: item.uuid, hosts: app.hosts, branch: app.gitBranch ?? null, salt });
-    if (!carry) return { state: "unaligned", flags: unsupported.slice(0, 20) };
+    // a refusal with nothing to name still names what failed ("carry"), so the page never says "differs from Coolify's: -"
+    if (!carry) return { state: "unaligned", flags: unsupported.length > 0 ? unsupported.slice(0, 20) : ["carry"] };
     const res = await this.world.alignAppRunCarry(userId, item.appId, carry).catch(() => "refused" as const);
-    if (res === "refused") return { state: "unaligned" };
+    if (res === "refused") return { state: "unaligned", flags: ["carry"] };
     // the variables Coolify's deploy put into the container that the app's record does not have (COOLIFY_FQDN, COOLIFY_URL, HOST, ...)
     const env = await this.alignAppEnv(userId, row, item, r.rt, carry.env ?? [], salt);
-    return env.state === "same" ? { state: "same" } : env;
+    return env.state === "same" ? { state: "same", changed: res === "set" || env.changed === true } : env;
   }
 
   /**
@@ -1255,7 +1327,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * Values are read into memory, written to the app's encrypted environment and never logged, audited or put in a parameter: only NAMES are
    * recorded (on the item and in one audit row). Idempotent: when nothing differs nothing is read and nothing is written.
    */
-  private async alignAppEnv(userId: string, row: Row, item: TakeoverItem, coolify: AppRuntime, carried: readonly string[], salt: string): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+  private async alignAppEnv(userId: string, row: Row, item: TakeoverItem, coolify: AppRuntime, carried: readonly string[], salt: string): Promise<AppRuntimeResult> {
     if (!this.world.appEnvMap || !this.world.carryAppEnv) return { state: "same" };
     const ctr = item.container;
     if (!ctr) return { state: "unreadable" };
@@ -1282,10 +1354,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         set[k] = cv;
       }
     }
+    const keptBefore = JSON.stringify(item.envKept ?? []);
     item.envKept = [...keep].sort().slice(0, 40);
     if (item.envKept.length === 0) delete item.envKept;
+    const keptChanged = JSON.stringify(item.envKept ?? []) !== keptBefore;
     const names = Object.keys(set).sort();
-    if (names.length === 0) return { state: "same" };
+    if (names.length === 0) return { state: "same", changed: keptChanged };
     const res = await this.world.carryAppEnv(userId, item.appId, set).catch(() => "refused" as const);
     // `set` is gone from here: only the names stay
     for (const k of names) delete set[k];
@@ -1294,11 +1368,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       item.envCarried = [...new Set([...(item.envCarried ?? []), ...names])].sort().slice(0, 60);
       await this.audit.log({ actor: userId, action: "coolify.takeover.env_carried", target: row.id, meta: { app: item.name, keys: names.slice(0, 60) } });
     }
-    return { state: "same" };
+    return { state: "same", changed: keptChanged || res === "set" };
   }
 
   /** An app left out because it would not run exactly like Coolify's container: the names of what differs are on the item, never a value. */
-  private async runtimeSkip(item: TakeoverItem, rt: { state: "same" | "unreadable" | "unaligned"; flags?: string[] }, save: () => Promise<unknown>): Promise<void> {
+  private async runtimeSkip(item: TakeoverItem, rt: AppRuntimeResult, save: () => Promise<unknown>): Promise<void> {
     item.spec = rt.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(rt.flags?.length ? { flags: rt.flags.slice(0, 20) } : {}) };
     item.state = "skipped";
     item.issues = [...new Set([...item.issues, rt.state === "unreadable" ? ("app_runtime_unreadable" as const) : ("app_runtime_differs" as const)])];
@@ -1589,12 +1663,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // app) runs twice for that time. Said for each one, so the owner can leave it out or stop it in Coolify first
     for (const i of items) if (i.kind !== "database" && i.state !== "skipped" && !i.exclusive && !i.afterSwitch && i.domains.length > 0) warnings.push({ name: i.name, reason: "tested_alongside" });
     // the environment, both ways: an app left under Coolify that uses a database that is switched, and a switched app that uses one left under Coolify
-    const needlesOf = (dbs: TakeoverItem[]): string[] => [...new Set(dbs.flatMap((i) => [dbContainerName({ id: i.appId }), ...(i.uuid ? [i.uuid] : [])]))];
+    // the same names as everywhere else, and an environment that cannot be read counts as using the database (like at the plan)
+    const needlesOf = (dbs: TakeoverItem[]): string[] => this.dbNeedles(dbs, census);
     const leftDbs = items.filter((i) => i.kind === "database" && i.state === "skipped" && !i.issues.includes("container_absent"));
     for (const i of items) {
       if (i.kind === "database") continue;
-      if (i.state === "skipped" && !i.issues.includes("container_absent") && activeDbs.length > 0 && (await this.world.appMentions(i.appId, needlesOf(activeDbs))) === true) blockers.push({ name: i.name, reason: "uses_moved_db" });
-      if (i.state !== "skipped" && leftDbs.length > 0 && (await this.world.appMentions(i.appId, needlesOf(leftDbs))) === true) blockers.push({ name: i.name, reason: "db_left_out" });
+      if (i.state === "skipped" && !i.issues.includes("container_absent") && activeDbs.length > 0 && (await this.world.appMentions(i.appId, needlesOf(activeDbs))) !== false) blockers.push({ name: i.name, reason: "uses_moved_db" });
+      if (i.state !== "skipped" && leftDbs.length > 0 && (await this.world.appMentions(i.appId, needlesOf(leftDbs))) !== false) blockers.push({ name: i.name, reason: "db_left_out" });
     }
     // backups: after the switch Coolify's backup job finds its container stopped. A database Coolify backs up must have Tugra's backup first
     for (const db of activeDbs) {
@@ -1835,11 +1910,21 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     let any = false;
     for (const i of items) {
       if (i.state !== "skipped" || i.issues.length === 0 || !i.issues.every((x) => RETRY_FIXABLE.has(x))) continue;
+      // a failed build is never reused: the next prepare builds again
+      if (i.issues.includes("rebuild_failed")) i.rebuildDeploymentId = null;
       i.state = "planned";
       i.issues = [];
       delete i.login;
       delete i.spec;
       delete i.dbBefore;
+      // the copy is made again from the record as it is now (the adopted image stays: it is the same image)
+      delete i.envKept;
+      delete i.startedAt;
+      delete i.readyAt;
+      for (const d of i.domains) {
+        d.tempCheck = "pending";
+        delete d.check;
+      }
       if (i.verify) i.verify = { level: i.verify.level, state: "pending" };
       for (const m of i.members ?? []) {
         delete m.dbBefore;
@@ -1890,14 +1975,16 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const items = this.itemsOf(row);
     const gate = swapGate(items);
     if (!gate.ok) throw new ConflictException({ statusCode: 409, message: `takeover_${gate.code}`, code: `takeover_${gate.code}`, ...(gate.itemRef ? { itemRef: gate.itemRef } : {}), ...(gate.host ? { host: gate.host } : {}) });
+    // The proxy that will be stopped is the one recorded at the plan. One recreated since (an update, a restart policy, the owner) has another id: the
+    // stop and the give-back address the recorded one, so the switch would fail after the databases are stopped and could never start it again
+    const proxyNow = await inspectSourceProxy(this.host, server.id);
+    if (!proxyNow.ok || proxyNow.snapshot.containerId !== this.planOf(row).proxy.containerId) throw new ConflictException({ statusCode: 409, message: "takeover_proxy_changed", code: "takeover_proxy_changed" });
     // Nothing of Coolify's has been touched yet. Each database's Tugra record is compared with the login Coolify's container has RIGHT NOW (the record may
     // have changed since the test) and set to it when it differs (config only); one that cannot be matched is refused here, by name, and the swap does
     // not start: the data only knows that login.
     // Coolify's proxy files read again (one added since the test counts): a host served only by a file Tugra does not carry would get no answer
     // after the switch, so the swap does not start, by name, and nothing is stopped
-    const pc = proxyConfigView(await this.run(server.id, buildProxyConfigReadScript(this.planOf(row).proxy.containerId), parseProxyConfig, { hostNamespaces: true }));
-    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: { ...this.planOf(row), proxyConfig: pc } as unknown as Prisma.InputJsonValue } });
-    (row.plan as unknown as PlanDoc).proxyConfig = pc;
+    const pc = await this.readProxyConfig(row, server.id);
     if (pc.unread || blockingFiles(pc as ProxyConfig).length > 0) throw new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", ...(pc.unread ? { unread: true } : { files: blockingLine(pc) }) });
     const coolifySpecs = new Map<string, DbRunSpec>();
     for (const i of items.filter((x) => x.state === "prepared" && x.kind === "database" && x.exclusive && hasCtrs(x))) {
@@ -1921,6 +2008,20 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       if (!here) throw unprocessable("takeover_host_unreadable");
       if (recordedNow.some((c) => !here.has(c.id))) return this.abandon(userId, row, items, "exclusive_gone");
     }
+    // An app that starts at the switch has no container to compare before it (it must not run beside Coolify's), so its record is compared with what
+    // Coolify's container runs NOW, while that still runs: one that would differ is refused here, by name, with nothing stopped.
+    let carried = false;
+    for (const i of items.filter((x) => this.realignable(x) && (x.exclusive || x.afterSwitch))) {
+      const rt = await this.alignAppRuntime(userId, row, i);
+      if (rt.state === "same") {
+        carried = carried || rt.changed === true;
+        continue;
+      }
+      i.spec = rt.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(rt.flags?.length ? { flags: rt.flags } : {}) };
+      await this.saveItems(row.id, items);
+      throw new ConflictException({ statusCode: 409, message: "takeover_app_runtime", code: "takeover_app_runtime", app: i.name.slice(0, 80), ...(rt.flags?.length ? { flags: rt.flags.join(", ").slice(0, 200) } : {}) });
+    }
+    if (carried) await this.saveItems(row.id, items);
     // The whole box is read again: what would lose its address or its database at the switch, who talks to each database right now, a host port
     // another container holds, a backup Coolify makes that Tugra does not. Any of it refuses the switch here, by name.
     const api = await this.settingsApi(row);
@@ -1978,7 +2079,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // a container that is gone or was replaced is never taken as stopped: a new one may be running on the same data
       if (ids.some((x) => pol.get(x) === "gone" || pol.get(x) === "mismatch")) return "exclusive_gone";
       if (ids.some((x) => pol.get(x) !== "ok")) return policyCode;
-      const stop = parseStopOutput((await this.world.exec(server.id, buildSourceStopScript(list), 150_000)).output, ids);
+      // each container gets up to 120 s to stop, one after another: the script is given that time for every one of them plus a margin
+      const stop = parseStopOutput((await this.world.exec(server.id, buildSourceStopScript(list), 30_000 + 130_000 * list.length)).output, ids);
       if (ids.some((x) => stop.get(x) === "gone" || stop.get(x) === "mismatch")) return "exclusive_gone";
       if (ids.some((x) => stop.get(x) !== "stopped")) return stopCode;
       return null;
@@ -2587,7 +2689,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // 2. proxies
       if (rb.swapStarted) {
         const st = await reverseSwapOnHost(this.host, serverId, { containerId: plan.proxy.containerId, restartPolicy: plan.proxy.restartPolicy });
-        if (!st || st.sourceRunning !== true) return { ok: false, step: "coolify_proxy" };
+        if (!st) return { ok: false, step: "coolify_proxy" };
+        if (st.sourceRunning !== true) {
+          // the recorded container is gone (Coolify made its proxy again): the one that runs under that name, proven by its identity, is what has to run
+          const now = st.sourceRunning === "absent" ? await inspectSourceProxy(this.host, serverId) : null;
+          if (!now?.ok || !now.snapshot.running) return { ok: false, step: "coolify_proxy" };
+        }
         rb.swapStarted = false;
         await this.saveRollback(rowId, rb);
       } else if (rb.darkStarted && rb.proxyBefore !== "running") {
