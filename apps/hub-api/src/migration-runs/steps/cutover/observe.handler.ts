@@ -21,6 +21,7 @@ import { degradedItemRefs } from "../import/baseline/source-health";
 import { degradedAtSourceHosts, excuseSwapVerify, excusedBoxHosts, excusedSwapHosts } from "./baseline-hosts";
 import { CutoverStepBase } from "./cutover-step-base";
 import { CutoverWorld, type SwapRow } from "./cutover-world.service";
+import { forwardRecordOf, installForward, removeForward, FORWARD_FILE } from "./stale-dns-forward";
 import { verifySwapHosts, type SwapVerify } from "./swap-runtime";
 import { actionableEntries, capHosts, chk, compDate, earliestVerified, iso, type Entry } from "./run-cutover-logic";
 
@@ -141,6 +142,11 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
       const excluded = (await this.watched(run, opId)).excluded;
       if (excluded > 0) await ctx.emit({ stepKey: "OBSERVE", level: "info", code: "observe.baseline-excluded", params: { count: excluded } });
     }
+    // R39: clients that still resolve the old server are forwarded to the new one until FINALIZE (written once per run, a retry keeps it)
+    if (run.topology === "two-box" && !forwardRecordOf(ctx.step.compensation)) {
+      const rec = await installForward(ctx, this.world, obs.entries, await this.world.opApps(opId));
+      await ctx.recordCompensation({ forward: rec });
+    }
     // after the point of no return Tugra is authoritative: start the held workers, restore push-to-deploy (once per window)
     // (a retry of the window starts the workers whose start failed once more)
     if (this.release && (compDate(ctx.step.compensation, "releasedAt") === null || ctx.trigger === "retry")) {
@@ -203,11 +209,18 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     return makeGate(checks);
   }
 
-  /** Watching changes nothing: the CUTOVER step owns the reverse. What the window released goes back: workers stop, push-to-deploy is switched off again. */
+  /** Watching changes nothing: the CUTOVER step owns the reverse. What the window released goes back: workers stop, push-to-deploy is switched off again, the old server's forward is removed. */
   async compensate(ctx: StepContext, how: CompensateHow): Promise<CompResult> {
-    if (how !== "reverse" || !this.release) return { outcome: "nothing-to-do" };
+    if (how !== "reverse") return { outcome: "nothing-to-do" };
+    // the forward goes first: once the source serves its hosts again, the old server must not send them to the new one
+    const fwd = forwardRecordOf(ctx.step.compensation);
+    if (fwd && fwd.servers.length) {
+      const failed = await removeForward(this.world, fwd);
+      if (failed.length) return { outcome: "failed", code: "observe.reverse-forward-failed", params: { count: failed.length, file: FORWARD_FILE } };
+    }
+    if (!this.release) return { outcome: fwd && fwd.servers.length ? "done" : "nothing-to-do" };
     const r = await this.release.undo(ctx);
     if (r.failed > 0) return { outcome: "failed", code: "observe.reverse-release-failed", params: { count: r.failed } };
-    return { outcome: r.changed > 0 ? "done" : "nothing-to-do" };
+    return { outcome: r.changed > 0 || (fwd && fwd.servers.length) ? "done" : "nothing-to-do" };
   }
 }

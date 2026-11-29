@@ -180,6 +180,9 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
     if (!run.opId) return items;
     const stop = buildStopList(await loadSnapshot(this.data, ctx));
     items.push({ code: DATA_CODES.freezeStopList, level: stop.length ? "info" : "warn", params: { count: stop.length, names: stop.slice(0, 40).map((s) => s.name) } });
+    // R39: what an abort does to the stopped applications with this controller, said before the owner relies on it
+    const apps = stop.filter((s) => s.kind === "application").length;
+    if (controller === "api" && apps > 0) items.push({ code: DATA_CODES.freezeDryApiRestart, level: "info", params: { count: apps } });
     if (viaLoop) {
       const { byHost, unplaced } = stopHostsOf(stop);
       items.push({ code: HOST_LOOP_CODES.freezeDryPlan, level: "info", params: { hosts: byHost.size, items: stop.length - unplaced.length } });
@@ -494,7 +497,10 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         await ctx.assertLease();
         const cur = await this.api.state(run, s.kind, s.uuid);
         if (!cur.ok) return { outcome: "fail", code: DATA_CODES.freezeApiFailed, params: { reason: cur.reason, itemRef: s.itemRef }, retryable: cur.reason !== "forbidden" && cur.reason !== "unauthorized" };
-        if (cur.state !== "stopped") running.push({ kind: s.kind, uuid: s.uuid, itemRef: s.itemRef });
+        if (cur.state === "stopped") continue;
+        // R39: the commit it runs, so an abort starts it again at that commit, not at the branch head (best effort: unknown = a redeploy)
+        const commit = s.kind === "application" && this.api.runningCommit ? await this.api.runningCommit(run, s.uuid).catch(() => null) : null;
+        running.push({ kind: s.kind, uuid: s.uuid, itemRef: s.itemRef, ...(commit?.ok && commit.commit ? { commit: commit.commit } : {}) });
       }
       record = { controller: "api", api: running };
       await ctx.recordCompensation({ freeze: record }); // BEFORE the first stop: a crash can still restart them
@@ -615,10 +621,27 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
     }
     if (rec.controller === "api") {
       const failed: string[] = [];
+      const redeployed: string[] = [];
       for (const it of rec.api ?? []) {
-        // an application "start" is a Coolify deploy (it queues a rebuild); an already-running database/service answers 400, which the client maps to success
+        // R39: an application goes back at the commit it ran (Coolify's rollback deploys that image); without a known commit, or on a Coolify
+        // without the call, it is started, which is a deploy of the branch as it is now: said on the page, never silent
+        if (it.kind === "application" && it.commit && this.api.rollback) {
+          const rb = await this.api.rollback(run, it.uuid, it.commit);
+          if (rb.ok) continue;
+          if (rb.reason !== "not-found") {
+            failed.push(it.itemRef);
+            continue;
+          }
+        }
+        // an already-running database/service answers 400, which the client maps to success
         const res = await this.api.start(run, it.kind, it.uuid);
         if (!res.ok) failed.push(it.itemRef);
+        else if (it.kind === "application") redeployed.push(it.itemRef);
+      }
+      if (redeployed.length) {
+        const stop = await loadSnapshot(this.data, ctx).then((s) => buildStopList(s)).catch(() => [] as StopItem[]);
+        const names = redeployed.map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r);
+        await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeRestartRedeployed, params: { count: redeployed.length, names: names.slice(0, 20) } });
       }
       return failed.length ? { outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: failed.length, items: failed.slice(0, 20) } } : { outcome: "done" };
     }

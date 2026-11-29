@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Visitors with a stale DNS answer reach the moved app.** After a copy flips DNS, a resolver that ignores the lowered TTL, a zone whose
+  TTL was never lowered or a client with a pinned address kept reaching the old server, where the apps are stopped. While the move is
+  watched, the old server's Coolify proxy now forwards every moved host to the new server (HTTPS checked under the host's own name); the
+  forward is removed when the move is finalized or the window is reversed. Where Tugra cannot reach the old server or its proxy is not
+  Coolify's Traefik, the page names the hosts that stay unserved until the old answers expire.
+- **An aborted move puts Coolify apps back at the code they ran.** With the API controller an abort used to start each stopped app with a
+  Coolify deploy of its branch as it is then, which could be newer code. The freeze now records the commit each app runs and an abort starts
+  it at that commit from the image Coolify keeps; a Coolify that cannot do that still redeploys, and the page names those apps. The run
+  setup says this before the owner picks the controller.
 - **A foreign database dump is inspected before it is restored as the superuser.** A PostgreSQL dump from a move or a URL import is now
   read as SQL and passed through a check before psql runs it: a `COPY ... PROGRAM` statement (also inside a function body), a psql
   client command or quoting psql would read differently stops the restore, and nothing of it is kept. pg_dump's restrict line carries a key

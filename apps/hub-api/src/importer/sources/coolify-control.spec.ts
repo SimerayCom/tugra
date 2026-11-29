@@ -1,13 +1,32 @@
 import { CONTROL_ERROR_CODES, ControlError, CoolifyControl, coolifyRefOf, parseCoolifyStatus, type ControlTransportResponse, type CoolifyControlTransport } from "./coolify-control";
 
 class FakeTransport implements CoolifyControlTransport {
-  calls: Array<{ method: string; path: string }> = [];
+  calls: Array<{ method: string; path: string; body?: Record<string, string> }> = [];
   constructor(private readonly answer: (method: string, path: string) => ControlTransportResponse) {}
-  async request(method: "GET" | "POST", path: string): Promise<ControlTransportResponse> {
-    this.calls.push({ method, path });
+  async request(method: "GET" | "POST", path: string, body?: Record<string, string>): Promise<ControlTransportResponse> {
+    this.calls.push({ method, path, ...(body ? { body } : {}) });
     return this.answer(method, path);
   }
 }
+
+describe("R39: the commit an application runs, and its restart at that commit", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  it("reads the last finished deployment's commit", async () => {
+    const t = new FakeTransport(() => ({ status: 200, body: [{ status: "failed", commit: "f".repeat(40), created_at: "2026-11-02" }, { status: "finished", commit: SHA, created_at: "2026-11-01" }] }));
+    expect(await new CoolifyControl(t).runningCommit("abc")).toBe(SHA);
+    expect(t.calls).toEqual([{ method: "GET", path: "/deployments/applications/abc?skip=0&take=20" }]);
+  });
+  it("starts the application at the commit through Coolify's rollback, and says not-found when the call does not exist", async () => {
+    const ok = new FakeTransport(() => ({ status: 200, body: { message: "queued" } }));
+    await new CoolifyControl(ok).rollback("abc", SHA);
+    expect(ok.calls).toEqual([{ method: "POST", path: "/applications/abc/rollback", body: { commit: SHA } }]);
+    for (const status of [404, 405]) {
+      await expect(new CoolifyControl(new FakeTransport(() => ({ status, body: null }))).rollback("abc", SHA)).rejects.toMatchObject({ code: "not-found" });
+    }
+    await expect(new CoolifyControl(ok).rollback("abc", "main; rm -rf /")).rejects.toMatchObject({ code: "rejected" });
+    await expect(new CoolifyControl(ok).rollback("../x", SHA)).rejects.toMatchObject({ code: "rejected" });
+  });
+});
 
 describe("coolifyRefOf", () => {
   it("maps the importer itemRefs to a Coolify kind + uuid", () => {

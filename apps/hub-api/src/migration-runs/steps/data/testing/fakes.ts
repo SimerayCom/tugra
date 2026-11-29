@@ -358,6 +358,20 @@ export class FakeSourceApi implements SourceApiPort {
     this.states.set(uuid, "running");
     return { ok: true };
   }
+  /** The commit each application runs (its last finished deployment); absent = the source does not say. */
+  commits = new Map<string, string>();
+  /** A Coolify without the rollback call (it answers not-found). */
+  rollbackMissing = false;
+  async runningCommit(_r: unknown, uuid: string): Promise<{ ok: true; commit: string | null }> {
+    this.calls.push(`commit:${uuid}`);
+    return { ok: true, commit: this.commits.get(uuid) ?? null };
+  }
+  async rollback(_r: unknown, uuid: string, commit: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
+    this.calls.push(`rollback:${uuid}:${commit}`);
+    if (this.rollbackMissing) return { ok: false, reason: "not-found" };
+    this.states.set(uuid, "running");
+    return { ok: true };
+  }
 }
 
 export class FakeCaps implements CapabilityPort {

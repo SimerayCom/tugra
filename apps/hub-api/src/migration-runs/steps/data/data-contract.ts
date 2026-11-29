@@ -235,6 +235,10 @@ export interface SourceApiPort {
   state(run: RunSnapshot, kind: ApiResourceKind, uuid: string): Promise<{ ok: true; state: ApiState } | { ok: false; reason: ApiFailure }>;
   stop(run: RunSnapshot, kind: ApiResourceKind, uuid: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
   start(run: RunSnapshot, kind: ApiResourceKind, uuid: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
+  /** R39: the commit an application runs now (its last finished deployment); null when the source does not say. */
+  runningCommit?(run: RunSnapshot, uuid: string): Promise<{ ok: true; commit: string | null } | { ok: false; reason: ApiFailure }>;
+  /** R39: start a stopped application again at `commit` (`not-found` = the source has no such call: start it instead). */
+  rollback?(run: RunSnapshot, uuid: string, commit: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
 }
 
 /** Grant/revoke the opt-in `migrate` capability for a run (only when this run added it). */
@@ -370,7 +374,7 @@ export interface RecordedContainer {
 export interface FreezeRecord {
   controller: "manual" | "api" | "agent";
   /** api: the Coolify resources this run asked to stop. */
-  api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string }>;
+  api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: the commit it ran when it was stopped (R39) */ commit?: string }>;
   /** agent: the exact containers (identity-checked) this run asked to stop. */
   containers?: RecordedContainer[];
   /** agent: names of stop-list items no container matched, accepted by the operator (the evidence is then operator-attested). */
@@ -440,6 +444,8 @@ export const DATA_CODES = {
   freezeAttestation: "freeze.operator-attested",
   freezeRestartManual: "freeze.restart-source-manually",
   freezeRestartFailed: "freeze.restart-failed",
+  freezeRestartRedeployed: "freeze.restart-redeployed",
+  freezeDryApiRestart: "freeze.dry.api-restart",
   // final
   finalVolumeNotDone: "data-final.volume-not-copied",
   finalVolumeFailed: "data-final.volume-failed",

@@ -17,6 +17,7 @@ import {
 import { PostPonrRelease, type WorkerVerify } from "../import/baseline/post-ponr";
 import { CutoverStepBase } from "./cutover-step-base";
 import { CutoverWorld, type SwapRow } from "./cutover-world.service";
+import { FORWARD_FILE, forwardRecordOf, removeForward } from "./stale-dns-forward";
 import { capHosts, chk, earliestVerified, finalizeBindingHash, hasLoweredUnflippedTtl, type Entry } from "./run-cutover-logic";
 
 export interface FinalizeObs extends Observation {
@@ -112,6 +113,13 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
       await ctx.assertLease();
       const unflipped = await this.cutover.restoreTtlsUnflipped(ctx.actor.userId, opId);
       if (unflipped > 0) await ctx.emit({ stepKey: "FINALIZE", level: "info", code: "finalize.ttl-restored-unflipped", params: { records: unflipped } });
+      // R39: the old server stops forwarding the moved hosts (OBSERVE wrote the forward when its window opened)
+      const fwd = forwardRecordOf(ctx.stepState("OBSERVE").compensation);
+      if (fwd && fwd.servers.length) {
+        const failed = await removeForward(this.world, fwd);
+        if (failed.length) throw new StepFailure("finalize.forward-remove-failed", { count: failed.length, file: FORWARD_FILE }, true);
+        await ctx.emit({ stepKey: "FINALIZE", level: "info", code: "finalize.forward-removed", params: { servers: fwd.servers.length } });
+      }
     }
     const revoked = await this.world.revokeMigrationToken(opId, ctx.actor.userId);
     await ctx.emit({ stepKey: "FINALIZE", level: "info", code: revoked ? "finalize.token-revoked" : "finalize.token-already-revoked" });
