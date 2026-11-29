@@ -1,4 +1,5 @@
 import { ImportPortService } from "./import-port.service";
+import { OPEN_STATUSES } from "../../core/run-logic";
 import { pinComposeMembers } from "../../../importer/exact-record";
 
 function make(over: { opMeta?: unknown; cancelRequestedAt?: Date | null; statusView?: unknown } = {}) {
@@ -533,6 +534,17 @@ describe("ImportPortService.appRefs", () => {
       b.prisma.migrationRun.findMany.mockResolvedValueOnce([{ id: "d1", status: "DRY_RUN_DONE" }]).mockResolvedValueOnce([]);
       await b.svc.releaseConsent("u1", { sessionId: "s1" });
       expect(b.importer.endSessionConsent).not.toHaveBeenCalled();
+    });
+
+    it("the runs of one shared session (a campaign's reconnect binds a host's open runs to one): the first to end leaves the consent for the others, whatever open state they are in", async () => {
+      const { svc, importer, prisma } = make();
+      await svc.releaseConsent("u1", { sessionId: "s1" });
+      const held = prisma.migrationRun.findMany.mock.calls[0][0].where.status.in as string[];
+      for (const open of OPEN_STATUSES) expect(held).toContain(open);
+      prisma.migrationRun.findMany.mockResolvedValueOnce([{ id: "r2", status: "FAILED" }, { id: "r3", status: "PAUSED" }]);
+      importer.endSessionConsent.mockClear();
+      await svc.releaseConsent("u1", { sessionId: "s1" });
+      expect(importer.endSessionConsent).not.toHaveBeenCalled();
     });
 
     it("a dry run that was already promoted has nothing left to start: it no longer holds the consent", async () => {

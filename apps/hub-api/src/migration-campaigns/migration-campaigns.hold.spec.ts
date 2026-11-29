@@ -10,11 +10,11 @@ const plan: CampaignRunPlan[] = [
   { sourceServerRef: "b", kind: "in-place", targetServerId: "s2", topology: "swap-proxy", wave: 1 },
 ];
 
-interface Run { id: string; status: string; targetServerId: string; inPlace: boolean; dryRun: boolean; createdAt: Date; sessionId: string | null; steps: Array<{ key: string; status: string; approval: unknown }> }
+interface Run { id: string; status: string; targetServerId: string; inPlace: boolean; dryRun: boolean; createdAt: Date; sessionId: string | null; agentServerId?: string | null; sourceTeamRef?: string | null; sourceHost?: string | null; steps: Array<{ key: string; status: string; approval: unknown }> }
 let n = 0;
 const run = (id: string, target: string, over: Partial<Run> = {}): Run => ({ id, status: "QUEUED", targetServerId: target, inPlace: true, dryRun: false, createdAt: new Date(Date.UTC(2026, 10, 28, 8, 0, ++n)), sessionId: "sess-1", steps: [], ...over });
 
-function build(runs: Run[], o: { campaign?: Record<string, unknown>; sessions?: Array<{ id: string; status: string; expiresAt: Date; createdAt: Date }>; reconnectFails?: string[] } = {}) {
+function build(runs: Run[], o: { campaign?: Record<string, unknown>; sessions?: Array<{ id: string; status: string; expiresAt: Date; createdAt: Date; scopeKey?: string }>; reconnectFails?: string[]; adoptFails?: string[] } = {}) {
   const campaign: Record<string, unknown> = { id: "c1", teamId: "t1", actorId: "u1", label: "move-1", sessionId: "sess-1", status: "running", driving: true, plan, createdAt: new Date("2026-11-28T08:00:00Z"), ...o.campaign };
   const prisma = {
     migrationCampaign: {
@@ -38,9 +38,13 @@ function build(runs: Run[], o: { campaign?: Record<string, unknown>; sessions?: 
       runs.push(made);
       return { id: made.id };
     }),
-    sourceSession: jest.fn(async (_a: unknown, id: string) => {
+    sourceSession: jest.fn(async (_a: unknown, id: string, _b?: unknown, _c?: unknown) => {
       if (o.reconnectFails?.includes(id)) throw new ConflictException("plan-changed");
       return { sessionId: "sess-2", expiresAt: new Date().toISOString() };
+    }),
+    adoptSession: jest.fn(async (_a: unknown, id: string, sessionId: string) => {
+      if (o.adoptFails?.includes(id)) throw new ConflictException("plan-changed");
+      return { sessionId, expiresAt: new Date().toISOString() };
     }),
   };
   const svc = new MigrationCampaignsService(prisma as never, access as never, audit as never, {} as never, facade as never, {} as never);
@@ -119,5 +123,60 @@ describe("a held server does not stall the campaign", () => {
     expect(t.facade.sourceSession).toHaveBeenCalledTimes(2);
     expect(r.reconnected).toBe(1);
     expect(r.failed).toEqual([{ runId: "r2", code: "plan-changed" }]);
+  });
+
+  describe("a Coolify host keeps one secrets grant at a time, so the open runs of one host read through one shared session", () => {
+    const threeOnOneHost = () => [
+      run("r1", "s1", { status: "WAITING", agentServerId: "srv-x", sourceTeamRef: "tm" }),
+      run("r2", "s2", { agentServerId: "srv-x", sourceTeamRef: "tm" }),
+      run("r3", "s3", { agentServerId: "srv-x", sourceTeamRef: "tm" }),
+    ];
+    const plan3: CampaignRunPlan[] = [...plan, { sourceServerRef: "c", kind: "in-place", targetServerId: "s3", topology: "swap-proxy", wave: 2 }];
+    const ended = [{ id: "sess-1", status: "active", expiresAt: new Date(Date.now() - 1000), createdAt: new Date(), scopeKey: "coolify-main" }];
+
+    it("three open runs of one host: one new session, all three runs on it, and the campaign row carries it", async () => {
+      const t = build(threeOnOneHost(), { campaign: { plan: plan3 }, sessions: ended });
+      const r = await t.svc.reconnect(actor, "c1");
+      expect(t.facade.sourceSession).toHaveBeenCalledTimes(1);
+      expect(t.facade.sourceSession).toHaveBeenCalledWith(actor, "r1", { agent: true }, { scopeLabel: "coolify-main" });
+      expect(t.facade.adoptSession.mock.calls.map((c) => [c[1], c[2]])).toEqual([["r2", "sess-2"], ["r3", "sess-2"]]);
+      expect(r.reconnected).toBe(3);
+      expect(r.failed).toEqual([]);
+      expect(t.campaign.sessionId).toBe("sess-2");
+      expect(r.sessionId).toBe("sess-2");
+    });
+
+    it("a run whose freshness check refuses keeps its old session and is named with its code; the others still move", async () => {
+      const t = build(threeOnOneHost(), { campaign: { plan: plan3 }, sessions: ended, adoptFails: ["r2"] });
+      const r = await t.svc.reconnect(actor, "c1");
+      expect(t.facade.adoptSession).toHaveBeenCalledTimes(2);
+      expect(r.reconnected).toBe(2);
+      expect(r.failed).toEqual([{ runId: "r2", code: "plan-changed" }]);
+    });
+
+    it("when the first run is refused the next one connects for the group instead (nothing is left without a session)", async () => {
+      const t = build(threeOnOneHost(), { campaign: { plan: plan3 }, sessions: ended, reconnectFails: ["r1"] });
+      const r = await t.svc.reconnect(actor, "c1");
+      expect(t.facade.sourceSession.mock.calls.map((c) => c[1])).toEqual(["r1", "r2"]);
+      expect(t.facade.adoptSession.mock.calls.map((c) => [c[1], c[2]])).toEqual([["r3", "sess-2"]]);
+      expect(r.reconnected).toBe(2);
+      expect(r.failed).toEqual([{ runId: "r1", code: "plan-changed" }]);
+    });
+
+    it("runs of another host or another Coolify team do not share the session", async () => {
+      const t = build([run("r1", "s1", { agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r2", "s2", { agentServerId: "srv-y", sourceTeamRef: "tm" }), run("r3", "s3", { agentServerId: "srv-x", sourceTeamRef: "other" })], { campaign: { plan: plan3 }, sessions: ended });
+      await t.svc.reconnect(actor, "c1");
+      expect(t.facade.sourceSession).toHaveBeenCalledTimes(3);
+      expect(t.facade.adoptSession).not.toHaveBeenCalled();
+    });
+
+    it("a run whose session still lives is left alone and does not take part in the group", async () => {
+      const live = [...ended, { id: "sess-live", status: "active", expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date() }];
+      const t = build([run("r1", "s1", { status: "WAITING", sessionId: "sess-live", agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r2", "s2", { agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r3", "s3", { agentServerId: "srv-x", sourceTeamRef: "tm" })], { campaign: { plan: plan3 }, sessions: live });
+      const r = await t.svc.reconnect(actor, "c1");
+      expect(t.facade.sourceSession.mock.calls.map((c) => c[1])).toEqual(["r2"]);
+      expect(t.facade.adoptSession.mock.calls.map((c) => c[1])).toEqual(["r3"]);
+      expect(r.reconnected).toBe(2);
+    });
   });
 });

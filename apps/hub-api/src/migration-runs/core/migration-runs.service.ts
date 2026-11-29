@@ -1148,7 +1148,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
     return this.view(run);
   }
 
-  async sourceSession(actor: RunActor, id: string, body: SourceSessionInput): Promise<SourceSessionResult> {
+  async sourceSession(actor: RunActor, id: string, body: SourceSessionInput, hint: { scopeLabel?: string } = {}): Promise<SourceSessionResult> {
     this.scope(actor, "deploy", "read:secrets");
     const run = await this.loadActing(actor, id);
     // a finished dry run takes the renewed session at its promotion (the screen hands the new id to the start call): nothing is stored on it
@@ -1158,7 +1158,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       if (run.dryRun) throw conflict("run-is-dry-run");
     }
     const old = run.sessionId ? await this.env.session(actor.userId, run.sessionId) : null;
-    const next = "agent" in body ? await this.reconnectViaAgent(actor, run, old) : await this.reconnectWithToken(actor, run, old, body.token);
+    const next = "agent" in body ? await this.reconnectViaAgent(actor, run, old, hint.scopeLabel) : await this.reconnectWithToken(actor, run, old, body.token);
     if (!promotable) {
       // Compare-and-set on the session the run is bound to now: two tabs reconnecting at once cannot cross each other's session.
       const ok = await this.store.updateRun(run.id, { statusIn: OPEN_STATUSES, ...(run.sessionId ? { sessionId: run.sessionId } : {}) }, { sessionId: next.sessionId });
@@ -1195,30 +1195,62 @@ export class MigrationRunsService implements MigrationRunsFacade {
    * PREFLIGHT names what changed on its server and takes the owner's acceptance on the new session. Consent for secret values is bound to the session id and is never carried
    * over: a copy run asks for it again on the new session, an in-place run needs none.
    */
-  private async reconnectViaAgent(actor: RunActor, run: RunRow, old: RunSessionInfo | null): Promise<{ sessionId: string; expiresAt: Date }> {
+  private async reconnectViaAgent(actor: RunActor, run: RunRow, old: RunSessionInfo | null, scopeHint?: string): Promise<{ sessionId: string; expiresAt: Date }> {
     if (old && !isAgentSessionBaseUrl(old.baseUrl)) throw conflict("source-not-agent");
     const serverId = run.agentServerId ?? (old ? old.baseUrl.slice(AGENT_SESSION_URL_PREFIX.length) : null);
     if (!serverId || !this.env.connectAgentSession) throw conflict("source-unknown");
+    // a purged old session row cannot name its scope label any more: the caller may still know it (a campaign read it before the purge)
+    const scopeLabel = old?.scopeKey || scopeHint;
     const connected = await this.env.connectAgentSession(actor.userId, {
       teamId: old?.teamId ?? run.teamId,
       serverId,
       sourceTeamRef: run.sourceTeamRef ?? old?.sourceTeamRef ?? null,
-      ...(old?.scopeKey ? { scopeLabel: old.scopeKey } : {}),
+      ...(scopeLabel ? { scopeLabel } : {}),
     });
     try {
       const fresh = await this.env.session(actor.userId, connected.sessionId);
       if (!fresh) throw conflict("session-expired");
-      // a scoped run that has not passed PREFLIGHT yet is bound as it is: PREFLIGHT reads the new session, names what changed on this
-      // server and takes the owner's acceptance. Refusing here would leave it no live session to show that on.
-      if (!(await this.preflightTakesDrift(run))) {
-        const apply = RunApplyInputSchema.parse(run.applyInput);
-        await this.assertRunPlanFresh(actor, fresh, run, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
-      }
+      await this.assertSessionFresh(actor, fresh, run);
     } catch (e) {
       await this.env.endSession?.(actor.userId, connected.sessionId);
       throw e;
     }
     return connected;
+  }
+
+  /**
+   * A session is trusted for a run only when the plan it reads still hashes to the plan the run was frozen on. A scoped run that has not
+   * passed PREFLIGHT yet is bound as it is: PREFLIGHT reads the new session, names what changed on this server and takes the owner's acceptance.
+   */
+  private async assertSessionFresh(actor: RunActor, session: RunSessionInfo, run: RunRow): Promise<void> {
+    if (await this.preflightTakesDrift(run)) return;
+    const apply = RunApplyInputSchema.parse(run.applyInput);
+    await this.assertRunPlanFresh(actor, session, run, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
+  }
+
+  async adoptSession(actor: RunActor, id: string, sessionId: string): Promise<SourceSessionResult> {
+    this.scope(actor, "deploy", "read:secrets");
+    const run = await this.loadActing(actor, id);
+    this.requireOpen(run);
+    if (run.dryRun) throw conflict("run-is-dry-run");
+    const old = run.sessionId ? await this.env.session(actor.userId, run.sessionId) : null;
+    if (old && !isAgentSessionBaseUrl(old.baseUrl)) throw conflict("source-not-agent");
+    const serverId = run.agentServerId ?? (old ? old.baseUrl.slice(AGENT_SESSION_URL_PREFIX.length) : null);
+    if (!serverId) throw conflict("source-unknown");
+    const shared = await this.env.session(actor.userId, sessionId);
+    if (!shared || shared.state !== "active" || shared.expiresAt.getTime() <= this.engine.clock.now().getTime()) throw conflict("session-expired");
+    // the shared session must read the very server and Coolify team this run was made for, and sit in the run's team
+    if (shared.baseUrl !== `${AGENT_SESSION_URL_PREFIX}${serverId}` || (shared.sourceTeamRef ?? null) !== (run.sourceTeamRef ?? old?.sourceTeamRef ?? null) || shared.teamId !== (old?.teamId ?? run.teamId)) {
+      throw conflict("source-mismatch");
+    }
+    await this.assertSessionFresh(actor, shared, run);
+    // Compare-and-set on the session the run is bound to now, like a reconnect; the shared session is the other runs' too, so it is never ended here.
+    const ok = await this.store.updateRun(run.id, { statusIn: OPEN_STATUSES, ...(run.sessionId ? { sessionId: run.sessionId } : {}) }, { sessionId: shared.id });
+    if (!ok) throw conflict("run-not-open");
+    await this.event(run.id, actor, "run.session.refreshed", "info", null, { via: "agent", shared: true });
+    await this.audit(actor, "source-session", run.id, { sessionId: shared.id, via: "agent", shared: true });
+    this.engine.kick(run.id, "tick");
+    return { sessionId: shared.id, expiresAt: shared.expiresAt.toISOString() };
   }
 
   /** A scoped run with no import yet whose PREFLIGHT has not passed: its own drift is PREFLIGHT's to show and accept. */
