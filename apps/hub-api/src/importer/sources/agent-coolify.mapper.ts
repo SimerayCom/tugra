@@ -191,7 +191,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     const st = settingsOf.get(key(a.id));
     if (st) {
       const settings: Record<string, unknown> = {};
-      for (const k of ["is_static", "is_spa", "custom_container_name_prefix"]) if (k in st) settings[k] = st[k];
+      for (const k of ["is_static", "is_spa", "custom_container_name_prefix", "is_stripprefix_enabled", "is_force_https_enabled", "is_gzip_enabled"]) if (k in st) settings[k] = st[k];
       out.settings = settings;
     }
     return { row: out, id: key(a.id), uuid: str(a.uuid) ?? "", server: serverOfDestination(a.destination_type, a.destination_id), source: a };

@@ -244,6 +244,16 @@ printf '%s %s %s' "\${CODE:-200}" "\${SIZE:-10}" "\${LOC:-}"
     const log = readFileSync(join(dir, "log"), "utf8");
     expect(log).toContain("a.example.com:443:127.0.0.1 https://a.example.com/health");
   });
+  it("a domain routed at a path is probed at that path, the others at the given one", () => {
+    writeBin("curl", fakeCurl);
+    const s = buildInPlaceProbeScript({ via: "local", hosts: ["a.example.com", "b.example.com"], path: "/", paths: { "a.example.com": "/api" } });
+    const r = run(s, { FAKE_LOG: join(dir, "log"), FAKE_DIR: dir });
+    expect(parseInPlaceProbe(r.stdout, ["a.example.com", "b.example.com"])).toMatchObject({ kind: "ok" });
+    const log = readFileSync(join(dir, "log"), "utf8");
+    expect(log).toContain("https://a.example.com/api");
+    expect(log).toContain("https://b.example.com/\n");
+    expect(() => buildInPlaceProbeScript({ via: "local", hosts: ["a.example.com"], path: "/", paths: { "a.example.com": "api; id" } })).toThrow();
+  });
   it("two fetches tell a page that changes every time from one that does not", () => {
     writeBin("curl", fakeCurl);
     const s = buildInPlaceProbeScript({ via: "coolify", hosts: ["a.example.com"], path: "/", twice: true });
@@ -387,7 +397,9 @@ esac`,
     const script = buildFallbackInstallScript({ hosts: ["a.example.com", "c.example.com"], acmePath: join(dir, "acme.json") }).replaceAll(PROXY_DYNAMIC_DIR, dyn);
     const r = run(script);
     const res = parseFallbackInstall(r.stdout, ["a.example.com", "c.example.com"])!;
-    expect(res.get("a.example.com")).toEqual({ outcome: "installed", serial: a.serial });
+    expect(res.get("a.example.com")).toEqual({ outcome: "installed", serial: a.serial, notAfter: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+    // the end date is read from the certificate itself, so a valid one is kept instead of replaced
+    expect(new Date(res.get("a.example.com")!.notAfter!).getTime()).toBeGreaterThan(Date.now());
     expect(res.get("c.example.com")).toEqual({ outcome: "absent", serial: null });
     const certDir = join(dyn, "certs");
     expect(readdirSync(certDir).sort()).toEqual(["fb-a-example-com.crt", "fb-a-example-com.key"]);

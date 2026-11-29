@@ -63,6 +63,11 @@ const REVIEWED: Record<string, Reviewed> = {
     how: "inside",
     why: "the live-client reads run with `docker exec` inside each database container (127.0.0.1 / localhost only leave its own sessions out); the census and the pins are docker commands; the guard is its own container with the docker socket",
   },
+  "coolify-inplace/proxy-dynamic.ts": {
+    how: "host-namespaces",
+    via: ["coolify-inplace/coolify-inplace.service.ts"],
+    why: "Coolify's proxy files (/data/coolify/proxy) are read and its catch-all file is written in the host namespaces",
+  },
   "coolify-inplace/inplace-service-scripts.ts": { how: "daemon", why: "host folders are tested through the daemon (tugra_host_test), volumes are created by it" },
   "coolify-cleanup/remnant-scan.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is read in the host namespaces" },
   "coolify-cleanup/remnant-remove.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is removed in the host namespaces" },

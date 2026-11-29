@@ -139,6 +139,8 @@ export interface CoolifyApp {
   http_basic_auth_password?: string | null;
   /** Repo-relative glob patterns that gate a push deploy, one per line (a comma list is tolerated). Config, not a secret. */
   watch_paths?: string | null;
+  /** How Coolify parses the app (`1`..`5`): from 3 on it swaps what COOLIFY_URL and COOLIFY_FQDN hold (ApplicationDeploymentJob). */
+  compose_parsing_version?: string | number | null;
   /** A static site: the build output (`publish_directory`) is served by a web server instead of a start command. Top-level on
    *  4.1.2 to 4.6; from 4.7 only `settings.is_static` (see {@link appStaticFlags}). */
   is_static?: boolean | null;
@@ -152,7 +154,15 @@ export interface CoolifyApp {
    *  list of `{name, domain}` is tolerated). Config, not a secret. */
   docker_compose_domains?: string | Record<string, unknown> | Array<unknown> | null;
   /** Nested `application_settings` of `GET /applications/{uuid}` (4.7: `is_static` / `is_spa` / `custom_container_name_prefix` are NOT top-level columns). */
-  settings?: { is_static?: boolean | null; is_spa?: boolean | null; custom_container_name_prefix?: string | null } | null;
+  settings?: {
+    is_static?: boolean | null;
+    is_spa?: boolean | null;
+    custom_container_name_prefix?: string | null;
+    /** Routing switches (`application_settings`): Coolify treats a missing value as ON for all three. */
+    is_stripprefix_enabled?: boolean | null;
+    is_force_https_enabled?: boolean | null;
+    is_gzip_enabled?: boolean | null;
+  } | null;
   /** Top-level only on a response that flattens the settings; read through {@link appContainerPrefix}. */
   custom_container_name_prefix?: string | null;
   /** The list row's runtime state (`running:healthy`, `exited:unhealthy`, ...) and the container restart counter (see coolify-health). */
@@ -662,6 +672,37 @@ function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["
   return out;
 }
 
+/**
+ * Pure: the variables Coolify's deployment adds to a non-compose app's runtime env on top of the user's rows (ApplicationDeploymentJob
+ * `generate_runtime_environment_variables` / `generate_coolify_env_variables`), each only when the app has no row of that name: `PORT` = the first
+ * exposed port, `HOST=0.0.0.0`, `COOLIFY_URL` and `COOLIFY_FQDN` (the fqdn with and without its scheme; parsing version 3 and later swaps the two),
+ * `COOLIFY_BRANCH` (the git branch) and `COOLIFY_RESOURCE_UUID`. A compose app gets them through Coolify's compose parser instead (not here).
+ * `SOURCE_COMMIT` and `COOLIFY_CONTAINER_NAME` change with every Coolify deployment and are not reproduced on a copy.
+ */
+export function coolifyRuntimeEnv(app: Pick<CoolifyApp, "uuid" | "ports_exposes" | "fqdn" | "git_branch" | "compose_parsing_version">, kind: ForeignApp["kind"], envs: readonly Pick<CoolifyEnv, "key">[]): Array<{ key: string; value: string }> {
+  if (kind === "compose" || kind === "service") return [];
+  const has = new Set(envs.map((e) => e.key));
+  const out: Array<{ key: string; value: string }> = [];
+  const add = (key: string, value: string): void => {
+    if (!has.has(key) && !out.some((x) => x.key === key)) out.push({ key, value });
+  };
+  const port = parsePorts(app.ports_exposes)[0];
+  if (port) add("PORT", String(port));
+  add("HOST", "0.0.0.0");
+  const fqdn = typeof app.fqdn === "string" ? app.fqdn.trim() : "";
+  const ver = Number.parseInt(String(app.compose_parsing_version ?? ""), 10);
+  if (fqdn && !/[\r\n]/.test(fqdn) && Number.isInteger(ver)) {
+    const bare = fqdn.replaceAll("http://", "").replaceAll("https://", "");
+    // Coolify checks COOLIFY_FQDN's row before it sets the first value and COOLIFY_URL's before the second, whatever they hold
+    if (!has.has("COOLIFY_FQDN")) add(ver >= 3 ? "COOLIFY_URL" : "COOLIFY_FQDN", fqdn);
+    if (!has.has("COOLIFY_URL")) add(ver >= 3 ? "COOLIFY_FQDN" : "COOLIFY_URL", bare);
+  }
+  const branch = typeof app.git_branch === "string" ? app.git_branch.trim() : "";
+  if (branch && !/[\s]/.test(branch)) add("COOLIFY_BRANCH", branch);
+  if (/^[A-Za-z0-9-]{1,64}$/.test(app.uuid)) add("COOLIFY_RESOURCE_UUID", app.uuid);
+  return out;
+}
+
 function mapEnv(e: CoolifyEnv): ForeignEnv {
   return {
     key: e.key,
@@ -704,8 +745,24 @@ export function parseNetworkAliases(raw: unknown): string[] {
   return out;
 }
 
+/**
+ * The routing switches of an app as Coolify applies them (`Application::isStripprefixEnabled` / `isForceHttpsEnabled` / `isGzipEnabled`): a value
+ * the read did not carry is ON, as Coolify reads it. Coolify never strips the prefix of a Ghost image (`fqdnLabelsForTraefik`).
+ */
+export function coolifyRouting(app: Pick<CoolifyApp, "settings" | "docker_registry_image_name">): { stripPrefix: boolean; forceHttps: boolean; gzip: boolean } {
+  const on = (v: unknown): boolean => v !== false;
+  const ghost = typeof app.docker_registry_image_name === "string" && app.docker_registry_image_name.includes("ghost");
+  return { stripPrefix: on(app.settings?.is_stripprefix_enabled) && !ghost, forceHttps: on(app.settings?.is_force_https_enabled), gzip: on(app.settings?.is_gzip_enabled) };
+}
+
 /** A compose app keeps its domains per service in `docker_compose_domains` (`fqdn` is empty there); every other app in `fqdn`. */
 function mapAppDomains(app: CoolifyApp, kind: ForeignApp["kind"]): ForeignDomain[] {
+  // a domain with a path is routed by Coolify with `Host && PathPrefix` and, by default, the prefix stripped before the app sees the request
+  const strip = coolifyRouting(app).stripPrefix;
+  return mapAppDomainsRaw(app, kind).map((d) => (d.path ? { ...d, stripPath: strip } : d));
+}
+
+function mapAppDomainsRaw(app: CoolifyApp, kind: ForeignApp["kind"]): ForeignDomain[] {
   const plain = parseFqdns(app.fqdn);
   if (kind !== "compose") return plain;
   const perService = parseComposeDomains(app.docker_compose_domains);
@@ -742,6 +799,15 @@ export function mapApplication(
   const carriedLimits = coolifyAppLimits(app);
   const healthcheck = coolifyHealthcheck(app);
   const buildTarget = typeof app.dockerfile_target_build === "string" ? app.dockerfile_target_build.trim() : "";
+  const runtimeEnv = coolifyRuntimeEnv(app, kind, ctx.envs);
+  const routing = coolifyRouting(app);
+  const hasDomain = mapAppDomainsRaw(app, kind).length > 0;
+  // Force HTTPS off: Coolify serves the plain-http router with the app itself (no redirect); Tugra always redirects http to https
+  if (hasDomain && !routing.forceHttps && parseFqdns(app.fqdn).concat(kind === "compose" ? parseComposeDomains(app.docker_compose_domains) : []).some((d) => d.https)) {
+    notCarried.push({ field: "forceHttps", level: "warn", ...why("coolify_force_https_off") });
+  }
+  // Gzip is carried for a classic app (the app's compress middleware); a compose app's domains are routed by its own labels
+  if (hasDomain && routing.gzip && kind === "compose") notCarried.push({ field: "gzip", level: "info", ...why("coolify_gzip_compose") });
   return {
     sourceRef: app.uuid,
     name: app.name ?? app.uuid,
@@ -777,7 +843,9 @@ export function mapApplication(
     ports: parsePorts(app.ports_exposes),
     domains: mapAppDomains(app, kind),
     ...(domainRedirect ? { domainRedirect } : {}),
+    ...(hasDomain && kind !== "compose" && routing.gzip ? { gzip: true } : {}),
     env: ctx.envs.map(mapEnv),
+    ...(runtimeEnv.length ? { runtimeEnv } : {}),
     volumes: ctx.volumes.map((v) => mapVolume(v, app.uuid)),
     // What Coolify RUNS is kept: the HTTP basic-auth gate (user name here, password at apply time), host-published ports, resource limits,
     // the health check it ran and the Dockerfile build target. A move never drops a gate or a published port on its own.
@@ -837,6 +905,12 @@ export function mapDatabase(
   // (verified on Redis 7.2: it starts empty), so the copy starts with the default snapshots and the move SAYS which flag is not carried, never drops it quietly.
   if (engine === "REDIS" || engine === "KEYDB") notCarried.push({ field: "persistence", level: "warn", ...why("coolify_redis_appendonly") });
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
+  // TLS: Coolify serves it with its own CA and a per-database certificate (plus `--tls-port 6380` for the Redis family, `--require-secure-transport`
+  // for MySQL / MariaDB, a `--tlsMode` for MongoDB). A copy cannot carry those files: said out loud, with what a client sees, never dropped quietly
+  if (db.enable_ssl === true) {
+    if (engine === "POSTGRES") notCarried.push({ field: "tls", level: "warn", ...why("coolify_db_tls_cert") });
+    else notCarried.push({ field: "tls", level: "warn", ...why("coolify_db_tls", { engine, impact: TLS_CLIENT_IMPACT[engine] ?? "a client that requires TLS cannot connect" }) });
+  }
   // A scheduled backup (and its S3 target) is not carried: Tugra needs the destination credentials, which the importer never reads.
   const backupSchedule = mapBackupSchedule(ctx.backups, ctx.s3);
   if (backupSchedule) {
@@ -867,6 +941,16 @@ export function mapDatabase(
     ...(notCarried.length ? { notCarried } : {}),
   };
 }
+
+/** What a client of the engine sees when a copy runs without Coolify's TLS (Coolify's Start<Engine> actions). */
+const TLS_CLIENT_IMPACT: Partial<Record<string, string>> = {
+  REDIS: "rediss:// clients on port 6380 cannot connect",
+  KEYDB: "rediss:// clients on port 6380 cannot connect",
+  DRAGONFLY: "TLS clients cannot connect",
+  MYSQL: "Coolify required secure transport; clients that use TLS cannot connect",
+  MARIADB: "Coolify required secure transport; clients that use TLS cannot connect",
+  MONGO: "clients that connect with tls=true cannot connect",
+};
 
 /** `ssl_mode` values a client reads as "this server must speak TLS" (libpq's sslmode vocabulary). */
 const TLS_REQUIRING_MODES = new Set(["require", "verify-ca", "verify-full"]);

@@ -49,9 +49,10 @@ function build(o: { role?: Role | null; apps?: BoxApp[]; dbs?: BoxDb[] } = {}) {
         const r = [...rows.values()].filter((x) => x.runId === where.runId).pop();
         return r ? { ...r, createdAt: new Date("2026-11-26T10:00:00Z"), finishedAt: r.finishedAt ? new Date(r.finishedAt as never) : null } : null;
       }),
-      findMany: jest.fn(async (q?: { where?: { status?: string | { in: string[] }; giveBackAvailable?: boolean } }) =>
+      findMany: jest.fn(async (q?: { where?: { id?: { not: string }; status?: string | { in: string[] }; giveBackAvailable?: boolean } }) =>
         [...rows.values()]
           .filter((r) => {
+            if (q?.where?.id && r.id === q.where.id.not) return false;
             const st = q?.where?.status;
             if (st !== undefined && !(typeof st === "string" ? r.status === st : st.in.includes(r.status as string))) return false;
             return q?.where?.giveBackAvailable === undefined || r.giveBackAvailable === q.where.giveBackAvailable;
@@ -510,6 +511,69 @@ describe("verify: new certificates", () => {
     const v2 = await t.svc.verify(ACTOR, p.id);
     expect(v2.status).toBe("VERIFIED");
   });
+  it("a host Coolify's proxy serves from its own file is named and the swap does not start: nothing of Coolify's is stopped", async () => {
+    const u = build({ apps: [web] });
+    u.box.proxyCfg = ["TUGRA_IP_PXCFG|file|nas.yaml|yaml", "TUGRA_IP_PXCFG|line|nas.yaml|http:", "TUGRA_IP_PXCFG|line|nas.yaml|  routers:", "TUGRA_IP_PXCFG|line|nas.yaml|    nas:", "TUGRA_IP_PXCFG|line|nas.yaml|      rule: Host(`nas.example.com`)", "TUGRA_IP_PXCFG_END"].join("\n");
+    const planned = await plan(u);
+    expect(planned.proxyConfig?.files).toEqual([{ file: "nas.yaml", state: "not_carried", routers: [{ name: "nas", hosts: ["nas.example.com"] }], middlewares: [], certs: 0 }]);
+    await u.svc.test(ACTOR, planned.id);
+    await expect(u.svc.swap(ACTOR, planned.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_proxy_routes", files: "nas.yaml (nas.example.com)" } });
+    expect(u.box.events.some((e) => e.startsWith("coolify-ctr:stop") || e.startsWith("fallback:install"))).toBe(false);
+  });
+  it("a server whose proxy files cannot be read is not switched on the guess that there are none", async () => {
+    const u = build({ apps: [web] });
+    u.box.proxyCfg = "";
+    const planned = await plan(u);
+    expect(planned.proxyConfig).toMatchObject({ unread: true });
+    await u.svc.test(ACTOR, planned.id);
+    await expect(u.svc.swap(ACTOR, planned.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_proxy_routes" } });
+  });
+  it("Coolify's answer for unknown hosts (its 503 catch-all) is carried at the switch and goes again at the give-back", async () => {
+    const t = build({ apps: [web] });
+    t.box.proxyCfg = ["TUGRA_IP_PXCFG|file|default_redirect_503.yaml|yaml", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|http:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|  routers:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|    catchall:", "TUGRA_IP_PXCFG|line|default_redirect_503.yaml|      rule: PathPrefix(`/`)", "TUGRA_IP_PXCFG_END"].join("\n");
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(t.box.catchall).toBe(true);
+    expect(p.proxyConfig?.catchall).toEqual({ kind: "503" });
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.catchall).toBe(false);
+  });
+  it("Coolify's certificate that is valid for weeks is kept: nothing is taken away, so no client ever sees the proxy's default certificate", async () => {
+    const t = build({ apps: [web] });
+    t.box.certEnds.set("web.example.com", "Jan 30 10:00:00 2027 GMT"); // 65 days after the clock
+    const p = await swapOk(t);
+    const v = await t.svc.verify(ACTOR, p.id);
+    expect(v.status).toBe("VERIFIED");
+    expect(v.items[0].domains[0].cert).toBe("kept");
+    expect(t.box.fallback.has("web.example.com")).toBe(true);
+    expect(t.box.events.filter((e) => e.startsWith("fallback:remove"))).toEqual([]);
+    // the owner's "Try again" and the timer never re-order a certificate that is still valid
+    await t.svc.verify(ACTOR, p.id);
+    await t.svc.sweepFallbacks();
+    expect(t.box.events.filter((e) => e.startsWith("fallback:remove"))).toEqual([]);
+  });
+  it("a kept certificate is renewed by the timer once it enters its last 30 days, and only then", async () => {
+    const t = build({ apps: [web] });
+    t.box.certEnds.set("web.example.com", "Jan 30 10:00:00 2027 GMT");
+    const p = await swapOk(t);
+    expect((await t.svc.verify(ACTOR, p.id)).status).toBe("VERIFIED");
+    t.box.clock = new Date("2027-01-05T10:00:00Z"); // 25 days left
+    expect(await t.svc.sweepFallbacks()).toBe(1);
+    const v = await t.svc.get(ACTOR, p.id);
+    expect(v.items[0].domains[0].cert).toBe("issued");
+    expect(v.status).toBe("VERIFIED");
+  });
+  it("Let's Encrypt's weekly limit per registered domain is kept across takeovers: with no order left, Coolify's valid certificate stays served", async () => {
+    const t = build({ apps: [web] });
+    t.box.certEnds.set("web.example.com", "Dec 10 10:00:00 2026 GMT"); // 14 days left: due now
+    const p = await swapOk(t);
+    const orders = Array.from({ length: 40 }, () => t.box.clock.toISOString());
+    t.rows.set("other", { ...t.rows.get(p.id)!, id: "other", status: "VERIFIED", items: [{ ...(t.rows.get(p.id)!.items as object[])[0], certOrders: { "api.example.com": orders } }] } as never);
+    const v = await t.svc.verify(ACTOR, p.id);
+    expect(t.box.events.filter((e) => e.startsWith("fallback:remove"))).toEqual([]);
+    expect(v.items[0].domains[0].cert).toBe("fallback");
+    expect(t.box.fallback.has("web.example.com")).toBe(true);
+  });
   it("stops retrying a domain after the attempts are used and never marks it done (the timer and the run's polls never give new attempts)", async () => {
     const t = build({ apps: [web] });
     t.box.leWorks = false;
@@ -741,7 +805,11 @@ describe("safety across the whole flow", () => {
       const s = ownRemovals(raw);
       expect(s).not.toMatch(/docker\s+(rm|kill|prune|rmi|system)\b/);
       expect(s).not.toMatch(/volume\s+(rm|prune)|image\s+(rm|prune)/);
-      expect(s).not.toMatch(/\.Config\.Env|printenv|docker\s+exec/);
+      expect(s).not.toMatch(/printenv|docker\s+exec/);
+      // the app runtime read is the one script that reads the environment, and every line that does pipes it to the host-side hash
+      const envLines = s.split("\n").filter((l) => l.includes(".Config.Env"));
+      if (s.includes("TUGRA_IP_APPRUN")) expect(envLines.every((l) => /\| envh "\$1" i?env$/.test(l.trim()))).toBe(true);
+      else expect(envLines).toEqual([]);
     }
   });
   it("the Coolify proxy is only ever addressed by the id recorded at plan time", async () => {
@@ -1077,6 +1145,34 @@ describe("databases in the takeover", () => {
       expect(dbItem(v).verify).toEqual({ level: "alive", state: "failed", reason: "persistence_differs" });
       expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
       expect(t.box.tugraDbRunning.size).toBe(0);
+    });
+
+    it("Coolify's ulimits, capabilities and shm size are recorded and Tugra's running container is read back and compared with them: the same passes", async () => {
+      const t = withDb({ db: { coolifyHost: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }], CapAdd: ["SYS_NICE"], ShmSize: 268435456 } } });
+      const v = await swapOk(t);
+      expect(t.box.runSpecs.get("db1")!.host).toMatchObject({ ulimits: [{ name: "nofile", soft: 262144, hard: 262144 }], capAdd: ["SYS_NICE"], shmSize: 268435456 });
+      expect(v.status).toBe("SWAPPED");
+      expect(dbItem(v)).toMatchObject({ spec: { state: "same" }, verify: { state: "ok" } });
+    });
+
+    it("a container that comes up without what Coolify's had (a ulimit the daemon dropped) is caught before any data is judged, named, and everything is put back", async () => {
+      const t = withDb({ db: { coolifyHost: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }] } } });
+      t.box.tugraHostDrift.set("db1", {});
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(v.status).toBe("FAILED");
+      expect(v.failureCode).toBe("database_runtime_differs");
+      expect(dbItem(v)).toMatchObject({ spec: { state: "differs", flags: ["ulimit:nofile"] }, verify: { state: "failed", reason: "runtime_differs" } });
+      expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+      expect(t.box.tugraDbRunning.size).toBe(0);
+    });
+
+    it("a setting Tugra's container cannot be given (a namespace shared with the host) keeps the database out by name and nothing is recorded", async () => {
+      const u = withDb({ db: { coolifyHost: { PidMode: "host" } } });
+      const v = await u.svc.test(ACTOR, (await plan(u)).id);
+      expect(dbItem(v)).toMatchObject({ skipped: true, issues: ["db_spec_unaligned"], spec: { state: "differs", flags: ["pid"] } });
+      expect(u.box.runSpecs.has("db1")).toBe(false);
     });
 
     it("with the run spec the same Redis passes: the append-only file is on, the keys are all there", async () => {
@@ -2080,5 +2176,79 @@ describe("the whole box, read as it really is", () => {
     expect(v.coolifySide?.gone).toEqual(["queue-worker"]);
     expect(t.box.tugraRunning.has("appdb")).toBe(true);
     expect(t.box.tugraRunning.has("appwrk")).toBe(true);
+  });
+});
+
+describe("an app runs exactly like Coolify's container", () => {
+  const tuned: BoxApp = { ...web, run: { env: ["PORT=8080", "HOST=0.0.0.0", `COOLIFY_CONTAINER_NAME=${web.ctrName}`], host: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }], Tmpfs: { "/run/cache": "size=64m" }, MemorySwappiness: 60, CpuShares: 1024 }, aliases: [web.ctrName, "api-internal"] } };
+
+  it("records what Coolify's container runs beyond the record and proves Tugra's running copy is the same", async () => {
+    const t = build({ apps: [tuned] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const carry = t.box.appCarry.get("appweb") as { host?: Record<string, unknown>; env?: string[] };
+    expect(carry.host).toMatchObject({ ulimits: [{ name: "nofile", soft: 262144, hard: 262144 }], tmpfs: { "/run/cache": "size=64m" }, memorySwappiness: 60, cpuShares: 1024 });
+    // Coolify's own container name rides along (the box confirmed it by hash); no other value is in the carry
+    expect(carry.env).toEqual([`COOLIFY_CONTAINER_NAME=${web.ctrName}`]);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+  });
+
+  it("a git-built app keeps Coolify's commit and its empty runtime variables (a worker with no domain, no branch)", async () => {
+    const sha = "3f9c2b1e8d7a6c5b4a3f2e1d0c9b8a7f6e5d4c3b";
+    const git: BoxApp = { ...web, image: `webuuid:${sha}`, run: { env: ["PORT=3000", `COOLIFY_CONTAINER_NAME=${web.ctrName}`, `SOURCE_COMMIT=${sha}`, "COOLIFY_URL=", "COOLIFY_FQDN=", "COOLIFY_BRANCH=", "COOLIFY_RESOURCE_UUID=webuuid"] } };
+    const t = build({ apps: [git] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+    expect((t.box.appCarry.get("appweb") as { env?: string[] }).env).toEqual(expect.arrayContaining([`SOURCE_COMMIT=${sha}`, "COOLIFY_URL=", "COOLIFY_FQDN=", "COOLIFY_BRANCH=", "COOLIFY_RESOURCE_UUID=webuuid"]));
+    expect(t.box.adoptCommits).toContain(sha);
+  });
+
+  it("a running copy that differs is stopped and left out by name, never with a value", async () => {
+    const t = build({ apps: [tuned] });
+    // a daemon that started it with another port and without the extra name
+    t.box.tugraAppDrift.set("appweb", { env: ["PORT=3000", "HOST=0.0.0.0", `COOLIFY_CONTAINER_NAME=${web.ctrName}`], aliases: [] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBe(true);
+    expect(item.issues).toContain("app_runtime_differs");
+    expect(item.spec).toEqual({ state: "differs", flags: ["alias:api-internal", "env:PORT"] });
+    expect(JSON.stringify(item)).not.toContain("8080");
+    expect(t.box.tugraRunning.has("appweb")).toBe(false);
+  });
+
+  it("a container with a setting docker run cannot reproduce here (a fixed IP) is left out before anything starts", async () => {
+    const t = build({ apps: [{ ...web, run: { host: { NetworkMode: "coolify" } } }] });
+    const box = t.box;
+    const orig = box.exec.bind(box);
+    box.exec = async (sid, script, ms, opts) => {
+      const r = await orig(sid, script, ms, opts);
+      if (!script.includes("TUGRA_IP_APPRUN")) return r;
+      // the Coolify container sits on its network at a fixed address
+      return { ...r, output: r.output.replace(/\|host\|([A-Za-z0-9+/=]+)/, (_m, b) => { const o = JSON.parse(Buffer.from(b, "base64").toString()); o.Networks = { coolify: { IPAMConfig: { IPv4Address: "10.0.1.5" } } }; return `|host|${Buffer.from(JSON.stringify(o)).toString("base64")}`; }) };
+    };
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items[0];
+    expect(item.skipped).toBe(true);
+    expect(item.spec).toEqual({ state: "differs", flags: ["ip"] });
+    expect(t.box.events.filter((e) => e.startsWith("tugra-app:start"))).toEqual([]);
+  });
+
+  it("an app switched at the swap whose copy runs differently puts everything back, named", async () => {
+    const t = build({ apps: [{ ...data, run: { host: { Init: true } } }] });
+    t.box.tugraAppDrift.set("appdb", { host: {} });
+    const v = await swapOk(t);
+    expect(v.status).toBe("FAILED");
+    expect(v.failureCode).toBe("app_runtime_differs");
+    expect(v.items[0].spec).toEqual({ state: "differs", flags: ["init"] });
+    // Coolify's container runs again, Tugra's is stopped
+    expect(t.box.ctrs.get(data.ctrId)?.running).toBe(true);
+    expect(t.box.tugraRunning.has("appdb")).toBe(false);
   });
 });

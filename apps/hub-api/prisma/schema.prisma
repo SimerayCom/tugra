@@ -1684,6 +1684,10 @@ model Application {
   // box). Settable ONLY by the instance owner over a session (never a PAT / apps:config member). The
   // Tugra-integrity flags (traefik.* labels, --name, --env-file) stay blocked regardless.
   allowPrivilegedDockerOptions Boolean              @default(false)
+  // What an in-place takeover recorded from the container the source ran the app in, beyond what this record says (HostConfig settings,
+  // read-only mounts with no counterpart, the source runtime's own non-secret variables): every docker run adds it, the record's own
+  // settings win. No secret is ever in it. Null = Tugra's own run line only.
+  runCarry                     Json?
   // IMAGE/GIT classic (docker run) container command override, exec-form argv (string[]). Replaces the image
   // ENTRYPOINT / CMD. containerEntrypoint [] clears the image entrypoint; null on either = image default.
   containerEntrypoint          Json?

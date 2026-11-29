@@ -12,16 +12,19 @@ import type {
   TakeoverDbVerifyReason,
   TakeoverFailureCode,
   TakeoverIssueCode,
+  TakeoverProxyConfigView,
   TakeoverStatus,
   TakeoverView,
 } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
-import { CUTOVER_HOSTNAME_RE } from "../cutover/cutover.logic";
+import { CUTOVER_HOSTNAME_RE, PROBE_PATH_RE } from "../cutover/cutover.logic";
 import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
-import { dbContainerName } from "../databases/database-script";
-import { buildDbRunSpecReadScript, parseDbRunSpecRead, specFromRead } from "../databases/db-run-spec";
+import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
+import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
+import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
+import { appRuntimeDiff, buildAppRunReadScript, carryOf, commitOfImage, newSalt, parseAppRunRead } from "./app-runtime";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { ControlError, coolifyRefOf } from "../importer/sources/coolify-control";
 import {
@@ -71,6 +74,12 @@ import {
   checkOf,
   isVerified,
   overdueFallbacks,
+  pathsOf,
+  certDue,
+  keepable,
+  ordersByDomain,
+  registeredDomain,
+  ORDER_BUDGET,
   judgeProbe,
   mapDbMounts,
   mapMounts,
@@ -127,7 +136,7 @@ const PROBE_CHUNK = 10;
 const DB_READY_SECS = 120;
 const DB_READY_SECS_RUNNING = 15;
 /** The failure of a database that does not look the same after the switch, by what was read. */
-const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ", persistence_differs: "database_persistence_differs" };
+const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ", persistence_differs: "database_persistence_differs", runtime_differs: "database_runtime_differs" };
 const LOGIN_FIELD: Record<LoginField, TakeoverDbLoginField> = { user: "user", password: "password", database: "database", root_password: "root_password" };
 /** How long a service's containers are waited for to be ready (polls of 5 s, two minutes). */
 const READY_POLLS = 24;
@@ -200,7 +209,15 @@ interface PlanDoc {
   opId: string;
   serverName: string;
   proxy: CoolifyProxySnapshot;
+  /** What Coolify's proxy serves from its own files and options, read at the plan and again at the swap. */
+  proxyConfig?: TakeoverProxyConfigView;
 }
+
+/** The read as the view keeps it: names, hosts and counts; a read that failed is `unread` (never taken as "nothing there"). */
+const proxyConfigView = (c: ProxyConfig | null): TakeoverProxyConfigView => (c ? { files: c.files, extraFlags: c.extraFlags, catchall: c.catchall } : { unread: true, files: [], extraFlags: [], catchall: null });
+/** The files that keep the swap from starting, as one short line for the owner: `nas.yaml (nas.example.com, files.example.com)`. */
+const blockingLine = (c: TakeoverProxyConfigView): string =>
+  c.unread ? "" : blockingFiles(c as ProxyConfig).map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.certs > 0 ? `${f.file} (${f.certs} certificate${f.certs === 1 ? "" : "s"})` : f.file)).join("; ").slice(0, 300);
 
 /** What has been done to the box, written BEFORE each effect so a crash still leaves the way back. */
 interface Rollback {
@@ -305,7 +322,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // the whole box, read once (best effort here: the switch reads it again and refuses when it cannot): the names a database answers to
     const census = await this.census(server.id);
     const items = await this.readItems(server.teamId, server.id, opApps, new Set(input.rebuild), opDbs, opSvcs, link.runId !== undefined, census);
-    const doc: PlanDoc = { opId: input.opId, serverName: server.name, proxy: proxy.snapshot };
+    // what Coolify's proxy serves from its own files (routes to other services, certificates, the unknown-host answer): names and hosts only
+    const proxyConfig = proxyConfigView(await this.run(server.id, buildProxyConfigReadScript(proxy.snapshot.containerId), parseProxyConfig, { hostNamespaces: true }));
+    const doc: PlanDoc = { opId: input.opId, serverName: server.name, proxy: proxy.snapshot, proxyConfig };
     const row = await this.prisma.coolifyTakeover.create({
       data: {
         teamId: server.teamId,
@@ -375,7 +394,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         itemRef: a.itemRef,
         name: app.name,
         buildMode: rebuild.has(a.itemRef) ? "rebuild-verify" : "reuse-image",
-        domains: hosts.map((host) => ({ host, tempCheck: "pending" as const, finalCheck: "pending" as const, cert: "pending" as const })),
+        domains: hosts.map((host) => ({ host, ...(app.paths?.[host] && PROBE_PATH_RE.test(app.paths[host]) ? { path: app.paths[host] } : {}), tempCheck: "pending" as const, finalCheck: "pending" as const, cert: "pending" as const })),
         appId: app.id,
         uuid: coolifyRefOf(a.itemRef)?.uuid ?? "",
         ...(a.containerPrefix ? { containerPrefix: a.containerPrefix } : {}),
@@ -419,7 +438,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       // an app with no domain has nothing to probe, and a rebuild is built and started beside Coolify's copy: a worker would run twice. It reuses the image.
       if (rebuild.has(a.itemRef) && hosts.length === 0) declined = true;
-      items.push({ ...base, ...(hosts.length === 0 ? { ready: "pending" as const } : {}), ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, ...(m.bindPaths.length ? { bindPaths: m.bindPaths } : {}), exclusive: m.exclusive });
+      // the commit Coolify built, from its image tag (`<uuid>:<commit>`) when the plan carried none: the adopted deployment and SOURCE_COMMIT keep it
+      const commitSha = base.commitSha ?? cleanCommit(commitOfImage(list[0].image, base.uuid));
+      items.push({ ...base, commitSha, ...(hosts.length === 0 ? { ready: "pending" as const } : {}), ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, ...(m.bindPaths.length ? { bindPaths: m.bindPaths } : {}), exclusive: m.exclusive });
     }
     const dbItems = await this.readDbItems(teamId, serverId, dbs, byRef, detail);
     items.push(...dbItems);
@@ -745,6 +766,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
     if (item.buildMode === "rebuild-verify") {
       if (!item.rebuildDeploymentId) {
+        // Tugra's own build runs with the settings of Coolify's container too (its ulimits, capabilities, tmpfs, ...)
+        const rt = await this.alignAppRuntime(userId, row, item);
+        if (rt.state !== "same") return this.runtimeSkip(item, rt, save);
         item.rebuildDeploymentId = (await this.world.rebuild(userId, item.appId)).deploymentId;
         await save();
         return; // building: the next test reads how it went
@@ -785,10 +809,22 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       if (!(await this.pinVolumes(row, item, item.volumes.map((v) => v.from)))) return skip("volume_pin_failed");
     }
+    // what Coolify's container runs with beyond the app's record is recorded on it first, so Tugra's container is created with exactly that
+    const rt = await this.alignAppRuntime(userId, row, item);
+    if (rt.state !== "same") return this.runtimeSkip(item, rt, save);
     // an app that shares data, or that talks to a database taken over with it, starts at the switch (the database is not there before)
     if (!item.exclusive && !item.afterSwitch) {
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId);
       if (!r.ok) return skip("prepare_failed");
+      // once it runs, it is read back next to Coolify's and compared field by field: one that runs differently is stopped and left out, by name
+      if (this.world.alignAppRunCarry) {
+        const d = await this.appRuntimeCheck(serverId, item);
+        if (!d || d.length > 0) {
+          await this.world.stopApp(userId, item.appId).catch(() => undefined);
+          return this.runtimeSkip(item, d ? { state: "unaligned", flags: d } : { state: "unreadable" }, save);
+        }
+        item.spec = { state: "same" };
+      }
       item.startedAt = this.world.now().toISOString();
     }
     item.state = "prepared";
@@ -915,6 +951,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         return skip("prepare_failed");
       }
       const rd = await this.waitReady(serverId, item);
+      // running next to Coolify's: each container is read back beside Coolify's and what differs is named on the member (a warning)
+      if (rd.ok) await this.memberRuntimeCheck(serverId, item).catch(() => undefined);
       await save();
       if (!rd.ok) {
         await stop();
@@ -946,6 +984,40 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
     for (const m of members) m.ready = verdict.notReady.includes(m.service) ? "failed" : "ok";
     return { ok: verdict.ready, notReady: verdict.notReady };
+  }
+
+  /**
+   * A service runs from its compose file: what Coolify gave its containers beyond the file (capabilities, limits, extra hosts, tmpfs, its own
+   * variables such as SERVICE_URL_* / SERVICE_FQDN_*) is not carried. Once Tugra's containers run, each is read back next to Coolify's in ONE
+   * script (one salt) and compared field by field like an app (see appRuntimeDiff); the names of what differs are kept on the member, a
+   * warning on the takeover and run pages. A member that could not be read is `unreadable` (never `same`).
+   */
+  private async memberRuntimeCheck(serverId: string, item: TakeoverItem): Promise<void> {
+    const members = item.members ?? [];
+    if (members.length === 0 || !item.project) return;
+    const probes = await this.run(serverId, buildServiceReadyScript(item.project), parseServiceReady);
+    const nameOf = (m: ServiceMemberRecord): string | undefined => probes?.find((p) => p.service === m.service)?.name;
+    const targets: Array<{ id: string; name: string; image: string } | { name: string }> = [];
+    for (const m of members) {
+      const name = nameOf(m);
+      if (name) targets.push({ id: m.container.id, name: m.container.name, image: m.container.image }, { name });
+    }
+    const refs = targets.map((t) => ("id" in t ? t.id : t.name));
+    const reads = targets.length > 0 ? await this.run(serverId, buildAppRunReadScript(targets, newSalt()), (o) => parseAppRunRead(o, refs)) : null;
+    for (const m of members) {
+      const name = nameOf(m);
+      const c = reads?.get(m.container.id);
+      const t = name ? reads?.get(name) : undefined;
+      if (!c?.ok || !t?.ok) {
+        m.spec = { state: "unreadable" };
+        continue;
+      }
+      // a folder Coolify bound is the same data under Tugra's bind volume on that folder
+      const binds = new Map(m.binds.map((b) => [b.from, b.to]));
+      const coolify = { ...c.rt, spec: { ...c.rt.spec, mounts: (c.rt.spec.mounts ?? []).map((x) => (x.type === "bind" && binds.has(x.source) ? { ...x, type: "volume" as const, source: binds.get(x.source)! } : x)) } };
+      const d = appRuntimeDiff(coolify, t.rt, { volumes: m.volumes, coolifyName: m.container.name });
+      m.spec = d.length > 0 ? { state: "differs", flags: d.slice(0, 20) } : { state: "same" };
+    }
   }
 
   /** After the switch: did every database-like container answer the same through Tugra's container as Coolify's did before? Marks each. */
@@ -983,12 +1055,22 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // the container runs with the restart policy Coolify gave it; best effort (a refusal leaves Tugra's default, which is what Coolify sets too)
       if (item.container?.restart) await this.world.setRestartPolicy?.(userId, item.appId, item.container.restart).catch(() => undefined);
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
-      return r.ok ? null : "exclusive_start_failed";
+      if (!r.ok) return "exclusive_start_failed";
+      // before anything is judged: does Tugra's container run exactly like Coolify's (stopped now, still readable)? One that does not puts everything back, by name
+      if (this.world.alignAppRunCarry && item.buildMode === "reuse-image") {
+        const d = await this.appRuntimeCheck(serverId, item);
+        item.spec = !d ? { state: "unreadable" } : d.length > 0 ? { state: "differs", flags: d.slice(0, 20) } : { state: "same" };
+        await this.saveItems(row.id, items);
+        if (!d || d.length > 0) return "app_runtime_differs";
+      }
+      return null;
     }
     if (!(await this.joinNetworks(userId, row, items, item))) return "exclusive_start_failed";
     const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
     if (!r.ok) return "exclusive_start_failed";
     const rd = await this.waitReady(serverId, item);
+    // how each of Tugra's containers runs next to Coolify's (stopped now, still readable): named on the member, a warning, never a rollback
+    await this.memberRuntimeCheck(serverId, item).catch(() => undefined);
     await this.saveItems(row.id, items);
     if (!rd.ok) return "service_not_ready";
     const same = await this.verifyMemberDbs(serverId, item);
@@ -1030,6 +1112,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
       if (!r.ok) return "exclusive_start_failed";
       const rd = await this.waitReady(serverId, item);
+      await this.memberRuntimeCheck(serverId, item).catch(() => undefined);
       await this.saveItems(row.id, items);
       if (!rd.ok) return "service_not_ready";
     }
@@ -1110,16 +1193,81 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * `unaligned` = it could not be recorded, or the container created from the record would still differ (`flags` = NAMES of what, never a value).
    * `unreadable` = Coolify's container could not be read. A world that cannot record one keeps Tugra's own command (the old behaviour).
    */
-  private async alignSpec(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+  private async alignSpec(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[]; spec?: DbRunSpec }> {
     const ctr = item.container;
     if (!this.world.alignDatabaseRunSpec) return { state: "same" };
     if (!ctr) return { state: "unreadable" };
     const reads = await this.run(row.serverId, buildDbRunSpecReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }]), (o) => parseDbRunSpecRead(o, [ctr.id]));
     const r = specFromRead(reads?.get(ctr.id));
     if (!r.ok) return { state: "unreadable" };
+    // a setting docker run cannot reproduce here (a fixed IP, GPUs, a shared namespace) keeps the database out by name, before anything is recorded
+    if (r.spec.host?.unsupported?.length) return { state: "unaligned", flags: r.spec.host.unsupported.slice(0, 20) };
     const res = await this.world.alignDatabaseRunSpec(userId, item.appId, r.spec).catch(() => null);
     if (!res || res.result === "refused") return { state: "unaligned" };
-    return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same" };
+    return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same", spec: r.spec };
+  }
+
+  /**
+   * Read how Coolify's container of an app runs (Config, HostConfig, mounts, variables by salted hash) and record on Tugra's app what its record
+   * cannot say itself (see deploy/run-carry.ts), so every container Tugra creates for it runs the same. `unaligned`: a setting a `docker run` here
+   * cannot reproduce (`flags` names it) or the record could not be written; `unreadable`: Coolify's container could not be read. A world that cannot
+   * record a carry compares nothing (the old behaviour).
+   */
+  private async alignAppRuntime(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+    if (!this.world.alignAppRunCarry) return { state: "same" };
+    const ctr = item.container;
+    if (!ctr) return { state: "unreadable" };
+    const salt = newSalt();
+    const reads = await this.run(row.serverId, buildAppRunReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }], salt), (o) => parseAppRunRead(o, [ctr.id]));
+    const r = reads?.get(ctr.id);
+    const app = await this.world.app(item.appId);
+    if (!r?.ok || !app) return { state: "unreadable" };
+    const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, image: ctr.image, uuid: item.uuid, hosts: app.hosts, branch: app.gitBranch ?? null, salt });
+    if (!carry) return { state: "unaligned", flags: unsupported.slice(0, 20) };
+    const res = await this.world.alignAppRunCarry(userId, item.appId, carry).catch(() => "refused" as const);
+    return res === "refused" ? { state: "unaligned" } : { state: "same" };
+  }
+
+  /** An app left out because it would not run exactly like Coolify's container: the names of what differs are on the item, never a value. */
+  private async runtimeSkip(item: TakeoverItem, rt: { state: "same" | "unreadable" | "unaligned"; flags?: string[] }, save: () => Promise<unknown>): Promise<void> {
+    item.spec = rt.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(rt.flags?.length ? { flags: rt.flags.slice(0, 20) } : {}) };
+    item.state = "skipped";
+    item.issues = [...new Set([...item.issues, rt.state === "unreadable" ? ("app_runtime_unreadable" as const) : ("app_runtime_differs" as const)])];
+    await save();
+  }
+
+  /**
+   * Once Tugra's copy of an app runs: it and Coolify's container (running or stopped) are read in ONE script (one salt) and compared field by field
+   * (see appRuntimeDiff). The names of what differs (empty = the same); `null` when either could not be read (never a pass).
+   */
+  private async appRuntimeCheck(serverId: string, item: TakeoverItem): Promise<string[] | null> {
+    const ctr = item.container;
+    if (!ctr) return null;
+    const name = containerName({ id: item.appId });
+    const reads = await this.run(serverId, buildAppRunReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }, { name }], newSalt()), (o) => parseAppRunRead(o, [ctr.id, name]));
+    const c = reads?.get(ctr.id);
+    const t = reads?.get(name);
+    if (!c?.ok || !t?.ok) return null;
+    return appRuntimeDiff(c.rt, t.rt, { volumes: item.volumes, coolifyName: ctr.name });
+  }
+
+  /**
+   * Once Tugra's database containers RUN: each read back from the box and compared field by field with what Coolify's container ran (`coolify`, read
+   * right before it stopped): command, options, env (by value, in memory), user, health check, mounts, ulimits, capabilities, limits, log driver. This is
+   * what "runs exactly like Coolify's" means, never the record compared with itself. Returns the names of what differs per database (empty = the same);
+   * a container that cannot be read is `null` (never a pass).
+   */
+  private async liveSpecCheck(serverId: string, dbs: TakeoverItem[], coolify: ReadonlyMap<string, DbRunSpec>): Promise<Map<string, string[] | null>> {
+    const out = new Map<string, string[] | null>();
+    const want = dbs.filter((i) => coolify.has(i.appId));
+    if (want.length === 0) return out;
+    const names = want.map((i) => dbContainerName({ id: i.appId }));
+    const reads = await this.run(serverId, buildDbRunSpecReadScript(names.map((name) => ({ name }))), (o) => parseDbRunSpecRead(o, names));
+    for (const i of want) {
+      const r = specFromRead(reads?.get(dbContainerName({ id: i.appId })));
+      out.set(i.appId, r.ok ? liveDiff(coolify.get(i.appId)!, r.spec, managedEnvNames(i.engine as DbEngine)).slice(0, 20) : null);
+    }
+    return out;
   }
 
   /**
@@ -1200,7 +1348,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const ready = active.filter((i) => i.state === "prepared");
     const all = [...new Set(ready.flatMap((i) => i.domains.map((d) => d.host)))];
     if (all.length === 0) return null;
-    const baseline = await this.probe(serverId, "coolify", all, true);
+    const baseline = await this.probe(serverId, "coolify", all, true, pathsOf(ready));
     if ("fail" in baseline) return "probe_unavailable";
     for (const i of ready) for (const d of i.domains) if (baseline.hosts[d.host]) i.baseline[d.host] = baseline.hosts[d.host];
     const side = ready.filter((i) => !i.exclusive && !i.afterSwitch);
@@ -1212,11 +1360,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (let attempt = 0; attempt < PROBE_ATTEMPTS && todo.length > 0; attempt++) {
       if (attempt > 0) {
         await this.world.sleep(PROBE_BACKOFF_MS * 2 ** (attempt - 1));
-        const again = await this.probe(serverId, "coolify", todo, true);
+        const again = await this.probe(serverId, "coolify", todo, true, pathsOf(ready));
         if ("fail" in again) return "probe_unavailable";
         for (const i of judged) for (const d of i.domains) if (again.hosts[d.host]) i.baseline[d.host] = again.hosts[d.host];
       }
-      const dark = await this.probe(serverId, "tugra-dark", todo, false);
+      const dark = await this.probe(serverId, "tugra-dark", todo, false, pathsOf(ready));
       if ("fail" in dark) {
         // a probe that could not be read at all is tried again; a missing proxy or curl will not get better by waiting
         if (dark.fail !== "unreadable" || attempt === PROBE_ATTEMPTS - 1) return "probe_unavailable";
@@ -1653,6 +1801,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // Nothing of Coolify's has been touched yet. Each database's Tugra record is compared with the login Coolify's container has RIGHT NOW (the record may
     // have changed since the test) and set to it when it differs (config only); one that cannot be matched is refused here, by name, and the swap does
     // not start: the data only knows that login.
+    // Coolify's proxy files read again (one added since the test counts): a host served only by a file Tugra does not carry would get no answer
+    // after the switch, so the swap does not start, by name, and nothing is stopped
+    const pc = proxyConfigView(await this.run(server.id, buildProxyConfigReadScript(this.planOf(row).proxy.containerId), parseProxyConfig, { hostNamespaces: true }));
+    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: { ...this.planOf(row), proxyConfig: pc } as unknown as Prisma.InputJsonValue } });
+    (row.plan as unknown as PlanDoc).proxyConfig = pc;
+    if (pc.unread || blockingFiles(pc as ProxyConfig).length > 0) throw new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", ...(pc.unread ? { unread: true } : { files: blockingLine(pc) }) });
+    const coolifySpecs = new Map<string, DbRunSpec>();
     for (const i of items.filter((x) => x.state === "prepared" && x.kind === "database" && x.exclusive && hasCtrs(x))) {
       const a = await this.alignLogin(userId, row, i);
       i.login = a.state === "same" ? { state: "same" } : { state: a.state === "unreadable" ? "unreadable" : "differs", ...(a.fields?.length ? { fields: a.fields } : {}) };
@@ -1664,6 +1819,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveItems(row.id, items);
         throw new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: i.name.slice(0, 80), ...(sp.flags?.length ? { flags: sp.flags.join(", ").slice(0, 200) } : {}) });
       }
+      if (sp.spec) coolifySpecs.set(i.appId, sp.spec);
     }
     // Every container recorded at the test must still be the one Coolify runs: one that is gone or was replaced (a push deploy, a Redeploy) is never
     // taken as stopped. Nothing of Coolify's has been touched: the test is put back and planned again.
@@ -1790,6 +1946,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         const r = await this.world.runDatabase(userId, i.appId);
         if (!r.ok) return this.abandon(userId, row, items, "database_start_failed");
       }
+      // before any data is judged: does each container Tugra started run exactly what Coolify's ran? One that does not puts everything back, by name
+      const live = await this.liveSpecCheck(server.id, dbs, coolifySpecs);
+      for (const i of dbs) {
+        if (!live.has(i.appId)) continue;
+        const d = live.get(i.appId);
+        if (d && d.length === 0) continue;
+        i.spec = d ? { state: "differs", flags: d } : { state: "unreadable" };
+        i.verify = { level: i.verify?.level ?? checkLevelOf(i.engine as DbTarget["engine"]), state: "failed", reason: "runtime_differs" };
+        await this.saveItems(row.id, items);
+        return this.abandon(userId, row, items, "database_runtime_differs");
+      }
       if (dbs.length > 0) {
         // Tugra's own container is probed with the login its record has (never a variable the container may not carry)
         const targets: DbTarget[] = [];
@@ -1844,11 +2011,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
           i.fallbackSerial[d.host] = r.serial;
           i.fallbackAt[d.host] = now;
           (i.fallbackSince ??= {})[d.host] ??= now;
-          d.cert = "fallback";
+          if (r.notAfter) (i.fallbackNotAfter ??= {})[d.host] = r.notAfter;
+          // a certificate valid for weeks stays the one served: replacing it now would show every client the proxy's default one for a while
+          d.cert = keepable(i, d.host, this.world.now()) ? "kept" : "fallback";
         }
       }
     }
     await this.saveItems(row.id, items);
+
+    // Coolify's answer for an unknown host (a 503 or its redirect) comes along, before Tugra's proxy takes the ports
+    const catchall = this.planOf(row).proxyConfig?.catchall;
+    if (catchall && !(await this.run(server.id, buildCatchallInstallScript(catchall), (o) => (o.includes("TUGRA_IP_CATCHALL_OK") ? true : null), { hostNamespaces: true }))) return this.abandon(userId, row, items, "swap_error");
 
     // 3. the proxies: Coolify's stops (restart policy first), Tugra's publishes :80/:443
     rb.swapStarted = true;
@@ -1939,7 +2112,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const active = items.filter((i) => i.state === "switched" && !booting.has(i.itemRef));
     const hosts = [...new Set(active.flatMap((i) => i.domains.map((d) => d.host)))];
     if (hosts.length === 0) return;
-    const res = await this.probe(serverId, "local", hosts, false);
+    const res = await this.probe(serverId, "local", hosts, false, pathsOf(active));
     for (const i of active) {
       for (const d of i.domains) {
         if ("fail" in res) d.finalCheck = "failed";
@@ -1988,7 +2161,19 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       if (row.status !== "SWAPPED" || this.active.has(row.id)) continue;
       // a takeover whose attempts are used and whose failure is shown is still looked at: the pass makes no new attempt, writes no audit row, and
       // recognises a certificate that arrived on its own since. One whose box cannot tell a new certificate from the old (no openssl) has nothing to look at.
-      if (row.failureCode === "cert_check_unavailable" && !certWorkLeft(this.itemsOf(row))) continue;
+      if (row.failureCode === "cert_check_unavailable" && !certWorkLeft(this.itemsOf(row), this.world.now())) continue;
+      try {
+        await this.exclusive(row.id, () => this.verifyPass(row.actorId, row.id, true));
+        done += 1;
+      } catch {
+        // not an owner any more, agent offline or the takeover moved on: the next tick looks again
+      }
+    }
+    // A VERIFIED takeover with a kept certificate that entered its renewal window: renewed on the timer, as the proxy would renew its own.
+    const kept = (await this.prisma.coolifyTakeover.findMany({ where: { status: "VERIFIED" } })) as Row[];
+    for (const row of kept) {
+      if (row.status !== "VERIFIED" || seen.has(row.id) || this.active.has(row.id) || !certWorkLeft(this.itemsOf(row), this.world.now())) continue;
+      seen.add(row.id);
       try {
         await this.exclusive(row.id, () => this.verifyPass(row.actorId, row.id, true));
         done += 1;
@@ -2047,13 +2232,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     await this.checkFinal(server.id, items);
     await this.checkMembers(server.id, items);
     const late = await this.recognizeLate(server.id, items);
+    const now = this.world.now();
+    // Coolify's certificate that is still valid past the renewal window is kept as it is (nothing is taken away): "Try again" never re-orders one
+    for (const i of items.filter((x) => x.state === "switched")) for (const d of i.domains) if ((d.cert === "fallback" || d.cert === "failed") && keepable(i, d.host, now)) d.cert = "kept";
     const queue = items
       .filter((i) => i.state === "switched")
-      .flatMap((i) => i.domains.filter((d) => d.cert !== "issued" && d.finalCheck === "ok" && (i.certAttempts[d.host] ?? 0) < CERT_MAX_ATTEMPTS).map((d) => ({ i, d })))
-      .sort((a, b) => ((a.i.fallbackAt[a.d.host] ?? "9") < (b.i.fallbackAt[b.d.host] ?? "9") ? -1 : 1))
+      .flatMap((i) => i.domains.filter((d) => certDue(i, d, now) && d.finalCheck === "ok" && (i.certAttempts[d.host] ?? 0) < CERT_MAX_ATTEMPTS).map((d) => ({ i, d })))
+      .sort((a, b) => ((a.i.fallbackNotAfter?.[a.d.host] ?? a.i.fallbackAt[a.d.host] ?? "9") < (b.i.fallbackNotAfter?.[b.d.host] ?? b.i.fallbackAt[b.d.host] ?? "9") ? -1 : 1))
       .slice(0, CERT_BATCH);
     let blind = row.failureCode === "cert_check_unavailable";
-    for (const { i, d } of queue) if ((await this.renew(server.id, i, d)) === "noopenssl") blind = true;
+    // Let's Encrypt's weekly limit is per registered domain across the whole fleet: the orders of every takeover count
+    const budget = queue.length > 0 ? await this.orderBudget(row.id, items, now) : new Map<string, number>();
+    for (const { i, d } of queue) if ((await this.renew(server.id, i, d, budget)) === "noopenssl") blind = true;
     await this.saveItems(row.id, items);
     const verified = isVerified(items);
     // a check the box cannot make, or Coolify's certificate still served past the limit, is a failure the owner sees, never a quiet stop
@@ -2070,6 +2260,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       meta: {
         domains: all.length,
         issued: all.filter((d) => d.cert === "issued").length,
+        kept: all.filter((d) => d.cert === "kept").length,
         fallback: all.filter((d) => d.cert === "fallback").length,
         failed: all.filter((d) => d.cert === "failed").length,
         checkFailed: all.filter((d) => d.finalCheck === "failed").length,
@@ -2111,8 +2302,21 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return found;
   }
 
-  /** One domain: is a new certificate already served? If not, take the fallback away and wait for one; put the fallback back when none comes. */
-  private async renew(serverId: string, item: TakeoverItem, d: TakeoverItem["domains"][number]): Promise<"noopenssl" | void> {
+  /** Orders started in the last 7 days per registered domain, over this takeover's items and every other takeover's (read once per pass). */
+  private async orderBudget(rowId: string, items: readonly TakeoverItem[], now: Date): Promise<Map<string, number>> {
+    const others = ((await this.prisma.coolifyTakeover.findMany({ where: { id: { not: rowId }, status: { in: ["SWAPPED", "VERIFIED"] } } }).catch(() => [])) as Row[]).flatMap((r) => this.itemsOf(r));
+    return ordersByDomain([...items, ...others], now);
+  }
+
+  /**
+   * One domain: is a new certificate already served? If not, and its registered domain has orders left this week, take the fallback away and
+   * wait for one; put the fallback back when none comes. A certificate still valid past the renewal window is never taken away.
+   */
+  private async renew(serverId: string, item: TakeoverItem, d: TakeoverItem["domains"][number], budget: Map<string, number>): Promise<"noopenssl" | void> {
+    if (keepable(item, d.host, this.world.now())) {
+      d.cert = "kept";
+      return;
+    }
     const fbSerial = item.fallbackSerial[d.host] ?? null;
     const check = () => this.run(serverId, buildNewCertCheckScript(d.host), (o) => parseNewCertCheck(o, d.host), { hostNetwork: true });
     const removeFallback = () => this.run(serverId, buildFallbackRemoveScript([d.host]), (o) => (o.includes("TUGRA_IP_FALLBACK_REMOVED") ? true : null));
@@ -2128,6 +2332,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       d.cert = "failed" satisfies TakeoverCertState;
       return "noopenssl";
     }
+    // no order left for its registered domain this week: Coolify's certificate stays served (it is still valid) and the next pass tries again
+    const reg = registeredDomain(d.host);
+    if ((budget.get(reg) ?? 0) >= ORDER_BUDGET) return;
+    budget.set(reg, (budget.get(reg) ?? 0) + 1);
+    ((item.certOrders ??= {})[d.host] ??= []).push(this.world.now().toISOString());
+    item.certOrders[d.host] = item.certOrders[d.host].slice(-10);
     // take the fallback away so the proxy asks for a new certificate, and wait for it
     await removeFallback();
     for (let n = 0; n < CERT_POLLS; n++) {
@@ -2145,6 +2355,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (r?.outcome === "installed") {
       item.fallbackSerial[d.host] = r.serial;
       item.fallbackAt[d.host] = this.world.now().toISOString();
+      if (r.notAfter) (item.fallbackNotAfter ??= {})[d.host] = r.notAfter;
     }
     d.cert = "failed" satisfies TakeoverCertState;
   }
@@ -2280,6 +2491,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // 3. fallback certificates (the files this lane wrote, by name)
       const hosts = items.filter((i) => i.state !== "skipped").flatMap((i) => i.domains.filter((d) => d.cert !== "pending" || i.fallbackAt[d.host]).map((d) => d.host));
       if (hosts.length > 0) await this.world.exec(serverId, buildFallbackRemoveScript(hosts), HOST_T);
+      // and Tugra's copy of Coolify's unknown-host answer (Coolify's proxy serves its own again)
+      if (plan.proxyConfig?.catchall) await this.world.exec(serverId, buildCatchallRemoveScript(), HOST_T, { hostNamespaces: true });
       // 4. Tugra's copies that ran alongside
       for (const i of items) {
         if (i.state === "skipped" || i.exclusive) continue;
@@ -2316,6 +2529,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         for (const m of i.members ?? []) {
           m.ready = "pending";
           if (m.dbVerify) m.dbVerify = { level: m.dbVerify.level, state: "pending" };
+          delete m.spec;
         }
         if (i.ready === "ok") i.ready = "pending"; // a "failed" stays: it is what names the app that did not come up
         for (const d of i.domains) {
@@ -2440,6 +2654,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       proxy: this.planOf(row).proxy,
       bindBefore: this.rollbackOf(row).bindBefore,
       coolifySide: this.sideView(row),
+      ...(this.planOf(row).proxyConfig ? { proxyConfig: this.planOf(row).proxyConfig } : {}),
     };
   }
 
@@ -2475,13 +2690,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
   }
 
-  private async probe(serverId: string, via: ProbeVia, hosts: readonly string[], twice: boolean): Promise<{ hosts: Record<string, ProbeResult> } | { fail: "noproxy" | "nocurl" | "unreadable" }> {
+  private async probe(serverId: string, via: ProbeVia, hosts: readonly string[], twice: boolean, paths?: Readonly<Record<string, string>>): Promise<{ hosts: Record<string, ProbeResult> } | { fail: "noproxy" | "nocurl" | "unreadable" }> {
     const out: Record<string, ProbeResult> = {};
     for (let n = 0; n < hosts.length; n += PROBE_CHUNK) {
       const chunk = hosts.slice(n, n + PROBE_CHUNK);
       let parsed: ReturnType<typeof parseInPlaceProbe> = null;
       try {
-        const r = await this.world.exec(serverId, buildInPlaceProbeScript({ via, hosts: chunk, path: "/", twice }), probeTimeout(chunk.length), { hostNetwork: true });
+        const r = await this.world.exec(serverId, buildInPlaceProbeScript({ via, hosts: chunk, path: "/", twice, ...(paths ? { paths } : {}) }), probeTimeout(chunk.length), { hostNetwork: true });
         parsed = parseInPlaceProbe(r.output, chunk);
       } catch {
         parsed = null;
@@ -2607,6 +2822,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       tempPort: row.tempPort,
       items: this.itemsOf(row).map(toItemView),
       giveBackAvailable: row.giveBackAvailable,
+      ...(this.planOf(row)?.proxyConfig ? { proxyConfig: this.planOf(row).proxyConfig } : {}),
       failureCode: (row.failureCode as TakeoverFailureCode | null) ?? null,
       runId: live ? row.runId : null,
       reversed: taking.length > 0 && taking.every((i) => i.state === "given-back"),

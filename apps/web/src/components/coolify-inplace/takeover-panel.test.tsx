@@ -105,7 +105,7 @@ describe("TakeoverPanel", () => {
     const rows = await screen.findAllByTestId("takeover-item");
     expect(rows).toHaveLength(3);
     expect(within(rows[0]).getByText("web.example.com")).toBeTruthy();
-    expect(within(rows[0]).getByText("Coolify's certificate, for a few minutes")).toBeTruthy();
+    expect(within(rows[0]).getByText("Coolify's certificate, until a new one is issued")).toBeTruthy();
     expect(within(rows[1]).getByText("Switched, not tested alongside")).toBeTruthy();
     expect(within(rows[1]).getByText("Certificate failed")).toBeTruthy();
     expect(within(rows[2]).getByText("Left out")).toBeTruthy();
@@ -317,6 +317,20 @@ describe("TakeoverPanel", () => {
     mount();
     expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
   });
+  it("names the files of Coolify's proxy that keep the switch from starting, with their hosts", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      { ...view("TESTING", [item({})]), proxyConfig: { files: [{ file: "nas.yaml", state: "not_carried", routers: [{ name: "nas", hosts: ["nas.example.com"] }], middlewares: [], certs: 0 }], extraFlags: [], catchall: null } },
+    ]);
+    mount();
+    expect((await screen.findByTestId("takeover-proxy-files")).textContent).toContain("Tugra does not carry: nas.yaml (nas.example.com).");
+  });
+  it("a domain whose Coolify certificate is still valid shows it kept (renewed before it ends) and counts it as done", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([view("VERIFIED", [item({ domains: [dom({ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "kept" })] })])]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("Coolify's certificate, still valid (renewed before it ends)")).toBeTruthy();
+    expect(screen.getByTestId("takeover-rollup").textContent).toContain("Coolify's certificate kept while still valid: 1.");
+  });
   it("says per database whether it runs exactly like Coolify's, and names the options that differ (never a value)", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([
       view("TESTING", [
@@ -332,10 +346,41 @@ describe("TakeoverPanel", () => {
     expect(within(rows[1]).getByText(/could not be set to run this database exactly like Coolify's/)).toBeTruthy();
     expect(within(rows[2]).getByText(/could not be read, so Tugra cannot run it the same/)).toBeTruthy();
   });
+  it("says per app whether its copy runs exactly like Coolify's container, and names what differs (never a value)", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      view("TESTING", [
+        item({ itemRef: "app:s:web", name: "web", spec: { state: "same" } }),
+        item({ itemRef: "app:s:api", name: "api", skipped: true, issues: ["app_runtime_differs"], spec: { state: "differs", flags: ["env:PORT", "ulimit:nofile"] } }),
+      ]),
+    ]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("Runs exactly like Coolify's")).toBeTruthy();
+    expect(within(rows[1]).getByText(/Differs from Coolify's: env:PORT, ulimit:nofile/)).toBeTruthy();
+    expect(within(rows[1]).getByText(/would not run exactly like Coolify's container/)).toBeTruthy();
+  });
   it("an app that starts after its database does not block taking the ports for lack of a test", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ afterSwitch: true, domains: [dom({ tempCheck: "pending" })] }), item({ itemRef: "database:s:pg", name: "main", kind: "database", exclusive: true, domains: [], verify: { level: "counts", state: "pending" } })])]);
     mount();
     expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
+  });
+
+  it("names what a service's container runs differently from Coolify's on the member, as a warning; before the compare it says what is not carried", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      view("SWAPPED", [
+        item({ itemRef: "service:s:blog", name: "blog", kind: "service", exclusive: true, members: [{ name: "db", ready: "ok", spec: { state: "same" } }, { name: "ghost", ready: "ok", spec: { state: "differs", flags: ["cap-add", "env:SERVICE_URL_GHOST"] } }], domains: [dom({ host: "blog.example.com", finalCheck: "ok", cert: "kept" })] }),
+        item({ itemRef: "service:s:q", name: "queue", kind: "service", exclusive: true, domains: [], members: [{ name: "q", ready: "pending" }] }),
+      ]),
+    ]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("Runs like Coolify's")).toBeTruthy();
+    expect(within(rows[0]).getByText("Runs differently from Coolify's")).toBeTruthy();
+    expect(within(rows[0]).getByText(/ghost: Differs from Coolify's: cap-add, env:SERVICE_URL_GHOST/)).toBeTruthy();
+    expect(within(rows[0]).queryByTestId("takeover-service-runtime")).toBeNull();
+    expect(within(rows[1]).getByTestId("takeover-service-runtime").textContent).toMatch(/is not carried/);
+    // renewing a certificate may serve the proxy's default one for a while: the page says so
+    expect(screen.getByTestId("takeover-cert-renew").textContent).toMatch(/default certificate/);
   });
 
   it("shows a service as a service: its containers in start order with whether each is up, a database among them, and the roll-up; a left-out service says why", async () => {

@@ -7,6 +7,7 @@ import { mapLimit } from "./map-limit";
 import { buildEnvReport, classifyEnvRow } from "../env-report";
 import {
   appStaticFlags,
+  parseFqdns,
   buildCoolifyFleet,
   coolifyConfText,
   coolifyEngine,
@@ -25,6 +26,7 @@ import {
   type CoolifyVolume,
 } from "./coolify-map";
 import { readCoolifySettings } from "../settings/coolify-settings.reader";
+import { coolifyEffectiveRunOptions } from "./coolify-run-options";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
 import { coolifyHealthRows, coolifyVersionToken, type CoolifyHealthRow } from "./coolify-health";
 
@@ -323,17 +325,28 @@ export class CoolifySource implements ImportSource {
     const known = appStaticFlags(a);
     const needsStatic = coolifyNeedsSettings(a) && (known.isStatic === undefined || known.isSpa === undefined);
     const needsPrefix = !containerPrefixKnown(a);
-    if (!needsStatic && !needsPrefix) return a;
+    // the strip-prefix switch of a domain routed at a path lives only in the settings (it decides what the app sees); force-https and gzip ride
+    // along on a detail read the app takes anyway, and a missing one is read as Coolify reads it: on
+    const needsRouting = parseFqdns(a.fqdn).some((d) => d.path) && typeof a.settings?.is_stripprefix_enabled !== "boolean";
+    if (!needsStatic && !needsPrefix && !needsRouting) return a;
     try {
       const detail = await this.client.get<CoolifyApp>(`/applications/${encodeURIComponent(a.uuid)}`);
       if (!detail || typeof detail !== "object" || Array.isArray(detail) || !detail.settings || typeof detail.settings !== "object") return a;
       return {
         ...a,
-        settings: { is_static: detail.settings.is_static, is_spa: detail.settings.is_spa, custom_container_name_prefix: detail.settings.custom_container_name_prefix ?? null },
+        settings: {
+          is_static: detail.settings.is_static,
+          is_spa: detail.settings.is_spa,
+          custom_container_name_prefix: detail.settings.custom_container_name_prefix ?? null,
+          ...(typeof detail.settings.is_stripprefix_enabled === "boolean" ? { is_stripprefix_enabled: detail.settings.is_stripprefix_enabled } : {}),
+          ...(typeof detail.settings.is_force_https_enabled === "boolean" ? { is_force_https_enabled: detail.settings.is_force_https_enabled } : {}),
+          ...(typeof detail.settings.is_gzip_enabled === "boolean" ? { is_gzip_enabled: detail.settings.is_gzip_enabled } : {}),
+        },
       };
     } catch {
       if (needsStatic) warnings.push(`could not read the static-site settings of ${a.name ?? a.uuid} — a static site may be planned as a regular build`);
       if (needsPrefix) warnings.push(`could not read the container name settings of ${a.name ?? a.uuid} — if it has a custom container name prefix, its container may not be found by name`);
+      if (needsRouting) warnings.push(`could not read the routing settings of ${a.name ?? a.uuid} — its path domain is planned with the prefix stripped (Coolify's default)`);
       return a;
     }
   }
@@ -483,7 +496,13 @@ export class CoolifySource implements ImportSource {
     const r = row as CoolifyApp;
     const out: SourceAppExtras = { unmapped: [] };
     const runOptions = nonEmptyStr(r.custom_docker_run_options);
-    if (runOptions) out.runOptions = runOptions.trim();
+    if (runOptions) {
+      // what Coolify itself applies of the text (its own parser and allowlist): never a flag Coolify dropped, never a value it cut differently
+      const eff = coolifyEffectiveRunOptions(runOptions.trim());
+      if (eff.flags) out.runOptions = eff.flags;
+      if (eff.ignored.length) out.unmapped.push({ field: "dockerOptions", ...why("coolify_run_options_ignored", { flags: eff.ignored.join(", ").slice(0, 200) }) });
+      if (eff.unsupported.length) out.unmapped.push({ field: "dockerOptions", ...why("coolify_run_options_unsupported", { flags: eff.unsupported.join(", ") }) });
+    }
     const before = nonEmptyStr(r.pre_deployment_command);
     const after = nonEmptyStr(r.post_deployment_command);
     if (before || after) out.hooks = { ...(before ? { before: before.trim() } : {}), ...(after ? { after: after.trim() } : {}) };

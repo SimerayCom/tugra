@@ -28,7 +28,7 @@ export function takeoverErrorText(t: T, e: unknown): string {
   return t("coolifyInPlace.error.generic");
 }
 
-const CERT_TONE: Record<TakeoverCertState, "muted" | "warn" | "ok" | "danger"> = { pending: "muted", fallback: "warn", issued: "ok", failed: "danger" };
+const CERT_TONE: Record<TakeoverCertState, "muted" | "warn" | "ok" | "danger"> = { pending: "muted", fallback: "warn", issued: "ok", failed: "danger", kept: "ok" };
 const CHECK_TONE = { pending: "muted", ok: "ok", failed: "danger" } as const;
 
 /**
@@ -124,8 +124,10 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
           {r && (
             <p data-testid="takeover-rollup" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>
               {t("coolifyInPlace.rollup", { apps: r.apps, skipped: r.skipped, domains: r.domains, tested: r.tested, checked: r.checked, issued: r.certs.issued })}
+              {r.certs.kept > 0 && ` ${t("coolifyInPlace.rollupKept", { kept: r.certs.kept })}`}
             </p>
           )}
+          {view.proxyConfig && <ProxyFilesNote config={view.proxyConfig} t={t} />}
           {dbr && dbr.total + dbr.skipped > 0 && (
             <p data-testid="takeover-db-rollup" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>
               {t("coolifyInPlace.database.rollup", { count: dbr.total, ok: dbr.ok, skipped: dbr.skipped })}
@@ -142,6 +144,11 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
             ))}
           </ul>
           {verifyHasWork(view) && <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyInPlace.verifyAgain")}</p>}
+          {view.items.some((i) => !i.skipped && i.domains.length > 0) && (
+            <p data-testid="takeover-cert-renew" role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>
+              {t("coolifyInPlace.certRenewNote")}
+            </p>
+          )}
         </div>
       )}
       {picking && !!opId && op.isFetching && !op.data && <Working text={t("coolifyInPlace.rebuild.loading")} />}
@@ -207,6 +214,20 @@ function current(list: TakeoverView[]): TakeoverView | null {
   return list.find((v) => v.status !== "GIVEN_BACK") ?? list[0] ?? null;
 }
 
+/** What Coolify's proxy serves from its own files: the ones Tugra does not carry keep the switch from starting, named with their hosts. */
+function ProxyFilesNote({ config, t }: { config: NonNullable<TakeoverView["proxyConfig"]>; t: T }) {
+  const blocking = config.files.filter((f) => f.state === "not_carried" || f.state === "unreadable");
+  const line = blocking.map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.file)).join("; ");
+  if (config.unread) return <p data-testid="takeover-proxy-files" role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.unread")}</p>;
+  if (blocking.length > 0) return <p data-testid="takeover-proxy-files" role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.blocked", { files: line })}</p>;
+  return (
+    <>
+      {config.catchall && <p data-testid="takeover-proxy-files" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t(config.catchall.kind === "redirect" ? "coolifyInPlace.proxyFiles.catchallRedirect" : "coolifyInPlace.proxyFiles.catchall503")}</p>}
+      {config.extraFlags.length > 0 && <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.flags", { flags: config.extraFlags.join(", ") })}</p>}
+    </>
+  );
+}
+
 function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
   // an app with no domain (a worker, a cron runner, a bot) is switched with the others and judged by its container, never by a probe
   const worker = !item.skipped && (item.kind === undefined || item.kind === "app") && item.domains.length === 0;
@@ -221,10 +242,10 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
         {worker && item.ready && <Badge tone={item.ready === "ok" ? "ok" : item.ready === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.workerReady.${item.ready}`)}</Badge>}
         {item.kind === "database" && item.verify && !item.skipped && <Badge tone={item.verify.state === "ok" ? "ok" : item.verify.state === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.database.verify.${item.verify.state}`)} ({t(`coolifyInPlace.database.level.${item.verify.level}`)})</Badge>}
         {item.kind === "database" && item.login && !item.skipped && <Badge tone={item.login.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.login.${item.login.state}`)}</Badge>}
-        {item.kind === "database" && item.spec && !item.skipped && <Badge tone={item.spec.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.spec.${item.spec.state}`)}</Badge>}
+        {item.kind !== "service" && item.spec && !item.skipped && <Badge tone={item.spec.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.spec.${item.spec.state}`)}</Badge>}
         {item.skipped && <Badge tone="danger">{t("coolifyInPlace.skipped")}</Badge>}
       </div>
-      {item.kind === "database" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
+      {item.kind !== "service" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t("coolifyInPlace.database.specFlags", { flags: item.spec.flags.join(", ") })}</p>
       )}
       {item.kind === "database" && item.verify?.state === "failed" && item.verify.reason && (
@@ -236,6 +257,11 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
       {!item.skipped && item.kind === "service" && item.members && item.members.length > 0 && (
         <div data-testid="takeover-members" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInPlace.service.members")}</span>
+          {!item.members.some((m) => m.spec) && (
+            <span data-testid="takeover-service-runtime" role="note" style={{ fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>
+              {t("coolifyInPlace.service.runtimeNote")}
+            </span>
+          )}
           {item.members.map((m) => (
             <div key={m.name} data-testid="takeover-member" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
               <span className="mono" style={{ overflowWrap: "anywhere", flex: "1 1 120px" }}>{m.name}</span>
@@ -244,6 +270,12 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
                 <Badge tone={m.verify.state === "ok" ? "ok" : m.verify.state === "failed" ? "danger" : "muted"}>
                   {t(`coolifyInPlace.database.verify.${m.verify.state}`)} ({t(`coolifyInPlace.database.level.${m.verify.level}`)})
                 </Badge>
+              )}
+              {m.spec && <Badge tone={m.spec.state === "same" ? "ok" : "warn"}>{t(`coolifyInPlace.service.spec.${m.spec.state}`)}</Badge>}
+              {m.spec?.state === "differs" && m.spec.flags && m.spec.flags.length > 0 && (
+                <span role="note" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>
+                  {m.name}: {t("coolifyInPlace.service.specFlags", { flags: m.spec.flags.join(", ") })}
+                </span>
               )}
               {m.verify?.state === "failed" && m.verify.reason && (
                 <span role="note" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{m.name}: {t(`coolifyInPlace.database.reason.${m.verify.reason}`)}</span>

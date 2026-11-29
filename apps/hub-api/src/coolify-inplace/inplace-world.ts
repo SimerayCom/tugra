@@ -7,6 +7,7 @@ import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { HostContext } from "../common/host-exec";
 import type { DbRunSpec } from "../databases/db-run-spec";
 import type { CoolifySchedule } from "../importer/sources/coolify-control";
+import type { AppRunCarry } from "../deploy/run-carry";
 
 export const INPLACE_WORLD = Symbol("INPLACE_WORLD");
 
@@ -27,8 +28,12 @@ export interface WorldApp {
   name: string;
   /** The hosts the app serves: its domain, the extra domains and the compose service hosts (lower-case, unvalidated). */
   hosts: string[];
+  /** The path a host is routed at (the app's path prefix on its primary domain), by host. Absent = every host at its root. */
+  paths?: Record<string, string>;
   volumes: Array<{ name: string; path: string }>;
   hostMounts: Array<{ hostPath: string; containerPath: string }>;
+  /** The git branch the record builds (what Coolify's `COOLIFY_BRANCH` holds), when it has one. */
+  gitBranch?: string | null;
 }
 
 /** A Tugra database as the takeover needs it: what it runs on, where its data lives and which extra volumes it declares. */
@@ -165,6 +170,12 @@ export interface InPlaceWorld {
    * container created from the record would still run differently (empty = exactly the same). OPTIONAL: a world without it keeps Tugra's own command.
    */
   alignDatabaseRunSpec?(userId: string, databaseId: string, spec: DbRunSpec): Promise<{ result: "same" | "set" | "refused"; differs: string[] }>;
+  /**
+   * Record on the Tugra app what Coolify's container runs with beyond the app's record (HostConfig settings, read-only mounts the record does not
+   * declare, Coolify's own non-secret variables): every container Tugra creates for the app adds it, the record's own settings win. Config only.
+   * OPTIONAL: a world without it records nothing and the app's runtime is not compared.
+   */
+  alignAppRunCarry?(userId: string, appId: string, carry: AppRunCarry): Promise<"set" | "same" | "refused">;
   /**
    * An import made before the move carried what Coolify runs (the basic-auth gate, resource limits, published ports, health check, run options,
    * deploy hooks, host-name aliases) lacks it on its apps and databases. Set those, through the run's source session, before anything of Coolify's

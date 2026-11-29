@@ -6,7 +6,7 @@ import type { RunSnapshot, StepContext, StepSnapshot } from "../../core/run-cont
 import { RunLeaseLostError, StepFailure, EMPTY_STEP_EVIDENCE } from "../../core/run-contract";
 import { InPlaceCutover } from "../cutover/inplace-cutover";
 import { InPlaceRunSteps } from "./inplace-run.steps";
-import { CUTOVER_FAILURE, INPLACE_RUN_CODES, inPlaceSuite, isInPlaceRun, refusalOf } from "./inplace-run-logic";
+import { CUTOVER_FAILURE, INPLACE_RUN_CODES, dbFailureParams, inPlaceSuite, isInPlaceRun, refusalOf } from "./inplace-run-logic";
 import { TAKEOVER_FAILURE_CODES } from "@tugra/shared";
 
 const RUN = "run1";
@@ -136,6 +136,19 @@ describe("DEPLOY_DARK of an in-place run", () => {
     expect(r.box.proxyBinds).toEqual(["none"]);
     expect(r.box.scripts.some((x) => /docker (rm|rmi|volume rm|system prune|cp)\b/.test(x))).toBe(false);
     expect(s.dark.postGate(await s.dark.state(c.ctx)).passed).toBe(true);
+  });
+  it("a host Coolify's proxy serves from its own file keeps DEPLOY_DARK from passing, named on the page; options the owner added are named as a warning", async () => {
+    const r = rig();
+    r.box.proxyCfg = ["TUGRA_IP_PXCFG|flag|--entrypoints.https.forwardedheaders.trustedips", "TUGRA_IP_PXCFG|file|nas.yaml|yaml", "TUGRA_IP_PXCFG|line|nas.yaml|http:", "TUGRA_IP_PXCFG|line|nas.yaml|  routers:", "TUGRA_IP_PXCFG|line|nas.yaml|    nas:", "TUGRA_IP_PXCFG|line|nas.yaml|      rule: Host(`nas.example.com`)", "TUGRA_IP_PXCFG_END"].join("\n");
+    const s = steps(r);
+    const c = ctxOf();
+    await prepare(s, c);
+    const gate = s.dark.postGate(await s.dark.state(c.ctx));
+    expect(gate.passed).toBe(false);
+    expect(gate.checks.filter((x) => x.id.startsWith("deploy-dark.inplace-proxy")).map((x) => [x.code, x.status, x.params])).toEqual([
+      ["deploy-dark.inplace-proxy-routes", "fail", { files: "nas.yaml (nas.example.com)" }],
+      ["deploy-dark.inplace-proxy-flags", "warn", { flags: "--entrypoints.https.forwardedheaders.trustedips" }],
+    ]);
   });
   it("carries the owner's rebuild choice into the takeover: those apps are built with Tugra and verified, the others reuse Coolify's image", async () => {
     const r = rig();
@@ -279,6 +292,8 @@ describe("VERIFY of an in-place run", () => {
     expect(review.suite.map((x) => [x.code, x.status])).toEqual([
       // the app tested next to Coolify's copy is named: work it does on its own would run twice until the switch
       ["verify.inplace-box-warning", "warn"],
+      // the app tested beside Coolify's copy was read back and runs exactly like it
+      ["verify.inplace-app-runtime-same", "pass"],
       ["verify.inplace-domain-checked", "pass"],
       ["verify.inplace-switched", "warn"],
     ]);
@@ -341,6 +356,15 @@ describe("VERIFY of an in-place run", () => {
       ["verify.inplace-database", "warn"],
       ["verify.inplace-after-switch", "warn"],
     ]);
+  });
+  it("a service says what is not carried until its containers were compared, then names what differs per container (a warning); a rebuilt app says it is not compared", () => {
+    const base = { id: "tk1", status: "TESTING" as const, failureCode: null, gate: { ok: true as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" };
+    const svc = (members: Array<{ name: string; ready: "pending" | "ok"; spec?: { state: "same" | "differs" | "unreadable"; flags?: string[] } }>) => ({ itemRef: "service:s:b", name: "blog", kind: "service" as const, buildMode: "reuse-image" as const, exclusive: true, members, domains: [] });
+    const codes = (items: unknown[]) => inPlaceSuite({ ...base, items: items as never }).filter((x) => x.checkId === "inplace-service-spec" || x.checkId === "inplace-app-spec").map((x) => [x.code, x.status, x.params ?? {}]);
+    expect(codes([svc([{ name: "ghost", ready: "pending" }])])).toEqual([["verify.inplace-service-runtime", "warn", { app: "blog" }]]);
+    expect(codes([svc([{ name: "ghost", ready: "ok", spec: { state: "same" } }])])).toEqual([["verify.inplace-service-runtime-same", "pass", { app: "blog" }]]);
+    expect(codes([svc([{ name: "db", ready: "ok", spec: { state: "same" } }, { name: "ghost", ready: "ok", spec: { state: "differs", flags: ["cap-add", "env:SERVICE_URL_GHOST"] } }])])).toEqual([["verify.inplace-service-runtime-differs", "warn", { app: "blog", flags: "ghost: cap-add, env:SERVICE_URL_GHOST" }]]);
+    expect(codes([{ itemRef: "app:s:a", name: "web", buildMode: "rebuild-verify", domains: [{ host: "a.example.com", tempCheck: "ok", finalCheck: "pending", cert: "pending" }] }])).toEqual([["verify.inplace-app-rebuild-runtime", "warn", { app: "web" }]]);
   });
   it("a failed domain blocks and nobody may accept it; no takeover or a takeover past its test blocks too", () => {
     const base = { id: "tk1", failureCode: null, gate: { ok: false as const, code: "test_failed" as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" };
@@ -709,6 +733,12 @@ describe("a database runs exactly what Coolify's container ran, in the run", () 
     expect(r.box.events.lastIndexOf("tugra-db:start:db1")).toBeGreaterThan(r.box.events.indexOf("spec:db1"));
   });
 
+  it("refusalOf names Coolify's proxy files that keep the switch from starting, and says when they could not be read", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", files: "nas.yaml (nas.example.com)" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-proxy-routes", params: { files: "nas.yaml (nas.example.com)" }, retryable: true });
+    const u = new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", unread: true });
+    expect(refusalOf("deploy-dark", u)).toEqual({ code: "deploy-dark.inplace-proxy-unread", params: {}, retryable: true });
+  });
   it("refusalOf names the database and the option names of a refused command", () => {
     const e = new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: "cache-db", flags: "--appendonly" });
     expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-db-spec", params: { database: "cache-db", flags: "--appendonly" }, retryable: true });
@@ -787,7 +817,10 @@ describe("an in-place wave of a campaign takes a compose service over with the a
     const review = s.dark.review(await s.dark.state(ctxOf().ctx));
     expect(review.suite.map((x) => [x.code, x.status, x.params?.members ?? null])).toEqual([
       ["verify.inplace-box-warning", "warn", null],
+      ["verify.inplace-app-runtime-same", "pass", null],
       ["verify.inplace-domain-checked", "pass", null],
+      // its containers are compared once they run at the switch: until then the review says what is not carried
+      ["verify.inplace-service-runtime", "warn", null],
       ["verify.inplace-service", "warn", 2],
     ]);
     expect(review.suite[0].params).toMatchObject({ why: "tested_alongside" });
@@ -807,6 +840,13 @@ describe("an in-place wave of a campaign takes a compose service over with the a
       bindBefore: "public",
     });
     expect(suite.map((x) => [x.code, x.status, x.ackable ?? false])).toEqual([["verify.inplace-app-left-out", "fail", true]]);
+  });
+  it("an app left out because it would not run exactly like Coolify's container is named with what differs, and may be accepted by name", () => {
+    const base = { id: "tk1", status: "TESTING" as const, failureCode: null, gate: { ok: true as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" as const };
+    const suite = inPlaceSuite({ ...base, items: [{ itemRef: "app:s1:api", name: "api", buildMode: "reuse-image", skipped: true, issues: ["app_runtime_differs"], spec: { state: "differs", flags: ["env:PORT", "ulimit:nofile"] }, domains: [{ host: "api.example.com", tempCheck: "pending", finalCheck: "pending", cert: "pending" }] }] });
+    expect(suite.map((x) => [x.code, x.status, x.ackable ?? false, x.params?.flags])).toEqual([["verify.inplace-app-runtime-differs", "fail", true, "env:PORT, ulimit:nofile"]]);
+    // a switch put back because an app's copy ran differently names the app and what differed
+    expect(dbFailureParams({ items: [{ itemRef: "app:s1:api", name: "api", buildMode: "reuse-image", exclusive: true, spec: { state: "differs", flags: ["init"] }, domains: [] }] })).toEqual({ app: "api", flags: "init" });
   });
   it("CUTOVER switches the service together with the proxies and ends VERIFIED once every domain has its new certificate", async () => {
     const { r, s } = await ready();

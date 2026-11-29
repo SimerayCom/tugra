@@ -5,6 +5,8 @@ import { join } from "node:path";
 import {
   buildDbRunSpecReadScript,
   flagNames,
+  hostOfRead,
+  liveDiff,
   parseDbRunSpecRead,
   runSpecArgs,
   specDiff,
@@ -31,7 +33,8 @@ const redisCtr = {
 };
 const redisImg = { Entrypoint: ["docker-entrypoint.sh"], Cmd: ["redis-server"], Env: REDIS_ENV_IMAGE, User: "", WorkingDir: "/data", Healthcheck: null };
 
-const read = (c: unknown, i: unknown, mounts: Array<{ type: string; name: string; source: string; destination: string; rw: boolean }> = []) => ({ state: "present" as const, ctr: c, img: i, mounts });
+const HOST0 = { Id: "c".repeat(64), Hostname: "cccccccccccc", Host: { NetworkMode: "coolify", ShmSize: 67108864, LogConfig: { Type: "json-file", Config: {} } }, Networks: { coolify: { IPAMConfig: null } } };
+const read = (c: unknown, i: unknown, mounts: Array<{ type: string; name: string; source: string; destination: string; rw: boolean }> = [], host: unknown = HOST0) => ({ state: "present" as const, ctr: c, img: i, host, mounts });
 
 describe("the run spec of a container", () => {
   it("keeps what the container adds to its image: the command with every flag, the env the image does not set, the health check", () => {
@@ -92,8 +95,12 @@ describe("applying a spec to the run line", () => {
     expect(runSpecArgs({ ...spec, env: ["A=it's"] }, { healthCmdSet: false }).flags).toContain(`-e 'A=it'\\''s'`);
   });
 
-  it("a health check Tugra's record sets itself is not overridden", () => {
-    expect(runSpecArgs(spec, { healthCmdSet: true }).flags.some((f) => f.startsWith("--health"))).toBe(false);
+  it("the recorded health check is the check: Tugra's own is never put in its place", () => {
+    expect(runSpecArgs(spec, { healthCmdSet: true }).flags).toContain("--health-cmd 'redis-cli ping'");
+    const script = buildDatabaseRunScript({ id: "db1", engine: "REDIS", image: "redis:7.2-alpine", port: 6379, credentials: { username: "default", password: "pw", database: "0" }, healthCmd: "redis-cli ping", runSpec: spec });
+    const run = script.split("\n").find((l) => l.startsWith("docker run"))!;
+    expect(run).not.toContain("--health-interval=30s");
+    expect(run).toContain("--health-interval=5000000000ns");
   });
 
   it("the managed password wins: the redis family's `--requirepass` argument and password variables follow Tugra's stored login", () => {
@@ -180,6 +187,7 @@ describe("the read script, executed against a fake docker", () => {
   const fake = `
 case "$1" in
   inspect) case "$3" in
+    *"json .HostConfig"*) printf '%s' "\${HOST_JSON:-}";;
     *"json .Config.Image"*) printf '%s' "$CTR_JSON";;
     *'{{.Name}}'*) echo "/\${CTR_NAME:-${ctr.name}}|\${CTR_IMAGE:-${ctr.image}}";;
     *'{{.Image}}'*) echo sha256:${"c".repeat(64)};;
@@ -193,7 +201,7 @@ esac`;
     expect(s).not.toMatch(/docker\\s+(rm|kill|prune|rmi|run|exec|stop|start|volume)\\b/);
     expect(spawnSync("/bin/sh", ["-n", "-c", s]).status).toBe(0);
     docker(fake);
-    const r = run(s, { CTR_JSON: JSON.stringify(redisCtr), IMG_JSON: JSON.stringify(redisImg), MOUNT_LINES: `TUGRA_DBSPEC|${ID}|mount|volume|vol-a|/var/lib/docker/volumes/vol-a|/data|true` });
+    const r = run(s, { CTR_JSON: JSON.stringify(redisCtr), IMG_JSON: JSON.stringify(redisImg), HOST_JSON: JSON.stringify(HOST0), MOUNT_LINES: `mount|volume|vol-a|/var/lib/docker/volumes/vol-a|/data|true` });
     const map = parseDbRunSpecRead(r.stdout, [ID])!;
     const got = specFromRead(map.get(ID));
     expect(got.ok && got.spec.exec?.cmd).toContain("--appendonly");
@@ -213,5 +221,125 @@ esac`;
     expect(() => buildDbRunSpecReadScript([{ ...ctr, id: "short" }])).toThrow();
     expect(() => buildDbRunSpecReadScript([{ ...ctr, name: "x; id" }])).toThrow();
     expect(() => buildDbRunSpecReadScript([{ ...ctr, image: "a b" }])).toThrow();
+  });
+});
+
+describe("how the container runs beyond its command (HostConfig)", () => {
+  const CH_HOST = {
+    ...HOST0,
+    Host: {
+      ...HOST0.Host,
+      Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }],
+      CapAdd: ["SYS_NICE", "IPC_LOCK"],
+      ShmSize: 268435456,
+      Init: true,
+      CpusetCpus: "0",
+      CpuShares: 1024,
+      Memory: 2147483648,
+      MemorySwappiness: 60,
+      Sysctls: { "net.core.somaxconn": "1024" },
+      LogConfig: { Type: "fluentd", Config: { "fluentd-address": "tcp://127.0.0.1:24224", tag: "db" } },
+    },
+  };
+  const spec = (specFromRead(read(redisCtr, redisImg, [], CH_HOST)) as { ok: true; spec: DbRunSpec }).spec;
+
+  it("records the ulimits, capabilities, shm size, init, cpu pinning, limits, sysctls and the log driver Coolify's container has", () => {
+    expect(spec.host).toEqual({
+      ulimits: [{ name: "nofile", soft: 262144, hard: 262144 }],
+      capAdd: ["IPC_LOCK", "SYS_NICE"],
+      shmSize: 268435456,
+      init: true,
+      cpusetCpus: "0",
+      cpuShares: 1024,
+      memory: 2147483648,
+      memorySwappiness: 60,
+      sysctls: { "net.core.somaxconn": "1024" },
+      log: { type: "fluentd", opts: { "fluentd-address": "tcp://127.0.0.1:24224", tag: "db" } },
+    });
+    // docker's own defaults are no setting: a container started with none of these records none
+    expect((specFromRead(read(redisCtr, redisImg)) as { ok: true; spec: DbRunSpec }).spec.host).toBeUndefined();
+  });
+
+  it("never records a log option that may hold a secret: the container is left out by name instead", () => {
+    for (const Config of [{ "splunk-token": "tok-1", "splunk-url": "https://splunk.example.com" }, { "loki-url": "https://user:pw@loki.example.com/push" }]) {
+      const s = (specFromRead(read(redisCtr, redisImg, [], { ...HOST0, Host: { ...HOST0.Host, LogConfig: { Type: "splunk", Config } } })) as { ok: true; spec: DbRunSpec }).spec;
+      expect(s.host?.log).toBeUndefined();
+      expect(s.host?.unsupported).toEqual(["log-opt"]);
+      expect(JSON.stringify(s)).not.toMatch(/tok-1|pw@/);
+    }
+  });
+
+  it("Tugra's container is created with every one of them, and the source's log driver replaces Tugra's log rotation", () => {
+    const script = buildDatabaseRunScript({ id: "db1", engine: "CLICKHOUSE", image: "redis:7.2-alpine", port: 8123, credentials: { username: "u", password: "p", database: "d" }, memoryMb: 512, runSpec: spec });
+    const run = script.split("\n").find((l) => l.startsWith("docker run"))!;
+    for (const f of ["--ulimit 'nofile=262144:262144'", "--cap-add 'SYS_NICE'", "--cap-add 'IPC_LOCK'", "--shm-size 268435456b", "--init", "--cpuset-cpus '0'", "--cpu-shares 1024", "--memory 2147483648b", "--memory-swappiness 60", "--sysctl 'net.core.somaxconn=1024'", "--log-driver 'fluentd'", "--log-opt 'fluentd-address=tcp://127.0.0.1:24224'"]) expect(run).toContain(f);
+    expect(run).not.toContain("max-size=10m");
+    // the recorded memory comes after Tugra's own limit, so it is the one docker keeps
+    expect(run.indexOf("--memory 2147483648b")).toBeGreaterThan(run.indexOf("--memory 512m"));
+  });
+
+  it("a fixed IP, GPUs or a shared namespace cannot be reproduced: named, so the database is held back instead of moved without it", () => {
+    const h = hostOfRead({ ...HOST0, Host: { ...HOST0.Host, DeviceRequests: [{ Count: -1 }], PidMode: "host" }, Networks: { coolify: { IPAMConfig: { IPv4Address: "10.0.1.5" } } } });
+    expect(h?.unsupported).toEqual(["gpus", "ip", "pid"]);
+    const r = specFromRead(read(redisCtr, redisImg, [], { ...HOST0, Networks: { coolify: { IPAMConfig: { IPv4Address: "10.0.1.5" } } } }));
+    expect(r.ok && specDiff(r.spec, r.spec)).toEqual(["ip"]);
+  });
+
+  it("a HostConfig with a value that is no plain word is not a spec (nothing built from it reaches a shell)", () => {
+    expect(specFromRead(read(redisCtr, redisImg, [], { ...HOST0, Host: { ...HOST0.Host, CapAdd: ["SYS_ADMIN; id"] } }))).toEqual({ ok: false, reason: "invalid" });
+    expect(specFromRead({ state: "present", ctr: redisCtr, img: redisImg, mounts: [] })).toEqual({ ok: false, reason: "invalid" });
+    expect(validRunSpec({ ...spec, host: { ...spec.host, capAdd: ["a b"] } })).toBe(false);
+  });
+});
+
+describe("TLS files and the live env", () => {
+  it("keeps Coolify's TLS certificate and key (writable binds of the exact files) and its CA, so verify-full clients keep trusting the server", () => {
+    const r = specFromRead(
+      read(redisCtr, redisImg, [
+        { type: "volume", name: "pg-data", source: "/var/lib/docker/volumes/pg-data/_data", destination: "/var/lib/postgresql/data", rw: true },
+        { type: "bind", name: "", source: "/data/coolify/databases/u1/ssl/server.crt", destination: "/var/lib/postgresql/certs/server.crt", rw: true },
+        { type: "bind", name: "", source: "/data/coolify/databases/u1/ssl/server.key", destination: "/var/lib/postgresql/certs/server.key", rw: true },
+        { type: "bind", name: "", source: "/data/coolify/ssl/coolify-ca.crt", destination: "/etc/ssl/certs/coolify-ca.crt", rw: false },
+      ]),
+    ) as { ok: true; spec: DbRunSpec };
+    expect(r.spec.mounts).toEqual([
+      { type: "bind", source: "/data/coolify/databases/u1/ssl/server.crt", destination: "/var/lib/postgresql/certs/server.crt", rw: true },
+      { type: "bind", source: "/data/coolify/databases/u1/ssl/server.key", destination: "/var/lib/postgresql/certs/server.key", rw: true },
+      { type: "bind", source: "/data/coolify/ssl/coolify-ca.crt", destination: "/etc/ssl/certs/coolify-ca.crt" },
+    ]);
+    const flags = runSpecArgs(r.spec, {}).flags;
+    expect(flags).toContain("-v '/data/coolify/databases/u1/ssl/server.key:/var/lib/postgresql/certs/server.key'");
+    expect(flags).toContain("-v '/data/coolify/ssl/coolify-ca.crt:/etc/ssl/certs/coolify-ca.crt:ro'");
+  });
+
+  it("the live env wins over the env the import wrote: the recorded variables come after the record's own", () => {
+    const spec = (specFromRead(read(redisCtr, redisImg)) as { ok: true; spec: DbRunSpec }).spec;
+    const script = buildDatabaseRunScript({ id: "db1", engine: "REDIS", image: "redis:7.2-alpine", port: 6379, credentials: { username: "default", password: "coolify-pw", database: "0" }, env: { REDIS_USERNAME: "imported" }, runSpec: spec });
+    const run = script.split("\n").find((l) => l.startsWith("docker run"))!;
+    expect(run.indexOf("-e 'REDIS_USERNAME=default'")).toBeGreaterThan(run.indexOf("-e 'REDIS_USERNAME=imported'"));
+  });
+});
+
+describe("the verdict compares Tugra's RUNNING container with Coolify's, not the record with itself", () => {
+  const coolify = (specFromRead(read(redisCtr, redisImg, [], { ...HOST0, Host: { ...HOST0.Host, Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }] } })) as { ok: true; spec: DbRunSpec }).spec;
+  const tugraCtr = { ...redisCtr, Entrypoint: ["docker-entrypoint.sh"], Healthcheck: { Test: ["CMD-SHELL", "redis-cli ping"], Interval: 5e9, Timeout: 5e9, Retries: 10 } };
+
+  it("the same container is the same", () => {
+    const tugra = (specFromRead(read(tugraCtr, redisImg, [], { ...HOST0, Id: "d".repeat(64), Hostname: "dddddddddddd", Host: { ...HOST0.Host, NetworkMode: "tugra-db", LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } }, Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }] } })) as { ok: true; spec: DbRunSpec }).spec;
+    expect(liveDiff(coolify, tugra)).toEqual([]);
+  });
+
+  it("a ulimit, a variable or a check that is not there is named (never a value)", () => {
+    const tugra = (specFromRead(read({ ...tugraCtr, Env: [...REDIS_ENV_IMAGE, "REDIS_USERNAME=other", "REDIS_PASSWORD=coolify-pw"], Healthcheck: { Test: ["CMD-SHELL", "true"], Interval: 3e10 } }, redisImg, [], HOST0)) as { ok: true; spec: DbRunSpec }).spec;
+    const d = liveDiff(coolify, tugra);
+    expect(d).toEqual(["env:REDIS_USERNAME", "healthcheck", "ulimit:nofile"]);
+    expect(d.join(" ")).not.toMatch(/other|coolify-pw/);
+  });
+
+  it("an exec-form check is the same as the quoted shell form docker run gives it; the login variables Tugra sets are not a difference", () => {
+    const c = { ...coolify, health: { test: ["CMD", "pg_isready", "-U", "app"], interval: 5e9 } };
+    const t = { ...coolify, health: { test: ["CMD-SHELL", "'pg_isready' '-U' 'app'"], interval: 5e9 }, env: [...coolify.env, "POSTGRES_DB=app"] };
+    expect(liveDiff(c, t, ["POSTGRES_DB"])).toEqual([]);
+    expect(liveDiff(c, t)).toEqual(["env:POSTGRES_DB"]);
   });
 });

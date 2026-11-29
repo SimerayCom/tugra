@@ -3,7 +3,7 @@
  * step handlers feed these what the takeover looks like and act on what they say. Codes, ids, counts and host names only.
  */
 import type { HttpException } from "@nestjs/common";
-import { TAKEOVER_BOX_REASONS, type TakeoverFailureCode, type TakeoverIssueCode } from "@tugra/shared";
+import { TAKEOVER_BOX_REASONS, certDone, type TakeoverFailureCode, type TakeoverIssueCode } from "@tugra/shared";
 import type { GateCheck } from "../../core/dto";
 import type { RunSnapshot } from "../../core/run-contract";
 import type { RunTakeoverState } from "../../../coolify-inplace/inplace-run";
@@ -31,6 +31,10 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-no-apps",
   "deploy-dark.inplace-db-login",
   "deploy-dark.inplace-db-spec",
+  "deploy-dark.inplace-proxy-routes",
+  "deploy-dark.inplace-proxy-routes-carried",
+  "deploy-dark.inplace-proxy-unread",
+  "deploy-dark.inplace-proxy-flags",
   "deploy-dark.inplace-db-spec-same",
   "deploy-dark.inplace-carry-session",
   "deploy-dark.inplace-carry-consent",
@@ -60,6 +64,13 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-db-spec-unreadable",
   "verify.inplace-service",
   "verify.inplace-app-left-out",
+  "verify.inplace-app-runtime-same",
+  "verify.inplace-app-runtime-differs",
+  "verify.inplace-app-runtime-unreadable",
+  "verify.inplace-app-rebuild-runtime",
+  "verify.inplace-service-runtime",
+  "verify.inplace-service-runtime-same",
+  "verify.inplace-service-runtime-differs",
   "verify.inplace-app-worker",
   "verify.inplace-probe-unavailable",
   "verify.inplace-box-blocked",
@@ -90,8 +101,11 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-database-login-failed",
   "cutover.inplace-database-rows-differ",
   "cutover.inplace-database-persistence-differs",
+  "cutover.inplace-database-runtime-differs",
   "cutover.inplace-db-login",
   "cutover.inplace-db-spec",
+  "cutover.inplace-proxy-routes",
+  "cutover.inplace-proxy-unread",
   "cutover.inplace-carry-session",
   "cutover.inplace-carry-consent",
   "cutover.inplace-carry-source",
@@ -101,6 +115,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-service-not-ready",
   "cutover.inplace-service-verify-failed",
   "cutover.inplace-app-not-ready",
+  "cutover.inplace-app-runtime-differs",
   "cutover.inplace-reversed",
   "cutover.inplace-swap-error",
   "cutover.inplace-swap-interrupted-restart",
@@ -131,9 +146,11 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
   database_login_failed: "cutover.inplace-database-login-failed",
   database_rows_differ: "cutover.inplace-database-rows-differ",
   database_persistence_differs: "cutover.inplace-database-persistence-differs",
+  database_runtime_differs: "cutover.inplace-database-runtime-differs",
   service_not_ready: "cutover.inplace-service-not-ready",
   service_verify_failed: "cutover.inplace-service-verify-failed",
   app_not_ready: "cutover.inplace-app-not-ready",
+  app_runtime_differs: "cutover.inplace-app-runtime-differs",
   swap_error: "cutover.inplace-swap-error",
   swap_interrupted: "cutover.inplace-swap-interrupted-restart",
   swap_lost: "cutover.inplace-swap-lost",
@@ -148,6 +165,8 @@ const REFUSED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy
 const OWNER_ONLY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-owner-only", cutover: "cutover.inplace-owner-only" };
 const DB_LOGIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-login", cutover: "cutover.inplace-db-login" };
 const DB_SPEC: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-db-spec", cutover: "cutover.inplace-db-spec" };
+const PROXY_ROUTES: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-proxy-routes", cutover: "cutover.inplace-proxy-routes" };
+const PROXY_UNREAD: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-proxy-unread", cutover: "cutover.inplace-proxy-unread" };
 /** The code of a failed carry (see {@link CarryResult}): one per reason, so each has its own sentence. */
 const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
   const r = reason === "session" || reason === "consent" || reason === "source" || reason === "failed" || reason === "stale" ? reason : "gate"; // `blocked` = a basic-auth gate that cannot be carried
@@ -180,6 +199,12 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_db_spec") {
     const b = body as { database?: unknown; flags?: unknown };
     return { code: DB_SPEC[step], params: { database: typeof b.database === "string" ? b.database.slice(0, 80) : "", flags: typeof b.flags === "string" && b.flags ? b.flags.slice(0, 200) : "-" }, retryable: true };
+  }
+  // Coolify's proxy serves hosts from its own files that Tugra does not carry (or they could not be read): nothing was stopped, the owner's retry reads them again
+  if (status === 409 && raw === "takeover_proxy_routes") {
+    const b = body as { files?: unknown; unread?: unknown };
+    if (b.unread === true || typeof b.files !== "string" || !b.files) return { code: PROXY_UNREAD[step], params: {}, retryable: true };
+    return { code: PROXY_ROUTES[step], params: { files: b.files.slice(0, 300) }, retryable: true };
   }
   // an import made before the move carried what Coolify runs could not be brought up to date (the source could not be read again, or a gate could not be carried): nothing was stopped
   if (status === 409 && raw === "takeover_carry") {
@@ -219,6 +244,9 @@ export function dbLoginBlock(state: Pick<RunTakeoverState, "items">): { database
 /** Issues of a database that was left out because what Coolify's container runs (command, settings) could not be read or could not be carried to Tugra's container. */
 const DB_SPEC_ISSUES: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_spec_unreadable", "db_spec_unaligned"]);
 
+/** Issues of an app that was left out because its container would not run exactly like Coolify's (or Coolify's could not be read). */
+const APP_RUNTIME_ISSUES: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["app_runtime_unreadable", "app_runtime_differs"]);
+
 /** The first database that was left out because Tugra's container would not run exactly what Coolify's runs (its name and the option names that differ, never a value), or null. */
 export function dbSpecBlock(state: Pick<RunTakeoverState, "items">): { database: string; issue: string; flags: string } | null {
   for (const i of state.items) {
@@ -232,7 +260,10 @@ export function dbSpecBlock(state: Pick<RunTakeoverState, "items">): { database:
 /** What names the database and the reason on the run page when the takeover failed on one: the database that did not look the same, and why (a fixed word). */
 export function dbFailureParams(state: Pick<RunTakeoverState, "items">): Record<string, string> {
   const i = state.items.find((x) => x.kind === "database" && !x.skipped && x.verify?.state === "failed");
-  if (i) return { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs" };
+  if (i) return { database: i.name.slice(0, 80), reason: i.verify?.reason ?? "differs", ...(i.verify?.reason === "runtime_differs" ? { flags: (i.spec?.flags ?? []).join(", ").slice(0, 200) || "-" } : {}) };
+  // an app whose container did not run exactly like Coolify's once Tugra started it: named, with the names of what differed
+  const a = state.items.find((x) => x.kind !== "database" && x.kind !== "service" && !x.skipped && x.spec && x.spec.state !== "same");
+  if (a) return { app: a.name.slice(0, 80), flags: (a.spec?.flags ?? []).join(", ").slice(0, 200) || "-" };
   // an app with no domain whose container did not come up after the switch: named, so the owner knows which one to look at
   const w = state.items.find((x) => !x.skipped && x.ready === "failed");
   return w ? { app: w.name.slice(0, 80) } : {};
@@ -279,6 +310,19 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
         out.push(mk("inplace-db-spec", i.itemRef, i.spec?.state === "differs" ? { status: "fail", code: "verify.inplace-db-spec-differs", params: { app: i.name, flags: (i.spec.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" } : { status: "fail", code: "verify.inplace-db-spec-unreadable", params: { app: i.name }, evidence: "hub-verified" }));
         continue;
       }
+      // an app whose container would not run exactly like Coolify's: left out by name with what differs (a site that would lose its address, so the owner accepts it or fixes it)
+      if (i.kind !== "database" && i.kind !== "service" && issues.some((x) => APP_RUNTIME_ISSUES.has(x))) {
+        out.push(
+          mk("inplace-app", i.itemRef, {
+            status: "fail",
+            code: i.spec?.state === "differs" ? "verify.inplace-app-runtime-differs" : "verify.inplace-app-runtime-unreadable",
+            params: { app: i.name, flags: (i.spec?.flags ?? []).join(", ") || "-" },
+            ackable: true,
+            evidence: "hub-verified",
+          }),
+        );
+        continue;
+      }
       // an old plan that left an app with no domain out: the review says what the next plan does, and the cutover plans again before it switches anything
       out.push(
         isLegacyWorkerSkip(i)
@@ -286,6 +330,20 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
           : mk("inplace-app", i.itemRef, { status: "fail", code: "verify.inplace-app-left-out", params: { app: i.name, issues: issues.slice(0, 6) }, ackable: true, evidence: "hub-verified" }),
       );
       continue;
+    }
+    // an app whose running copy was read back and compared with Coolify's container: it runs the same (an app compared at the switch has no line yet)
+    if (i.kind !== "database" && i.kind !== "service" && i.spec?.state === "same") out.push(mk("inplace-app-spec", i.itemRef, { status: "pass", code: "verify.inplace-app-runtime-same", params: { app: i.name }, evidence: "hub-verified" }));
+    // an app Tugra builds itself runs a new image: it is created with Coolify's settings, but not read back against Coolify's container
+    if ((i.kind === undefined || i.kind === "app") && i.buildMode === "rebuild-verify") out.push(mk("inplace-app-spec", i.itemRef, { status: "warn", code: "verify.inplace-app-rebuild-runtime", params: { app: i.name }, evidence: "hub-verified" }));
+    // a service runs from its compose file: what Coolify added to its containers beyond the file is not carried, only read back and named
+    if (i.kind === "service") {
+      const members = i.members ?? [];
+      const differs = members.filter((m) => m.spec && m.spec.state !== "same");
+      if (differs.length > 0) {
+        const flags = differs.map((m) => `${m.name}: ${m.spec?.state === "differs" ? (m.spec.flags ?? []).join(", ") || "-" : "-"}`).join("; ");
+        out.push(mk("inplace-service-spec", i.itemRef, { status: "warn", code: "verify.inplace-service-runtime-differs", params: { app: i.name, flags }, evidence: "hub-verified" }));
+      } else if (members.length > 0 && members.every((m) => m.spec?.state === "same")) out.push(mk("inplace-service-spec", i.itemRef, { status: "pass", code: "verify.inplace-service-runtime-same", params: { app: i.name }, evidence: "hub-verified" }));
+      else out.push(mk("inplace-service-spec", i.itemRef, { status: "warn", code: "verify.inplace-service-runtime", params: { app: i.name }, evidence: "hub-verified" }));
     }
     if (i.kind === "database") {
       // the login of the Tugra record against Coolify's container, by hash: the same, or the fields that differ
@@ -358,7 +416,7 @@ export function afterSwapFindings(state: RunTakeoverState): { checkFailed: strin
     if (i.skipped) continue;
     for (const d of i.domains) {
       if (d.finalCheck === "failed") checkFailed.push(d.host);
-      if (d.cert !== "issued") noCert.push(d.host);
+      if (!certDone(d.cert)) noCert.push(d.host);
     }
   }
   return { checkFailed, noCert };

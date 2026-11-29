@@ -157,9 +157,15 @@ export interface CampaignTeamPlan {
 export const TAKEOVER_STATUSES = ["PLANNED", "TESTING", "SWAPPING", "SWAPPED", "VERIFIED", "GIVING_BACK", "GIVEN_BACK", "FAILED"] as const;
 export type TakeoverStatus = (typeof TAKEOVER_STATUSES)[number];
 
-/** Certificates: Coolify's one is a short fallback only; a new Let's Encrypt one is the goal. */
-export const TAKEOVER_CERT_STATES = ["pending", "fallback", "issued", "failed"] as const;
+/**
+ * Certificates. `kept`: Coolify's own certificate stays the one served while it is valid for more than the renewal window (30 days), so no
+ * HTTPS client ever sees the proxy's default certificate during the move; Tugra renews it inside the window. `fallback`: Coolify's, until a
+ * new one is issued (it ends within the window, or its end date could not be read). `issued`: a new Let's Encrypt one.
+ */
+export const TAKEOVER_CERT_STATES = ["pending", "fallback", "issued", "failed", "kept"] as const;
 export type TakeoverCertState = (typeof TAKEOVER_CERT_STATES)[number];
+/** A domain whose certificate needs nothing now: a new one is issued, or Coolify's valid one is kept until its renewal window. */
+export const certDone = (s: TakeoverCertState): boolean => s === "issued" || s === "kept";
 
 /** Per app: reuse the image Coolify built (default) or rebuild with Tugra and verify. */
 export type TakeoverBuildMode = "reuse-image" | "rebuild-verify";
@@ -191,6 +197,9 @@ export const TAKEOVER_ISSUES = [
   // Tugra's container must run exactly what Coolify's ran (command, settings, env): not readable, or not recordable
   "db_spec_unreadable",
   "db_spec_unaligned",
+  // an app's container must run exactly like Coolify's (command, settings, env, mounts, names): Coolify's could not be read, or Tugra's runs differently
+  "app_runtime_unreadable",
+  "app_runtime_differs",
   // services (every container of a Coolify compose service is mapped to a Tugra container on the same image, data reused in place)
   "service_member_unmapped",
   "service_member_absent",
@@ -233,6 +242,9 @@ export const TAKEOVER_FAILURE_CODES = [
   "guard_failed",
   // the give-back could not prove Tugra's copy stopped, so Coolify's was not started on the same data (`holder` names what still runs)
   "give_back_unproven",
+  // Tugra's container of a database or app does not run like Coolify's (settings, limits, variables, mounts)
+  "database_runtime_differs",
+  "app_runtime_differs",
 ] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
 
@@ -310,7 +322,7 @@ export type TakeoverDbVerifyLevel = "counts" | "alive";
  * Why a database did not look the same after the switch: it never became ready, its login was refused, it answered but its data differs (rows
  * or keys), or it does not persist the way Coolify's container did (a Redis without its append-only file would load older data).
  */
-export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs"] as const;
+export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs", "runtime_differs"] as const;
 export type TakeoverDbVerifyReason = (typeof TAKEOVER_DB_VERIFY_REASONS)[number];
 /** The login Tugra's database container would start with, compared with Coolify's (hashes only, never a value): the same, not the same, or Coolify's could not be read. */
 export type TakeoverDbLoginState = "same" | "differs" | "unreadable";
@@ -329,6 +341,12 @@ export interface TakeoverMemberView {
   name: string;
   ready: "pending" | "ok" | "failed";
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
+  /**
+   * Once Tugra's container of the member runs: was it read back next to Coolify's and does it run the same (settings, limits, variables,
+   * mounts)? Option and variable NAMES when not, never a value. A warning, never a rollback: Tugra runs a service from its compose file and does
+   * not carry what Coolify added to its containers beyond it. Absent until compared.
+   */
+  spec?: { state: TakeoverDbSpecState; flags?: string[] };
 }
 
 /** Why a domain's test through Tugra's dark proxy did not pass (or passed with a note). `not_ready`: the app's container never came up. */
@@ -366,7 +384,7 @@ export interface TakeoverItemView {
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   /** Databases only: does Tugra's container start with the same login as Coolify's (compared by hash)? Absent until it was compared. */
   login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
-  /** Databases only: does the container Tugra creates run exactly what Coolify's runs (command, settings, env)? Option and variable NAMES when not. Absent until it was compared. */
+  /** Databases and apps: does the container Tugra creates run exactly what Coolify's runs (command, settings, env, mounts)? Option and variable NAMES when not. Absent until it was compared. */
   spec?: { state: TakeoverDbSpecState; flags?: string[] };
   /** Services only: every container of the service, in start order (dependencies first), with whether it came up ready and, for a database-like one, whether it answered the same. */
   members?: TakeoverMemberView[];
@@ -384,16 +402,32 @@ export interface TakeoverItemView {
   /** An app with no domain (a worker, a cron runner, a bot) only: whether its container came up ready after the switch (running, healthy where it has a health check, stable on two polls). Absent for an app with a domain. */
   ready?: "pending" | "ok" | "failed";
   issues?: TakeoverIssueCode[];
-  domains: Array<{ host: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck }>;
+  /** `path`: the path the domain is routed at (Coolify's `Host && PathPrefix`), probed instead of `/`; absent = the host root. */
+  domains: Array<{ host: string; path?: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck }>;
 }
 
 /** A takeover of one server. Secret-free. `giveBackAvailable` stays true until the cleanup lane removes Coolify's leftovers. */
+/**
+ * What Coolify's proxy serves from its own files and options, as the takeover read it on the server (names, hosts and counts only). A file
+ * `not_carried` (it routes hosts or holds certificates Tugra does not serve) or `unreadable` keeps the swap from starting; `catchall` is
+ * Coolify's own unknown-host answer, carried; `carried` changes nothing that is served. `unread`: the server could not be read (blocks too).
+ */
+export interface TakeoverProxyConfigView {
+  unread?: boolean;
+  files: Array<{ file: string; state: "catchall" | "carried" | "not_carried" | "unreadable"; routers: Array<{ name: string; hosts: string[] }>; middlewares: string[]; certs: number }>;
+  /** Option names the owner added to Coolify's proxy (not carried; Tugra's proxy runs its own). */
+  extraFlags: string[];
+  catchall: { kind: "503" } | { kind: "redirect"; url: string } | null;
+}
+
 export interface TakeoverView {
   id: string;
   serverId: string;
   status: TakeoverStatus;
   tempPort: number | null;
   items: TakeoverItemView[];
+  /** Coolify's proxy files and options (absent on a takeover planned before they were read). */
+  proxyConfig?: TakeoverProxyConfigView;
   giveBackAvailable: boolean;
   /** Set when the last step failed. */
   failureCode?: TakeoverFailureCode | null;

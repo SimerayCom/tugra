@@ -13,6 +13,7 @@ import { BUILD_KEY_RE } from "../common/env-key";
 import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "./network-names";
 import { customLabelArgs } from "./custom-labels";
+import { runCarryArgs } from "./run-carry";
 import { registryRepoOf, type PushAlias } from "./push-ref";
 import {
   buildPanelRouterYaml,
@@ -163,6 +164,10 @@ export interface AppSpec {
   buildSecrets?: Record<string, string>;
   /** Raw extra flags appended to `docker run` (advanced; passed through verbatim). */
   dockerOptions?: string | null;
+  /** What an in-place takeover recorded from the source's container beyond the record (see run-carry.ts). Classic docker-run only. */
+  runCarry?: unknown;
+  /** The owner allows privileged options on this app (a recorded `--privileged` is carried only then). */
+  allowPrivilegedDockerOptions?: boolean | null;
   /** Operator custom container labels {key: value} (classic docker-run + swarm). Never holds a reserved-namespace
    *  key (re-validated by customLabelArgs). null/{} → nothing emitted → byte-identical scripts. */
   customLabels?: Record<string, string> | null;
@@ -1639,14 +1644,33 @@ function runContainerArgs(app: AppSpec, version: string, name: string): string {
   const argvTail = [...(ep ? ep.slice(1) : []), ...(app.containerCommand ?? [])].map(shq).join(" ");
 
   const retries = app.restartPolicy === "on-failure" ? boundedInt(app.restartMaxRetries, 1, 1000) : null;
+  // what the source's container ran with beyond the record (an in-place takeover's carry); the record's own settings win
+  const carry = app.runCarry
+    ? runCarryArgs(app.runCarry, {
+        env: app.env,
+        optionTokens: tokenizeDockerOptions(app.dockerOptions),
+        memoryMb: app.memoryMb,
+        memorySwapMb: app.memorySwapMb,
+        cpus: app.cpus,
+        cpuShares: app.cpuShares,
+        cpusetCpus: app.cpusetCpus,
+        pidsLimit: app.pidsLimit,
+        shmSizeMb: app.shmSizeMb,
+        allowPrivilegedDockerOptions: app.allowPrivilegedDockerOptions,
+        volumePaths: (app.volumes ?? []).map((v) => v.path),
+        hostMountPaths: (app.hostMounts ?? []).map((m) => m.containerPath),
+        sourceCommitSet: sourceCommitRunToken(app) !== "",
+      })
+    : { flags: "", ownLog: false };
   const run = [
     `${envPrefix}docker run -d`,
     `--name ${name}`,
     // Null → "unless-stopped" (byte-identical). Enum value (DTO-validated) → shell-safe without quoting.
     `--restart ${app.restartPolicy ?? "unless-stopped"}${retries ? ":" + retries : ""}`,
     // Cap json-file logs; skipped when the operator sets their own --log-driver/--log-opt (dockerOptions).
-    logRotationArgs(app.dockerOptions),
+    carry.ownLog ? "" : logRotationArgs(app.dockerOptions),
     limitArgs.join(" "),
+    carry.flags,
     extraPortArgs,
     epFlag,
     // Operator-supplied raw flags (advanced) — tokenized + shell-quoted per word so they can't inject

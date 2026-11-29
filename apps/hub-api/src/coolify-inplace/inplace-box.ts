@@ -10,6 +10,7 @@ import { CensusReplies } from "./inplace-guard.testing";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
 import { ControlError, type CoolifySchedule } from "../importer/sources/coolify-control";
+import { CARRY_ENV_NAMES } from "../deploy/run-carry";
 import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
@@ -32,6 +33,8 @@ export interface BoxApp {
   /** What the host reports for the image the container runs: registry digests and the image's version label (none = an older host / a local image). */
   repoDigests?: string[];
   version?: string;
+  /** How Coolify's container runs beyond its image (default: PORT and Coolify's container name in env, docker's HostConfig defaults, its name as alias). */
+  run?: { env?: string[]; host?: Record<string, unknown>; aliases?: string[] };
 }
 
 export interface BoxDb {
@@ -56,6 +59,8 @@ export interface BoxDb {
   /** The command and the env Coolify's container runs with beyond its image's (default: a Redis with --appendonly, a Postgres with a -c setting). */
   coolifyCmd?: string[];
   coolifyEnv?: string[];
+  /** The HostConfig Coolify's container runs with (default: docker's defaults). */
+  coolifyHost?: Record<string, unknown>;
   /** A public database: Coolify publishes this host port through its `<uuid>-proxy` nginx, and Tugra's record carries it as its host port. */
   publicPort?: number;
 }
@@ -88,6 +93,8 @@ export interface BoxSvcMember {
   restart?: string;
   /** The compose service label is missing from Coolify's container. */
   noLabel?: boolean;
+  /** How Coolify's container runs beyond its compose file (variables, HostConfig); Tugra's runs the same unless `tugraSvcDrift` says otherwise. */
+  run?: { env?: string[]; host?: Record<string, unknown> };
   repoDigests?: string[];
   version?: string;
 }
@@ -175,8 +182,17 @@ export class Box implements InPlaceWorld {
   specUnreadable = new Set<string>();
   specRefused = new Set<string>();
   specDiffers = new Map<string, string[]>();
+  /** Tugra databases whose RUNNING container comes up with another HostConfig than its record says (a daemon that ignores a flag, say). */
+  tugraHostDrift = new Map<string, Record<string, unknown>>();
   redisLoses = new Set<string>();
   specCalls: string[] = [];
+  /** The run carry each Tugra app record got (recorded at the takeover), apps whose carry is refused, apps whose RUNNING copy comes up otherwise than Coolify's (env, HostConfig or aliases), and apps whose read fails. */
+  appCarry = new Map<string, unknown>();
+  failAppCarry = new Set<string>();
+  tugraAppDrift = new Map<string, { env?: string[]; host?: Record<string, unknown>; aliases?: string[] }>();
+  appRunUnreadable = new Set<string>();
+  /** How Tugra's container of a service member runs differently from Coolify's (`appId:service`). */
+  tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown> }>();
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
   mentionsUnreadable = new Set<string>();
@@ -192,6 +208,11 @@ export class Box implements InPlaceWorld {
   fallback = new Map<string, string>();
   leIssued = new Set<string>();
   leWorks = true;
+  /** What the read of Coolify's proxy files prints (default: an empty dynamic directory), and whether Tugra's copy of the catch-all is in place. */
+  proxyCfg = "TUGRA_IP_PXCFG_END";
+  catchall = false;
+  /** When Coolify's certificate of a host ends, in openssl's notation (`Mar  1 12:00:00 2027 GMT`); absent = the box prints no end date (an older hub's line). */
+  certEnds = new Map<string, string>();
   /** hosts whose page differs through Tugra, and hosts whose page changes on every request */
   differs = new Set<string>();
   dynamic = new Set<string>();
@@ -631,6 +652,19 @@ export class Box implements InPlaceWorld {
       }
       return out.join("\n");
     }
+    // a read changes nothing on the box: no event
+    if (s.includes("TUGRA_IP_PXCFG")) return this.proxyCfg;
+    if (s.includes("TUGRA_IP_CATCHALL_OK")) {
+      this.events.push("catchall:install");
+      this.catchall = true;
+      return "TUGRA_IP_CATCHALL_OK";
+    }
+    if (s.includes("TUGRA_IP_CATCHALL_REMOVED")) {
+      this.events.push("catchall:remove");
+      this.catchall = false;
+      return "TUGRA_IP_CATCHALL_REMOVED";
+    }
+    if (s.includes("TUGRA_IP_APPRUN")) return this.appRunOut(s);
     if (s.includes("TUGRA_DBSPEC")) return this.dbSpecOut(s);
     if (s.includes("TUGRA_DBLOGIN")) return this.dbLoginOut(s);
     if (s.includes("TUGRA_IP_DBFP")) return this.dbfpOut(s);
@@ -656,7 +690,7 @@ export class Box implements InPlaceWorld {
           this.fallback.set(h, ser);
           this.pendingLe.delete(h);
           this.events.push(`fallback:install:${h}`);
-          out.push(`TUGRA_IP_FALLBACK|${h}|installed|${ser}`);
+          out.push(this.certEnds.has(h) ? `TUGRA_IP_FALLBACK|${h}|installed|${ser}|${this.certEnds.get(h)}` : `TUGRA_IP_FALLBACK|${h}|installed|${ser}`);
         }
       }
       return out.join("\n");
@@ -723,11 +757,111 @@ export class Box implements InPlaceWorld {
     return out.join("\n");
   }
 
+  /** How app containers run (`TUGRA_IP_APPRUN`): Config without env, HostConfig, image Config, salted env hashes and mounts, as the host script prints them. */
+  private appRunOut(s: string): string {
+    const salt = /^S='([0-9a-f]{32})'$/m.exec(s)?.[1] ?? "";
+    const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+    const hash = (e: string): string => sha(`${salt}"${e}"`);
+    const imageEnv = ["PATH=/usr/bin"];
+    const cfg = { Entrypoint: ["docker-entrypoint.sh"], Cmd: ["node", "server.js"], User: "", WorkingDir: "/app", Healthcheck: null };
+    const out: string[] = [];
+    const emit = (ref: string, id: string, image: string, env: string[], host: Record<string, unknown>, aliases: string[], mounts: NonNullable<BoxApp["mounts"]>): void => {
+      out.push(`TUGRA_IP_APPRUN|${ref}|present`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|ctr|${b64({ Image: image, ...cfg })}`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|host|${b64({ Id: id, Hostname: id.slice(0, 12), Host: { ShmSize: 67108864, LogConfig: { Type: "json-file", Config: {} }, ...host }, Networks: { net: { Aliases: [...aliases, id.slice(0, 12)] } } })}`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|img|${b64({ Image: image, ...cfg })}`);
+      for (const e of [...imageEnv, ...env]) out.push(`TUGRA_IP_APPRUN|${ref}|env|${e.slice(0, e.indexOf("="))}|${hash(e)}`);
+      for (const e of imageEnv) out.push(`TUGRA_IP_APPRUN|${ref}|ienv|${e.slice(0, e.indexOf("="))}|${hash(e)}`);
+      for (const m of mounts) out.push(`TUGRA_IP_APPRUN|${ref}|mount|${m.type}|${m.type === "volume" ? m.source : ""}|${m.type === "volume" ? `/var/lib/docker/volumes/${m.source}/_data` : m.source}|${m.dest}|${m.rw}`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|end`);
+    };
+    const coolifyOf = (a: BoxApp) => ({ env: a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`], host: { NetworkMode: "coolify", ...(a.run?.host ?? {}) }, aliases: a.run?.aliases ?? [a.ctrName] });
+    for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*'/gm)) {
+      // a container of a compose service: Coolify's by id, Tugra's by its compose name once the stack runs
+      const svcAliases = (x: BoxSvcMember): string[] => [...new Set((x.networks ?? []).flatMap((n) => n.aliases).filter((a) => !/^[0-9a-f]{12}$/.test(a)))];
+      const tv = this.services.find((v) => this.tugraSvcRunning.has(v.appId) && v.members.some((x) => this.tugraSvcName(v, x.service) === m[1]));
+      if (tv) {
+        const tm = tv.members.find((x) => this.tugraSvcName(tv, x.service) === m[1])!;
+        const d = this.tugraSvcDrift.get(`${tv.appId}:${tm.service}`) ?? {};
+        const mounts = (this.ctrs.get(tm.ctrId)?.mounts ?? []).map((x) => (x.type === "volume" ? { ...x, source: [...this.aliases].find(([, f]) => f === x.source)?.[0] ?? x.source } : x));
+        emit(m[1], "e".repeat(64), tm.image, d.env ?? tm.run?.env ?? [], { ...(d.host ?? tm.run?.host ?? {}), NetworkMode: "tugra" }, svcAliases(tm), mounts);
+        continue;
+      }
+      const cv = this.services.find((v) => v.members.some((x) => x.ctrId === m[1]));
+      if (cv) {
+        const cm = cv.members.find((x) => x.ctrId === m[1])!;
+        emit(m[1], cm.ctrId, cm.image, cm.run?.env ?? [], { NetworkMode: "coolify", ...(cm.run?.host ?? {}) }, svcAliases(cm), this.ctrs.get(cm.ctrId)?.mounts ?? []);
+        continue;
+      }
+      const own = /^tugra_(.+)$/.exec(m[1]);
+      if (own) {
+        const a = this.apps.find((x) => x.appId === own[1]);
+        if (!a || !this.tugraRunning.has(a.appId)) {
+          out.push(`TUGRA_IP_APPRUN|${m[1]}|absent`);
+          continue;
+        }
+        if (this.appRunUnreadable.has(a.appId)) continue;
+        // Tugra's container: what its record (with the carry, when one was recorded) makes docker run, unless a drift says otherwise
+        const c = coolifyOf(a);
+        const carried = this.appCarry.has(a.appId);
+        const d = this.tugraAppDrift.get(a.appId) ?? {};
+        // the record holds the app's own variables; Coolify's runtime variables come only from the carry, as docker run would add them
+        const carryEnv = carried ? ((this.appCarry.get(a.appId) as { env?: string[] } | undefined)?.env ?? []) : [];
+        const env = d.env ?? [...c.env.filter((e) => !CARRY_ENV_NAMES.includes(e.slice(0, e.indexOf("=")))), ...carryEnv];
+        const host: Record<string, unknown> = { ...(d.host ?? (carried ? c.host : {})), NetworkMode: "tugra-proxy", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } };
+        const mounts = (a.mounts ?? []).map((x) => (x.type === "volume" && x.rw ? { ...x, source: this.aliasOf(a, x.source) } : x));
+        emit(m[1], "f".repeat(64), `tugra_${a.appId}:adopted`, env, host, d.aliases ?? c.aliases.filter((x) => x !== a.ctrName), mounts);
+        continue;
+      }
+      const a = this.apps.find((x) => x.ctrId === m[1]);
+      const ctr = this.ctrs.get(m[1]);
+      if (!a || !ctr) {
+        out.push(`TUGRA_IP_APPRUN|${m[1]}|absent`);
+        continue;
+      }
+      if (this.appRunUnreadable.has(a.appId)) continue;
+      const c = coolifyOf(a);
+      emit(m[1], a.ctrId, a.image, c.env, c.host, c.aliases, ctr.mounts);
+    }
+    return out.join("\n");
+  }
+  private aliasOf(a: BoxApp, from: string): string {
+    for (const [to, f] of this.aliases) if (f === from && to.includes(a.appId)) return to;
+    return from;
+  }
+  async alignAppRunCarry(_u: string, appId: string, carry: unknown): Promise<"set" | "same" | "refused"> {
+    if (this.failAppCarry.has(appId)) return "refused";
+    const same = JSON.stringify(this.appCarry.get(appId)) === JSON.stringify(carry);
+    this.appCarry.set(appId, carry);
+    this.events.push(`app-carry:${appId}`);
+    return same ? "same" : "set";
+  }
+
   /** The command and settings Coolify's database containers run with (`TUGRA_DBSPEC`): the container's Config and its image's, base64 JSON, as the host script prints them. */
   private dbSpecOut(s: string): string {
     const out: string[] = [];
     const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+    const hostOf = (id: string, h: Record<string, unknown> | undefined) => b64({ Id: id, Hostname: id.slice(0, 12), Host: { NetworkMode: "coolify", ShmSize: 67108864, LogConfig: { Type: "json-file", Config: {} }, ...(h ?? {}) }, Networks: {} });
     for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*'/gm)) {
+      // Tugra's own container, read by its name once it runs: what the box would show for the record's spec (the managed login set last)
+      const own = /^tugra_db_(.+)$/.exec(m[1]);
+      if (own) {
+        const d = this.dbs.find((x) => x.dbId === own[1]);
+        const spec = this.runSpecs.get(own[1]);
+        if (!d || !this.tugraDbRunning.has(own[1])) {
+          out.push(`TUGRA_DBSPEC|${m[1]}|absent`);
+          continue;
+        }
+        out.push(`TUGRA_DBSPEC|${m[1]}|present`);
+        const redis = d.engine === "REDIS" || d.engine === "KEYDB" || d.engine === "DRAGONFLY";
+        const imageEnv = ["PATH=/usr/bin"];
+        const ex = spec?.exec;
+        out.push(`TUGRA_DBSPEC|${m[1]}|ctr|${b64({ Image: d.image, Entrypoint: ex ? [ex.entrypoint[0]] : ["docker-entrypoint.sh"], Cmd: ex ? [...ex.entrypoint.slice(1), ...ex.cmd] : [redis ? "redis-server" : "postgres"], Env: [...imageEnv, ...(spec?.env ?? [])], User: "", WorkingDir: "", Healthcheck: null })}`);
+        const h = this.tugraHostDrift.get(own[1]) ?? Object.fromEntries(Object.entries({ Ulimits: spec?.host?.ulimits?.map((u) => ({ Name: u.name, Soft: u.soft, Hard: u.hard })), CapAdd: spec?.host?.capAdd, ShmSize: spec?.host?.shmSize }).filter(([, v]) => v !== undefined));
+        out.push(`TUGRA_DBSPEC|${m[1]}|host|${hostOf("d".repeat(64), { ...h, NetworkMode: "tugra-db", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } })}`);
+        out.push(`TUGRA_DBSPEC|${m[1]}|img|${b64({ Entrypoint: ["docker-entrypoint.sh"], Cmd: [redis ? "redis-server" : "postgres"], Env: imageEnv, User: "", WorkingDir: "", Healthcheck: null })}`);
+        continue;
+      }
       const db = this.dbs.find((d) => d.ctrId === m[1]);
       if (!db || !this.ctrs.get(db.ctrId)) {
         out.push(`TUGRA_DBSPEC|${m[1]}|absent`);
@@ -741,6 +875,7 @@ export class Box implements InPlaceWorld {
       const cmd = db.coolifyCmd ?? (redis ? ["redis-server", "--requirepass", l.password, "--appendonly", "yes"] : ["postgres", "-c", "max_connections=300"]);
       const env = db.coolifyEnv ?? (redis ? ["REDIS_USERNAME=default", `REDIS_PASSWORD=${l.password}`] : [`POSTGRES_USER=${l.username}`, `POSTGRES_PASSWORD=${l.password}`, `POSTGRES_DB=${l.database}`]);
       out.push(`TUGRA_DBSPEC|${m[1]}|ctr|${b64({ Image: db.image, Entrypoint: ["docker-entrypoint.sh"], Cmd: cmd, Env: [...imageEnv, ...env], User: "", WorkingDir: "", Healthcheck: null })}`);
+      out.push(`TUGRA_DBSPEC|${m[1]}|host|${hostOf(db.ctrId, db.coolifyHost)}`);
       out.push(`TUGRA_DBSPEC|${m[1]}|img|${b64({ Entrypoint: ["docker-entrypoint.sh"], Cmd: [redis ? "redis-server" : "postgres"], Env: imageEnv, User: "", WorkingDir: "", Healthcheck: null })}`);
     }
     this.events.push("dbspec");
@@ -986,7 +1121,10 @@ export class Box implements InPlaceWorld {
     this.busyExcept.push(exceptRunId);
     return this.busy;
   }
-  async createAdoptDeployment(appId: string): Promise<string> {
+  /** The commits the adopted deployments were recorded with. */
+  adoptCommits: Array<string | null> = [];
+  async createAdoptDeployment(appId: string, commitSha: string | null = null): Promise<string> {
+    this.adoptCommits.push(commitSha);
     const id = `dep${(this.deploymentSeq += 1)}`;
     this.adopted.set(id, appId);
     return id;

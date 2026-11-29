@@ -57,6 +57,9 @@ export function foreignAppToCreateInput(
 ): CreateAppInput {
   const build = mapBuildPack(app); // { source: IMAGE|GIT|COMPOSE, buildType? }
   const domain = (app.domains ?? []).find((d) => d.primary) ?? (app.domains ?? [])[0];
+  // What the source's runtime added to the container (Coolify's PORT / HOST / COOLIFY_*): only where the user's own env has no such name
+  const runtime = build.source === "COMPOSE" ? [] : (app.runtimeEnv ?? []).filter((e) => !Object.prototype.hasOwnProperty.call(env, e.key));
+  if (runtime.length) env = { ...env, ...Object.fromEntries(runtime.map((e) => [e.key, e.value])) };
 
   const input: CreateAppInput = {
     name: opts.name ?? app.name,
@@ -429,7 +432,7 @@ export interface IngressPlan {
   /** `setServiceDomains` — COMPOSE per-service hostnames. */
   serviceDomains: Array<{ service: string; hostname: string; port: number }>;
   /** `setDomainOptions` — the primary domain's path routing and its canonical www / bare host. */
-  domainOptions?: { pathPrefix?: string; stripPrefix?: boolean; domainRedirect?: "www" | "root" };
+  domainOptions?: { pathPrefix?: string; stripPrefix?: boolean; domainRedirect?: "www" | "root"; gzip?: boolean };
   /** `setContainerPort` — only when the primary domain's routing port differs from the create-time guess. */
   containerPort?: number;
   /** `setExtraPorts` — raw host-published ports (classic only), minus the HTTP ingress port. */
@@ -485,7 +488,7 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
   let primaryPath: string | undefined;
   const rawPrimaryPath = normPath(primary?.path);
   if (primary && rawPrimaryPath) {
-    const stripPrefix = primary.stripPath ?? false; // Dokploy strips the matched prefix only when stripPath is set
+    const stripPrefix = primary.stripPath ?? false; // Dokploy strips the matched prefix only when stripPath is set; Coolify by default (the mapper sets it)
     if (SetDomainOptionsSchema.safeParse({ pathPrefix: rawPrimaryPath, stripPrefix }).success) {
       primaryPath = rawPrimaryPath;
       out.domainOptions = { pathPrefix: rawPrimaryPath, stripPrefix };
@@ -493,6 +496,9 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
       skip(`domain:${cl(primary.host)} path`, why("domain_path_invalid"));
     }
   }
+
+  // ── Compression: the source compressed the responses (Coolify's gzip middleware), so the Tugra app does too.
+  if (app.gzip === true && primary && !isCompose) out.domainOptions = { ...(out.domainOptions ?? {}), gzip: true };
 
   // ── Canonical host: the source's www / bare redirect becomes Tugra's own canonical-host redirect on the primary domain
   //    (it answers for both names and sends the other one to the chosen one). No primary host = nothing to redirect, no note.

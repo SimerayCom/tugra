@@ -68,7 +68,7 @@ describe("rollup and polling", () => {
         item({ domains: [dom({ host: "c", cert: "fallback" })] }),
       ]),
     );
-    expect(r).toEqual({ apps: 2, skipped: 1, domains: 3, tested: 2, testFailed: 1, checked: 1, checkFailed: 1, certs: { pending: 0, fallback: 1, issued: 1, failed: 1 } });
+    expect(r).toEqual({ apps: 2, skipped: 1, domains: 3, tested: 2, testFailed: 1, checked: 1, checkFailed: 1, certs: { pending: 0, fallback: 1, issued: 1, failed: 1, kept: 0 } });
   });
   it("verify has work while a domain of a swapped takeover has no new certificate", () => {
     expect(verifyHasWork(view("SWAPPED", [item({ domains: [dom({ cert: "fallback" })] })]))).toBe(true);

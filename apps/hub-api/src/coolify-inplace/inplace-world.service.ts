@@ -17,6 +17,8 @@ import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
 import { CoolifyControl } from "../importer/sources/coolify-control";
 import { NotificationsService } from "../notifications/notifications.service";
+import { validRunCarry, type AppRunCarry } from "../deploy/run-carry";
+import { Prisma } from "@prisma/client";
 import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
@@ -67,7 +69,7 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   async app(appId: string): Promise<WorldApp | null> {
-    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, teamId: true, serverId: true, name: true, domain: true, extraDomains: true, volumes: true, hostMounts: true } });
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, teamId: true, serverId: true, name: true, domain: true, extraDomains: true, pathPrefix: true, volumes: true, hostMounts: true, gitBranch: true } });
     if (!a) return null;
     const svc = await this.prisma.appServiceDomain.findMany({ where: { applicationId: appId }, select: { hostname: true } });
     return {
@@ -76,8 +78,10 @@ export class InPlaceWorldService implements InPlaceWorld {
       serverId: a.serverId,
       name: a.name,
       hosts: [...(a.domain ? [a.domain] : []), ...(a.extraDomains ?? []), ...svc.map((s) => s.hostname)],
+      ...(a.domain && a.pathPrefix ? { paths: { [a.domain.trim().toLowerCase()]: a.pathPrefix } } : {}),
       volumes: asList(a.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? { name: x.name, path: x.path } : null)),
       hostMounts: asList(a.hostMounts, (x) => (typeof x.hostPath === "string" && typeof x.containerPath === "string" ? { hostPath: x.hostPath, containerPath: x.containerPath } : null)),
+      ...(a.gitBranch ? { gitBranch: a.gitBranch } : {}),
     };
   }
 
@@ -228,6 +232,15 @@ export class InPlaceWorldService implements InPlaceWorld {
       r = await this.databases.alignRunSpec(userId, databaseId, spec);
     }
     return r.result === "running" ? { result: "refused", differs: [] } : { result: r.result, differs: r.differs };
+  }
+
+  async alignAppRunCarry(_userId: string, appId: string, carry: AppRunCarry): Promise<"set" | "same" | "refused"> {
+    if (!validRunCarry(carry)) return "refused";
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { runCarry: true } });
+    if (!a) return "refused";
+    if (JSON.stringify(a.runCarry ?? null) === JSON.stringify(carry)) return "same";
+    await this.prisma.application.update({ where: { id: appId }, data: { runCarry: carry as unknown as Prisma.InputJsonValue } });
+    return "set";
   }
 
   async carryBackfill(userId: string, runId: string, opId: string): Promise<CarryResult> {

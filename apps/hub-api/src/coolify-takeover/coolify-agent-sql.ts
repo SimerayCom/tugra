@@ -59,7 +59,7 @@ const APP_PLAIN = [
   "health_check_response_text",
   "limits_memory", "limits_memory_swap", "limits_memory_swappiness", "limits_memory_reservation", "limits_cpus", "limits_cpuset", "limits_cpu_shares",
   "environment_id", "destination_id", "destination_type", "source_id", "source_type", "private_key_id", "status", "restart_count", "last_online_at",
-  "is_static", "is_spa",
+  "is_static", "is_spa", "compose_parsing_version",
 ];
 
 const SETTINGS_PLAIN = [
