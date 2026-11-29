@@ -391,6 +391,32 @@ describe("a test that needs the owner is fixed on the run's own card", () => {
     expect(await screen.findByTestId("run-consent")).toBeTruthy();
     expect(consent).toHaveBeenCalled();
   });
+  it.each([
+    ["operator", "WAITING", "import.consent-required"],
+    ["gate", "WAITING", "import.consent-required"],
+    ["failed", "FAILED", "import.apply.consent-required"],
+    ["failed", "FAILED", "import.settings.consent-required"],
+    ["failed", "FAILED", "import.settings-tasks-unreadable"],
+  ] as const)("an IMPORT that needs the consent (%s, %s) shows the card to give it on the run's own card", async (kind, status, code) => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ status, currentStep: "IMPORT", allowed, nextAction: { kind, stepKey: "IMPORT", code, since: "2026-11-16T10:00:00.000Z" } as never }));
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:web", name: "web" })] }));
+    vi.spyOn(api, "listServers").mockResolvedValue([{ id: "host1", name: "Coolify host", teamId: "t9", status: "ONLINE" }] as never);
+    const consent = vi.spyOn(api, "getMigrationRunSecretsConsent").mockResolvedValue({ applies: true, standing: false, classes: [], sessionId: "s1", serverId: "host1" });
+    wrap();
+    expect(await screen.findByTestId("run-consent")).toBeTruthy();
+    expect(consent).toHaveBeenCalled();
+  });
+  it("a step that failed for another reason offers the reconnect when the run's session is ended, and no consent card while nothing asks for it", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(
+      inPlaceRun({ status: "FAILED", currentStep: "IMPORT", allowed, sourceSession: { state: "expired", viaAgent: true } as never, nextAction: { kind: "failed", stepKey: "IMPORT", code: "import.settings.failed", since: "2026-11-16T10:00:00.000Z" } }),
+    );
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:web", name: "web" })] }));
+    const consent = vi.spyOn(api, "getMigrationRunSecretsConsent").mockResolvedValue({ applies: true, standing: false, classes: [], sessionId: "s1", serverId: "host1" });
+    wrap();
+    expect(await screen.findByTestId("agent-session-reconnect")).toBeTruthy();
+    expect(screen.queryByTestId("run-consent")).toBeNull();
+    expect(consent).not.toHaveBeenCalled();
+  });
   it("an ended session after a failed test offers the reconnect, also while the session row still says active", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(
       inPlaceRun({ status: "FAILED", currentStep: "DEPLOY_DARK", allowed, sourceSession: { state: "active", viaAgent: true } as never, nextAction: { kind: "failed", stepKey: "DEPLOY_DARK", code: "deploy-dark.inplace-carry-session", since: "2026-11-16T10:00:00.000Z" } }),

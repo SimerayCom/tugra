@@ -37,6 +37,39 @@ describe("scope binding (pure)", () => {
     expect(driftEmpty(scopeDrift(binding(), live).drift)).toBe(true);
   });
 
+  describe("a compose item the consent decides whether it can be read", () => {
+    const svc = (over: Partial<Item> = {}): Item => ({ itemRef: "service:srvA:search", kind: "service", name: "search", proposed: { members: ["search"] }, risks: [{ level: "warn", code: "service.compose.volume", message: "x" }], dependsOn: [], ...over });
+    const unread = (): Item => svc({ proposed: null as never, risks: [{ level: "blocker", code: "service.compose.unavailable", message: "x" }] });
+    const bindingOfScope = (items: Item[]) => {
+      const plan = fleet(items);
+      const r = resolveScope(plan, { sourceServers: ["srvA"] });
+      if ("fail" in r) throw new Error("scope");
+      return bindingOf(plan, { sourceServers: ["srvA"] }, r.inScope);
+    };
+
+    it("frozen with the consent, live without it (a renewed session): no change", () => {
+      expect(driftEmpty(scopeDrift(bindingOfScope([svc(), ...BASE]), fleet([unread(), ...BASE], NEW_HASH)).drift)).toBe(true);
+    });
+
+    it("frozen without the consent, live with it (a grant after the freeze): no change", () => {
+      expect(driftEmpty(scopeDrift(bindingOfScope([unread(), ...BASE]), fleet([svc(), ...BASE], NEW_HASH)).drift)).toBe(true);
+    });
+
+    it("an app without a compose file reads the same way", () => {
+      const noFile = app("srvA", "stack", { risks: [{ level: "blocker", code: "app.compose.missing", message: "x" }], proposed: null as never });
+      const withFile = app("srvA", "stack", { proposed: { domain: "stack.example.com", compose: "x" } as never });
+      expect(driftEmpty(scopeDrift(bindingOfScope([withFile, ...BASE]), fleet([noFile, ...BASE], NEW_HASH)).drift)).toBe(true);
+      expect(driftEmpty(scopeDrift(bindingOfScope([noFile, ...BASE]), fleet([withFile, ...BASE], NEW_HASH)).drift)).toBe(true);
+    });
+
+    it("a real change of a readable service, a new one and a removed one still show", () => {
+      const changed = svc({ proposed: { members: ["search", "worker"] } });
+      expect(scopeDrift(bindingOfScope([svc(), ...BASE]), fleet([changed, ...BASE], NEW_HASH)).drift.changed).toEqual(["search"]);
+      expect(scopeDrift(bindingOfScope([unread(), ...BASE]), fleet(BASE, NEW_HASH)).drift.removed).toEqual(["search"]);
+      expect(scopeDrift(bindingOfScope(BASE), fleet([unread(), ...BASE], NEW_HASH)).drift.added).toEqual(["search"]);
+    });
+  });
+
   it("names what changed on this server: a changed, a new and a removed app", () => {
     const live = fleet([app("srvA", "shop", { proposed: { domain: "new.example.com" } }), app("srvA", "cron"), BASE[2]], NEW_HASH);
     expect(scopeDrift(binding(), live).drift).toEqual({ added: ["cron"], removed: ["blog"], changed: ["shop"] });
