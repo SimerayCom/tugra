@@ -12,6 +12,7 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { certDone } from "@tugra/shared";
 import { IMPORT_STEPS_PORT, type ImportStepsPort } from "../import/import-ports";
+import { PostPonrRelease } from "../import/baseline/post-ponr";
 import type { GateCheck, GateResult, StepApprovalRecord } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
@@ -58,6 +59,7 @@ export class InPlaceCutover {
     @Inject(INPLACE_RUN_PORT) private readonly port: InPlaceRunPort,
     private readonly world: CutoverWorld,
     @Optional() @Inject(IMPORT_STEPS_PORT) private readonly importPort?: Pick<ImportStepsPort, "releaseHeldSettings" | "reholdSettings">,
+    @Optional() @Inject(PostPonrRelease) private readonly release?: Pick<PostPonrRelease, "releaseAutoDeploy" | "reholdAutoDeploy">,
   ) {}
 
   /**
@@ -75,9 +77,29 @@ export class InPlaceCutover {
     if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.settings-failed", params: { count: r.failed } });
   }
 
+  /**
+   * The same moment, for push-to-deploy: the apps whose switch IMPORT turned off (own and inherited ids) deploy a push here from now on. An in-place
+   * run marks no point of no return, so the release that does this for a classic run never gets to act. Once; a give-back switches them off again.
+   */
+  private async releaseAutoDeploy(ctx: StepContext): Promise<void> {
+    if (!ctx.run.opId || !this.release || ctx.step.compensation?.inPlaceAutoDeployReleased === true) return;
+    await this.release.releaseAutoDeploy(ctx);
+    await ctx.recordCompensation({ inPlaceAutoDeployReleased: true });
+  }
+
+  /** Coolify serves again: the held apps' push-to-deploy goes back off, or a push would deploy on both sides. Idempotent. */
+  private async reholdAutoDeploy(ctx: StepContext, force: boolean): Promise<void> {
+    if (!ctx.run.opId || !this.release) return;
+    if (!force && ctx.step.compensation?.inPlaceAutoDeployReleased !== true) return;
+    const r = await this.release.reholdAutoDeploy(ctx).catch(() => ({ changed: 0, failed: 1 }));
+    await ctx.recordCompensation({ inPlaceAutoDeployReleased: false });
+    if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.auto-deploy-rehold-failed", params: { count: r.failed } });
+  }
+
   /** Coolify serves again (a put-back, by the owner or by itself): the carried jobs go back off, or they would run twice. Idempotent. */
   private async reholdSettings(ctx: StepContext, force = false): Promise<void> {
     const run = ctx.run;
+    await this.reholdAutoDeploy(ctx, force);
     if (!run.opId || !this.importPort?.reholdSettings) return;
     if (!force && ctx.step.compensation?.inPlaceSettingsReleased !== true) return;
     const r = await this.importPort.reholdSettings(ctx.actor.userId, run.opId).catch(() => ({ tasks: 0, backups: 0, failed: 1 }));
@@ -281,6 +303,7 @@ export class InPlaceCutover {
     if (found.checkFailed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
     if (st.verified) {
       await this.releaseSettings(ctx);
+      await this.releaseAutoDeploy(ctx);
       return { outcome: "done" };
     }
 
@@ -308,7 +331,7 @@ export class InPlaceCutover {
     if (!st) return { outcome: "nothing-to-do" };
     if (st.status !== "GIVEN_BACK") return { outcome: "failed", code: "cutover.inplace-give-back-failed", params: { status: st.status } };
     await this.world.setSwapState(run.id, run.targetServerId, UNDO_FROM, "REVERSED").catch(() => undefined);
-    // Coolify runs its tasks and backups again: the carried ones go back off (they would run twice)
+    // Coolify runs its tasks and backups again and deploys a push again: the carried jobs and the held push-to-deploy go back off (they would run twice)
     await this.reholdSettings(ctx, true);
     await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.swap-reversed" });
     return { outcome: "done" };

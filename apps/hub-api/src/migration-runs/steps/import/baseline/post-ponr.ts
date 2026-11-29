@@ -124,21 +124,10 @@ export class PostPonrRelease {
       if (report.workersStarted > 0) await ctx.emit({ level: "info", code: "release.workers-started", params: { count: report.workersStarted } });
     }
 
-    // 2) push-to-deploy. A worker this run excludes was created as a Tugra app but is never meant to run here: its switch stays off.
-    if (this.port.autoDeployState && this.port.setAutoDeploy) {
-      const excluded = new Set(appIdsOf(op, sets.excluded));
-      for (const id of await this.heldIds(ctx)) {
-        if (excluded.has(id)) continue;
-        if ((await this.port.autoDeployState(userId, id)) !== false) continue;
-        await ctx.assertLease();
-        await this.port.setAutoDeploy(userId, id, true);
-        report.autoDeployRestored++;
-      }
-      if (report.autoDeployRestored > 0) {
-        await ctx.emit({ level: "info", code: "release.auto-deploy-restored", params: { count: report.autoDeployRestored } });
-        await ctx.emit({ level: "warn", code: "release.webhooks-repoint", params: { count: report.autoDeployRestored } });
-      }
-    }
+    // 2) push-to-deploy
+    const restored = await this.switchAutoDeployOn(ctx, new Set(appIdsOf(op, sets.excluded)));
+    report.autoDeployRestored = restored;
+    if (restored > 0) await ctx.emit({ level: "warn", code: "release.webhooks-repoint", params: { count: restored } });
 
     // 3) the scheduled tasks and backup schedules the import carried switched off: Tugra runs them from now on (the source's stopped with its containers)
     report.settingsReleased = await this.releaseSettings(ctx);
@@ -157,6 +146,53 @@ export class PostPonrRelease {
       }
     }
     return report;
+  }
+
+  /**
+   * Restore the push-to-deploy IMPORT switched off (own and inherited ids), with no point-of-no-return guard: an in-place run never marks one,
+   * and its takeover calls this once it is verified. Only an app that is off now is switched on, and a worker this run excludes stays off.
+   * Idempotent; never on a dry run or a run being aborted, rolled back or reversed. Returns how many were switched on.
+   */
+  async releaseAutoDeploy(ctx: StepContext): Promise<number> {
+    const run = ctx.run;
+    if (ctx.dryRun || !run.opId || NOT_ACTING.has(run.status) || !this.port.autoDeployState || !this.port.setAutoDeploy) return 0;
+    const op = await this.port.opSnapshot(ctx.actor.userId, run.opId);
+    const { excluded } = workerSetsOfOp(run, op, await this.hintsOf(run));
+    return this.switchAutoDeployOn(ctx, new Set(appIdsOf(op, excluded)));
+  }
+
+  /** Push-to-deploy back on for the held apps that are off now. A worker this run excludes was created as a Tugra app but is never meant to run here: its switch stays off. */
+  private async switchAutoDeployOn(ctx: StepContext, excluded: ReadonlySet<string>): Promise<number> {
+    if (!this.port.autoDeployState || !this.port.setAutoDeploy) return 0;
+    const userId = ctx.actor.userId;
+    let restored = 0;
+    for (const id of await this.heldIds(ctx)) {
+      if (excluded.has(id)) continue;
+      if ((await this.port.autoDeployState(userId, id)) !== false) continue;
+      await ctx.assertLease();
+      await this.port.setAutoDeploy(userId, id, true);
+      restored++;
+    }
+    if (restored > 0) await ctx.emit({ level: "info", code: "release.auto-deploy-restored", params: { count: restored } });
+    return restored;
+  }
+
+  /** The reverse of {@link releaseAutoDeploy}: Coolify deploys a push again, so exactly the held apps that are on go back off. Idempotent. */
+  async reholdAutoDeploy(ctx: StepContext): Promise<{ changed: number; failed: number }> {
+    let changed = 0;
+    let failed = 0;
+    if (!this.port.autoDeployState || !this.port.setAutoDeploy) return { changed, failed };
+    const userId = ctx.actor.userId;
+    for (const id of await this.heldIds(ctx)) {
+      if ((await this.port.autoDeployState(userId, id)) !== true) continue;
+      try {
+        await this.port.setAutoDeploy(userId, id, false);
+        changed++;
+      } catch {
+        failed++;
+      }
+    }
+    return { changed, failed };
   }
 
   /**
@@ -240,17 +276,9 @@ export class PostPonrRelease {
       changed += r.tasks + r.backups;
       failed += r.failed;
     }
-    if (this.port.autoDeployState && this.port.setAutoDeploy) {
-      for (const id of await this.heldIds(ctx)) {
-        if ((await this.port.autoDeployState(userId, id)) !== true) continue;
-        try {
-          await this.port.setAutoDeploy(userId, id, false);
-          changed++;
-        } catch {
-          failed++;
-        }
-      }
-    }
+    const a = await this.reholdAutoDeploy(ctx);
+    changed += a.changed;
+    failed += a.failed;
     return { changed, failed };
   }
 }

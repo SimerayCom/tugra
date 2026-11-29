@@ -354,3 +354,44 @@ describe("PostPonrRelease.releaseSettings at the end of the move", () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("PostPonrRelease.releaseAutoDeploy / reholdAutoDeploy (an in-place run marks no point of no return)", () => {
+  it("switches on what IMPORT held, own and inherited, without a point of no return, and only what is off now", async () => {
+    const s = setup({ ponrAt: null }, ["a1"], { reuse: { state: "done", opId: "op1", run: "runA", count: 3 } });
+    s.priorHeld["runA:op1"] = ["a1", "a2"];
+    s.switches.set("a2", true);
+    expect(await s.release.run(s.ctx())).toBeNull();
+    expect(s.calls).toEqual([]);
+    expect(await s.release.releaseAutoDeploy(s.ctx())).toBe(1);
+    expect(s.calls).toEqual(["autoDeploy:a1:on"]);
+    expect(s.driver.events.find((e) => e.code === "release.auto-deploy-restored")?.params).toEqual({ count: 1 });
+    // a repeat finds them on: nothing is switched, nothing is said
+    const events = s.driver.events.length;
+    expect(await s.release.releaseAutoDeploy(s.ctx())).toBe(0);
+    expect(s.calls).toEqual(["autoDeploy:a1:on"]);
+    expect(s.driver.events).toHaveLength(events);
+  });
+
+  it("keeps a worker the run excludes off, and refuses in a dry-run and while the run is being aborted, rolled back or reversed", async () => {
+    const excl = setup({ ponrAt: null, inputs: OwnerInputsSchema.parse({ workerPolicy: { value: "exclude", source: "request", setBy: "u1", at: "2026-11-20T00:00:00.000Z" } }) });
+    expect(await excl.release.releaseAutoDeploy(excl.ctx())).toBe(1);
+    expect(excl.switches).toEqual(new Map([["a1", true], ["a2", false], ["a3", false]]));
+    for (const over of [{ dryRun: true }, { status: "ABORTING" as const }, { status: "ROLLING_BACK" as const }, { status: "REVERSING" as const }, { opId: null }]) {
+      const s = setup({ ponrAt: null, ...over });
+      expect(await s.release.releaseAutoDeploy(s.ctx())).toBe(0);
+      expect(s.calls).toEqual([]);
+    }
+  });
+
+  it("reholdAutoDeploy switches exactly those ids off again and counts a switch that failed", async () => {
+    const s = setup({ ponrAt: null }, ["a1", "a2"]);
+    await s.release.releaseAutoDeploy(s.ctx());
+    s.switches.set("a3", true); // the owner's own, never held by the import
+    s.calls.length = 0;
+    expect(await s.release.reholdAutoDeploy(s.ctx())).toEqual({ changed: 2, failed: 0 });
+    expect(s.switches).toEqual(new Map([["a1", false], ["a2", false], ["a3", true]]));
+    s.switches.set("a1", true);
+    jest.spyOn(s.port as never as { setAutoDeploy: () => Promise<void> }, "setAutoDeploy").mockRejectedValueOnce(new Error("coolify down"));
+    expect(await s.release.reholdAutoDeploy(s.ctx())).toEqual({ changed: 0, failed: 1 });
+  });
+});
