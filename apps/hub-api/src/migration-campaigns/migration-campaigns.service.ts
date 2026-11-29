@@ -316,14 +316,20 @@ export class MigrationCampaignsService {
     const sessions = ids.length ? await this.prisma.importSession.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, expiresAt: true, scopeKey: true } }) : [];
     const now = Date.now();
     const live = new Set(sessions.filter((s) => s.status === "active" && s.expiresAt.getTime() > now).map((s) => s.id));
-    // the first reconnect purges the ended session rows: the scope label is read now, while they are still there
-    const scopeLabel = sessions.find((s) => !!s.scopeKey)?.scopeKey || undefined;
+    // the first reconnect purges the ended session rows: the scope labels are read now, while they are still there
+    const labelOf = new Map(sessions.map((s) => [s.id, s.scopeKey]));
     let reconnected = 0;
     const failed: Array<{ runId: string; code: string }> = [];
     let carried: string | null = null;
-    for (const group of this.hostGroups(open.filter((r) => !(r.sessionId && live.has(r.sessionId))))) {
-      let shared: string | null = null;
-      for (const r of group) {
+    const groups = this.hostGroups(open);
+    for (const group of groups) {
+      const dead = group.filter((r) => !(r.sessionId && live.has(r.sessionId)));
+      if (dead.length === 0) continue;
+      // the label of THIS host's own sessions; the campaign row's session names it only when the campaign reads from one host
+      const scopeLabel = group.map((r) => (r.sessionId ? labelOf.get(r.sessionId) : undefined)).find((l) => !!l) || (groups.length === 1 && row.sessionId ? labelOf.get(row.sessionId) : undefined) || undefined;
+      // a session of this host that still lives is the one the dead runs join: a second one would split the host's one grant again
+      let shared: string | null = group.find((r) => r.sessionId && live.has(r.sessionId))?.sessionId ?? null;
+      for (const r of dead) {
         try {
           if (shared) await this.runs.adoptSession(actor, r.id, shared);
           else shared = (await this.runs.sourceSession(actor, r.id, { agent: true }, scopeLabel ? { scopeLabel } : {})).sessionId;

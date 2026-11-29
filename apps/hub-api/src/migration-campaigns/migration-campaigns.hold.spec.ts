@@ -170,13 +170,33 @@ describe("a held server does not stall the campaign", () => {
       expect(t.facade.adoptSession).not.toHaveBeenCalled();
     });
 
-    it("a run whose session still lives is left alone and does not take part in the group", async () => {
+    it("each host keeps the scope label of its own sessions: one host's label is never handed to another's", async () => {
+      const gone = new Date(Date.now() - 1000);
+      const sessions = [
+        { id: "sess-a", status: "active", expiresAt: gone, createdAt: new Date(), scopeKey: "label-x" },
+        { id: "sess-b", status: "active", expiresAt: gone, createdAt: new Date(), scopeKey: "label-y" },
+      ];
+      const t = build([run("r1", "s1", { sessionId: "sess-a", agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r2", "s2", { sessionId: "sess-b", agentServerId: "srv-y", sourceTeamRef: "tm" })], { campaign: { sessionId: "sess-a" }, sessions });
+      await t.svc.reconnect(actor, "c1");
+      expect(t.facade.sourceSession.mock.calls.map((c) => [c[1], c[3]])).toEqual([["r1", { scopeLabel: "label-x" }], ["r2", { scopeLabel: "label-y" }]]);
+    });
+
+    it("a host that already has a live shared session: its runs whose session ended join that one, nothing new is connected (a second session would split the consent again)", async () => {
       const live = [...ended, { id: "sess-live", status: "active", expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date() }];
-      const t = build([run("r1", "s1", { status: "WAITING", sessionId: "sess-live", agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r2", "s2", { agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r3", "s3", { agentServerId: "srv-x", sourceTeamRef: "tm" })], { campaign: { plan: plan3 }, sessions: live });
+      const t = build([run("r1", "s1", { status: "WAITING", sessionId: "sess-live", agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r2", "s2", { agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r3", "s3", { agentServerId: "srv-x", sourceTeamRef: "tm" })], { campaign: { plan: plan3, sessionId: "sess-live" }, sessions: live });
       const r = await t.svc.reconnect(actor, "c1");
-      expect(t.facade.sourceSession.mock.calls.map((c) => c[1])).toEqual(["r2"]);
-      expect(t.facade.adoptSession.mock.calls.map((c) => c[1])).toEqual(["r3"]);
+      expect(t.facade.sourceSession).not.toHaveBeenCalled();
+      expect(t.facade.adoptSession.mock.calls.map((c) => [c[1], c[2]])).toEqual([["r2", "sess-live"], ["r3", "sess-live"]]);
       expect(r.reconnected).toBe(2);
+    });
+
+    it("runs whose sessions all live are left alone", async () => {
+      const live = [{ id: "sess-live", status: "active", expiresAt: new Date(Date.now() + 3_600_000), createdAt: new Date() }];
+      const t = build([run("r1", "s1", { status: "WAITING", sessionId: "sess-live", agentServerId: "srv-x", sourceTeamRef: "tm" }), run("r2", "s2", { sessionId: "sess-live", agentServerId: "srv-x", sourceTeamRef: "tm" })], { sessions: live });
+      const r = await t.svc.reconnect(actor, "c1");
+      expect(t.facade.sourceSession).not.toHaveBeenCalled();
+      expect(t.facade.adoptSession).not.toHaveBeenCalled();
+      expect(r.reconnected).toBe(0);
     });
   });
 });
