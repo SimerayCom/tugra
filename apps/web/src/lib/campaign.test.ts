@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { campaignBody, campaignBucket, campaignCancellable, campaignHref, campaignTitle, isGeneratedLabel, matchesCampaignFilter, newCampaignLabel, rollupBucket, runBucket, campaignGuide, campaignOpenHref, campaignsOf, groupCampaigns, needsCampaign, placementFailureKey, placementsOf, pruneRebuild, rebuildChoicesOf, runsByWave, sourcesOfRun } from "./campaign";
+import { campaignBody, campaignBucket, campaignCancellable, campaignHref, campaignTitle, isGeneratedLabel, matchesCampaignFilter, newCampaignLabel, rollupBucket, runBucket, campaignGuide, campaignOpenHref, campaignsOf, groupCampaigns, needsCampaign, placementFailureKey, placementsOf, pruneRebuild, rebuildChoicesOf, runsByWave, sourcesOfRun, splitsDatabases } from "./campaign";
+import type { CampaignRunPlan } from "@tugra/shared";
 import type { MigrationRunCreateInput } from "./types";
 
 describe("placementsOf", () => {
@@ -247,5 +248,24 @@ describe("what the lists hide by default", () => {
     // dry runs only: the run list shows them as live, so the label is live too
     expect(rollupBucket({ total: 2, completed: 0, live: 0, failed: 0, other: 2, stopped: 0 })).toBe("live");
     expect(rollupBucket({ total: 2, completed: 0, live: 0, failed: 0, other: 2, stopped: 1 })).toBe("live");
+  });
+});
+
+describe("splitsDatabases", () => {
+  const r = (ref: string, wave = 0): CampaignRunPlan => ({ sourceServerRef: ref, kind: "in-place", targetServerId: `t-${ref}`, topology: "swap-proxy", wave });
+  const items = [
+    { itemRef: "app:a:shop", kind: "app" as const },
+    { itemRef: "database:b:orders", kind: "database" as const },
+    { itemRef: "app:b:admin", kind: "app" as const },
+  ];
+
+  it("is true when a database and an app of another server move in different runs, links recorded or not", () => {
+    expect(splitsDatabases([r("a"), r("b", 1)], items)).toBe(true);
+  });
+
+  it("is false for one run, for runs without a database, and when the scope leaves the other apps out", () => {
+    expect(splitsDatabases([r("a")], items)).toBe(false);
+    expect(splitsDatabases([r("a"), r("b", 1)], items.filter((i) => i.kind !== "database"))).toBe(false);
+    expect(splitsDatabases([r("a"), r("b", 1)], items, new Set(["database:b:orders", "app:b:admin"]))).toBe(false);
   });
 });

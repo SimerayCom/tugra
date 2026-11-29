@@ -105,6 +105,14 @@ describe("the launch page of a same-machine takeover shows only what applies", (
     expect(note.textContent).toContain("right after Beta switches, open shop");
   });
 
+  it("says that an app reaching a database through a public port is not seen, whenever databases and other servers' apps switch apart", async () => {
+    vi.spyOn(api, "planCampaign").mockResolvedValue({ planHash: "a".repeat(32), views: [], runs: threeRuns, failure: null, links: [] });
+    mount();
+    const note = await screen.findByTestId("campaign-split-databases");
+    expect(note.textContent).toContain("public port is not seen");
+    expect(screen.queryByTestId("campaign-links")).toBeNull();
+  });
+
   it("fills the certificate email from the instance, wants one, and says why the button is off without it", async () => {
     vi.spyOn(api, "getInstanceSettings").mockRejectedValue(new Error("forbidden"));
     mount();

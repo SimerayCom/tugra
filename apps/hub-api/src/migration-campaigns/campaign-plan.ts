@@ -324,7 +324,8 @@ export interface CrossServerLink {
 /**
  * The links between servers the plan knows (an item's `dependsOn` naming an item on another source server), for the servers this placement
  * moves in different runs. The swap of the server that holds the database checks only its own apps; the owner is told which app on which
- * server to look at after that switch. Names and refs only. A link the plan does not record (a public port written in a variable) is not seen.
+ * server to look at after that switch. Names and refs only. A link the plan does not record (a public port written in a variable) is not seen:
+ * the placement page says so whenever databases and other servers' apps switch in different runs.
  */
 export function crossServerLinks(plan: ScopePlan, runs: readonly CampaignRunPlan[], inScope: ReadonlySet<string> | null = null): CrossServerLink[] {
   const runOf = new Map<string, number>();

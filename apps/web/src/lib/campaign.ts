@@ -96,6 +96,30 @@ export function runsByWave(runs: readonly CampaignRunPlan[]): Array<{ wave: numb
 /** The source servers a run of the plan carries. */
 export const sourcesOfRun = (r: CampaignRunPlan): string[] => (r.sourceServerRefs && r.sourceServerRefs.length > 0 ? r.sourceServerRefs : [r.sourceServerRef]);
 
+/**
+ * Does the placement move databases and other servers' apps in different runs? The plan records a link only when an app names the database
+ * (its uuid in a variable, or the same environment); an app that reaches it through a public address and port is not recorded. The page says
+ * so whenever a database and an app of another run are split, links or not.
+ */
+export function splitsDatabases(runs: readonly CampaignRunPlan[], items: ReadonlyArray<Pick<ImportPlanItem, "itemRef" | "kind">>, inScope?: ReadonlySet<string>): boolean {
+  if (runs.length < 2) return false;
+  const runOf = new Map<string, number>();
+  runs.forEach((r, i) => {
+    for (const ref of sourcesOfRun(r)) runOf.set(ref, i);
+  });
+  const dbRuns = new Set<number>();
+  const appRuns = new Set<number>();
+  for (const it of items) {
+    if (inScope && !inScope.has(it.itemRef)) continue;
+    const i = runOf.get(hostOfItemRef(it.itemRef));
+    if (i === undefined) continue;
+    if (it.kind === "database") dbRuns.add(i);
+    else if (it.kind === "app" || it.kind === "service") appRuns.add(i);
+  }
+  for (const d of dbRuns) for (const a of appRuns) if (a !== d) return true;
+  return false;
+}
+
 /** The locale key of a refusal. A code the web does not know falls back to the generic line. */
 export function placementFailureKey(code: string): string {
   return (KNOWN_FAILURES as readonly string[]).includes(code) ? `placement.failure.${code}` : "placement.failure.unknown";

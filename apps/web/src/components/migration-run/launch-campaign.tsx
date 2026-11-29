@@ -3,7 +3,7 @@
 import { useT } from "../../i18n/provider";
 import type { CampaignRunPlan } from "@tugra/shared";
 import type { CampaignPreview } from "../../lib/api";
-import { placementFailureKey, rebuildChoicesOf, runsByWave, sourcesOfRun } from "../../lib/campaign";
+import { placementFailureKey, rebuildChoicesOf, runsByWave, sourcesOfRun, splitsDatabases } from "../../lib/campaign";
 import { toggleChoice } from "../../lib/inplace";
 import type { ImportPlanItem } from "../../lib/types";
 import { PlanAppRows } from "../plan-app-rows";
@@ -130,6 +130,11 @@ export function CampaignPreviewCard({
             ))}
           </ul>
         </div>
+      )}
+      {preview?.runs && !preview.failure && splitsDatabases(preview.runs, items, inScope) && (
+        <p role="note" data-testid="campaign-split-databases" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>
+          {t("placement.campaign.links.unseen")}
+        </p>
       )}
       {preview?.runs && preview.teams && preview.teams.length > 1 ? (
         <>

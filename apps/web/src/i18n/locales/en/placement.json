@@ -15,7 +15,8 @@
   "campaign": {
     "links": {
       "title": "Some apps use a database on another server of this move",
-      "item": "{app} on {server} uses {db} on {dbServer}. {dbServer} switches at another time than {server}: right after {dbServer} switches, open {app} and check that it still works."
+      "item": "{app} on {server} uses {db} on {dbServer}. {dbServer} switches at another time than {server}: right after {dbServer} switches, open {app} and check that it still works.",
+      "unseen": "Databases and apps of other servers switch at different times here. Tugra sees an app that uses a database on another server only when the app names it (its Coolify id in a variable, or the same environment). An app that reaches a database through a server's address and public port is not seen: right after a server with databases switches, check the apps on the other servers that use them."
     },
     "title": "Campaign",
     "status": {
