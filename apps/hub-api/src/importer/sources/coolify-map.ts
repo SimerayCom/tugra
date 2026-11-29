@@ -830,6 +830,21 @@ function mapAppDomainsRaw(app: CoolifyApp, kind: ForeignApp["kind"]): ForeignDom
   return [...perService, ...plain.filter((d) => !seen.has(d.host)).map((d) => ({ ...d, primary: false }))];
 }
 
+/**
+ * The www / non-www redirect, carried only when the app's own domain list names both hosts. Coolify emits a rule for the other host only then
+ * (a sub-domain on `non-www` is routed as `Host(sub)` alone); Tugra's redirect answers for both names, and a name with no DNS would fail the
+ * certificate order of the whole router.
+ */
+function coolifyDomainRedirect(app: CoolifyApp, kind: ForeignApp["kind"]): ForeignApp["domainRedirect"] {
+  const mode = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : undefined;
+  if (!mode) return undefined;
+  const domains = mapAppDomainsRaw(app, kind);
+  const hosts = new Set(domains.map((d) => d.host.trim().replace(/\.+$/, "").toLowerCase()));
+  const primary = (domains.find((d) => d.primary) ?? domains[0])?.host.trim().replace(/\.+$/, "").toLowerCase();
+  const base = primary?.replace(/^www\./, "");
+  return base && hosts.has(base) && hosts.has(`www.${base}`) ? mode : undefined;
+}
+
 export function mapApplication(
   app: CoolifyApp,
   ctx: { envs: CoolifyEnv[]; volumes: CoolifyVolume[]; serverRef?: string },
@@ -854,7 +869,7 @@ export function mapApplication(
   const fileMounts = ctx.volumes.filter((v) => v.is_file && v.mount_path).map((v) => v.mount_path as string);
   if (fileMounts.length) notCarried.push({ field: "fileMounts", level: "warn", ...why("coolify_file_mounts", { paths: fileMounts.slice(0, 10).join(", ") + (fileMounts.length > 10 ? ", ..." : "") }) });
   const watchPaths = parseWatchPaths(app.watch_paths);
-  const domainRedirect = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : undefined;
+  const domainRedirect = coolifyDomainRedirect(app, kind);
   const basicAuthUsers = coolifyBasicAuthUsers(app);
   const published = coolifyPublishedPorts(app.ports_mappings);
   const carriedLimits = coolifyAppLimits(app);

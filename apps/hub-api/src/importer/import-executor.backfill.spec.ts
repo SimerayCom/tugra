@@ -64,6 +64,7 @@ function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKi
     setAutoDeploy: jest.fn().mockResolvedValue(undefined),
     setBuild: jest.fn().mockResolvedValue(undefined),
     setExtraDomains: jest.fn().mockResolvedValue(undefined),
+    setDomainOptions: jest.fn().mockResolvedValue(undefined),
   };
   const dbs = { setLimits: jest.fn().mockResolvedValue(undefined), setNetworkAliases: jest.fn().mockResolvedValue(undefined) };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -119,6 +120,29 @@ describe("ImportExecutorService.backfillCarry", () => {
     expect(h.apps.setAutoDeploy).not.toHaveBeenCalled();
     expect(h.apps.setBuild).not.toHaveBeenCalled();
     expect(h.apps.setExtraDomains).not.toHaveBeenCalled();
+  });
+
+  it("routing options an older import missed (compression) are set, and a redirect the source no longer carries is cleared with an explicit null", async () => {
+    // the record has gzip off and a www redirect (made before the mapping changed); the source compresses and lists no www host
+    const h = harness({ fleet: { apps: [app({ gzip: true, domains: [{ host: "app.example.com", https: true, primary: true }] as never })] } });
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r.state).toBe("carried");
+    expect(h.apps.setDomainOptions).toHaveBeenCalledWith("user-1", "app-1", { domainRedirect: null, gzip: true });
+    expect(h.tasks[0].output).toContain("domainOptions");
+  });
+
+  it("a redirect the source still carries is set as it is, and path routing comes with it", async () => {
+    const h = harness({ fleet: { apps: [app({ domainRedirect: "root", domains: [{ host: "example.com", https: true, primary: true }, { host: "www.example.com", https: true }] as never })] } });
+    await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(h.apps.setDomainOptions).toHaveBeenCalledWith("user-1", "app-1", { domainRedirect: "root" });
+  });
+
+  it("a routing option the app refuses is reported, not fatal", async () => {
+    const h = harness();
+    h.apps.setDomainOptions.mockRejectedValueOnce(new Error("no"));
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r.state).toBe("carried");
+    expect(h.tasks[0].output).toContain("not carried: domainOptions");
   });
 
   it("a gated app gets its gate from the source's sealed read", async () => {

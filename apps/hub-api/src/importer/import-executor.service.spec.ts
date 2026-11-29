@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
-import { ImportExecutorService } from "./import-executor.service";
+import { ImportExecutorService, IMPORT_CARRY_VERSION } from "./import-executor.service";
 import { planImport } from "./import-planner";
 import type { ForeignApp, ForeignFleet } from "./foreign-fleet";
 import * as applyMap from "./apply-map";
@@ -242,7 +242,7 @@ describe("ImportExecutorService.applyRemote — app volume declare (Portability-
   it("leaves a volume-less app's result byte-identical and never calls setVolumes", async () => {
     const { apps, result } = await applyWithVolumes([]);
     expect(apps.setVolumes).not.toHaveBeenCalled();
-    expect(result).toEqual({ name: "web", appId: "app-new", carry: 2, unresolvedEnv: 0 });
+    expect(result).toEqual({ name: "web", appId: "app-new", carry: IMPORT_CARRY_VERSION, unresolvedEnv: 0 });
   });
 
   it("never reflects a bind's source host path onto the target, and never uses host mounts", async () => {
@@ -1006,7 +1006,7 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     });
     const upd = dbTaskUpdate(h);
     expect(upd).toEqual(expect.objectContaining({ status: "DONE", resourceType: "database", resourceId: "db-new" }));
-    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: 2, credentialsCarried: true, imageCarried: true, hostPortCarried: true });
+    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: IMPORT_CARRY_VERSION, credentialsCarried: true, imageCarried: true, hostPortCarried: true });
     expect(upd.output).toBeUndefined();
   });
 
@@ -1093,7 +1093,7 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     expect(input.password).toMatch(/^[A-Za-z0-9_-]{32}$/);
     const upd = dbTaskUpdate(h);
     expect(upd.status).toBe("DONE");
-    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: 2, credentialsCarried: false, imageCarried: true });
+    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: IMPORT_CARRY_VERSION, credentialsCarried: false, imageCarried: true });
     expect(upd.output).toMatch(/fresh password minted/);
     expect(JSON.stringify(upd)).not.toContain(input.password);
   });
@@ -1113,7 +1113,7 @@ describe("ImportExecutorService — DB credential carry (L4)", () => {
     expect(h.dbs.create).toHaveBeenCalledWith("user-1", expect.objectContaining({ name: "orders", engine: "POSTGRES", version: "16" }));
     const upd = dbTaskUpdate(h);
     expect(upd.status).toBe("DONE");
-    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: 2, credentialsCarried: false });
+    expect(upd.result).toEqual({ name: "orders", databaseId: "db-new", carry: IMPORT_CARRY_VERSION, credentialsCarried: false });
     expect(upd.output).toBe("DB credentials not carried — fresh password minted; rewire the app DB_PASSWORD");
   });
 
