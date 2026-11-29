@@ -2575,6 +2575,16 @@ describe("a test again looks at the box again", () => {
     await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_proxy_changed" } });
     expect(t.box.events.slice(before)).toEqual([]);
   });
+  it("a proxy recreated since the plan is taken over by the next test, so 'test again' really clears the refusal", async () => {
+    const t = build({ apps: [web, data] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.proxyId = H("9");
+    await expect(swapRefusal(t, p.id)).rejects.toMatchObject({ response: { code: "takeover_proxy_changed" } });
+    await t.svc.test(ACTOR, p.id);
+    expect((t.rows.get(p.id)!.plan as { proxy: { containerId: string } }).proxy.containerId).toBe(H("9"));
+    expect((await swapRefusal(t, p.id)).status).toBe("SWAPPED");
+  });
   it("a give-back finds Coolify's proxy by name when the recorded one is gone and runs again", async () => {
     const t = build({ apps: [web] });
     const p = await swapOk(t);

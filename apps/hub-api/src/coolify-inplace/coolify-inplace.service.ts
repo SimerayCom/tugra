@@ -745,6 +745,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveRollback(row.id, rb);
       }
 
+      // the proxy Coolify runs now: one recreated since the plan (an update, the owner) has another id, and the switch refuses until a test took it over
+      const proxyNow = await inspectSourceProxy(this.host, server.id);
+      if (proxyNow.ok && proxyNow.snapshot.running && proxyNow.snapshot.containerId !== this.planOf(row).proxy.containerId) {
+        await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { plan: { ...this.planOf(row), proxy: proxyNow.snapshot } as unknown as Prisma.InputJsonValue } });
+        (row.plan as unknown as PlanDoc).proxy = proxyNow.snapshot;
+      }
       // what Coolify's proxy serves from its own files, as it is now: a read kept from the plan would judge a file the owner has fixed or removed since
       await this.readProxyConfig(row, server.id);
 
