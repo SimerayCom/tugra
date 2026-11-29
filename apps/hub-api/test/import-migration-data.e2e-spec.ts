@@ -173,7 +173,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
 
     // The restore command curls the hub-minted dl URL; fetch it WHILE the restore is in flight → 200 + bytes.
     const restoreCmd = commands.find((c) => c.includes("pg_restore"))!;
-    expect(restoreCmd).toMatch(/pg_restore --no-owner --clean --if-exists --single-transaction/);
+    expect(restoreCmd).toMatch(/pg_restore (-f - )?--no-owner --clean --if-exists --single-transaction/);
     const url = /curl -fsSL '([^']+)'/.exec(restoreCmd)![1];
     const u = new URL(url);
     const dl = await request(api()).get(u.pathname + u.search).expect(200);
