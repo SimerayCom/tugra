@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.43] - 2026-11-29
+
 - **A new campaign for a server you already gave back to Coolify now takes over the records the first import made.** The run no longer imports
   the same apps and databases again (every item used to be skipped, and the takeover stopped with "no app can be taken over"): it points at the
   earlier import, lifts the cancel the give-back left on it, imports only items that are new since then and moves them in, so REMAP_ENV, the
