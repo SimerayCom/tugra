@@ -2,6 +2,8 @@ import { importAliasOf, foreignAppToCreateInput, foreignAppToIngressPlan, foreig
 import type { SourceAppExtras } from "./import-source";
 import { CreateAppSchema, SetVolumesSchema } from "../applications/dto";
 import type { ForeignApp, ForeignVolume } from "./foreign-fleet";
+import { mapApplication } from "./sources/coolify-map";
+import { traefikLabels } from "../deploy/deploy-script";
 
 const base = (over: Partial<ForeignApp>): ForeignApp => ({ sourceRef: "a", name: "app", kind: "git", buildPack: "nixpacks", ...over });
 const vol = (over: Partial<ForeignVolume>): ForeignVolume => ({ mountPath: "/data", type: "named", ...over });
@@ -324,6 +326,17 @@ describe("foreignAppToIngressPlan", () => {
     expect(foreignAppToIngressPlan(base({ domainRedirect: "root", domains: [d("www.example.com", { primary: true })] })).domainOptions).toEqual({ domainRedirect: "root" });
     expect(foreignAppToIngressPlan(base({ domainRedirect: "root", domains: [d("example.com", { primary: true, path: "/app", stripPath: true })] })).domainOptions).toEqual({ pathPrefix: "/app", stripPrefix: true, domainRedirect: "root" });
     expect(foreignAppToIngressPlan(base({ domains: [d("example.com", { primary: true })] })).domainOptions).toBeUndefined();
+  });
+
+  it("a Coolify sub-domain on `non-www` with gzip on routes as one Host() with a compress middleware, as Coolify's own labels do", () => {
+    const row = { uuid: "a", name: "api", build_pack: "dockerimage", docker_registry_image_name: "nginx", fqdn: "https://api.example.com", redirect: "non-www", settings: { is_gzip_enabled: true } };
+    const mapped = mapApplication(row as never, { envs: [], volumes: [] });
+    const plan = foreignAppToIngressPlan(mapped);
+    expect(plan.domainOptions).toEqual({ gzip: true });
+    const labels = traefikLabels({ id: "abc", containerPort: 80, domain: "api.example.com", ...plan.domainOptions }).join("\n");
+    expect(labels).toContain("Host(`api.example.com`)");
+    expect(labels).not.toContain("www.api.example.com");
+    expect(labels).toContain("-compress.compress=true");
   });
 
   it("a redirect that cannot be carried is reported with a fixed reason; an app with no domain says nothing", () => {

@@ -432,7 +432,7 @@ export interface IngressPlan {
   /** `setServiceDomains` — COMPOSE per-service hostnames. */
   serviceDomains: Array<{ service: string; hostname: string; port: number }>;
   /** `setDomainOptions` — the primary domain's path routing and its canonical www / bare host. */
-  domainOptions?: { pathPrefix?: string; stripPrefix?: boolean; domainRedirect?: "www" | "root"; gzip?: boolean };
+  domainOptions?: { pathPrefix?: string; stripPrefix?: boolean; domainRedirect?: "www" | "root" | null; gzip?: boolean };
   /** `setContainerPort` — only when the primary domain's routing port differs from the create-time guess. */
   containerPort?: number;
   /** `setExtraPorts` — raw host-published ports (classic only), minus the HTTP ingress port. */

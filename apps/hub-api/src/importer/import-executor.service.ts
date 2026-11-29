@@ -61,10 +61,10 @@ const CONCURRENCY = 5;
 
 /**
  * What an import carries from the source, as a number. A task made by this release says so in its result (`carry`); a task made before it
- * has no mark, which means "created without the basic-auth gate, limits, ports, health check, run options, hooks and host-name aliases".
+ * has no mark, which means "created without the basic-auth gate, limits, ports, health check, run options, hooks, host-name aliases and the routing options (path, compression, canonical host)".
  * {@link ImportExecutorService.backfillCarry} brings such a task up to this number.
  */
-export const IMPORT_CARRY_VERSION = 2;
+export const IMPORT_CARRY_VERSION = 3;
 
 const STALE_RUNNING_MS = 10 * 60_000; // a RUNNING task older than this is treated as a dead worker's leftover
 /** Source kinds that create FRESH Tugra resources (copy-mode): rollback REMOVES them, and only these may
@@ -129,9 +129,9 @@ export interface ApplyOpts {
 
 /** Engines whose data carries users apart from the login a database is created with (a copy does not bring them). */
 const ROLE_ENGINES: ReadonlySet<string> = new Set(["POSTGRES", "MYSQL", "MARIADB", "MONGO"]);
-/** What a back-fill set: the carried app fields (the limits, health check, run options, hooks and network aliases) and the ingress ones (published ports, the basic-auth gate). */
+/** What a back-fill set: the carried app fields (the limits, health check, run options, hooks and network aliases) and the ingress ones (published ports, the basic-auth gate, path routing / compression / canonical host). */
 const BACKFILL_POST_FIELDS: ReadonlySet<string> = new Set(["limits", "healthcheck", "dockerOptions", "deployHooks", "networkAliases"]);
-const BACKFILL_INGRESS_FIELDS: ReadonlySet<string> = new Set(["extraPorts", "basicAuth"]);
+const BACKFILL_INGRESS_FIELDS: ReadonlySet<string> = new Set(["extraPorts", "basicAuth", "domainOptions"]);
 
 /** The outcome of {@link ImportExecutorService.backfillCarry}. `session` / `consent` / `source`: the source could not be read again (nothing was changed). Names and counts only. */
 export interface CarryBackfill {
@@ -1320,7 +1320,9 @@ export class ImportExecutorService {
       if (kept.length) applied.push(field);
     };
     await runList("extraDomains", plan.extraDomains, (h) => h, (hosts) => this.apps.setExtraDomains(userId, appId, hosts));
-    if (plan.domainOptions) await run("domainOptions", () => this.apps.setDomainOptions(userId, appId, plan.domainOptions!));
+    // a back-fill also clears a canonical-host redirect the mapping no longer carries (setDomainOptions skips undefined, so it is an explicit null)
+    const domainOptions = only?.has("domainOptions") ? { domainRedirect: null, ...plan.domainOptions } : plan.domainOptions;
+    if (domainOptions) await run("domainOptions", () => this.apps.setDomainOptions(userId, appId, domainOptions));
     if (plan.containerPort !== undefined) await run("containerPort", () => this.apps.setContainerPort(userId, appId, plan.containerPort!));
     await runList("extraPorts", plan.extraPorts, (p) => `${p.hostPort}/${p.protocol}`, (ports) => this.apps.setExtraPorts(userId, appId, ports));
     await runList("serviceDomains", plan.serviceDomains, (r) => r.hostname, (rows) => this.apps.setServiceDomains(userId, appId, rows));
@@ -1883,7 +1885,7 @@ export class ImportExecutorService {
 
   /**
    * Bring the apps and databases of an import that was made before this release up to what Coolify runs them with: the basic-auth gate,
-   * resource limits, published ports, health check, custom run options, deploy hooks and the host names other apps use (network aliases).
+   * resource limits, published ports, health check, custom run options, deploy hooks, the host names other apps use (network aliases) and the routing options (path, compression, canonical host).
    * Only those fields are set, whole-value and idempotent, on the resources that already exist; the source is read again through the
    * run's session (an agent session needs the owner's consent for secrets to stand). A task is marked `carry` only when everything it needed
    * was set; an app whose gate cannot be carried is reported as `blocked` and left unmarked, because moving it without its gate would open it

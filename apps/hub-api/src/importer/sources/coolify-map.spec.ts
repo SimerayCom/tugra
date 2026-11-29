@@ -520,18 +520,34 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect("staticSpa" in mapApplication({ ...git, build_pack: "nixpacks", is_spa: false }, ctx)).toBe(false);
   });
 
-  it("the www / non-www redirect mode becomes a canonical-host redirect (no warning); `both` and an unset mode say nothing", () => {
-    const www = mapApplication({ ...git, build_pack: "nixpacks", redirect: "www" }, ctx);
+  it("the www / non-www redirect mode becomes a canonical-host redirect when the app's own domain list names both hosts; `both` and an unset mode say nothing", () => {
+    const www = mapApplication({ ...git, build_pack: "nixpacks", redirect: "www", fqdn: "https://example.com,https://www.example.com" }, ctx);
     expect(www.domainRedirect).toBe("www");
     expect(www.notCarried).toBeUndefined();
-    const bare = mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www" }, ctx);
+    const bare = mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www", fqdn: "https://example.com,https://www.example.com" }, ctx);
     expect(bare.domainRedirect).toBe("root");
     expect(bare.notCarried).toBeUndefined();
     for (const redirect of ["both", undefined, null]) {
-      const m = mapApplication({ ...git, build_pack: "nixpacks", redirect }, ctx);
+      const m = mapApplication({ ...git, build_pack: "nixpacks", redirect, fqdn: "https://example.com,https://www.example.com" }, ctx);
       expect("domainRedirect" in m).toBe(false);
       expect(m.notCarried).toBeUndefined();
     }
+  });
+
+  it("a redirect mode without the other host in the domain list is not carried: Coolify routed no such host, and Tugra would order a certificate for it", () => {
+    // a sub-domain with `non-www` and no www entry: Coolify's router is Host(sub) only
+    const sub = mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www", fqdn: "https://app.example.com" }, ctx);
+    expect("domainRedirect" in sub).toBe(false);
+    // `www` with only the bare host listed
+    const wwwOnly = mapApplication({ ...git, build_pack: "nixpacks", redirect: "www", fqdn: "https://example.com" }, ctx);
+    expect("domainRedirect" in wwwOnly).toBe(false);
+    // the apex with its www entry is carried; the www entry of ANOTHER base does not count
+    const apex = mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www", fqdn: "https://example.com,https://www.example.com" }, ctx);
+    expect(apex.domainRedirect).toBe("root");
+    const other = mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www", fqdn: "https://example.com,https://www.other.org" }, ctx);
+    expect("domainRedirect" in other).toBe(false);
+    // no domain at all: nothing to redirect
+    expect("domainRedirect" in mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www" }, ctx)).toBe(false);
   });
 
   it("every engine's *_conf is carried as a presence marker; the field of another engine does not count", () => {
