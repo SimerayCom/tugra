@@ -27,7 +27,7 @@ import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
 import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
-import { appRuntimeDiff, buildAppRunReadScript, carryOf, commitOfImage, newSalt, parseAppRunRead } from "./app-runtime";
+import { appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadScript, carryOf, commitOfImage, envToLearn, newSalt, parseAppEnvValues, parseAppRunRead, type AppRuntime } from "./app-runtime";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { ControlError, coolifyRefOf } from "../importer/sources/coolify-control";
 import {
@@ -1241,7 +1241,60 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, image: ctr.image, uuid: item.uuid, hosts: app.hosts, branch: app.gitBranch ?? null, salt });
     if (!carry) return { state: "unaligned", flags: unsupported.slice(0, 20) };
     const res = await this.world.alignAppRunCarry(userId, item.appId, carry).catch(() => "refused" as const);
-    return res === "refused" ? { state: "unaligned" } : { state: "same" };
+    if (res === "refused") return { state: "unaligned" };
+    // the variables Coolify's deploy put into the container that the app's record does not have (COOLIFY_FQDN, COOLIFY_URL, HOST, ...)
+    const env = await this.alignAppEnv(userId, row, item, r.rt, carry.env ?? [], salt);
+    return env.state === "same" ? { state: "same" } : env;
+  }
+
+  /**
+   * In place, Tugra's container runs exactly like Coolify's. Coolify's deploy puts variables into the container that are not in its API rows
+   * (`COOLIFY_FQDN`, `COOLIFY_URL`, `HOST`, `PORT`, `COOLIFY_BRANCH`, `SERVICE_FQDN_*`, ...), so an import does not carry them. Every variable of
+   * Coolify's container that the Tugra app's environment lacks is added to it with Coolify's exact value; one it has with another value is set to
+   * Coolify's, except where the env remap rewrote a database host (the one allowed change: kept, and named on the item so the comparison lets it pass).
+   * Values are read into memory, written to the app's encrypted environment and never logged, audited or put in a parameter: only NAMES are
+   * recorded (on the item and in one audit row). Idempotent: when nothing differs nothing is read and nothing is written.
+   */
+  private async alignAppEnv(userId: string, row: Row, item: TakeoverItem, coolify: AppRuntime, carried: readonly string[], salt: string): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+    if (!this.world.appEnvMap || !this.world.carryAppEnv) return { state: "same" };
+    const ctr = item.container;
+    if (!ctr) return { state: "unreadable" };
+    const have = await this.world.appEnvMap(item.appId);
+    if (!have) return { state: "unreadable" };
+    // a Tugra container's host name in a value: the remap put it there (the databases and apps of this takeover)
+    const tugraHosts = this.itemsOf(row).flatMap((i) => (i.appId ? [i.kind === "database" ? dbContainerName({ id: i.appId }) : containerName({ id: i.appId })] : []));
+    const { fetch, kept } = envToLearn(coolify, have, { salt, carried: carried.map((e) => e.slice(0, e.indexOf("="))), tugraHosts });
+    const oldTokens = this.itemsOf(row).flatMap((i) => [i.uuid, i.container?.name ?? ""]).filter((x) => x.length >= 8);
+    const keep = new Set(kept);
+    const set: Record<string, string> = {};
+    if (fetch.length > 0) {
+      const vals = await this.run(row.serverId, buildAppEnvValuesScript({ id: ctr.id, name: ctr.name, image: ctr.image }, fetch), (o) => parseAppEnvValues(o, ctr.id, fetch));
+      if (!vals) return { state: "unreadable" };
+      for (const k of fetch) {
+        const cv = vals.get(k);
+        if (cv === undefined) return { state: "unreadable" };
+        if (have[k] === cv) continue;
+        // the value the remap rewrote to a Tugra host holds none of Coolify's old names any more, and Coolify's holds one
+        if (have[k] !== undefined && oldTokens.some((t) => cv.includes(t) && !have[k].includes(t))) {
+          keep.add(k);
+          continue;
+        }
+        set[k] = cv;
+      }
+    }
+    item.envKept = [...keep].sort().slice(0, 40);
+    if (item.envKept.length === 0) delete item.envKept;
+    const names = Object.keys(set).sort();
+    if (names.length === 0) return { state: "same" };
+    const res = await this.world.carryAppEnv(userId, item.appId, set).catch(() => "refused" as const);
+    // `set` is gone from here: only the names stay
+    for (const k of names) delete set[k];
+    if (res === "refused") return { state: "unaligned", flags: names.slice(0, 20).map((k) => `env:${k}`) };
+    if (res === "set") {
+      item.envCarried = [...new Set([...(item.envCarried ?? []), ...names])].sort().slice(0, 60);
+      await this.audit.log({ actor: userId, action: "coolify.takeover.env_carried", target: row.id, meta: { app: item.name, keys: names.slice(0, 60) } });
+    }
+    return { state: "same" };
   }
 
   /** An app left out because it would not run exactly like Coolify's container: the names of what differs are on the item, never a value. */
@@ -1264,7 +1317,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const c = reads?.get(ctr.id);
     const t = reads?.get(name);
     if (!c?.ok || !t?.ok) return null;
-    return appRuntimeDiff(c.rt, t.rt, { volumes: item.volumes, coolifyName: ctr.name });
+    // a variable whose value the env remap rewrote to a Tugra host is the one allowed difference
+    const kept = new Set((item.envKept ?? []).map((k) => `env:${k}`));
+    return appRuntimeDiff(c.rt, t.rt, { volumes: item.volumes, coolifyName: ctr.name }).filter((f) => !kept.has(f));
   }
 
   /**

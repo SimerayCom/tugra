@@ -239,6 +239,7 @@
     },
     "specFlags": "Differs from Coolify's: {flags}"
   },
+  "envCarried": "Added from Coolify's container so Tugra's copy runs the same: {names}",
   "afterSwitch": "Starts after its database",
   "worker": "No domain: switched with the others",
   "workerReady": {

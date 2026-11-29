@@ -298,7 +298,7 @@ export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
  *  - `port_held`: another container holds a host port a database publishes,
  *  - `port_not_carried`: Coolify's container of a database publishes a host port itself that Tugra's copy would not publish (its clients would lose it),
  *  - `db_backup_missing`: Coolify backs this database up and Tugra has no backup for it yet (after the move Coolify cannot back it up),
- *  - `unreadable`: what runs on the server could not be read, so nothing can be said to be safe.
+ *  - `unreadable`: what runs on the server could not be read, so nothing can be said to be safe; its `name` says which part failed and the first line of the error (English, no secrets).
  */
 export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "unreadable"] as const;
 export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
@@ -426,6 +426,8 @@ export interface TakeoverItemView {
   login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
   /** Databases and apps: does the container Tugra creates run exactly what Coolify's runs (command, settings, env, mounts)? Option and variable NAMES when not. Absent until it was compared. */
   spec?: { state: TakeoverDbSpecState; flags?: string[] };
+  /** Apps only: NAMES of the variables Coolify's deploy put into its container (COOLIFY_FQDN, HOST, ...) that the takeover added to the Tugra app so it runs exactly like Coolify's. Never a value. */
+  envCarried?: string[];
   /** Services only: every container of the service, in start order (dependencies first), with whether it came up ready and, for a database-like one, whether it answered the same. */
   members?: TakeoverMemberView[];
   buildMode: TakeoverBuildMode;

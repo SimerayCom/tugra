@@ -248,6 +248,9 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
       {item.kind !== "service" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t("coolifyInPlace.database.specFlags", { flags: item.spec.flags.join(", ") })}</p>
       )}
+      {item.envCarried && item.envCarried.length > 0 && (
+        <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{item.name}: {t("coolifyInPlace.envCarried", { names: item.envCarried.join(", ") })}</p>
+      )}
       {item.kind === "database" && item.verify?.state === "failed" && item.verify.reason && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t(`coolifyInPlace.database.reason.${item.verify.reason}`)}</p>
       )}

@@ -191,6 +191,11 @@ export class Box implements InPlaceWorld {
   failAppCarry = new Set<string>();
   tugraAppDrift = new Map<string, { env?: string[]; host?: Record<string, unknown>; aliases?: string[] }>();
   appRunUnreadable = new Set<string>();
+  /** The environment record of each Tugra app (name -> value) once it was written or set by a test; an app with none has what its import carried: Coolify's own variables except the ones the carry brings. */
+  appEnv = new Map<string, Record<string, string>>();
+  /** Apps whose environment cannot be written, and the names asked for in each read of Coolify's variable values. */
+  failAppEnv = new Set<string>();
+  envValueReads: string[][] = [];
   /** How Tugra's container of a service member runs differently from Coolify's (`appId:service`). */
   tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown> }>();
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
@@ -672,6 +677,7 @@ export class Box implements InPlaceWorld {
       this.catchall = false;
       return "TUGRA_IP_CATCHALL_REMOVED";
     }
+    if (s.includes("TUGRA_IP_APPENV")) return this.appEnvOut(s);
     if (s.includes("TUGRA_IP_APPRUN")) return this.appRunOut(s);
     if (s.includes("TUGRA_DBSPEC")) return this.dbSpecOut(s);
     if (s.includes("TUGRA_DBLOGIN")) return this.dbLoginOut(s);
@@ -765,6 +771,20 @@ export class Box implements InPlaceWorld {
     return out.join("\n");
   }
 
+  /** The variables of Coolify's container that a read asked for by name (`TUGRA_IP_APPENV`), JSON-quoted and base64 like the host script prints them. */
+  private appEnvOut(s: string): string {
+    const id = /TUGRA_IP_APPENV\|([0-9a-f]{64})\|absent/.exec(s)?.[1] ?? "";
+    const names = [...(/\{\{if eq \$k ([^}]*)\}\}/.exec(s)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    this.envValueReads.push(names);
+    const a = this.apps.find((x) => x.ctrId === id);
+    if (!a || !this.ctrs.get(id)) return `TUGRA_IP_APPENV|${id}|absent`;
+    const env = a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`];
+    const out = [`TUGRA_IP_APPENV|${id}|present`];
+    for (const e of env) if (names.includes(e.slice(0, e.indexOf("=")))) out.push(`TUGRA_IP_APPENV|${id}|v|${Buffer.from(JSON.stringify(e)).toString("base64")}`);
+    out.push(`TUGRA_IP_APPENV|${id}|end`);
+    return out.join("\n");
+  }
+
   /** How app containers run (`TUGRA_IP_APPRUN`): Config without env, HostConfig, image Config, salted env hashes and mounts, as the host script prints them. */
   private appRunOut(s: string): string {
     const salt = /^S='([0-9a-f]{32})'$/m.exec(s)?.[1] ?? "";
@@ -815,7 +835,9 @@ export class Box implements InPlaceWorld {
         const d = this.tugraAppDrift.get(a.appId) ?? {};
         // the record holds the app's own variables; Coolify's runtime variables come only from the carry, as docker run would add them
         const carryEnv = carried ? ((this.appCarry.get(a.appId) as { env?: string[] } | undefined)?.env ?? []) : [];
-        const env = d.env ?? [...c.env.filter((e) => !CARRY_ENV_NAMES.includes(e.slice(0, e.indexOf("=")))), ...carryEnv];
+        const rec = this.appEnv.get(a.appId);
+        // a record that was set (or written by the takeover) is what docker run gets, plus the carry's variables where the record has no such name
+        const env = d.env ?? (rec ? [...Object.entries(rec).map(([k, v]) => `${k}=${v}`), ...carryEnv.filter((e) => !(e.slice(0, e.indexOf("=")) in rec))] : [...c.env.filter((e) => !CARRY_ENV_NAMES.includes(e.slice(0, e.indexOf("=")))), ...carryEnv]);
         const host: Record<string, unknown> = { ...(d.host ?? (carried ? c.host : {})), NetworkMode: "tugra-proxy", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } };
         const mounts = (a.mounts ?? []).map((x) => (x.type === "volume" && x.rw ? { ...x, source: this.aliasOf(a, x.source) } : x));
         emit(m[1], "f".repeat(64), `tugra_${a.appId}:adopted`, env, host, d.aliases ?? c.aliases.filter((x) => x !== a.ctrName), mounts);
@@ -1097,6 +1119,22 @@ export class Box implements InPlaceWorld {
   async stopDatabase(_u: string, id: string): Promise<void> {
     this.tugraDbRunning.delete(id);
     this.events.push(`tugra-db:stop:${id}`);
+  }
+  async appEnvMap(appId: string): Promise<Record<string, string> | null> {
+    const rec = this.appEnv.get(appId);
+    if (rec) return { ...rec };
+    const a = this.apps.find((x) => x.appId === appId);
+    if (!a) return null;
+    const env = a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`];
+    return Object.fromEntries(env.filter((e) => !CARRY_ENV_NAMES.includes(e.slice(0, e.indexOf("=")))).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+  }
+  async carryAppEnv(_u: string, appId: string, vars: Readonly<Record<string, string>>): Promise<"set" | "same" | "refused"> {
+    if (this.failAppEnv.has(appId)) return "refused";
+    const have = (await this.appEnvMap(appId)) ?? {};
+    if (Object.keys(vars).every((k) => have[k] === vars[k])) return "same";
+    this.appEnv.set(appId, { ...have, ...vars });
+    this.events.push(`app-env:${appId}:${Object.keys(vars).sort().join(",")}`);
+    return "set";
   }
   async appMentions(appId: string): Promise<boolean | null> {
     return this.mentionsUnreadable.has(appId) ? null : this.mentions.has(appId);

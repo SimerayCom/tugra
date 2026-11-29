@@ -24,6 +24,8 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   containerPrefix?: string;
   /** Git commit Coolify built (hex), when the app is git-based; carried onto the adopted deployment. */
   commitSha: string | null;
+  /** Names of variables of Coolify's container whose value in the Tugra app differs only because the env remap rewrote a database host there (the one allowed difference). */
+  envKept?: string[];
   /** The container Coolify runs for it, recorded with its identity; null when none runs (nothing to take over). */
   container: { id: string; name: string; image: string; restart: InPlaceRestartPolicy; imageId: string; repoDigests?: string[]; imageVersion?: string } | null;
   /** Mounts Coolify's container had that the Tugra app must see: its volume aliases and the bind mounts. */
@@ -408,6 +410,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}), ...(i.login ? { login: i.login } : {}), ...(i.spec ? { spec: i.spec } : {}) } : {}),
     ...(i.kind === "service" ? { kind: i.kind, members: memberViews(i.members ?? []) } : {}),
     ...(i.kind !== "database" && i.kind !== "service" && i.spec ? { spec: i.spec } : {}),
+    ...(i.envCarried?.length ? { envCarried: i.envCarried } : {}),
     buildMode: i.buildMode,
     ...(i.state === "skipped" ? { skipped: true } : {}),
     ...(i.exclusive ? { exclusive: true } : {}),

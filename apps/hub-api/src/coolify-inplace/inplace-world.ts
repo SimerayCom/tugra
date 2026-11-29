@@ -177,6 +177,17 @@ export interface InPlaceWorld {
    */
   alignAppRunCarry?(userId: string, appId: string, carry: AppRunCarry): Promise<"set" | "same" | "refused">;
   /**
+   * The app's own environment as a map, read into memory only (the values are compared with what Coolify's container runs and never returned
+   * to a caller, logged or put in a parameter); `null` when it cannot be read. OPTIONAL: a world without it carries no variables of Coolify's.
+   */
+  appEnvMap?(appId: string): Promise<Record<string, string> | null>;
+  /**
+   * Add these variables (name -> Coolify's exact value) to the app's encrypted environment, replacing a name it already has, keeping every other
+   * variable and its flags. `set` when something was written, `same` when the app already had every one, `refused` when the app cannot take them
+   * (the environment could not be written). Values are never logged or audited by the implementation. OPTIONAL.
+   */
+  carryAppEnv?(userId: string, appId: string, vars: Readonly<Record<string, string>>): Promise<"set" | "same" | "refused">;
+  /**
    * An import made before the move carried what Coolify runs (the basic-auth gate, resource limits, published ports, health check, run options,
    * deploy hooks, host-name aliases) lacks it on its apps and databases. Set those, through the run's source session, before anything of Coolify's
    * is stopped; a resource that already has them (or an import made by this release) is not touched. OPTIONAL: a world without it carries nothing.
