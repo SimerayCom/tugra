@@ -24,6 +24,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (checked at the switch, removed on give-back), and the cleanup pins any such volume before it removes Coolify's containers, or removes
   nothing. A digest-pinned database image already on the server is no longer pulled at start, an app started at the switch is waited for
   before its domains are judged, and Try again after a database login failure reads the login again.
+- **A public database's proxy is found as Coolify really runs it.** Coolify starts `<uuid>-proxy` from a compose file with no labels, so it
+  was never matched: the proxy kept its port and Tugra's database could not start on it. It is now matched by its exact name, stopped with
+  the apps, kept stopped by the guard (which no longer looks only at labelled containers) and started again on give-back.
+- **Big servers are read in full.** The list of every container and volume on the server is taken once and read in pages checked against
+  its size and checksum, so a server with many containers is no longer refused as unreadable, at the switch or by the Coolify cleanup. When
+  it really cannot be read, the cleanup says so instead of asking for an agent update.
+- **The review says what Tugra could not see.** A database whose connected clients could not be read is named (an app that reaches it by
+  the server's address would not be found), and every app tested next to Coolify's copy is named: a scheduler or queue inside the app that
+  no variable name gives away runs twice until the switch.
+- **A container Coolify replaces in the middle of the switch no longer keeps the others stopped.** The put-back starts every Coolify
+  container that is still there and names the one that is gone; the give-back finishes once Coolify runs it again. After Tugra took the
+  ports, nothing is touched and the page names it.
+- **Not yet covered** (named here so nothing is silent): a project- or campaign-scoped COPY run still does not check live database sessions
+  before its final dump, and does not refuse a scope that splits an app from its database; Coolify's ServerCheckJob may restart Coolify's
+  proxy after a switch, which only the existing port watch notices; a left-out app that serves a domain is a review line the
+  owner accepts, and previews or other routed apps outside the move block the switch by name rather than offering a one-click choice; a
+  database image pinned only by tag is still pulled inside the switch window; without a Coolify API token a database Coolify backs up is
+  only warned about, not blocked; the guard and its state volume stay on the server after a finished move, on purpose, for as long as
+  Coolify may still deploy to it.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup
