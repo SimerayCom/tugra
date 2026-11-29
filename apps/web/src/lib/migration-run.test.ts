@@ -137,6 +137,9 @@ describe("codes and params", () => {
   });
   it("localizes a known code", () => {
     expect(codeText(t, "run.ponr.reached")).toBe("Point of no return reached.");
+    // a run's failure carries its code only: a sentence with a detail slot is said without the empty slot
+    expect(codeText(t, "deploy-dark.inplace-refused")).toBe("The takeover could not start on this server.");
+    expect(codeText(t, "deploy-dark.inplace-refused", { reason: "x" })).toBe("The takeover could not start on this server (x).");
     expect(codeText(t, "step.failed")).toBe("Step failed.");
   });
   it("says in plain words that a server was imported before, what a refusal to use that import asks for, and never prints a machine code", () => {

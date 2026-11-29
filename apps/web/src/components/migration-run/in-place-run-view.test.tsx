@@ -377,3 +377,26 @@ describe("the one card of an in-place run", () => {
     expect(screen.getByText("Moved", { selector: "h2" })).toBeTruthy();
   });
 });
+
+describe("a test that needs the owner is fixed on the run's own card", () => {
+  const allowed = { start: false, pause: false, resume: false, abort: true, cleanup: false, reverse: false, decommission: false, setInputs: true, sourceSession: true };
+  it("a missing consent for the run's session shows the card to give it, right under the failure", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(
+      inPlaceRun({ status: "FAILED", currentStep: "DEPLOY_DARK", allowed, nextAction: { kind: "failed", stepKey: "DEPLOY_DARK", code: "deploy-dark.inplace-carry-consent", since: "2026-11-16T10:00:00.000Z" } }),
+    );
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:web", name: "web" })] }));
+    vi.spyOn(api, "listServers").mockResolvedValue([{ id: "host1", name: "Coolify host", teamId: "t9", status: "ONLINE" }] as never);
+    const consent = vi.spyOn(api, "getMigrationRunSecretsConsent").mockResolvedValue({ applies: true, standing: false, classes: [], sessionId: "s1", serverId: "host1" });
+    wrap();
+    expect(await screen.findByTestId("run-consent")).toBeTruthy();
+    expect(consent).toHaveBeenCalled();
+  });
+  it("an ended session after a failed test offers the reconnect, also while the session row still says active", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(
+      inPlaceRun({ status: "FAILED", currentStep: "DEPLOY_DARK", allowed, sourceSession: { state: "active", viaAgent: true } as never, nextAction: { kind: "failed", stepKey: "DEPLOY_DARK", code: "deploy-dark.inplace-carry-session", since: "2026-11-16T10:00:00.000Z" } }),
+    );
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:web", name: "web" })] }));
+    wrap();
+    expect(await screen.findByTestId("agent-session-reconnect")).toBeTruthy();
+  });
+});

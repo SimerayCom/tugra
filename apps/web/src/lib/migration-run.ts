@@ -369,7 +369,8 @@ export function codeText(t: T, code: string, params?: MigrationRunParams | null)
   if (typeof params?.risk === "string") vars.risk = riskWord(t, params.risk);
   if (typeof params?.conflict === "string") vars.conflict = conflictWord(t, params.conflict);
   const text = t(key, vars);
-  if (text !== key) return text;
+  // a sentence whose detail did not come with the code (a run's failure carries the code only): said without the empty "({reason})"
+  if (text !== key) return text.replace(/\s*\(\{[A-Za-z_]+\}\)/g, "").replace(/\{[A-Za-z_]+\}/g, "").trim();
   const extra = Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(", ");
   return t("migrationRun.codes.unknown", { code: humanizeCode(code), params: extra ? ` (${extra})` : "" });
 }

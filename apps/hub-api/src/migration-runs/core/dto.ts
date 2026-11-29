@@ -608,7 +608,7 @@ export type SecretsConsentQuery = z.infer<typeof SecretsConsentQuerySchema>;
 
 /**
  * `GET /:id/secrets-consent`: does the owner's consent for reading Coolify's secret values stand for the import session this run uses? `applies` is
- * false when the session has no such consent to give (a token session, an in-place run, a session that ended). When it applies and does not stand,
+ * false when the session has no such consent to give (a token session, a session that ended). When it applies and does not stand,
  * the run refuses to start (`consent-required`) and its IMPORT step waits for it. `serverId` is the Tugra server whose agent reads Coolify (the name
  * the owner types to allow it). Classes only: never a value or a key.
  */

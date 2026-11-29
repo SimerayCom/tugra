@@ -16,6 +16,7 @@ import { GateChecks } from "./gate-checks";
 import { GiveBackButton } from "./give-back";
 import { InPlaceApproval } from "./in-place-approval";
 import { useRunInPlace } from "./in-place-card";
+import { RunConsentPanel, useRunConsent } from "./run-consent";
 import { OperatorTools } from "./operator-tools";
 import { SourceSessionForm } from "./source-session-card";
 import { useRunPlumbing } from "./use-run-actions";
@@ -52,6 +53,12 @@ function DoneBody({ run }: { run: MigrationRunView }) {
   );
 }
 
+/** The test re-reads Coolify through the run's own session and needs the owner's consent for that session: the card to give it, right here. */
+function InPlaceConsent({ run }: { run: MigrationRunView }) {
+  const q = useRunConsent(run, { enabled: true });
+  return <RunConsentPanel run={run} consent={q.data} onChanged={() => void q.refetch()} />;
+}
+
 /**
  * The one card of an in-place run page: what is happening now or what is needed from the owner, in one heading, one sentence and at most
  * one primary button (Try again, Take over, Resume). Giving Coolify back is always the quiet second button. The technical kind label
@@ -75,6 +82,10 @@ export function InPlaceNextCard({ run }: { run: MigrationRunView }) {
   const busy = !queued && (na.kind === "engine" || (na.kind === "none" && run.status === "RUNNING"));
   const { onStart, pending: starting } = useStartRun(run);
   const serverHref = `/servers/${run.targetServerId}`;
+  // a step that failed because the run's Coolify session ended, or its consent for secret values is missing: the way to fix it is on this card
+  const failedCode = na.kind === "failed" ? (na.code ?? "") : "";
+  const needsSession = failedCode.endsWith("inplace-carry-session");
+  const needsConsent = failedCode.endsWith("inplace-carry-consent");
 
   return (
     <SectionCard style={{ marginBottom: 0 }}>
@@ -141,7 +152,8 @@ export function InPlaceNextCard({ run }: { run: MigrationRunView }) {
               </>
             )}
 
-            {run.allowed.sourceSession && (na.kind === "session" || (run.sourceSession != null && run.sourceSession.state !== "active")) && (run.sourceSession?.viaAgent === true && !run.dryRun ? <AgentSessionReconnect runId={run.id} /> : <SourceSessionForm runId={run.id} />)}
+            {run.allowed.sourceSession && (na.kind === "session" || needsSession || (run.sourceSession != null && run.sourceSession.state !== "active")) && (run.sourceSession?.viaAgent === true && !run.dryRun ? <AgentSessionReconnect runId={run.id} /> : <SourceSessionForm runId={run.id} />)}
+            {needsConsent && <InPlaceConsent run={run} />}
 
             {na.kind === "paused" && run.allowed.resume && (
               <div>

@@ -82,6 +82,13 @@ describe("what the run page asks: does the consent stand for the session this ru
     expect(w.port.consentCalls.at(-1)).toEqual({ sessionId: "s2" });
   });
 
+  it("answers for an in-place run too: its test re-reads Coolify with the consent of its own session, so the run page can ask for it", async () => {
+    const w = new RunWorld();
+    w.port.consent = standing(false);
+    const v = await w.service.create(ACTOR, w.createBody({ topology: "swap-proxy", mode: "takeover", dryRun: false }), { inPlace: true });
+    expect(await w.service.secretsConsent(ACTOR, v.id, {})).toEqual({ applies: true, standing: false, classes: ["env", "db_credentials"], sessionId: "s1", serverId: "srv-coolify" });
+  });
+
   it("does not apply to a session that is gone or to another source's session", async () => {
     const w = new RunWorld();
     w.port.consent = standing(true);

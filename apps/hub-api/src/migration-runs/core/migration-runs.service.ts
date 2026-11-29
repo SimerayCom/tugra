@@ -527,7 +527,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
   async secretsConsent(actor: RunActor, id: string, query: SecretsConsentQuery): Promise<SecretsConsentResult> {
     const run = await this.load(actor, id);
     const none: SecretsConsentResult = { applies: false, standing: false, classes: [], sessionId: null, serverId: null };
-    if (run.inPlace || !this.imp.consentState) return none;
+    // an in-place run asks too: its test re-reads Coolify (the carry of an earlier import) with the consent of its own session
+    if (!this.imp.consentState) return none;
     const sessionId = query.sessionId ?? run.sessionId;
     const session = sessionId ? await this.env.session(actor.userId, sessionId).catch(() => null) : null;
     if (!session || session.sourceKind !== run.sourceKind) return none;

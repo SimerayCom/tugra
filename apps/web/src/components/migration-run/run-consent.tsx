@@ -23,7 +23,7 @@ export function useRunConsent(run: MigrationRunView, opts: { enabled: boolean; s
   return useQuery<MigrationRunSecretsConsent>({
     queryKey: consentQueryKey(run.id, sessionId),
     queryFn: () => api.getMigrationRunSecretsConsent(run.id, sessionId ?? undefined),
-    enabled: opts.enabled && !run.inPlace,
+    enabled: opts.enabled,
     refetchInterval: POLL_MS,
     refetchOnWindowFocus: true,
     retry: false,
