@@ -2,15 +2,14 @@
 
 import type { TakeoverCoolifySideView, TakeoverStatus } from "@tugra/shared";
 import { useT } from "../../i18n/provider";
-import { BOX_WHY_KEY } from "../../lib/migration-run";
+import { boxWhyKey } from "../../lib/migration-run";
 
 /** The statuses in which Tugra's switch has given everything back: a setting still listed as switched off has to be turned back on in Coolify. */
 const BACK: ReadonlySet<TakeoverStatus> = new Set<TakeoverStatus>(["GIVEN_BACK"]);
 
 /** One line of a box finding, said with the server's own names (the hub sends a fixed reason and a name, never a value). */
 function boxLine(t: ReturnType<typeof useT>, b: { name: string; reason: string }): string {
-  const key = BOX_WHY_KEY[b.reason] ?? BOX_WHY_KEY.unreadable;
-  return t(key, { name: b.name || "-" });
+  return t(boxWhyKey(b.reason, b.name), { name: b.name || "-" });
 }
 
 /**

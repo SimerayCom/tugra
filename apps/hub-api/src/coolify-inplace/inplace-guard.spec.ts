@@ -14,6 +14,7 @@ import {
   holdersOf,
   itemOfCtr,
   parseBoxCensus,
+  parseBoxCensusWhy,
   parseCensusHead,
   parseDbClients,
   parseGuardRead,
@@ -21,6 +22,7 @@ import {
   pinName,
   portHolders,
   readBoxCensus,
+  readBoxCensusReport,
   strandedCoolify,
 } from "./inplace-guard";
 
@@ -250,5 +252,136 @@ describe("the census of a big box", () => {
     expect(bash("ls /tmp/tugra-census-00000000000000a[def] 2>/dev/null || echo none").trim()).toBe("none");
     expect(parseCensusHead("TUGRA_IP_BOXS|FAIL")).toBeNull();
     expect(parseCensusHead(`TUGRA_IP_BOXS|10|${"0".repeat(64)}`)).toBeNull();
+  });
+});
+
+describe("the census of a box that moves while it is read", () => {
+  const bash = (script: string, env: NodeJS.ProcessEnv = process.env): string => execFileSync("bash", ["-c", script], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env });
+  const id = (n: number): string => n.toString(16).padStart(64, "0");
+  const line = (n: number): string => `printf 'TUGRA_IP_BOX|${id(n)}|/ctr-${n}|true|img:1|no|true|application||true|\\n'; printf 'TUGRA_IP_BOXN|${id(n)}|coolify|10.0.0.${n}|\\n'`;
+  /** A fake docker: `ps` lists the ids of PS (one list per call number, the last repeats); `inspect` prints the lines of the ids it knows, and fails on ids in GONE (no such object) or BROKEN (an error). */
+  const fake = (o: { ps: number[][]; gone?: number[]; broken?: number[]; dir: string }): string => {
+    const lists = o.ps.map((l, i) => `    ${i + 1}) ${l.map((n) => `echo ${id(n)};`).join(" ")} ;;`).join("\n");
+    const last = o.ps.length;
+    const known = [...new Set(o.ps.flat())];
+    const inspectCases = known.map((n) => `        ${id(n)}) ${(o.gone ?? []).includes(n) ? `echo "Error: No such object: ${id(n)}" >&2; bad=1` : (o.broken ?? []).includes(n) ? `echo "Error response from daemon: permission denied reading ${id(n)}" >&2; bad=1` : line(n)} ;;`).join("\n");
+    return [
+      `D=${JSON.stringify(o.dir)}`,
+      "sleep() { :; }",
+      "docker() {",
+      '  case "$1" in',
+      "    ps) n=$(cat $D/ps 2>/dev/null || echo 0); n=$((n+1)); echo $n > $D/ps; [ $n -gt " + last + " ] && n=" + last + ";",
+      '        case $n in',
+      lists,
+      "        esac ;;",
+      '    inspect) f="$3"; case "$f" in *"join "*) echo "template parsing error: template: :1:643: executing \\"\\" at <$s.Aliases>: wrong type for value; expected []string; got interface {}" >&2; return 1 ;; esac',
+      "      shift 3; bad=0; for i in \"$@\"; do case $i in",
+      inspectCases,
+      "      esac; done; return $bad ;;",
+      "    volume) case \"$2\" in ls) echo vol-a ;; inspect) echo 'TUGRA_IP_BOXV|vol-a|/var/lib/docker/volumes/vol-a/_data|' ;; esac ;;",
+      "  esac",
+      "}",
+      "",
+    ].join("\n");
+  };
+  const tmp = (): string => bash("mktemp -d").trim();
+
+  it("reads aliases without `join` (a network whose Aliases is null or not a []string made the whole template fail on a real box)", async () => {
+    const script = buildBoxCensusScript("0000000000000a01");
+    expect(script).not.toMatch(/\{\{\s*join/);
+    expect(script).toContain("{{range $i, $a := $s.Aliases}}{{if $i}},{{end}}{{$a}}{{end}}");
+    const d = tmp();
+    // the fake docker answers a `join` template like the real one did, and a null alias list with an empty field
+    const census = await readBoxCensus(async (s) => bash(`${fake({ ps: [[1, 2]], dir: d })}\n${s}`), "0000000000000a01");
+    expect(census?.ctrs.map((c) => c.name)).toEqual(["ctr-1", "ctr-2"]);
+    expect(census?.ctrs[0].nets).toEqual([{ net: "coolify", ip: "10.0.0.1", aliases: [] }]);
+    // and the old template really does fail with it
+    const old = bash(`${fake({ ps: [[1]], dir: d })}\ndocker inspect -f '{{join $s.Aliases ","}}' x 2>&1; true`);
+    expect(old).toContain("wrong type for value; expected []string");
+  });
+
+  it("a container that vanishes between ps and inspect is skipped (the rest of the box is read)", async () => {
+    const d = tmp();
+    const docker = fake({ ps: [[1, 2, 3], [1, 3]], gone: [2], dir: d });
+    const r = await readBoxCensusReport(async (s) => bash(`${docker}\n${s}`), "0000000000000a02");
+    expect(r.why).toBe("");
+    expect(r.census?.ctrs.map((c) => c.name)).toEqual(["ctr-1", "ctr-3"]);
+    expect(bash(`ls /tmp/tugra-census-0000000000000a02* 2>/dev/null || echo none`).trim()).toBe("none");
+  });
+
+  it("a container that is still listed and cannot be inspected is a named failure, after three tries", async () => {
+    const d = tmp();
+    const docker = fake({ ps: [[1, 2, 3]], broken: [2], dir: d });
+    const r = await readBoxCensusReport(async (s) => bash(`${docker}\n${s}`), "0000000000000a03");
+    expect(r.census).toBeNull();
+    expect(r.why).toMatch(/^inspect: Error response from daemon: permission denied reading \.\.\./);
+    expect(bash(`cat ${d}/ps`).trim()).toBe("6"); // per attempt: the listing, then the re-listing of the failing container
+    expect(r.why).not.toContain("|");
+  });
+
+  it("a snapshot that fails once is tried again", async () => {
+    const d = tmp();
+    // the first listing of the box fails (a daemon hiccup), the next works
+    const docker = `${fake({ ps: [[1, 2]], dir: d })}\n_o=$(declare -f docker); eval "_o$_o"\ndocker() { if [ "$1" = ps ] && [ ! -f ${d}/hiccup ]; then touch ${d}/hiccup; echo "Error response from daemon: hiccup" >&2; return 1; fi; _odocker "$@"; }`;
+    const r = await readBoxCensusReport(async (s) => bash(`${docker}\n${s}`), "0000000000000a04");
+    expect(r.why).toBe("");
+    expect(r.census?.ctrs).toHaveLength(2);
+  });
+
+  it("names the part when ps, the volume list or the volume inspect fails", async () => {
+    const d = tmp();
+    const base = fake({ ps: [[1]], dir: d });
+    const ps = await readBoxCensusReport(async (s) => bash(`${base}\n_o=$(declare -f docker); eval "_o$_o"\ndocker() { [ "$1" = ps ] && { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; return 1; }; _odocker "$@"; }\n${s}`), "0000000000000a05");
+    expect(ps.why).toBe("ps: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?");
+    const vl = await readBoxCensusReport(async (s) => bash(`${base}\n_o=$(declare -f docker); eval "_o$_o"\ndocker() { [ "$1" = volume ] && [ "$2" = ls ] && { echo "volume list failed" >&2; return 1; }; _odocker "$@"; }\n${s}`), "0000000000000a06");
+    expect(vl.why).toBe("volume-ls: volume list failed");
+    const vi = await readBoxCensusReport(async (s) => bash(`${base}\n_o=$(declare -f docker); eval "_o$_o"\ndocker() { [ "$1" = volume ] && [ "$2" = inspect ] && { echo "boom user:secretpassword@host" >&2; return 1; }; _odocker "$@"; }\n${s}`), "0000000000000a07");
+    expect(vi.why).toBe("volume-inspect: boom user:secretpassword@host");
+  });
+
+  it("masks a url login and long token-like runs in a docker error", async () => {
+    const d = tmp();
+    const base = fake({ ps: [[1]], dir: d });
+    const r = await readBoxCensusReport(async (s) => bash(`${base}\n_o=$(declare -f docker); eval "_o$_o"\ndocker() { [ "$1" = ps ] && { echo "pull https://user:hunter2@registry.example.com failed token=abcdefghijklmnopqrstuvwxyz0123456789" >&2; return 1; }; _odocker "$@"; }\n${s}`), "0000000000000a08");
+    expect(r.why).toBe("ps: pull https://...@registry.example.com failed ...");
+    expect(r.why).not.toContain("hunter2");
+  });
+
+  it("with no sha256 tool on the server the failure is named (checksum), never a silent null", async () => {
+    const d = tmp();
+    const bin = tmp();
+    for (const t of ["bash", "tr", "wc", "head", "tail", "sed", "cat", "rm", "find", "base64", "touch", "cut"]) bash(`p=$(command -v ${t}) && ln -s "$p" ${bin}/${t}`);
+    const r = await readBoxCensusReport(async (s) => bash(`${fake({ ps: [[1]], dir: d })}\n${s}`, { ...process.env, PATH: bin }), "0000000000000a09");
+    expect(r.census).toBeNull();
+    expect(r.why).toMatch(/^checksum: /);
+  });
+
+  it("a big census stays well under the agent's 64 KiB cap in bytes, page by page, with the box moving in between", async () => {
+    const d = tmp();
+    const all = Array.from({ length: 300 }, (_, i) => i + 1);
+    const docker = fake({ ps: [all, all.filter((n) => n !== 17)], gone: [17], dir: d });
+    const sizes: number[] = [];
+    const r = await readBoxCensusReport(async (s) => {
+      const out = bash(`${docker}\n${s}`);
+      sizes.push(Buffer.byteLength(out, "utf8"));
+      return out;
+    }, "0000000000000a0a");
+    expect(r.why).toBe("");
+    expect(r.census?.ctrs).toHaveLength(299);
+    expect(sizes.length).toBeGreaterThan(2);
+    expect(Math.max(...sizes)).toBeLessThan(60 * 1024);
+  });
+
+  it("a census output that is cut, empty or has no marker says so", async () => {
+    expect((await readBoxCensusReport(async () => `x${"y".repeat(10)}\n…(truncated)`)).why).toMatch(/^head: the output was cut/);
+    expect((await readBoxCensusReport(async () => null, "0000000000000a0b", () => "the agent is offline")).why).toBe("head: the agent is offline");
+    expect((await readBoxCensusReport(async () => "docker: command not found")).why).toBe("head: unexpected output (docker: command not found)");
+    expect((await readBoxCensusReport(async () => "TUGRA_IP_BOXF|size|wc did not give a size")).why).toBe("size: wc did not give a size");
+  });
+
+  it("a container line that cannot be read names the container", () => {
+    const bad = parseBoxCensusWhy(`TUGRA_IP_BOX|${H("a")}|/x|true\nTUGRA_IP_BOX_END`);
+    expect(bad.census).toBeNull();
+    expect(bad.why).toMatch(/4 fields instead of 11/);
   });
 });

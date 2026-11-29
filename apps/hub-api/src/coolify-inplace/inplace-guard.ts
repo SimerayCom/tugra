@@ -29,6 +29,7 @@ export const GUARD_MARK = {
   net: "TUGRA_IP_BOXN",
   vol: "TUGRA_IP_BOXV",
   end: "TUGRA_IP_BOX_END",
+  fail: "TUGRA_IP_BOXF",
   size: "TUGRA_IP_BOXS",
   body: "TUGRA_IP_BOXB",
   bodyEnd: "TUGRA_IP_BOXB_END",
@@ -102,6 +103,43 @@ const censusFile = (token: string): string => {
   return `/tmp/tugra-census-${token}`;
 };
 
+/** A first line of docker's or the shell's own error text, made safe to carry: printable ASCII, no `|`, long token-like runs and the user part of a URL masked, at most 160 characters. */
+export function cleanDetail(text: string, max = 160): string {
+  const first = text.split(/\r?\n/).find((l) => /\S/.test(l)) ?? "";
+  return first
+    .replace(/[^ -{}~]/g, " ")
+    .replace(/:\/\/[^/ @]*@/g, "://...@")
+    .replace(/[A-Za-z0-9+=_-]{24,}/g, "...")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+/** The parts of the census read that can fail, as the script and the hub name them. */
+export const CENSUS_PARTS = ["ps", "inspect", "volume-ls", "volume-inspect", "write", "size", "checksum", "page"] as const;
+
+/**
+ * Shell helpers both census scripts use (bash). `errline FILE` prints the first non-empty line of an error file, sanitized like {@link cleanDetail}
+ * (only sed/tr/head, which the agent image has); `b64` base64-encodes stdin on one line with `base64`, else `openssl`; `sum256` prints the sha256
+ * of stdin with `sha256sum`, else `shasum`, else `openssl`. Each returns 127 when no tool is there, so the caller can name the part.
+ */
+function shellHelpers(): string[] {
+  return [
+    "errline() {",
+    `  sed -n '/[^[:space:]]/{p;q;}' "$1" 2>/dev/null | LC_ALL=C tr -c ' -{}~' ' ' | sed -e 's,://[^/ @]*@,://...@,g' -e 's/[A-Za-z0-9+=_-]\\{24,\\}/.../g' | head -c 160`,
+    "}",
+    "b64() {",
+    "  if command -v base64 >/dev/null 2>&1; then base64 | tr -d '\\n'; elif command -v openssl >/dev/null 2>&1; then openssl base64 -A; else return 127; fi",
+    "}",
+    "sum256() {",
+    "  if command -v sha256sum >/dev/null 2>&1; then sha256sum | { read -r h _; printf '%s' \"$h\"; }",
+    "  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 | { read -r h _; printf '%s' \"$h\"; }",
+    "  elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 -r | { read -r h _; printf '%s' \"$h\"; }",
+    "  else return 127; fi",
+    "}",
+  ];
+}
+
 /**
  * Read-only: every container of the server (any state) and every volume. Names, ids, labels the takeover needs (never all of them), mounts,
  * published host ports, network addresses and aliases. No environment, no command line.
@@ -109,6 +147,11 @@ const censusFile = (token: string): string => {
  * A box with many containers prints more than one command may return (each container is about a kilobyte), so the census is written once to a
  * snapshot file (plain ASCII) and the script prints its size and sha256. A small one rides along as base64; a larger one is read page by page
  * ({@link buildBoxCensusPageScript}) and checked against the size and the checksum, so a cut read is never taken for the box.
+ *
+ * It tolerates a box that moves while it is read: a container or volume that is listed and gone a moment later (a `--rm` helper, a deploy) is
+ * skipped; one that is still there and cannot be inspected is a failure. A failed snapshot is tried again, up to three times. When it still
+ * fails the script prints `TUGRA_IP_BOXF|<part>|<first line of the error>` (part: ps, inspect, volume-ls, volume-inspect, write, size,
+ * checksum, page), so the page can say why. Templates never use `join` (it rejects a null or untyped list): aliases are ranged over.
  */
 export function buildBoxCensusScript(token: string): string {
   const M = GUARD_MARK;
@@ -118,42 +161,91 @@ export function buildBoxCensusScript(token: string): string {
     `${M.box}|{{.Id}}|{{.Name}}|{{.State.Running}}|{{.Config.Image}}|{{.HostConfig.RestartPolicy.Name}}|${label("coolify.managed")}|${label("coolify.type")}|${label("coolify.pullRequestId")}|${label("traefik.enable")}|{{if index .Config.Labels "caddy_0"}}caddy{{end}}{{"\\n"}}`,
     `{{range .Mounts}}${M.mount}|{{$.Id}}|{{.Type}}|{{.Name}}|{{.Source}}|{{.RW}}{{"\\n"}}{{end}}`,
     `{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}${M.port}|{{$.Id}}|{{.HostPort}}{{"\\n"}}{{end}}{{end}}`,
-    `{{range $n, $s := .NetworkSettings.Networks}}${M.net}|{{$.Id}}|{{$n}}|{{$s.IPAddress}}|{{join $s.Aliases ","}}{{"\\n"}}{{end}}`,
+    `{{range $n, $s := .NetworkSettings.Networks}}${M.net}|{{$.Id}}|{{$n}}|{{$s.IPAddress}}|{{range $i, $a := $s.Aliases}}{{if $i}},{{end}}{{$a}}{{end}}{{"\\n"}}{{end}}`,
   ].join("");
+  const volFmt = `${M.vol}|{{.Name}}|{{.Mountpoint}}|{{index .Options "device"}}`;
   return [
     "set -u",
+    "set -f",
     "umask 077",
     // a snapshot an earlier read left behind (the hub stopped half way) is not kept for long
     "find /tmp -maxdepth 1 -name 'tugra-census-*' -mmin +30 -exec rm -f {} + 2>/dev/null",
     `F=${F}`,
-    "snap() {",
-    `  ids=$(docker ps -aq --no-trunc 2>/dev/null) || { echo "${M.box}|FAIL"; return 0; }`,
-    `  if [ -n "$ids" ]; then docker inspect -f '${ctrFmt}' $ids 2>/dev/null || { echo "${M.box}|FAIL"; return 0; }; fi`,
-    `  vols=$(docker volume ls -q 2>/dev/null) || { echo "${M.box}|FAIL"; return 0; }`,
-    `  if [ -n "$vols" ]; then docker volume inspect -f '${M.vol}|{{.Name}}|{{.Mountpoint}}|{{index .Options "device"}}' $vols 2>/dev/null || { echo "${M.box}|FAIL"; return 0; }; fi`,
-    `  echo ${M.end}`,
+    'R="$F.raw"; E="$F.err"; P="$F.part"',
+    `CF='${ctrFmt}'`,
+    `VF='${volFmt}'`,
+    'FP=""; FD=""',
+    ...shellHelpers(),
+    // the part that failed and the first line of why (an own text when the failure has no docker error)
+    'fail() { FP="$1"; if [ -n "${2:-}" ]; then FD="$2"; else FD=$(errline "$E"); fi; [ -n "$FD" ] || FD="no error text"; }',
+    // `inspect_all KIND FORMAT LIST-PART INSPECT-PART IDS...`: one inspect of all of them; when that fails, each alone, so one that vanished is skipped
+    "listing() { case \"$1\" in ctr) docker ps -aq --no-trunc 2>\"$E\" ;; vol) docker volume ls -q 2>\"$E\" ;; esac; }",
+    "inspect_one() { case \"$1\" in ctr) docker inspect -f \"$CF\" \"$2\" ;; vol) docker volume inspect -f \"$VF\" \"$2\" ;; esac; }",
+    "inspect_all() {",
+    '  kind="$1"; lpart="$2"; ipart="$3"; shift 3',
+    "  [ $# -gt 0 ] || return 0",
+    '  if [ "$kind" = ctr ]; then docker inspect -f "$CF" "$@" >"$P" 2>"$E"; else docker volume inspect -f "$VF" "$@" >"$P" 2>"$E"; fi && { cat "$P" >> "$R"; return 0; }',
+    "  for id in \"$@\"; do",
+    '    if inspect_one "$kind" "$id" >"$P" 2>"$E"; then cat "$P" >> "$R"; continue; fi',
+    '    msg=$(errline "$E")',
+    '    now=$(listing "$kind") || { fail "$lpart"; return 1; }',
+    "    case \"",
+    '$now',
+    '" in *"',
+    '$id',
+    '"*) fail "$ipart" "$msg"; return 1 ;; esac',
+    "  done",
+    "  return 0",
     "}",
-    `snap | LC_ALL=C tr -c '\\n -~' '?' > "$F" || { rm -f "$F"; echo "${M.size}|FAIL"; exit 0; }`,
-    `SZ=$(wc -c < "$F" | tr -d ' ')`,
-    `SUM=$(sha256sum < "$F" | cut -d' ' -f1)`,
+    "attempt() {",
+    '  FP=""; FD=""',
+    '  : > "$R" 2>"$E" || { fail write; return 1; }',
+    '  ids=$(listing ctr) || { fail ps; return 1; }',
+    '  inspect_all ctr ps inspect $ids || return 1',
+    '  vols=$(listing vol) || { fail volume-ls; return 1; }',
+    '  inspect_all vol volume-ls volume-inspect $vols || return 1',
+    `  echo ${M.end} >> "$R" 2>"$E" || { fail write; return 1; }`,
+    `  LC_ALL=C tr -c '\\n -~' '?' < "$R" > "$F" 2>"$E" || { fail write; return 1; }`,
+    "  return 0",
+    "}",
+    "n=0; ok=0",
+    "while [ $n -lt 3 ]; do",
+    "  n=$((n+1))",
+    "  if attempt; then ok=1; break; fi",
+    "  [ $n -lt 3 ] && sleep 1",
+    "done",
+    'if [ "$ok" -ne 1 ]; then rm -f "$F" "$R" "$P"; echo "' + M.fail + '|$FP|$FD"; rm -f "$E"; exit 0; fi',
+    'rm -f "$R" "$P"',
+    `SZ=$(wc -c < "$F" 2>"$E" | tr -d ' ')`,
+    'case "$SZ" in ""|*[!0-9]*) fail size "wc did not give a size"; rm -f "$F" "$E"; echo "' + M.fail + '|$FP|$FD"; exit 0 ;; esac',
+    "SUM=$(sum256 < \"$F\" 2>\"$E\")",
+    'case "$SUM" in ""|*[!0-9a-f]*) fail checksum "no sha256 tool worked (sha256sum, shasum, openssl)"; rm -f "$F" "$E"; echo "' + M.fail + '|$FP|$FD"; exit 0 ;; esac',
+    'if [ "${#SUM}" -ne 64 ]; then fail checksum "the sha256 was not 64 characters"; rm -f "$F" "$E"; echo "' + M.fail + '|$FP|$FD"; exit 0; fi',
     `echo "${M.size}|$SZ|$SUM"`,
-    `if [ "$SZ" -le ${CENSUS_CHUNK_BYTES} ]; then echo ${M.body}; base64 < "$F" | tr -d '\\n'; echo; echo ${M.bodyEnd}; rm -f "$F"; fi`,
+    `if [ "$SZ" -le ${CENSUS_CHUNK_BYTES} ]; then`,
+    '  B=$(b64 < "$F" 2>"$E") || B=""',
+    `  if [ -z "$B" ]; then fail page "base64 failed on the snapshot"; rm -f "$F" "$E"; echo "${M.fail}|$FP|$FD"; exit 0; fi`,
+    `  echo ${M.body}; printf '%s\\n' "$B"; echo ${M.bodyEnd}; rm -f "$F"`,
+    "fi",
+    'rm -f "$E"',
     "exit 0",
     "",
   ].join("\n");
 }
 
-/** One page of a census snapshot (base64), from byte `offset`; the last page removes the snapshot. Prints `TUGRA_IP_BOXPG|gone` when it is not there. */
+/** One page of a census snapshot (base64), from byte `offset`; the last page removes the snapshot. Prints `TUGRA_IP_BOXPG|gone` when it is not there, `TUGRA_IP_BOXF|page|<why>` when it cannot be read. */
 export function buildBoxCensusPageScript(token: string, offset: number, last: boolean): string {
   if (!Number.isInteger(offset) || offset < 0 || offset > CENSUS_MAX_BYTES) throw new Error("inplace: invalid census offset");
   const M = GUARD_MARK;
   return [
     "set -u",
     `F=${shq(censusFile(token))}`,
+    ...shellHelpers(),
     `[ -f "$F" ] || { echo "${M.page}|gone"; exit 0; }`,
+    `B=$(tail -c +${offset + 1} "$F" 2>/dev/null | head -c ${CENSUS_CHUNK_BYTES} | b64)`,
+    `if [ -z "$B" ]; then echo "${M.fail}|page|the snapshot could not be read at byte ${offset} (tail, head and base64 or openssl must work)"; exit 0; fi`,
     `echo "${M.page}|${offset}"`,
-    `tail -c +${offset + 1} "$F" | head -c ${CENSUS_CHUNK_BYTES} | base64 | tr -d '\\n'`,
-    "echo",
+    `printf '%s\\n' "$B"`,
     `echo ${M.pageEnd}`,
     ...(last ? ['rm -f "$F"'] : []),
     "exit 0",
@@ -163,10 +255,20 @@ export function buildBoxCensusPageScript(token: string, offset: number, last: bo
 
 /** Remove a census snapshot (a read given up half way). */
 export function buildBoxCensusDropScript(token: string): string {
-  return ["set -u", `rm -f ${shq(censusFile(token))}`, "exit 0", ""].join("\n");
+  const f = censusFile(token);
+  return ["set -u", `rm -f ${shq(f)} ${shq(`${f}.raw`)} ${shq(`${f}.err`)} ${shq(`${f}.part`)}`, "exit 0", ""].join("\n");
 }
 
 const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** The failure a census script named (`part: first line of the error`), or `null` when the output has none. */
+export function parseCensusFail(out: string): string | null {
+  for (const l of out.split(/\r?\n/)) {
+    const f = l.split("|");
+    if (f[0] === GUARD_MARK.fail && f.length >= 3 && (CENSUS_PARTS as readonly string[]).includes(f[1])) return `${f[1]}: ${cleanDetail(f.slice(2).join("/"))}`;
+  }
+  return null;
+}
 
 /** The census head: its size and checksum, and the whole snapshot when it rode along. `null` for a failed, cut or malformed read. */
 export function parseCensusHead(out: string): { size: number; sha256: string; body: Buffer | null } | null {
@@ -198,50 +300,83 @@ export function parseCensusPage(out: string, offset: number): Buffer | null {
   return buf.length > 0 && buf.length <= CENSUS_CHUNK_BYTES ? buf : null;
 }
 
+/** Why an output that is not a census head could not be used, in one short English phrase (never more than the first line, sanitized). */
+function headWhy(out: string): string {
+  if (cut(out)) return "head: the output was cut at the agent's 64 KiB limit";
+  const named = parseCensusFail(out);
+  if (named) return named;
+  const first = cleanDetail(out, 100);
+  return first ? `head: unexpected output (${first})` : "head: the command returned nothing";
+}
+
 /**
- * Read the census of the box through `exec` (one command at a time; `null` for a command that could not run): the snapshot, then its pages
- * when it is larger than one command may return. The bytes are checked against the size and the sha256 the snapshot printed. `null` when
- * anything of it could not be read (never a partial box).
+ * Read the census of the box through `exec` (one command at a time; `null` for a command that could not run, with `why` saying so): the snapshot,
+ * then its pages when it is larger than one command may return. The bytes are checked against the size and the sha256 the snapshot printed.
+ * `census: null` when anything of it could not be read (never a partial box), and `why` then names the part and the first line of the error.
  */
-export async function readBoxCensus(exec: (script: string) => Promise<string | null>, token: string = randomBytes(8).toString("hex")): Promise<BoxCensus | null> {
-  const head = parseCensusHead((await exec(buildBoxCensusScript(token))) ?? "");
-  if (!head) return null;
+export async function readBoxCensusReport(
+  exec: (script: string) => Promise<string | null>,
+  token: string = randomBytes(8).toString("hex"),
+  execWhy: () => string = () => "the agent could not run the command",
+): Promise<{ census: BoxCensus | null; why: string }> {
+  const bad = (why: string) => ({ census: null, why });
+  const first = await exec(buildBoxCensusScript(token));
+  if (first === null) return bad(`head: ${execWhy()}`);
+  const head = parseCensusHead(first);
+  if (!head) return bad(headWhy(first));
   let body = head.body;
   if (body === null) {
-    const drop = async (): Promise<null> => {
+    const drop = async (why: string) => {
       await exec(buildBoxCensusDropScript(token));
-      return null;
+      return bad(why);
     };
-    if (head.size > CENSUS_MAX_BYTES) return drop();
+    if (head.size > CENSUS_MAX_BYTES) return drop(`size: the snapshot is ${head.size} bytes, more than the ${CENSUS_MAX_BYTES} bytes that are read`);
     const parts: Buffer[] = [];
     for (let off = 0; off < head.size; off += CENSUS_CHUNK_BYTES) {
       const last = off + CENSUS_CHUNK_BYTES >= head.size;
-      const page = parseCensusPage((await exec(buildBoxCensusPageScript(token, off, last))) ?? "", off);
-      if (!page) return drop();
+      const out = await exec(buildBoxCensusPageScript(token, off, last));
+      if (out === null) return drop(`page: ${execWhy()} (byte ${off})`);
+      const page = parseCensusPage(out, off);
+      if (!page) return drop(parseCensusFail(out) ?? (out.includes(`${GUARD_MARK.page}|gone`) ? `page: the snapshot was gone at byte ${off}` : cut(out) ? `page: the output was cut at byte ${off}` : `page: byte ${off} came back unreadable`));
       parts.push(page);
     }
     body = Buffer.concat(parts);
   }
-  if (body.length !== head.size || createHash("sha256").update(body).digest("hex") !== head.sha256) return null;
-  return parseBoxCensus(body.toString("latin1"));
+  if (body.length !== head.size) return bad(`checksum: read ${body.length} bytes, the snapshot has ${head.size}`);
+  if (createHash("sha256").update(body).digest("hex") !== head.sha256) return bad("checksum: the bytes read differ from the snapshot's sha256");
+  const parsed = parseBoxCensusWhy(body.toString("latin1"));
+  return parsed.census ? { census: parsed.census, why: "" } : bad(`parse: ${parsed.why}`);
+}
+
+/** As {@link readBoxCensusReport}, the census alone: `null` when anything of it could not be read. */
+export async function readBoxCensus(exec: (script: string) => Promise<string | null>, token: string = randomBytes(8).toString("hex")): Promise<BoxCensus | null> {
+  return (await readBoxCensusReport(exec, token)).census;
 }
 
 /** Parse the census. `null` for a cut or failed read: nothing is then judged safe. A line that fails a check is dropped. */
 export function parseBoxCensus(out: string): BoxCensus | null {
-  if (cut(out)) return null;
+  return parseBoxCensusWhy(out).census;
+}
+
+/** {@link parseBoxCensus} with the reason it is unreadable (a container line that cannot be read makes the whole census unreadable). */
+export function parseBoxCensusWhy(out: string): { census: BoxCensus; why?: undefined } | { census: null; why: string } {
+  const no = (why: string) => ({ census: null, why });
+  if (cut(out)) return no("the census was cut");
   const lines = out.split(/\r?\n/).map((l) => l.replace(/\r$/, ""));
-  if (!lines.includes(GUARD_MARK.end) || lines.includes(`${GUARD_MARK.box}|FAIL`)) return null;
+  if (lines.includes(`${GUARD_MARK.box}|FAIL`)) return no("the census says it failed");
+  if (!lines.includes(GUARD_MARK.end)) return no("the census has no end marker");
   const byId = new Map<string, BoxCtr>();
   const volumes = new Map<string, BoxVolume>();
   for (const l of lines) {
     const f = l.split("|");
     if (f[0] !== GUARD_MARK.box) continue;
     // a container line that cannot be read makes the whole census unreadable: a container nobody could see is never judged harmless
-    if (f.length !== 11 || !HEX64.test(f[1])) return null;
+    if (f.length !== 11) return no(`a container line has ${f.length} fields instead of 11 (${cleanDetail(f[2] ?? "", 40)})`);
+    if (!HEX64.test(f[1])) return no(`a container id is not a full id (${cleanDetail(f[2] ?? "", 40)})`);
     {
       const [, id, rawName, running, image, restart, managed, ctype, pr, traefik, caddy] = f;
       const name = rawName.replace(/^\//, "");
-      if (!NAME_RE.test(name)) return null;
+      if (!NAME_RE.test(name)) return no(`a container name is not valid (${cleanDetail(name, 40)})`);
       byId.set(id, {
         id,
         name,
@@ -276,7 +411,7 @@ export function parseBoxCensus(out: string): BoxCensus | null {
       volumes.set(f[1], { name: f[1], mountpoint: PATH_RE.test(f[2]) ? f[2] : "", device: PATH_RE.test(f[3]) ? f[3] : "" });
     }
   }
-  return { ctrs: [...byId.values()], volumes };
+  return { census: { ctrs: [...byId.values()], volumes } };
 }
 
 /**

@@ -44,7 +44,8 @@ import {
   hasBackgroundSignal,
   holdersOf,
   itemOfCtr,
-  readBoxCensus,
+  cleanDetail,
+  readBoxCensusReport,
   parseDbClients,
   parseGuardInstall,
   parseGuardRead,
@@ -205,6 +206,8 @@ const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>
 /** What the box looked like at one moment: the census and, per database item, the addresses of its live clients (null = not read). */
 interface BoxLook {
   census: BoxCensus | null;
+  /** Why the census is null: the part that failed and the first line of its error. */
+  censusWhy?: string;
   clients: Map<string, string[] | null>;
 }
 
@@ -1411,8 +1414,26 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /** The census of the whole box (every container and volume), or null when it could not be read. */
   private async census(serverId: string): Promise<BoxCensus | null> {
+    return (await this.censusRead(serverId)).census;
+  }
+
+  /** The census, and when it could not be read, which part failed and the first line of why (English, no secrets: it becomes the blocker's detail). */
+  private async censusRead(serverId: string): Promise<{ census: BoxCensus | null; why: string }> {
     // read page by page when the box has more than one command may return (see readBoxCensus)
-    return readBoxCensus((script) => this.world.exec(serverId, script, HOST_T).then((r) => r.output, () => null));
+    let execWhy = "the agent could not run the command";
+    const r = await readBoxCensusReport(
+      (script) =>
+        this.world.exec(serverId, script, HOST_T).then(
+          (x) => x.output,
+          (e: unknown) => {
+            execWhy = `the agent could not run the command (${cleanDetail(e instanceof Error ? e.message : String(e), 80)})`;
+            return null;
+          },
+        ),
+      undefined,
+      () => execWhy,
+    );
+    return r;
   }
 
   /** The items as the census matches Coolify containers to them. */
@@ -1425,7 +1446,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /** The box now: its census and the live clients of every database that takes part (read inside Coolify's running container, addresses only). */
   private async look(serverId: string, items: readonly TakeoverItem[]): Promise<BoxLook> {
-    const census = await this.census(serverId);
+    const { census, why: censusWhy } = await this.censusRead(serverId);
     const dbs = items.filter((i) => i.kind === "database" && i.state !== "skipped" && !!i.container && isFingerprintEngine(i.engine ?? ""));
     const clients = new Map<string, string[] | null>();
     if (dbs.length > 0) {
@@ -1433,7 +1454,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const read = await this.run(serverId, buildDbClientsScript(dbs.map((i) => ({ ctr: recorded(i), engine: i.engine as DbTarget["engine"] }))), (o) => parseDbClients(o, ids), undefined, Math.min(600_000, HOST_T + 15_000 * ids.length));
       for (const i of dbs) clients.set(i.itemRef, read?.get((i.container as NonNullable<TakeoverItem["container"]>).id) ?? null);
     }
-    return { census, clients };
+    return { census, ...(census ? {} : { censusWhy }), clients };
   }
 
   /**
@@ -1478,7 +1499,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const warnings: SideDoc["warnings"] = [];
     const census = look.census;
     const activeDbs = items.filter((i) => i.kind === "database" && i.state !== "skipped");
-    if (!census) blockers.push({ name: "", reason: "unreadable" });
+    if (!census) blockers.push({ name: (look.censusWhy ?? "").slice(0, 200), reason: "unreadable" });
     else {
       const ci = this.censusItems(items);
       blockers.push(...strandedCoolify(census, ci));

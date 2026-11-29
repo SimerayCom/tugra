@@ -341,6 +341,11 @@ export const BOX_WHY_KEY: Record<string, string> = {
   tested_alongside: "migrationRun.boxWhy.tested_alongside",
 };
 export const BOX_WHY: readonly string[] = Object.keys(BOX_WHY_KEY);
+/** The sentence of a box reason: an unreadable census that names its failed part (`name` carries it) says which part and why. */
+export function boxWhyKey(reason: string, name?: string): string {
+  if (reason === "unreadable" && name && name !== "-") return "migrationRun.boxWhy.unreadableWhy";
+  return BOX_WHY_KEY[reason] ?? BOX_WHY_KEY.unreadable;
+}
 /** A plan risk code (`app.basicAuth.unreadable`) or a mapping conflict code (`project.merge_existing`) in words; one the page does not know is said in general words, never raw. */
 export function riskWord(t: T, code: string): string {
   const key = `migrationRun.risk.${code.replace(/\./g, "_")}`;
@@ -359,7 +364,7 @@ export function codeText(t: T, code: string, params?: MigrationRunParams | null)
   const vars = paramVars(params);
   if (typeof vars.lane === "string" && vars.lane in LANE_WORD_KEY) vars.lane = t(LANE_WORD_KEY[vars.lane]);
   if (typeof vars.reason === "string" && vars.reason in EXACT_REASON_KEY) vars.reason = t(EXACT_REASON_KEY[vars.reason]);
-  if (typeof vars.why === "string" && vars.why in BOX_WHY_KEY) vars.why = t(BOX_WHY_KEY[vars.why], vars);
+  if (typeof vars.why === "string" && vars.why in BOX_WHY_KEY) vars.why = t(boxWhyKey(vars.why, typeof vars.name === "string" ? vars.name : undefined), vars);
   // machine values inside a sentence: a plan risk and a mapping conflict are said in words
   if (typeof params?.risk === "string") vars.risk = riskWord(t, params.risk);
   if (typeof params?.conflict === "string") vars.conflict = conflictWord(t, params.conflict);
