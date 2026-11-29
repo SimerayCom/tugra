@@ -260,6 +260,15 @@ describe("how the container runs beyond its command (HostConfig)", () => {
     expect((specFromRead(read(redisCtr, redisImg)) as { ok: true; spec: DbRunSpec }).spec.host).toBeUndefined();
   });
 
+  it("never records a log option that may hold a secret: the container is left out by name instead", () => {
+    for (const Config of [{ "splunk-token": "tok-1", "splunk-url": "https://splunk.example.com" }, { "loki-url": "https://user:pw@loki.example.com/push" }]) {
+      const s = (specFromRead(read(redisCtr, redisImg, [], { ...HOST0, Host: { ...HOST0.Host, LogConfig: { Type: "splunk", Config } } })) as { ok: true; spec: DbRunSpec }).spec;
+      expect(s.host?.log).toBeUndefined();
+      expect(s.host?.unsupported).toEqual(["log-opt"]);
+      expect(JSON.stringify(s)).not.toMatch(/tok-1|pw@/);
+    }
+  });
+
   it("Tugra's container is created with every one of them, and the source's log driver replaces Tugra's log rotation", () => {
     const script = buildDatabaseRunScript({ id: "db1", engine: "CLICKHOUSE", image: "redis:7.2-alpine", port: 8123, credentials: { username: "u", password: "p", database: "d" }, memoryMb: 512, runSpec: spec });
     const run = script.split("\n").find((l) => l.startsWith("docker run"))!;

@@ -373,8 +373,11 @@ export function hostOfRead(v: unknown): DbRunHost | null {
     const type = lc.Type;
     const opts = strMap(lc.Config);
     if (typeof type !== "string" || !/^[a-z0-9_-]{0,32}$/.test(type) || !opts) return null;
+    // an option that may hold a secret (a token, a password, a key, a URL with a login) is never recorded: the container is left out by name
+    const secretish = Object.entries(opts).some(([k, v]) => /token|pass|secret|credential|key|auth/i.test(k) || /:\/\/[^/@\s]*@/.test(v));
     // docker's default driver is not a setting of the container: Tugra caps its size (a rotation, not a behaviour)
-    if (type !== "" && type !== "json-file") out.log = { type, opts };
+    if (secretish) unsupported.push("log-opt");
+    else if (type !== "" && type !== "json-file") out.log = { type, opts };
   }
   // what a docker run beside Tugra's network and names cannot take over
   for (const [key, ok] of [["NetworkMode", (x: string) => x === "" || x === "default" || x === "bridge" || !x.includes(":") && x !== "host" && x !== "none"], ["PidMode", (x: string) => x === ""], ["IpcMode", (x: string) => x === "" || x === "private" || x === "shareable"], ["UTSMode", (x: string) => x === ""], ["UsernsMode", (x: string) => x === ""], ["CgroupnsMode", (x: string) => x === "" || x === "private" || x === "host"]] as const) {
