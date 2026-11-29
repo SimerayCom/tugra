@@ -1,6 +1,6 @@
 {
   "name": "tugra",
-  "version": "0.1.0-beta.47",
+  "version": "0.1.0-beta.48",
   "private": true,
   "packageManager": "pnpm@10.34.9",
   "engines": {
