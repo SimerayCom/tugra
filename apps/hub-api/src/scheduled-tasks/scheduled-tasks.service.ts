@@ -60,10 +60,12 @@ export class ScheduledTasksService {
     return tasks.map(view);
   }
 
-  async create(userId: string, appId: string, dto: CreateTaskInput): Promise<TaskView> {
+  /** `opts.id` is for an internal caller that must record the task's id before it exists (a move's hold row); never from the API body. */
+  async create(userId: string, appId: string, dto: CreateTaskInput, opts: { id?: string } = {}): Promise<TaskView> {
     await this.requireWrite(userId, appId);
     const task = await this.prisma.scheduledTask.create({
       data: {
+        ...(opts.id ? { id: opts.id } : {}),
         appId,
         name: dto.name,
         schedule: dto.schedule.trim(),

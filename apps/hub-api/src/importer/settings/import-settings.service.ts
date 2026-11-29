@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { TeamAccessService } from "../../common/team-access.service";
@@ -55,6 +56,8 @@ export interface RunSettingsReport {
     unreadable?: "forbidden" | "error";
     /** Backups carried that keep their copies on the server until their S3 storage is carried. */
     localOnly?: number;
+    /** Backups carried whose source ran them on another time zone than UTC (Tugra runs them on the hub's time): the zones, at most 20. */
+    zones?: string[];
   }>;
   /** The sections the owner carries from the run page (they send mail, change every app, or show a one-time key). */
   ownerSections: Array<{ section: SettingsSection; entries: number }>;
@@ -172,6 +175,10 @@ export class ImportSettingsService {
         ...(!s.available && (s.reason === "forbidden" || s.reason === "error") ? { unreadable: s.reason } : {}),
       });
       for (const e of mine) if (e.selectable && e.defaultSelected) select.push(e.id);
+      if (s.section === "backups") {
+        const zones = [...new Set(mine.filter((e) => e.selectable || e.blocked === "exists").flatMap((e) => e.notes.filter((n) => n.code === "backup_timezone").map((n) => String(n.params?.timezone ?? ""))).filter(Boolean))];
+        if (zones.length) report.sections[report.sections.length - 1].zones = zones.slice(0, 20);
+      }
     }
     if (!select.length) return report;
     const out = await this.apply(userId, { sessionId: input.sessionId, ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}), opId: input.opId, select });
@@ -205,12 +212,29 @@ export class ImportSettingsService {
       if (teamId !== session.teamId) await this.access.requirePermission(userId, teamId, "apps:config");
       const raw: RawSettings = await source.readSettings(only);
       // an operation of a guided move: what the source still runs (tasks, backups) is held off until Tugra takes over
-      const holdUntilSwitch = !!input.opId && !!(await this.prisma.migrationRun.findUnique({ where: { opId: input.opId }, select: { id: true } }));
+      const holdUntilSwitch = !!input.opId && (await this.holdsUntilSwitch(input.opId));
       const ctx = await this.targetContext(userId, teamId, imp ? (imp.teamId === teamId ? imp.rows : []) : undefined, holdUntilSwitch);
       return { plan: buildSettingsPlan(raw, ctx), teamId };
     } finally {
       await source.close();
     }
+  }
+
+  /**
+   * Whether a carried task or backup of this operation is still written switched off and held: only while its move has not switched the
+   * held jobs on. Once it has (a held row was released, an in-place swap was verified and released, FINALIZE passed or the run completed)
+   * nothing would ever switch a new hold on again, so the job is written as the source had it: Tugra already runs this op's resources.
+   */
+  private async holdsUntilSwitch(opId: string): Promise<boolean> {
+    const run = await this.prisma.migrationRun.findUnique({ where: { opId }, select: { id: true, status: true, inPlace: true } });
+    if (!run) return false;
+    if (run.status === "COMPLETED") return false;
+    if (await this.prisma.migrationHeldSetting.findFirst({ where: { opId, releasedAt: { not: null } }, select: { id: true } })) return false;
+    const steps = await this.prisma.migrationRunStep.findMany({ where: { runId: run.id, key: { in: ["CUTOVER", "FINALIZE"] } }, select: { key: true, status: true, compensation: true } });
+    if (steps.some((s) => s.key === "FINALIZE" && s.status === "PASSED")) return false;
+    const cutover = steps.find((s) => s.key === "CUTOVER")?.compensation as Record<string, unknown> | null | undefined;
+    if (run.inPlace && cutover?.inPlaceSettingsReleased === true) return false;
+    return true;
   }
 
   /** What the session's team already has (names/keys only), and which source resources the operation imported. */
@@ -273,8 +297,17 @@ export class ImportSettingsService {
 
   // ── applying ───────────────────────────────────────────────────────────────────────────────────
 
-  private async hold(opId: string, kind: "task" | "backup", targetId: string, enabled: boolean): Promise<void> {
+  /**
+   * Record the hold BEFORE the switched-off job is written: a crash in between then leaves a row the release switches on (or skips when
+   * the job never came), never a switched-off job no row knows about (a retry would count it as carried and it would never run).
+   * Returns an undo for the row when it is new, for a write that failed.
+   */
+  private async hold(opId: string, kind: "task" | "backup", targetId: string, enabled: boolean): Promise<() => Promise<void>> {
+    const had = await this.prisma.migrationHeldSetting.findUnique({ where: { opId_kind_targetId: { opId, kind, targetId } }, select: { id: true } });
     await this.prisma.migrationHeldSetting.upsert(holdRow(opId, kind, targetId, enabled));
+    return async () => {
+      if (!had) await this.prisma.migrationHeldSetting.deleteMany({ where: { opId, kind, targetId } }).catch(() => undefined);
+    };
   }
 
   private async applyOne(userId: string, teamId: string, id: string, p: PlannedEntry, input: ImportSettingsApplyInput, usedServers: Set<string>, made: AppliedSoFar): Promise<SettingsEntryResult> {
@@ -330,20 +363,28 @@ export class ImportSettingsService {
         const destinationId = p.destinationId ?? (p.storageEntryId ? made.destinations.get(p.storageEntryId) : undefined);
         // inside a move the schedule is written switched off and switched on when Tugra takes over (the source keeps backing up until then)
         const on = b.enabled && !p.hold;
-        await this.backups.setSchedule(userId, p.databaseId, {
-          enabled: on,
-          cron: p.cron,
-          ...(b.retention ? { retention: Math.max(1, Math.min(365, b.retention)) } : {}),
-          ...(destinationId ? { destinationId } : {}),
-        });
-        if (p.hold && input.opId) await this.hold(input.opId, "backup", p.databaseId, b.enabled);
+        const undo = p.hold && input.opId ? await this.hold(input.opId, "backup", p.databaseId, b.enabled) : undefined;
+        try {
+          await this.backups.setSchedule(userId, p.databaseId, {
+            enabled: on,
+            cron: p.cron,
+            ...(b.retention ? { retention: Math.max(1, Math.min(365, b.retention)) } : {}),
+            ...(destinationId ? { destinationId } : {}),
+          });
+        } catch (e) {
+          await undo?.();
+          throw e;
+        }
         // an upload target that is not in Tugra yet: the schedule is kept on the server and the entry says so (the storage can be carried next)
         const s3Missing = b.saveS3 && !destinationId;
         return { id, section: "backups", status: "created", targetId: p.databaseId, ...(s3Missing ? { code: "s3_not_attached" } : {}) };
       }
       case "scheduledTasks": {
         const t = p.task;
-        const view = await this.tasks.create(userId, p.appId, {
+        // a held task's id is chosen first so its hold row is written before the task exists
+        const taskId = p.hold && input.opId ? randomUUID() : undefined;
+        const undo = taskId && input.opId ? await this.hold(input.opId, "task", taskId, t.enabled) : undefined;
+        const dto = {
           name: t.name,
           schedule: p.cron,
           command: t.command,
@@ -351,8 +392,14 @@ export class ImportSettingsService {
           ...(t.timeoutSec ? { timeoutSec: t.timeoutSec } : {}),
           ...(p.timezone ? { timezone: p.timezone } : {}),
           ...(t.container ? { container: t.container } : {}),
-        });
-        if (p.hold && input.opId) await this.hold(input.opId, "task", view.id, t.enabled);
+        };
+        let view: { id: string };
+        try {
+          view = taskId ? await this.tasks.create(userId, p.appId, dto, { id: taskId }) : await this.tasks.create(userId, p.appId, dto);
+        } catch (e) {
+          await undo?.();
+          throw e;
+        }
         return { id, section: "scheduledTasks", status: "created", targetId: view.id };
       }
       case "serverSettings": {

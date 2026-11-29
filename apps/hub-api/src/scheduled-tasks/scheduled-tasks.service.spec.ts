@@ -71,6 +71,17 @@ describe("ScheduledTasksService", () => {
     expect(v).toMatchObject({ timezone: "Europe/Istanbul", container: "worker" });
   });
 
+  it("an internal caller can choose the new task's id (a move records its hold row before the task exists)", async () => {
+    const create = jest.fn().mockImplementation(({ data }) => Promise.resolve({ lastRunAt: null, ...data }));
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) }, scheduledTask: { create } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const scheduler = { schedule: jest.fn(), unschedule: jest.fn() } as unknown as ScheduledTasksSchedulerService;
+    const v = await make(prisma, access, scheduler).create("u1", "app1", { name: "x", schedule: "0 2 * * *", command: "echo", enabled: false }, { id: "held-task-1" });
+    expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ id: "held-task-1", enabled: false }) });
+    expect(v.id).toBe("held-task-1");
+    expect(scheduler.schedule).not.toHaveBeenCalled();
+  });
+
   it("persists a per-task timeout on create and clears it with null on update", async () => {
     const create = jest.fn().mockResolvedValue({ id: "tk1", appId: "app1", name: "x", schedule: "0 2 * * *", command: "echo", enabled: true, timeoutSec: 1800, lastRunAt: null });
     const update = jest.fn().mockResolvedValue({ id: "tk1", appId: "app1", name: "x", schedule: "0 2 * * *", command: "echo", enabled: true, timeoutSec: null, lastRunAt: null });
