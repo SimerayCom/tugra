@@ -428,7 +428,8 @@
     "started": "it was already started before the exact image arrived",
     "other-repository": "the image the source runs belongs to another repository than its record",
     "write-failed": "the exact image could not be written into its record",
-    "refused": "its record could not take the exact image"
+    "refused": "its record could not take the exact image",
+    "takeover-no-apps": "nothing of this server is in this run's import yet; it may have been imported before, so use the button below"
   },
   "lane": {
     "logical": "one dump",
@@ -1070,6 +1071,15 @@
     "import_cleanup-op-running": "The import operation is still running, so cleanup cannot roll it back yet.",
     "import_cleanup-kept": "Cleanup left {name} ({kind}) in place. Remove it yourself if you do not want it.",
     "import_op-adopted": "An import started before a restart was found and adopted by this run.",
+    "import_reused": "This server was imported before. Tugra uses the {count} apps and databases that earlier import made (import {op}, earlier run {run}) instead of making new ones. Nothing was copied, rebuilt or removed.",
+    "import_reuse-pending": "Taking over the {count} apps and databases an earlier run already imported for this server.",
+    "import_reuse-several-ops": "The apps and databases of {server} come from {count} different earlier imports. Tugra will not mix them. Clean up the earlier runs of {server} you no longer need, then try again. Nothing was changed.",
+    "import_reuse-running": "An earlier import of {server} is still running. Wait for it to finish, then try again. Nothing was changed.",
+    "import_reuse-live-run": "The apps and databases of {server} belong to run {run}, which is still {status}. Give that run back or finish it, then try again. Nothing was changed.",
+    "import_reuse-other-owner": "The earlier import of {server} was made by another user, so this run cannot use it. Ask that user to give their run back, then try again. Nothing was changed.",
+    "import_reuse-no-run": "{server} has records from an import that no guided run owns, so Tugra cannot tell that they are safe to take over. Remove them in Tugra, then try again. Nothing was changed.",
+    "import_reuse-extra-items": "The earlier import of {server} also holds {count} items that this run leaves out. Taking it over would take those too. Put them back into this move, or clean up the earlier run, then try again. Nothing was changed.",
+    "import_reuse-failed": "The earlier import of {server} could not be used any more (it was removed or changed meanwhile). Try again. Nothing was changed.",
     "import_plan-changed": "The source plan changed since you reviewed it.",
     "import_plan-fresh": "The plan has not changed since you reviewed it.",
     "import_projection": "The import would cover {apps} apps, {databases} databases and {services} services.",
@@ -1602,6 +1612,7 @@
     "deploy-dark_inplace-probe-unavailable": "The server could not run the checks (curl is missing or Tugra's proxy is not up). Fix that and try again.",
     "deploy-dark_inplace-test-failed": "{host} does not answer through Tugra the way it answers through Coolify. Fix the app, then try again.",
     "deploy-dark_inplace-no-apps": "No app of this server can be taken over in place.",
+    "deploy-dark_inplace-reuse-ready": "{server} was imported before, so this run found nothing new to take over. Use the button below to take that earlier import over. Nothing was changed on the server.",
     "deploy-dark_inplace-db-login": "The login of database {database} could not be matched to the one Coolify's container has. Nothing was stopped or changed on the server. Check that the database runs in Coolify, then try again.",
     "deploy-dark_inplace-proxy-routes": "Coolify's proxy serves these from its own files, which Tugra does not carry: {files}. After the switch those hosts would get no answer (or lose their certificate). Add the hosts to a Tugra app (and upload a custom certificate there), or delete the file in Coolify's proxy configuration if nothing uses it, then try again. Nothing was stopped or changed on the server. Never delete coolify.yaml: it is the route of Coolify's own panel. A server that serves Coolify's panel is taken over only after the panel runs elsewhere.",
     "deploy-dark_inplace-proxy-unread": "The files of Coolify's proxy on this server could not be read, so Tugra cannot tell whether it serves hosts of its own. Nothing was stopped or changed on the server. Check that the server's agent is online, then try again.",
