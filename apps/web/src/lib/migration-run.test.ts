@@ -139,6 +139,15 @@ describe("codes and params", () => {
     expect(codeText(t, "run.ponr.reached")).toBe("Point of no return reached.");
     expect(codeText(t, "step.failed")).toBe("Step failed.");
   });
+  it("says in plain words that a server was imported before, what a refusal to use that import asks for, and never prints a machine code", () => {
+    const refused = codeText(t, "deploy-dark.inplace-refused", { reason: "takeover-no-apps" });
+    expect(refused).not.toContain("takeover-no-apps");
+    expect(refused).toContain("use the button below");
+    expect(codeText(t, "deploy-dark.inplace-reuse-ready", { server: "edge-1" })).toBe("edge-1 was imported before, so this run found nothing new to take over. Use the button below to take that earlier import over. Nothing was changed on the server.");
+    expect(codeText(t, "import.reused", { op: "op1", run: "run7", count: 9 })).toBe("This server was imported before. Tugra uses the 9 apps and databases that earlier import made (import op1, earlier run run7) instead of making new ones. Nothing was copied, rebuilt or removed.");
+    expect(codeText(t, "import.reuse-several-ops", { server: "edge-1", count: 2 })).toContain("edge-1 come from 2 different earlier imports");
+    expect(codeText(t, "import.reuse-live-run", { server: "edge-1", run: "run7", status: "waiting" })).toBe("The apps and databases of edge-1 belong to run run7, which is still waiting. Give that run back or finish it, then try again. Nothing was changed.");
+  });
   it("says in words which item may start on another image than the source runs, and why (the report line and the event)", () => {
     expect(codeText(t, "import.exact-image-unapplied", { kind: "database", name: "orders", reason: "no-inventory" })).toBe("orders may start on a different image than the source runs: the source host's inventory had not arrived when it started.");
     expect(codeText(t, "import.exact-image-unapplied", { kind: "app", name: "api", reason: "something-new" })).toBe("api may start on a different image than the source runs: something-new.");

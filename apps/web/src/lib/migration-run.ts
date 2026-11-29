@@ -320,6 +320,8 @@ export const EXACT_REASON_KEY: Record<string, string> = {
   "other-repository": "migrationRun.exactReason.other-repository",
   "write-failed": "migrationRun.exactReason.write-failed",
   refused: "migrationRun.exactReason.refused",
+  // the takeover found nothing in the run's own import (see `deploy-dark.inplace-reuse-ready`): said in words where the refusal names its reason
+  "takeover-no-apps": "migrationRun.exactReason.takeover-no-apps",
 };
 
 /** What on the server blocks an in-place switch (or is worth saying before it), in words: the `why` param of the in-place box codes. The sentence names `{name}`. */
