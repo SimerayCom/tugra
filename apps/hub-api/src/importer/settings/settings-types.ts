@@ -117,6 +117,8 @@ export interface RawBackup {
   enabled: boolean;
   /** How many backups the source keeps on its server. */
   retention?: number;
+  /** How many days the source keeps them on its server (Coolify prunes by age too); Tugra keeps a count only. */
+  retentionDays?: number;
   /** The databases inside the server the source dumps (Coolify `databases_to_backup`), as written; absent = its default. */
   databasesToBackup?: string;
   /** Uploads to this storage (`RawStorage.ref`) too. */

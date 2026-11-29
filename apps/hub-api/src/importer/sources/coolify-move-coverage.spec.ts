@@ -41,7 +41,10 @@ describe("what Coolify runs around an app that a move must not miss", () => {
   it("open pull-request previews are named as not moved; previews switched on with none open are said too", () => {
     const view = buildAgentView(readWith({ app_previews: [{ id: 1, application_id: 7, pull_request_id: 12, status: "running" }, { id: 2, application_id: 7, pull_request_id: 13, status: "running" }] }), "srv-agent");
     const app = mapApplication(view.route("/applications/app-web") as never, { envs: [], volumes: [] });
-    expect(app.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "previews", level: "warn", reasonCode: "coolify_previews", reasonParams: { count: 2 } })]));
+    expect(app.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "previews", level: "warn", reasonCode: "coolify_previews_listed", reasonParams: { count: 2, pullRequests: "#12, #13" } })]));
+    // a read that has the count only (no numbers) still names the count
+    const counted = mapApplication({ uuid: "a", previews_count: 3 } as never, { envs: [], volumes: [] });
+    expect(counted.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "previews", reasonCode: "coolify_previews", reasonParams: { count: 3 } })]));
     const enabled = mapApplication({ uuid: "a", settings: { is_preview_deployments_enabled: true } } as never, { envs: [], volumes: [] });
     expect(enabled.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "previews", level: "info", reasonCode: "coolify_previews_enabled" })]));
   });
@@ -78,9 +81,11 @@ describe("Coolify's deployment history is kept", () => {
     expect(app.notCarried).toEqual(expect.arrayContaining([expect.objectContaining({ field: "deployHistory", level: "info", reasonCode: "coolify_deploy_history", reasonParams: { count: 2 } })]));
   });
 
-  it("a cut history is no warning that the plan is incomplete", () => {
+  it("a cut history is no warning that the plan is incomplete, but it says that older history is not kept", () => {
     const view = buildAgentView({ ...readWith({ deployments: rows }), truncated: ["deployments"] }, "srv-agent");
     expect(view.warnings.join(" ")).not.toMatch(/row limit/);
+    expect(view.warnings.join(" ")).toMatch(/more than 20,000 deployments - only the newest were read, so older deployment history is not kept/);
+    expect(buildAgentView(readWith({ deployments: rows }), "srv-agent").warnings.join(" ")).not.toMatch(/deployment history/);
   });
 
   it("parses to archive rows: a real commit only, the first line of the message, the trigger", () => {

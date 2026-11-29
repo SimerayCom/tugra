@@ -1051,6 +1051,7 @@
       "s3_carry_storage": "Uploads to {storage}. Carry that storage too, or the backups stay on the server.",
       "databases_listed": "Coolify backs up these databases of the server: {databases}. Tugra backs up the database's own data.",
       "backup_timezone": "Coolify runs it on {timezone} time. Tugra runs backups on the hub's time: check the hour.",
+      "backup_retention_days": "Coolify also deletes copies older than {days} days. Tugra keeps the newest {copies} copies, whatever their age: lower the number in the database's backup settings if the server's disk is small.",
       "backup_runs_now": "It starts right away, next to Coolify's backups."
     },
     "field": {
@@ -1222,7 +1223,7 @@
   "rollbackDone": "Rolled back.",
   "reason_coolify_multi_server": "Coolify deploys this app to more servers ({servers}). A move takes one copy, and Coolify would keep deploying the others from the same push, so the app is held back: remove the extra servers from the app in Coolify, then move it",
   "reason_coolify_previews": "Coolify runs {count} pull-request previews of this app. They are not moved: they stop answering at the switch and their data stays on the server. Previews are off in Tugra until you turn them on in the app (Coolify gave previews their own variables; Tugra previews copy the app's)",
+  "reason_coolify_previews_listed": "Coolify runs {count} pull-request previews of this app ({pullRequests}). They are not moved: they stop answering at the switch and their data stays on the server. Previews are off in Tugra until you turn them on in the app; then a new push to one of those pull requests builds its preview here (Coolify gave previews their own variables; Tugra previews copy the app's)",
   "reason_coolify_previews_enabled": "Coolify builds a preview for each pull request of this app. Previews are off in Tugra until you turn them on in the app (Coolify gave previews their own variables; Tugra previews copy the app's)",
-  "reason_coolify_registry_auth": "the image comes from {registry}, which the source server logs in to. Tugra has no login for it yet: add the registry in Tugra (Registries) before a deploy pulls the image",
   "reason_coolify_deploy_history": "{count} past deployments are kept read-only in the app's Deployments (who deployed which commit, and when), with the build logs of the newest 100 when reading secret values is allowed for this import"
 }

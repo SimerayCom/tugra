@@ -248,6 +248,7 @@ export function parseBackupRows(rows: unknown, db: { ref: string; name: string }
     const frequency = str(r.frequency);
     if (!frequency) return;
     const amount = [r.database_backup_retention_amount_locally, r.number_of_backups_locally].find((v) => typeof v === "number" && Number.isFinite(v)) as number | undefined;
+    const days = typeof r.database_backup_retention_days_locally === "number" && Number.isFinite(r.database_backup_retention_days_locally) ? Math.trunc(r.database_backup_retention_days_locally) : 0;
     const storageRef = str(r.s3_storage_uuid);
     const listed = typeof r.databases_to_backup === "string" ? r.databases_to_backup.trim() : "";
     out.push({
@@ -258,6 +259,7 @@ export function parseBackupRows(rows: unknown, db: { ref: string; name: string }
       enabled: r.enabled !== false,
       // 0 = the source keeps every backup: Tugra keeps its most (365)
       ...(amount !== undefined ? { retention: amount > 0 ? Math.trunc(amount) : 365 } : {}),
+      ...(days > 0 ? { retentionDays: days } : {}),
       ...(listed ? { databasesToBackup: listed } : {}),
       saveS3: r.save_s3 === true,
       ...(storageRef ? { storageRef } : {}),

@@ -217,6 +217,14 @@ describe("buildSettingsPlan: what a move keeps running", () => {
     expect(find(plan, "storage:s3-a").notes.map((n) => n.code)).toContain("used_by_backups");
   });
 
+  it("a backup the source also prunes by age says that Tugra keeps a number of copies only, with that number; its zone is named", () => {
+    const raw = baseRaw({ backups: { ok: true, items: [{ ...backup, saveS3: false, retentionDays: 7, timezone: "Europe/Istanbul" }] } });
+    const e = find(buildSettingsPlan(raw, ctx({ hasOperation: true, imported, holdUntilSwitch: true })), "backup:db-1:b1");
+    expect(e.notes).toEqual(expect.arrayContaining([{ level: "warn", code: "backup_retention_days", params: { days: 7, copies: 14 } }, { level: "warn", code: "backup_timezone", params: { timezone: "Europe/Istanbul" } }]));
+    const plain = find(buildSettingsPlan(baseRaw({ backups: { ok: true, items: [{ ...backup, saveS3: false }] } }), ctx({ hasOperation: true, imported })), "backup:db-1:b1");
+    expect(plain.notes.map((n) => n.code)).not.toContain("backup_retention_days");
+  });
+
   it("a backup uploads to the destination Tugra already has for that bucket; one schedule per database; not imported = blocked", () => {
     const raw = baseRaw({ storages: { ok: true, items: [storage] }, backups: { ok: true, items: [backup, { ...backup, ref: "b2" }, { ...backup, databaseRef: "db-9", ref: "b3" }] } });
     const plan = buildSettingsPlan(raw, ctx({ hasOperation: true, imported, destinationIdsByKey: new Map([[destinationKey(storage.endpoint, storage.bucket), "dest-7"]]) }));

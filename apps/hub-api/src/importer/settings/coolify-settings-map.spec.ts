@@ -1,4 +1,4 @@
-import {
+import { parseBackupRows,
   channelName,
   cronFromFrequency,
   mergeTags,
@@ -174,5 +174,13 @@ describe("row parsers", () => {
       { name: "prod", resources: [{ kind: "application", ref: "a", name: "A" }] },
       { name: "unused", resources: [] },
     ]);
+  });
+});
+
+describe("parseBackupRows: how long the source keeps its copies", () => {
+  it("reads the age limit next to the count (0 = none)", () => {
+    const [a, b] = parseBackupRows([{ uuid: "b1", frequency: "daily", number_of_backups_locally: 5, database_backup_retention_days_locally: 30 }, { uuid: "b2", frequency: "daily", database_backup_retention_days_locally: 0 }], { ref: "db-1", name: "web-db" });
+    expect(a).toMatchObject({ retention: 5, retentionDays: 30 });
+    expect(b).not.toHaveProperty("retentionDays");
   });
 });

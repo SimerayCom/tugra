@@ -101,7 +101,7 @@ interface Comp {
   /** R11: the image apps of THIS op were pointed at the digests the source runs (before any deploy path can start them). */
   imagesPinned?: boolean;
   /** The settings carry of THIS op (tasks and backups held until the switch, tags): what it carried, per section. */
-  settings?: RunSettingsReport;
+  settings?: RunSettingsReport | null;
   [CLEANUP_REQUEST_KEY]?: CleanupRequest;
 }
 
@@ -112,6 +112,14 @@ type CarriedSection = "backups" | "scheduledTasks" | "tags";
 const SETTINGS_CARRIED_CODES: Record<CarriedSection, string> = { backups: "import.settings-backups-carried", scheduledTasks: "import.settings-tasks-carried", tags: "import.settings-tags-carried" };
 const SETTINGS_UNREADABLE_CODES: Record<CarriedSection, string> = { backups: "import.settings-backups-unreadable", scheduledTasks: "import.settings-tasks-unreadable", tags: "import.settings-tags-unreadable" };
 const SETTINGS_FAILED_CODES: Record<CarriedSection, string> = { backups: "import.settings-backups-failed", scheduledTasks: "import.settings-tasks-failed", tags: "import.settings-tags-failed" };
+/** The sections the owner carries from the run page, one line each so none is only a part of a total. */
+const SETTINGS_OWNER_CODES: Record<string, string> = {
+  notifications: "import.settings-owner-notifications",
+  storages: "import.settings-owner-storages",
+  sharedVariables: "import.settings-owner-variables",
+  serverSettings: "import.settings-owner-cleanup",
+  members: "import.settings-owner-members",
+};
 /** What the source has that Tugra cannot carry as written, by the plan's blocked code. */
 const SETTINGS_NOT_CARRIED_CODES: Record<string, string> = {
   invalid_schedule: "import.settings-schedule-invalid",
@@ -326,7 +334,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       checks.push({
         id: "import.settings",
         subject: sec.section,
-        status: short ? (isInPlaceRun(ctx.run) ? "fail" : "warn") : sec.carried < sec.source ? "warn" : "pass",
+        // backups that upload nowhere yet (their S3 storage is not carried) are carried, but not as the source had them
+        status: short ? (isInPlaceRun(ctx.run) ? "fail" : "warn") : sec.carried < sec.source || (sec.localOnly ?? 0) > 0 ? "warn" : "pass",
         code: sec.unreadable ? SETTINGS_UNREADABLE_CODES[k] : SETTINGS_CARRIED_CODES[k],
         params: sec.unreadable ? {} : { carried: sec.carried, total: sec.source },
         evidence: "hub-verified",
@@ -432,9 +441,15 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       else if (s.source > 0) await ctx.emit({ level: s.failed ? "warn" : "info", code: SETTINGS_CARRIED_CODES[k], params: { carried: s.carried, total: s.source } });
       for (const [why, count] of Object.entries(s.notCarried)) await ctx.emit({ level: "warn", code: SETTINGS_NOT_CARRIED_CODES[why] ?? "import.settings-entry-not-carried", params: { count } });
       if (s.localOnly) await ctx.emit({ level: "warn", code: "import.settings-backup-local", params: { count: s.localOnly } });
+      if (s.zones?.length) await ctx.emit({ level: "warn", code: "import.settings-backup-timezone", params: { zones: s.zones.join(", ") } });
     }
     const ownerEntries = report.ownerSections.reduce((n, o) => n + o.entries, 0);
     if (ownerEntries) await ctx.emit({ level: "info", code: "import.settings-owner", params: { count: ownerEntries } });
+    // S3 storages are a warning: until one is carried the backups that upload there keep their copies on the server only
+    for (const o of report.ownerSections) {
+      const code = SETTINGS_OWNER_CODES[o.section];
+      if (code && o.entries) await ctx.emit({ level: o.section === "storages" ? "warn" : "info", code, params: { count: o.entries } });
+    }
     if (settingsIncomplete(report) && isInPlaceRun(run)) return settingsFailure(report);
     return { outcome: "continue", pollAfterMs: 1000 };
   }
@@ -495,7 +510,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       throw f;
     }
     await ctx.patchRun({ opId });
-    await ctx.recordCompensation({ applyDone: true, adopted: false, redoOpen: false, imagesPinned: false });
+    // a fresh op: what an earlier op carried and pinned is not this one's (its settings are carried again for it)
+    await ctx.recordCompensation({ applyDone: true, adopted: false, redoOpen: false, imagesPinned: false, settings: null });
     await ctx.emit({ level: "info", code: "import.applied" });
     return { outcome: "continue", pollAfterMs: 1000 };
   }

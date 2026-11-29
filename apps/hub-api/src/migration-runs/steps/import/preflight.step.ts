@@ -136,6 +136,11 @@ export function registryChecks(run: RunSnapshot, obs: PreflightObs, plan: Import
   const appsOf = (image: string): string[] => includedItems(plan, run).filter((i) => i.kind === "app" && i.proposed.image === image).map((i) => i.name);
   const out: GateCheck[] = [];
   for (const r of obs.registries) {
+    // the target could not tell (the registry did not answer, timed out, or said something else): never silent, a copy might fail after the freeze
+    if (r.state === "unknown" && !r.teamLogin) {
+      out.push({ id: "preflight.registry-login", subject: r.registry, status: "warn", code: inPlace ? "preflight.registry-unknown-later" : "preflight.registry-unknown", params: { registry: r.registry, apps: names(appsOf(r.image)) }, ...ev });
+      continue;
+    }
     if (r.state !== "auth") continue;
     const apps = names(appsOf(r.image));
     if (r.teamLogin) out.push({ id: "preflight.registry-login", subject: r.registry, status: "pass", code: "preflight.registry-login-ok", params: { registry: r.registry, apps }, ...ev });

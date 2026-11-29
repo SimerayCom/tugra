@@ -50,4 +50,16 @@ describe("PREFLIGHT: a registry image that needs a login", () => {
     const id = await w.run();
     expect(await check(w, id)).toMatchObject({ status: "pass", code: "preflight.registry-login-ok" });
   });
+
+  it("a pull the target could not classify (no answer, a timeout) is named per registry, not silent", async () => {
+    const { w } = world({ state: "unknown", teamLogin: false });
+    const id = await w.run();
+    expect(await check(w, id)).toMatchObject({ status: "warn", code: "preflight.registry-unknown", params: { registry: "ghcr.io", apps: ["api"] } });
+  });
+
+  it("an unclassified pull with the team's login says nothing more (the login is given either way)", async () => {
+    const { w } = world({ state: "unknown", teamLogin: true });
+    const id = await w.run();
+    expect(await check(w, id)).toBeUndefined();
+  });
 });

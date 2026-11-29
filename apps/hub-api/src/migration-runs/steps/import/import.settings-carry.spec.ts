@@ -18,6 +18,10 @@ const ok = (): RunSettingsReport => ({
   ],
   ownerSections: [{ section: "notifications", entries: 2 }],
 });
+const zoned = (): RunSettingsReport => ({
+  sections: [{ section: "backups", source: 1, carried: 1, failed: 0, notCarried: {}, zones: ["Europe/Istanbul"] }],
+  ownerSections: [{ section: "notifications", entries: 1 }, { section: "storages", entries: 1 }],
+});
 const unreadable = (): RunSettingsReport => ({ ...ok(), sections: [{ section: "scheduledTasks", source: 0, carried: 0, failed: 0, notCarried: {}, unreadable: "forbidden" }] });
 
 function world(reports: Array<() => RunSettingsReport>) {
@@ -44,7 +48,19 @@ describe("IMPORT carries what the source runs besides its apps", () => {
     expect(ev.find((e) => e.code === "import.settings-schedule-invalid")?.params).toEqual({ count: 1 });
     expect(ev.find((e) => e.code === "import.settings-owner")?.params).toEqual({ count: 2 });
     const gate = (await w.view(id)).steps.find((s) => s.key === "IMPORT")!.gate!;
-    expect(gate.checks.filter((c) => c.id === "import.settings").map((c) => [c.subject, c.status])).toEqual([["backups", "pass"], ["scheduledTasks", "pass"]]);
+    // a backup carried local-only (its S3 storage is not in Tugra yet) is not carried as the source had it
+    expect(gate.checks.filter((c) => c.id === "import.settings").map((c) => [c.subject, c.status])).toEqual([["backups", "warn"], ["scheduledTasks", "pass"]]);
+  });
+
+  it("names the backups' time zone and each section left to the owner (S3 storages as a warning)", async () => {
+    const { w } = world([zoned]);
+    const id = await w.run();
+    const ev = await events(w, id);
+    expect(ev.find((e) => e.code === "import.settings-backup-timezone")).toMatchObject({ level: "warn", params: { zones: "Europe/Istanbul" } });
+    expect(ev.find((e) => e.code === "import.settings-owner-notifications")).toMatchObject({ level: "info", params: { count: 1 } });
+    expect(ev.find((e) => e.code === "import.settings-owner-storages")).toMatchObject({ level: "warn", params: { count: 1 } });
+    const gate = (await w.view(id)).steps.find((s) => s.key === "IMPORT")!.gate!;
+    expect(gate.checks.filter((c) => c.id === "import.settings").map((c) => [c.subject, c.status])).toEqual([["backups", "pass"]]);
   });
 
   it("a copy move goes on when a section could not be read, and says so", async () => {

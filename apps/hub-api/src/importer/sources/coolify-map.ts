@@ -157,6 +157,8 @@ export interface CoolifyApp {
   additional_servers?: Array<{ uuid?: string | null; name?: string | null }> | null;
   /** How many pull-request previews Coolify runs for this app (the agent read). */
   previews_count?: number | null;
+  /** The pull-request numbers of those previews, at most 20 (the agent read). */
+  preview_pull_requests?: number[] | null;
   /** How many past deployments Coolify keeps for this app (the agent read). */
   deployments_count?: number | null;
   /** Top-level only on a response that flattens the settings; read through {@link appContainerPrefix}. */
@@ -677,7 +679,9 @@ function coolifyNotCarried(app: CoolifyApp, realGit: boolean, kind: ForeignApp["
   if (extra.length) out.push({ field: "servers", level: "warn", ...why("coolify_multi_server", { servers: extra.join(", ") }) });
   // Open pull-request previews are separate containers of Coolify's: not moved, they stop answering at the switch; Tugra's previews start off.
   const previews = typeof app.previews_count === "number" && app.previews_count > 0 ? Math.trunc(app.previews_count) : 0;
-  if (previews) out.push({ field: "previews", level: "warn", ...why("coolify_previews", { count: previews }) });
+  const prs = Array.isArray(app.preview_pull_requests) ? app.preview_pull_requests.filter((n) => typeof n === "number" && n > 0) : [];
+  if (previews && prs.length) out.push({ field: "previews", level: "warn", ...why("coolify_previews_listed", { count: previews, pullRequests: prs.map((n) => `#${n}`).join(", ") + (previews > prs.length ? ", ..." : "") }) });
+  else if (previews) out.push({ field: "previews", level: "warn", ...why("coolify_previews", { count: previews }) });
   else if (app.settings?.is_preview_deployments_enabled === true) out.push({ field: "previews", level: "info", ...why("coolify_previews_enabled") });
   // Coolify's deployment history is kept read-only on the moved app (metadata; the build logs are not read)
   const history = typeof app.deployments_count === "number" && app.deployments_count > 0 ? Math.trunc(app.deployments_count) : 0;

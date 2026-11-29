@@ -1,6 +1,6 @@
 import type { AgentReadMeta, PlanTeam } from "@tugra/shared";
 import type { AgentRead, Row } from "../../coolify-takeover/coolify-agent-read";
-import { APP_TEXT_PRESENT, DB_TEXT_PRESENT, HISTORY_SECTIONS } from "../../coolify-takeover/coolify-agent-sql";
+import { APP_TEXT_PRESENT, DB_TEXT_PRESENT, DEPLOYMENT_HISTORY_CAP, HISTORY_SECTIONS } from "../../coolify-takeover/coolify-agent-sql";
 import { NO_OVERLAY, type SecretOverlay, type SecretRefPlan } from "./agent-secrets";
 import { COOLIFY_WEBHOOK_SECRET_COLUMNS } from "./coolify-map";
 
@@ -200,8 +200,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   }
   const deploymentsOf = new Map<string, Row[]>();
   for (const d of rows("deployments")) deploymentsOf.set(key(d.application_id), [...(deploymentsOf.get(key(d.application_id)) ?? []), d]);
-  const previewsOf = new Map<string, number>();
-  for (const p of rows("app_previews")) previewsOf.set(key(p.application_id), (previewsOf.get(key(p.application_id)) ?? 0) + 1);
+  const previewsOf = new Map<string, number[]>();
+  for (const p of rows("app_previews")) previewsOf.set(key(p.application_id), [...(previewsOf.get(key(p.application_id)) ?? []), typeof p.pull_request_id === "number" && Number.isFinite(p.pull_request_id) ? Math.trunc(p.pull_request_id) : 0]);
 
   // ── applications ─────────────────────────────────────────────────────────────────────────────────
   const apps = rows("applications").map((a) => {
@@ -215,7 +215,11 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     const extra = extraServersOf.get(key(a.id));
     if (extra?.length) out.additional_servers = extra.map((uuid) => ({ uuid, name: str(servers.find((x) => x.uuid === uuid)?.name) ?? uuid }));
     const previews = previewsOf.get(key(a.id));
-    if (previews) out.previews_count = previews;
+    if (previews?.length) {
+      out.previews_count = previews.length;
+      const prs = [...new Set(previews.filter((n) => n > 0))].sort((x, y) => x - y);
+      if (prs.length) out.preview_pull_requests = prs.slice(0, 20);
+    }
     const history = deploymentsOf.get(key(a.id))?.length;
     if (history) out.deployments_count = history;
     return { row: out, id: key(a.id), uuid: str(a.uuid) ?? "", server: serverOfDestination(a.destination_type, a.destination_id), source: a };
@@ -646,6 +650,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   const warnings: string[] = [];
   const cut = read.truncated.filter((x) => !HISTORY_SECTIONS.has(x));
   if (cut.length) warnings.push(`the Coolify read hit its row limit for ${cut.join(", ")} - the plan may be incomplete`);
+  // the deployment history is read newest first up to its cap: nothing the plan needs is missing, but the oldest entries of some apps are not kept
+  if (read.truncated.includes("deployments")) warnings.push(`Coolify has more than ${DEPLOYMENT_HISTORY_CAP.toLocaleString("en-US")} deployments - only the newest were read, so older deployment history is not kept`);
   for (const core of ["servers", "applications"]) if (read.skipped.includes(core)) warnings.push(`this Coolify version has no ${core} table - nothing of that kind was read`);
 
   /** The refs of every secret this Coolify holds, per consent class (only rows the read says have a value). */

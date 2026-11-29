@@ -263,6 +263,8 @@ const backups: Builder = (raw, ctx, planned) => {
     }
     if (b.databasesToBackup) notes.push(note("info", "databases_listed", { databases: b.databasesToBackup.slice(0, 200) }));
     if (b.timezone && b.timezone !== "UTC") notes.push(note("warn", "backup_timezone", { timezone: b.timezone.slice(0, 64) }));
+    // Coolify also prunes by age; Tugra keeps a number of copies only (the count it keeps is the plan's)
+    if (b.retentionDays) notes.push(note("warn", "backup_retention_days", { days: b.retentionDays, copies: Math.max(1, Math.min(365, b.retention ?? 365)) }));
     if (!b.enabled) notes.push(note("info", "source_disabled"));
     notes.push(hold ? note("info", "held_until_switch") : note("info", "backup_runs_now"));
     const storageEntryId = storage ? `storage:${storage.ref}` : undefined;
