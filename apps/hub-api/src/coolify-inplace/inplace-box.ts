@@ -8,6 +8,7 @@ import { buildProxyStopScript } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
+import { CARRY_ENV_NAMES } from "../deploy/run-carry";
 import type { AlignResult, CarryResult, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
@@ -76,6 +77,8 @@ export interface BoxSvcMember {
   restart?: string;
   /** The compose service label is missing from Coolify's container. */
   noLabel?: boolean;
+  /** How Coolify's container runs beyond its compose file (variables, HostConfig); Tugra's runs the same unless `tugraSvcDrift` says otherwise. */
+  run?: { env?: string[]; host?: Record<string, unknown> };
   repoDigests?: string[];
   version?: string;
 }
@@ -166,6 +169,8 @@ export class Box implements InPlaceWorld {
   failAppCarry = new Set<string>();
   tugraAppDrift = new Map<string, { env?: string[]; host?: Record<string, unknown>; aliases?: string[] }>();
   appRunUnreadable = new Set<string>();
+  /** How Tugra's container of a service member runs differently from Coolify's (`appId:service`). */
+  tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown> }>();
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
   mentionsUnreadable = new Set<string>();
@@ -579,6 +584,22 @@ export class Box implements InPlaceWorld {
     };
     const coolifyOf = (a: BoxApp) => ({ env: a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`], host: { NetworkMode: "coolify", ...(a.run?.host ?? {}) }, aliases: a.run?.aliases ?? [a.ctrName] });
     for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*'/gm)) {
+      // a container of a compose service: Coolify's by id, Tugra's by its compose name once the stack runs
+      const svcAliases = (x: BoxSvcMember): string[] => [...new Set((x.networks ?? []).flatMap((n) => n.aliases).filter((a) => !/^[0-9a-f]{12}$/.test(a)))];
+      const tv = this.services.find((v) => this.tugraSvcRunning.has(v.appId) && v.members.some((x) => this.tugraSvcName(v, x.service) === m[1]));
+      if (tv) {
+        const tm = tv.members.find((x) => this.tugraSvcName(tv, x.service) === m[1])!;
+        const d = this.tugraSvcDrift.get(`${tv.appId}:${tm.service}`) ?? {};
+        const mounts = (this.ctrs.get(tm.ctrId)?.mounts ?? []).map((x) => (x.type === "volume" ? { ...x, source: [...this.aliases].find(([, f]) => f === x.source)?.[0] ?? x.source } : x));
+        emit(m[1], "e".repeat(64), tm.image, d.env ?? tm.run?.env ?? [], { ...(d.host ?? tm.run?.host ?? {}), NetworkMode: "tugra" }, svcAliases(tm), mounts);
+        continue;
+      }
+      const cv = this.services.find((v) => v.members.some((x) => x.ctrId === m[1]));
+      if (cv) {
+        const cm = cv.members.find((x) => x.ctrId === m[1])!;
+        emit(m[1], cm.ctrId, cm.image, cm.run?.env ?? [], { NetworkMode: "coolify", ...(cm.run?.host ?? {}) }, svcAliases(cm), this.ctrs.get(cm.ctrId)?.mounts ?? []);
+        continue;
+      }
       const own = /^tugra_(.+)$/.exec(m[1]);
       if (own) {
         const a = this.apps.find((x) => x.appId === own[1]);
@@ -591,7 +612,9 @@ export class Box implements InPlaceWorld {
         const c = coolifyOf(a);
         const carried = this.appCarry.has(a.appId);
         const d = this.tugraAppDrift.get(a.appId) ?? {};
-        const env = d.env ?? (carried ? c.env : c.env.filter((e) => !e.startsWith("COOLIFY_CONTAINER_NAME=") && !e.startsWith("SOURCE_COMMIT=")));
+        // the record holds the app's own variables; Coolify's runtime variables come only from the carry, as docker run would add them
+        const carryEnv = carried ? ((this.appCarry.get(a.appId) as { env?: string[] } | undefined)?.env ?? []) : [];
+        const env = d.env ?? [...c.env.filter((e) => !CARRY_ENV_NAMES.includes(e.slice(0, e.indexOf("=")))), ...carryEnv];
         const host: Record<string, unknown> = { ...(d.host ?? (carried ? c.host : {})), NetworkMode: "tugra-proxy", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } };
         const mounts = (a.mounts ?? []).map((x) => (x.type === "volume" && x.rw ? { ...x, source: this.aliasOf(a, x.source) } : x));
         emit(m[1], "f".repeat(64), `tugra_${a.appId}:adopted`, env, host, d.aliases ?? c.aliases.filter((x) => x !== a.ctrName), mounts);
@@ -903,7 +926,10 @@ export class Box implements InPlaceWorld {
     this.busyExcept.push(exceptRunId);
     return this.busy;
   }
-  async createAdoptDeployment(appId: string): Promise<string> {
+  /** The commits the adopted deployments were recorded with. */
+  adoptCommits: Array<string | null> = [];
+  async createAdoptDeployment(appId: string, commitSha: string | null = null): Promise<string> {
+    this.adoptCommits.push(commitSha);
     const id = `dep${(this.deploymentSeq += 1)}`;
     this.adopted.set(id, appId);
     return id;

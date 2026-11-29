@@ -244,6 +244,12 @@ export interface TakeoverMemberView {
   name: string;
   ready: "pending" | "ok" | "failed";
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
+  /**
+   * Once Tugra's container of the member runs: was it read back next to Coolify's and does it run the same (settings, limits, variables,
+   * mounts)? Option and variable NAMES when not, never a value. A warning, never a rollback: Tugra runs a service from its compose file and does
+   * not carry what Coolify added to its containers beyond it. Absent until compared.
+   */
+  spec?: { state: TakeoverDbSpecState; flags?: string[] };
 }
 
 /** Why a domain's test through Tugra's dark proxy did not pass (or passed with a note). `not_ready`: the app's container never came up. */

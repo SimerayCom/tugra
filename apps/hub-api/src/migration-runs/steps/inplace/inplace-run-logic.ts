@@ -66,6 +66,10 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-app-runtime-same",
   "verify.inplace-app-runtime-differs",
   "verify.inplace-app-runtime-unreadable",
+  "verify.inplace-app-rebuild-runtime",
+  "verify.inplace-service-runtime",
+  "verify.inplace-service-runtime-same",
+  "verify.inplace-service-runtime-differs",
   "verify.inplace-app-worker",
   "verify.inplace-probe-unavailable",
   "cutover.dry.inplace",
@@ -299,6 +303,18 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
     }
     // an app whose running copy was read back and compared with Coolify's container: it runs the same (an app compared at the switch has no line yet)
     if (i.kind !== "database" && i.kind !== "service" && i.spec?.state === "same") out.push(mk("inplace-app-spec", i.itemRef, { status: "pass", code: "verify.inplace-app-runtime-same", params: { app: i.name }, evidence: "hub-verified" }));
+    // an app Tugra builds itself runs a new image: it is created with Coolify's settings, but not read back against Coolify's container
+    if ((i.kind === undefined || i.kind === "app") && i.buildMode === "rebuild-verify") out.push(mk("inplace-app-spec", i.itemRef, { status: "warn", code: "verify.inplace-app-rebuild-runtime", params: { app: i.name }, evidence: "hub-verified" }));
+    // a service runs from its compose file: what Coolify added to its containers beyond the file is not carried, only read back and named
+    if (i.kind === "service") {
+      const members = i.members ?? [];
+      const differs = members.filter((m) => m.spec && m.spec.state !== "same");
+      if (differs.length > 0) {
+        const flags = differs.map((m) => `${m.name}: ${m.spec?.state === "differs" ? (m.spec.flags ?? []).join(", ") || "-" : "-"}`).join("; ");
+        out.push(mk("inplace-service-spec", i.itemRef, { status: "warn", code: "verify.inplace-service-runtime-differs", params: { app: i.name, flags }, evidence: "hub-verified" }));
+      } else if (members.length > 0 && members.every((m) => m.spec?.state === "same")) out.push(mk("inplace-service-spec", i.itemRef, { status: "pass", code: "verify.inplace-service-runtime-same", params: { app: i.name }, evidence: "hub-verified" }));
+      else out.push(mk("inplace-service-spec", i.itemRef, { status: "warn", code: "verify.inplace-service-runtime", params: { app: i.name }, evidence: "hub-verified" }));
+    }
     if (i.kind === "database") {
       // the login of the Tugra record against Coolify's container, by hash: the same, or the fields that differ
       // (a takeover planned before the login was compared has no line: the swap itself still compares it, live, before it starts)

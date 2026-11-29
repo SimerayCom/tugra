@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APPRUN_MARK, appRuntimeDiff, buildAppRunReadScript, carryOf, envEntryHash, parseAppRunRead, type AppRuntime } from "./app-runtime";
+import { validRunCarry } from "../deploy/run-carry";
+import { APPRUN_MARK, appRuntimeDiff, buildAppRunReadScript, carryOf, commitOfImage, envEntryHash, parseAppRunRead, type AppRuntime } from "./app-runtime";
 
 const SALT = "0123456789abcdef0123456789abcdef";
 const ID = "a".repeat(64);
@@ -102,6 +103,27 @@ describe("app runtime read (in-place takeover)", () => {
     expect(carry).toEqual({ v: 1, host: { memorySwappiness: 60, cpuShares: 1024 }, mounts: [{ type: "bind", source: "/srv/ca.pem", destination: "/etc/ca.pem" }], env: ["COOLIFY_CONTAINER_NAME=webuuid-1", "SOURCE_COMMIT=abc1234"] });
     // a commit the hub does not know is not guessed
     expect(carryOf(m.get(ID)!, { declaredPaths: [], coolifyName: "other", commitSha: null, salt: SALT }).carry?.env).toBeUndefined();
+  });
+
+  it("carries a git-built container's real commit (from its image tag) and the runtime variables Coolify left empty", () => {
+    const sha = "3f9c2b1e8d7a6c5b4a3f2e1d0c9b8a7f6e5d4c3b";
+    const env = [`SOURCE_COMMIT=${sha}`, "COOLIFY_URL=", "COOLIFY_FQDN=", "COOLIFY_BRANCH=", "COOLIFY_RESOURCE_UUID=webuuid", "COOLIFY_CONTAINER_NAME=webuuid-1"];
+    const m = read([...lines(ID, { env })], [ID]);
+    // the plan carried no commit: the image Coolify built (`<uuid>:<commit>`) holds it
+    const { carry } = carryOf(m.get(ID)!, { declaredPaths: [], coolifyName: "webuuid-1", commitSha: null, image: `webuuid:${sha}`, uuid: "webuuid", hosts: [], branch: null, salt: SALT });
+    expect(carry?.env).toEqual(["COOLIFY_CONTAINER_NAME=webuuid-1", `SOURCE_COMMIT=${sha}`, "COOLIFY_URL=", "COOLIFY_FQDN=", "COOLIFY_BRANCH=", "COOLIFY_RESOURCE_UUID=webuuid"]);
+    // an address and branch Coolify set are confirmed by hash from what the record serves
+    const m2 = read([...lines(ID, { env: ["COOLIFY_URL=https://a.example.com,https://b.example.com", "COOLIFY_FQDN=a.example.com,b.example.com", "COOLIFY_BRANCH=main"] })], [ID]);
+    expect(carryOf(m2.get(ID)!, { declaredPaths: [], coolifyName: "x", commitSha: null, hosts: ["a.example.com", "b.example.com"], branch: "main", salt: SALT }).carry?.env).toEqual(["COOLIFY_URL=https://a.example.com,https://b.example.com", "COOLIFY_FQDN=a.example.com,b.example.com", "COOLIFY_BRANCH=main"]);
+    expect(validRunCarry(carry)).toBe(true);
+  });
+
+  it("reads the commit from an image Coolify built, never from another image", () => {
+    expect(commitOfImage("webuuid:3f9c2b1e8d7a", "webuuid")).toBe("3f9c2b1e8d7a");
+    expect(commitOfImage("registry.example.com:5000/team/webuuid:3f9c2b1e8d7a", "webuuid")).toBe("3f9c2b1e8d7a");
+    expect(commitOfImage("nginx:1.27", "webuuid")).toBeNull();
+    expect(commitOfImage("other:3f9c2b1e8d7a", "webuuid")).toBeNull();
+    expect(commitOfImage("registry.example.com:5000/webuuid", "webuuid")).toBeNull();
   });
 
   it("a container docker run cannot reproduce here (a fixed IP) has no carry, by name", () => {

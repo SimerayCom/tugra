@@ -165,13 +165,54 @@ export interface CarryContext {
   /** Coolify's container name and the commit it runs (the values of the variables Coolify's runtime sets itself). */
   coolifyName: string;
   commitSha: string | null;
+  /** The image Coolify's container runs (`<uuid>:<commit>` for an app Coolify built from git). */
+  image?: string;
+  /** Coolify's uuid of the app, the hosts Tugra's record serves and its git branch: what Coolify's address and branch variables hold. */
+  uuid?: string;
+  hosts?: readonly string[];
+  branch?: string | null;
   salt: string;
+}
+
+const COMMIT_RE = /^[0-9a-f]{7,64}$/;
+
+/** The commit in an image Coolify built from git (`<uuid>:<commit>`, optionally under a registry): the tag when it is a hex commit. */
+export function commitOfImage(image: string, uuid?: string): string | null {
+  const ref = image.split("@")[0];
+  const slash = ref.lastIndexOf("/");
+  const colon = ref.lastIndexOf(":");
+  if (colon <= slash) return null;
+  const repo = ref.slice(slash + 1, colon);
+  const tag = ref.slice(colon + 1);
+  if (uuid !== undefined && repo !== uuid) return null;
+  return COMMIT_RE.test(tag) ? tag : null;
+}
+
+/**
+ * The values Coolify's runtime may have given a variable of {@link CARRY_ENV_NAMES}, from what the hub knows itself: the one the box confirms by
+ * hash is carried. Coolify writes an empty value where it has none (a worker with no domain, an image app with no branch), "unknown" for a
+ * commit it could not resolve, and the address as its comma-joined URLs (`COOLIFY_URL`) and bare hosts (`COOLIFY_FQDN`), swapped before its
+ * compose parsing version 3.
+ */
+function envCandidates(k: string, ctx: CarryContext): string[] {
+  if (k === "COOLIFY_CONTAINER_NAME") return [ctx.coolifyName];
+  if (k === "SOURCE_COMMIT") return [ctx.commitSha ?? "", ...(ctx.image ? [commitOfImage(ctx.image) ?? ""] : []), "unknown", "HEAD", ""];
+  if (k === "COOLIFY_RESOURCE_UUID") return [ctx.uuid ?? "", ""];
+  if (k === "COOLIFY_BRANCH") return [ctx.branch ?? "", ""];
+  const hosts = [...new Set((ctx.hosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
+  const out = [""];
+  for (const set of [hosts, ...hosts.map((h) => [h])]) {
+    if (set.length === 0) continue;
+    out.push(set.join(","), set.map((h) => `https://${h}`).join(","), set.map((h) => `http://${h}`).join(","));
+  }
+  return out;
 }
 
 /**
  * What Tugra's record of the app needs on top of itself to run like Coolify's container: its HostConfig, the read-only mounts the record does
- * not declare, and Coolify's own variables (a container name, a commit) whose value the hub knows and the box confirms by hash. `null` when the
- * container runs with a setting a `docker run` here cannot reproduce (a fixed IP, GPUs, a namespace shared with the host): `unsupported` names it.
+ * not declare, and Coolify's own variables (a container name, a commit, the app's address, branch and uuid, each possibly empty) whose value the
+ * hub knows and the box confirms by hash. `null` when the container runs with a setting a `docker run` here cannot reproduce (a fixed IP, GPUs, a
+ * namespace shared with the host): `unsupported` names it.
  */
 export function carryOf(coolify: AppRuntime, ctx: CarryContext): { carry: AppRunCarry | null; unsupported: string[] } {
   const host = coolify.spec.host;
@@ -185,9 +226,8 @@ export function carryOf(coolify: AppRuntime, ctx: CarryContext): { carry: AppRun
   for (const k of CARRY_ENV_NAMES) {
     const h = have.get(k);
     if (!h) continue;
-    const candidates = k === "COOLIFY_CONTAINER_NAME" ? [ctx.coolifyName] : [ctx.commitSha ?? "", "unknown"];
-    const v = candidates.find((c) => /^[\x21-\x7e]{1,255}$/.test(c) && !/["\\]/.test(c) && envEntryHash(ctx.salt, k, c) === h);
-    if (v) env.push(`${k}=${v}`);
+    const v = [...new Set(envCandidates(k, ctx))].find((c) => /^[\x21-\x7e]{0,255}$/.test(c) && !/["\\]/.test(c) && envEntryHash(ctx.salt, k, c) === h);
+    if (v !== undefined) env.push(`${k}=${v}`);
   }
   if (env.length > 0) carry.env = env;
   return { carry, unsupported: [] };

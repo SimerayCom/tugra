@@ -9,7 +9,7 @@ import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
 import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
-import { appRuntimeDiff, buildAppRunReadScript, carryOf, newSalt, parseAppRunRead } from "./app-runtime";
+import { appRuntimeDiff, buildAppRunReadScript, carryOf, commitOfImage, newSalt, parseAppRunRead } from "./app-runtime";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { coolifyRefOf } from "../importer/sources/coolify-control";
 import { buildSourceInspectScript, buildSourceStartScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
@@ -363,7 +363,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       // an app with no domain has nothing to probe, and a rebuild is built and started beside Coolify's copy: a worker would run twice. It reuses the image.
       if (rebuild.has(a.itemRef) && hosts.length === 0) declined = true;
-      items.push({ ...base, ...(hosts.length === 0 ? { ready: "pending" as const } : {}), ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, exclusive: m.exclusive });
+      // the commit Coolify built, from its image tag (`<uuid>:<commit>`) when the plan carried none: the adopted deployment and SOURCE_COMMIT keep it
+      const commitSha = base.commitSha ?? cleanCommit(commitOfImage(list[0].image, base.uuid));
+      items.push({ ...base, commitSha, ...(hosts.length === 0 ? { ready: "pending" as const } : {}), ...(declined ? { buildMode: "reuse-image" as const, rebuildDeclined: true } : {}), container: { id: list[0].id, name: list[0].name, image: list[0].image, restart: d.restart, imageId: d.imageId, ...exactOf(d) }, volumes: m.volumes, binds: m.binds, exclusive: m.exclusive });
     }
     const dbItems = await this.readDbItems(teamId, serverId, dbs, byRef, detail);
     items.push(...dbItems);
@@ -832,6 +834,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         return skip("prepare_failed");
       }
       const rd = await this.waitReady(serverId, item);
+      // running next to Coolify's: each container is read back beside Coolify's and what differs is named on the member (a warning)
+      if (rd.ok) await this.memberRuntimeCheck(serverId, item).catch(() => undefined);
       await save();
       if (!rd.ok) {
         await stop();
@@ -863,6 +867,40 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     }
     for (const m of members) m.ready = verdict.notReady.includes(m.service) ? "failed" : "ok";
     return { ok: verdict.ready, notReady: verdict.notReady };
+  }
+
+  /**
+   * A service runs from its compose file: what Coolify gave its containers beyond the file (capabilities, limits, extra hosts, tmpfs, its own
+   * variables such as SERVICE_URL_* / SERVICE_FQDN_*) is not carried. Once Tugra's containers run, each is read back next to Coolify's in ONE
+   * script (one salt) and compared field by field like an app (see appRuntimeDiff); the names of what differs are kept on the member, a
+   * warning on the takeover and run pages. A member that could not be read is `unreadable` (never `same`).
+   */
+  private async memberRuntimeCheck(serverId: string, item: TakeoverItem): Promise<void> {
+    const members = item.members ?? [];
+    if (members.length === 0 || !item.project) return;
+    const probes = await this.run(serverId, buildServiceReadyScript(item.project), parseServiceReady);
+    const nameOf = (m: ServiceMemberRecord): string | undefined => probes?.find((p) => p.service === m.service)?.name;
+    const targets: Array<{ id: string; name: string; image: string } | { name: string }> = [];
+    for (const m of members) {
+      const name = nameOf(m);
+      if (name) targets.push({ id: m.container.id, name: m.container.name, image: m.container.image }, { name });
+    }
+    const refs = targets.map((t) => ("id" in t ? t.id : t.name));
+    const reads = targets.length > 0 ? await this.run(serverId, buildAppRunReadScript(targets, newSalt()), (o) => parseAppRunRead(o, refs)) : null;
+    for (const m of members) {
+      const name = nameOf(m);
+      const c = reads?.get(m.container.id);
+      const t = name ? reads?.get(name) : undefined;
+      if (!c?.ok || !t?.ok) {
+        m.spec = { state: "unreadable" };
+        continue;
+      }
+      // a folder Coolify bound is the same data under Tugra's bind volume on that folder
+      const binds = new Map(m.binds.map((b) => [b.from, b.to]));
+      const coolify = { ...c.rt, spec: { ...c.rt.spec, mounts: (c.rt.spec.mounts ?? []).map((x) => (x.type === "bind" && binds.has(x.source) ? { ...x, type: "volume" as const, source: binds.get(x.source)! } : x)) } };
+      const d = appRuntimeDiff(coolify, t.rt, { volumes: m.volumes, coolifyName: m.container.name });
+      m.spec = d.length > 0 ? { state: "differs", flags: d.slice(0, 20) } : { state: "same" };
+    }
   }
 
   /** After the switch: did every database-like container answer the same through Tugra's container as Coolify's did before? Marks each. */
@@ -914,6 +952,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
     if (!r.ok) return "exclusive_start_failed";
     const rd = await this.waitReady(serverId, item);
+    // how each of Tugra's containers runs next to Coolify's (stopped now, still readable): named on the member, a warning, never a rollback
+    await this.memberRuntimeCheck(serverId, item).catch(() => undefined);
     await this.saveItems(row.id, items);
     if (!rd.ok) return "service_not_ready";
     const same = await this.verifyMemberDbs(serverId, item);
@@ -955,6 +995,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
       if (!r.ok) return "exclusive_start_failed";
       const rd = await this.waitReady(serverId, item);
+      await this.memberRuntimeCheck(serverId, item).catch(() => undefined);
       await this.saveItems(row.id, items);
       if (!rd.ok) return "service_not_ready";
     }
@@ -1064,7 +1105,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const r = reads?.get(ctr.id);
     const app = await this.world.app(item.appId);
     if (!r?.ok || !app) return { state: "unreadable" };
-    const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, salt });
+    const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, image: ctr.image, uuid: item.uuid, hosts: app.hosts, branch: app.gitBranch ?? null, salt });
     if (!carry) return { state: "unaligned", flags: unsupported.slice(0, 20) };
     const res = await this.world.alignAppRunCarry(userId, item.appId, carry).catch(() => "refused" as const);
     return res === "refused" ? { state: "unaligned" } : { state: "same" };
@@ -1835,6 +1876,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         for (const m of i.members ?? []) {
           m.ready = "pending";
           if (m.dbVerify) m.dbVerify = { level: m.dbVerify.level, state: "pending" };
+          delete m.spec;
         }
         if (i.ready === "ok") i.ready = "pending"; // a "failed" stays: it is what names the app that did not come up
         for (const d of i.domains) {

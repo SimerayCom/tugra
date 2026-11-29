@@ -149,6 +149,8 @@ export interface ServiceMemberRecord {
   dbBefore?: DbFingerprint | null;
   dbVerify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   ready: "pending" | "ok" | "failed";
+  /** Tugra's running container of the member read back next to Coolify's: the same, or the NAMES of what differs (a warning). */
+  spec?: { state: "same" | "differs" | "unreadable"; flags?: string[] };
 }
 
 /** The database engine an image is, when it is a database whose data can be checked; undefined otherwise (`image` may carry a registry, a tag and a digest). */
@@ -346,7 +348,7 @@ export function judgeReady(prev: readonly MemberProbe[] | null, cur: readonly Me
 
 /** Members as the screen is shown them. */
 export function memberViews(members: readonly ServiceMemberRecord[]): TakeoverMemberView[] {
-  return members.map((m) => ({ name: m.service, ready: m.ready, ...(m.dbVerify ? { verify: m.dbVerify } : {}) }));
+  return members.map((m) => ({ name: m.service, ready: m.ready, ...(m.dbVerify ? { verify: m.dbVerify } : {}), ...(m.spec ? { spec: m.spec } : {}) }));
 }
 
 /** The level a database-like member is checked at, from its engine. */

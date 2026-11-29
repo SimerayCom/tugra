@@ -34,6 +34,11 @@ describe("run carry (what Coolify's container ran with beyond the record)", () =
     expect(flags).toContain("--memory-swappiness 60");
   });
 
+  it("adds Coolify's runtime variables it left empty (no domain, no branch) as empty, and never over the app's own", () => {
+    const c = { v: 1, env: ["COOLIFY_FQDN=", "COOLIFY_URL=", "COOLIFY_BRANCH=", "SOURCE_COMMIT=3f9c2b1e8d7a"] };
+    expect(runCarryArgs(c, target({ env: { COOLIFY_BRANCH: "main" } })).flags).toBe("-e 'COOLIFY_FQDN=' -e 'COOLIFY_URL=' -e 'SOURCE_COMMIT=3f9c2b1e8d7a'");
+  });
+
   it("carries what widens the container's reach into the host only where the owner allows privileged options", () => {
     const h: AppRunCarry = { v: 1, host: { capAdd: ["SYS_ADMIN"], privileged: true, devices: ["/dev/fuse:/dev/fuse:rwm"], securityOpt: ["apparmor=unconfined"] } };
     expect(runCarryArgs(h, target()).flags).toBe("");

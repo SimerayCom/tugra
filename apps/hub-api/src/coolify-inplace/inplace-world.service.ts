@@ -66,7 +66,7 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   async app(appId: string): Promise<WorldApp | null> {
-    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, teamId: true, serverId: true, name: true, domain: true, extraDomains: true, pathPrefix: true, volumes: true, hostMounts: true } });
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, teamId: true, serverId: true, name: true, domain: true, extraDomains: true, pathPrefix: true, volumes: true, hostMounts: true, gitBranch: true } });
     if (!a) return null;
     const svc = await this.prisma.appServiceDomain.findMany({ where: { applicationId: appId }, select: { hostname: true } });
     return {
@@ -78,6 +78,7 @@ export class InPlaceWorldService implements InPlaceWorld {
       ...(a.domain && a.pathPrefix ? { paths: { [a.domain.trim().toLowerCase()]: a.pathPrefix } } : {}),
       volumes: asList(a.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? { name: x.name, path: x.path } : null)),
       hostMounts: asList(a.hostMounts, (x) => (typeof x.hostPath === "string" && typeof x.containerPath === "string" ? { hostPath: x.hostPath, containerPath: x.containerPath } : null)),
+      ...(a.gitBranch ? { gitBranch: a.gitBranch } : {}),
     };
   }
 

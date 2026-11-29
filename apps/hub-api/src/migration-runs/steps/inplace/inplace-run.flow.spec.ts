@@ -322,6 +322,15 @@ describe("VERIFY of an in-place run", () => {
       ["verify.inplace-after-switch", "warn"],
     ]);
   });
+  it("a service says what is not carried until its containers were compared, then names what differs per container (a warning); a rebuilt app says it is not compared", () => {
+    const base = { id: "tk1", status: "TESTING" as const, failureCode: null, gate: { ok: true as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" };
+    const svc = (members: Array<{ name: string; ready: "pending" | "ok"; spec?: { state: "same" | "differs" | "unreadable"; flags?: string[] } }>) => ({ itemRef: "service:s:b", name: "blog", kind: "service" as const, buildMode: "reuse-image" as const, exclusive: true, members, domains: [] });
+    const codes = (items: unknown[]) => inPlaceSuite({ ...base, items: items as never }).filter((x) => x.checkId === "inplace-service-spec" || x.checkId === "inplace-app-spec").map((x) => [x.code, x.status, x.params ?? {}]);
+    expect(codes([svc([{ name: "ghost", ready: "pending" }])])).toEqual([["verify.inplace-service-runtime", "warn", { app: "blog" }]]);
+    expect(codes([svc([{ name: "ghost", ready: "ok", spec: { state: "same" } }])])).toEqual([["verify.inplace-service-runtime-same", "pass", { app: "blog" }]]);
+    expect(codes([svc([{ name: "db", ready: "ok", spec: { state: "same" } }, { name: "ghost", ready: "ok", spec: { state: "differs", flags: ["cap-add", "env:SERVICE_URL_GHOST"] } }])])).toEqual([["verify.inplace-service-runtime-differs", "warn", { app: "blog", flags: "ghost: cap-add, env:SERVICE_URL_GHOST" }]]);
+    expect(codes([{ itemRef: "app:s:a", name: "web", buildMode: "rebuild-verify", domains: [{ host: "a.example.com", tempCheck: "ok", finalCheck: "pending", cert: "pending" }] }])).toEqual([["verify.inplace-app-rebuild-runtime", "warn", { app: "web" }]]);
+  });
   it("a failed domain blocks and nobody may accept it; no takeover or a takeover past its test blocks too", () => {
     const base = { id: "tk1", failureCode: null, gate: { ok: false as const, code: "test_failed" as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" };
     const failed = inPlaceSuite({ ...base, status: "TESTING", items: [{ itemRef: "x", name: "web", buildMode: "reuse-image", domains: [{ host: "a.example.com", tempCheck: "failed", finalCheck: "pending", cert: "pending" }] }] });
@@ -765,6 +774,8 @@ describe("an in-place wave of a campaign takes a compose service over with the a
     expect(review.suite.map((x) => [x.code, x.status, x.params?.members ?? null])).toEqual([
       ["verify.inplace-app-runtime-same", "pass", null],
       ["verify.inplace-domain-checked", "pass", null],
+      // its containers are compared once they run at the switch: until then the review says what is not carried
+      ["verify.inplace-service-runtime", "warn", null],
       ["verify.inplace-service", "warn", 2],
     ]);
     expect(review.hosts).toEqual(["blog.example.com", "web.example.com"]);

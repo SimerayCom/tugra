@@ -180,7 +180,7 @@ describe("plan: every container of the service is mapped", () => {
     expect(v.status).toBe("SWAPPED");
     expect(at(t, "coolify-ctr:stop:web-stluuid")).toBeGreaterThan(-1);
     expect(at(t, "coolify-ctr:stop:web-stluuid")).toBeLessThan(at(t, "tugra-svc:start:appstl"));
-    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok" }]);
+    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok", spec: { state: "same" } }]);
   });
   it("a service with no domain that does not come up is put back, Coolify's containers run again", async () => {
     const t = build({ services: [{ ...stateless(), hosts: [] }] });
@@ -354,7 +354,7 @@ describe("test: data and images reused in place", () => {
     const p = await plan(t);
     const v = await t.svc.test(ACTOR, p.id);
     expect(t.box.tugraSvcRunning.has("appstl")).toBe(true);
-    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok" }]);
+    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok", spec: { state: "same" } }]);
     expect(v.items[0].domains[0]).toMatchObject({ host: "status.example.com", tempCheck: "ok" });
     expect(t.box.ctrs.get(H("7"))!.running).toBe(true);
   });
@@ -421,10 +421,21 @@ describe("swap: in dependency order, with readiness", () => {
     // every Coolify container is stopped with its restart policy off (a reboot must not bring it back beside Tugra's)
     for (const id of [H("5"), H("6")]) expect(t.box.ctrs.get(id)).toMatchObject({ running: false, restart: "no" });
     expect(v.items[0].members).toEqual([
-      { name: "db", ready: "ok", verify: { level: "counts", state: "ok" } },
-      { name: "ghost", ready: "ok" },
+      { name: "db", ready: "ok", verify: { level: "counts", state: "ok" }, spec: { state: "same" } },
+      { name: "ghost", ready: "ok", spec: { state: "same" } },
     ]);
     expect(v.items[0].domains[0]).toMatchObject({ finalCheck: "ok", cert: "fallback" });
+  });
+  it("each of Tugra's running containers is read back next to Coolify's; what Coolify added beyond the compose file is named on the member, never a value", async () => {
+    const t = build({ services: [blog({ members: blog().members.map((m) => (m.service === "ghost" ? { ...m, run: { env: ["SERVICE_URL_GHOST=https://blog.example.com", "COOLIFY_CONTAINER_NAME=ghost-svcuuid"], host: { CapAdd: ["SYS_PTRACE"] } } } : m)) })] });
+    // Tugra's ghost runs from the compose file alone
+    t.box.tugraSvcDrift.set("appsvc:ghost", { env: [], host: {} });
+    const v = await swapOk(t);
+    // a warning, not a rollback: the service is up and its database answers the same
+    expect(v.status).toBe("SWAPPED");
+    const ghost = v.items[0].members?.find((m) => m.name === "ghost");
+    expect(ghost?.spec).toEqual({ state: "differs", flags: ["cap-add", "env:COOLIFY_CONTAINER_NAME", "env:SERVICE_URL_GHOST"] });
+    expect(JSON.stringify(v.items[0].members)).not.toContain("https://");
   });
   it("the database is checked against the yardstick read right before it stopped, not the one from the test", async () => {
     const t = build();
@@ -457,7 +468,7 @@ describe("swap: in dependency order, with readiness", () => {
     expect(at(t, "networks:appstl:1")).toBeLessThan(at(t, "tugra-svc:start:appstl"));
     expect(at(t, "tugra-svc:start:appstl")).toBeLessThan(at(t, "coolify-proxy:stop"));
     expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
-    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok" }]);
+    expect(v.items[0].members).toEqual([{ name: "web", ready: "ok", spec: { state: "same" } }]);
   });
   it("network names the hub refuses for a stateless service put the switch back before the ports change", async () => {
     const t = build({ services: [stateless()] });
@@ -500,8 +511,8 @@ describe("swap: in dependency order, with readiness", () => {
     expect(t.box.events.filter((e) => e === "dbfp")).toHaveLength(2); // Coolify's now, Tugra's after
     expect(at(t, "dbfp")).toBeLessThan(at(t, "coolify-proxy:stop"));
     expect(sw.items[0].members).toEqual([
-      { name: "cache", ready: "ok", verify: { level: "alive", state: "ok" } },
-      { name: "web", ready: "ok" },
+      { name: "cache", ready: "ok", verify: { level: "alive", state: "ok" }, spec: { state: "same" } },
+      { name: "web", ready: "ok", spec: { state: "same" } },
     ]);
     const v = await t.svc.verify(ACTOR, p.id);
     expect(v.status).toBe("VERIFIED");
@@ -673,7 +684,7 @@ describe("verify and give back", () => {
     const v = await t.svc.verify(ACTOR, p.id);
     expect(v.status).toBe("SWAPPED");
     expect(v.failureCode).toBe("service_not_ready");
-    expect(v.items[0].members).toEqual(expect.arrayContaining([{ name: "ghost", ready: "failed" }]));
+    expect(v.items[0].members).toEqual(expect.arrayContaining([expect.objectContaining({ name: "ghost", ready: "failed" })]));
     t.box.svcExits.delete("appsvc:ghost");
     const again = await t.svc.verify(ACTOR, p.id);
     expect(again.status).toBe("VERIFIED");
@@ -784,7 +795,9 @@ describe("verify and give back", () => {
     for (const s of t.box.scripts) {
       expect(s).not.toMatch(/docker\s+(rm|kill|prune|rmi|system|container\s+rm)\b/);
       expect(s).not.toMatch(/docker\s+volume\s+(rm|prune)/);
-      expect(s).not.toMatch(/\.Config\.Env|\.Env\b|--env|printenv/);
+      // the one read of a container's variables is the run read-back, and it prints a salted hash per variable, never a value
+      if (s.includes("TUGRA_IP_APPRUN")) for (const l of s.split("\n").filter((x) => /\.Env\b/.test(x))) expect(l).toMatch(/\| envh "\$1" i?env$/);
+      else expect(s).not.toMatch(/\.Config\.Env|\.Env\b|--env|printenv/);
     }
   });
   it("a non-owner cannot touch a service takeover and a non-member cannot tell it exists", async () => {

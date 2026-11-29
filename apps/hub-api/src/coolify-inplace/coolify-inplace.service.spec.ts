@@ -1801,6 +1801,19 @@ describe("an app runs exactly like Coolify's container", () => {
     expect(item.spec).toEqual({ state: "same" });
   });
 
+  it("a git-built app keeps Coolify's commit and its empty runtime variables (a worker with no domain, no branch)", async () => {
+    const sha = "3f9c2b1e8d7a6c5b4a3f2e1d0c9b8a7f6e5d4c3b";
+    const git: BoxApp = { ...web, image: `webuuid:${sha}`, run: { env: ["PORT=3000", `COOLIFY_CONTAINER_NAME=${web.ctrName}`, `SOURCE_COMMIT=${sha}`, "COOLIFY_URL=", "COOLIFY_FQDN=", "COOLIFY_BRANCH=", "COOLIFY_RESOURCE_UUID=webuuid"] } };
+    const t = build({ apps: [git] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+    expect((t.box.appCarry.get("appweb") as { env?: string[] }).env).toEqual(expect.arrayContaining([`SOURCE_COMMIT=${sha}`, "COOLIFY_URL=", "COOLIFY_FQDN=", "COOLIFY_BRANCH=", "COOLIFY_RESOURCE_UUID=webuuid"]));
+    expect(t.box.adoptCommits).toContain(sha);
+  });
+
   it("a running copy that differs is stopped and left out by name, never with a value", async () => {
     const t = build({ apps: [tuned] });
     // a daemon that started it with another port and without the extra name

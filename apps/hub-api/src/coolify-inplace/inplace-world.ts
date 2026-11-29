@@ -31,6 +31,8 @@ export interface WorldApp {
   paths?: Record<string, string>;
   volumes: Array<{ name: string; path: string }>;
   hostMounts: Array<{ hostPath: string; containerPath: string }>;
+  /** The git branch the record builds (what Coolify's `COOLIFY_BRANCH` holds), when it has one. */
+  gitBranch?: string | null;
 }
 
 /** A Tugra database as the takeover needs it: what it runs on, where its data lives and which extra volumes it declares. */

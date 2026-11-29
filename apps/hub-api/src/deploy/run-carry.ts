@@ -2,7 +2,7 @@
  * What an in-place takeover recorded from the container the source ran an app in, beyond what Tugra's app record can say: how it runs
  * (`HostConfig`: capabilities, security options, sysctls, devices, ulimits, init, DNS, extra hosts, CPU and memory settings Coolify gives every
  * container, the log driver, tmpfs), the read-only mounts Tugra's record has no counterpart for, and the variables the source's runtime added
- * itself (`COOLIFY_CONTAINER_NAME`, `SOURCE_COMMIT`). Every `docker run` of the app adds these flags, so the move changes nothing the app runs
+ * itself (`COOLIFY_CONTAINER_NAME`, `SOURCE_COMMIT`, `COOLIFY_URL`, ...). Every `docker run` of the app adds these flags, so the move changes nothing the app runs
  * with. The app's own settings always win: a field the record sets (memory, CPUs, shm size, a raw option, a variable) is never overridden.
  *
  * Leaf module. No value here is a secret (no environment value of the app's own is ever recorded), and every value was checked to be a plain
@@ -20,9 +20,13 @@ export interface AppRunCarry {
   env?: string[];
 }
 
-/** The variables the source's runtime sets on its own whose value is not a secret (a container name, a commit). */
-export const CARRY_ENV_NAMES: readonly string[] = ["COOLIFY_CONTAINER_NAME", "SOURCE_COMMIT"];
-const ENV_VAL_RE = /^[\x21-\x7e]{1,255}$/;
+/**
+ * The variables the source's runtime sets on its own whose value is not a secret (a container name, a commit, the app's address, branch and
+ * uuid). Coolify writes each of them into every container it builds, empty when it has no value (a worker with no domain, an image app with
+ * no branch), so an empty value is carried too.
+ */
+export const CARRY_ENV_NAMES: readonly string[] = ["COOLIFY_CONTAINER_NAME", "SOURCE_COMMIT", "COOLIFY_URL", "COOLIFY_FQDN", "COOLIFY_BRANCH", "COOLIFY_RESOURCE_UUID"];
+const ENV_VAL_RE = /^[\x21-\x7e]{0,255}$/;
 
 /** Is this stored value a carry the deploy script can apply (a hand-edited or older row reads as none)? */
 export function validRunCarry(v: unknown): v is AppRunCarry {
