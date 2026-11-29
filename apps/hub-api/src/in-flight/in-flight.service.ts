@@ -12,6 +12,8 @@ export const TAKEOVER_ACTIVE = ["TESTING", "SWAPPING", "SWAPPED", "GIVING_BACK"]
 export const TAKEOVER_CRITICAL = ["SWAPPING", "GIVING_BACK"];
 /** Run steps whose restart would leave the source stopped half way or the data half copied: even a forced update waits while one runs. */
 export const RUN_CRITICAL_STEPS = ["FREEZE", "DATA_FINAL"];
+/** A run in these statuses is undoing what it did: it counts as live whatever its steps say. */
+export const RUN_UNDOING = ["ABORTING", "ROLLING_BACK", "REVERSING"];
 /** A cleanup that is checking or removing. The cleanup service treats a row untouched for this long as abandoned. */
 export const CLEANUP_ACTIVE = ["CHECKING", "CLEANING"];
 export const CLEANUP_STALE_MS = 15 * 60_000;
@@ -143,10 +145,12 @@ export class InFlightService {
     // A real run counts only while it really works: a step is RUNNING, its takeover is handing over ports, or its freeze window is open (the
     // source is stopped and its data is moving). A run parked at an approval, at the owner's command, at a reconnect or on a timer does nothing
     // a restart could cut (the engine re-observes it after the restart), so a 27-server campaign that waits for the owner does not hold the
-    // hub's update for days. A run still QUEUED was never started.
+    // hub's update for days. A run still QUEUED was never started. A run that is aborting, rolling back or reversing always counts.
     const swappingRuns = new Set(takeovers.filter((t) => t.runId && TAKEOVER_CRITICAL.includes(t.status)).map((t) => t.runId as string));
     const freezeOpen = (r: (typeof runs)[number]): boolean => r.freezeStartedAt !== null && r.freezeEndedAt === null;
-    const liveRuns = runs.filter((r) => r.steps.some((s) => s.status === "RUNNING") || swappingRuns.has(r.id) || freezeOpen(r));
+    // a run that is undoing (abort, rollback, reverse) works between its steps: compensation does not mark a step RUNNING
+    const undoing = (r: (typeof runs)[number]): boolean => RUN_UNDOING.includes(r.status);
+    const liveRuns = runs.filter((r) => r.steps.some((s) => s.status === "RUNNING") || swappingRuns.has(r.id) || freezeOpen(r) || undoing(r));
     const criticalRun = (r: (typeof runs)[number]): boolean => swappingRuns.has(r.id) || r.steps.some((s) => s.status === "RUNNING" && RUN_CRITICAL_STEPS.includes(s.key));
     // a takeover carried by a run that is parked (its test is done and it waits for the owner) is parked too
     const parkedRunIds = new Set(runs.filter((r) => !liveRuns.includes(r)).map((r) => r.id));
