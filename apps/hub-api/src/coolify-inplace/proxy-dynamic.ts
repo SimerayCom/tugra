@@ -181,8 +181,11 @@ export function parseProxyConfig(out: string): ProxyConfig | null {
     if (!l.startsWith(`${PXCFG_MARK}|`)) continue;
     const f = l.split("|");
     if (f[1] === "flag" && f.length === 3 && /^--[A-Za-z0-9._-]{1,120}$/.test(f[2])) flags.add(f[2]);
-    else if (f[1] === "file" && f.length === 4 && (f[3] === "yaml" || f[3] === "other" || f[3] === "badname")) kinds.set(f[3] === "badname" ? `?${kinds.size}` : f[2], f[3]);
-    else if (f[1] === "line" && f.length >= 4 && FILE_RE.test(f[2])) body.set(f[2], [...(body.get(f[2]) ?? []), f.slice(3).join("|")]);
+    else if (f[1] === "file" && f.length === 4 && (f[3] === "yaml" || f[3] === "other" || f[3] === "badname")) {
+      // a name its lines cannot be read under (too long) is blocking, unnamed: its lines would be dropped and the file would pass as carried
+      const bad = f[3] === "badname" || !FILE_RE.test(f[2]);
+      kinds.set(bad ? `?${kinds.size}` : f[2], bad ? "badname" : f[3]);
+    } else if (f[1] === "line" && f.length >= 4 && FILE_RE.test(f[2])) body.set(f[2], [...(body.get(f[2]) ?? []), f.slice(3).join("|")]);
   }
   const files: ProxyFile[] = [];
   let catchall: ProxyConfig["catchall"] = null;

@@ -208,6 +208,14 @@ describe("what Coolify's proxy serves from its own files", () => {
     expect(blockingFiles(read().cfg).map((f) => f.file)).toEqual(["(unnamed file)"]);
   });
 
+  it("a loaded kind whose path is longer than the parser accepts is blocking, never silently carried with its lines dropped", () => {
+    put("default_redirect_503.yaml", CATCHALL_503);
+    put(`${"a".repeat(210)}.yml`, "http:\n  routers:\n    long:\n      rule: Host(`long.example.com`)\n      service: s\n");
+    const { cfg } = read();
+    expect(blockingFiles(cfg)).toHaveLength(1);
+    expect(blockingFiles(cfg)[0].state).toBe("unreadable");
+  });
+
   it("a cut read is never a pass", () => {
     expect(parseProxyConfig("TUGRA_IP_PXCFG|file|a.yaml|yaml")).toBeNull();
     expect(() => buildProxyConfigReadScript("short")).toThrow();
