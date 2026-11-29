@@ -463,14 +463,16 @@ describe("decommission (takeover only, armed by its own route)", () => {
     const w = new RunWorld();
     const plain = await w.run({ mode: "takeover" });
     expect((await w.view(plain)).allowed.decommission).toBe(true);
-    const id = (await w.service.create(ACTOR, w.createBody({ mode: "takeover", topology: "swap-proxy" }), { inPlace: true })).id;
-    await w.start(id);
-    await w.settle(id);
-    expect(w.status(id)).toBe("COMPLETED");
-    expect(w.store.row(id).inPlace).toBe(true);
-    expect((await w.view(id)).allowed.decommission).toBe(false);
-    await expect(w.service.decommission(ACTOR, id, { confirmName: "coolify.example.com" })).rejects.toThrow(/run-not-decommissionable/);
-    expect(w.stepStatus(id, "DECOMMISSION")).toBe("PENDING");
+    // a server that a finished copy run imported is not the in-place run's to take over (see import.reuse.spec): its own world imports its own
+    const w2 = new RunWorld();
+    const id = (await w2.service.create(ACTOR, w2.createBody({ mode: "takeover", topology: "swap-proxy" }), { inPlace: true })).id;
+    await w2.start(id);
+    await w2.settle(id);
+    expect(w2.status(id)).toBe("COMPLETED");
+    expect(w2.store.row(id).inPlace).toBe(true);
+    expect((await w2.view(id)).allowed.decommission).toBe(false);
+    await expect(w2.service.decommission(ACTOR, id, { confirmName: "coolify.example.com" })).rejects.toThrow(/run-not-decommissionable/);
+    expect(w2.stepStatus(id, "DECOMMISSION")).toBe("PENDING");
   });
 
   it("a copy run cannot be decommissioned; a failed decommission can be retried", async () => {

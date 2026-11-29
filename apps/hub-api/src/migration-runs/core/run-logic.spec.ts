@@ -20,6 +20,7 @@ import {
   gateFromDryRun,
   hashOf,
   isRetryable,
+  retryReimports,
   isTerminal,
   measuredDowntimeSec,
   nextFlowStep,
@@ -293,5 +294,20 @@ describe("allowed flags", () => {
     expect(deriveStepAllowed(r, step("FREEZE", "WAITING_OPERATOR", { wait: { kind: "operator", code: "a.b", attest: ["c"] } })).evidence).toBe(true);
     expect(deriveStepAllowed(r, step("DATA_SEED", "PENDING")).attach).toBe(true);
     expect(deriveStepAllowed(r, step("IMPORT", "PENDING")).attach).toBe(false);
+  });
+});
+
+describe("a takeover that found nothing in an import of a server an earlier run had imported", () => {
+  const legacy = failureGate("deploy-dark.inplace-refused", { reason: "takeover-no-apps" }, false);
+  it("is retryable even when the first versions stored it as not retryable, and Try again sends the run through IMPORT again", () => {
+    expect(isRetryable(legacy)).toBe(true);
+    expect(retryReimports(legacy)).toBe(true);
+    // another refusal of the takeover stays as it was stored
+    expect(isRetryable(failureGate("deploy-dark.inplace-refused", { reason: "takeover-control-plane" }, false))).toBe(false);
+    expect(retryReimports(failureGate("deploy-dark.inplace-refused", { reason: "takeover-control-plane" }, false))).toBe(false);
+    expect(retryReimports(failureGate("deploy-dark.inplace-reuse-ready", { server: "box" }, true))).toBe(true);
+    expect(retryReimports(failureGate("import.reuse-several-ops", { server: "box", count: 2 }, true))).toBe(true);
+    expect(retryReimports(failureGate("deploy-dark.inplace-test-failed", {}, true))).toBe(false);
+    expect(retryReimports(null)).toBe(false);
   });
 });

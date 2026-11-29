@@ -42,7 +42,9 @@ import { diskReadingOf } from "./baseline/host-class";
 import { imageRegistryHost, parsePullCheck, pullCheckScript, registryUrlHost } from "../../../importer/registry-host";
 import { outsideConsumersScript, parseOutsideConsumers, type OutsideConsumer } from "./baseline/outside-consumers";
 import type {
+  AdoptOutcome,
   DeploymentRef,
+  PriorOp,
   RegistryPull,
   ImportStepsPort,
   ServiceLink,
@@ -441,6 +443,83 @@ export class ImportPortService implements ImportStepsPort {
       orderBy: { createdAt: "asc" },
     });
     return rows.map((r) => r.id);
+  }
+
+  /** The kinds of task that leave an app or database record behind (a compose stack is an application row of kind `service`). */
+  private static readonly RECORD_KINDS = ["app", "database", "service"];
+
+  async priorImports(userId: string, i: { runId: string; serverIds: readonly string[]; itemRefs: readonly string[]; excludeOpId: string | null }): Promise<PriorOp[]> {
+    void userId;
+    if (!i.itemRefs.length || !i.serverIds.length) return [];
+    const kinds = ImportPortService.RECORD_KINDS;
+    const types = ["application", "database"];
+    const hit = await this.prisma.bulkTask.findMany({
+      where: { itemRef: { in: [...i.itemRefs] }, status: "DONE", kind: { in: kinds }, resourceType: { in: types }, serverId: { in: [...i.serverIds] }, ...(i.excludeOpId ? { opId: { not: i.excludeOpId } } : {}), operation: { kind: "import" } },
+      select: { opId: true },
+    });
+    const opIds = [...new Set(hit.map((t) => t.opId))];
+    if (!opIds.length) return [];
+    // everything each of those operations holds on these servers, kept only where the record still exists
+    const held = await this.prisma.bulkTask.findMany({
+      where: { opId: { in: opIds }, serverId: { in: [...i.serverIds] }, status: "DONE", kind: { in: kinds }, resourceType: { in: types } },
+      select: { opId: true, itemRef: true, resourceId: true, resourceType: true },
+    });
+    const ids = (type: string) => held.filter((t) => t.resourceType === type && t.resourceId).map((t) => t.resourceId as string);
+    const appIds = ids("application");
+    const dbIds = ids("database");
+    const liveApps = new Set(appIds.length ? (await this.prisma.application.findMany({ where: { id: { in: appIds } }, select: { id: true } })).map((a) => a.id) : []);
+    const liveDbs = new Set(dbIds.length ? (await this.prisma.database.findMany({ where: { id: { in: dbIds } }, select: { id: true } })).map((d) => d.id) : []);
+    const alive = held.filter((t) => !!t.itemRef && !!t.resourceId && (t.resourceType === "database" ? liveDbs : liveApps).has(t.resourceId));
+    const ops = await this.prisma.bulkOperation.findMany({ where: { id: { in: opIds } }, select: { id: true, actorId: true, meta: true, tasks: { select: { status: true, kind: true, itemRef: true } } } });
+    const runs = await this.prisma.migrationRun.findMany({ where: { id: { not: i.runId }, OR: [{ opId: { in: opIds } }, { opHistory: { hasSome: opIds } }] }, select: { id: true, status: true, opId: true, opHistory: true }, take: 200 });
+    const asked = new Set(i.itemRefs);
+    const out: PriorOp[] = [];
+    for (const op of ops) {
+      if (typeof metaOf(op.meta).rolledBackAt === "string") continue; // its records were removed
+      const mine = alive.filter((t) => t.opId === op.id);
+      const refs = [...new Set(mine.filter((t) => asked.has(t.itemRef as string)).map((t) => t.itemRef as string))];
+      if (!refs.length) continue;
+      const extra = new Set(mine.filter((t) => !asked.has(t.itemRef as string)).map((t) => t.itemRef as string)).size;
+      out.push({
+        opId: op.id,
+        actorId: op.actorId,
+        running: op.tasks.some((t) => ["PENDING", "RUNNING", "AWAITING_CUTOVER"].includes(t.status) && t.kind !== "data" && !(t.itemRef ?? "").startsWith("data:")),
+        runs: runs.filter((r) => r.opId === op.id || r.opHistory.includes(op.id)).map((r) => ({ id: r.id, status: r.status, current: r.opId === op.id })),
+        refs,
+        extra,
+      });
+    }
+    return out;
+  }
+
+  async adoptOp(userId: string, i: { runId: string; opId: string; fromOpId: string | null }): Promise<AdoptOutcome> {
+    return this.prisma.$transaction(async (tx) => {
+      const op = await tx.bulkOperation.findUnique({ where: { id: i.opId }, select: { id: true, kind: true, actorId: true, meta: true, cancelRequestedAt: true, tasks: { select: { id: true, itemRef: true, kind: true, status: true, resourceId: true } } } });
+      if (!op || op.kind !== "import" || typeof metaOf(op.meta).rolledBackAt === "string") return { ok: false as const, reason: "gone" as const };
+      if (op.actorId !== userId) return { ok: false as const, reason: "not-yours" as const };
+      if (op.tasks.some((t) => ["PENDING", "RUNNING", "AWAITING_CUTOVER"].includes(t.status) && t.kind !== "data" && !(t.itemRef ?? "").startsWith("data:"))) return { ok: false as const, reason: "running" as const };
+      const holder = await tx.migrationRun.findFirst({ where: { id: { not: i.runId }, opId: i.opId }, select: { id: true, status: true, opHistory: true } });
+      if (holder && holder.status !== "ABORTED") return { ok: false as const, reason: "live-run" as const, run: holder.id, status: holder.status };
+      // the run that gave the server back lets the operation go (it keeps it in its history), so the unique operation of a run can be this run's
+      if (holder) await tx.migrationRun.update({ where: { id: holder.id }, data: { opId: null, ...(holder.opHistory.includes(i.opId) ? {} : { opHistory: { push: i.opId } }) } });
+      // the abort of that run cancelled the operation (its migration token was revoked with it): a cancelled operation is refused by the env rewrite and the login repair
+      if (op.cancelRequestedAt) await tx.bulkOperation.update({ where: { id: i.opId }, data: { cancelRequestedAt: null } });
+      let moved = 0;
+      if (i.fromOpId && i.fromOpId !== i.opId) {
+        const have = new Map(op.tasks.filter((t) => !!t.itemRef).map((t) => [t.itemRef as string, t] as const));
+        const incoming = await tx.bulkTask.findMany({ where: { opId: i.fromOpId }, select: { id: true, itemRef: true, status: true, resourceId: true } });
+        for (const t of incoming) {
+          if (!t.itemRef) continue;
+          const mine = have.get(t.itemRef);
+          // a repeat (the earlier import has the record, this one skipped it) stays where it is; anything else of the earlier operation gives way to the newer row
+          if (mine && mine.status === "DONE" && !!mine.resourceId && !(t.status === "DONE" && !!t.resourceId)) continue;
+          if (mine) await tx.bulkTask.delete({ where: { id: mine.id } });
+          await tx.bulkTask.update({ where: { id: t.id }, data: { opId: i.opId } });
+          moved++;
+        }
+      }
+      return { ok: true as const, moved };
+    });
   }
 
   async cancelOp(userId: string, opId: string): Promise<void> {

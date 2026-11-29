@@ -45,7 +45,8 @@ import { SESSION_EXPIRED_CODE } from "../../core/run-logic";
 import { UNKNOWN_SERVER_REF, serverRefOfItemRef } from "../../../importer/server-map";
 import { IMPORT_STEPS_PORT, type DeploymentRef, type ImportStepsPort, type OpSnapshot, type SessionState } from "./import-ports";
 import { isInPlaceRun } from "../inplace/inplace-run-logic";
-import { applyInputOf, deployKeyBase, failureOf, hasActive, hasBad, includedItems, isConflict, itemTasks, stopRunApps, unackedBlockers, warningRisks } from "./step-utils";
+import { applyInputOf, deployKeyBase, failureOf, hasActive, hasBad, includedItems, isConflict, itemTasks, stopRunApps, unackedBlockers, warningRisks, BAD_TASK } from "./step-utils";
+import { REUSED_EVENT_CODE, REUSE_PENDING_CODE, adoptRefusal, decideReuse, previousRunOf, skippedRefs } from "./import-reuse";
 import { appTasksOf, duePinsOf, earlyHeldForImage, pinExactImages, pinFloatingImages, targetOfTask, workerSetsOfOp } from "./baseline/op-safety";
 import { RUN_HINTS, type RunHint, type RunHintStore } from "./baseline/run-hints";
 import { leftOutRefs, taskLeftOut } from "../../core/run-scope";
@@ -85,7 +86,17 @@ export interface ImportObs extends Observation {
    * checked (nothing to apply, a session without such consent, or a port that cannot tell).
    */
   consent?: "ok" | "missing";
+  /**
+   * An in-place run of a server an earlier run already imported (see `import-reuse.ts`): what to do with those records. Absent = nothing
+   * earlier (or not an in-place run, or the import is still running). `mode`: `direct` = every item is there, no apply; `apply-first` = items new
+   * since then are imported first and move into the earlier operation; `merge` = the run's own operation is settled and joins the earlier one.
+   */
+  reuse?: ReuseObs;
 }
+
+type ReuseObs =
+  | { kind: "refuse"; code: string; params: Record<string, string | number> }
+  | { kind: "use"; opId: string; run: string | null; count: number; mode: "direct" | "apply-first" | "merge" };
 
 /** The wait code of an IMPORT that cannot start for want of the owner's consent for secret values (the run page shows the consent card). */
 export const CONSENT_REQUIRED_CODE = "import.consent-required";
@@ -109,6 +120,11 @@ interface Comp {
   imagesPinned?: boolean;
   /** The settings carry of THIS op (tasks and backups held until the switch, tags): what it carried, per section. */
   settings?: RunSettingsReport | null;
+  /**
+   * An in-place run of a server an earlier run already imported: `none` = nothing was imported before, `merge` = the earlier operation `opId`
+   * is the one in use (the items new since then are still imported and move into it), `done` = the run points at it. `run` = the run that held it.
+   */
+  reuse?: { state: "none" | "merge" | "done"; opId?: string; run?: string | null; count?: number; /** nothing new to import: the run points at the earlier operation without an apply */ direct?: boolean };
   [CLEANUP_REQUEST_KEY]?: CleanupRequest;
 }
 
@@ -211,7 +227,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     const settled = tasks.filter((t) => !["PENDING", "RUNNING", "AWAITING_CUTOVER"].includes(t.status)).length;
     const placement = await this.placementOf(ctx, session, op);
     const consent = await this.consentOf(ctx, session, op);
-    return { session, op, wave, build, autoDeployOn, pinsDue, placement, ...(consent ? { consent } : {}), progress: { done: settled, total: tasks.length, unit: "item" } };
+    const reuse = await this.reuseOf(ctx, session, op);
+    return { session, op, wave, build, autoDeployOn, pinsDue, placement, ...(consent ? { consent } : {}), ...(reuse ? { reuse } : {}), progress: { done: settled, total: tasks.length, unit: "item" } };
   }
 
   /** Does the owner's consent for secret values stand for this run's session? Only asked while the apply is still to come, and only of a port that can say. */
@@ -297,6 +314,9 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
   postGate(ctx: StepContext, obs: ImportObs): GateResult {
     const op = obs.op;
     const checks: GateCheck[] = [];
+    // the records an earlier run made of this server are still to be taken over (or that cannot be): IMPORT is not done before
+    if (obs.reuse?.kind === "refuse") return makeGate([{ id: "import.reuse", status: "fail", code: obs.reuse.code, params: obs.reuse.params, evidence: "hub-verified" }]);
+    if (obs.reuse?.kind === "use" && obs.reuse.mode !== "apply-first") return makeGate([{ id: "import.reuse", status: "fail", code: REUSE_PENDING_CODE, params: { count: obs.reuse.count }, evidence: "hub-verified" }]);
     if (!op || op.rolledBack) return makeGate([{ id: "import.op", status: "fail", code: "import.no-op" }]);
     // the run's own items: a campaign run's scope leaves every other server's items out, and those are no part of what this server did
     const tasks = ownTasks(op, ctx.run);
@@ -362,12 +382,22 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     // A crash between `apply` and recording the op id: adopt the orphan op the apply created.
     if (await this.adoptOrphan(ctx)) return { outcome: "continue", pollAfterMs: 1000 };
 
+    // A server an earlier run already imported: its records are taken over, never imported again.
+    if (obs.reuse?.kind === "refuse") return { outcome: "fail", code: obs.reuse.code, params: obs.reuse.params, retryable: true };
+    if (obs.reuse?.kind === "use") {
+      const u = obs.reuse;
+      if (u.mode === "apply-first") await ctx.recordCompensation({ reuse: { state: "merge", opId: u.opId, run: u.run, count: u.count } });
+      else return this.adopt(ctx, u.opId, u.mode === "merge" ? (obs.op?.id ?? null) : null, u.run, u.count);
+    }
+
     const op = obs.op;
     if (op && !op.rolledBack) {
       const active = hasActive(op);
       const orphan = active && (ctx.trigger === "recover" || comp.adopted === true);
-      const failed = !active && hasBad(op);
-      if (comp.redoOpen === true || orphan || (failed && ctx.trigger === "retry")) return this.redo(ctx, obs, op);
+      // the operation of an earlier run is never rolled back by a redo: its records alias the data Coolify runs on
+      const inUse = comp.reuse?.state === "done";
+      const failed = !active && (inUse ? ownTasks(op, run).some((t) => BAD_TASK.has(t.status)) : hasBad(op));
+      if (!inUse && (comp.redoOpen === true || orphan || (failed && ctx.trigger === "retry"))) return this.redo(ctx, obs, op);
       if (active) return { outcome: "continue", pollAfterMs: 2000 };
       if (failed) {
         // the names of the items (a database whose login could not be read is named here), never a value
@@ -383,6 +413,73 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       return this.earlyWave(ctx, obs);
     }
     return this.applyNow(ctx);
+  }
+
+  /**
+   * An in-place run of a server whose items an earlier import already made (the owner gave the server back and started a new campaign): the
+   * existing records are taken over by pointing the run at the earlier operation, so REMAP_ENV, the carry back-fill, the login and spec
+   * alignment, the takeover plan and the report all work on them. Decided before anything is made (and again for a run whose own import came
+   * out empty because every item was a repeat). Items new since the earlier import are imported as usual and move into that operation.
+   * Several earlier operations, one a live run holds or another user made = a refusal that changes nothing. Read-only; undefined = nothing to do.
+   */
+  private async reuseOf(ctx: StepContext, session: SessionState, op: OpSnapshot | null): Promise<ReuseObs | undefined> {
+    const run = ctx.run;
+    const prior = compOf(ctx).reuse;
+    if (!isInPlaceRun(run) || ctx.dryRun || !this.port.priorImports || !this.port.adoptOp || prior?.state === "done") return undefined;
+    const live = op && !op.rolledBack ? op : null;
+    if (live && (hasActive(live) || hasBad(live))) return undefined; // the usual path settles (or redoes) it first
+    if (prior?.state === "merge" && prior.opId) {
+      // the earlier operation is chosen: the run's own settled operation joins it, or (nothing new to import) the run just points at it
+      if (live) return { kind: "use", opId: prior.opId, run: prior.run ?? null, count: prior.count ?? 0, mode: "merge" };
+      if (prior.direct === true) return { kind: "use", opId: prior.opId, run: prior.run ?? null, count: prior.count ?? 0, mode: "direct" };
+      return undefined;
+    }
+    const userId = ctx.actor.userId;
+    let refs: string[];
+    if (live) refs = skippedRefs(ownTasks(live, run));
+    else {
+      if (session !== "active" || !run.sessionId) return undefined; // the pre-gate says it
+      try {
+        const plan = await this.port.plan(userId, { sessionId: run.sessionId, sourceKind: run.sourceKind, ...(run.applyInput.dbDataModes ? { dbDataModes: run.applyInput.dbDataModes } : {}) });
+        refs = includedItems(plan, run).filter((i) => i.kind === "app" || i.kind === "database" || i.kind === "service").map((i) => i.itemRef);
+      } catch {
+        return undefined; // the apply reports a plan that cannot be read
+      }
+    }
+    if (!refs.length) return undefined;
+    const d = decideReuse(await this.port.priorImports(userId, { runId: run.id, serverIds: ctx.targetServerIds, itemRefs: refs, excludeOpId: live?.id ?? null }), await this.serverName(ctx));
+    if (d.kind === "none") return undefined;
+    if (d.kind === "refuse") return { kind: "refuse", code: d.code, params: d.params };
+    const held = previousRunOf(d.op);
+    const count = d.op.refs.length;
+    if (live) return { kind: "use", opId: d.op.opId, run: held, count, mode: "merge" };
+    return { kind: "use", opId: d.op.opId, run: held, count, mode: refs.every((r) => d.op.refs.includes(r)) ? "direct" : "apply-first" };
+  }
+
+  /** Point the run at the earlier operation (written first, so a crash in between is finished by the next try: the move is idempotent). */
+  private async adopt(ctx: StepContext, opId: string, fromOpId: string | null, held: string | null, count: number): Promise<ActResult> {
+    await ctx.assertLease();
+    await ctx.recordCompensation({ reuse: { state: "merge", opId, run: held, count, ...(fromOpId === null ? { direct: true } : {}) } });
+    const r = await this.port.adoptOp!(ctx.actor.userId, { runId: ctx.run.id, opId, fromOpId });
+    if (!r.ok) {
+      const f = adoptRefusal(r, await this.serverName(ctx));
+      return { outcome: "fail", code: f.code, params: f.params, retryable: true };
+    }
+    await ctx.patchRun({ opId });
+    // a fresh start for what the earlier operation carried: its pins and settings are done again for this run
+    await ctx.recordCompensation({ reuse: { state: "done", opId, run: held, count }, applyDone: true, adopted: false, redoOpen: false, imagesPinned: false, settings: null });
+    await ctx.emit({ level: "info", code: REUSED_EVENT_CODE, params: { op: opId, run: held ?? "-", count } });
+    return { outcome: "continue", pollAfterMs: 1000 };
+  }
+
+  /** The name of the run's server, for a sentence (only read when a refusal is about to be shown). */
+  private async serverName(ctx: StepContext): Promise<string> {
+    const id = ctx.targetServerIds[0] ?? ctx.run.targetServerId;
+    try {
+      return (await this.port.target(ctx.actor.userId, { serverId: id, hosts: [] })).serverName || id;
+    } catch {
+      return id;
+    }
   }
 
   /**

@@ -183,10 +183,26 @@ export const failureParamsOf = (gate: GateResult | null): CodeParams | undefined
   return Object.keys(rest).length > 0 ? rest : undefined;
 };
 
+/**
+ * A takeover that found nothing to take over, as the first versions wrote it (not retryable): on a server an earlier run had imported, the
+ * run's own import came out empty, and the earlier import is only used again when IMPORT runs once more.
+ */
+const isLegacyNoApps = (c: { code: string; params?: Record<string, unknown> }): boolean => c.code === "deploy-dark.inplace-refused" && c.params?.reason === "takeover-no-apps";
+
 /** Is a FAILED step retryable (its failure check says so; a failed gate without one is retryable)? */
 export const isRetryable = (gate: GateResult | null): boolean => {
   const c = gate?.checks.find((x) => x.id === FAILURE_CHECK_ID);
-  return c ? c.params?.retryable !== false : true;
+  return c ? c.params?.retryable !== false || isLegacyNoApps(c) : true;
+};
+
+/**
+ * Does Try again on this failed DEPLOY_DARK send the run back through IMPORT and REMAP_ENV first? Yes when the failure is about the run's import
+ * of a server an earlier run had imported (the sentence says to press Try again, or the run failed before that sentence existed): IMPORT then takes
+ * the earlier records over and everything after it works on them.
+ */
+export const retryReimports = (gate: GateResult | null): boolean => {
+  const c = gate?.checks.find((x) => x.id === FAILURE_CHECK_ID);
+  return !!c && (isLegacyNoApps(c) || c.code === "deploy-dark.inplace-reuse-ready" || c.code.startsWith("import.reuse-"));
 };
 
 /**

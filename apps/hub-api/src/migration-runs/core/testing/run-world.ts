@@ -18,7 +18,8 @@ import type { ServicePreview } from "../../../importer/service-preview";
 import type { RollbackOptions } from "../../../importer/import-executor.service";
 import { DeployDarkStep } from "../../steps/import/deploy-dark.step";
 import { ImportStep } from "../../steps/import/import.step";
-import type { DeploymentRef, ImportStepsPort, OpSnapshot, OpTask, RemapApplyResult, RemapSummary, ResourceState, SessionState, TargetFacts } from "../../steps/import/import-ports";
+import type { AdoptOutcome, DeploymentRef, ImportStepsPort, OpSnapshot, OpTask, PriorOp, RemapApplyResult, RemapSummary, ResourceState, SessionState, TargetFacts } from "../../steps/import/import-ports";
+import { InPlaceRunSteps } from "../../steps/inplace/inplace-run.steps";
 import { InMemoryRunHints } from "../../steps/import/baseline/run-hints";
 import { PreflightStep } from "../../steps/import/preflight.step";
 import { RemapEnvStep } from "../../steps/import/remap-env.step";
@@ -701,6 +702,51 @@ export class ScriptedImportPort implements ImportStepsPort {
     this.reads.push("opsSince");
     return [...this.ops.values()].filter((o) => o.serverId === serverId && o.createdAt >= since.getTime()).map((o) => o.id);
   }
+  /** The runs of the world (set by {@link RunWorld}): who holds an operation. */
+  store?: InMemoryRunStore;
+  private live(op: FakeOp): FakeTask[] {
+    return op.tasks.filter((t) => t.status === "DONE" && !!t.resourceId && (t.resourceType === "database" ? this.dbs : this.apps).has(t.resourceId));
+  }
+  async priorImports(_u: string, i: { runId: string; serverIds: readonly string[]; itemRefs: readonly string[]; excludeOpId: string | null }): Promise<PriorOp[]> {
+    this.reads.push("priorImports");
+    const out: PriorOp[] = [];
+    for (const op of this.ops.values()) {
+      if (op.id === i.excludeOpId || op.rolledBack || !i.serverIds.includes(op.serverId)) continue;
+      const live = this.live(op);
+      const refs = live.filter((t) => i.itemRefs.includes(t.itemRef ?? "")).map((t) => t.itemRef as string);
+      if (!refs.length) continue;
+      const runs = [...(this.store?.runs.values() ?? [])].filter((r) => r.id !== i.runId && (r.opId === op.id || r.opHistory.includes(op.id))).map((r) => ({ id: r.id, status: r.status, current: r.opId === op.id }));
+      out.push({ opId: op.id, actorId: op.userId, running: op.tasks.some((t) => ["PENDING", "RUNNING"].includes(t.status)), runs, refs, extra: live.filter((t) => !i.itemRefs.includes(t.itemRef ?? "")).length });
+    }
+    return out;
+  }
+  async adoptOp(userId: string, i: { runId: string; opId: string; fromOpId: string | null }): Promise<AdoptOutcome> {
+    const op = this.ops.get(i.opId);
+    if (!op || op.rolledBack) return { ok: false, reason: "gone" };
+    if (op.userId !== userId) return { ok: false, reason: "not-yours" };
+    if (op.tasks.some((t) => ["PENDING", "RUNNING"].includes(t.status))) return { ok: false, reason: "running" };
+    const holder = [...(this.store?.runs.values() ?? [])].find((r) => r.id !== i.runId && r.opId === i.opId);
+    if (holder && holder.status !== "ABORTED") return { ok: false, reason: "live-run", run: holder.id, status: holder.status };
+    this.calls.push(`adopt:${i.opId}${i.fromOpId ? `<-${i.fromOpId}` : ""}`);
+    if (holder) {
+      holder.opId = null;
+      if (!holder.opHistory.includes(i.opId)) holder.opHistory = [...holder.opHistory, i.opId];
+    }
+    op.cancelRequested = false;
+    let moved = 0;
+    const from = i.fromOpId ? this.ops.get(i.fromOpId) : undefined;
+    if (from && from !== op) {
+      for (const t of [...from.tasks]) {
+        const mine = op.tasks.find((x) => x.itemRef === t.itemRef);
+        if (mine && mine.status === "DONE" && mine.resourceId && !(t.status === "DONE" && t.resourceId)) continue;
+        if (mine) op.tasks.splice(op.tasks.indexOf(mine), 1);
+        from.tasks.splice(from.tasks.indexOf(t), 1);
+        op.tasks.push(t);
+        moved++;
+      }
+    }
+    return { ok: true, moved };
+  }
   async cancelOp(_u: string, opId: string): Promise<void> {
     this.calls.push(`cancel:${opId}`);
     const op = this.ops.get(opId)!;
@@ -746,6 +792,8 @@ export class ScriptedImportPort implements ImportStepsPort {
   async remapPlan(_u?: string, _o?: string, opts?: { inPlace?: boolean }): Promise<RemapSummary> {
     this.reads.push("remapPlan");
     this.remapPlanOpts.push(opts);
+    // like the importer: a cancelled operation cannot be migrated
+    if (_o && this.ops.get(_o)?.cancelRequested) throw new ConflictException("operation was cancelled");
     if (this.remapNothing) throw new ConflictException("the import provisioned no resources to migrate data into");
     return this.remapPlan_;
   }
@@ -897,6 +945,8 @@ export interface WorldOptions {
   stubKeys?: readonly StepKey[];
   /** Let the service's fire-and-forget `kick` start engine passes by itself (default false: specs drive with `settle`/`tick`, which keeps them deterministic). */
   autoKick?: boolean;
+  /** The in-place takeover DEPLOY_DARK drives for an in-place run (default: none, the run's DEPLOY_DARK then runs the classic path). */
+  inPlacePort?: InPlaceRunPort;
 }
 
 let bootSeq = 0;
@@ -931,10 +981,11 @@ export class RunWorld {
   /** (Re)start "the hub process": a fresh registry/engine/service/recovery with a NEW boot id over the same store and world. */
   boot(): void {
     this.bootId = `boot-${++bootSeq}`;
+    this.port.store = this.store;
     this.registry = new StepHandlerRegistryService();
     const laneA: AnyStepHandler[] = [];
     if (this.opts.laneA !== false) {
-      laneA.push(new PreflightStep(this.registry, this.port), new ImportStep(this.registry, this.port), new RemapEnvStep(this.registry, this.port), new DeployDarkStep(this.registry, this.port));
+      laneA.push(new PreflightStep(this.registry, this.port), new ImportStep(this.registry, this.port), new RemapEnvStep(this.registry, this.port), new DeployDarkStep(this.registry, this.port, undefined, this.opts.inPlacePort ? new InPlaceRunSteps(this.opts.inPlacePort) : undefined));
       for (const h of laneA) (h as unknown as { onModuleInit(): void }).onModuleInit();
     }
     const stubKeys = this.opts.stubKeys ?? STEP_KEYS.filter((k) => this.opts.laneA === false || STEP_MANIFEST[k].lane !== "A");

@@ -143,6 +143,24 @@ export interface ServiceLink {
   dataPending: boolean;
 }
 
+/** An earlier import operation that holds live records for items of a run: who holds it, what it holds and whether it is settled. */
+export interface PriorOp {
+  opId: string;
+  /** The user who made the operation (only they may use it again). */
+  actorId: string;
+  /** Some of its tasks are still pending or running. */
+  running: boolean;
+  /** Every other run that points at it (now or in its history), `current` = it is that run's present operation. */
+  runs: Array<{ id: string; status: string; current: boolean }>;
+  /** The requested items that have a live record in it. */
+  refs: string[];
+  /** Live app, database and service records it holds on these servers for items the run does not ask for. */
+  extra: number;
+}
+
+/** The result of {@link ImportStepsPort.adoptOp}. */
+export type AdoptOutcome = { ok: true; moved: number } | { ok: false; reason: "gone" | "running" | "live-run" | "not-yours"; run?: string; status?: string };
+
 export interface ImportStepsPort extends RunImportPort {
   sessionState(userId: string, sessionId: string | null): Promise<SessionState>;
   /** Re-discover + plan with the session. READ-ONLY (memoized for a short while): writes nothing, not even `lastUsedAt`. */
@@ -154,6 +172,20 @@ export interface ImportStepsPort extends RunImportPort {
   storedMappingExists(userId: string, sessionId: string): Promise<boolean>;
   previewServices(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind; choices?: Record<string, ServiceChoice> }): Promise<ServicePreview[]>;
   target(userId: string, input: { serverId: string; dnsCredentialId?: string; hosts: readonly string[] }): Promise<TargetFacts>;
+
+  // ── IMPORT: an earlier import of the same server (in-place takeover only). OPTIONAL: a port without them reads as "cannot say". ──
+  /**
+   * The earlier import operations that already hold live records for these plan items on these servers (an earlier run of the same server that
+   * was given back leaves them behind). One row per operation; `excludeOpId` is the run's own operation. Read-only.
+   */
+  priorImports?(userId: string, input: { runId: string; serverIds: readonly string[]; itemRefs: readonly string[]; excludeOpId: string | null }): Promise<PriorOp[]>;
+  /**
+   * Make `opId` (an earlier operation whose records still exist) the operation of this run: the run that held it lets it go (it is kept in that
+   * run's history), the cancel that run's abort left on it is lifted, and, when `fromOpId` is given, the tasks of that operation that are not
+   * repeats (items new since the earlier import) move into it. Creates, deletes and recreates NO record. Idempotent. The caller then points the
+   * run at `opId` (`patchRun`).
+   */
+  adoptOp?(userId: string, input: { runId: string; opId: string; fromOpId: string | null }): Promise<AdoptOutcome>;
 
   // ── IMPORT ──
   /** `inPlace`: the run takes the machine over where it runs: each database is created with the login its Coolify container runs with. */

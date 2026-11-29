@@ -81,7 +81,7 @@ import { swapInFlight } from "./swap-turn";
 import { bindingFrom, driftEmpty, type ScopeBinding } from "./scope-binding";
 import { INPLACE_RUN_PORT, type InPlaceRunPort } from "../../coolify-inplace/inplace-run";
 import { inPlaceReportItems } from "./inplace-report";
-import { ATTACH_STEPS, COMMAND_STEPS, OPEN_STATUSES, approvalExpiry, deriveStepAllowed, hashOf, isTerminal, isWaitingStep, serverMapOf, stripSince } from "./run-logic";
+import { ATTACH_STEPS, COMMAND_STEPS, OPEN_STATUSES, approvalExpiry, deriveStepAllowed, hashOf, isTerminal, isWaitingStep, retryReimports, serverMapOf, stripSince } from "./run-logic";
 import { checkSwapPlacement } from "./swap-placement";
 import { RUN_ENV, RUN_IMPORT, RUN_SINK, RUN_STORE, type RunEnvPort, type RunImportPort, type RunSessionInfo, type RunSinkPort } from "./run-ports";
 import { RUN_HINTS, type RunHint, type RunHintStore } from "../steps/import/baseline/run-hints";
@@ -832,8 +832,17 @@ export class MigrationRunsService implements MigrationRunsFacade {
 
     if (step.status === "FAILED") {
       if (!manual && !(run.status === "FAILED" && run.failureStep === key)) throw conflict("step-not-retryable");
+      // a takeover that found nothing in the run's import of a server an earlier run had imported: IMPORT and REMAP_ENV run again first, so
+      // IMPORT takes the earlier records over and the step after them works on those
+      const reimport = !manual && key === "DEPLOY_DARK" && run.inPlace === true && retryReimports(step.gate as GateResult | null);
+      if (reimport) {
+        for (const k of ["IMPORT", "REMAP_ENV"] as const) await this.store.updateStepIf(run.id, k, ["PASSED"], { status: "PENDING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null, progress: null });
+        await this.event(run.id, actor, "step.retry", "info", "IMPORT");
+      }
       // a new attempt: its time counts from now and the old attempt's progress line is gone (the handler writes its own as it goes)
-      const reset = await this.store.updateStepIf(run.id, key, ["FAILED"], { status: "RUNNING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null, startedAt: this.engine.clock.now(), progress: null });
+      const reset = await this.store.updateStepIf(run.id, key, ["FAILED"], reimport
+        ? { status: "PENDING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null, startedAt: null, progress: null }
+        : { status: "RUNNING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null, startedAt: this.engine.clock.now(), progress: null });
       if (!reset) throw conflict("step-not-retryable");
       if (!manual) {
         const moved = await this.store.updateRun(run.id, { statusIn: ["FAILED"] }, { status: "RUNNING", failureStep: null, failureCode: null });

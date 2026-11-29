@@ -19,6 +19,7 @@
 import { Inject, Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import type { DryRunItem, GateCheck, GateResult } from "../../core/dto";
 import {
+  RunLeaseLostError,
   STEP_HANDLERS,
   StepFailure,
   deployConcurrencyOf,
@@ -43,6 +44,8 @@ import { resolveOwnerInput } from "../../core/run-contract";
 import { planServiceStart, type SvcRow } from "./deploy-dark-services";
 import type { RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { isInPlaceRun } from "../inplace/inplace-run-logic";
+import { REUSE_READY_CODE, decideReuse, reuseFailure, skippedRefs } from "./import-reuse";
+import { ownTasks } from "./import.step";
 import { InPlaceRunSteps } from "../inplace/inplace-run.steps";
 
 /**
@@ -125,6 +128,30 @@ export class DeployDarkStep implements StepHandler<DeployDarkObs>, OnModuleInit 
   /** The in-place engine when this run is an in-place takeover (nothing is built or started by the classic path then). */
   private inPlaceOf(run: Parameters<typeof isInPlaceRun>[0]): InPlaceRunSteps | null {
     return isInPlaceRun(run) ? (this.inplace ?? null) : null;
+  }
+
+  /**
+   * The takeover found nothing to take over in the run's import. When that import came out empty because every item was already imported by an
+   * earlier run, say so: Try again lets IMPORT take those records over (a refusal that has its own sentence names what to do instead).
+   * Any other failure is returned as it came.
+   */
+  private async noAppsReason(ctx: StepContext, e: unknown): Promise<unknown> {
+    if (!(e instanceof StepFailure) || e.code !== "deploy-dark.inplace-refused" || e.params?.reason !== "takeover-no-apps") return e;
+    const run = ctx.run;
+    if (!run.opId || !this.port.priorImports) return e;
+    try {
+      const op = await this.port.opSnapshot(ctx.actor.userId, run.opId);
+      const refs = skippedRefs(ownTasks(op, run));
+      if (!refs.length) return e;
+      const found = await this.port.priorImports(ctx.actor.userId, { runId: run.id, serverIds: ctx.targetServerIds, itemRefs: refs, excludeOpId: op.id });
+      const name = (await this.port.target(ctx.actor.userId, { serverId: ctx.targetServerIds[0] ?? run.targetServerId, hosts: [] })).serverName;
+      const d = decideReuse(found, name);
+      if (d.kind === "use") return new StepFailure(REUSE_READY_CODE, { server: name }, true);
+      if (d.kind === "refuse") return reuseFailure(d);
+    } catch (err) {
+      if (err instanceof RunLeaseLostError) throw err;
+    }
+    return e;
   }
 
   private hints(run: { id: string; promotedFromId: string | null }): Promise<RunHint[]> {
@@ -272,7 +299,13 @@ export class DeployDarkStep implements StepHandler<DeployDarkObs>, OnModuleInit 
     const userId = ctx.actor.userId;
     const run = ctx.run;
     const inPlace = this.inPlaceOf(run);
-    if (inPlace) return inPlace.act(ctx);
+    if (inPlace) {
+      try {
+        return await inPlace.act(ctx);
+      } catch (e) {
+        throw await this.noAppsReason(ctx, e);
+      }
+    }
     // compensation ids first: a crash right after a side effect still tells abort what to stop
     // (workers are never deployed here, so an abort has nothing of theirs to stop)
     await ctx.recordCompensation({ dbIds: obs.dbs.map((d) => d.id), appIds: obs.apps.filter(required).map((a) => a.id), serviceIds: startedSvcs(obs).map((x) => x.id) });
