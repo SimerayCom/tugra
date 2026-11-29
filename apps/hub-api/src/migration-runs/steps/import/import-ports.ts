@@ -186,6 +186,12 @@ export interface ImportStepsPort extends RunImportPort {
    * run at `opId` (`patchRun`).
    */
   adoptOp?(userId: string, input: { runId: string; opId: string; fromOpId: string | null }): Promise<AdoptOutcome>;
+  /**
+   * The apps the earlier run `heldRunId` switched push-to-deploy off for (the ids IMPORT recorded in its compensation), kept to the ones that
+   * belong to the operation `opId` (the run now in use of it). A run that reuses the operation holds the same apps, so it restores them at the
+   * point of no return. Read-only; an app the earlier run did not hold is never in the answer.
+   */
+  priorAutoDeployHeld?(input: { heldRunId: string; opId: string }): Promise<string[]>;
 
   // ── IMPORT ──
   /** `inPlace`: the run takes the machine over where it runs: each database is created with the login its Coolify container runs with. */

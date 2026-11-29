@@ -5,7 +5,7 @@ interface Task { id: string; opId: string; serverId: string; itemRef: string | n
 interface Op { id: string; kind: string; actorId: string; meta: Record<string, unknown>; cancelRequestedAt: Date | null }
 interface Run { id: string; status: string; opId: string | null; opHistory: string[] }
 
-function make(o: { ops: Op[]; tasks: Task[]; runs: Run[]; apps?: string[]; dbs?: string[] }) {
+function make(o: { ops: Op[]; tasks: Task[]; runs: Run[]; apps?: string[]; dbs?: string[]; steps?: Record<string, unknown> }) {
   const t = { ops: o.ops, tasks: o.tasks, runs: o.runs };
   const inList = (v: unknown, list: unknown): boolean => !Array.isArray((list as { in?: unknown[] })?.in) || (list as { in: unknown[] }).in.includes(v);
   const matches = (x: Task, w: Record<string, unknown>): boolean =>
@@ -29,6 +29,7 @@ function make(o: { ops: Op[]; tasks: Task[]; runs: Run[]; apps?: string[]; dbs?:
       }),
       update: jest.fn(async ({ where, data }: { where: { id: string }; data: Partial<Op> }) => void Object.assign(t.ops.find((x) => x.id === where.id)!, data)),
     },
+    migrationRunStep: { findUnique: jest.fn(async ({ where }: { where: { runId_key: { runId: string } } }) => ((o.steps ?? {})[where.runId_key.runId] !== undefined ? { compensation: (o.steps ?? {})[where.runId_key.runId] } : null)) },
     application: { findMany: jest.fn(async () => (o.apps ?? []).map((id) => ({ id }))) },
     database: { findMany: jest.fn(async () => (o.dbs ?? []).map((id) => ({ id }))) },
     migrationRun: {
@@ -113,5 +114,22 @@ describe("adoptOp", () => {
     expect(snap(c)).toBe(cb);
     const d = world();
     expect(await d.svc.adoptOp("u1", { runId: "run-2", opId: "op-404", fromOpId: null })).toEqual({ ok: false, reason: "gone" });
+  });
+});
+
+describe("priorAutoDeployHeld", () => {
+  const base = () =>
+    make({
+      ops: [op("op-1"), op("op-2")],
+      tasks: [task("a", "op-1", "app:_:web"), task("b", "op-1", "app:_:api"), task("c", "op-1", "database:_:db1"), task("d", "op-2", "app:_:other")],
+      runs: [],
+      steps: { "run-1": { autoDeployHeld: ["res-a", "res-d", "not-a-record", 7] }, "run-2": { applyDone: true }, "run-3": null },
+    });
+  it("gives the apps the earlier run held that belong to the operation in use, and nothing else", async () => {
+    expect(await base().svc.priorAutoDeployHeld({ heldRunId: "run-1", opId: "op-1" })).toEqual(["res-a"]);
+  });
+  it("an earlier run that held nothing, has no compensation or no IMPORT step gives an empty list", async () => {
+    const m = base();
+    for (const r of ["run-2", "run-3", "run-unknown"]) expect(await m.svc.priorAutoDeployHeld({ heldRunId: r, opId: "op-1" })).toEqual([]);
   });
 });

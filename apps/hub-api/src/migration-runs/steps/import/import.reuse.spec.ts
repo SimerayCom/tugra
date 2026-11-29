@@ -273,6 +273,99 @@ describe("a new run of a server an earlier run already imported (the owner gave 
   });
 });
 
+/** push-to-deploy switches of the world's apps: every app is created ON unless named in `off`. */
+function wireAutoDeploy(w: RunWorld, off: string[] = []): Map<string, boolean> {
+  const sw = new Map<string, boolean>();
+  const port = w.port as unknown as Record<string, unknown>;
+  port.autoDeployState = async (_u: string, id: string) => (w.port.apps.has(id) ? (sw.get(id) ?? !off.includes(w.port.apps.get(id)!.name)) : null);
+  port.setAutoDeploy = async (_u: string, id: string, v: boolean) => {
+    w.port.calls.push(`autoDeploy:${id}:${v ? "on" : "off"}`);
+    sw.set(id, v);
+  };
+  return sw;
+}
+const appId = (w: RunWorld, name: string): string => [...w.port.apps.values()].find((a) => a.name === name)!.id;
+const heldOf = (w: RunWorld, id: string): string[] => ((w.store.step(id, "IMPORT").compensation as { autoDeployHeld?: string[] } | null)?.autoDeployHeld ?? []).slice().sort();
+
+describe("push-to-deploy of apps an earlier run held", () => {
+  it("the new run takes over the apps the earlier run switched off, so the release after the switch restores exactly those", async () => {
+    const { w } = world();
+    const sw = wireAutoDeploy(w);
+    const first = await firstCampaign(w);
+    const earlier = heldOf(w, first);
+    expect(earlier).toEqual([appId(w, "web"), appId(w, "static-site")].sort());
+    expect([...sw.values()].every((v) => v === false)).toBe(true);
+
+    const id = await createInPlace(w);
+    await drive(w, id);
+
+    expect(w.store.row(id).opId).toBe("op-1");
+    // the reused apps are off already, so the run's own hold touched nothing; its compensation carries what the earlier run held
+    expect(heldOf(w, id)).toEqual(earlier);
+    expect(w.port.calls.filter((c) => c.startsWith("autoDeploy:") && c.endsWith(":off"))).toHaveLength(earlier.length); // only the first campaign's
+  });
+
+  it("the post-PONR release switches the carried ids back on", async () => {
+    const { w } = world();
+    const sw = wireAutoDeploy(w);
+    const first = await firstCampaign(w);
+    const id = await createInPlace(w);
+    await drive(w, id);
+    const { PostPonrRelease, heldAutoDeployIds } = await import("./baseline/post-ponr");
+    const ids = heldOf(w, id);
+    expect(ids).toHaveLength(2);
+    // what the release reads is IMPORT's compensation of the new run
+    const ctx = { stepState: () => ({ compensation: w.store.step(id, "IMPORT").compensation }) } as never;
+    expect(heldAutoDeployIds(ctx).sort()).toEqual(ids);
+    const calls: string[] = [];
+    const release = new PostPonrRelease({
+      autoDeployState: async (_u: string, a: string) => sw.get(a) ?? null,
+      setAutoDeploy: async (_u: string, a: string, v: boolean) => {
+        calls.push(`${a}:${v}`);
+        sw.set(a, v);
+      },
+      opSnapshot: async () => ({ tasks: [], planItems: [] }),
+      appState: async () => ({ exists: false }),
+    } as never);
+    const rctx = {
+      run: { ...w.store.row(id), ponrAt: new Date(), status: "RUNNING" },
+      dryRun: false,
+      actor: { userId: ACTOR },
+      stepState: () => ({ compensation: w.store.step(id, "IMPORT").compensation }),
+      assertLease: async () => undefined,
+      emit: async () => undefined,
+    } as never;
+    await release.run(rctx).catch(() => undefined);
+    void first;
+    expect(calls.sort()).toEqual(ids.map((a) => `${a}:true`).sort());
+  });
+
+  it("an app the earlier run did not hold (it had push-to-deploy off before) stays off: it is never carried", async () => {
+    const { w } = world();
+    const sw = wireAutoDeploy(w, ["static-site"]);
+    const first = await firstCampaign(w);
+    expect(heldOf(w, first)).toEqual([appId(w, "web")]);
+    const id = await createInPlace(w);
+    await drive(w, id);
+    expect(heldOf(w, id)).toEqual([appId(w, "web")]);
+    expect(heldOf(w, id)).not.toContain(appId(w, "static-site"));
+    expect(sw.get(appId(w, "static-site"))).toBeUndefined();
+  });
+
+  it("an id the earlier run held that is not an app of the reused operation is left out", async () => {
+    const { w } = world();
+    wireAutoDeploy(w);
+    const first = await firstCampaign(w);
+    const comp = w.store.step(first, "IMPORT").compensation as { autoDeployHeld: string[] };
+    comp.autoDeployHeld.push("app-of-another-op");
+    (w.store as unknown as { stepRows: Map<string, Array<{ key: string; compensation: unknown }>> }).stepRows.get(first)!.find((s) => s.key === "IMPORT")!.compensation = comp;
+    const id = await createInPlace(w);
+    await drive(w, id);
+    expect(heldOf(w, id)).not.toContain("app-of-another-op");
+    expect(heldOf(w, id)).toHaveLength(2);
+  });
+});
+
 describe("decideReuse", () => {
   const op = (over: Partial<PriorOp> = {}): PriorOp => ({ opId: "op-1", actorId: "u1", running: false, runs: [{ id: "run-1", status: "ABORTED", current: true }], refs: ["app:_:a"], extra: 0, ...over });
   it("nothing earlier = none; one given-back operation = use; every other shape is a refusal naming the server", () => {

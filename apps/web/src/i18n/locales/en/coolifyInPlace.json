@@ -170,7 +170,8 @@
     "takeover_db_login": "A database's login could not be matched to the one Coolify's container has. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
     "takeover_db_spec": "A database would not run exactly like Coolify's. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
     "takeover_carry": "What Coolify runs some apps with (basic-auth gate, limits, ports, health check) could not be carried yet. Nothing was stopped or changed. Reconnect the source or allow reading secret values, then try again.",
-    "takeover_plan_stale": "This takeover was planned before apps with no domain took part, and it could not be put back to plan it again. Try again; if it stays, give the server back and start a new takeover.",
+    "takeover_plan_stale": "This takeover is out of date (it was planned before apps with no domain took part, or Coolify redeployed an app since), and it could not be put back to plan it again. Try again; if it stays, give the server back and start a new takeover.",
+    "takeover_source_redeployed": "Coolify redeployed an app since this takeover was planned, so the plan no longer shows what Coolify runs. Nothing was stopped or changed. Give the takeover back and plan it again.",
     "takeover_source_changed": "Coolify redeployed an app after the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Test again, then switch.",
     "takeover_app_runtime": "An app would not run exactly like Coolify's container. Nothing was stopped or changed. The takeover page names the app and what differs. Check that the app runs in Coolify, then try again.",
     "takeover_proxy_changed": "Coolify's proxy was recreated since the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Press Test again, then switch."

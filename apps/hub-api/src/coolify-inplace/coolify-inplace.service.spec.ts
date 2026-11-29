@@ -2391,6 +2391,75 @@ describe("the switch rests on what Coolify runs now, not on what the test saw", 
   });
 });
 
+describe("Coolify redeployed an app between the plan and a test", () => {
+  const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
+  /** What a push deploy does on the box: a new container, the old one removed; the app's record on the box follows. */
+  const redeploy = (t: ReturnType<typeof build>, a: BoxApp, newId: string) => {
+    t.box.coolifyRedeploy(a, newId);
+    a.ctrId = newId;
+    a.ctrName = "webuuid-20261127T101010";
+  };
+
+  it("a guided run puts the takeover back and plans it again on the container Coolify runs now", async () => {
+    const app: BoxApp = { ...web };
+    const t = build({ apps: [app] });
+    await t.svc.runPrepare(ACTOR, ids);
+    const first = [...t.rows.values()][0];
+    expect(first.status).toBe("TESTING");
+    redeploy(t, app, H("c"));
+    const v = await t.svc.runPrepare(ACTOR, ids);
+    expect(t.rows.size).toBe(2);
+    expect(first.status).toBe("GIVEN_BACK");
+    expect(v.status).toBe("TESTING");
+    expect(v.items[0].skipped).toBeUndefined();
+    expect(v.items[0].issues ?? []).toEqual([]);
+    expect([...t.rows.values()][1].items).toEqual([expect.objectContaining({ container: expect.objectContaining({ id: H("c") }) })]);
+  });
+  it("containers that are still the ones Coolify runs: no give-back, the same takeover is tested again", async () => {
+    const t = build({ apps: [web] });
+    await t.svc.runPrepare(ACTOR, ids);
+    const first = [...t.rows.values()][0];
+    t.box.events.length = 0;
+    const v = await t.svc.runPrepare(ACTOR, ids);
+    expect(t.rows.size).toBe(1);
+    expect(first.status).toBe("TESTING");
+    expect(v.status).toBe("TESTING");
+    expect([...t.rows.values()][0].items).toEqual([expect.objectContaining({ container: expect.objectContaining({ id: web.ctrId }) })]);
+  });
+  it("an app left out for an unreadable container is planned again after a redeploy, with the new container", async () => {
+    const app: BoxApp = { ...web };
+    const t = build({ apps: [app] });
+    t.box.appRunUnreadable.add("appweb");
+    const v1 = await t.svc.runPrepare(ACTOR, ids);
+    expect(v1.items[0]).toMatchObject({ skipped: true, issues: ["app_runtime_unreadable"] });
+    redeploy(t, app, H("c"));
+    t.box.appRunUnreadable.delete("appweb");
+    const v2 = await t.svc.runPrepare(ACTOR, ids);
+    expect(t.rows.size).toBe(2);
+    expect(v2.items[0].skipped).toBeUndefined();
+    expect(v2.items[0].spec).toEqual({ state: "same" });
+  });
+  it("the standalone test refuses with a clear 409 and changes nothing", async () => {
+    const app: BoxApp = { ...web };
+    const t = build({ apps: [app] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    redeploy(t, app, H("c"));
+    t.box.events.length = 0;
+    await expect(t.svc.test(ACTOR, p.id)).rejects.toMatchObject({ status: 409, response: { code: "takeover_source_redeployed" } });
+    expect(t.box.events).toEqual([]);
+    expect(t.rows.get(p.id)!.status).toBe("TESTING");
+  });
+  it("a host that cannot be read is not a redeploy: the standalone test keeps saying the host is unreadable", async () => {
+    const t = build({ apps: [web] });
+    const p = await plan(t);
+    t.box.exec = (async () => {
+      throw new Error("ssh down");
+    }) as never;
+    await expect(t.svc.test(ACTOR, p.id)).rejects.toMatchObject({ response: expect.objectContaining({ message: "takeover_host_unreadable" }) });
+  });
+});
+
 // ───────────────────────────── a test again starts from the facts again ─────────────────────────────
 
 describe("a test again looks at the box again", () => {
