@@ -310,6 +310,19 @@ describe("a launch that stops partway does not leave the owner guessing", () => 
     expect(second).not.toBe(first);
   });
 
+  it("a create that failed and aborted every run it made lets the owner try again", async () => {
+    handoff();
+    vi.spyOn(api, "createCampaign").mockRejectedValue(new Error("refused"));
+    const at = new Date(Date.now() + 5000).toISOString();
+    campaignRuns([{ id: "r1", targetServerId: "srv1", inPlace: true, status: "ABORTED", createdAt: at, campaign: "Mine" }, { id: "r2", targetServerId: "srv2", inPlace: true, status: "ABORTED", createdAt: at, campaign: "Mine" }]);
+    mount();
+    await pressStart();
+    await waitFor(() => expect(screen.queryByTestId("launch-progress")).toBeNull());
+    expect(screen.queryByTestId("launch-partial")).toBeNull();
+    const submit = await screen.findByRole("button", { name: "Create 3 runs and start" });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+  });
+
   it("says nothing extra when no run was made before the failure", async () => {
     vi.spyOn(api, "createCampaign").mockRejectedValue(new Error("refused"));
     campaignRuns([]);

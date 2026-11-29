@@ -46,6 +46,8 @@ type LaunchServer = { id: string; name: string; teamId: string; status?: "PENDIN
 
 /** The run's target (and every placement target) runs the deploy and database steps through its agent. */
 const RUN_CAPS = ["deploy", "database"] as const;
+/** Runs the hub aborted when a create failed: they undid themselves and are not part of a move. */
+const UNDONE_AT_CREATE = new Set<string>(["ABORTING", "ABORTED"]);
 const blockOf = (s: LaunchServer | undefined): CtaBlock | null => (s && s.status !== undefined && s.capabilities !== undefined ? serverBlock({ status: s.status, canWrite: true, capabilities: s.capabilities }, RUN_CAPS, { write: false }) : null);
 
 export interface GuidedLaunchFormProps {
@@ -281,10 +283,11 @@ export function GuidedLaunchForm({ plan, kind, sessionId, servers, teams, extras
       const total = runCount;
       let madeNow = madeRef.current;
       if (campaign && label) {
-        // the hub may have made runs before it failed or timed out: count what exists now, so the message is true
+        // the hub may have made runs before it failed or timed out: count what exists now, so the message is true. A run the hub aborted
+        // when the create failed is not part of a move (it undid itself): when every run it made was aborted, the owner may try again
         try {
           const runs = await api.listMigrationRuns({ campaign: label, limit: 100 });
-          madeNow = Math.max(madeNow, runs.filter((r) => Date.parse(r.createdAt) >= submittedAt.current - 30_000).length);
+          madeNow = runs.filter((r) => Date.parse(r.createdAt) >= submittedAt.current - 30_000 && !UNDONE_AT_CREATE.has(r.status)).length;
         } catch {
           // keep the count seen while it was being made
         }
