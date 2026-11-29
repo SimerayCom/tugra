@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.45] - 2026-11-29
+
+- **Test again tests the whole takeover again.** An app left out because its container differed from Coolify's is planned again from the start, so the variables Coolify's deploy put into its container are carried before it runs. An app that switches with its database is aligned at every test and checked once more before the switch; one that still differs refuses the switch before anything is stopped, by name. A retry of the run's test step always runs the test, and Coolify's proxy files are read again at every test.
+- **Only the proxy files Traefik loads are judged.** Coolify's dynamic directory is read the way Traefik reads it: `.yml`, `.yaml` and `.toml` files, sub-directories included. A `Caddyfile` or any other file Traefik never loads no longer holds the switch; a `.toml` file is named on the page.
+- **Routing matches Coolify's.** A www redirect is carried only when the app's Coolify domains include the www host, so a sub-domain is served (and its certificate ordered) for the hosts Coolify served. gzip, strip-prefix and the redirect are carried again onto apps imported by earlier releases at their next test.
+- **Watch your sites checks the sites.** The watch step of an in-place run probes every domain of the takeover at its own path and fails on a host that stops answering.
+- **A recreated Coolify proxy is taken over at the next test.** The switch refuses a proxy recreated since the test before anything is stopped, and the give-back finds Coolify's proxy by name when its container was recreated.
+- The approval window counts from the first switch attempt for retries of that attempt; a later approval keeps its own window. Stopping Coolify's containers waits as long as their stop timeouts need.
+
+
 ## [0.1.0-beta.44] - 2026-11-29
 
 - **The takeover's read of what runs on a server no longer fails on a network with no aliases, and says why when it does fail.** The census template used `join` on a network's alias list, which docker rejects when the list is null or untyped (a Coolify container on such a network made the whole read "unreadable"); it now ranges over the aliases. A bind mount has no `Name`, which failed the template the same way; optional mount and network fields are now read with `index`. A container or volume that vanishes between the list and the inspect (a `--rm` helper, a deploy) is skipped, one that exists and cannot be inspected is a failure, and the whole snapshot is tried up to three times. A failed read names the part (ps, inspect, volume-ls, volume-inspect, write, size, checksum, page) and the first line of docker's error (no secrets), and that is kept as the blocker's detail on the page, the run and the MCP status.
