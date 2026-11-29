@@ -96,6 +96,30 @@ export function runsByWave(runs: readonly CampaignRunPlan[]): Array<{ wave: numb
 /** The source servers a run of the plan carries. */
 export const sourcesOfRun = (r: CampaignRunPlan): string[] => (r.sourceServerRefs && r.sourceServerRefs.length > 0 ? r.sourceServerRefs : [r.sourceServerRef]);
 
+/**
+ * Does the placement move databases and other servers' apps in different runs? The plan records a link only when an app names the database
+ * (its uuid in a variable, or the same environment); an app that reaches it through a public address and port is not recorded. The page says
+ * so whenever a database and an app of another run are split, links or not.
+ */
+export function splitsDatabases(runs: readonly CampaignRunPlan[], items: ReadonlyArray<Pick<ImportPlanItem, "itemRef" | "kind">>, inScope?: ReadonlySet<string>): boolean {
+  if (runs.length < 2) return false;
+  const runOf = new Map<string, number>();
+  runs.forEach((r, i) => {
+    for (const ref of sourcesOfRun(r)) runOf.set(ref, i);
+  });
+  const dbRuns = new Set<number>();
+  const appRuns = new Set<number>();
+  for (const it of items) {
+    if (inScope && !inScope.has(it.itemRef)) continue;
+    const i = runOf.get(hostOfItemRef(it.itemRef));
+    if (i === undefined) continue;
+    if (it.kind === "database") dbRuns.add(i);
+    else if (it.kind === "app" || it.kind === "service") appRuns.add(i);
+  }
+  for (const d of dbRuns) for (const a of appRuns) if (a !== d) return true;
+  return false;
+}
+
 /** The locale key of a refusal. A code the web does not know falls back to the generic line. */
 export function placementFailureKey(code: string): string {
   return (KNOWN_FAILURES as readonly string[]).includes(code) ? `placement.failure.${code}` : "placement.failure.unknown";
@@ -238,7 +262,7 @@ export const campaignCancellable = (v: Pick<CampaignView, "status">): boolean =>
 
 // ───────────────────────────── the campaign's home: one headline, one action ─────────────────────────────
 
-export type CampaignHeadlineKind = "done" | "cancelled" | "failed" | "preparing" | "needs" | "ready" | "paused" | "waiting" | "moving" | "review";
+export type CampaignHeadlineKind = "done" | "cancelled" | "failed" | "preparing" | "needs" | "held" | "refused" | "ready" | "paused" | "waiting" | "moving" | "review";
 const LIVE_RUN_STATUSES = new Set(["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"]);
 
 export interface CampaignHeadline {
@@ -256,15 +280,38 @@ export interface CampaignHeadline {
   action: "start" | "continue" | null;
   /** The hub is driving the waves now: offer to hold back the servers that have not started. */
   canPause: boolean;
+  /** A server whose run was aborted or given back holds the campaign: the campaign it belongs to, its run and its source server (the page offers a new run for it, or to leave it on Coolify). */
+  held: { campaignId: string; runId: string | null; sourceServerRef: string | null } | null;
+  /** The hub tried to start the next server and was refused: the campaign, the run and the stable refusal code (worded by the page). */
+  refused: { campaignId: string; runId: string; code: string; attempts: number } | null;
+}
+
+/**
+ * The runs that stand for the campaign's servers: the hub says which run stands for each plan entry (a promoted dry run, a run made again and a
+ * server left on Coolify do not count). An older hub, or a campaign that is not readable, keeps every run of the label.
+ */
+export function standingOf<R extends { id: string }>(views: ReadonlyArray<Pick<CampaignView, "plan"> & Partial<Pick<CampaignView, "standingRunIds">>>, runs: readonly R[]): R[] {
+  if (views.length === 0 || views.some((v) => !v.standingRunIds)) return [...runs];
+  const keep = new Set<string>();
+  for (const v of views) {
+    for (const [i, id] of (v.standingRunIds ?? []).entries()) {
+      if (v.plan[i]?.skipped === true) continue;
+      // a server whose run is not made yet: the campaign is still being prepared, every run of the label counts
+      if (id === null) return [...runs];
+      keep.add(id);
+    }
+  }
+  return runs.filter((r) => keep.has(r.id));
 }
 
 /** The state of the whole campaign in one word, and the one thing to do about it. Pure: summaries of the runs, the campaigns of the label (when the viewer may read them) and the ids of the runs that wait for the owner. */
 export function campaignHeadline(
-  views: readonly Pick<CampaignView, "plan" | "status" | "driving">[],
-  runs: ReadonlyArray<{ id: string; status: string; dryRun: boolean; createdAt?: string }>,
+  views: ReadonlyArray<Pick<CampaignView, "plan" | "status" | "driving"> & Partial<Pick<CampaignView, "id" | "hold" | "startRefusal" | "standingRunIds">>>,
+  allRuns: ReadonlyArray<{ id: string; status: string; dryRun: boolean; createdAt?: string }>,
   needsRunIds: readonly string[],
 ): CampaignHeadline {
-  const planned = views.reduce((n, v) => n + v.plan.length, 0);
+  const runs = standingOf(views, allRuns);
+  const planned = views.reduce((n, v) => n + v.plan.filter((p) => p.skipped !== true).length, 0);
   const made = runs.length;
   const total = planned > 0 ? planned : made;
   const completed = runs.filter((r) => r.status === "COMPLETED").length;
@@ -273,7 +320,11 @@ export function campaignHeadline(
   const cancelled = views.length > 0 && views.every((v) => v.status === "cancelled");
   const failed = runs.find((r) => r.status === "FAILED") ?? null;
   const started = runs.some((r) => r.status !== "QUEUED" && r.status !== "DRY_RUN_DONE");
-  const base = { total, made, completed, failedRunId: failed?.id ?? null, needs: [...needsRunIds], queued };
+  const heldView = views.find((v) => v.hold?.code === "run-ended");
+  const held = heldView?.hold ? { campaignId: heldView.id ?? "", runId: heldView.hold.runId, sourceServerRef: heldView.hold.sourceServerRef ?? null } : null;
+  const refusedView = views.find((v) => v.startRefusal);
+  const refused = refusedView?.startRefusal ? { campaignId: refusedView.id ?? "", runId: refusedView.startRefusal.runId, code: refusedView.startRefusal.code, attempts: refusedView.startRefusal.attempts } : null;
+  const base = { total, made, completed, failedRunId: failed?.id ?? null, needs: [...needsRunIds], queued, held, refused };
   const pick = (kind: CampaignHeadlineKind): CampaignHeadline => {
     const startable = queued > 0 && !driving && !cancelled && kind !== "done" && kind !== "preparing";
     return { kind, ...base, action: startable ? (started ? "continue" : "start") : null, canPause: driving && queued > 0 && !cancelled };
@@ -283,6 +334,9 @@ export function campaignHeadline(
   if (failed) return pick("failed");
   if (made < total) return pick("preparing");
   if (needsRunIds.length > 0) return pick("needs");
+  // the hub is not moving on: a server was given back (it offers a new run or to leave it on Coolify), or it could not start the next one
+  if (held) return pick("held");
+  if (refused) return pick("refused");
   // queued servers the hub is not driving: ready (nothing started) or paused; a viewer who cannot read the campaigns cannot tell, and is not told either
   if (queued > 0 && !driving && views.length > 0) return pick(started ? "paused" : "ready");
   // the hub is driving and the next server is queued while none is moving: between two servers, which is waiting, not paused

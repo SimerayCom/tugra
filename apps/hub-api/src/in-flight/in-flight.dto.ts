@@ -36,5 +36,7 @@ export const InFlightItemSchema = z.object({
   serverIds: z.array(z.string()),
   teamId: z.string().nullable(),
   since: z.string(),
+  /** A restart now would leave a server half switched or a freeze half done (a takeover handing over ports, a run's FREEZE or DATA_FINAL running): even a forced update waits. */
+  critical: z.boolean().optional(),
 });
 export type InFlightItem = z.infer<typeof InFlightItemSchema>;

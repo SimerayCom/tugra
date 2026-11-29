@@ -1,20 +1,23 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
-import type {
-  RunInPlaceView,
-  TakeoverBoxReason,
-  TakeoverBoxWarning,
-  TakeoverCertState,
-  TakeoverCoolifyApiState,
-  TakeoverCoolifyControl,
-  TakeoverCoolifySideView,
-  TakeoverDbLoginField,
-  TakeoverDbVerifyReason,
-  TakeoverFailureCode,
-  TakeoverIssueCode,
-  TakeoverProxyConfigView,
-  TakeoverStatus,
-  TakeoverView,
+import {
+  TAKEOVER_PHASES,
+  type RunInPlaceView,
+  type TakeoverBoxReason,
+  type TakeoverBoxWarning,
+  type TakeoverCertState,
+  type TakeoverCoolifyApiState,
+  type TakeoverCoolifyControl,
+  type TakeoverCoolifySideView,
+  type TakeoverDbLoginField,
+  type TakeoverDbVerifyReason,
+  type TakeoverFailureCode,
+  type TakeoverIssueCode,
+  type TakeoverPhase,
+  type TakeoverPhaseView,
+  type TakeoverProxyConfigView,
+  type TakeoverStatus,
+  type TakeoverView,
 } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -54,7 +57,7 @@ import {
   type CensusItem,
 } from "./inplace-guard";
 import type { CoolifySettingsPort } from "./inplace-world";
-import { buildSourceInspectScript, buildSourceStartScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
+import { buildSourceInspectScript, buildSourceStartScript, buildSourceStateScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStateOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
 import type { CoolifyProxySnapshot } from "../migration-runs/steps/cutover/proxy-swap";
 import { inspectSourceProxy, reverseSwapOnHost, stopSourceProxy, swapHostState, targetPublishesWeb } from "../migration-runs/steps/cutover/swap-runtime";
 import {
@@ -172,6 +175,7 @@ interface Row {
   failureCode: string | null;
   /** What the takeover did on Coolify's side and what blocks the switch (see {@link SideDoc}); absent on a row made before. */
   coolifySide?: Prisma.JsonValue;
+  phase?: string | null;
   createdAt: Date;
   finishedAt: Date | null;
 }
@@ -721,13 +725,22 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // environment says (a host address and a public port, a name built at run time); one already running alongside is stopped first
       const look = await this.look(server.id, items);
       await this.markClients(userId, row, items, look);
-      for (const item of items) {
-        if (item.state === "planned") await this.prepare(userId, row, items, item);
+      let failure: TakeoverFailureCode | null;
+      try {
+        for (const item of items) {
+          // the page says which item the test is on: a database's login is aligned first, an app is started beside Coolify
+          if (item.state === "planned") await this.setPhase(row.id, item.kind === "database" ? "aligning" : "starting", { name: item.name });
+          if (item.state === "planned") await this.prepare(userId, row, items, item);
+        }
+        // what on the box the switch would leave without its address or its database, found now (and again right before the switch)
+        await this.judgeBox(row, items, look, await this.settingsApi(row));
+        const live = items.filter((i) => i.state !== "skipped");
+        await this.setPhase(row.id, "testing", { count: domainsOf(live).length });
+        failure = await this.measure(server.id, live);
+      } finally {
+        await this.setPhase(row.id, null);
       }
-      // what on the box the switch would leave without its address or its database, found now (and again right before the switch)
-      await this.judgeBox(row, items, look, await this.settingsApi(row));
       const active = items.filter((i) => i.state !== "skipped");
-      const failure = await this.measure(server.id, active);
       await this.saveItems(row.id, items);
       await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { failureCode: failure } });
       await this.audit.log({ actor: userId, action: "coolify.takeover.test", target: row.id, meta: { apps: active.length, ready: active.filter((i) => i.state === "prepared").length, domains: domainsOf(items).length, failure } });
@@ -1785,12 +1798,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * to put it back until the owner noticed. An error before the status became SWAPPING (the gate) changed nothing and is thrown as it was.
    */
   private async doSwap(userId: string, row: Row, server: { id: string; name: string }): Promise<TakeoverView> {
+    await this.setPhase(row.id, "switching");
     try {
       return await this.swapSteps(userId, row, server);
     } catch (e) {
       if (row.status !== "SWAPPING") throw e;
       const saved = await this.rowOf(row.id);
       return this.abandon(userId, row, this.itemsOf(saved), "swap_error");
+    } finally {
+      await this.setPhase(row.id, null);
     }
   }
 
@@ -1857,6 +1873,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
           throw new ConflictException({ statusCode: 409, message: "takeover_volume_pin", code: "takeover_volume_pin", app: (owner?.name ?? "").slice(0, 80) });
         }
       }
+    }
+    // What the test switched is what Coolify runs NOW (read again, after the box and the pins): a container whose state cannot be read, or that
+    // changed since the identity check above, refuses the switch before anything is touched; the retry tests again.
+    const toSwitch = items.filter((i) => i.state === "prepared" && (i.exclusive || i.afterSwitch) && hasCtrs(i));
+    const switchedNow = toSwitch.flatMap((i) => stopCtrs(i).map((c) => ({ c, i })));
+    if (switchedNow.length > 0) {
+      const ids = switchedNow.map((x) => x.c.id);
+      const out = await this.world.exec(server.id, buildSourceStateScript(switchedNow.map((x) => x.c)), HOST_T).catch(() => ({ exitCode: 1, output: "" }));
+      const st = parseStateOutput(out.output, ids);
+      const changed = switchedNow.find((x) => st.get(x.c.id) !== "true" && st.get(x.c.id) !== "false");
+      if (changed) throw new ConflictException({ statusCode: 409, message: "takeover_source_changed", code: "takeover_source_changed", app: changed.i.name.slice(0, 80) });
     }
     const plan = this.planOf(row);
     const rb = this.rollbackOf(row);
@@ -2208,7 +2235,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (const row of rows) {
       if (this.active.has(row.id)) continue;
       const failureCode: TakeoverFailureCode = row.status === "SWAPPING" ? "swap_interrupted" : "give_back_failed";
-      const moved = await this.prisma.coolifyTakeover.updateMany({ where: { id: row.id, status: row.status }, data: { status: "FAILED", failureCode } });
+      const moved = await this.prisma.coolifyTakeover.updateMany({ where: { id: row.id, status: row.status }, data: { status: "FAILED", failureCode, phase: null } });
       if (moved.count === 0) continue;
       n += 1;
       await this.audit.log({ actor: row.actorId, action: "coolify.takeover.recover", target: row.id, meta: { from: row.status, failure: failureCode } });
@@ -2379,8 +2406,16 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   private async doGiveBack(userId: string, row: Row): Promise<TakeoverView> {
+    try {
+      return await this.giveBackSteps(userId, row);
+    } finally {
+      await this.setPhase(row.id, null);
+    }
+  }
+
+  private async giveBackSteps(userId: string, row: Row): Promise<TakeoverView> {
     const items = this.itemsOf(row);
-    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { status: "GIVING_BACK", failureCode: null } });
+    await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { status: "GIVING_BACK", failureCode: null, phase: "giving-back" } });
     // an error here must not leave GIVING_BACK behind: it ends FAILED and the give-back is pressed again
     const r: UndoResult = await this.undo(userId, row.id, items)
       .then(async (u) => {
@@ -2625,7 +2660,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const row = await this.requireRunRow(runId);
     await this.requireMember(userId, row.teamId);
     const st = this.stateOf(row);
-    return { id: st.id, status: st.status, failureCode: st.failureCode, pending: st.pending, verified: st.verified, items: st.items, ...(st.coolifySide ? { coolifySide: st.coolifySide } : {}) };
+    return { id: st.id, status: st.status, failureCode: st.failureCode, pending: st.pending, verified: st.verified, items: st.items, ...(st.coolifySide ? { coolifySide: st.coolifySide } : {}), phase: phaseOf(row.phase) };
   }
 
   /** The newest takeover the run carries. */
@@ -2749,6 +2784,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return row as Row;
   }
 
+  /** Record the sub-step the takeover is on (or none). Best effort: the page's line is not worth failing a test or a switch for. */
+  private async setPhase(id: string, code: TakeoverPhase | null, at: { name?: string; count?: number } = {}): Promise<void> {
+    const phase = code ? [code, at.name !== undefined ? `n=${at.name.slice(0, 120)}` : at.count !== undefined ? `c=${at.count}` : ""].filter(Boolean).join("|") : null;
+    await this.prisma.coolifyTakeover.update({ where: { id }, data: { phase } }).catch(() => undefined);
+  }
+
   private async fresh(id: string): Promise<TakeoverView> {
     return this.view(await this.rowOf(id));
   }
@@ -2824,6 +2865,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       giveBackAvailable: row.giveBackAvailable,
       ...(this.planOf(row)?.proxyConfig ? { proxyConfig: this.planOf(row).proxyConfig } : {}),
       failureCode: (row.failureCode as TakeoverFailureCode | null) ?? null,
+      phase: phaseOf(row.phase),
       runId: live ? row.runId : null,
       reversed: taking.length > 0 && taking.every((i) => i.state === "given-back"),
       coolifySide: this.sideView(row),
@@ -2836,4 +2878,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 /** From the swap on, Tugra's proxy may own the ports: a test is no longer allowed (only a give-back undoes it). */
 function portsOwnedByTugra(row: Row): boolean {
   return row.status === "SWAPPING" || row.status === "SWAPPED" || row.status === "VERIFIED";
+}
+
+/** The stored sub-step (`code|n=<name>` or `code|c=<count>`) as the page reads it; null when none or not one we know. */
+export function phaseOf(v: string | null | undefined): TakeoverPhaseView | null {
+  if (!v) return null;
+  const [code, rest] = v.split("|", 2) as [string, string | undefined];
+  if (!(TAKEOVER_PHASES as readonly string[]).includes(code)) return null;
+  const out: TakeoverPhaseView = { code: code as TakeoverPhase };
+  if (rest?.startsWith("n=")) out.name = rest.slice(2);
+  else if (rest?.startsWith("c=") && Number.isFinite(Number(rest.slice(2)))) out.count = Number(rest.slice(2));
+  return out;
 }

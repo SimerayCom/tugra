@@ -43,6 +43,8 @@ export interface NewRun {
   sourceTeamRef?: string | null;
   /** Campaign label. */
   campaign?: string | null;
+  /** A scoped run: its scope and the fingerprint of each item it moves (see `scope-binding.ts`). */
+  scopeBinding?: unknown;
   /** An in-place takeover run (swap-proxy only). */
   inPlace?: boolean;
   /**
@@ -81,8 +83,11 @@ export interface RunPatch {
   lockServerIds?: readonly string[];
   sourceVersion?: string | null;
   sourceBaseline?: unknown;
-  /** The frozen apply input: only PREFLIGHT's recording of accepted mapping acks rewrites it. */
+  /** The frozen apply input: only PREFLIGHT rewrites it (accepted mapping acks, a re-bind to the live plan). */
   applyInput?: unknown;
+  /** PREFLIGHT's re-bind to the live plan, with {@link applyInput} and {@link scopeBinding}. */
+  planHash?: string;
+  scopeBinding?: unknown;
   inputs?: unknown;
   windowEstimate?: unknown;
   freezeStartedAt?: Date | null;

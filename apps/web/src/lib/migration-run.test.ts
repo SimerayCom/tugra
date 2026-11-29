@@ -17,6 +17,7 @@ import {
   dryRunItemsSorted,
   dryRunVerdict,
   errorText,
+  ERROR_CODE_KEY,
   evidenceCounts,
   humanizeCode,
   humanizeKey,
@@ -395,6 +396,29 @@ describe("launch form", () => {
     expect(body.serverMap).toEqual({ s1: "srv1", s2: "srv2" });
     expect(body).not.toHaveProperty("mapping");
     expect(body).not.toHaveProperty("mappingHash");
+  });
+});
+
+describe("no raw hub code reaches the owner", () => {
+  it("a second click on an approval, a retry or an action on a finished run reads as a sentence", () => {
+    expect(errorText(t, new Error("409 step-not-waiting-approval"))).toBe("This step is not waiting for an approval any more. Reload the page.");
+    expect(errorText(t, new Error("step-not-retryable"))).toContain("cannot be tried again");
+    expect(errorText(t, new Error("run-not-open"))).toContain("finished");
+    expect(errorText(t, new Error("bad-confirmation"))).toContain("does not match");
+    // a code that is part of a longer one never wins over the longer one
+    expect(errorText(t, new Error("step-not-waiting-operator"))).toContain("waiting for you");
+  });
+
+  it("every code in the map has its sentence", () => {
+    for (const key of Object.values(ERROR_CODE_KEY)) expect(t(key)).not.toBe(key);
+  });
+
+  it("a plan risk and a mapping conflict inside a sentence are words, not codes", () => {
+    const blocker = codeText(t, "preflight.plan-blocker", { risk: "app.basicAuth.unreadable", count: 2, items: ["shop", "blog"] });
+    expect(blocker).toBe("2 items would be skipped because of a password gate (basic auth) Tugra cannot read yet: shop, blog.");
+    expect(codeText(t, "import.item-skipped", { risk: "something.new", count: 1, items: ["x"] })).toContain("a problem the plan found");
+    expect(codeText(t, "preflight.mapping-conflict", { conflict: "name.duplicate" })).toContain("two items would get the same name");
+    expect(codeText(t, "cutover.inplace-swap-interrupted", { status: "SWAPPING" })).not.toMatch(/SWAPPING/);
   });
 });
 

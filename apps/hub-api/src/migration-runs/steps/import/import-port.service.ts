@@ -3,6 +3,7 @@
  * {@link RunImportPort}) to the existing importer, executor, apps, databases, DNS and proxy-config services. It adds no
  * business logic: every call is made AS the run's actor and re-checks permissions inside the wrapped service.
  */
+import { bindingOf, scopeDrift, type ScopeBinding, type ScopeDrift } from "../../core/scope-binding";
 import { ConflictException, Injectable, Optional } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../prisma/prisma.service";
@@ -217,7 +218,9 @@ export class ImportPortService implements ImportStepsPort {
 
   /** Resolve a run's scope against a fresh plan into mapping exclusions and skipped stacks, bound by the mapping hash PREFLIGHT re-checks. Read-only. */
   async scopeApply(userId: string, i: Parameters<NonNullable<RunImportPort["scopeApply"]>>[1]): ReturnType<NonNullable<RunImportPort["scopeApply"]>> {
-    const plan = await this.discoverPlan(userId, { sessionId: i.sessionId, sourceKind: i.sourceKind, ...(i.dbDataModes ? { dbDataModes: i.dbDataModes } : {}) });
+    const read = { sessionId: i.sessionId, sourceKind: i.sourceKind, ...(i.dbDataModes ? { dbDataModes: i.dbDataModes } : {}) };
+    // a campaign made of many runs reads the plan once (the short cache), not once per run; the hash is still compared
+    const plan = i.recentPlan ? await this.plan(userId, read) : await this.discoverPlan(userId, read);
     if (plan.planHash !== i.planHash) throw new ConflictException("plan-changed");
     const scope = resolveScope(plan, i.scope);
     if ("fail" in scope) return { ok: false, code: scope.fail };
@@ -234,7 +237,13 @@ export class ImportPortService implements ImportStepsPort {
       ...(i.serverMap ? { serverMap: i.serverMap } : {}),
       mapping,
     });
-    return { ok: true, mapping, mappingHash: res.mappingHash, ...(serviceChoices ? { serviceChoices } : {}), kept: scope.kept, excluded: scope.excluded };
+    return { ok: true, mapping, mappingHash: res.mappingHash, ...(serviceChoices ? { serviceChoices } : {}), kept: scope.kept, excluded: scope.excluded, binding: bindingOf(plan, i.scope, scope.inScope) };
+  }
+
+  /** How a scoped run's own items differ from a fresh read of the source (never cached: a reconnect or a promotion binds to it). */
+  async scopeDrift(userId: string, i: { sessionId: string; sourceKind: RemoteSourceKind; dbDataModes?: Record<string, "volume">; binding: ScopeBinding }): Promise<ScopeDrift> {
+    const plan = await this.discoverPlan(userId, { sessionId: i.sessionId, sourceKind: i.sourceKind, ...(i.dbDataModes ? { dbDataModes: i.dbDataModes } : {}) });
+    return scopeDrift(i.binding, plan).drift;
   }
 
   /**

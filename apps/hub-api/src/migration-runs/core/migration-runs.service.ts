@@ -11,7 +11,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { AGENT_SESSION_URL_PREFIX, isAgentSessionBaseUrl } from "@tugra/shared";
 import { scopeSatisfies, type Scope } from "../../api-tokens/scopes";
-import type { ServiceChoice } from "../../importer/dto";
+import type { RemoteSourceKind, ServiceChoice } from "../../importer/dto";
 import { EXACT_UNAPPLIED_CODE } from "../../importer/exact-db-pin";
 import type { ImportMappingDoc } from "../../importer/import-mapping";
 import {
@@ -41,6 +41,7 @@ import {
   type SourceAgentsQuery,
   type SourceAgentsResult,
   type RunReport,
+  type RunScope,
   type RunSourceSession,
   type SetRunInputsInput,
   type SourceSessionInput,
@@ -77,6 +78,7 @@ import {
 } from "./run-contract";
 import { CLEANUP_REQUEST_KEY, RunEngineService, type CleanupRequest } from "./run-engine.service";
 import { swapInFlight } from "./swap-turn";
+import { bindingFrom, driftEmpty, type ScopeBinding } from "./scope-binding";
 import { INPLACE_RUN_PORT, type InPlaceRunPort } from "../../coolify-inplace/inplace-run";
 import { inPlaceReportItems } from "./inplace-report";
 import { ATTACH_STEPS, COMMAND_STEPS, OPEN_STATUSES, approvalExpiry, deriveStepAllowed, hashOf, isTerminal, isWaitingStep, serverMapOf, stripSince } from "./run-logic";
@@ -99,6 +101,13 @@ const sessionSource = (s: Pick<RunSessionInfo, "baseUrl" | "sourceTeamRef">): { 
 };
 
 const conflict = (code: string): ConflictException => new ConflictException(code);
+const withoutExtraLocks = <T extends { extraLocks?: unknown }>(f: T): Omit<T, "extraLocks"> => {
+  const { extraLocks: _x, ...rest } = f;
+  void _x;
+  return rest;
+};
+/** A run that ended without moving the server: a campaign may make a new run for it. */
+const RECREATABLE = new Set<string>(["ABORTED", "ROLLED_BACK", "REVERSED"]);
 const bad = (code: string): BadRequestException => new BadRequestException(code);
 const unprocessable = (code: string, extra: Record<string, unknown> = {}): UnprocessableEntityException => new UnprocessableEntityException({ statusCode: 422, message: code, code, ...extra });
 
@@ -149,7 +158,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
   private async view(run: RunRow): Promise<MigrationRunView> {
     const fresh = (await this.store.get(run.id)) ?? run;
     const [steps, names] = await Promise.all([this.store.steps(run.id), this.env.servers(this.targetIds(fresh))]);
-    const view = toView(fresh, steps, names.get(fresh.targetServerId) ?? null, names);
+    const view = await this.withTurn(fresh, toView(fresh, steps, names.get(fresh.targetServerId) ?? null, names));
     // a finished dry run is promoted with a live source session: say so BEFORE the start click instead of refusing it; a run parked on its
     // session ("session ended") says where the session reads from, so the screen offers the reconnect that fits (agent or token)
     return fresh.status === "DRY_RUN_DONE" || view.nextAction.kind === "session" ? { ...view, sourceSession: await this.sourceSessionFact(fresh) } : view;
@@ -229,13 +238,17 @@ export class MigrationRunsService implements MigrationRunsFacade {
     if (body.topology === "swap-proxy") await this.assertSwapPlacement(actor, body, server.id, serverMap);
 
     const base = RunApplyInputSchema.parse(pickApply(body));
-    await this.assertPlanFresh(actor, session, base);
-    const scoped = body.scope ? await this.scopedApply(actor, session, body, base, serverMap) : null;
+    const planVerified = internal.planVerified === true;
+    if (!planVerified) await this.assertPlanFresh(actor, session, base);
+    const scoped = body.scope ? await this.scopedApply(actor, session, body, base, serverMap, planVerified) : null;
     const applyInput = scoped?.applyInput ?? base;
     if (rebuild.length > 0) await this.assertRebuildApps(actor, session, body, rebuild);
     // an in-place run copies nothing, so no source-side runner is needed
     if (!body.dryRun && !inPlace) await this.assertSourceAgents(actor, session, applyInput);
     const sourceVersion = await this.captureSourceVersion(actor, session);
+    // a copy run stops Coolify's writers on its source hosts (FREEZE) and restarts them on abort: those machines are locked too, so no
+    // takeover in place (another campaign, the standalone panel) acts on the same containers while this run is open
+    const sourceLocks = !body.dryRun && body.topology !== "swap-proxy" ? await this.sourceLockIds(actor, { sessionId: session.id, sourceKind: body.sourceKind, ...(body.scope ? { scope: body.scope } : {}) }, [server.id, ...Object.values(serverMap)]) : [];
 
     const run = await this.insert(actor, {
       teamId: server.teamId,
@@ -248,6 +261,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       serverMap,
       campaign: body.campaign ?? null,
       planHash: body.planHash,
+      scopeBinding: scoped?.binding ?? null,
       mode: body.mode,
       topology: body.topology,
       inPlace,
@@ -256,6 +270,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput,
       options: RunOptionsSchema.parse(await this.withSourceHosts(actor, body, server.teamId)),
       inputs: stampInputs(body.inputs, actor.userId, this.engine.clock.now()),
+      extraLocks: sourceLocks,
     });
     const scopeParams = scoped ? { scoped: true, kept: scoped.kept, excluded: scoped.excluded } : {};
     await this.event(run.id, actor, "run.created", "info", null, { dryRun: run.dryRun, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length, ...(inPlace ? { inPlace: true } : {}), ...(rebuild.length > 0 ? { rebuild: rebuild.length } : {}), ...scopeParams });
@@ -270,7 +285,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
    * of a mapping document, skipped service stacks) bound by the mapping hash the later steps re-check. The importer port resolves it
    * against the live plan, so a server, project or item the plan does not have is a 400 and a scope that keeps nothing is a 400.
    */
-  private async scopedApply(actor: RunActor, session: RunSessionInfo, body: CreateMigrationRunInput, base: RunApplyInput, serverMap: Record<string, string>): Promise<{ applyInput: RunApplyInput; kept: number; excluded: number }> {
+  private async scopedApply(actor: RunActor, session: RunSessionInfo, body: CreateMigrationRunInput, base: RunApplyInput, serverMap: Record<string, string>, recentPlan = false): Promise<{ applyInput: RunApplyInput; kept: number; excluded: number; binding: ScopeBinding | null }> {
     if (!this.imp.scopeApply || !body.scope) throw bad("scope-unsupported");
     const r = await this.imp.scopeApply(actor.userId, {
       sessionId: session.id,
@@ -284,6 +299,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       ...(Object.keys(serverMap).length ? { serverMap } : {}),
       ...(base.serviceChoices ? { serviceChoices: base.serviceChoices } : {}),
       scope: body.scope,
+      ...(recentPlan ? { recentPlan: true } : {}),
     });
     if (!r.ok) throw bad(r.code);
     if (r.serviceChoices && Object.keys(r.serviceChoices).length > MAX_SERVICE_CHOICES) throw bad("too-many-service-choices");
@@ -291,6 +307,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: RunApplyInputSchema.parse({ ...base, mapping: r.mapping, mappingHash: r.mappingHash, ...(r.serviceChoices ? { serviceChoices: r.serviceChoices } : {}) }),
       kept: r.kept,
       excluded: r.excluded,
+      binding: r.binding ?? null,
     };
   }
 
@@ -429,6 +446,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       serverMap: Record<string, string>;
       campaign: string | null;
       planHash: string;
+      scopeBinding?: ScopeBinding | null;
       mode: string;
       topology: string;
       inPlace?: boolean;
@@ -437,12 +455,14 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: unknown;
       options: unknown;
       inputs: unknown;
+      /** More servers to lock with the targets: the Tugra servers that are the source hosts of a copy run. */
+      extraLocks?: readonly string[];
     },
   ): Promise<RunRow> {
     const steps = stepKeysForMode(f.mode as RunMode).map((key) => ({ key, idx: STEP_MANIFEST[key].idx, kind: STEP_MANIFEST[key].kind, rollbackClass: STEP_MANIFEST[key].rollback }));
     try {
       return await this.store.create(
-        { ...f, actorId: actor.userId, activeKey: f.dryRun ? null : activeKeyFor(f.targetServerId), lockServerIds: lockServerIdsFor(f, f.dryRun) },
+        { ...withoutExtraLocks(f), actorId: actor.userId, activeKey: f.dryRun ? null : activeKeyFor(f.targetServerId), lockServerIds: f.dryRun ? [] : [...new Set([...lockServerIdsFor(f, false), ...(f.extraLocks ?? [])])] },
         steps,
         f.dryRun ? "RUNNING" : "QUEUED",
       );
@@ -450,6 +470,34 @@ export class MigrationRunsService implements MigrationRunsFacade {
       if (e instanceof ServerHasLiveRunError) throw conflict("server-has-live-run");
       throw e;
     }
+  }
+
+  /**
+   * The Tugra servers that are the source hosts of a copy run (the machines whose Coolify writers FREEZE stops), the targets left out. Best
+   * effort: a port that cannot tell, or a source server with no Tugra server, locks nothing more (CUTOVER's own checks stay the guard).
+   */
+  private async sourceLockIds(actor: RunActor, read: { sessionId: string; sourceKind: string; scope?: RunScope }, targets: readonly string[]): Promise<string[]> {
+    if (!this.imp.sourceHosts) return [];
+    try {
+      const hosts = await this.imp.sourceHosts(actor.userId, { sessionId: read.sessionId, sourceKind: read.sourceKind as RemoteSourceKind, ...(read.scope ? { scope: read.scope } : {}) });
+      return [...new Set(hosts.map((h) => h.tugraServerId).filter((id): id is string => !!id && !targets.includes(id)))];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * The source-host locks of a run made from another one (a promoted dry run, a campaign's new run for a server): the same rule as create,
+   * on the run's own scope. A copy run made again also keeps the source servers its options already name (the agent runner's map), so a
+   * session that ended since still locks the machines its FREEZE stops.
+   */
+  private async sourceLocksOf(actor: RunActor, from: RunRow, sessionId: string | null): Promise<string[]> {
+    if (from.topology === "swap-proxy") return [];
+    const targets = this.targetIds(from);
+    const scope = bindingFrom(from.scopeBinding)?.scope;
+    const read = sessionId ? await this.sourceLockIds(actor, { sessionId, sourceKind: from.sourceKind, ...(scope ? { scope } : {}) }, targets) : [];
+    const mapped = Object.values(((from.options ?? {}) as { sourceHostServers?: Record<string, string> }).sourceHostServers ?? {}).filter((id) => typeof id === "string" && !targets.includes(id));
+    return [...new Set([...read, ...mapped])];
   }
 
   /** An action on a run is an action on its import session: it keeps living (sliding expiry). Best effort, never fails the action. */
@@ -493,15 +541,47 @@ export class MigrationRunsService implements MigrationRunsFacade {
     if (live !== apply.planHash) throw conflict("plan-changed");
   }
 
-  /** 409 `campaign-swap-busy` while another in-place run of the same campaign is switching traffic or approved to. */
-  private async assertSwapTurn(run: RunRow): Promise<void> {
-    const others = (await this.store.list({ actorId: run.actorId, teamIds: [run.teamId], campaign: run.campaign as string, limit: 200 })).filter((r) => r.id !== run.id && r.inPlace);
-    if (others.length === 0) return;
+  /**
+   * The plan check of a run that already exists (a promotion, a reconnect). A scoped run is judged on its OWN items: a change elsewhere in
+   * the fleet, or a renewed session that has no consent for secret values yet, is not a change of this run (PREFLIGHT re-binds it to the
+   * live plan before IMPORT). A whole-fleet run, or a run from before the binding, keeps the fleet-wide hash.
+   */
+  private async assertRunPlanFresh(actor: RunActor, session: RunSessionInfo, run: RunRow, apply: { planHash: string; dbDataModes?: Record<string, "volume"> }): Promise<void> {
+    const binding = bindingFrom(run.scopeBinding);
+    if (!binding || !this.imp.scopeDrift) return this.assertPlanFresh(actor, session, apply);
+    const drift = await this.imp.scopeDrift(actor.userId, { sessionId: session.id, sourceKind: session.sourceKind, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}), binding });
+    if (!driftEmpty(drift)) throw new ConflictException({ statusCode: 409, message: "plan-changed", drift });
+  }
+
+  /**
+   * The other in-place run of the same campaign that holds the swap turn (switching, approved to, or stopped half way), or null. `stopped`
+   * says it failed half way: nothing will finish by itself, the owner gives it back or tries it again there.
+   */
+  private async swapTurnOf(run: RunRow): Promise<{ run: RunRow; stopped: boolean } | null> {
+    if (!run.inPlace || !run.campaign) return null;
+    const others = (await this.store.list({ actorId: run.actorId, teamIds: [run.teamId], campaign: run.campaign, limit: 200 })).filter((r) => r.id !== run.id && r.inPlace);
+    if (others.length === 0) return null;
     const steps = await this.store.stepsOf(others.map((r) => r.id));
     for (const o of others) {
       const mine = steps.filter((s) => s.runId === o.id).map((s) => ({ key: s.key, status: s.status as string, approved: s.approval != null }));
-      if (swapInFlight({ status: o.status, inPlace: o.inPlace, steps: mine })) throw conflict("campaign-swap-busy");
+      if (swapInFlight({ status: o.status, inPlace: o.inPlace, steps: mine })) return { run: o, stopped: o.status === "FAILED" };
     }
+    return null;
+  }
+
+  /** 409 `campaign-swap-busy` while another in-place run of the same campaign is switching traffic or approved to. */
+  private async assertSwapTurn(run: RunRow): Promise<void> {
+    if (await this.swapTurnOf(run)) throw conflict("campaign-swap-busy");
+  }
+
+  /** The VERIFY approval of an in-place campaign run names the server that holds the swap turn, so the page says so before the form is filled. */
+  private async withTurn(run: RunRow, view: MigrationRunView): Promise<MigrationRunView> {
+    const na = view.nextAction;
+    if (na.kind !== "approval" || na.stepKey !== "VERIFY") return view;
+    const turn = await this.swapTurnOf(run);
+    if (!turn) return view;
+    const names = await this.env.servers([turn.run.targetServerId]);
+    return { ...view, nextAction: { ...na, turn: { runId: turn.run.id, serverName: names.get(turn.run.targetServerId) ?? null, stopped: turn.stopped } } };
   }
 
   async start(actor: RunActor, id: string, body: StartRunInput): Promise<MigrationRunView> {
@@ -544,7 +624,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
     // a renewed session starts without the consent the old one held: the screen asks for it, and the promotion refuses without it
     if (!from.inPlace) await this.assertConsent(actor, session);
     const apply = withServicePins(RunApplyInputSchema.parse(from.applyInput), hints);
-    await this.assertPlanFresh(actor, session, apply);
+    await this.assertRunPlanFresh(actor, session, from, apply);
     if (!from.inPlace) await this.assertSourceAgents(actor, session, apply);
     this.assertHandlers(from.mode as RunMode);
     const serverMap = serverMapOf(from.serverMap);
@@ -562,6 +642,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       serverMap,
       campaign: from.campaign,
       planHash: from.planHash,
+      scopeBinding: bindingFrom(from.scopeBinding),
       mode: from.mode,
       topology: from.topology,
       inPlace: from.inPlace,
@@ -570,6 +651,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: apply,
       options: from.options,
       inputs: from.inputs,
+      extraLocks: await this.sourceLocksOf(actor, from, session.id),
     });
     await this.event(run.id, actor, "run.created", "info", null, { dryRun: false, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length });
     await this.sourceVersionEvent(run, actor);
@@ -577,6 +659,48 @@ export class MigrationRunsService implements MigrationRunsFacade {
     await this.store.updateRun(run.id, { statusIn: ["QUEUED"] }, { status: "RUNNING" });
     await this.audit(actor, "promote", run.id, { fromRunId: from.id });
     this.engine.kick(run.id, "enter");
+    return this.view(run);
+  }
+
+  /**
+   * A server of a campaign whose run was aborted, rolled back or reversed gets a new run: the same frozen inputs, queued, for the hub to start
+   * in its turn. Nothing of the old run is changed. PREFLIGHT checks the plan (a scoped run re-binds to the live plan or names what changed).
+   */
+  async recreate(actor: RunActor, id: string): Promise<MigrationRunView> {
+    this.scope(actor, "deploy", "read:secrets");
+    const from = await this.loadActing(actor, id);
+    if (from.dryRun || !RECREATABLE.has(from.status)) throw conflict("run-not-recreatable");
+    if (from.campaign && this.env.campaignCancelled && (await this.env.campaignCancelled(from.teamId, from.campaign))) throw conflict("campaign-cancelled");
+    this.assertHandlers(from.mode as RunMode);
+    const serverMap = serverMapOf(from.serverMap);
+    await this.assertTargetsInTeam(from.teamId, serverMap);
+    await this.assertTargetsReady([from.targetServerId, ...Object.values(serverMap)]);
+    const run = await this.insert(actor, {
+      teamId: from.teamId,
+      sourceKind: from.sourceKind,
+      sourceHost: from.sourceHost,
+      sourceVersion: from.sourceVersion,
+      agentServerId: from.agentServerId,
+      sourceTeamRef: from.sourceTeamRef,
+      sessionId: from.sessionId,
+      targetServerId: from.targetServerId,
+      serverMap,
+      campaign: from.campaign,
+      planHash: from.planHash,
+      scopeBinding: bindingFrom(from.scopeBinding),
+      mode: from.mode,
+      topology: from.topology,
+      inPlace: from.inPlace,
+      dryRun: false,
+      promotedFromId: null,
+      applyInput: from.applyInput,
+      options: from.options,
+      inputs: from.inputs,
+      extraLocks: await this.sourceLocksOf(actor, from, from.sessionId),
+    });
+    await this.event(run.id, actor, "run.created", "info", null, { dryRun: false, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length, ...(run.inPlace ? { inPlace: true } : {}) });
+    await this.event(run.id, actor, "run.recreated", "info", null, { fromRunId: from.id });
+    await this.audit(actor, "recreate", run.id, { fromRunId: from.id, ...(run.campaign ? { campaign: run.campaign } : {}) });
     return this.view(run);
   }
 
@@ -708,7 +832,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
 
     if (step.status === "FAILED") {
       if (!manual && !(run.status === "FAILED" && run.failureStep === key)) throw conflict("step-not-retryable");
-      const reset = await this.store.updateStepIf(run.id, key, ["FAILED"], { status: "RUNNING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null });
+      // a new attempt: its time counts from now and the old attempt's progress line is gone (the handler writes its own as it goes)
+      const reset = await this.store.updateStepIf(run.id, key, ["FAILED"], { status: "RUNNING", lastError: null, gate: null, wait: null, notBefore: null, finishedAt: null, startedAt: this.engine.clock.now(), progress: null });
       if (!reset) throw conflict("step-not-retryable");
       if (!manual) {
         const moved = await this.store.updateRun(run.id, { statusIn: ["FAILED"] }, { status: "RUNNING", failureStep: null, failureCode: null });
@@ -1056,7 +1181,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
   /**
    * A source read through the agent: connect a new session through the SAME agent and Coolify team the run was made for (the run stores both),
    * as its owner, and only then trust it: the plan it reads must still hash to the plan the run was frozen on, or nothing is bound
-   * (409 `plan-changed`: the source moved, the owner looks again). Consent for secret values is bound to the session id and is never carried
+   * (409 `plan-changed`: the source moved, the owner looks again). A scoped run whose PREFLIGHT has not passed is bound without that refusal:
+   * PREFLIGHT names what changed on its server and takes the owner's acceptance on the new session. Consent for secret values is bound to the session id and is never carried
    * over: a copy run asks for it again on the new session, an in-place run needs none.
    */
   private async reconnectViaAgent(actor: RunActor, run: RunRow, old: RunSessionInfo | null): Promise<{ sessionId: string; expiresAt: Date }> {
@@ -1072,13 +1198,24 @@ export class MigrationRunsService implements MigrationRunsFacade {
     try {
       const fresh = await this.env.session(actor.userId, connected.sessionId);
       if (!fresh) throw conflict("session-expired");
-      const apply = RunApplyInputSchema.parse(run.applyInput);
-      await this.assertPlanFresh(actor, fresh, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
+      // a scoped run that has not passed PREFLIGHT yet is bound as it is: PREFLIGHT reads the new session, names what changed on this
+      // server and takes the owner's acceptance. Refusing here would leave it no live session to show that on.
+      if (!(await this.preflightTakesDrift(run))) {
+        const apply = RunApplyInputSchema.parse(run.applyInput);
+        await this.assertRunPlanFresh(actor, fresh, run, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
+      }
     } catch (e) {
       await this.env.endSession?.(actor.userId, connected.sessionId);
       throw e;
     }
     return connected;
+  }
+
+  /** A scoped run with no import yet whose PREFLIGHT has not passed: its own drift is PREFLIGHT's to show and accept. */
+  private async preflightTakesDrift(run: RunRow): Promise<boolean> {
+    if (run.opId || !bindingFrom(run.scopeBinding)) return false;
+    const pre = (await this.store.steps(run.id)).find((s) => s.key === "PREFLIGHT");
+    return !!pre && pre.status !== "PASSED" && pre.status !== "SKIPPED";
   }
 
   // ───────────────────────────── report ─────────────────────────────

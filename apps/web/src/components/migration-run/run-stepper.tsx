@@ -149,6 +149,11 @@ export function RunStepper({ run }: { run: MigrationRunView }) {
             })}
           </p>
         )}
+        {simple && inPlace.data?.phase && moving && (
+          <p data-testid="run-stepper-phase" role="status" style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>
+            {t(`inPlaceRun.phase.${inPlace.data.phase.code}`, { name: inPlace.data.phase.name ?? "", count: inPlace.data.phase.count ?? 0 })}
+          </p>
+        )}
         {note && (
           <p role="note" data-testid="run-stepper-note" style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{note}</p>
         )}

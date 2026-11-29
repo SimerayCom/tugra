@@ -8,6 +8,7 @@
  * Lanes B and C can build on it: register their real handlers with `world.registry` (or keep the stubs for the steps they
  * do not own) and drive them through the real engine and service.
  */
+import { bindingOf, scopeDrift, type ScopeBinding, type ScopeDrift } from "../scope-binding";
 import type { InPlaceRunPort, RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { ConflictException, ForbiddenException, HttpException, NotFoundException } from "@nestjs/common";
 import type { ImportApplyInput, ImportMappingResolveInput, RemoteSourceKind } from "../../../importer/dto";
@@ -173,6 +174,7 @@ export class InMemoryRunStore implements RunStore {
       opId: null,
       opHistory: [],
       planHash: run.planHash,
+      scopeBinding: run.scopeBinding ? (clone(run.scopeBinding) as never) : null,
       mode: run.mode,
       topology: run.topology,
       inPlace: run.inPlace === true,
@@ -581,7 +583,11 @@ export class ScriptedImportPort implements ImportStepsPort {
     const r = resolveScope(this.plan_, i.scope);
     if ("fail" in r) return { ok: false, code: r.fail };
     const { mapping, serviceChoices } = applyScope(this.plan_, r.inScope, { ...(i.serviceChoices ? { serviceChoices: i.serviceChoices } : {}) });
-    return { ok: true, mapping, mappingHash: "f".repeat(32), ...(serviceChoices ? { serviceChoices } : {}), kept: r.kept, excluded: r.excluded };
+    return { ok: true, mapping, mappingHash: "f".repeat(32), ...(serviceChoices ? { serviceChoices } : {}), kept: r.kept, excluded: r.excluded, binding: bindingOf(this.plan_, i.scope, r.inScope) };
+  }
+  async scopeDrift(_u: string, i: { binding: ScopeBinding }): Promise<ScopeDrift> {
+    this.reads.push("scopeDrift");
+    return scopeDrift(i.binding, this.plan_).drift;
   }
   /** Opt-in: a spec sets it to answer the create-time rebuild check; unset = the port cannot tell (shape only). */
   appRefs?: RunImportPort["appRefs"];
@@ -643,7 +649,8 @@ export class ScriptedImportPort implements ImportStepsPort {
     const already = new Set([...this.ops.values()].filter((o) => o.serverId === serverId && !o.rolledBack).flatMap((o) => o.tasks.filter((t) => t.status === "DONE" && t.resourceId).map((t) => t.itemRef)));
     const tasks: FakeTask[] = this.plan_.items
       .filter((i) => i.kind === "app" || i.kind === "database")
-      .map((i) => ({ itemRef: i.itemRef, kind: i.kind, status: already.has(i.itemRef) ? "SKIPPED" : "PENDING", resourceType: null, resourceId: null, name: i.name, gitStatus: null, stage: 0 }));
+      // like the real executor: an item the mapping leaves out (another server's, in a scoped run) is a SKIPPED task "excluded by mapping"
+      .map((i) => ({ itemRef: i.itemRef, kind: i.kind, status: already.has(i.itemRef) || (input as { mapping?: { items?: Record<string, { include?: boolean }> } }).mapping?.items?.[i.itemRef]?.include === false ? "SKIPPED" : "PENDING", resourceType: null, resourceId: null, name: i.name, gitStatus: null, stage: 0 }));
     this.ops.set(id, {
       id,
       userId,

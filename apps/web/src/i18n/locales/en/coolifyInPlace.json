@@ -165,7 +165,13 @@
     "takeover_plan_again": "This takeover was given back. Plan a new one.",
     "takeover_tugra_proxy_in_use": "Tugra's proxy already runs on this server and serves other apps. Stop it or move those apps first.",
     "takeover_box_blocked": "Something on this server would lose its address or its database at the switch. It is named on the page. Nothing was changed.",
-    "takeover_volume_pin": "The data of an app could not be protected from Coolify's cleanup. Nothing was changed."
+    "takeover_proxy_routes": "Coolify's proxy serves a host from its own files, which Tugra does not carry (or those files could not be read). After the switch that host would get no answer. Nothing was stopped or changed. The takeover page names the files; carry the host to Tugra or remove its file in Coolify, then try again.",
+    "takeover_volume_pin": "The data of an app could not be protected from Coolify's cleanup. Nothing was changed.",
+    "takeover_db_login": "A database's login could not be matched to the one Coolify's container has. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
+    "takeover_db_spec": "A database would not run exactly like Coolify's. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
+    "takeover_carry": "What Coolify runs some apps with (basic-auth gate, limits, ports, health check) could not be carried yet. Nothing was stopped or changed. Reconnect the source or allow reading secret values, then try again.",
+    "takeover_plan_stale": "This takeover was planned before apps with no domain took part, and it could not be put back to plan it again. Try again; if it stays, give the server back and start a new takeover.",
+    "takeover_source_changed": "Coolify redeployed an app after the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Test again, then switch."
   },
   "typed": {
     "label": "Type {name} to confirm",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
 import { api } from "../../lib/api";
@@ -118,7 +119,15 @@ export function InPlaceNextCard({ run }: { run: MigrationRunView }) {
 
             {na.kind === "operator" && step && <OperatorTools runId={run.id} step={step} attest={na.attest} offersCommand={na.offersCommand} runnerIsHostLoop={run.options.sourceRunner === "coolify-host-loop"} />}
 
-            {na.kind === "approval" && step && na.approval && <InPlaceApproval key={step.key} run={run} stepKey={step.key} binding={na.approval} gate={step.gate} />}
+            {na.kind === "approval" && na.turn && (
+              <p role="note" data-testid="in-place-swap-turn" style={{ margin: 0, fontSize: 14, lineHeight: 1.5, wordBreak: "break-word" }}>
+                {t(na.turn.stopped ? "migrationRun.campaignRun.swapBlockedBy" : "migrationRun.campaignRun.swapWaitsFor", { name: na.turn.serverName ?? t("migrationRun.campaignRun.swapOtherServer") })}{" "}
+                <Link href={`/import/runs/${na.turn.runId}`} className="tg-link" style={{ fontWeight: 600 }}>
+                  {t("migrationRun.campaignRun.openRun")}
+                </Link>
+              </p>
+            )}
+            {na.kind === "approval" && !na.turn && step && na.approval && <InPlaceApproval key={step.key} run={run} stepKey={step.key} binding={na.approval} gate={step.gate} />}
 
             {na.kind === "gate" && step && (
               <>

@@ -744,6 +744,11 @@ describe("a database runs exactly what Coolify's container ran, in the run", () 
     expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-db-spec", params: { database: "cache-db", flags: "--appendonly" }, retryable: true });
     expect(refusalOf("deploy-dark", e)?.code).toBe("deploy-dark.inplace-db-spec");
   });
+
+  it("refusalOf turns a switch refused because Coolify redeployed an app into a retry that tests again, naming the app", () => {
+    const e = new ConflictException({ statusCode: 409, message: "takeover_source_changed", code: "takeover_source_changed", app: "api" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-source-changed", params: { app: "api" }, retryable: true });
+  });
 });
 
 describe("codes", () => {

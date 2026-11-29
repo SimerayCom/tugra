@@ -10,6 +10,7 @@
  * compare-and-set writes on the rows plus a `kick`; the transitions they request (pause, abort, cleanup, reverse) are
  * applied by the loop, so there is exactly one writer of the state machine.
  */
+import { bindingFrom } from "./scope-binding";
 import { Inject, Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
 import { DeployLeaseService } from "../../applications/deploy-lease.service";
 import {
@@ -57,6 +58,7 @@ import {
 } from "./run-contract";
 import {
   DRIVABLE_STATUSES,
+  SESSION_EXPIRED_CODE,
   WAIT_SINCE_KEY,
   clampPollMs,
   evaluateApproval,
@@ -613,7 +615,7 @@ export class RunEngineService implements OnModuleDestroy {
     if (changed) {
       const code = wait.kind === "approval" ? "step.waiting-approval" : wait.code;
       await this.emit(run.id, { level: "info", code: "step.waiting", stepKey: key, params: { kind: wait.kind, reason: code } });
-      if (!manual) await this.sink.notify(run.teamId, { runId: run.id, kind: "waiting", mode: run.mode as RunMode, stepKey: key, code }).catch(() => undefined);
+      if (!manual) await this.sink.notify(run.teamId, { runId: run.id, kind: "waiting", mode: run.mode as RunMode, stepKey: key, code, waitKind: code === SESSION_EXPIRED_CODE ? "session" : wait.kind }).catch(() => undefined);
     }
     if (!manual && run.status !== "WAITING" && !(await this.setStatus(run, "WAITING", {}))) return { kind: "advance" }; // an abort/reverse won
     return { kind: "idle" };
@@ -789,6 +791,7 @@ export class RunEngineService implements OnModuleDestroy {
       opId: r.opId,
       opHistory: [...r.opHistory],
       planHash: r.planHash,
+      scopeBinding: bindingFrom(r.scopeBinding),
       mode: r.mode as RunMode,
       topology: r.topology as RunTopology,
       ...(r.inPlace ? { inPlace: true } : {}),
@@ -901,6 +904,13 @@ export class RunEngineService implements OnModuleDestroy {
             const acks = [...new Set([...apply.mapping.acks, ...p.mappingAcks.acks])].sort();
             patch.applyInput = RunApplyInputSchema.parse({ ...apply, mapping: { ...apply.mapping, acks }, mappingHash: p.mappingAcks.mappingHash });
           }
+        }
+        if (p.planRebind !== undefined && key === "PREFLIGHT" && r.opId === null && /^[0-9a-f]{32}$/.test(p.planRebind.planHash) && /^[0-9a-f]{32}$/.test(p.planRebind.mappingHash)) {
+          const { serviceChoices: _old, ...apply } = RunApplyInputSchema.parse(patch.applyInput ?? r.applyInput);
+          void _old;
+          patch.applyInput = RunApplyInputSchema.parse({ ...apply, mapping: p.planRebind.mapping, mappingHash: p.planRebind.mappingHash, ...(p.planRebind.serviceChoices ? { serviceChoices: p.planRebind.serviceChoices } : {}) });
+          patch.planHash = p.planRebind.planHash;
+          patch.scopeBinding = p.planRebind.scopeBinding;
         }
         if (p.freezeStartedAt !== undefined && r.freezeStartedAt === null) patch.freezeStartedAt = p.freezeStartedAt;
         if (p.freezeEndedAt !== undefined && r.freezeEndedAt === null) patch.freezeEndedAt = p.freezeEndedAt;

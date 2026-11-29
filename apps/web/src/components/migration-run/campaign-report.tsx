@@ -34,6 +34,8 @@ const HEADLINE_KEY = {
   waiting: "migrationRun.campaignRun.headline.waiting",
   moving: "migrationRun.campaignRun.headline.moving",
   review: "migrationRun.campaignRun.headline.review",
+  held: "migrationRun.campaignRun.headline.held",
+  refused: "migrationRun.campaignRun.headline.refused",
 } as const;
 const HEADLINE_SUB_KEY = {
   done: "migrationRun.campaignRun.headline.doneSub",
@@ -46,7 +48,20 @@ const HEADLINE_SUB_KEY = {
   waiting: "migrationRun.campaignRun.headline.waitingSub",
   moving: "migrationRun.campaignRun.headline.movingSub",
   review: "migrationRun.campaignRun.headline.reviewSub",
+  held: "migrationRun.campaignRun.headline.heldSub",
+  refused: "migrationRun.campaignRun.headline.refusedSub",
 } as const;
+/** Why the hub could not start the next server, in words (the stable code the hub kept); anything else is the general sentence. */
+export const REFUSAL_KEY: Record<string, string> = {
+  "consent-required": "migrationRun.campaignRun.refusal.consent-required",
+  "server-has-live-run": "migrationRun.campaignRun.refusal.server-has-live-run",
+  "session-expired": "migrationRun.campaignRun.refusal.session-expired",
+  "steps-unavailable": "migrationRun.campaignRun.refusal.steps-unavailable",
+  "target-offline": "migrationRun.campaignRun.refusal.target-offline",
+  "target-agent-pending": "migrationRun.campaignRun.refusal.target-offline",
+  "campaign-cancelled": "migrationRun.campaignRun.refusal.campaign-cancelled",
+  "run-not-startable": "migrationRun.campaignRun.refusal.run-not-startable",
+};
 const secs = (n: number | null): string => (n === null ? dash : (formatDuration(n) ?? dash));
 
 /** The report of one campaign (R15/R69): every run with its state, hosts, window and failures, and the totals over them. Built
@@ -131,6 +146,46 @@ export function CampaignReport({ campaign }: { campaign: string }) {
       void qc.invalidateQueries({ queryKey: ["migration-campaigns"] });
     },
   });
+  // a server given back: make a new run for it, or leave it on Coolify and let the campaign go on
+  const remake = useMutation({
+    mutationFn: async (h: { campaignId: string; ref: string }) => api.remakeCampaignServer(h.campaignId, h.ref),
+    onSuccess: () => {
+      toast(t("migrationRun.campaignRun.remade"), "success");
+      void qc.invalidateQueries({ queryKey: ["migration-campaigns"] });
+      void qc.invalidateQueries({ queryKey: ["migration-runs"] });
+    },
+    onError: (e) => toast(errorText(t, e), "error"),
+  });
+  const leave = useMutation({
+    mutationFn: async (h: { campaignId: string; ref: string }) => api.leaveCampaignServer(h.campaignId, h.ref),
+    onSuccess: () => {
+      toast(t("migrationRun.campaignRun.left"), "success");
+      void qc.invalidateQueries({ queryKey: ["migration-campaigns"] });
+      void qc.invalidateQueries({ queryKey: ["migration-runs"] });
+    },
+    onError: (e) => toast(errorText(t, e), "error"),
+  });
+  // Tugra's read access to Coolify ends after some hours: one button reconnects every open server of the campaign
+  const reconnect = useMutation({
+    mutationFn: async () => {
+      let done = 0;
+      let failed = 0;
+      for (const v of views.filter(campaignCancellable)) {
+        const r = await api.reconnectCampaign(v.id);
+        done += r.reconnected;
+        failed += r.failed.length;
+      }
+      return { done, failed };
+    },
+    onSuccess: (r) => {
+      toast(r.failed > 0 ? t("migrationRun.campaignRun.reconnectPartial", r) : t("migrationRun.campaignRun.reconnected", { count: r.done }), r.failed > 0 ? "error" : "success");
+      void qc.invalidateQueries({ queryKey: ["migration-campaigns"] });
+      void qc.invalidateQueries({ queryKey: ["migration-runs"] });
+    },
+    onError: (e) => toast(errorText(t, e), "error"),
+  });
+  const sessionEnd = views.map((v) => v.sessionEndsAt).filter((x): x is string => typeof x === "string").sort()[0] ?? null;
+  const sessionEnded = sessionEnd !== null && Date.parse(sessionEnd) <= Date.now();
   const pause = useMutation({
     mutationFn: async () => {
       for (const v of views.filter((x) => x.driving === true)) await api.pauseCampaign(v.id);
@@ -145,7 +200,8 @@ export function CampaignReport({ campaign }: { campaign: string }) {
   const madeAt = views.map((v) => v.createdAt).sort()[0] ?? [...runs].map((r) => r.createdAt).sort()[0] ?? null;
   const rows = [...data.runs].sort((a, b) => (ranks.rankOf.get(a.id) ?? 999) - (ranks.rankOf.get(b.id) ?? 999) || (a.createdAt < b.createdAt ? -1 : 1));
   const h = headline;
-  const headParams = { name: h.failedRunId ? nameOf(h.failedRunId) : h.needs[0] ? nameOf(h.needs[0]) : "", count: h.needs.length || h.queued, total: h.total, made: h.made, done: h.completed };
+  const subjectRun = h.failedRunId ?? h.needs[0] ?? h.held?.runId ?? h.refused?.runId ?? null;
+  const headParams = { name: subjectRun ? nameOf(subjectRun) : "", count: h.needs.length || h.queued, total: h.total, made: h.made, done: h.completed, reason: h.refused ? t(REFUSAL_KEY[h.refused.code] ?? "migrationRun.campaignRun.refusal.other") : "" };
   const headTitle = h.kind === "needs" ? (h.needs.length > 1 ? HEADLINE_KEY.needsMany : HEADLINE_KEY.needsOne) : HEADLINE_KEY[h.kind];
   const headSub = h.kind === "needs" ? HEADLINE_SUB_KEY.needs : HEADLINE_SUB_KEY[h.kind];
 
@@ -173,12 +229,35 @@ export function CampaignReport({ campaign }: { campaign: string }) {
                     {t("migrationRun.campaignRun.openRun")}
                   </Link>
                 )}
+                {h.kind === "held" && h.held?.sourceServerRef && (
+                  <>
+                    <Btn onClick={() => remake.mutate({ campaignId: h.held!.campaignId, ref: h.held!.sourceServerRef! })} loading={remake.isPending} disabled={leave.isPending} style={{ minHeight: 44, flex: "1 1 220px" }}>
+                      {t("migrationRun.campaignRun.remake", { name: headParams.name })}
+                    </Btn>
+                    <Btn variant="ghost" onClick={() => leave.mutate({ campaignId: h.held!.campaignId, ref: h.held!.sourceServerRef! })} loading={leave.isPending} disabled={remake.isPending} style={{ minHeight: 44 }}>
+                      {t("migrationRun.campaignRun.leave", { name: headParams.name })}
+                    </Btn>
+                  </>
+                )}
+                {(h.kind === "held" || h.kind === "refused") && subjectRun && (
+                  <Link href={`/import/runs/${subjectRun}`} className="tg-link" style={{ display: "inline-flex", alignItems: "center", minHeight: 44, fontSize: 13, fontWeight: 600 }}>
+                    {h.kind === "refused" && h.refused?.code === "consent-required" ? t("migrationRun.campaignRun.openRunConsent") : t("migrationRun.campaignRun.openRun")}
+                  </Link>
+                )}
                 {h.canPause && (
                   <Btn variant="ghost" onClick={() => pause.mutate()} loading={pause.isPending} style={{ minHeight: 44 }}>
                     {pause.isPending ? t("migrationRun.campaignRun.pausing") : t("migrationRun.campaignRun.pause")}
                   </Btn>
                 )}
               </div>
+              {sessionEnd && h.kind !== "done" && h.kind !== "cancelled" && (
+                <div data-testid="campaign-session" role={sessionEnded ? "alert" : "note"} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 13, lineHeight: 1.5, color: sessionEnded ? "var(--c-am)" : "var(--c-tx2)" }}>
+                  <span style={{ flex: "1 1 240px", minWidth: 0 }}>{sessionEnded ? t("migrationRun.campaignRun.sessionEnded") : t("migrationRun.campaignRun.sessionEnds", { time: new Date(sessionEnd).toLocaleString() })}</span>
+                  <Btn variant={sessionEnded ? undefined : "ghost"} onClick={() => reconnect.mutate()} loading={reconnect.isPending} style={{ minHeight: 44 }}>
+                    {t("migrationRun.campaignRun.reconnectAll")}
+                  </Btn>
+                </div>
+              )}
               <p role="note" data-testid="campaign-close-note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("migrationRun.campaignRun.closeNote")}</p>
               {data.pendingReports > 0 && !allInPlace && <div role="status" style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("migrationRun.campaign.pending", { count: data.pendingReports })}</div>}
               {capped && <div role="note" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("migrationRun.campaign.capped", { max: CAMPAIGN_REPORT_RUN_CAP })}</div>}

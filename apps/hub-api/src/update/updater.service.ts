@@ -162,6 +162,9 @@ export class UpdaterService {
       running = [];
     }
     if (running.length > 0 && !force) return { status: "held", targetVersion: latest, inFlight: running };
+    // a forced update still never cuts a server's switch or a freeze in half: those are named, and the update waits for them
+    const critical = running.filter((i) => i.critical === true);
+    if (critical.length > 0) return { status: "held", targetVersion: latest, inFlight: critical };
 
     // Take the lock LAST so a rejected request never leaves one behind. The TTL is a backstop if the sidecar dies.
     const acquired = await this.redis.firstInWindow(LOCK_KEY, LOCK_TTL_S);

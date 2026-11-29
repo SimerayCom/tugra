@@ -3,6 +3,7 @@
  * service, the importer or the audit log directly: they go through these two seams, which the production module binds to
  * the real services and `testing/run-world.ts` binds to fakes.
  */
+import type { ScopeBinding, ScopeDrift } from "./scope-binding";
 import type { ImportAck, RemoteSourceKind, ServiceChoice } from "../../importer/dto";
 import type { ImportMappingDoc } from "../../importer/import-mapping";
 import type { RunApplyInput, RunReport, RunScope } from "./dto";
@@ -70,6 +71,8 @@ export interface RunNotification {
   mode: RunMode;
   stepKey: string | null;
   code: string | null;
+  /** `waiting` only: what the step waits for (`approval`, `operator`, `session`, `timer`, ...). */
+  waitKind?: string;
 }
 
 /** Nest token of the {@link RunImportPort}. */
@@ -103,8 +106,15 @@ export interface RunImportPort {
       serverMap?: Record<string, string>;
       serviceChoices?: Record<string, ServiceChoice>;
       scope: RunScope;
+      /** The caller checked the plan hash moments ago (a campaign being made): a plan read in the last minute may be used. */
+      recentPlan?: boolean;
     },
-  ): Promise<{ ok: true; mapping: ImportMappingDoc; mappingHash: string; serviceChoices?: Record<string, ServiceChoice>; kept: number; excluded: number } | { ok: false; code: ScopeFailure }>;
+  ): Promise<{ ok: true; mapping: ImportMappingDoc; mappingHash: string; serviceChoices?: Record<string, ServiceChoice>; kept: number; excluded: number; binding?: ScopeBinding } | { ok: false; code: ScopeFailure }>;
+  /**
+   * OPTIONAL: how the items of a scoped run differ between its binding and a fresh read of the source (added, removed, changed, by name).
+   * Read-only, never cached. A missing method means the port cannot tell: the fleet-wide plan hash is compared instead.
+   */
+  scopeDrift?(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind; dbDataModes?: Record<string, "volume">; binding: ScopeBinding }): Promise<ScopeDrift>;
   /**
    * OPTIONAL: the source servers of the live plan that hold something this run moves and have no online Tugra agent (Coolify only; another
    * source answers no gap). A move needs an agent at both ends, so the create step refuses a real run while any is listed, and refuses one it

@@ -116,6 +116,28 @@ export interface CampaignRunPlan {
   wave: number;
   /** In-place runs only: the apps (plan item refs) of this run that are built with Tugra and verified instead of reusing Coolify's image. Absent = none. */
   rebuild?: string[];
+  /** The owner left this server on Coolify and let the campaign go on without it (after its run was given back or aborted). Absent = it takes part. */
+  skipped?: true;
+}
+
+/** Why the hub stopped starting the next server of a campaign (a stable code the page words, never shown raw). */
+export const CAMPAIGN_HOLD_CODES = ["run-failed", "run-paused", "run-ended", "dry-run-pending"] as const;
+export type CampaignHoldCode = (typeof CAMPAIGN_HOLD_CODES)[number];
+
+/** A held campaign: the code and the run that holds it. */
+export interface CampaignHoldView {
+  code: CampaignHoldCode;
+  runId: string | null;
+  /** The source server of the plan entry that run stands for (so the page can offer a new run for it, or to leave it on Coolify). */
+  sourceServerRef?: string;
+}
+
+/** The last time the hub could not start the next server: the run, the refusal code (a stable code the page words), when and how often in a row. */
+export interface CampaignStartRefusalView {
+  runId: string;
+  code: string;
+  at: string;
+  attempts: number;
 }
 
 export const CAMPAIGN_STATUSES = ["draft", "running", "paused", "done", "cancelled"] as const;
@@ -134,6 +156,14 @@ export interface CampaignView {
   /** The owner pressed "Start all": the hub starts each wave itself (absent on an older hub = false). */
   driving?: boolean;
   createdAt: string;
+  /** Why the hub does not start the next server now; null when nothing holds it (absent on an older hub). */
+  hold?: CampaignHoldView | null;
+  /** The hub tried to start the next server and was refused; cleared on the next start. */
+  startRefusal?: CampaignStartRefusalView | null;
+  /** The run that stands for each plan entry, in plan order (null where none was made yet): a dry run that was promoted, or a run made again, is replaced by the newest. */
+  standingRunIds?: Array<string | null>;
+  /** The earliest end of Tugra's read access to Coolify among the open runs (ISO); absent when no open run reads through a session. */
+  sessionEndsAt?: string | null;
 }
 
 /**
@@ -156,6 +186,16 @@ export interface CampaignTeamPlan {
 
 export const TAKEOVER_STATUSES = ["PLANNED", "TESTING", "SWAPPING", "SWAPPED", "VERIFIED", "GIVING_BACK", "GIVEN_BACK", "FAILED"] as const;
 export type TakeoverStatus = (typeof TAKEOVER_STATUSES)[number];
+
+/** The sub-step a takeover is on right now (aligning a database's login, starting an app beside Coolify, testing the sites, switching, giving back). */
+export const TAKEOVER_PHASES = ["aligning", "starting", "testing", "switching", "giving-back"] as const;
+export type TakeoverPhase = (typeof TAKEOVER_PHASES)[number];
+/** The live sub-step: its code, the item it is on (a name) or how many sites it tests. */
+export interface TakeoverPhaseView {
+  code: TakeoverPhase;
+  name?: string;
+  count?: number;
+}
 
 /**
  * Certificates. `kept`: Coolify's own certificate stays the one served while it is valid for more than the renewal window (30 days), so no
@@ -425,6 +465,8 @@ export interface TakeoverView {
   serverId: string;
   status: TakeoverStatus;
   tempPort: number | null;
+  /** What the hub is doing on the box right now (a sub-step of the test, the switch or the give-back); null when nothing runs. Absent on an older hub. */
+  phase?: TakeoverPhaseView | null;
   items: TakeoverItemView[];
   /** Coolify's proxy files and options (absent on a takeover planned before they were read). */
   proxyConfig?: TakeoverProxyConfigView;
@@ -457,6 +499,8 @@ export interface RunInPlaceView {
   items: TakeoverItemView[];
   /** What was switched off on Coolify's side, and what blocks the switch. */
   coolifySide?: TakeoverCoolifySideView;
+  /** What the hub is doing on the box right now (see {@link TakeoverView.phase}); null when nothing runs. Absent on an older hub. */
+  phase?: TakeoverPhaseView | null;
 }
 
 // ── cleanup and completeness (lane G) ──────────────────────────────────────────────────────────────

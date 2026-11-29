@@ -24,6 +24,7 @@ import { containerTemplate } from "./templates/container";
 import { rolloutTemplate } from "./templates/rollout";
 import { imageUpdateTemplate } from "./templates/image-update";
 import { appMoveTemplate } from "./templates/app-move";
+import { migrationRunTemplate } from "./templates/migration-run";
 import { genericTemplate, testTemplate } from "./templates/generic";
 import { alertSummaryTemplate } from "./templates/alert-summary";
 import { weeklyDigestTemplate } from "./templates/weekly-digest";
@@ -149,6 +150,11 @@ const REGISTRY: Record<string, EventTemplate> = {
   app_move_completed: appMoveTemplate,
   app_move_rolled_back: appMoveTemplate,
   app_move_failed: appMoveTemplate,
+  migration_run_waiting: migrationRunTemplate,
+  migration_run_failed: migrationRunTemplate,
+  migration_run_stuck: migrationRunTemplate,
+  migration_run_completed: migrationRunTemplate,
+  migration_campaign_held: migrationRunTemplate,
   test: testTemplate,
   // Not subscribable (not in EVENT_TYPES): produced by the queue service / digest scheduler only.
   alert_summary: alertSummaryTemplate,

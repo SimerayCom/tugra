@@ -6676,6 +6676,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/migration-campaigns/{id}/leave-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MigrationCampaignsController_leaveServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/migration-campaigns/{id}/remake-server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MigrationCampaignsController_remakeServer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/migration-campaigns/{id}/reconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MigrationCampaignsController_reconnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/migration-campaigns/{id}/pause": {
         parameters: {
             query?: never;
@@ -9164,6 +9212,11 @@ export interface components {
                 };
                 attest?: string[];
                 offersCommand?: boolean;
+                turn?: {
+                    runId: string;
+                    serverName: string | null;
+                    stopped: boolean;
+                };
             };
             allowed: {
                 start: boolean;
@@ -9975,6 +10028,7 @@ export interface operations {
                             serverIds: string[];
                             teamId: string | null;
                             since: string;
+                            critical?: boolean;
                         }[];
                         hold: {
                             since: string;
@@ -9987,6 +10041,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         } | null;
                     };
@@ -10062,6 +10117,7 @@ export interface operations {
                             serverIds: string[];
                             teamId: string | null;
                             since: string;
+                            critical?: boolean;
                         }[];
                         overridden?: {
                             /** @enum {string} */
@@ -10071,6 +10127,7 @@ export interface operations {
                             serverIds: string[];
                             teamId: string | null;
                             since: string;
+                            critical?: boolean;
                         }[];
                     };
                 };
@@ -10183,6 +10240,7 @@ export interface operations {
                             serverIds: string[];
                             teamId: string | null;
                             since: string;
+                            critical?: boolean;
                         }[];
                         hold: {
                             since: string;
@@ -10195,6 +10253,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         } | null;
                     };
@@ -10300,6 +10359,7 @@ export interface operations {
                             serverIds: string[];
                             teamId: string | null;
                             since: string;
+                            critical?: boolean;
                         }[];
                         hold: {
                             since: string;
@@ -10312,6 +10372,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         } | null;
                     };
@@ -13979,7 +14040,7 @@ export interface operations {
                     config: {
                         [key: string]: unknown;
                     };
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
                     categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
@@ -14127,7 +14188,7 @@ export interface operations {
                     teamId: string;
                     url: string;
                     name?: string;
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
                     categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
@@ -14273,7 +14334,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     enabled?: boolean;
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
                     categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
@@ -50088,6 +50149,198 @@ export interface operations {
             };
         };
     };
+    MigrationCampaignsController_leaveServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MigrationCampaignsController_remakeServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    MigrationCampaignsController_reconnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     MigrationCampaignsController_pause: {
         parameters: {
             query?: never;
@@ -56502,6 +56755,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         }[];
                     };
@@ -56593,6 +56847,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         }[];
                         hubBehind: boolean;
@@ -56678,6 +56933,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         }[];
                     };
@@ -56772,6 +57028,7 @@ export interface operations {
                                 serverIds: string[];
                                 teamId: string | null;
                                 since: string;
+                                critical?: boolean;
                             }[];
                         }[];
                     };

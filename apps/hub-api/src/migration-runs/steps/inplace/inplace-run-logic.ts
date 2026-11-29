@@ -106,6 +106,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-db-spec",
   "cutover.inplace-proxy-routes",
   "cutover.inplace-proxy-unread",
+  "cutover.inplace-source-changed",
   "cutover.inplace-carry-session",
   "cutover.inplace-carry-consent",
   "cutover.inplace-carry-source",
@@ -206,6 +207,8 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
     if (b.unread === true || typeof b.files !== "string" || !b.files) return { code: PROXY_UNREAD[step], params: {}, retryable: true };
     return { code: PROXY_ROUTES[step], params: { files: b.files.slice(0, 300) }, retryable: true };
   }
+  // Coolify redeployed (or removed) an app since the test: the switch would start Tugra's copy beside Coolify's new container; nothing was stopped, the retry tests again
+  if (status === 409 && raw === "takeover_source_changed") return { code: "cutover.inplace-source-changed", params: { app: typeof (body as { app?: unknown }).app === "string" ? String((body as { app?: unknown }).app).slice(0, 80) : "" }, retryable: true };
   // an import made before the move carried what Coolify runs could not be brought up to date (the source could not be read again, or a gate could not be carried): nothing was stopped
   if (status === 409 && raw === "takeover_carry") {
     const b = body as { reason?: unknown; apps?: unknown };

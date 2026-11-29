@@ -74,7 +74,8 @@ describe("sourceHostServers is derived by the hub at create", () => {
     const spy = jest.fn(async () => [{ ref: "srvA", controlPlane: false, tugraServerId: SRC }]);
     w.port.sourceHosts = spy;
     expect(optionsOf(w, await create(w, { options: { sourceRunner: "operator" } })).sourceHostServers).toBeUndefined();
-    expect(spy).not.toHaveBeenCalled();
+    // the one read is the copy run's source-host lock, not the host-loop runner's options
+    expect(spy).toHaveBeenCalledTimes(1);
     const w2 = twoServers();
     w2.port.sourceHosts = async () => [{ ref: "srvA", controlPlane: false, tugraServerId: SERVER }];
     expect(optionsOf(w2, await create(w2, { topology: "swap-proxy", mode: "takeover" })).sourceHostServers).toBeUndefined();

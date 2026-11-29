@@ -2863,6 +2863,7 @@ model MigrationRun {
   opId            String?            @unique // the CURRENT import BulkOperation; null before IMPORT
   opHistory       String[]           @default([]) // earlier ops redone by an IMPORT retry
   planHash        String
+  scopeBinding    Json? // a scoped run: its scope and a fingerprint per item it moves (names and hashes only), so a change elsewhere in the fleet re-binds the run instead of stopping it
   mode            String             @default("copy") // ImportMode: copy | takeover (arms DECOMMISSION)
   topology        String             @default("two-box") // CoexistenceStrategy: two-box | swap-proxy
   inPlace         Boolean            @default(false) // swap-proxy only: the source server is taken over in place (no data copy, no build), see CoolifyInPlaceService
@@ -3222,6 +3223,8 @@ model MigrationCampaign {
   status    String   @default("draft") // see CAMPAIGN_STATUSES
   plan      Json     @default("[]") // CampaignRunPlan[] (names/refs/ids only)
   driving   Boolean  @default(false) // the owner pressed "Start all": the hub starts the next wave by itself when the earlier ones reached a safe point
+  startRefusal Json? // the last time the hub could not start the next run: { code, runId, at, attempts }; cleared on the next start
+  heldNotice   String? // the hold the owner was last told about ("<code>:<runId>"), so one hold sends one message
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -3247,6 +3250,7 @@ model CoolifyTakeover {
   failureCode       String?
   /// What was switched off on Coolify's side (recorded before each change, given back on the way back), the guard and the pins on the box, and what blocks the switch. Names and fixed words only.
   coolifySide       Json      @default("{}")
+  phase             String? // the sub-step running now (a stable code: reading, aligning logins, testing, switching); null when nothing runs
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
   finishedAt        DateTime?

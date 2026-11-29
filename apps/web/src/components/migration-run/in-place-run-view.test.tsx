@@ -94,7 +94,7 @@ describe("the page of an in-place run is short", () => {
     const rows = await screen.findAllByTestId("in-place-app");
     const byName = Object.fromEntries(rows.map((r) => [within(r).getByRole("strong").textContent, r])) as Record<string, HTMLElement>;
     const state = (n: string) => byName[n].getAttribute("data-state");
-    expect([state("web"), state("shop"), state("bad"), state("blog"), state("old"), state("pg")]).toEqual(["same", "checking", "needs_look", "same", "left_out", "database"]);
+    expect([state("web"), state("shop"), state("bad"), state("blog"), state("old"), state("pg")]).toEqual(["same", "checking", "needs_look", "same", "left_out", "database_before"]);
     expect(within(byName.web).getByText("Same as Coolify")).toBeTruthy();
     expect(within(byName.web).getByText("web.example.com")).toBeTruthy();
     expect(within(byName.shop).getByText("Checking...")).toBeTruthy();
@@ -102,7 +102,8 @@ describe("the page of an in-place run is short", () => {
     expect(within(byName.blog).getByText("Rebuilt with Tugra and verified")).toBeTruthy(); // a rebuild is said as secondary text
     expect(within(byName.web).queryByText(/Reused the image/)).toBeNull(); // the default is not said
     expect(within(byName.old).getByText("Left out of the move")).toBeTruthy();
-    expect(within(byName.pg).getByText("Database, taken over on its own data")).toBeTruthy();
+    // before the switch Coolify still runs it: not "taken over" yet
+    expect(within(byName.pg).getByText("Database, switches with the server on the same data")).toBeTruthy();
     expect(screen.queryByTestId("in-place-rollup")).toBeNull();
   });
 
@@ -234,6 +235,19 @@ describe("the one card of an in-place run", () => {
     expect(approve).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Take over" }));
     await waitFor(() => expect(approve).toHaveBeenCalledWith("run12345abcdef", "VERIFY", expect.objectContaining({ confirmName: "tugra-1 coolify.example.org", boundHash: expect.any(String) })));
+  });
+
+  it("while another server of the campaign stopped half way through its switch, the go-ahead names it and its run instead of the form", async () => {
+    const waiting = steps().map((s) => (s.key === "VERIFY" ? mkStep("VERIFY", "WAITING_APPROVAL") : mkStep(s.key, ["PREFLIGHT", "IMPORT", "REMAP_ENV", "DEPLOY_DARK"].includes(s.key) ? "PASSED" : "PENDING")));
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(
+      inPlaceRun({ status: "WAITING", currentStep: "VERIFY", nextAction: { kind: "approval", stepKey: "VERIFY", code: "verify.review", since: "2026-11-16T10:00:00.000Z", approval: binding({ ponr: true, confirm: "target-server+source-host", ttlSec: 1800 }), turn: { runId: "run-other0001", serverName: "edge-2", stopped: true } } }, waiting),
+    );
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "a", name: "a" })] }));
+    wrap();
+    const note = await screen.findByTestId("in-place-swap-turn");
+    expect(note.textContent).toMatch(/edge-2 stopped half way.*Give back or Try again/);
+    expect(within(note).getByRole("link").getAttribute("href")).toBe("/import/runs/run-other0001");
+    expect(screen.queryByRole("button", { name: "Take over tugra-1" })).toBeNull();
   });
 
   it("an app left out is listed in words and acknowledged by the same one button", async () => {

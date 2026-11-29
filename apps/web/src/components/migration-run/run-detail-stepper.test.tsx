@@ -145,6 +145,15 @@ describe("what the current step says", () => {
     expect(screen.getByTestId("run-stepper-stage").textContent).toBe("Takeover: Tested beside Coolify (2 of 4)");
   });
 
+  it("while the hub works on the box, a live line says which sub-step it is on", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(
+      inPlaceRun({ status: "RUNNING", currentStep: "DEPLOY_DARK", nextAction: { kind: "engine", stepKey: "DEPLOY_DARK", code: "run.started", since: "2026-11-16T10:00:00.000Z" } }, inPlaceSteps({ PREFLIGHT: "PASSED", IMPORT: "PASSED", REMAP_ENV: "PASSED", DEPLOY_DARK: "RUNNING" })),
+    );
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue({ id: "tk1", status: "TESTING", failureCode: null, pending: 0, verified: false, items: [], phase: { code: "aligning", name: "orders-db" } });
+    wrap();
+    expect((await screen.findByTestId("run-stepper-phase")).textContent).toBe("Now: making the login of orders-db match Coolify's");
+  });
+
   it("a failed step fills the host into its sentence when the hub sends it", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(
       inPlaceRun(

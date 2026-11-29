@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Role } from "@prisma/client";
-import { CoolifyInPlaceService } from "./coolify-inplace.service";
+import { CoolifyInPlaceService, phaseOf } from "./coolify-inplace.service";
 import { ownRemovals } from "./inplace-guard.testing";
 import { Box, FakeCoolifyApi, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
@@ -1280,7 +1280,7 @@ describe("a guided run's rebuild choice", () => {
       ["app:s1:webuuid", "rebuild-verify", false],
       ["app:s1:dbuuid", "reuse-image", true],
     ]);
-    expect(Object.keys(v).sort()).toEqual(["coolifySide", "failureCode", "id", "items", "pending", "status", "verified"]);
+    expect(Object.keys(v).sort()).toEqual(["coolifySide", "failureCode", "id", "items", "pending", "phase", "status", "verified"]);
     expect(JSON.stringify(v)).not.toMatch(/sha256|tugra_app|[0-9a-f]{64}|"restart"|"image"|bindBefore|proxy/);
   });
   it("the run view is for the team's owner and admin; another team's member sees nothing, and a run with no takeover is a 404", async () => {
@@ -1415,11 +1415,13 @@ describe("an interrupted swap or give-back", () => {
     const t = build();
     const a = await swapOk(t);
     t.rows.get(a.id)!.status = "SWAPPING";
+    (t.rows.get(a.id) as { phase?: unknown }).phase = "switching";
     const b = build();
     const bv = await swapOk(b);
     b.rows.get(bv.id)!.status = "GIVING_BACK";
     expect(await t.svc.recoverInterrupted()).toBe(1);
-    expect(t.rows.get(a.id)).toMatchObject({ status: "FAILED", failureCode: "swap_interrupted" });
+    // the sub-step the gone process was in is cleared: a FAILED takeover never reads "Now: switching"
+    expect(t.rows.get(a.id)).toMatchObject({ status: "FAILED", failureCode: "swap_interrupted", phase: null });
     expect(await b.svc.recoverInterrupted()).toBe(1);
     expect(b.rows.get(bv.id)).toMatchObject({ status: "FAILED", failureCode: "give_back_failed" });
     expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "coolify.takeover.recover", meta: { from: "SWAPPING", failure: "swap_interrupted" } }));
@@ -2250,5 +2252,43 @@ describe("an app runs exactly like Coolify's container", () => {
     // Coolify's container runs again, Tugra's is stopped
     expect(t.box.ctrs.get(data.ctrId)?.running).toBe(true);
     expect(t.box.tugraRunning.has("appdb")).toBe(false);
+  });
+});
+
+describe("the page says which sub-step the hub is on", () => {
+  it("a test records each item it starts, then the sites it tests, and clears the line when it is done; the switch says so too", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const phases = t.prisma.coolifyTakeover.update.mock.calls.map((c) => (c[0] as { data: { phase?: unknown } }).data).filter((d) => "phase" in d).map((d) => d.phase);
+    expect(phases).toEqual(["starting|n=web", "starting|n=api", "testing|c=2", null]);
+    expect(phases.at(-1)).toBeNull();
+    expect((await t.svc.get(ACTOR, p.id)).phase).toBeNull();
+    t.prisma.coolifyTakeover.update.mockClear();
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    const swapPhases = t.prisma.coolifyTakeover.update.mock.calls.map((c) => (c[0] as { data: { phase?: unknown } }).data).filter((d) => "phase" in d).map((d) => d.phase);
+    expect(swapPhases[0]).toBe("switching");
+    expect(swapPhases.at(-1)).toBeNull();
+  });
+
+  it("reads a stored line back as code, name or count, and ignores one it does not know", () => {
+    expect(phaseOf("aligning|n=orders-db")).toEqual({ code: "aligning", name: "orders-db" });
+    expect(phaseOf("testing|c=4")).toEqual({ code: "testing", count: 4 });
+    expect(phaseOf("rm -rf")).toBeNull();
+    expect(phaseOf(null)).toBeNull();
+  });
+});
+
+describe("the switch rests on what Coolify runs now, not on what the test saw", () => {
+  it("an app Coolify redeployed since the test (its recorded container is gone) stops the switch before anything is touched and the test is put back", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    // Coolify's auto-deploy replaced the app that shares data with it: the recorded container no longer exists
+    t.box.ctrs.delete(data.ctrId);
+    // the identity check of every recorded container (never two writers) catches it first and puts the test back to be planned again
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "exclusive_gone", reversed: true });
+    expect(t.box.events.filter((e) => e.startsWith("coolify-ctr:stop"))).toEqual([]);
   });
 });

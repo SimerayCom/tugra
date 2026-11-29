@@ -1,4 +1,5 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
+import { NotificationsService } from "../../notifications/notifications.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../../audit/audit.service";
 import { TeamAccessService } from "../../common/team-access.service";
@@ -83,15 +84,19 @@ export class RunEnvService implements RunEnvPort {
 }
 
 /**
- * Production {@link RunSinkPort}: `migration.run.*` entries in the audit log (ids and codes only). Team notifications
- * (Slack/e-mail channels) need new event types registered in the shared notification catalog, which is outside this lane:
- * until they exist the run's state changes are logged, and every one of them is also an event in the run's own log.
+ * Production {@link RunSinkPort}: `migration.run.*` entries in the audit log (ids and codes only), and the owner's team channels (mail, Slack,
+ * push) for what needs a person: a run waiting for an approval, for the owner or for a reconnect, a run that stopped, a wait that lasted, a
+ * server that moved. A timer wait, a dry run and the engine's own milestones are not sent. Names and codes only, never a value.
  */
 @Injectable()
 export class RunSinkService implements RunSinkPort {
   private readonly logger = new Logger("MigrationRun");
 
-  constructor(private readonly auditLog: AuditService) {}
+  constructor(
+    private readonly auditLog: AuditService,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly notifications?: NotificationsService,
+  ) {}
 
   async audit(entry: { actor: string; action: string; target: string; meta?: Record<string, unknown> }): Promise<void> {
     await this.auditLog.log(entry);
@@ -99,5 +104,32 @@ export class RunSinkService implements RunSinkPort {
 
   async notify(teamId: string, event: RunNotification): Promise<void> {
     this.logger.log(`run ${event.runId} (${event.mode}) ${event.kind}${event.stepKey ? ` at ${event.stepKey}` : ""}${event.code ? `: ${event.code}` : ""} [team ${teamId}]`);
+    const type = notificationType(event);
+    if (!type || !this.prisma || !this.notifications) return;
+    try {
+      const run = await this.prisma.migrationRun.findUnique({ where: { id: event.runId }, select: { targetServerId: true, campaign: true, dryRun: true } });
+      if (!run || run.dryRun) return;
+      const server = await this.prisma.server.findUnique({ where: { id: run.targetServerId }, select: { name: true } });
+      await this.notifications.fireForEvent(teamId, type, { runId: event.runId, server: server?.name ?? "", campaign: run.campaign ?? "", ...(event.waitKind ? { wait: event.waitKind } : {}), ...(event.kind === "auth-lost" ? { reason: "auth-lost" } : {}) });
+    } catch (e) {
+      this.logger.warn(`run ${event.runId}: notification not sent: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
+/** The team notification a run event becomes, or null when nobody needs to be told (a timer wait, the point of no return, an abort the owner made). */
+export function notificationType(e: RunNotification): string | null {
+  switch (e.kind) {
+    case "waiting":
+      return e.waitKind === "approval" || e.waitKind === "operator" || e.waitKind === "session" ? "migration_run_waiting" : null;
+    case "failed":
+      return "migration_run_failed";
+    case "stuck-operator":
+    case "auth-lost":
+      return "migration_run_stuck";
+    case "completed":
+      return "migration_run_completed";
+    default:
+      return null;
   }
 }

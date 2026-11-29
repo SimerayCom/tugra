@@ -113,6 +113,11 @@ const EVENT_LABEL: Record<string, string> = {
   app_move_completed: "eventAppMoveCompleted",
   app_move_rolled_back: "eventAppMoveRolledBack",
   app_move_failed: "eventAppMoveFailed",
+  migration_run_waiting: "eventMigrationRunWaiting",
+  migration_run_failed: "eventMigrationRunFailed",
+  migration_run_stuck: "eventMigrationRunStuck",
+  migration_run_completed: "eventMigrationRunCompleted",
+  migration_campaign_held: "eventMigrationCampaignHeld",
 };
 
 /** A push channel starts calm: the categories worth a buzz in a pocket (server down, deploys, uptime), warnings and up. */

@@ -48,6 +48,13 @@ import { isInPlaceRun } from "../inplace/inplace-run-logic";
 import { applyInputOf, deployKeyBase, failureOf, hasActive, hasBad, includedItems, isConflict, itemTasks, stopRunApps, unackedBlockers, warningRisks } from "./step-utils";
 import { appTasksOf, duePinsOf, earlyHeldForImage, pinExactImages, pinFloatingImages, targetOfTask, workerSetsOfOp } from "./baseline/op-safety";
 import { RUN_HINTS, type RunHint, type RunHintStore } from "./baseline/run-hints";
+import { leftOutRefs, taskLeftOut } from "../../core/run-scope";
+
+/** The item tasks of the op that are about this run's own items (the ones its scope leaves out are SKIPPED by the importer and are not counted). */
+export function ownTasks(op: OpSnapshot, run: { applyInput: Parameters<typeof leftOutRefs>[0] }): ReturnType<typeof itemTasks> {
+  const left = leftOutRefs(run.applyInput);
+  return itemTasks(op).filter((t) => !taskLeftOut(t.itemRef ?? null, left));
+}
 import { floatingImages, imageParams } from "./baseline/image-pins";
 import { withExactPins } from "./baseline/exact-images";
 import type { RunSettingsReport } from "../../../importer/settings/import-settings.service";
@@ -200,7 +207,7 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     const build = settledOp && run.options.deployWaves === "earlyBuild" && this.port.prebuild ? this.buildState(ctx, op!) : null;
     const autoDeployOn = settledOp ? await this.autoDeployOn(ctx, op!) : null;
     const pinsDue = settledOp && this.port.pinImage && compOf(ctx).imagesPinned !== true ? duePinsOf(op!, hints).length : 0;
-    const tasks = op ? itemTasks(op) : [];
+    const tasks = op ? ownTasks(op, run) : [];
     const settled = tasks.filter((t) => !["PENDING", "RUNNING", "AWAITING_CUTOVER"].includes(t.status)).length;
     const placement = await this.placementOf(ctx, session, op);
     const consent = await this.consentOf(ctx, session, op);
@@ -291,7 +298,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     const op = obs.op;
     const checks: GateCheck[] = [];
     if (!op || op.rolledBack) return makeGate([{ id: "import.op", status: "fail", code: "import.no-op" }]);
-    const tasks = itemTasks(op);
+    // the run's own items: a campaign run's scope leaves every other server's items out, and those are no part of what this server did
+    const tasks = ownTasks(op, ctx.run);
     const done = tasks.filter((t) => t.status === "DONE").length;
     const skipped = tasks.filter((t) => t.status === "SKIPPED").length;
     const bad = tasks.filter((t) => ["FAILED", "FAILED_VERIFY", "CANCELLED"].includes(t.status));

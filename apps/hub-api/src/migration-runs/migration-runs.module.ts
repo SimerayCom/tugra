@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { ApplicationsModule } from "../applications/applications.module";
 import { CoolifyInPlaceModule } from "../coolify-inplace/coolify-inplace.module";
 import { ImporterModule } from "../importer/importer.module";
+import { NotificationsModule } from "../notifications/notifications.module";
 import { MigrationRunsController } from "./migration-runs.controller";
 import { MigrationRunsService } from "./core/migration-runs.service";
 import { MIGRATION_RUNS_FACADE } from "./core/run-contract";
@@ -22,7 +23,7 @@ import { RunImportStepsModule } from "./steps/import/run-import-steps.module";
  * `RunRecoveryService` re-drives them after a restart.
  */
 @Module({
-  imports: [StepRegistryModule, ImporterModule, ApplicationsModule, RunImportStepsModule, RunDataStepsModule, RunCutoverStepsModule, CoolifyInPlaceModule],
+  imports: [StepRegistryModule, ImporterModule, ApplicationsModule, RunImportStepsModule, RunDataStepsModule, RunCutoverStepsModule, CoolifyInPlaceModule, NotificationsModule],
   controllers: [MigrationRunsController],
   providers: [
     PrismaRunStore,

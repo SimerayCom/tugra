@@ -79,8 +79,9 @@ describe("a swap-proxy run at create", () => {
     const w = new RunWorld();
     const sourceHosts = jest.fn(async () => [{ ref: "cp", controlPlane: true, tugraServerId: null }]);
     w.port.sourceHosts = sourceHosts;
+    // a control-plane source host would refuse a swap: the run is made, and the one read is the copy run's source-host lock
     await expect(w.create({ topology: "two-box" })).resolves.toEqual(expect.any(String));
-    expect(sourceHosts).not.toHaveBeenCalled();
+    expect(sourceHosts).toHaveBeenCalledTimes(1);
   });
   it("a port that cannot tell skips the checks (CUTOVER's identity check stays the guard)", async () => {
     const w = new RunWorld();

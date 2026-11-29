@@ -117,9 +117,18 @@
     "failedHintSafe": "Nothing was lost: Coolify still serves your sites.",
     "failedHintSwitched": "Your sites stay up while this is sorted out. Try again, or give Coolify back."
   },
+  "phase": {
+    "aligning": "Now: making the login of {name} match Coolify's",
+    "starting": "Now: starting {name} beside Coolify",
+    "testing": "Now: testing {count} sites through Tugra",
+    "switching": "Now: switching the server to Tugra",
+    "giving-back": "Now: giving the server back to Coolify"
+  },
   "app": {
     "left_out": "Left out of the move",
     "checking": "Checking...",
+    "after_switch": "Checked right after the switch (it shares data with Coolify, so it does not run beside it)",
+    "database_before": "Database, switches with the server on the same data",
     "same": "Same as Coolify",
     "needs_look": "Needs a look",
     "switching": "Switching...",

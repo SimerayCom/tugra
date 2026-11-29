@@ -11,6 +11,7 @@ function make() {
     appServiceDomain: { findMany: jest.fn(async () => [{ hostname: "svc.example.com" }]) },
     coolifyTakeover: { count: jest.fn(async () => 0) },
     migrationRun: { count: jest.fn(async () => 0) },
+    migrationRunServerLock: { count: jest.fn(async () => 0) },
     deployment: { create: jest.fn(async () => ({ id: "dep1" })), update: jest.fn(async () => ({})), deleteMany: jest.fn(async () => ({ count: 1 })), findUnique: jest.fn() },
   };
   const agentWs = { sendCommand: jest.fn(async () => ({ exitCode: 0, output: "ok" })) };
@@ -129,6 +130,12 @@ describe("InPlaceWorldService", () => {
     expect(await w.serverBusy("s")).toBe(true);
     prisma.migrationRun.count.mockResolvedValueOnce(1);
     expect(await w.serverBusy("s")).toBe(true);
+  });
+  it("a server is busy while another open run locks it as the source host of a copy (its freeze stops Coolify's writers there)", async () => {
+    const { w, prisma } = make();
+    prisma.migrationRunServerLock.count.mockResolvedValueOnce(1);
+    expect(await w.serverBusy("s", "run1")).toBe(true);
+    expect(prisma.migrationRunServerLock.count).toHaveBeenCalledWith({ where: { serverId: "s", run: { targetServerId: { not: "s" }, id: { not: "run1" } } } });
   });
   it("the guided run that carries the takeover is not 'another' holder of the server, in either table (rows with no run still count)", async () => {
     const { w, prisma } = make();

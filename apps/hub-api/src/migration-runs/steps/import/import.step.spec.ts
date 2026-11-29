@@ -660,3 +660,18 @@ describe("IMPORT hands the exact images the run already knows to the importer, o
     expect(seen[0]).not.toHaveProperty("imagePins");
   });
 });
+
+describe("IMPORT counts the run's own items", () => {
+  it("a campaign run that owns 2 of 4 apps says 2 settled, not the other servers' items as skipped", async () => {
+    const w = new RunWorld();
+    const app = (srv: string, ref: string) => ({ itemRef: `app:${srv}:${ref}`, kind: "app" as const, name: ref, proposed: {}, risks: [], dependsOn: [] });
+    w.port.plan_ = defaultPlan({ items: [app("srvA", "shop"), app("srvA", "blog"), app("srvB", "api"), app("srvB", "cron")], preflight: { databases: [], services: [], appsWithVolumeData: 0, hosts: [{ ref: "srvA" }, { ref: "srvB" }] } as never });
+    w.port.mappingFor = () => ({ version: 1, effective: [], projects: [], gitSources: [], conflicts: [], orphans: [], mappingHash: "f".repeat(32), counts: { renamed: 0, moved: 0, excluded: 2, aliased: 0, newProjects: 0, newEnvironments: 0 } }) as never;
+    const id = await w.run({ scope: { sourceServers: ["srvA"] } });
+    for (let i = 0; i < 6; i++) await w.settle(id);
+    const step = await importStep(w, id);
+    const check = step.gate!.checks.find((c) => c.id === "import.tasks")!;
+    expect(check.params).toMatchObject({ done: 2, skipped: 0, total: 2 });
+    expect(step.progress).toMatchObject({ total: 2 });
+  });
+});

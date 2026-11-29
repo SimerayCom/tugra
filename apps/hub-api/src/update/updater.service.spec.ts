@@ -316,6 +316,14 @@ describe("UpdaterService.requestUpdate while work is in flight", () => {
     expect(r.lpush).toHaveBeenCalledTimes(1);
   });
 
+  it("force never cuts a server's switch or a freeze in half: it answers held with just those, named", async () => {
+    const r = redisStub();
+    const swap = { ...RUN, id: "tk1", kind: "takeover" as const, label: "edge-1", critical: true };
+    const svc = new UpdaterService(r.svc, updateStub(verified()), work([RUN, swap]));
+    expect(await svc.requestUpdate({ actor: "u1", auto: false, force: true })).toEqual({ status: "held", targetVersion: "1.2.4", inFlight: [swap] });
+    expect(r.lpush).not.toHaveBeenCalled();
+  });
+
   it("an up-to-date hub is never reported as held", async () => {
     const r = redisStub();
     const inFlight = work([RUN]);

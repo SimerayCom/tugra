@@ -3,7 +3,7 @@
 import { useT } from "../../i18n/provider";
 import type { CampaignRunPlan } from "@tugra/shared";
 import type { CampaignPreview } from "../../lib/api";
-import { placementFailureKey, rebuildChoicesOf, runsByWave, sourcesOfRun } from "../../lib/campaign";
+import { placementFailureKey, rebuildChoicesOf, runsByWave, sourcesOfRun, splitsDatabases } from "../../lib/campaign";
 import { toggleChoice } from "../../lib/inplace";
 import type { ImportPlanItem } from "../../lib/types";
 import { PlanAppRows } from "../plan-app-rows";
@@ -117,6 +117,23 @@ export function CampaignPreviewCard({
           {t(placementFailureKey(preview.failure.code))}
           {preview.failure.ref ? ` (${[preview.failure.withRef, preview.failure.ref].filter((r): r is string => !!r).map(nameOfSource).join(", ")})` : ""}
           {preview.failure.reason ? ` ${t(`placement.lock.${preview.failure.reason}`)}` : ""}
+        </p>
+      )}
+      {preview?.links && preview.links.length > 0 && (
+        <div role="note" data-testid="campaign-links" style={{ border: "1px solid var(--c-am)", borderRadius: "var(--r1)", padding: "8px 10px", fontSize: 12, lineHeight: 1.5, display: "flex", flexDirection: "column", gap: 4 }}>
+          <strong>{t("placement.campaign.links.title")}</strong>
+          <ul style={{ margin: 0, paddingLeft: 18 }}>
+            {preview.links.map((l) => (
+              <li key={`${l.itemRef}>${l.usesRef}`} style={{ overflowWrap: "anywhere" }}>
+                {t("placement.campaign.links.item", { app: l.name, server: nameOfSource(l.serverRef), db: l.usesName, dbServer: nameOfSource(l.usesServerRef) })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {preview?.runs && !preview.failure && splitsDatabases(preview.runs, items, inScope) && (
+        <p role="note" data-testid="campaign-split-databases" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>
+          {t("placement.campaign.links.unseen")}
         </p>
       )}
       {preview?.runs && preview.teams && preview.teams.length > 1 ? (

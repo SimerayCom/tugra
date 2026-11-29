@@ -97,6 +97,22 @@ describe("the launch page of a same-machine takeover shows only what applies", (
     expect(within(f).getAllByText(/Apps reuse Coolify's image \(default\)/)).toHaveLength(3);
   });
 
+  it("names an app that uses a database on another server of the move, and what to check after that server switches", async () => {
+    vi.spyOn(api, "planCampaign").mockResolvedValue({ planHash: "a".repeat(32), views: [], runs: threeRuns, failure: null, links: [{ itemRef: "app:s1:shop", name: "shop", serverRef: "s1", usesRef: "database:s2:orders", usesName: "orders-db", usesServerRef: "s2" }] });
+    mount();
+    const note = await screen.findByTestId("campaign-links");
+    expect(note.textContent).toContain("shop on Alpha uses orders-db on Beta");
+    expect(note.textContent).toContain("right after Beta switches, open shop");
+  });
+
+  it("says that an app reaching a database through a public port is not seen, whenever databases and other servers' apps switch apart", async () => {
+    vi.spyOn(api, "planCampaign").mockResolvedValue({ planHash: "a".repeat(32), views: [], runs: threeRuns, failure: null, links: [] });
+    mount();
+    const note = await screen.findByTestId("campaign-split-databases");
+    expect(note.textContent).toContain("public port is not seen");
+    expect(screen.queryByTestId("campaign-links")).toBeNull();
+  });
+
   it("fills the certificate email from the instance, wants one, and says why the button is off without it", async () => {
     vi.spyOn(api, "getInstanceSettings").mockRejectedValue(new Error("forbidden"));
     mount();
@@ -275,6 +291,10 @@ describe("a launch that stops partway does not leave the owner guessing", () => 
     // the form is back, and this page started nothing itself (the hub starts the first run in the create request)
     expect(api.startMigrationRun).not.toHaveBeenCalled();
     expect(screen.queryByTestId("launch-progress")).toBeNull();
+    // the move exists already: a second press would make a second campaign, so the button is off and says where to go
+    const submit = await screen.findByRole("button", { name: "Create 3 runs and start" });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByTestId("launch-why")).textContent).toContain("Open the campaign to see where it is");
   });
 
   it("a retry after a failed create makes a new neutral name, since the hub keeps the first one", async () => {
@@ -296,6 +316,19 @@ describe("a launch that stops partway does not leave the owner guessing", () => 
     expect(first).toMatch(/^campaign-\d{8}-\d{4}-[a-z0-9]{4}$/);
     expect(second).toMatch(/^campaign-\d{8}-\d{4}-[a-z0-9]{4}$/);
     expect(second).not.toBe(first);
+  });
+
+  it("a create that failed and aborted every run it made lets the owner try again", async () => {
+    handoff();
+    vi.spyOn(api, "createCampaign").mockRejectedValue(new Error("refused"));
+    const at = new Date(Date.now() + 5000).toISOString();
+    campaignRuns([{ id: "r1", targetServerId: "srv1", inPlace: true, status: "ABORTED", createdAt: at, campaign: "Mine" }, { id: "r2", targetServerId: "srv2", inPlace: true, status: "ABORTED", createdAt: at, campaign: "Mine" }]);
+    mount();
+    await pressStart();
+    await waitFor(() => expect(screen.queryByTestId("launch-progress")).toBeNull());
+    expect(screen.queryByTestId("launch-partial")).toBeNull();
+    const submit = await screen.findByRole("button", { name: "Create 3 runs and start" });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
   });
 
   it("says nothing extra when no run was made before the failure", async () => {

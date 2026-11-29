@@ -18,6 +18,7 @@
  *    kebab-case (`preflight.agent-offline`, `data-final.transfer-diverged`, `cutover.host-not-verified`).
  *  - `unknown` is a failure wherever data would move (vx-gates rule): see {@link makeGate}.
  */
+import type { ScopeBinding } from "./scope-binding";
 import type {
   AbortRunInput,
   ApprovalBinding,
@@ -595,6 +596,8 @@ export interface RunSnapshot {
   /** Earlier ops redone by an IMPORT retry (oldest first). */
   readonly opHistory: readonly string[];
   readonly planHash: string;
+  /** A scoped run: its scope and the fingerprint of each item it moves (see `scope-binding.ts`); null for a whole-fleet run. */
+  readonly scopeBinding?: ScopeBinding | null;
   readonly mode: RunMode;
   readonly topology: RunTopology;
   /**
@@ -654,6 +657,17 @@ export interface RunPatch {
    * input's mapping and replaces its `mappingHash` with the one that binds them; nothing else of the apply input changes.
    */
   readonly mappingAcks?: { readonly acks: readonly string[]; readonly mappingHash: string };
+  /**
+   * PREFLIGHT only, before IMPORT: re-bind a scoped run to the live plan (the fleet changed elsewhere, or the owner accepted the new plan of
+   * this server). The engine replaces the plan hash, the mapping, its hash and the service choices of the frozen apply input, and the binding.
+   */
+  readonly planRebind?: {
+    readonly planHash: string;
+    readonly mapping: RunApplyInput["mapping"];
+    readonly mappingHash: string;
+    readonly serviceChoices?: RunApplyInput["serviceChoices"];
+    readonly scopeBinding: ScopeBinding;
+  };
   /** FREEZE: the downtime window opened (set once, first call wins). */
   readonly freezeStartedAt?: Date;
   /** CUTOVER: first host VERIFIED after the flip/swap (set once, first call wins) => measured downtime. */
@@ -960,6 +974,11 @@ export const MIGRATION_RUNS_FACADE = Symbol("MIGRATION_RUNS_FACADE");
  */
 export interface RunCreateInternal {
   readonly inPlace?: boolean;
+  /**
+   * A campaign read and checked the plan hash moments ago, in the same request: each run of it is not read from the source again (27 runs, two
+   * full reads each, made one request outlast a proxy). PREFLIGHT still checks the run's own items against a fresh read before IMPORT.
+   */
+  readonly planVerified?: boolean;
 }
 
 /**
@@ -1015,6 +1034,11 @@ export interface MigrationRunsFacade {
   decommission(actor: RunActor, id: string, body: DecommissionRunInput): Promise<MigrationRunView>;
   /** `POST /:id/source-session`: re-enter the source token (never returned). */
   sourceSession(actor: RunActor, id: string, body: SourceSessionInput): Promise<SourceSessionResult>;
+  /**
+   * A new QUEUED run with the frozen inputs of a run that was aborted, rolled back or reversed (a campaign's "Make a new run for this server").
+   * Its plan is checked at PREFLIGHT (a scoped run against its own items). 409 `run-not-recreatable` for any other run.
+   */
+  recreate(actor: RunActor, id: string): Promise<MigrationRunView>;
   /** `GET /:id/source-agents`: the source servers a promotion of this finished dry run would refuse on (no online agent). 409 `not-a-finished-dry-run` otherwise. */
   sourceAgents(actor: RunActor, id: string, query: SourceAgentsQuery): Promise<SourceAgentsResult>;
   /** Does the owner's consent for secret values stand for the session this run (or the session a promotion would use) reads through? Read-only. */
