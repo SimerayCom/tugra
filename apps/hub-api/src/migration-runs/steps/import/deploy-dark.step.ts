@@ -29,6 +29,7 @@ import {
   type CompResult,
   type CompensateHow,
   type Observation,
+  type RunSnapshot,
   type StepContext,
   type StepHandler,
   type StepHandlerRegistry,
@@ -164,6 +165,11 @@ export class DeployDarkStep implements StepHandler<DeployDarkObs>, OnModuleInit 
 
   applicable(): boolean {
     return true;
+  }
+
+  /** The takeover's test reads the box again each time: a stored pass says nothing about what Try again was pressed for. */
+  actOnRetry(run: RunSnapshot): boolean {
+    return isInPlaceRun(run);
   }
 
   async observe(ctx: StepContext): Promise<DeployDarkObs> {

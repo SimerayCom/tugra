@@ -894,6 +894,11 @@ export interface StepHandler<O extends Observation = Observation> {
 
   /** Mode/topology/options switches: false makes the engine mark the step SKIPPED (swap-proxy skips DNS_PREPARE, ...). Pure. */
   applicable(run: RunSnapshot): boolean;
+  /**
+   * True when a retry (the owner's Try again) must run `act` once even though the post-gate already passes on what was stored: the act
+   * re-reads or re-tests the world, so a stale pass would skip the very test the owner asked for. The post-act re-check still decides.
+   */
+  actOnRetry?(run: RunSnapshot): boolean;
   /** Read-only projection of what the step WOULD do. Required of every handler (return one `info` item for "nothing to project"). */
   dryRun(ctx: StepContext): Promise<DryRunItem[]>;
   /** What is already true in the world and the DB. Idempotent, side-effect free. */

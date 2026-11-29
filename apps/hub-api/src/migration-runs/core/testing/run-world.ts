@@ -883,6 +883,8 @@ export interface StubScript {
   effect?: string;
   compensate?: (w: RunWorld, ctx: StepContext, how: CompensateHow) => Promise<CompResult>;
   applicable?: (ctx: { mode: string; topology: string }) => boolean;
+  /** Act again on a retry even when the post-gate already passes (see `StepHandler.actOnRetry`). */
+  actOnRetry?: boolean;
 }
 
 /** A stand-in for a step another lane owns: observe-then-act over `world.done`, recording its effects. */
@@ -901,6 +903,9 @@ export class StubStep implements StepHandler<Observation & { done: boolean }> {
   }
   applicable(run: { mode: string; topology: string }): boolean {
     return this.script.applicable ? this.script.applicable(run) : true;
+  }
+  actOnRetry(): boolean {
+    return this.script.actOnRetry === true;
   }
   async dryRun(): Promise<DryRunItem[]> {
     this.w.dryRuns.push(this.key);
