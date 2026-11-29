@@ -11,7 +11,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { AGENT_SESSION_URL_PREFIX, isAgentSessionBaseUrl } from "@tugra/shared";
 import { scopeSatisfies, type Scope } from "../../api-tokens/scopes";
-import type { ServiceChoice } from "../../importer/dto";
+import type { RemoteSourceKind, ServiceChoice } from "../../importer/dto";
 import { EXACT_UNAPPLIED_CODE } from "../../importer/exact-db-pin";
 import type { ImportMappingDoc } from "../../importer/import-mapping";
 import {
@@ -41,6 +41,7 @@ import {
   type SourceAgentsQuery,
   type SourceAgentsResult,
   type RunReport,
+  type RunScope,
   type RunSourceSession,
   type SetRunInputsInput,
   type SourceSessionInput,
@@ -246,7 +247,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
     const sourceVersion = await this.captureSourceVersion(actor, session);
     // a copy run stops Coolify's writers on its source hosts (FREEZE) and restarts them on abort: those machines are locked too, so no
     // takeover in place (another campaign, the standalone panel) acts on the same containers while this run is open
-    const sourceLocks = !body.dryRun && body.topology !== "swap-proxy" ? await this.sourceLockIds(actor, body, [server.id, ...Object.values(serverMap)]) : [];
+    const sourceLocks = !body.dryRun && body.topology !== "swap-proxy" ? await this.sourceLockIds(actor, { sessionId: session.id, sourceKind: body.sourceKind, ...(body.scope ? { scope: body.scope } : {}) }, [server.id, ...Object.values(serverMap)]) : [];
 
     const run = await this.insert(actor, {
       teamId: server.teamId,
@@ -474,14 +475,28 @@ export class MigrationRunsService implements MigrationRunsFacade {
    * The Tugra servers that are the source hosts of a copy run (the machines whose Coolify writers FREEZE stops), the targets left out. Best
    * effort: a port that cannot tell, or a source server with no Tugra server, locks nothing more (CUTOVER's own checks stay the guard).
    */
-  private async sourceLockIds(actor: RunActor, body: CreateMigrationRunInput, targets: readonly string[]): Promise<string[]> {
+  private async sourceLockIds(actor: RunActor, read: { sessionId: string; sourceKind: string; scope?: RunScope }, targets: readonly string[]): Promise<string[]> {
     if (!this.imp.sourceHosts) return [];
     try {
-      const hosts = await this.imp.sourceHosts(actor.userId, { sessionId: body.sessionId, sourceKind: body.sourceKind, ...(body.scope ? { scope: body.scope } : {}) });
+      const hosts = await this.imp.sourceHosts(actor.userId, { sessionId: read.sessionId, sourceKind: read.sourceKind as RemoteSourceKind, ...(read.scope ? { scope: read.scope } : {}) });
       return [...new Set(hosts.map((h) => h.tugraServerId).filter((id): id is string => !!id && !targets.includes(id)))];
     } catch {
       return [];
     }
+  }
+
+  /**
+   * The source-host locks of a run made from another one (a promoted dry run, a campaign's new run for a server): the same rule as create,
+   * on the run's own scope. A copy run made again also keeps the source servers its options already name (the agent runner's map), so a
+   * session that ended since still locks the machines its FREEZE stops.
+   */
+  private async sourceLocksOf(actor: RunActor, from: RunRow, sessionId: string | null): Promise<string[]> {
+    if (from.topology === "swap-proxy") return [];
+    const targets = this.targetIds(from);
+    const scope = bindingFrom(from.scopeBinding)?.scope;
+    const read = sessionId ? await this.sourceLockIds(actor, { sessionId, sourceKind: from.sourceKind, ...(scope ? { scope } : {}) }, targets) : [];
+    const mapped = Object.values(((from.options ?? {}) as { sourceHostServers?: Record<string, string> }).sourceHostServers ?? {}).filter((id) => typeof id === "string" && !targets.includes(id));
+    return [...new Set([...read, ...mapped])];
   }
 
   /** An action on a run is an action on its import session: it keeps living (sliding expiry). Best effort, never fails the action. */
@@ -635,6 +650,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: apply,
       options: from.options,
       inputs: from.inputs,
+      extraLocks: await this.sourceLocksOf(actor, from, session.id),
     });
     await this.event(run.id, actor, "run.created", "info", null, { dryRun: false, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length });
     await this.sourceVersionEvent(run, actor);
@@ -679,6 +695,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
       applyInput: from.applyInput,
       options: from.options,
       inputs: from.inputs,
+      extraLocks: await this.sourceLocksOf(actor, from, from.sessionId),
     });
     await this.event(run.id, actor, "run.created", "info", null, { dryRun: false, mode: run.mode, topology: run.topology, targets: this.targetIds(run).length, ...(run.inPlace ? { inPlace: true } : {}) });
     await this.event(run.id, actor, "run.recreated", "info", null, { fromRunId: from.id });
@@ -1163,7 +1180,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
   /**
    * A source read through the agent: connect a new session through the SAME agent and Coolify team the run was made for (the run stores both),
    * as its owner, and only then trust it: the plan it reads must still hash to the plan the run was frozen on, or nothing is bound
-   * (409 `plan-changed`: the source moved, the owner looks again). Consent for secret values is bound to the session id and is never carried
+   * (409 `plan-changed`: the source moved, the owner looks again). A scoped run whose PREFLIGHT has not passed is bound without that refusal:
+   * PREFLIGHT names what changed on its server and takes the owner's acceptance on the new session. Consent for secret values is bound to the session id and is never carried
    * over: a copy run asks for it again on the new session, an in-place run needs none.
    */
   private async reconnectViaAgent(actor: RunActor, run: RunRow, old: RunSessionInfo | null): Promise<{ sessionId: string; expiresAt: Date }> {
@@ -1179,13 +1197,24 @@ export class MigrationRunsService implements MigrationRunsFacade {
     try {
       const fresh = await this.env.session(actor.userId, connected.sessionId);
       if (!fresh) throw conflict("session-expired");
-      const apply = RunApplyInputSchema.parse(run.applyInput);
-      await this.assertRunPlanFresh(actor, fresh, run, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
+      // a scoped run that has not passed PREFLIGHT yet is bound as it is: PREFLIGHT reads the new session, names what changed on this
+      // server and takes the owner's acceptance. Refusing here would leave it no live session to show that on.
+      if (!(await this.preflightTakesDrift(run))) {
+        const apply = RunApplyInputSchema.parse(run.applyInput);
+        await this.assertRunPlanFresh(actor, fresh, run, { planHash: run.planHash, ...(apply.dbDataModes ? { dbDataModes: apply.dbDataModes } : {}) });
+      }
     } catch (e) {
       await this.env.endSession?.(actor.userId, connected.sessionId);
       throw e;
     }
     return connected;
+  }
+
+  /** A scoped run with no import yet whose PREFLIGHT has not passed: its own drift is PREFLIGHT's to show and accept. */
+  private async preflightTakesDrift(run: RunRow): Promise<boolean> {
+    if (run.opId || !bindingFrom(run.scopeBinding)) return false;
+    const pre = (await this.store.steps(run.id)).find((s) => s.key === "PREFLIGHT");
+    return !!pre && pre.status !== "PASSED" && pre.status !== "SKIPPED";
   }
 
   // ───────────────────────────── report ─────────────────────────────

@@ -118,11 +118,34 @@ describe("a scoped run follows a fleet that changed elsewhere", () => {
     const r = await w.service.sourceSession(ACTOR, id, { agent: true });
     expect(w.store.row(id).sessionId).toBe(r.sessionId);
 
+    // past PREFLIGHT, a real change of this server is refused (the import was bound to the old plan)
     const w2 = world();
     w2.env.sessions.get("s1")!.baseUrl = "agent://srv-agent";
     const id2 = await w2.create({ scope: { sourceServers: ["srvA"] } });
+    w2.store.stepRows.get(id2)!.find((x) => x.key === "PREFLIGHT")!.status = "PASSED";
     w2.port.plan_ = fleet([BASE[0], BASE[2]], NEW_HASH);
     await expect(w2.service.sourceSession(ACTOR, id2, { agent: true })).rejects.toThrow(/plan-changed/);
+  });
+
+  it("a reconnect before PREFLIGHT passed binds a run whose own items changed; PREFLIGHT names the change and takes the acceptance", async () => {
+    const w = world();
+    const s = w.env.sessions.get("s1")!;
+    s.baseUrl = "agent://srv-agent";
+    const id = await w.create({ scope: { sourceServers: ["srvA"] } });
+    s.state = "expired";
+    w.port.session = "expired";
+    await w.start(id);
+    await w.settle(id);
+    expect(w.stepStatus(id, "PREFLIGHT")).not.toBe("PASSED");
+    w.port.plan_ = fleet([app("srvA", "shop", { proposed: { domain: "new.example.com" } }), ...BASE.slice(1)], NEW_HASH);
+    const r = await w.service.sourceSession(ACTOR, id, { agent: true });
+    expect(w.store.row(id).sessionId).toBe(r.sessionId);
+    w.port.session = "active";
+    await w.settle(id);
+    await w.settle(id);
+    expect(w.stepStatus(id, "PREFLIGHT")).toBe("WAITING_APPROVAL");
+    const check = (await w.view(id)).steps.find((c) => c.key === "PREFLIGHT")!.gate!.checks.find((c) => c.id === "preflight.scope-changed")!;
+    expect(check).toMatchObject({ code: "preflight.scope-changed", ackable: true, params: { items: ["shop"] } });
   });
 });
 
