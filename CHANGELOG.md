@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.46] - 2026-11-29
+
+- **Test again follows Coolify's latest deploy.** When Coolify redeployed an app since the takeover was planned (a push), the guided run gives the test back and plans again on the containers Coolify runs now, so the test and the switch always use the latest build. The takeover page names the redeploy and asks to plan again.
+- **Push-to-deploy works after the switch for a reused import.** A run that reuses an earlier run's import inherits the push-to-deploy that run held, and the release after the switch turns it back on in Tugra, also for runs already past the import.
+- **The agent removes its older images after a self-update.** Once the new agent runs healthy, older images of the agent that no container uses are removed; the new image and the previous one stay.
+
+
 ## [0.1.0-beta.45] - 2026-11-29
 
 - **Test again tests the whole takeover again.** An app left out because its container differed from Coolify's is planned again from the start, so the variables Coolify's deploy put into its container are carried before it runs. An app that switches with its database is aligned at every test and checked once more before the switch; one that still differs refuses the switch before anything is stopped, by name. A retry of the run's test step always runs the test, and Coolify's proxy files are read again at every test.
