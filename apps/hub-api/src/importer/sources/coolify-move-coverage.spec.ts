@@ -85,7 +85,7 @@ describe("Coolify's deployment history is kept", () => {
 
   it("parses to archive rows: a real commit only, the first line of the message, the trigger", () => {
     const out = parseCoolifyDeployments({ deployments: (buildAgentView(readWith({ deployments: rows }), "srv-agent").route("/deployments/applications/app-web") as { deployments: unknown[] }).deployments });
-    expect(out[1]).toEqual({ ref: "dep-a", status: "finished", commitSha: "0123456789abcdef0123456789abcdef01234567", commitMessage: "fix: the header", trigger: "webhook", startedAt: new Date("2026-10-01T10:00:00Z"), finishedAt: new Date("2026-10-01T10:03:00Z") });
+    expect(out[1]).toEqual({ ref: "dep-a", status: "finished", commitSha: "0123456789abcdef0123456789abcdef01234567", commitMessage: "fix: the header", trigger: "webhook", startedAt: new Date("2026-10-01T10:00:00Z"), finishedAt: new Date("2026-10-01T10:03:00Z"), logMissing: "no_consent" });
     expect(out[0]).toMatchObject({ ref: "dep-b", status: "failed", trigger: "api" });
     expect(out[0]).not.toHaveProperty("commitSha");
   });
