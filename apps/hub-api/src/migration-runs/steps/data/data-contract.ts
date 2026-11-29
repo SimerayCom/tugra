@@ -235,6 +235,14 @@ export interface SourceApiPort {
   state(run: RunSnapshot, kind: ApiResourceKind, uuid: string): Promise<{ ok: true; state: ApiState } | { ok: false; reason: ApiFailure }>;
   stop(run: RunSnapshot, kind: ApiResourceKind, uuid: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
   start(run: RunSnapshot, kind: ApiResourceKind, uuid: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
+  /** R39: the commit an application runs now (its last finished deployment); null when the source does not say. */
+  runningCommit?(run: RunSnapshot, uuid: string): Promise<{ ok: true; commit: string | null } | { ok: false; reason: ApiFailure }>;
+  /** R39: start a stopped application again at `commit` (`not-found` = the source has no such call: start it instead). */
+  rollback?(run: RunSnapshot, uuid: string, commit: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
+  /** R28: whether a git push deploys the application (null = the source does not say). */
+  autoDeploy?(run: RunSnapshot, uuid: string): Promise<{ ok: true; on: boolean | null } | { ok: false; reason: ApiFailure }>;
+  /** R28: switch an application's auto-deploy on or off. */
+  setAutoDeploy?(run: RunSnapshot, uuid: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: ApiFailure }>;
 }
 
 /** Grant/revoke the opt-in `migrate` capability for a run (only when this run added it). */
@@ -370,7 +378,7 @@ export interface RecordedContainer {
 export interface FreezeRecord {
   controller: "manual" | "api" | "agent";
   /** api: the Coolify resources this run asked to stop. */
-  api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string }>;
+  api?: Array<{ kind: ApiResourceKind; uuid: string; itemRef: string; /** application: the commit it ran when it was stopped (R39) */ commit?: string; /** application: auto-deploy was on and the freeze switched it off (R28); an abort switches it back on */ autoDeployHeld?: boolean }>;
   /** agent: the exact containers (identity-checked) this run asked to stop. */
   containers?: RecordedContainer[];
   /** agent: names of stop-list items no container matched, accepted by the operator (the evidence is then operator-attested). */
@@ -418,6 +426,11 @@ export const DATA_CODES = {
   seedDbOverCapRefused: "data-seed.db-over-cap-refused",
   seedDbPhysicalRefused: "data-seed.db-physical-refused",
   seedDbStreamUnavailable: "data-seed.db-stream-unavailable",
+  seedDbOtherDatabases: "data-seed.db-other-databases",
+  seedDbDatabasesUnknown: "data-seed.db-databases-unknown",
+  seedDbOtherDatabasesAccepted: "data-seed.db-other-databases-accepted",
+  seedDbPgGlobals: "data-seed.db-pg-globals",
+  seedDbPgGlobalsAccepted: "data-seed.db-pg-globals-accepted",
   seedCarryFailed: "data-seed.carry-failed",
   seedObjectGone: "data-seed.object-migration-gone",
   // freeze
@@ -435,6 +448,12 @@ export const DATA_CODES = {
   freezeAttestation: "freeze.operator-attested",
   freezeRestartManual: "freeze.restart-source-manually",
   freezeRestartFailed: "freeze.restart-failed",
+  freezeRestartRedeployed: "freeze.restart-redeployed",
+  freezeAutoDeployHeld: "freeze.auto-deploy-held",
+  freezeAutoDeployNotHeld: "freeze.auto-deploy-not-held",
+  freezeAutoDeployUnknown: "freeze.auto-deploy-unknown",
+  freezeAutoDeployRestoreFailed: "freeze.auto-deploy-restore-failed",
+  freezeDryApiRestart: "freeze.dry.api-restart",
   // final
   finalVolumeNotDone: "data-final.volume-not-copied",
   finalVolumeFailed: "data-final.volume-failed",

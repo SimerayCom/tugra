@@ -7,6 +7,7 @@ import { DatabasesService } from "../../databases/databases.service";
 import { CryptoService } from "../../crypto/crypto.service";
 import type { DbCredentials, DbEngine, DbSpec } from "../../databases/database-script";
 import { scrubRestoreOutput, scrubRunOutput } from "../../backups/backup-script";
+import { DUMP_REFUSED_EXIT } from "../../backups/restore-scan";
 import { MOVE_TIMEOUTS, hasMarker, scrubMoveOutput } from "../../app-moves/app-move-scripts";
 import { VxPartRegistry } from "./vx-part-registry";
 import {
@@ -59,6 +60,8 @@ export function explainApplyExit(code: number | null): string {
 /** Human text for the streamed dump restore's exit codes (fail closed: anything unknown is an unknown outcome). */
 export function explainDumpApplyExit(code: number | null): string {
   if (code === MIGRATION_EXIT.noParts) return "the staged parts are missing on the target; the dump has to be copied again";
+  if (code === DUMP_REFUSED_EXIT)
+    return "the dump was not restored: it holds a statement that would run a program on the Tugra server (COPY ... PROGRAM) or a psql client command (a line starting with a backslash, such as \\connect), which a pg_dump of one database does not write. Dump that one database again; if it is still refused, a function or quoted text in the source database holds COPY ... PROGRAM";
   return "restoring the dump into the database failed on the target; the staged parts are kept, re-run the migrator to apply them again (a PostgreSQL restore was rolled back, a MySQL-family restore is safe to repeat)";
 }
 

@@ -16,7 +16,7 @@ import {
   type StepHandlerRegistry,
 } from "../../core/run-contract";
 import { DATA_CODES, DATA_PORT, OBJECT_PORT, type DataPort, type DataSnapshot, type ObjectPort, type ObjectView } from "./data-contract";
-import { agentRunnerHost, byteProgress, checkKey, dbsNeedingMeasure, decideLanes, estimateEquals, estimateWindow, estimateWindowDetail, hasLiveTransfer, migratorFlags, objectIsActive, seedChecks, windowExtrasOf } from "./data-logic";
+import { OTHER_DBS_ATTEST, ROLES_ATTEST, agentRunnerHost, byteProgress, checkKey, dbsNeedingMeasure, decideLanes, estimateEquals, estimateWindow, estimateWindowDetail, hasLiveTransfer, migratorFlags, objectIsActive, otherDatabaseChecks, seedChecks, windowExtrasOf } from "./data-logic";
 import { compOf, gateFrom, loadObjects, loadSnapshot, takeObjectStart, type StepComp } from "./handler-util";
 import { MigratorRunner } from "./launcher/migrator-runner.service";
 import { OBJECT_PLAN_ID, objectPlanChecks } from "./object-plan-check";
@@ -131,7 +131,16 @@ export class DataSeedHandler implements StepHandler<SeedObs>, OnModuleInit {
     for (const id of obs.missingObjects) checks.push({ id: `object-gone:${id.slice(0, 40)}`, status: "fail", code: DATA_CODES.seedObjectGone, subject: id });
     checks.push(...objectPlanChecks(ctx.run, obs.snap, obs.objects));
     checks.push(...this.hostChecks(ctx, obs.snap, obs.hosts));
+    checks.push(...otherDatabaseChecks(obs.snap, ctx.step.evidence.attestations));
     return checks;
+  }
+
+  /** The attestation ids a wait offers for these checks: the inventory's, R27's when a server's other databases block, R38's for its roles and settings. */
+  private attestOf(checks: readonly GateCheck[]): string[] {
+    const ids = attestableFindings(checks);
+    if (checks.some((c) => c.status === "fail" && c.attestable?.includes(OTHER_DBS_ATTEST))) ids.push(OTHER_DBS_ATTEST);
+    if (checks.some((c) => c.status === "fail" && c.attestable?.includes(ROLES_ATTEST))) ids.push(ROLES_ATTEST);
+    return ids;
   }
 
   /**
@@ -198,7 +207,7 @@ export class DataSeedHandler implements StepHandler<SeedObs>, OnModuleInit {
     const gate = gateFrom([...all.filter((c) => STRUCTURAL.has(c.id)), ...objectPlan, ...findings]);
     if (gate.passed || findings.length === 0) return gate;
     const first = findings[0];
-    const attest = attestableFindings(findings);
+    const attest = this.attestOf(findings);
     return { ...gate, wait: { kind: "operator", code: first.code, params: { failing: findings.length, ...(first.params ?? {}) }, attest } };
   }
 
@@ -348,7 +357,7 @@ export class DataSeedHandler implements StepHandler<SeedObs>, OnModuleInit {
     const gate = this.postGate(ctx, obs);
     if (gate.passed) return { outcome: "done" };
     const firstBad = gate.checks.find((c) => c.status === "fail") ?? gate.checks.find((c) => c.status === "unknown");
-    const attest = attestableFindings(gate.checks);
+    const attest = this.attestOf(gate.checks);
     return { outcome: "wait", wait: { kind: "operator", code: firstBad?.code ?? DATA_CODES.seedVolumeNotInspected, params: { failing: gate.checks.filter((c) => c.status === "fail" || c.status === "unknown").length }, ...(attest.length ? { attest } : {}) } };
   }
 

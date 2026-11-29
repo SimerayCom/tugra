@@ -68,6 +68,10 @@ const REVIEWED: Record<string, Reviewed> = {
     via: ["coolify-inplace/coolify-inplace.service.ts"],
     why: "Coolify's proxy files (/data/coolify/proxy) are read and its catch-all file is written in the host namespaces",
   },
+  "migration-runs/steps/cutover/stale-dns-forward.ts": {
+    how: "host-namespaces",
+    why: "the DNS forward (iptables / the host's own listener) is installed and removed in the host namespaces: `hostNamespaces: true` on both execs",
+  },
   "coolify-inplace/inplace-service-scripts.ts": { how: "daemon", why: "host folders are tested through the daemon (tugra_host_test), volumes are created by it" },
   "coolify-cleanup/remnant-scan.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is read in the host namespaces" },
   "coolify-cleanup/remnant-remove.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is removed in the host namespaces" },

@@ -14,7 +14,8 @@ import {
   type StepHandler,
   type StepHandlerRegistry,
 } from "../../core/run-contract";
-import { CAPABILITY_PORT, CHECK_STORE, DATA_CODES, DATA_PORT, OBJECT_PORT, SOURCE_STATS_CHECK, type CapabilityPort, type CheckStore, type DataPort, type DataSnapshot, type ObjectPort, type ObjectView } from "./data-contract";
+import { CAPABILITY_PORT, CHECK_STORE, DATA_CODES, DATA_PORT, OBJECT_PORT, SOURCE_API_PORT, SOURCE_HOST_PORT, SOURCE_STATS_CHECK, type CapabilityPort, type CheckStore, type DataPort, type DataSnapshot, type ObjectPort, type ObjectView, type SourceApiPort, type SourceHostPort } from "./data-contract";
+import { WRITER_CODES, copyFloor, finalCopyStarted, foldRestart, readFrozenWriters, staleCopyChecks, writerChecks, type WriterRestartRecord, type WritersView } from "./writer-check";
 import { FINAL_HOST_LOOP_CODES, agentRunnerHost, byteProgress, dbRestoredAfterFreeze, finalChecks, finalHostChecks, finalHostTally, hasLiveTransfer, isMigratorDb, migratorFlags, migratorWorkRemains, objectIsActive } from "./data-logic";
 import { compOf, gateFrom, loadObjects, loadSnapshot, releaseIfOurs, takeObjectStart, type StepComp } from "./handler-util";
 import { HOST_LOOP_CODES } from "./inventory/host-codes";
@@ -32,7 +33,11 @@ export interface FinalObs extends Observation {
   launcher: LauncherStatus | null;
   wrapped: boolean;
   frozen: boolean;
-  /** When the downtime window opened (a database restored before it is a warm seed, not the final copy). */
+  /** R28: the writers the freeze stopped, read again (null = no hub-side reader for them). */
+  writers?: WritersView | null;
+  /** R28: a frozen writer ran again after the final copy started (sticky; see {@link WriterRestartRecord}). */
+  restart?: WriterRestartRecord | null;
+  /** When the downtime window opened (or, after a writer ran again mid-copy, when every writer was stopped again) (a database restored before it is a warm seed, not the final copy). */
   freezeAt: Date | null;
   /** Logical databases whose source-side `--verify` measurement has reached the hub since the freeze. */
   reportedStats: Set<string>;
@@ -83,6 +88,8 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
     private readonly runner: MigratorRunner,
     @Inject(CHECK_STORE) private readonly checks_: CheckStore,
     @Optional() @Inject(HOST_REPORT_PORT) private readonly reports?: HostReportPort,
+    @Optional() @Inject(SOURCE_API_PORT) private readonly api?: SourceApiPort,
+    @Optional() @Inject(SOURCE_HOST_PORT) private readonly host?: SourceHostPort,
   ) {}
 
   onModuleInit(): void {
@@ -114,10 +121,15 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
     const snap = await loadSnapshot(this.data, ctx);
     const { views, missing } = await loadObjects(this.objects, ctx);
     const launcher = MigratorRunner.available(ctx.run) ? await this.runner.status(ctx.run, compOf(ctx).launch) : null;
-    const freeze = ctx.run.freezeStartedAt;
+    // R28: the writers the freeze stopped are still stopped (a Coolify redeploy starts a new container). Read when it decides something:
+    // before the copy starts and once it is done, not on every progress tick of a running transfer
+    const writers = hasLiveTransfer(snap) || launcher?.state === "running" ? undefined : await readFrozenWriters(ctx, snap, { api: this.api, host: this.host });
+    const restart = await this.foldRestart(ctx, snap, writers);
+    // a writer that ran after the copy began made every dump taken before it was stopped again stale: those are taken again
+    const freeze = copyFloor(ctx.run.freezeStartedAt, restart, ctx.now());
     const total = snap.databases.filter((d) => d.plane === "logical").length + snap.volumes.filter((v) => !v.excluded).length;
     const done = snap.databases.filter((d) => d.plane === "logical" && dbRestoredAfterFreeze(d, freeze)).length + snap.volumes.filter((v) => !v.excluded && v.state === "DONE").length;
-    const reportedStats = await this.reportedStats(ctx, snap);
+    const reportedStats = await this.reportedStats(ctx, snap, freeze);
     const hosts = isHostLoop(ctx.run) ? await loadHostView(this.reports, ctx.run.id).catch(() => emptyHostView()) : emptyHostView();
     const loopHosts = isHostLoop(ctx.run) ? sourceHostsOf(ctx.run, snap) : [];
     return {
@@ -125,8 +137,11 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
       objects: views,
       missingObjects: missing,
       launcher,
-      wrapped: compOf(ctx).wrapped === true,
+      // a writer running again after the copy began undoes the wrap-up (recorded with the restart; this read predates the write)
+      wrapped: compOf(ctx).wrapped === true && !(restart && !restart.clearedAt),
       frozen: ctx.stepState("FREEZE").status === "PASSED",
+      writers,
+      restart,
       freezeAt: freeze,
       reportedStats,
       hosts,
@@ -135,11 +150,33 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
     };
   }
 
-  /** The databases whose source-side measurement arrived after the freeze opened (an earlier report belongs to an earlier pass). */
-  private async reportedStats(ctx: StepContext, snap: DataSnapshot): Promise<Set<string>> {
+  /**
+   * R28: keep the sticky record of a frozen writer seen running after the final copy began. Written as soon as it is seen (a WAITING
+   * step is only observed), and never cleared by the writer stopping again: the copy it made stale has to be taken again. A new record
+   * also undoes the wrap-up so the step cannot pass on the stale copy.
+   */
+  private async foldRestart(ctx: StepContext, snap: DataSnapshot, writers: WritersView | null | undefined): Promise<WriterRestartRecord | null> {
+    const comp = { ...compOf(ctx), ...(ctx.step.compensation as Record<string, unknown> | null) } as StepComp & { writersRestarted?: WriterRestartRecord };
+    const prev = comp.writersRestarted ?? null;
+    const started = finalCopyStarted(snap, ctx.run.freezeStartedAt, comp.launch?.phase === "final");
+    const next = foldRestart(prev, writers, snap, started, ctx.now());
+    if (!next || JSON.stringify(next) === JSON.stringify(prev)) return next;
+    const fresh = !prev || !!prev.clearedAt || next.refs.length !== prev.refs.length;
+    try {
+      await ctx.recordCompensation({ writersRestarted: next, ...(next.clearedAt ? {} : { wrapped: false, dataCompleteAt: null }) });
+      if (fresh && !next.clearedAt) await ctx.emit({ stepKey: "DATA_FINAL", level: "warn", code: WRITER_CODES.recopy, params: { count: next.names.length, names: next.names } });
+    } catch (e) {
+      if (e instanceof RunLeaseLostError) throw e;
+      // a read-only view of the step: the next observe of the running step records it
+    }
+    return next;
+  }
+
+  /** The databases whose source-side measurement arrived after the copy floor (an earlier report belongs to an earlier pass). */
+  private async reportedStats(ctx: StepContext, snap: DataSnapshot, floor: Date | null): Promise<Set<string>> {
     const out = new Set<string>();
     if (!snap.databases.some(isMigratorDb)) return out;
-    const since = ctx.run.freezeStartedAt?.getTime() ?? 0;
+    const since = floor?.getTime() ?? 0;
     for (const r of await this.checks_.list(ctx.run.id, "VERIFY")) if (r.checkId === SOURCE_STATS_CHECK && r.at.getTime() >= since) out.add(r.subject);
     return out;
   }
@@ -149,12 +186,17 @@ export class DataFinalHandler implements StepHandler<FinalObs>, OnModuleInit {
     for (const id of obs.missingObjects) checks.push({ id: `object-gone:${id.slice(0, 40)}`, status: "fail", code: DATA_CODES.seedObjectGone, subject: id });
     // R32-FINAL: one check per source host the loop script reported for, so a dead host is named and the finished ones stay visible
     if (obs.loopHosts.length) checks.push(...finalHostChecks(obs.loopHosts, obs.snap, obs.hosts));
+    checks.push(...writerChecks(obs.writers ?? null));
+    checks.push(...staleCopyChecks(obs.restart ?? null, obs.snap));
     return checks;
   }
 
   preGate(ctx: StepContext, obs: FinalObs): GateResult {
     const checks: GateCheck[] = [];
     if (!obs.frozen) checks.push({ id: "frozen", status: "fail", code: "data-final.source-not-frozen" });
+    // never start the final copy while a frozen writer runs again, nor on top of a copy a restarted writer made stale
+    checks.push(...writerChecks(obs.writers ?? null));
+    checks.push(...staleCopyChecks(obs.restart ?? null, obs.snap));
     const runnerHost = agentRunnerHost(ctx.run);
     if (ctx.run.options.sourceRunner === "agent" && !runnerHost.ok) checks.push({ id: "agent-same-host", status: "fail", code: runnerHost.code });
     if (obs.snap.volumes.some((v) => !v.excluded) && !obs.snap.vxEnabled) checks.push({ id: "vx-disabled", status: "fail", code: DATA_CODES.vxDisabled });

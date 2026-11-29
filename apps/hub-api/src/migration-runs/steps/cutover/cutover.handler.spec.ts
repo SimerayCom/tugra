@@ -770,3 +770,26 @@ describe("CUTOVER swap: every tracked host counts for the point of no return", (
     expect(kinds(rig)).not.toContain("swap-stop-source");
   });
 });
+
+describe("CUTOVER: R28 the frozen writers are read again right before the point of no return", () => {
+  it("a writer running now blocks with its name before any write; one that ran after the final copy keeps blocking once stopped", async () => {
+    const { FrozenWriterGuard } = await import("../data/writer-guard.service");
+    const { FakeDataPort, FakeSourceApi, makeSnap } = await import("../data/testing/fakes");
+    const rig = await twoBoxReady({ options: { ttlPolicy: "skip-ack" } });
+    const api = new FakeSourceApi();
+    api.states.set("a1", "running");
+    (rig.handlers.cut as unknown as { writerGuard: unknown }).writerGuard = new FrozenWriterGuard(new FakeDataPort(makeSnap({ apps: [{ itemRef: "app:_:a1", name: "shop" }] })), api);
+    rig.driver.setStep("FREEZE", { status: "PASSED", compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "a1", itemRef: "app:_:a1" }] } } });
+    let r = await rig.driver.tick(rig.handlers.cut);
+    expect(r.status).toBe("WAITING_OPERATOR");
+    expect(r.wait).toMatchObject({ kind: "operator", code: "data.writers-restarted", params: { count: 1, names: ["shop"] } });
+    expect(rig.prisma.cutoverRun.rows).toHaveLength(0);
+    expect(rig.driver.run.ponrAt).toBeNull();
+    api.states.set("a1", "stopped");
+    r = await rig.driver.tick(rig.handlers.cut);
+    expect(r.status).toBe("WAITING_OPERATOR");
+    expect(r.gate!.checks).toContainEqual(expect.objectContaining({ id: "writers-restarted-after-copy", status: "fail", code: "data.writers-restarted-after-copy" }));
+    expect(rig.prisma.cutoverRun.rows).toHaveLength(0);
+    expect(cutoverWrites(rig)).toEqual([]);
+  });
+});

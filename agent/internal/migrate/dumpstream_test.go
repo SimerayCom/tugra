@@ -279,7 +279,14 @@ type dumpDocker struct {
 	inspects int
 	sizeOut  string
 	sizeErr  error
-	calls    [][]string
+	// the answers of the other-databases count and of the `postgres` table count ("" = "0"); otherErr fails the count
+	otherOut    string
+	postgresOut string
+	otherErr    error
+	// R38: the answers of the role and the settings counts ("" = "0")
+	rolesOut    string
+	settingsOut string
+	calls       [][]string
 }
 
 func (d *dumpDocker) install(t *testing.T) {
@@ -305,6 +312,29 @@ func (d *dumpDocker) install(t *testing.T) {
 			j := fmt.Sprintf(`{"Id":%q,"Name":"/pg1","Image":"sha256:deadbeef","State":{"Running":%v,"StartedAt":%q,"FinishedAt":"0001-01-01T00:00:00Z"},"Config":{"Image":"postgres:16-alpine","Env":["POSTGRES_USER=app","POSTGRES_PASSWORD=pw","POSTGRES_DB=appdb"],"Labels":{}}}`, pgID, d.running, d.started[i])
 			return []byte(j), "", nil
 		case "exec":
+			if contains(argv, pgOtherRolesSQL) || contains(argv, pgRoleSettingSQL) {
+				out := d.rolesOut
+				if contains(argv, pgRoleSettingSQL) {
+					out = d.settingsOut
+				}
+				if out == "" {
+					out = "0"
+				}
+				return []byte(out + "\n"), "", nil
+			}
+			if contains(argv, pgOtherDbsSQL) || contains(argv, pgPostgresTablesSQL) {
+				if d.otherErr != nil {
+					return nil, "denied", d.otherErr
+				}
+				out := d.otherOut
+				if contains(argv, pgPostgresTablesSQL) {
+					out = d.postgresOut
+				}
+				if out == "" {
+					out = "0"
+				}
+				return []byte(out + "\n"), "", nil
+			}
 			if d.sizeErr != nil {
 				return nil, "boom", d.sizeErr
 			}
@@ -535,6 +565,85 @@ func TestDryRunWithoutMeasureFlagsNeverExecsAndReportsNothing(t *testing.T) {
 	runDumpCLI(t, hub, d, "--arms", "all", "--dry-run")
 	if d.saw("exec") || len(hub.dbSizes) != 0 {
 		t.Error("a plain dry run is read-only and must not measure (no exec, no report)")
+	}
+}
+
+func TestDryRunReportsOtherDatabasesOfTheServer(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		other, postgres string
+		err             error
+		want            string
+	}{
+		{"only the dumped database", "0", "0", nil, ""},
+		{"two more databases", "2", "0", nil, "other-databases:2"},
+		{"tables kept in postgres", "0", "3", nil, "other-databases:1"},
+		{"both", "1", "1", nil, "other-databases:2"},
+		{"the list cannot be read", "", "", errors.New("exit 1"), "databases-unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := dumpHub(t)
+			d := &dumpDocker{running: true, started: []string{dumpStarted}, sizeOut: "34100000000\n", otherOut: tc.other, postgresOut: tc.postgres, otherErr: tc.err}
+			fakeDump(t, pgDump(10), nil)
+			runDumpCLI(t, hub, d, "--arms", "all", "--dry-run", "--measure-dbs")
+			m := hub.dbSizes[0].Items[0]
+			// the size still routes the database; the reason says what the dump would leave behind
+			if m.State != "measured" || m.DbBytes != 34100000000 || m.Reason != tc.want {
+				t.Errorf("measurement: %+v", m)
+			}
+			if tc.err == nil && (!d.saw(pgOtherDbsSQL) || !d.saw(pgPostgresTablesSQL)) {
+				t.Error("both counts must run (the dumped database is not postgres)")
+			}
+		})
+	}
+}
+
+func TestDryRunReportsRolesAndSettingsAPostgresDumpLeavesOut(t *testing.T) {
+	for _, tc := range []struct {
+		name, other, roles, settings, want string
+	}{
+		{"nothing else", "0", "0", "0", ""},
+		{"a second role", "0", "2", "0", "other-roles:2"},
+		{"database settings", "0", "0", "1", "role-settings:1"},
+		{"all of it", "1", "1", "3", "other-databases:1;other-roles:1;role-settings:3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := dumpHub(t)
+			d := &dumpDocker{running: true, started: []string{dumpStarted}, sizeOut: "34100000000\n", otherOut: tc.other, rolesOut: tc.roles, settingsOut: tc.settings}
+			fakeDump(t, pgDump(10), nil)
+			runDumpCLI(t, hub, d, "--arms", "all", "--dry-run", "--measure-dbs")
+			if m := hub.dbSizes[0].Items[0]; m.State != "measured" || m.Reason != tc.want {
+				t.Errorf("measurement: %+v", m)
+			}
+		})
+	}
+}
+
+func TestOtherDbsPlansKeepTheBoundaryRules(t *testing.T) {
+	env := func(k string) (string, bool) {
+		if k == "PATH" {
+			return "/usr/bin", true
+		}
+		return "", false
+	}
+	c := Creds{Ctr: pgID, User: "app", DB: "appdb", PW: "s3cret", HasPW: true}
+	ps, err := buildOtherDbsPlans("POSTGRES", c, "/usr/bin/docker", env)
+	if err != nil || len(ps) != 2 || ps[0].Argv[len(ps[0].Argv)-1] != pgOtherDbsSQL || ps[1].Argv[13] != "postgres" {
+		t.Fatalf("postgres plans: %+v %v", ps, err)
+	}
+	if only, _ := buildOtherDbsPlans("POSTGRES", Creds{Ctr: pgID, User: "app", DB: "postgres", PW: "x", HasPW: true}, "/usr/bin/docker", env); len(only) != 1 {
+		t.Error("the postgres table count is not run when postgres is the dumped database")
+	}
+	m, err := buildOtherDbsPlans("MARIADB", c, "/usr/bin/docker", env)
+	if err != nil || len(m) != 1 || !strings.Contains(m[0].Argv[7], "information_schema.SCHEMATA") || m[0].Argv[9] != "app" || m[0].Argv[10] != "appdb" || strings.Contains(m[0].Argv[7], "appdb") {
+		t.Fatalf("mariadb plan: %+v %v", m, err)
+	}
+	for _, p := range append(ps, m...) {
+		for _, a := range p.Argv {
+			if strings.Contains(a, "s3cret") {
+				t.Error("the password must never be on an argv")
+			}
+		}
 	}
 }
 

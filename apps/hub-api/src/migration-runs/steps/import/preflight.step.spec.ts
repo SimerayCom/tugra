@@ -60,6 +60,22 @@ describe("PREFLIGHT gate", () => {
     expect(pre.gate!.checks.find((c) => c.id === "preflight.blocker.app.env.unresolved")).toMatchObject({ status: "fail", acked: true });
   });
 
+  it("R34: an app whose single-file mounts the copy does not carry parks the run until the owner accepts it, by name", async () => {
+    const w = new RunWorld();
+    w.port.plan_ = defaultPlan({
+      items: [{ itemRef: "app:_:web", kind: "app", name: "web", proposed: { domain: "web.example.com" }, risks: [{ level: "warn", code: "app.volume.file", message: "x" }], dependsOn: [] }],
+    });
+    const id = await w.run();
+    expect(w.stepStatus(id, "PREFLIGHT")).toBe("WAITING_APPROVAL");
+    const b = (await w.view(id)).nextAction.approval!;
+    expect(b.requiredAcks).toEqual(["preflight.file-mounts"]);
+    const pre = await stepOf(w, id);
+    expect(pre.gate!.checks.find((c) => c.id === "preflight.file-mounts")).toMatchObject({ code: "preflight.file-mounts-not-carried", params: { count: 1, items: ["web"] }, ackable: true });
+    await w.service.approve(ACTOR, id, "PREFLIGHT", { boundHash: b.inputHash, acks: b.requiredAcks });
+    await w.settle(id, "approve");
+    expect(w.status(id)).toBe("COMPLETED");
+  });
+
   it("a blocker the operator already acked in the frozen apply input does not block at all", async () => {
     const w = new RunWorld();
     w.port.plan_ = blocker("app.env.unresolved");

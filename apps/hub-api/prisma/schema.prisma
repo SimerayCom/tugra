@@ -2087,6 +2087,9 @@ model Database {
   // Encrypted JSON of the run spec an in-place takeover recorded from the container the source ran (command, entrypoint, env, user, health check,
   // read-only mounts): the container is created from it whenever Tugra (re)creates it, so a move changes nothing the database runs with. Null = Tugra's own.
   runSpecEnc              String?
+  // Redis / KeyDB only: the container runs with the append-only file on (`--appendonly yes`), as the source did (a Coolify Redis without a custom config
+  // file runs that way). A config file or a run spec decides on its own. Default-off: the run script of an existing database is byte-identical.
+  appendOnly              Boolean           @default(false)
   tags                    String[]          @default([])
   backups                 Backup[]
   baseBackups             BaseBackup[]

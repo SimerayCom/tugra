@@ -110,7 +110,18 @@ export interface ForeignApp {
   image?: string;
   imageOrigin?: ImageOrigin;
   registry?: { host: string; secretRef?: string }; // private registry the image is pulled from
-  git?: { url: string; branch?: string; dockerfilePath?: string; baseDirectory?: string; composePath?: string; provider?: string }; // composePath = the compose FILE's path within the repo (kind "compose" only; NOT a build-context dir); provider "github" = a private GitHub-App repo (needs a connected GitSource to clone)
+  git?: {
+    url: string;
+    branch?: string;
+    dockerfilePath?: string;
+    baseDirectory?: string;
+    composePath?: string;
+    provider?: string;
+    /** The source's own commit pin (Coolify `git_commit_sha`): every build uses it, before and after the move. */
+    commit?: string;
+    /** The commit the source runs now (its last finished deployment): the move builds it first, then the branch again (R36). */
+    runningCommit?: string;
+  }; // composePath = the compose FILE's path within the repo (kind "compose" only; NOT a build-context dir); provider "github" = a private GitHub-App repo (needs a connected GitSource to clone)
   buildCommand?: string;
   startCommand?: string;
   installCommand?: string;
@@ -250,6 +261,9 @@ export interface ForeignDb {
   /** The source database runs with a custom config file Tugra carries (Coolify `redis_conf`, `keydb_conf`, `postgres_conf`, `mysql_conf`, `mariadb_conf` or `mongo_conf`). PRESENCE only: the text can hold
    *  secrets, so it is read at apply time (`ImportSource.fetchDbConfigFile`) and never enters the fleet, the plan or a task row. */
   hasConfigFile?: boolean;
+  /** Redis / KeyDB only: the source server runs with the append-only file on from its COMMAND line (Coolify starts one without a custom config file
+   *  as `redis-server --requirepass <pw> --appendonly yes`), so the copy runs with it too. Absent when a config file decides (it is carried). */
+  appendOnly?: boolean;
   /** Fields PRESENT on the source database that Tugra cannot carry (a scheduled backup). Names + fixed reasons only, never values.
    *  The planner turns each into a plan risk; NOT part of the plan item's `proposed`. */
   notCarried?: Array<Unmapped & { level: "warn" | "info" }>;

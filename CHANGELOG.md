@@ -121,6 +121,54 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A private registry image is checked before a copy starts.** PREFLIGHT asks the target whether each image pulls without a login; one that
   needs a login the team does not have stops a copy until the registry is added (an in-place move warns), and the import gives the team's
   registry login to those apps. An image the target could not classify (no answer, a timeout) is named too.
+- **Visitors with a stale DNS answer reach the moved app.** After a copy flips DNS, a resolver that ignores the lowered TTL, a zone whose
+  TTL was never lowered or a client with a pinned address kept reaching the old server, where the apps are stopped. While the move is
+  watched, the old server's Coolify proxy now forwards every moved host to the new server (HTTPS checked under the host's own name); the
+  forward is removed when the move is finalized or the window is reversed. Where Tugra cannot reach the old server or its proxy is not
+  Coolify's Traefik, the page names the hosts that stay unserved until the old answers expire.
+- **An aborted move puts Coolify apps back at the code they ran.** With the API controller an abort used to start each stopped app with a
+  Coolify deploy of its branch as it is then, which could be newer code. The freeze now records the commit each app runs and an abort starts
+  it at that commit from the image Coolify keeps; a Coolify that cannot do that still redeploys, and the page names those apps. The run
+  setup says this before the owner picks the controller.
+- **A foreign database dump is inspected before it is restored as the superuser.** A PostgreSQL dump from a move or a URL import is now
+  read as SQL and passed through a check before psql runs it: a `COPY ... PROGRAM` statement (also inside a function body), a psql
+  client command or quoting psql would read differently stops the restore, and nothing of it is kept. pg_dump's restrict line carries a key
+  drawn on the target, so psql itself refuses client commands. MySQL and MariaDB dumps load with `--binary-mode`, which turns off the
+  client's shell commands. An ordinary dump restores exactly as before.
+- **A git push no longer restarts a frozen Coolify app.** With the API controller the freeze now switches Coolify's auto-deploy off for
+  every app it stops (only where it was on) and an abort switches it back on; when the token cannot do that, the page names the apps to
+  switch off by hand.
+- **The freeze holds for the whole downtime window.** Coolify keeps managing the frozen apps: a git push with auto-deploy on, or a Deploy
+  or Restart click, starts a new container that writes into the source after the final copy. The final copy now reads the frozen writers
+  again (through the Coolify API, or by container name on the host, so a redeploy's new container is found too) before it starts and
+  before it passes, and so does the review before the point of no return and the cutover right before it commits; one that runs again
+  stops the move with its name and the steps to put it right. Stopping it again no longer lets a stale copy through: a writer seen after
+  the final copy started makes every database dump be taken again, a file copy it may have written to blocks the move for good (abort
+  and start again), and one seen after the copy was done keeps the point of no return closed.
+- **A PostgreSQL copy says when roles or settings would stay behind.** The dump of one database carries no other login role, no grant
+  and no `ALTER DATABASE / ROLE ... SET`. The migrator now counts them on the source; when there are any, the rehearsal stops and asks the
+  owner to recreate them on the Tugra database or confirm they are not needed, instead of a worker failing later with "role does not exist".
+- **A copied git app is first built from the commit Coolify runs.** The import reads the commit of the app's last finished Coolify
+  deployment and builds that, not whatever the branch holds on move day; once the move is past the point of no return the pin is released
+  so the next push deploys the branch as before (a commit pinned in Coolify itself stays pinned). The import result names the commit.
+- **An app's Coolify file mounts are no longer dropped without a word.** A directory mount is now carried like the bind it is, so its
+  files are copied with the data. A single-file mount (a config file, a credentials file) is kept by Coolify as text and is not carried
+  yet: the plan names each one so the owner adds it to the Tugra app before it goes live, and a migration run holds at its preflight,
+  naming the apps, until the owner accepts that.
+- **A MongoDB copy keeps every user and role.** MongoDB keeps all users in `admin`, so the copy used to drop them all, including the
+  `readWrite` user Coolify creates on the default database: apps that sign in against that database got "Authentication failed". The
+  users and roles are now restored under a staging database and merged, each with its own password, while the target's own login is kept.
+- **A copy never leaves a second database behind in silence.** A dump carries exactly the one database it connects to. The migrator now
+  counts the other databases of every PostgreSQL, MySQL and MariaDB server it measures (and tables kept in `postgres`); when there are
+  more, or the list cannot be read, the rehearsal stops before anything moves and says so in plain words. The owner moves them first (a
+  PostgreSQL data directory copy carries every database) or confirms, for that database, that they stay behind.
+- **A copied Redis keeps its append-only file and its data.** A Coolify Redis or KeyDB without a config file runs with `--appendonly yes`;
+  the copy now runs with it too instead of falling back to hourly snapshots. A restore into a server with the append-only file on (that flag,
+  or a carried config file saying `appendonly yes`) no longer comes up empty or with the rehearsal's data: the old append-only files are
+  cleared, the dump is loaded with the file off in a throwaway server of the same image, the file is turned on and rewritten there, and
+  the real server then starts from it and must hold the same keys as the dump. Settings that cannot be read stop the restore.
+- **MySQL and MariaDB dumps keep stored procedures, functions and events.** Moves and Tugra's own backups dump with `--routines --events
+  --triggers`; before, procedures and scheduled events were left out while the row counts still matched.
 - **A campaign's later servers no longer get stuck on "the project already exists".** When one Coolify project spans several servers, the first run's import creates the Tugra project and the next run used to fail PREFLIGHT with a mapping conflict nobody could accept. A project that only earlier imports of the same source put resources in is now merged into without a question, and the run's events name the run that created it. Any mapping conflict that still needs a decision can be accepted on the run page (it is recorded into the run), and a run that is already stuck passes on "Check again".
 - **A move takes over every app, including the ones with no domain.** In an in-place Coolify move an app with no domain (a queue worker, a
   cron runner, a bot) was left running under Coolify, where it lost its database the moment the databases switched, and a later cleanup

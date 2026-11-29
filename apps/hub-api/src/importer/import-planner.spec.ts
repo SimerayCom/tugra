@@ -111,7 +111,10 @@ describe("planImport — volume declare honesty (Portability-V1)", () => {
     expect(named.message).not.toMatch(/converted/i);
     expect(named.message).not.toMatch(/the migrator('s)? volume step/i); // never claim an automated step that isn't shipped
     expect(a.proposed.volumeMounts).toBe(1); // the file mount is skipped; the named mount is declared
-    expect(a.risks.find((r) => r.code === "app.volume.skipped")!.message).toMatch(/file-mount/);
+    // R34: the single-file mount is named in its own row (a migration run holds Start on it), not folded into the generic skip
+    expect(a.risks.find((r) => r.code === "app.volume.file")).toMatchObject({ level: "warn", message: expect.stringContaining("/etc/x.conf") });
+    expect(a.risks.map((r) => r.code)).not.toContain("app.volume.skipped");
+    expect(app("app:s:bindapp").risks.map((r) => r.code)).not.toContain("app.volume.file");
   });
 
   it("describes a bind as an empty named volume at the container path (host folder not mounted)", () => {

@@ -215,6 +215,10 @@ export interface ImportStepsPort extends RunImportPort {
   outsideConsumers?(userId: string, input: { serverId: string; dbUuids: readonly string[]; movedUuids: readonly string[] }): Promise<OutsideConsumer[] | null>;
   /** The app's push-to-deploy switch; null when the app is gone. */
   autoDeployState?(userId: string, appId: string): Promise<boolean | null>;
+  /** R36: the git apps of the op whose first build the import pinned to the commit the source ran (to be released after the move). */
+  commitPins?(userId: string, opId: string): Promise<Array<{ appId: string; commit: string }>>;
+  /** Clear the app's commit pin when it still is `commit` (true = cleared now). Never touches a pin the owner set to another commit. */
+  releaseCommitPin?(userId: string, appId: string, commit: string): Promise<boolean>;
   setAutoDeploy?(userId: string, appId: string, enabled: boolean): Promise<void>;
   /** Build the app's image on its server without starting it (early build). `built:false` = nothing to build for this app. */
   prebuild?(userId: string, appId: string): Promise<{ built: boolean }>;

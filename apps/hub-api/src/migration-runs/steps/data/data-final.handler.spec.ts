@@ -8,7 +8,7 @@ import { MAX_AUTO_OBJECT_STARTS } from "./handler-util";
 import { MigratorRunner } from "./launcher/migrator-runner.service";
 import { MemoryCheckStore } from "./verify/check-store";
 import { SourceHostFake } from "./testing/source-host-fake";
-import { FakeCaps, FakeDataPort, FakeObjectPort, NOW, answered, copied, database, inspected, makeCtx, makeRun, makeSnap, volume, type CtxHarness } from "./testing/fakes";
+import { FakeCaps, FakeDataPort, FakeObjectPort, FakeSourceApi, NOW, answered, copied, database, inspected, makeCtx, makeRun, makeSnap, volume, type CtxHarness } from "./testing/fakes";
 
 const FROZEN = { DATA_SEED: { status: "PASSED" as const }, FREEZE: { status: "PASSED" as const } };
 
@@ -508,6 +508,96 @@ describe("DataFinalHandler: launch budget and retry", () => {
     const o = await handler.observe(h.ctx);
     o.launcher = { state: "finished", rc: 1, result: null };
     expect(await handler.act(h.ctx, o)).toMatchObject({ outcome: "fail", code: DATA_CODES.launcherFailed, params: { reason: "too-many-launches" } });
+    host.dispose();
+  });
+});
+
+describe("DataFinalHandler: R28 the freeze holds for the whole window", () => {
+  it("a writer Coolify started again blocks the copy before it starts and the step before it passes, by name", async () => {
+    const registry = new StepHandlerRegistryService();
+    const run = makeRun({ inputs: { sourceController: answered("api" as const) } });
+    const data = new FakeDataPort(makeSnap({ apps: [{ itemRef: "app:_:wapp1", name: "shop" }], volumes: [copied("volume:_:wapp1:data")] }));
+    const caps = new FakeCaps();
+    const host = new SourceHostFake({ containers: [] });
+    const api = new FakeSourceApi();
+    api.states.set("wapp1", "running");
+    const handler = new DataFinalHandler(registry, data, new FakeObjectPort(), caps, new MigratorRunner(host, data, caps, join(host.dir, "runs")), new MemoryCheckStore(), undefined, api);
+    handler.onModuleInit();
+    const freeze = { status: "PASSED" as const, compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "wapp1", itemRef: "app:_:wapp1" }] } } };
+    const h = makeCtx({ key: "DATA_FINAL", run, steps: { DATA_SEED: { status: "PASSED" }, FREEZE: freeze } });
+    const obs = await handler.observe(h.ctx);
+    const pre = handler.preGate(h.ctx, obs);
+    expect(pre.passed).toBe(false);
+    expect(pre.checks).toContainEqual(expect.objectContaining({ id: "writers-stopped", status: "fail", code: "data.writers-restarted", params: { count: 1, names: ["shop"] } }));
+    expect(handler.postGate(h.ctx, obs).checks).toContainEqual(expect.objectContaining({ code: "data.writers-restarted" }));
+    api.states.set("wapp1", "stopped");
+    const again = await handler.observe(h.ctx);
+    expect(handler.preGate(h.ctx, again).checks).toContainEqual(expect.objectContaining({ id: "writers-stopped", status: "pass" }));
+  });
+});
+
+describe("DataFinalHandler: R28 a writer that ran again after the final copy started", () => {
+  const FREEZE_AT = new Date("2026-11-20T09:00:00.000Z");
+  const freezeStep = { status: "PASSED" as const, compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "wapp1", itemRef: "app:_:wapp1" }] } } };
+  function setup(snap: ReturnType<typeof makeSnap>) {
+    const registry = new StepHandlerRegistryService();
+    const run = { ...makeRun({ inputs: { sourceController: answered("api" as const) } }), freezeStartedAt: FREEZE_AT };
+    const data = new FakeDataPort(snap);
+    const caps = new FakeCaps();
+    const host = new SourceHostFake({ containers: [] });
+    const api = new FakeSourceApi();
+    const handler = new DataFinalHandler(registry, data, new FakeObjectPort(), caps, new MigratorRunner(host, data, caps, join(host.dir, "runs")), new MemoryCheckStore(), undefined, api);
+    handler.onModuleInit();
+    const h = makeCtx({ key: "DATA_FINAL", run, steps: { DATA_SEED: { status: "PASSED" }, FREEZE: freezeStep } });
+    return { data, api, handler, h, host };
+  }
+
+  it("takes every database dump again once the writer is stopped: a dump from before that is not the final copy", async () => {
+    const db = "database:_:db1";
+    const { data, api, handler, h, host } = setup(makeSnap({ apps: [{ itemRef: "app:_:wapp1", name: "shop" }], databases: [database(db, { task: "done", finishedAt: "2026-11-20T09:30:00.000Z" })] }));
+    api.states.set("wapp1", "running");
+    const seen = await handler.observe(h.ctx);
+    expect(handler.preGate(h.ctx, seen).checks).toContainEqual(expect.objectContaining({ code: "data.writers-restarted" }));
+    expect(h.events).toContainEqual(expect.objectContaining({ code: "data.writers-restarted-recopy", params: { count: 1, names: ["shop"] } }));
+    // the owner stops it again: the dump taken before that is stale, the step asks for the copy again instead of wrapping up
+    api.states.set("wapp1", "stopped");
+    h.clock.now = new Date("2026-11-20T10:05:00.000Z");
+    const after = await handler.observe(h.ctx);
+    expect(handler.preGate(h.ctx, after).passed).toBe(true);
+    expect(handler.postGate(h.ctx, after).passed).toBe(false);
+    const res = await handler.act(h.ctx, after);
+    expect(res).toMatchObject({ outcome: "wait", wait: { code: DATA_CODES.runMigrator, params: expect.objectContaining({ pending: 1 }) } });
+    expect(data.revoked).toBe(0);
+    // the dump taken again after the writer stopped counts
+    data.snap = { ...data.snap, databases: [database(db, { task: "done", finishedAt: "2026-11-20T10:10:00.000Z" })] };
+    h.clock.now = new Date("2026-11-20T10:11:00.000Z");
+    const fresh = await handler.observe(h.ctx);
+    expect(handler.postGate(h.ctx, fresh).checks).toContainEqual(expect.objectContaining({ id: expect.stringContaining("db-restored"), status: "pass" }));
+    host.dispose();
+  });
+
+  it("a started file copy of the writer cannot be taken again: it blocks by name for good, other apps' volumes are not blamed", async () => {
+    const mine = { ...copied("volume:_:wapp1:data"), ownerName: "shop" };
+    const other = { ...copied("volume:_:wapp2:data"), ownerName: "blog" };
+    const { api, handler, h, host } = setup(makeSnap({ apps: [{ itemRef: "app:_:wapp1", name: "shop" }], volumes: [mine, other] }));
+    api.states.set("wapp1", "running");
+    await handler.observe(h.ctx);
+    api.states.set("wapp1", "stopped");
+    const after = await handler.observe(h.ctx);
+    const pre = handler.preGate(h.ctx, after);
+    expect(pre.passed).toBe(false);
+    expect(pre.checks).toContainEqual(expect.objectContaining({ id: "writers-restarted-copied", status: "fail", code: "data.writers-restarted-copied", params: { count: 1, names: ["shop"], writers: ["shop"] } }));
+    expect(handler.postGate(h.ctx, after).passed).toBe(false);
+    host.dispose();
+  });
+
+  it("a writer seen running before the copy started only holds the start: stopped again, nothing is stale", async () => {
+    const { api, handler, h, host } = setup(makeSnap({ apps: [{ itemRef: "app:_:wapp1", name: "shop" }], volumes: [inspected("volume:_:wapp1:data")] }));
+    api.states.set("wapp1", "running");
+    expect(handler.preGate(h.ctx, await handler.observe(h.ctx)).passed).toBe(false);
+    api.states.set("wapp1", "stopped");
+    expect(handler.preGate(h.ctx, await handler.observe(h.ctx)).passed).toBe(true);
+    expect(h.comp.writersRestarted).toBeUndefined();
     host.dispose();
   });
 });

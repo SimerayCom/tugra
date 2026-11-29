@@ -15,6 +15,9 @@ function fakePort() {
   const deploys: Array<{ appId: string; id: string; key: string; status: string; requestedBy: string }> = [];
   const calls: string[] = [];
   const failDeploy = new Set<string>();
+  // R36: the commit pins the import recorded (app -> commit) and what each app holds now
+  const pins = new Map<string, string>();
+  const current = new Map<string, string>();
   const op: OpSnapshot = {
     id: "op1",
     rolledBack: false,
@@ -54,8 +57,15 @@ function fakePort() {
       calls.push(`autoDeploy:${id}:${v ? "on" : "off"}`);
       switches.set(id, v);
     },
+    commitPins: async () => [...pins.entries()].map(([appId, commit]) => ({ appId, commit })),
+    releaseCommitPin: async (_u: string, id: string, commit: string) => {
+      if (current.get(id) !== commit) return false;
+      calls.push(`unpin:${id}`);
+      current.delete(id);
+      return true;
+    },
   };
-  return { port: port as unknown as ImportStepsPort, switches, status, deploys, calls, failDeploy };
+  return { port: port as unknown as ImportStepsPort, switches, status, deploys, calls, failDeploy, pins, current };
 }
 
 function setup(over: Parameters<typeof makeRun>[0] = {}, held: string[] = ["a1", "a2", "a3"]) {
@@ -76,6 +86,19 @@ describe("PostPonrRelease.run", () => {
     expect(s.status.get("a2")).toBe("RUNNING");
     expect(s.driver.eventCodes()).toEqual(expect.arrayContaining(["release.workers-started", "release.auto-deploy-restored", "release.webhooks-repoint"]));
     expect(s.driver.events.find((e) => e.code === "release.workers-started")?.params).toEqual({ count: 2 });
+  });
+
+  it("R36: releases the commit pins the import set, once, and leaves a pin the owner moved to another commit alone", async () => {
+    const s = setup();
+    s.pins.set("a1", "1111111111111111111111111111111111111111").set("a2", "2222222222222222222222222222222222222222");
+    s.current.set("a1", "1111111111111111111111111111111111111111").set("a2", "9999999999999999999999999999999999999999");
+    const r = await s.release.run(s.ctx());
+    expect(r?.commitPinsReleased).toBe(1);
+    expect(s.calls).toContain("unpin:a1");
+    expect(s.calls).not.toContain("unpin:a2");
+    expect(s.driver.events.find((e) => e.code === "release.commit-pins-released")?.params).toEqual({ count: 1 });
+    const again = await s.release.run(s.ctx());
+    expect(again?.commitPinsReleased).toBeUndefined();
   });
 
   it("is idempotent: a second release starts nothing, switches nothing and says nothing", async () => {

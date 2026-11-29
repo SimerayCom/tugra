@@ -42,8 +42,20 @@ const mongoTool = (tool: "mongodump" | "mongorestore"): string => `${tool} --hel
 /** `$1` user. The whole instance as one archive on stdout (the archive carries its own namespaces). Authenticates against `admin`. */
 export const MONGO_DUMP_BODY = cfgPrelude(false) + mongoTool("mongodump") + MONGO_YAML + String.raw`mongodump --config "$f" --username "$1" --authenticationDatabase admin --archive`;
 
-/** `$1` user. The archive on stdin; a foreign dump's `admin.*` is never restored (it would replace the target's own root user). */
-export const MONGO_RESTORE_BODY = cfgPrelude(false) + mongoTool("mongorestore") + MONGO_YAML + String.raw`mongorestore --config "$f" --username "$1" --authenticationDatabase admin --archive --drop --nsExclude "admin.*"`;
+/**
+ * `$1` user, `$2` the JavaScript that merges the users and roles ({@link MONGO_AUTHZ_JS}). The archive on stdin.
+ *
+ * MongoDB keeps EVERY user in `admin.system.users`, whatever database it authenticates against (Coolify's own `readWrite` user of the
+ * default database, an app's user, a reporting user), so restoring none of `admin` drops them all, while restoring it as it is would
+ * replace the target's own root user. So the users and roles are restored under a staging database (`tugra_authz`), then merged by
+ * {@link MONGO_AUTHZ_JS}; `admin.system.version` is never restored.
+ */
+export const MONGO_RESTORE_BODY =
+  cfgPrelude(false) +
+  mongoTool("mongorestore") +
+  MONGO_YAML +
+  String.raw`mongorestore --config "$f" --username "$1" --authenticationDatabase admin --archive --drop --nsExclude "admin.system.version" --nsExclude "tugra_authz.*" --nsFrom "admin.system.users" --nsTo "tugra_authz.users" --nsFrom "admin.system.roles" --nsTo "tugra_authz.roles" || exit 1; ` +
+  String.raw`m=mongosh; command -v mongosh >/dev/null 2>&1 || m=mongo; "$m" --quiet --norc --eval "var U=\"$1\"; $2"`;
 
 /**
  * `$1` user, `$2` mode (`exact` | `estimate`), `$3` threshold (integer), `$4` the JavaScript to run (a constant below). The shell is
@@ -61,6 +73,15 @@ const MONGO_AUTH_JS = String.raw`var env=function(n){return typeof process!=="un
 export const MONGO_STATS_JS =
   MONGO_AUTH_JS +
   String.raw`a.adminCommand({listDatabases:1,nameOnly:true}).databases.map(function(d){return d.name}).filter(function(n){return["admin","local","config"].indexOf(n)<0}).sort().forEach(function(n){var d=db.getSiblingDB(n);d.getCollectionInfos({type:"collection"},true).map(function(i){return i.name}).filter(function(c){return c.indexOf("system.")!==0}).sort().forEach(function(c){var k=d.getCollection(c);var nm=n+"."+c;if(/[\u0000-\u001f\u007f]/.test(nm)){print(nm.replace(/[\u0000-\u001f\u007f]/g,"?")+"\t-1\t0");return}var e=k.estimatedDocumentCount?k.estimatedDocumentCount():k.count();if(M==="estimate"&&e>=B){print(nm+"\t"+e+"\t1");return}var r;try{r=k.countDocuments?k.countDocuments({}):k.count()}catch(x){r=-1}print(nm+"\t"+r+"\t0")})})`;
+
+/**
+ * The users and roles of the restored archive become the target's, exactly (`drop: true`): every source user keeps its own
+ * credentials, and the target's own login user (`U`, the root user Tugra knows the password of) is the TARGET's record, put in the
+ * staging set before the merge so it is never replaced or removed. The staging database is dropped afterwards. Fails loud.
+ */
+export const MONGO_AUTHZ_JS =
+  MONGO_AUTH_JS +
+  String.raw`var t=db.getSiblingDB("tugra_authz");var me=a.getCollection("system.users").findOne({_id:"admin."+U});if(!me){print("tugra: the login user is not an admin user, users were not restored");quit(1)}t.users.deleteMany({_id:"admin."+U});t.users.insertOne(me);var r=a.runCommand({_mergeAuthzCollections:1,tempUsersCollection:"tugra_authz.users",tempRolesCollection:"tugra_authz.roles",db:"",drop:true});t.dropDatabase();if(!r||r.ok!==1){print("tugra: the users and roles were not restored");quit(1)}`;
 
 /** The on-disk size of every database of the instance, in bytes (one integer). */
 export const MONGO_SIZE_JS = MONGO_AUTH_JS + String.raw`print(String(a.adminCommand({listDatabases:1}).totalSize))`;
@@ -123,6 +144,7 @@ export const CH_SIZE_BODY = chBody(null, String.raw`c --query "SELECT toString(s
 export const SAFE_DB_SCRIPTS = {
   mongoDump: MONGO_DUMP_BODY,
   mongoRestore: MONGO_RESTORE_BODY,
+  mongoAuthzJs: MONGO_AUTHZ_JS,
   mongoShell: MONGO_SHELL_BODY,
   mongoStatsJs: MONGO_STATS_JS,
   mongoSizeJs: MONGO_SIZE_JS,
@@ -160,7 +182,7 @@ export function mongoImportRestoreLines(container: string, user: string, passwor
   const ready =
     `i=0; until ${withPw(password)} docker exec -e ${DB_PW_ENV} ${container} sh -c ${shq(MONGO_SHELL_BODY)} tugra-ready ${shq(user)} exact 1 ${shq(MONGO_PING_JS)} >/dev/null 2>&1; ` +
     `do i=$((i+1)); [ $i -ge 60 ] && { echo "tugra: mongo not ready" >&2; exit 1; }; sleep 1; done`;
-  return [ready, `${decoded} | ${withPw(password)} docker exec -i -e ${DB_PW_ENV} ${container} sh -c ${shq(MONGO_RESTORE_BODY)} tugra-mongo ${shq(user)}`];
+  return [ready, `${decoded} | ${withPw(password)} docker exec -i -e ${DB_PW_ENV} ${container} sh -c ${shq(MONGO_RESTORE_BODY)} tugra-mongo ${shq(user)} ${shq(MONGO_AUTHZ_JS)}`];
 }
 
 /** The restore of a ClickHouse backup archive (stage-then-swap): the in-container body waits for the server itself. */

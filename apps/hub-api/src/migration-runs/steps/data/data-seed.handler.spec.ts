@@ -312,3 +312,79 @@ describe("DataSeedHandler.dryRun", () => {
 });
 
 void answered;
+
+describe("DataSeedHandler: a database server that holds more than the dump carries (R27)", () => {
+  const otherDbs = (reason: string) => database("database:s:pg1", { measure: { state: "measured", reason, dbBytes: 5_000_000, dumpRawBytes: 4_000_000, dumpGzBytes: 1_000_000, measuredBy: "dump" } });
+
+  it("parks before anything moves, names the count and offers the owner the one attestation that settles it", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [otherDbs("other-databases:2")];
+    const h = ctx();
+    const obs = await handler.observe(h.ctx);
+    const pre = handler.preGate(h.ctx, obs);
+    expect(pre.passed).toBe(false);
+    expect(pre.wait).toMatchObject({ kind: "operator", code: DATA_CODES.seedDbOtherDatabases, attest: ["databases-left-behind"] });
+    expect(pre.checks).toContainEqual(expect.objectContaining({ status: "fail", code: DATA_CODES.seedDbOtherDatabases, subject: "database:s:pg1", params: expect.objectContaining({ engine: "POSTGRES", count: 2 }), attestable: ["databases-left-behind"] }));
+    expect(handler.postGate(h.ctx, obs).passed).toBe(false);
+  });
+
+  it("a list that could not be read blocks the same way (never read as 'only one')", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [otherDbs("databases-unknown")];
+    const h = ctx();
+    const pre = handler.preGate(h.ctx, await handler.observe(h.ctx));
+    expect(pre.wait).toMatchObject({ code: DATA_CODES.seedDbDatabasesUnknown, attest: ["databases-left-behind"] });
+  });
+
+  it("the owner's confirmation for THAT database turns it into a warning and the step can finish; another database's does not count", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [otherDbs("other-databases:1")];
+    const wrong = ctx({ steps: { DATA_SEED: { evidence: { attestations: [{ checkId: "databases-left-behind", subject: "database:s:other", byUserId: "u", at: "2026-11-28T00:00:00Z" }], attachments: [] } } } });
+    expect(handler.postGate(wrong.ctx, await handler.observe(wrong.ctx)).passed).toBe(false);
+    const h = ctx({ steps: { DATA_SEED: { evidence: { attestations: [{ checkId: "databases-left-behind", subject: "database:s:pg1", byUserId: "u", at: "2026-11-28T00:00:00Z" }], attachments: [] } } } });
+    const obs = await handler.observe(h.ctx);
+    const post = handler.postGate(h.ctx, obs);
+    expect(post.passed).toBe(true);
+    expect(post.checks).toContainEqual(expect.objectContaining({ status: "warn", code: DATA_CODES.seedDbOtherDatabasesAccepted, subject: "database:s:pg1" }));
+  });
+
+  it("a server with only the dumped database, and an engine with one database per server, pass without a word", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [database("database:s:pg1"), database("database:s:r1", { engine: "REDIS", measure: { state: "measured", reason: "other-databases:3", dbBytes: 1, dumpRawBytes: 1, dumpGzBytes: 1, measuredBy: "dump" } })];
+    const h = ctx();
+    const post = handler.postGate(h.ctx, await handler.observe(h.ctx));
+    expect(post.checks.filter((c) => c.code?.startsWith("data-seed.db-other") || c.code === DATA_CODES.seedDbDatabasesUnknown)).toEqual([]);
+  });
+});
+
+describe("DataSeedHandler: PostgreSQL roles and settings a one-database dump does not carry (R38)", () => {
+  const pg = (reason: string, engine = "POSTGRES") => database("database:s:pg1", { engine, measure: { state: "measured", reason, dbBytes: 5_000_000, dumpRawBytes: 4_000_000, dumpGzBytes: 1_000_000, measuredBy: "dump" } });
+
+  it("blocks with the counts and the one attestation that settles it; other databases are judged on their own", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [pg("other-databases:1;other-roles:2;role-settings:3")];
+    const h = ctx();
+    const pre = handler.preGate(h.ctx, await handler.observe(h.ctx));
+    expect(pre.checks).toContainEqual(expect.objectContaining({ status: "fail", code: DATA_CODES.seedDbPgGlobals, subject: "database:s:pg1", params: expect.objectContaining({ roles: 2, settings: 3 }), attestable: ["roles-left-behind"] }));
+    expect(pre.checks).toContainEqual(expect.objectContaining({ status: "fail", code: DATA_CODES.seedDbOtherDatabases, params: expect.objectContaining({ count: 1 }) }));
+    expect(pre.wait).toMatchObject({ kind: "operator", attest: ["databases-left-behind", "roles-left-behind"] });
+  });
+
+  it("the owner's confirmation turns it into a warning; a server with nothing else, or another engine, says nothing", async () => {
+    const { handler, ctx, data } = build();
+    data.snap.volumes = [inspected("volume:s:a:data")];
+    data.snap.databases = [pg("role-settings:1")];
+    const h = ctx({ steps: { DATA_SEED: { evidence: { attestations: [{ checkId: "roles-left-behind", subject: "database:s:pg1", byUserId: "u", at: "2026-11-28T00:00:00Z" }], attachments: [] } } } });
+    const post = handler.postGate(h.ctx, await handler.observe(h.ctx));
+    expect(post.passed).toBe(true);
+    expect(post.checks).toContainEqual(expect.objectContaining({ status: "warn", code: DATA_CODES.seedDbPgGlobalsAccepted }));
+    data.snap.databases = [database("database:s:pg1"), pg("other-roles:4", "MYSQL")];
+    const clean = ctx();
+    expect(handler.postGate(clean.ctx, await handler.observe(clean.ctx)).checks.filter((c) => c.code?.startsWith("data-seed.db-pg-globals"))).toEqual([]);
+  });
+});

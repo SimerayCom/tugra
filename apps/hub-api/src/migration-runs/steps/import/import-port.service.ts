@@ -562,6 +562,22 @@ export class ImportPortService implements ImportStepsPort {
     return a ? a.autoDeploy : null;
   }
 
+  async commitPins(userId: string, opId: string): Promise<Array<{ appId: string; commit: string }>> {
+    void userId;
+    const tasks = await this.prisma.bulkTask.findMany({ where: { opId, status: "DONE", resourceType: "application" }, select: { resourceId: true, result: true } });
+    const out: Array<{ appId: string; commit: string }> = [];
+    for (const t of tasks) {
+      const pin = t.result && typeof t.result === "object" ? (t.result as { commitPin?: { commit?: unknown; release?: unknown } }).commitPin : undefined;
+      if (t.resourceId && pin && pin.release === true && typeof pin.commit === "string" && /^[0-9a-f]{7,40}$/.test(pin.commit)) out.push({ appId: t.resourceId, commit: pin.commit });
+    }
+    return out;
+  }
+
+  releaseCommitPin(userId: string, appId: string, commit: string): Promise<boolean> {
+    // the write goes through ApplicationsService (permission + audit); this adapter only reads Prisma
+    return this.apps.releaseCommitPin(userId, appId, commit);
+  }
+
   setAutoDeploy(userId: string, appId: string, enabled: boolean): Promise<void> {
     return this.apps.setAutoDeploy(userId, appId, enabled);
   }

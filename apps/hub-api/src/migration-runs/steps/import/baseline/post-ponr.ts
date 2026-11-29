@@ -26,6 +26,8 @@ export interface ReleaseReport {
   autoDeployRestored: number;
   /** Scheduled tasks and backup schedules the import carried switched off, switched on now. */
   settingsReleased: number;
+  /** R36: git apps whose first build was pinned to the commit the source ran and now follow their branch again (absent when none). */
+  commitPinsReleased?: number;
 }
 
 /** Where the held workers stand after the release (see {@link PostPonrRelease.verify}). Names, never ids. */
@@ -121,6 +123,20 @@ export class PostPonrRelease {
 
     // 3) the scheduled tasks and backup schedules the import carried switched off: Tugra runs them from now on (the source's stopped with its containers)
     report.settingsReleased = await this.releaseSettings(ctx);
+
+    // 3) R36: the commit pin the import set so the first build was the code the source ran. Released once, after the point of no return
+    // (a later build follows the branch, as on the source). Only a pin still holding that very commit is cleared: one the owner changed stays.
+    if (this.port.commitPins && this.port.releaseCommitPin) {
+      let released = 0;
+      for (const p of await this.port.commitPins(userId, run.opId)) {
+        await ctx.assertLease();
+        if (await this.port.releaseCommitPin(userId, p.appId, p.commit)) released++;
+      }
+      if (released > 0) {
+        report.commitPinsReleased = released;
+        await ctx.emit({ level: "info", code: "release.commit-pins-released", params: { count: released } });
+      }
+    }
     return report;
   }
 

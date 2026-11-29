@@ -146,9 +146,16 @@ describe("backup-script", () => {
       expect(s).toContain("chown clickhouse:clickhouse /var/lib/clickhouse/backups");
     });
 
+    it("R32: a MySQL / MariaDB dump carries stored procedures, functions and scheduled events (mysqldump leaves them out by default), and triggers", () => {
+      for (const engine of ["MYSQL", "MARIADB"] as const) {
+        const s = buildBackupScript(spec(engine), "t", s3Dest);
+        for (const f of ["--routines", "--events", "--triggers"]) expect([engine, f, s.includes(` ${f} `)]).toEqual([engine, f, true]);
+      }
+    });
+
     it("dumps MySQL/MariaDB with consistent-snapshot flags (no table locks) over forced TCP, after a readiness wait", () => {
       const my = buildBackupScript(spec("MYSQL"), "t", s3Dest);
-      expect(my).toContain("mysqldump --single-transaction --quick --no-tablespaces");
+      expect(my).toContain("mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces");
       expect(my).toContain("--protocol=TCP -h127.0.0.1"); // default unix-socket path is unreliable across images
       expect(my).toContain('mysql -u'); // readiness prelude polls the mysql client
       expect(my).toContain('SELECT 1'); // …with SELECT 1 before the dump runs
@@ -204,12 +211,45 @@ describe("backup-script", () => {
       const s = buildRestoreScript(spec("REDIS"), "t.rdb.gz", LOCAL_DEST);
       expect(s).toContain("head -c5 /tmp/tugra_db_db1.rdb | grep -q REDIS"); // signature guard before the swap
       expect(s).toContain("docker kill tugra_db_db1"); // SIGKILL → no graceful SAVE clobbering our file
-      expect(s).toContain("docker cp /tmp/tugra_db_db1.rdb tugra_db_db1:/data/dump.rdb");
+      expect(s).toContain('docker cp /tmp/tugra_db_db1.rdb tugra_db_db1:"$dir/$dbf"'); // the server's own data directory and dump file name
       expect(s).toContain("docker start tugra_db_db1");
       expect(s).toContain("grep -q PONG"); // readiness: a failed boot surfaces instead of looking like success
       expect(s).not.toContain("docker restart"); // restart would SAVE the wiped DB over the restored file
       // kill must precede the copy (so the file isn't overwritten on shutdown)
       expect(s.indexOf("docker kill")).toBeLessThan(s.indexOf("docker cp"));
+    });
+
+    it("R30: a Redis / KeyDB with the append-only file on gets the dump loaded with it OFF, then turned on and rewritten (never empty, never the seed's AOF)", () => {
+      for (const [engine, cli, server] of [["REDIS", "redis-cli", "redis-server"], ["KEYDB", "keydb-cli", "keydb-server"]] as const) {
+        const s = buildRestoreScript(spec(engine), "t.rdb.gz", LOCAL_DEST);
+        const at = (needle: string) => {
+          const i = s.indexOf(needle);
+          expect([engine, needle, i >= 0]).toEqual([engine, needle, true]);
+          return i;
+        };
+        // the live settings are read before the container is stopped, and an unreadable one stops the restore
+        const read = at(`${cli} -a '\\''pw'\\'' --no-auth-warning CONFIG GET "$1"`);
+        at('case "$aof" in yes|no) ;; *)');
+        const kill = at("docker kill tugra_db_db1");
+        expect(read).toBeLessThan(kill);
+        // append-only on: the old files go first, the throwaway server loads the dump with the file off and no network ...
+        const rm = at(`rm -rf -- "$1/$2"; rm -f -- "$1/$3"' sh "$dir" "$adir" "$afile"`);
+        const helper = at(`docker run -d --name tugra_db_db1-tugra-load --network none --volumes-from tugra_db_db1 "$img" ${server} --dir "$dir" --dbfilename "$dbf" --appendonly no --save ''`);
+        expect(rm).toBeLessThan(helper);
+        // ... turns it on, waits for the rewrite and checks it went well, then the real container starts and must hold the same keys
+        const on = at(`docker exec tugra_db_db1-tugra-load ${cli} CONFIG SET appendonly yes`);
+        const done = at("aof_rewrite_in_progress:0");
+        at("aof_last_bgrewrite_status:ok");
+        const start = s.lastIndexOf("docker start tugra_db_db1\n");
+        expect(helper).toBeLessThan(on);
+        expect(on).toBeLessThan(done);
+        expect(done).toBeLessThan(start);
+        at('[ "$got" = "$want" ]');
+        at('[ "$(cfg appendonly)" = yes ]');
+        // the throwaway server is always removed, and the password never reaches it (no auth, no network)
+        expect(s).toContain("docker rm -f tugra_db_db1-tugra-load >/dev/null 2>&1 || true' EXIT");
+        expect(s.slice(helper, s.indexOf("\n", helper))).not.toContain("pw");
+      }
     });
 
     it("Dragonfly restore validates the RDB signature BEFORE DFLY LOAD (no wipe on a bad file) + reply must be OK", () => {
@@ -281,8 +321,8 @@ describe("backup-script", () => {
 
     it("Postgres: a .dump(.gz) migration URL uses pg_restore (custom format), even with a presigned query string", () => {
       const s = buildImportScript(spec("POSTGRES"), "https://s3/b/db1/2026.dump.gz?X-Amz-Signature=sig", { encrypted: false, key: "", gzip: true });
-      expect(s).toContain("pg_restore --no-owner --clean --if-exists --single-transaction");
-      expect(s).not.toContain("ON_ERROR_STOP"); // custom format → pg_restore, not a psql data-load
+      expect(s).toContain("pg_restore -f - --no-owner --clean --if-exists --single-transaction"); // R37: read as SQL and inspected first
+      expect(s).toContain("psql -X -q -o /dev/null -v ON_ERROR_STOP=1");
     });
 
     it("a look-alike .dumped URL is NOT treated as custom format (precise match)", () => {
@@ -293,8 +333,8 @@ describe("backup-script", () => {
 
     it("pgFormat:'custom' forces pg_restore for a foreign dump whose extension lies (Coolify .dmp)", () => {
       const s = buildImportScript(spec("POSTGRES"), "https://x/backup.dmp.gz", { encrypted: false, key: "", gzip: true, pgFormat: "custom" });
-      expect(s).toContain("pg_restore --no-owner --clean --if-exists --single-transaction");
-      expect(s).not.toContain("ON_ERROR_STOP"); // custom format → pg_restore, not a psql data-load
+      expect(s).toContain("pg_restore -f - --no-owner --clean --if-exists --single-transaction"); // R37: read as SQL and inspected first
+      expect(s).toContain("psql -X -q -o /dev/null -v ON_ERROR_STOP=1");
     });
 
     it("pgFormat:'sql' forces psql even when the URL ends in .dump (explicit override beats the sniff)", () => {
@@ -311,20 +351,22 @@ describe("backup-script", () => {
 
     it("non-Postgres engines ignore the pg mode (mysql client regardless of .dump)", () => {
       const s = buildImportScript(spec("MYSQL"), "https://x/2026.dump.gz", { encrypted: false, key: "", gzip: true });
-      expect(s).toContain("mysql -u'root'"); // import loads a foreign dump as root (DEFINER/privilege safety)
+      expect(s).toContain("mysql --binary-mode -u'root'"); // import loads a foreign dump as root (DEFINER/privilege safety)
       expect(s).not.toContain("pg_restore");
     });
 
     it("import hardens the restore against a foreign installation's artifacts, clone does NOT", () => {
       // MySQL/MariaDB: import restores as root (target root pw == creds.password); clone stays the app user.
       const myImport = buildImportScript(spec("MYSQL"), "https://x/d.sql.gz", { encrypted: false, key: "", gzip: true });
-      expect(myImport).toContain("mysql -u'root'");
+      expect(myImport).toContain("mysql --binary-mode -u'root'");
       const myClone = buildRestoreScript(spec("MYSQL"), "t.sql.gz", LOCAL_DEST);
       expect(myClone).toContain("mysql -u'tugra'");
       expect(myClone).not.toContain("-u'root'");
-      // Mongo: import excludes admin.* so the source's root user never clobbers the target's; clone keeps them.
+      expect(myClone).not.toContain("--binary-mode");
+      // Mongo: import stages the source's users and roles and merges them, so the source's root user never clobbers the target's; clone keeps them.
       const mongoImport = buildImportScript(spec("MONGO"), "https://x/d.archive.gz", { encrypted: false, key: "", gzip: true });
-      expect(mongoImport).toContain('--archive --drop --nsExclude "admin.*"');
+      expect(mongoImport).toContain('--archive --drop --nsExclude "admin.system.version"');
+      expect(mongoImport).toContain("_mergeAuthzCollections");
       // ...and the password is never on an argv (host or container): it goes through a 0600 config file, the env carries it in
       expect(mongoImport).not.toContain("--password");
       expect(mongoImport).toContain("docker exec -i -e TUGRA_DB_PW tugra_db_db1 sh -c ");
@@ -406,7 +448,7 @@ describe("backup-script", () => {
 
   describe("extra engines (Dilim 17)", () => {
     it("MariaDB dumps via mariadb-dump and restores via mariadb client, each after a readiness wait", () => {
-      expect(buildBackupScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST)).toContain("mariadb-dump --single-transaction --quick -u'tugra'");
+      expect(buildBackupScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST)).toContain("mariadb-dump --single-transaction --quick --routines --events --triggers -u'tugra'");
       const r = buildRestoreScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST);
       expect(r).toContain("mariadb -u'tugra' --protocol=TCP -h127.0.0.1 'appdb'");
       // the restore waits for the (possibly just-created) server before piping the dump in

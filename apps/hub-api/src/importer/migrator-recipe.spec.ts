@@ -45,7 +45,7 @@ describe("migrator-recipe", () => {
   it("MySQL: mysqldump over TCP, password via -e MYSQL_PWD", () => {
     const r = buildMigratorRecipe("MYSQL");
     expect(r.command).toBe(
-      'docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"',
+      'docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"',
     );
     expect(r.format).toBe("sql");
     expect(r.pgFormat).toBeUndefined();
@@ -55,7 +55,7 @@ describe("migrator-recipe", () => {
   it("MariaDB: mariadb-dump, password via -e MYSQL_PWD", () => {
     const r = buildMigratorRecipe("MARIADB");
     expect(r.command).toBe(
-      'docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mariadb-dump --single-transaction --quick -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"',
+      'docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mariadb-dump --single-transaction --quick --routines --events --triggers -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 "$TUGRA_SRC_DB"',
     );
     expect(r.format).toBe("sql");
     expect(r.env).toEqual([{ name: "MYSQL_PWD", from: "pw" }]);

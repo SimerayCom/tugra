@@ -2,6 +2,7 @@ import { request as httpsRequest } from "node:https";
 import { request as httpRequest } from "node:http";
 import { assertAllowedUrl, guardedLookup } from "./ssrf-guard";
 import { AuthPausedError, RateLimitedError, coolifyLimits, retryAfterHeader, type RequestLimits } from "./request-limits";
+import { runningCommitOf } from "./coolify-map";
 
 /**
  * The WRITE half of a Coolify instance (P7 lane B): stop / start / read the state of ONE application, service or
@@ -54,8 +55,8 @@ export interface ControlTransportResponse {
 
 /** The transport seam: the real one is the guarded HTTP client below, tests inject a recorder. */
 export interface CoolifyControlTransport {
-  /** `body` (PATCH only) is a small JSON object of booleans the hub built; it never carries a secret. */
-  request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, boolean>): Promise<ControlTransportResponse>;
+  /** `body` (PATCH or the rollback POST) is a small JSON object of booleans (and a validated commit id) the hub built; it never carries a secret. */
+  request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, string | boolean>): Promise<ControlTransportResponse>;
 }
 
 /** A scheduled task or a scheduled database backup as Coolify lists it: its uuid, a display name and whether it runs. Nothing else is kept. */
@@ -66,6 +67,7 @@ export interface CoolifySchedule {
 }
 
 const UUID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const COMMIT_RE = /^[0-9a-f]{7,64}$/;
 const COLLECTION: Record<CoolifyResourceKind, string> = { application: "applications", service: "services", database: "databases" };
 
 /** The Coolify uuid of an importer itemRef (`app:<serverRef|_>:<uuid>`, `service:...`, `database:...`), or null. */
@@ -111,6 +113,29 @@ export class CoolifyControl {
   /** Stop one resource (no docker cleanup on the source host). Idempotent. Resolves once Coolify ACCEPTED the request; the caller confirms with {@link state}. */
   async stop(kind: CoolifyResourceKind, uuid: string): Promise<void> {
     await this.act(kind, uuid, "stop");
+  }
+
+  /**
+   * R39: the commit of an application's last finished deployment, which is what runs now (null when Coolify does not say). Read before
+   * the freeze stops it, so an abort can start it again at that commit instead of the branch head.
+   */
+  async runningCommit(uuid: string): Promise<string | null> {
+    if (!UUID_RE.test(uuid)) throw new ControlError("rejected");
+    const res = await this.transport.request("GET", `/deployments/applications/${uuid}?skip=0&take=20`);
+    this.assertOk(res.status);
+    return runningCommitOf(res.body);
+  }
+
+  /**
+   * R39: start a stopped application again AT `commit` (`POST /applications/{uuid}/rollback`): Coolify deploys the image it already has
+   * for that commit and builds that commit only when the image is gone, so the source runs the code it ran. A Coolify without the endpoint
+   * answers 404/405: `not-found`, and the caller falls back to {@link start}.
+   */
+  async rollback(uuid: string, commit: string): Promise<void> {
+    if (!COMMIT_RE.test(commit)) throw new ControlError("rejected");
+    const res = await this.transport.request("POST", this.path("application", uuid, "/rollback"), { commit });
+    if (res.status === 404 || res.status === 405) throw new ControlError("not-found");
+    this.assertOk(res.status);
   }
 
   /** Start one resource again (the abort path). Idempotent. For an application this queues a deploy (see the file header). */
@@ -237,7 +262,7 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
   }
 
   /** Paced under Coolify's per-user limit; a 429 honours a bounded Retry-After; a token that keeps failing authorization is paused. */
-  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, boolean>): Promise<ControlTransportResponse> {
+  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, string | boolean>): Promise<ControlTransportResponse> {
     try {
       const res = await this.limits!.run(() => this.once(method, path, body));
       return { status: res.status, body: res.body };
@@ -250,9 +275,9 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
     }
   }
 
-  private once(method: "GET" | "POST" | "PATCH", path: string, payload?: Record<string, boolean>): Promise<ControlTransportResponse & { retryAfter: string | null }> {
-    // only booleans the hub built: nothing the remote said and no secret ever reaches the body
-    const sent = payload ? JSON.stringify(Object.fromEntries(Object.entries(payload).filter(([k, v]) => /^[a-z_]{1,40}$/.test(k) && typeof v === "boolean"))) : null;
+  private once(method: "GET" | "POST" | "PATCH", path: string, payload?: Record<string, string | boolean>): Promise<ControlTransportResponse & { retryAfter: string | null }> {
+    // only booleans (and a commit id the hub validated) the hub built: nothing the remote said and no secret ever reaches the body
+    const sent = payload ? JSON.stringify(Object.fromEntries(Object.entries(payload).filter(([k, v]) => /^[a-z_]{1,40}$/.test(k) && (typeof v === "boolean" || (typeof v === "string" && /^[0-9a-f]{7,64}$/.test(v)))))) : null;
     const url = new URL(`/api/v1${path}`, this.base);
     if (url.origin !== this.base.origin) return Promise.reject(new ControlError("rejected")); // defence in depth
     const doRequest = url.protocol === "https:" ? httpsRequest : httpRequest;

@@ -122,6 +122,32 @@ describe("CoolifySource", () => {
       expect(fleet.services[0]).toMatchObject({ sourceRef: "svc-1", templateSlug: "plausible", memberApps: ["sa-1"], memberDbs: ["sd-1"] });
     });
 
+    it("R36: reads the commit each git app's last finished deployment built (one warning for all it cannot read), never for an image app or a pinned one", async () => {
+      const sha = "0123456789abcdef0123456789abcdef01234567";
+      const c = new FakeClient({
+        "/servers": [{ uuid: "srv-a", name: "box" }],
+        "/servers/srv-a/resources": [{ uuid: "g1" }, { uuid: "g2" }, { uuid: "p1" }, { uuid: "i1" }],
+        "/applications": [
+          { uuid: "g1", name: "api", build_pack: "dockerfile", git_repository: "https://github.com/o/api.git", git_branch: "main" },
+          { uuid: "g2", name: "web", build_pack: "dockerfile", git_repository: "https://github.com/o/web.git", git_branch: "main" },
+          { uuid: "p1", name: "pinned", build_pack: "dockerfile", git_repository: "https://github.com/o/p.git", git_branch: "main", git_commit_sha: "abcdef1" },
+          { uuid: "i1", name: "img", build_pack: "dockerimage", docker_registry_image_name: "nginx" },
+        ],
+        "/databases": [],
+        "/services": [],
+        ...Object.fromEntries(["g1", "g2", "p1", "i1"].flatMap((u) => [[`/applications/${u}/envs`, []], [`/applications/${u}/storages`, []], [`/applications/${u}`, { settings: { custom_container_name_prefix: null } }]])),
+        "/deployments/applications/g1?skip=0&take=20": { count: 1, deployments: [{ status: "finished", commit: sha, pull_request_id: 0, created_at: "2026-11-27T00:00:00Z" }] },
+        // g2: the endpoint is missing on this Coolify (404)
+      });
+      const fleet = await new CoolifySource(c).discover();
+      const byRef = (r: string) => fleet.apps.find((a) => a.sourceRef === r)!;
+      expect(byRef("g1").git?.runningCommit).toBe(sha);
+      expect(byRef("g2").git?.runningCommit).toBeUndefined();
+      expect(byRef("p1").git?.commit).toBe("abcdef1");
+      expect(c.calls.filter((x) => x.startsWith("/deployments/")).sort()).toEqual(["/deployments/applications/g1?skip=0&take=20", "/deployments/applications/g2?skip=0&take=20"]);
+      expect(fleet.warnings.filter((w) => /running commit/.test(w))).toEqual([expect.stringContaining("1 git app(s)")]);
+    });
+
     it("reads each database's scheduled backups and the S3 storages read-only, keeps names only and never an S3 secret", async () => {
       const c = new FakeClient({
         "/servers": [{ uuid: "srv-a", name: "box" }],

@@ -358,6 +358,37 @@ export class FakeSourceApi implements SourceApiPort {
     this.states.set(uuid, "running");
     return { ok: true };
   }
+  /** The commit each application runs (its last finished deployment); absent = the source does not say. */
+  commits = new Map<string, string>();
+  /** Auto-deploy per application (absent = on, as Coolify's default); `failAutoDeploy` = the token cannot write. */
+  autoDeploys = new Map<string, boolean>();
+  failAutoDeploy = false;
+  /** Applications whose auto-deploy setting cannot be read (`null` = Coolify gave no value, `error` = the read failed). */
+  unreadAutoDeploy = new Map<string, "null" | "error">();
+  async autoDeploy(_r: unknown, uuid: string): Promise<{ ok: true; on: boolean | null } | { ok: false; reason: ApiFailure }> {
+    const u = this.unreadAutoDeploy.get(uuid);
+    if (u === "error") return { ok: false, reason: "unreachable" };
+    if (u === "null") return { ok: true, on: null };
+    return { ok: true, on: this.autoDeploys.get(uuid) ?? true };
+  }
+  async setAutoDeploy(_r: unknown, uuid: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
+    this.calls.push(`autodeploy:${uuid}:${on ? "on" : "off"}`);
+    if (this.failAutoDeploy) return { ok: false, reason: "forbidden" };
+    this.autoDeploys.set(uuid, on);
+    return { ok: true };
+  }
+  /** A Coolify without the rollback call (it answers not-found). */
+  rollbackMissing = false;
+  async runningCommit(_r: unknown, uuid: string): Promise<{ ok: true; commit: string | null }> {
+    this.calls.push(`commit:${uuid}`);
+    return { ok: true, commit: this.commits.get(uuid) ?? null };
+  }
+  async rollback(_r: unknown, uuid: string, commit: string): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
+    this.calls.push(`rollback:${uuid}:${commit}`);
+    if (this.rollbackMissing) return { ok: false, reason: "not-found" };
+    this.states.set(uuid, "running");
+    return { ok: true };
+  }
 }
 
 export class FakeCaps implements CapabilityPort {

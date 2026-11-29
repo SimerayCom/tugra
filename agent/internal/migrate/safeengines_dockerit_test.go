@@ -133,14 +133,30 @@ func TestDockerITMongoRoundTripWithAHostilePassword(t *testing.T) {
 		itRun(t, docker, nil, nil, "run", "-d", "--name", c.name, "-e", "MONGO_INITDB_ROOT_USERNAME="+c.user, "-e", "MONGO_INITDB_ROOT_PASSWORD="+c.pw, "mongo:7")
 		defer exec.Command(docker, "rm", "-f", c.name).Run()
 	}
-	seed := `var a=db.getSiblingDB("admin");a.auth(process.env.U,process.env.P);var s=db.getSiblingDB("shop");s.items.insertMany(Array.from({length:500},function(_,i){return{i:i}}));s.users.insertOne({n:1});db.getSiblingDB("blog").posts.insertMany([{a:1},{a:2},{a:3}]);`
+	// besides the data, users that authenticate against other databases (all kept in admin.system.users) and a custom role
+	seed := `var a=db.getSiblingDB("admin");a.auth(process.env.U,process.env.P);var s=db.getSiblingDB("shop");s.items.insertMany(Array.from({length:500},function(_,i){return{i:i}}));s.users.insertOne({n:1});db.getSiblingDB("blog").posts.insertMany([{a:1},{a:2},{a:3}]);` +
+		`db.getSiblingDB("shop").createUser({user:"root",pwd:"shop-pw",roles:[{role:"readWrite",db:"shop"}]});a.createRole({role:"auditor",privileges:[],roles:[{role:"read",db:"blog"}]});a.createUser({user:"reporter",pwd:"rep-pw",roles:["auditor"]});`
 	itWait(t, func() bool {
 		return exec.Command(docker, "exec", "-e", "U=root", "-e", "P="+srcPW, src, "mongosh", "--quiet", "--eval", seed).Run() == nil
 	})
 	itWait(t, func() bool {
 		return exec.Command(docker, "exec", "-e", "U=tgt", "-e", "P="+dstPW, dst, "mongosh", "--quiet", "--eval", `var a=db.getSiblingDB("admin");a.auth(process.env.U,process.env.P);a.runCommand({ping:1})`).Run() == nil
 	})
-	s, d := dumpRestoreVerify(t, docker, "MONGO", src, dst, Creds{User: "tgt", PW: dstPW}, mongoRestoreBody, []string{"tgt"})
+	s, d := dumpRestoreVerify(t, docker, "MONGO", src, dst, Creds{User: "tgt", PW: dstPW}, mongoRestoreBody, []string{"tgt", mongoAuthzJS})
+	// R33: every source user logs in on the target with its own password, the target keeps its own login, the staging database is gone
+	login := func(user, pw, authDB string) bool {
+		return exec.Command(docker, "exec", "-e", "U="+user, "-e", "P="+pw, "-e", "D="+authDB, dst, "mongosh", "--quiet", "--eval", `var r=db.getSiblingDB(process.env.D).auth(process.env.U,process.env.P);if(!r)quit(1)`).Run() == nil
+	}
+	// (the source's own root has another name than the target's login here, so it is carried like any other user)
+	for _, c := range []struct{ user, pw, db string }{{"tgt", dstPW, "admin"}, {"root", "shop-pw", "shop"}, {"reporter", "rep-pw", "admin"}, {"root", srcPW, "admin"}} {
+		if !login(c.user, c.pw, c.db) {
+			t.Errorf("%s@%s cannot log in on the target after the restore", c.user, c.db)
+		}
+	}
+	names, _ := exec.Command(docker, "exec", "-e", "U=tgt", "-e", "P="+dstPW, dst, "mongosh", "--quiet", "--eval", `var a=db.getSiblingDB("admin");a.auth(process.env.U,process.env.P);print(db.adminCommand({listDatabases:1,nameOnly:true}).databases.map(function(d){return d.name}).join(","))`).Output()
+	if strings.Contains(string(names), "tugra_authz") {
+		t.Errorf("the staging database must be dropped: %s", names)
+	}
 	want := map[string]int64{"blog.posts": 3, "shop.items": 500, "shop.users": 1}
 	for _, side := range [][]VerifyTable{s, d} {
 		got := map[string]int64{}

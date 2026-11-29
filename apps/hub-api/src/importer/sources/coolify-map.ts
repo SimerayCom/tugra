@@ -90,6 +90,10 @@ export interface CoolifyApp {
   build_pack?: string | null; // nixpacks | railpack | static | dockerfile | dockercompose | dockerimage
   git_repository?: string | null; // may be the placeholder "coollabsio/coolify" for image/inline-dockerfile apps
   git_branch?: string | null;
+  /** Coolify's own commit pin of the app (`HEAD` = none). */
+  git_commit_sha?: string | null;
+  /** The commit Coolify's last finished deployment of the app built (read from its deployments, not a column of the row). */
+  running_commit?: string | null;
   docker_registry_image_name?: string | null;
   docker_registry_image_tag?: string | null;
   dockerfile_location?: string | null;
@@ -263,6 +267,8 @@ export interface CoolifyVolume {
   name?: string | null;
   mount_path?: string | null;
   host_path?: string | null; // non-null = bind mount; null = named volume
+  /** A Coolify single-FILE mount of an application (`file_storages` with `is_directory: false`): its text is kept by Coolify, never read here. */
+  is_file?: boolean;
 }
 
 /** One row of `GET /databases/{uuid}/backups` (a scheduled database backup). Only these fields are read: never an S3 key or secret. */
@@ -394,6 +400,24 @@ export function isGithubAppRepo(repo: string): boolean {
   const r = repo.trim();
   if (/^(https?:\/\/|git@|ssh:\/\/)/i.test(r)) return false;
   return /^[\w.-]+\/[\w.-]+$/.test(r);
+}
+
+/** A full or abbreviated hex commit id, lower-cased; null for anything else (`HEAD`, a branch name, an empty value). */
+export function gitSha(v: unknown): string | null {
+  return typeof v === "string" && /^[0-9a-fA-F]{7,40}$/.test(v.trim()) ? v.trim().toLowerCase() : null;
+}
+
+/**
+ * Pure: the commit of the newest FINISHED deployment of an application (its production, never a pull-request preview) in Coolify's
+ * `GET /deployments/applications/{uuid}` answer (`{ count, deployments }`, newest first, or a bare list). Null when none can be named.
+ */
+export function runningCommitOf(raw: unknown): string | null {
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === "object" && Array.isArray((raw as { deployments?: unknown }).deployments) ? (raw as { deployments: unknown[] }).deployments : [];
+  const rows = list.filter((d): d is Record<string, unknown> => !!d && typeof d === "object");
+  const newest = (d: Record<string, unknown>) => (typeof d.created_at === "string" ? Date.parse(d.created_at) : NaN);
+  const finished = rows.filter((d) => d.status === "finished" && (d.pull_request_id === undefined || d.pull_request_id === null || Number(d.pull_request_id) === 0) && gitSha(d.commit));
+  finished.sort((a, b) => (newest(b) || 0) - (newest(a) || 0));
+  return finished.length ? gitSha(finished[0].commit) : null;
 }
 
 /** Whether the app actually builds from a real git repository (filters out Coolify's dockerimage placeholder). */
@@ -750,6 +774,7 @@ function mapEnv(e: CoolifyEnv): ForeignEnv {
 }
 
 function mapVolume(v: CoolifyVolume, ownerRef: string): ForeignVolume {
+  if (v.is_file) return { mountPath: v.mount_path ?? "", type: "file", ownerRef };
   const hostPath = v.host_path ?? undefined;
   return {
     name: v.name ?? undefined,
@@ -825,6 +850,9 @@ export function mapApplication(
   if (rowHas(app, "pre_deployment_command") || rowHas(app, "post_deployment_command")) sourceExtras.hooks = true;
   if (app.build_pack === "dockerfile" && (rowHas(app, "dockerfile") || nonEmpty(app.dockerfile_raw))) sourceExtras.dockerfile = true;
   const notCarried = coolifyNotCarried(app, realGit, kind);
+  // R34: a single-file mount (a config file, a credentials JSON) is kept by Coolify, not on a volume: the move names each one it does not carry
+  const fileMounts = ctx.volumes.filter((v) => v.is_file && v.mount_path).map((v) => v.mount_path as string);
+  if (fileMounts.length) notCarried.push({ field: "fileMounts", level: "warn", ...why("coolify_file_mounts", { paths: fileMounts.slice(0, 10).join(", ") + (fileMounts.length > 10 ? ", ..." : "") }) });
   const watchPaths = parseWatchPaths(app.watch_paths);
   const domainRedirect = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : undefined;
   const basicAuthUsers = coolifyBasicAuthUsers(app);
@@ -854,6 +882,9 @@ export function mapApplication(
       ? {
           url: normalizeGitUrl(app.git_repository!, app.source_type),
           branch: app.git_branch ?? undefined,
+          // R36: the commit the move builds first. Coolify's own pin when it has one (kept), else the commit its last finished deployment built
+          // (the code running now; the move releases that pin once it is done, so a later push deploys the branch again, as on Coolify)
+          ...(gitSha(app.git_commit_sha) ? { commit: gitSha(app.git_commit_sha)! } : gitSha(app.running_commit) ? { runningCommit: gitSha(app.running_commit)! } : {}),
           dockerfilePath: app.dockerfile_location ?? undefined,
           baseDirectory: app.base_directory ?? undefined,
           // `source_type` names the git source's model (4.7); older rows do not carry it and fall back to GitHub. It decides only for a
@@ -935,9 +966,10 @@ export function mapDatabase(
   const hasConfigFile = coolifyConfText(db, engine) !== undefined || (!!confField && db.presence?.[confField] === true);
   // Run options and init scripts of a database are read as presence only (they can hold a secret) and have no Tugra target yet: said out loud, never dropped quietly.
   if (rowHas(db, "custom_docker_run_options")) notCarried.push({ field: "dockerOptions", level: "warn", ...why("coolify_db_docker_options") });
-  // Coolify starts its Redis (and KeyDB) with `--appendonly yes`. A copy cannot carry it yet: a Redis with the append-only file on ignores the dump the restore copies in
-  // (verified on Redis 7.2: it starts empty), so the copy starts with the default snapshots and the move SAYS which flag is not carried, never drops it quietly.
-  if (engine === "REDIS" || engine === "KEYDB") notCarried.push({ field: "persistence", level: "warn", ...why("coolify_redis_appendonly") });
+  // Coolify starts a Redis (and KeyDB) without a custom config file as `... --requirepass <pw> --appendonly yes` (StartRedis / StartKeydb): the copy runs with the
+  // append-only file on as well, so a restart loses at most a second of writes, as on Coolify. With a config file Coolify adds no flag and the carried file decides.
+  // The restore loads the dump into such a server correctly (it turns the append-only file on only after the dump is loaded, see backup-script).
+  const appendOnly = (engine === "REDIS" || engine === "KEYDB") && !hasConfigFile;
   if (rowHas(db, "init_scripts")) notCarried.push({ field: "initScripts", level: "warn", ...why("coolify_db_init_scripts") });
   // TLS: Coolify serves it with its own CA and a per-database certificate (plus `--tls-port 6380` for the Redis family, `--require-secure-transport`
   // for MySQL / MariaDB, a `--tlsMode` for MongoDB). A copy cannot carry those files: said out loud, with what a client sees, never dropped quietly
@@ -974,6 +1006,7 @@ export function mapDatabase(
     ...(backupSchedule ? { backupSchedule } : {}),
     ...(tls ? { tls } : {}),
     ...(hasConfigFile ? { hasConfigFile: true } : {}),
+    ...(appendOnly ? { appendOnly: true } : {}),
     ...(notCarried.length ? { notCarried } : {}),
   };
 }

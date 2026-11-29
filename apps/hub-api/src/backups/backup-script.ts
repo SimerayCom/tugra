@@ -15,6 +15,7 @@ import {
   type DbSpec,
 } from "../databases/database-script";
 import { clickhouseImportRestoreLines, mongoImportRestoreLines } from "../importer/safe-db-scripts";
+import { scannedPgRestoreLines } from "./restore-scan";
 import {
   mcHostEnv,
   mcTarget,
@@ -76,9 +77,9 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // (e.g. /run/mysqld vs /var/run/mysqld) and is often absent inside the
       // container, which made the client connect to the wrong/missing socket and
       // the dump fail with an empty/garbage result.
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 ${shq(database)}`;
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 ${shq(database)}`;
     case "MARIADB":
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick -u${shq(username)} --protocol=TCP -h127.0.0.1 ${shq(database)}`;
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 ${shq(database)}`;
     case "MONGO":
       return `docker exec ${name} mongodump --username ${shq(username)} --password ${shq(password)} --authenticationDatabase admin --archive`;
     case "REDIS":
@@ -329,6 +330,75 @@ export function buildImportScript(
 // transaction structure (fail-loud, but not forced-atomic).
 type PgMode = "custom" | "sql-atomic" | "sql-loose";
 
+/**
+ * The restore of a Redis / KeyDB dump into the (running or stopped) container `name`.
+ *
+ * A graceful `docker restart` sends SIGTERM, which makes the server SAVE its CURRENT (just-wiped) dataset over the file we copied in,
+ * so the container is `docker kill`ed (no shutdown save) before the dump is copied in, and the PONG wait makes a failed boot surface.
+ *
+ * A server that runs with the append-only file ON (Coolify starts its Redis and KeyDB with `--appendonly yes`; a carried config file
+ * can say `appendonly yes`) never reads the dump at start: it loads its append-only files, or starts EMPTY when there are none. So
+ * the restore first reads the target's live persistence settings and, when the append-only file is on:
+ *  - removes the old append-only files (a seed's would otherwise win over the final dump),
+ *  - loads the dump in a throwaway server of the same image on the same volumes, with the append-only file off, no network and no
+ *    snapshot rule,
+ *  - turns the append-only file on there (`CONFIG SET appendonly yes`) and waits for the rewrite to finish, which writes the whole
+ *    dataset as the new append-only base,
+ *  - starts the real container, which loads that base, and checks it holds the same number of keys without an expiry as the dump.
+ * The copy is therefore neither empty nor downgraded to snapshots. Settings that cannot be read stop the restore (never a guess).
+ */
+function redisRestoreLines(engine: "REDIS" | "KEYDB", name: string, password: string, decoded: string): string[] {
+  const cli = engine === "KEYDB" ? "keydb-cli" : "redis-cli";
+  const server = engine === "KEYDB" ? "keydb-server" : "redis-server";
+  const tmp = `/tmp/${name}.rdb`;
+  const helper = `${name}-tugra-load`;
+  const authed = (cmd: string) => `docker exec ${name} sh -c ${shq(`${cli} -a ${shqInner(password)} --no-auth-warning ${cmd} 2>&1`)}`;
+  const waitPong = (what: string) =>
+    `ok=0; for i in $(seq 1 600); do if ${authed("PING")} | grep -q PONG; then ok=1; break; fi; sleep 1; done; [ "$ok" = 1 ] || { echo "${engine} ${what}" >&2; exit 1; }`;
+  // the count of keys without an expiry (they cannot vanish between two reads) in an `INFO keyspace` answer
+  const nonExpiring = `tr -d '\\r' | awk -F'[:=,]' '/^db[0-9]+:/{k+=$3; e+=$5} END{print k-e}'`;
+  return [
+    `trap 'rm -f ${tmp}; docker rm -f ${helper} >/dev/null 2>&1 || true' EXIT`,
+    `${decoded} > ${tmp}`,
+    `head -c5 ${tmp} | grep -q REDIS`,
+    // the target's own persistence settings, read while it runs (its data is replaced anyway)
+    `docker rm -f ${helper} >/dev/null 2>&1 || true`,
+    `docker start ${name} >/dev/null 2>&1 || true`,
+    waitPong("is not ready, so the restore cannot read its settings"),
+    // one setting's value (empty when the server does not have it); a failed read is caught by the checks below, never by `set -e` mid-way
+    `cfg() { { docker exec ${name} sh -c ${shq(`${cli} -a ${shqInner(password)} --no-auth-warning CONFIG GET "$1" 2>/dev/null`)} sh "$1" || true; } | tr -d '\\r' | sed -n 2p; }`,
+    `aof=$(cfg appendonly); dir=$(cfg dir); dbf=$(cfg dbfilename); adir=$(cfg appenddirname); afile=$(cfg appendfilename)`,
+    `case "$aof" in yes|no) ;; *) echo "tugra: ${engine} persistence settings cannot be read (CONFIG is unavailable), so the restore stops" >&2; exit 1;; esac`,
+    `case "$dir" in /*) ;; *) echo "tugra: ${engine} data directory cannot be read" >&2; exit 1;; esac`,
+    `for v in "$dir" "$dbf" "$adir" "$afile"; do case "$v" in *[!A-Za-z0-9._/-]*|*..*) echo "tugra: unexpected ${engine} persistence setting" >&2; exit 1;; esac; done`,
+    `for v in "$dbf" "$afile"; do case "$v" in ''|*/*|.) echo "tugra: unexpected ${engine} file name" >&2; exit 1;; esac; done`,
+    `case "$adir" in */*|.) echo "tugra: unexpected ${engine} append-only directory" >&2; exit 1;; esac`,
+    `docker kill ${name} >/dev/null 2>&1 || true`,
+    `docker cp ${tmp} ${name}:"$dir/$dbf"`,
+    `want=""`,
+    `if [ "$aof" = yes ]; then`,
+    `  img=$(docker inspect -f '{{.Config.Image}}' ${name})`,
+    // the old append-only files: loaded at start instead of the dump (Redis 7 keeps them in a directory, older servers in one file)
+    `  docker run --rm --network none --volumes-from ${name} --entrypoint sh "$img" -c '[ -z "$2" ] || rm -rf -- "$1/$2"; rm -f -- "$1/$3"' sh "$dir" "$adir" "$afile"`,
+    `  docker run -d --name ${helper} --network none --volumes-from ${name} "$img" ${server} --dir "$dir" --dbfilename "$dbf" --appendonly no --save '' --appendfilename "$afile" \${adir:+--appenddirname "$adir"} >/dev/null`,
+    `  ok=0; for i in $(seq 1 600); do if docker exec ${helper} ${cli} PING 2>&1 | grep -q PONG; then ok=1; break; fi; [ "$(docker inspect -f '{{.State.Running}}' ${helper} 2>/dev/null)" = true ] || break; sleep 1; done; [ "$ok" = 1 ] || { echo "${engine} could not load the dump" >&2; exit 1; }`,
+    `  docker exec ${helper} ${cli} CONFIG SET appendonly yes | grep -q OK || { echo "${engine} could not turn the append-only file on" >&2; exit 1; }`,
+    `  ok=0; for i in $(seq 1 3600); do p=$(docker exec ${helper} ${cli} INFO persistence | tr -d '\\r'); if printf '%s\\n' "$p" | grep -qx 'aof_rewrite_in_progress:0' && printf '%s\\n' "$p" | grep -qx 'aof_rewrite_scheduled:0'; then ok=1; break; fi; sleep 1; done`,
+    `  [ "$ok" = 1 ] && printf '%s\\n' "$p" | grep -qx 'aof_enabled:1' && printf '%s\\n' "$p" | grep -qx 'aof_last_bgrewrite_status:ok' || { echo "${engine} could not write the append-only file" >&2; exit 1; }`,
+    `  want=$(docker exec ${helper} ${cli} INFO keyspace | ${nonExpiring})`,
+    `  docker exec ${helper} ${cli} SHUTDOWN NOSAVE >/dev/null 2>&1 || true`,
+    `  docker wait ${helper} >/dev/null 2>&1 || true`,
+    `  docker rm -f ${helper} >/dev/null 2>&1 || true`,
+    `fi`,
+    `docker start ${name}`,
+    waitPong("did not become ready after restore"),
+    `if [ -n "$want" ]; then`,
+    `  got=$(${authed("INFO keyspace")} | ${nonExpiring}); [ "$got" = "$want" ] || { echo "${engine} holds $got keys without expiry after the restore, the dump holds $want" >&2; exit 1; }`,
+    `  [ "$(cfg appendonly)" = yes ] || { echo "${engine} does not run with the append-only file after the restore" >&2; exit 1; }`,
+    `fi`,
+  ];
+}
+
 /** Shared: pipe an arbitrary source command through optional gpg/gunzip into the engine's restore client.
  *  `importMode` loads a FOREIGN dump (migrate-in / URL import) rather than one of Tugra's own backups, so it
  *  hardens two engines against another installation's artifacts — see the per-engine notes below. It defaults
@@ -359,6 +429,12 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
             : // external SQL (import) → fail-loud only; its own transaction
               // structure may forbid a single wrapping transaction.
               `psql -v ON_ERROR_STOP=1 -U ${shq(username)} -d ${shq(database)}`;
+      if (opts.importMode && pgMode !== "sql-atomic") {
+        // R37: a foreign dump is restored as the superuser, so it is read as SQL and inspected on its way in (see restore-scan.ts)
+        const psql = `docker exec -i -e PGPASSWORD=${shq(password)} ${name} psql${pgMode === "custom" ? " -X -q -o /dev/null" : ""} -v ON_ERROR_STOP=1 -U ${shq(username)} -d ${shq(database)}`;
+        lines.push(...scannedPgRestoreLines(decoded, name, psql, pgMode === "custom", shq));
+        break;
+      }
       lines.push(`${decoded} | docker exec -i -e PGPASSWORD=${shq(password)} ${name} ${pg}`);
       break;
     }
@@ -375,7 +451,10 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
       // via credentialEnv) so DEFINER/SQL-SECURITY and privilege gaps in another installation's views, triggers
       // and routines don't abort the restore. Tugra's own restores stay as the app user (byte-identical).
       const restoreUser = opts.importMode ? "root" : username;
-      lines.push(`${decoded} | docker exec -i -e MYSQL_PWD=${shq(password)} ${name} ${client} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
+      // R37: --binary-mode turns off every client command of the dump (`\!` / `system` run a shell in the container) except DELIMITER and
+      // charset, in MySQL and MariaDB alike. A mysqldump / mariadb-dump file needs none of them, so its restore is unchanged.
+      const clientMode = opts.importMode ? " --binary-mode" : "";
+      lines.push(`${decoded} | docker exec -i -e MYSQL_PWD=${shq(password)} ${name} ${client}${clientMode} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
       break;
     }
     case "MONGO": {
@@ -396,25 +475,9 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
       break;
     }
     case "REDIS":
-    case "KEYDB": {
-      // A graceful `docker restart` sends SIGTERM, which makes redis/keydb SAVE its CURRENT (just-wiped)
-      // dataset to /data/dump.rdb on shutdown — clobbering the file we copied in, so the restore silently
-      // produced an empty DB. Fix: validate the RDB signature, then `docker kill` (SIGKILL → no shutdown
-      // save) while the container is stopped, copy the dump in, `docker start` (boots and loads dump.rdb),
-      // and wait for PONG so a failed boot surfaces instead of looking like success.
-      const cli = db.engine === "KEYDB" ? "keydb-cli" : "redis-cli";
-      const tmp = `/tmp/${name}.rdb`;
-      lines.push(`trap 'rm -f ${tmp}' EXIT`);
-      lines.push(`${decoded} > ${tmp}`);
-      lines.push(`head -c5 ${tmp} | grep -q REDIS`);
-      lines.push(`docker kill ${name} >/dev/null 2>&1 || true`);
-      lines.push(`docker cp ${tmp} ${name}:/data/dump.rdb`);
-      lines.push(`docker start ${name}`);
-      lines.push(
-        `ok=0; for i in $(seq 1 60); do if docker exec ${name} sh -c ${shq(`${cli} -a ${shqInner(password)} --no-auth-warning PING 2>&1`)} | grep -q PONG; then ok=1; break; fi; sleep 1; done; [ "$ok" = 1 ] || { echo "${db.engine} did not become ready after restore" >&2; exit 1; }`,
-      );
+    case "KEYDB":
+      lines.push(...redisRestoreLines(db.engine, name, password, decoded));
       break;
-    }
     case "DRAGONFLY": {
       // DFLY LOAD does FlushAll-then-load, so VALIDATE the RDB signature FIRST — an obviously corrupt/wrong
       // file must not wipe the live dataset before we even try to load it. We do NOT rely on redis-cli's `-e`

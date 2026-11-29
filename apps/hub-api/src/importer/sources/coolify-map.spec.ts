@@ -26,7 +26,9 @@ import {
 } from "./coolify-map";
 import { isSensitiveVisible } from "./coolify-sensitive";
 import { planImport } from "../import-planner";
-import { foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig } from "../apply-map";
+import { foreignAppToCreateInput, foreignAppToIngressPlan, foreignAppToPostCreateConfig, foreignAppToVolumes } from "../apply-map";
+import { extractAppVolumes } from "./coolify.source";
+import { gitSha, runningCommitOf } from "./coolify-map";
 
 describe("normalizeGitUrl", () => {
   it("normalizes a bare owner/repo (Coolify GitHub-App form) to a clone URL", () => {
@@ -553,16 +555,30 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect("hasConfigFile" in mapDatabase({ uuid: "c", database_type: "standalone-clickhouse", image: "clickhouse/clickhouse-server:24", postgres_conf: "x" } as never, { volumes: [] })).toBe(false);
   });
 
+  it("R31: a Redis / KeyDB without a config file runs with --appendonly yes on Coolify, and the copy is told to keep it (no 'not carried' row)", () => {
+    for (const row of [
+      { uuid: "r2", name: "queue", database_type: "standalone-redis", image: "redis:7.2" },
+      { uuid: "k2", name: "kv", image: "eqalpha/keydb:x86_64_v6.3.4" },
+    ]) {
+      const m = mapDatabase(row as never, { volumes: [] });
+      expect([row.uuid, m.appendOnly]).toEqual([row.uuid, true]);
+      expect((m.notCarried ?? []).map((n) => n.field)).not.toContain("persistence");
+    }
+    // other engines never get it
+    expect(mapDatabase({ uuid: "p", database_type: "standalone-postgresql", image: "postgres:16" } as never, { volumes: [] }).appendOnly).toBeUndefined();
+  });
+
   it("a custom redis.conf is carried (a presence marker only, no warning) and its text never enters the fleet or the plan", () => {
     const db = { uuid: "r1", name: "cache", database_type: "standalone-redis", image: "redis:7", redis_conf: "maxmemory 2gb\nrequirepass SUPERSECRET" };
     const mapped = mapDatabase(db, { volumes: [] });
     expect(mapped.hasConfigFile).toBe(true);
-    // the conf is carried without a warning; the only note is the append-only file Coolify's command turns on and a copy does not
-    expect(mapped.notCarried).toEqual([expect.objectContaining({ field: "persistence", level: "warn", reasonCode: "coolify_redis_appendonly" })]);
+    // the conf is carried without a warning, and it decides the append-only file (Coolify adds no flag beside a config file)
+    expect(mapped.notCarried).toBeUndefined();
+    expect(mapped.appendOnly).toBeUndefined();
     expect(JSON.stringify(mapped)).not.toMatch(/SUPERSECRET|maxmemory/);
     const plan = planImport({ servers: [], apps: [], databases: [mapped], services: [], volumes: [], sharedEnv: [], warnings: [] }, { sourceKind: "coolify" });
     expect(plan.items[0].risks).toContainEqual(expect.objectContaining({ level: "info", code: "db.configFile" }));
-    expect(plan.items[0].risks.filter((r) => r.level === "warn" || r.level === "blocker").map((r) => r.code)).toEqual(["db.notCarried.persistence"]);
+    expect(plan.items[0].risks.filter((r) => r.level === "warn" || r.level === "blocker").map((r) => r.code)).toEqual([]);
     expect(JSON.stringify(plan)).not.toMatch(/SUPERSECRET|maxmemory/);
     expect("hasConfigFile" in mapDatabase({ ...db, redis_conf: "" }, { volumes: [] })).toBe(false);
     expect("hasConfigFile" in mapDatabase({ ...db, database_type: "standalone-postgresql", image: "postgres:17", redis_conf: "x" }, { volumes: [] })).toBe(false);
@@ -828,7 +844,7 @@ describe("Valkey databases (R12, standalone-redis on valkey/valkey)", () => {
 
   it("says so in the plan (info row, no blocker) and still carries a custom redis.conf", () => {
     const m = mapDatabase({ ...valkey, redis_conf: "maxmemory 1gb" }, { volumes: [] });
-    expect(m.notCarried).toEqual([expect.objectContaining({ field: "engineFamily", level: "info", reasonCode: "coolify_valkey" }), expect.objectContaining({ field: "persistence", level: "warn", reasonCode: "coolify_redis_appendonly" })]);
+    expect(m.notCarried).toEqual([expect.objectContaining({ field: "engineFamily", level: "info", reasonCode: "coolify_valkey" })]);
     expect(m.hasConfigFile).toBe(true);
     const plan = planImport({ servers: [], apps: [], databases: [m], services: [], volumes: [], sharedEnv: [], warnings: [] }, { sourceKind: "coolify" });
     expect(plan.items[0].risks.filter((r) => r.level === "blocker")).toEqual([]);
@@ -838,8 +854,9 @@ describe("Valkey databases (R12, standalone-redis on valkey/valkey)", () => {
   it("a Redis image keeps its version and gets no Valkey note", () => {
     const m = mapDatabase({ uuid: "r", database_type: "standalone-redis", image: "redis:7.2" }, { volumes: [] });
     expect(m).toMatchObject({ engine: "REDIS", version: "7.2" });
-    // no Valkey note; the append-only file Coolify turns on is still named as not carried
-    expect(m.notCarried?.map((n) => n.field)).toEqual(["persistence"]);
+    // no Valkey note, and the append-only file Coolify turns on is carried
+    expect(m.notCarried).toBeUndefined();
+    expect(m.appendOnly).toBe(true);
   });
 });
 
@@ -867,5 +884,82 @@ describe("custom container name prefix", () => {
     expect(mapApplication({ ...base, settings: { custom_container_name_prefix: "shop" } }, { envs: [], volumes: [] }).containerPrefix).toBe("shop");
     expect(mapApplication(base, { envs: [], volumes: [] })).not.toHaveProperty("containerPrefix");
     expect(mapApplication(base, { envs: [], volumes: [] }).sourceRef).toBe(U);
+  });
+});
+
+describe("R34: an application's Coolify file mounts", () => {
+  const storages = {
+    persistent_storages: [{ name: "uploads", mount_path: "/app/uploads", host_path: null }],
+    file_storages: [
+      { fs_path: "/data/coolify/applications/app-f/nginx.conf", mount_path: "/etc/nginx/conf.d/default.conf", is_directory: false, content: "server { listen 80; } # SECRET-TEXT" },
+      { fs_path: "/data/coolify/applications/app-f/media", mount_path: "/app/media", is_directory: true, content: null },
+    ],
+  };
+
+  it("a directory mount is carried as the bind it is (its files are copied with the data); a single file is named, never its text", () => {
+    const vols = extractAppVolumes(storages);
+    expect(vols).toEqual([
+      { name: "uploads", mount_path: "/app/uploads", host_path: null },
+      { name: null, mount_path: "/etc/nginx/conf.d/default.conf", host_path: null, is_file: true },
+      { name: null, mount_path: "/app/media", host_path: "/data/coolify/applications/app-f/media" },
+    ]);
+    const app = mapApplication({ uuid: "app-f", name: "web", build_pack: "dockerimage", docker_registry_image_name: "nginx", docker_registry_image_tag: "1" }, { envs: [], volumes: vols, serverRef: "srv-a" });
+    expect(app.volumes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "bind", hostPath: "/data/coolify/applications/app-f/media", mountPath: "/app/media" }),
+        expect.objectContaining({ type: "file", mountPath: "/etc/nginx/conf.d/default.conf" }),
+      ]),
+    );
+    expect(app.notCarried).toContainEqual(expect.objectContaining({ field: "fileMounts", level: "warn", reasonCode: "coolify_file_mounts", reasonParams: { paths: "/etc/nginx/conf.d/default.conf" } }));
+    expect(JSON.stringify(app)).not.toContain("SECRET-TEXT");
+    // the directory becomes a volume of the app (data copied), the file is listed as not carried (never a silent drop)
+    const mapped = foreignAppToVolumes(app);
+    expect(mapped.volumes.map((v) => v.path).sort()).toEqual(["/app/media", "/app/uploads"]);
+    expect(mapped.skipped).toEqual([{ mountPath: "/etc/nginx/conf.d/default.conf", reason: "file-mount" }]);
+  });
+
+  it("an app with no file mounts has no row", () => {
+    const app = mapApplication({ uuid: "a", name: "x", build_pack: "dockerimage", docker_registry_image_name: "nginx" }, { envs: [], volumes: extractAppVolumes({ persistent_storages: [], file_storages: [] }), serverRef: "s" });
+    expect((app.notCarried ?? []).map((n) => n.field)).not.toContain("fileMounts");
+  });
+});
+
+describe("R36: a git app is first built from the commit Coolify runs", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const older = "fedcba9876543210fedcba9876543210fedcba98";
+  it("takes the newest FINISHED production deployment's commit (never a preview, a failed or a running one)", () => {
+    expect(
+      runningCommitOf({
+        count: 4,
+        deployments: [
+          { status: "in_progress", commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", pull_request_id: 0, created_at: "2026-11-28T10:00:00Z" },
+          { status: "finished", commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", pull_request_id: 12, created_at: "2026-11-28T09:00:00Z" },
+          { status: "failed", commit: "cccccccccccccccccccccccccccccccccccccccc", pull_request_id: 0, created_at: "2026-11-28T08:00:00Z" },
+          { status: "finished", commit: older, pull_request_id: 0, created_at: "2026-11-01T08:00:00Z" },
+          { status: "finished", commit: sha.toUpperCase(), pull_request_id: 0, created_at: "2026-11-27T08:00:00Z" },
+        ],
+      }),
+    ).toBe(sha);
+    expect(runningCommitOf([{ status: "finished", commit: "HEAD", pull_request_id: 0 }])).toBeNull();
+    expect(runningCommitOf({ message: "nope" })).toBeNull();
+    expect(gitSha("HEAD")).toBeNull();
+  });
+
+  it("the running commit (or Coolify's own pin) rides on the app's git source, and stays out of the plan and its hash", () => {
+    const row = { uuid: "app-g", name: "api", build_pack: "nixpacks", git_repository: "https://github.com/o/api.git", git_branch: "main" };
+    const plain = mapApplication(row, { envs: [], volumes: [], serverRef: "s" });
+    const running = mapApplication({ ...row, running_commit: sha }, { envs: [], volumes: [], serverRef: "s" });
+    const pinned = mapApplication({ ...row, git_commit_sha: older, running_commit: sha }, { envs: [], volumes: [], serverRef: "s" });
+    expect(plain.git?.runningCommit).toBeUndefined();
+    expect(running.git).toMatchObject({ runningCommit: sha });
+    expect(running.git?.commit).toBeUndefined();
+    // Coolify's own pin wins and is kept for good
+    expect(pinned.git).toMatchObject({ commit: older });
+    expect(pinned.git?.runningCommit).toBeUndefined();
+    const fleet = (a: ReturnType<typeof mapApplication>) => ({ servers: [], apps: [a], databases: [], services: [], volumes: [], sharedEnv: [], warnings: [] });
+    const h = planImport(fleet(plain), { sourceKind: "coolify" }).planHash;
+    expect(planImport(fleet(running), { sourceKind: "coolify" }).planHash).toBe(h);
+    expect(planImport(fleet(pinned), { sourceKind: "coolify" }).planHash).toBe(h);
+    expect(JSON.stringify(planImport(fleet(running), { sourceKind: "coolify" }).items)).not.toContain(sha);
   });
 });

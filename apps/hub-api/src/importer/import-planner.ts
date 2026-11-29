@@ -201,11 +201,17 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
     const declaredSome = !mappedVolumes || mappedVolumes.volumes.length > 0;
     if (declaredSome && appVolumes.some((v) => v.type === "bind")) risks.push({ level: "warn", code: "app.volume.bind", message: bindVolumeMessage(volumesCarried) });
     if (declaredSome && appVolumes.some((v) => v.type === "named")) risks.push({ level: "warn", code: "app.volume.named", message: namedVolumeMessage(volumesCarried) });
-    if (mappedVolumes && mappedVolumes.skipped.length) {
+    // R34: a single-file mount is its own row (a migration run holds Start on it); the other skips keep the generic one
+    const skippedOther = mappedVolumes ? mappedVolumes.skipped.filter((s) => s.reason !== "file-mount") : [];
+    if (skippedOther.length) {
       // sort() so the hash stays independent of the source's mount discovery order (planHash invariant).
-      const reasons = [...new Set(mappedVolumes.skipped.map((s) => s.reason))].sort().join(", ");
-      risks.push({ level: "warn", code: "app.volume.skipped", message: `${mappedVolumes.skipped.length} mount(s) not declared (${reasons}) — recreate them on the target manually if needed` });
+      const reasons = [...new Set(skippedOther.map((s) => s.reason))].sort().join(", ");
+      risks.push({ level: "warn", code: "app.volume.skipped", message: `${skippedOther.length} mount(s) not declared (${reasons}) — recreate them on the target manually if needed` });
     }
+  }
+  const fileMounts = [...new Set(appVolumes.filter((v) => v.type === "file" && v.mountPath).map((v) => v.mountPath as string))].sort();
+  if (!volumesCarried && fileMounts.length) {
+    risks.push({ level: "warn", code: APP_FILE_MOUNT_RISK, message: `${fileMounts.length} single-file mount(s) are kept by the source as text and are not carried (${fileMounts.slice(0, 10).join(", ")}${fileMounts.length > 10 ? ", ..." : ""}) — add each file to the Tugra app before it goes live` });
   }
   if (build.source === "COMPOSE") {
     const gitCompose = !!app.git?.url && !app.composeFile;
@@ -245,7 +251,9 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
       source: build.source,
       buildType: build.buildType ?? null,
       image: app.image ?? null,
-      git: app.git ?? null,
+      // the commit fields stay out of the plan (and its hash): the running commit changes with every deploy at the source, and a plan bound by a run
+      // must read the same until the source's configuration changes
+      git: app.git ? gitOfPlan(app.git) : null,
       domain: domains.find((d) => d.primary)?.host ?? domains[0]?.host ?? null,
       ports: app.ports ?? [],
       envCount: (app.env ?? []).length, // count only — values are never in the plan
@@ -260,12 +268,20 @@ function planApp(app: ForeignApp, dbByRef: Map<string, ForeignDb>, svcByRef: Map
   };
 }
 
+/** An app's git source as the plan shows it: everything but the commit the move builds first. */
+function gitOfPlan(g: NonNullable<ForeignApp["git"]>): Omit<NonNullable<ForeignApp["git"]>, "commit" | "runningCommit"> {
+  const { commit: _c, runningCommit: _r, ...rest } = g;
+  return rest;
+}
+
 /** Env risk codes. `unresolved` and `key.invalid` are ACKABLE blockers (see ImportApplySchema.acks); `tokenReadOnly` and `consentRequired` never are. */
 export const ENV_RISK_UNRESOLVED = "app.env.unresolved";
 export const ENV_RISK_INVALID = "app.env.key.invalid";
 export const ENV_RISK_TOKEN_READ_ONLY = "app.env.tokenReadOnly";
 export const ENV_RISK_CONSENT_REQUIRED = "app.env.consentRequired";
 export const ENV_RISK_PREVIEW = "app.env.preview";
+/** R34: an app mounts single files its source keeps as text (a config file, a credentials file); the copy does not carry them. */
+export const APP_FILE_MOUNT_RISK = "app.volume.file";
 export const ACKABLE_RISK_CODES: readonly string[] = [ENV_RISK_UNRESOLVED, ENV_RISK_INVALID];
 const ENV_LIST_CAP = 40;
 

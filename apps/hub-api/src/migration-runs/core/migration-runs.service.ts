@@ -86,6 +86,7 @@ import { RUN_HINTS, type RunHint, type RunHintStore } from "../steps/import/base
 import { servicePinKey } from "../steps/import/baseline/image-pins";
 import { openWarnings } from "./dry-run-warnings";
 import { INVENTORY_ATTEST } from "../steps/data/inventory/cross-check";
+import { OTHER_DBS_ATTEST, ROLES_ATTEST } from "../steps/data/data-logic";
 import { TICK_GAP_CHECK, TICK_GAP_GATE_CHECK, tickGapNote } from "../steps/data/tick-gap";
 import { HOST_REPORT_PORT, HostCommandError, RUN_HOST_COMMANDS, type HostReportPort, type RunHostCommandPort } from "../steps/data/inventory/inventory-contract";
 import { ServerHasLiveRunError, type EventRow, type RunRow, type RunStore, type StepRow } from "./run-store";
@@ -762,8 +763,8 @@ export class MigrationRunsService implements MigrationRunsFacade {
     const step = this.stepOf(rows, key);
     const wait = step.wait ? (stripSince(step.wait as object) as WaitSpec) : null;
     if (step.status !== "WAITING_OPERATOR" || !wait || wait.kind !== "operator" || !wait.attest?.includes(body.checkId)) throw bad("attest-not-allowed");
-    if ((Object.values(INVENTORY_ATTEST) as string[]).includes(body.checkId)) {
-      // an inventory attestation settles ONE finding: its subject must be a blocking finding of the stored gate, or it would be accepted and settle nothing
+    if ((Object.values(INVENTORY_ATTEST) as string[]).includes(body.checkId) || body.checkId === OTHER_DBS_ATTEST || body.checkId === ROLES_ATTEST) {
+      // an inventory (or a server's other databases) attestation settles ONE finding: its subject must be a blocking finding of the stored gate, or it would be accepted and settle nothing
       const checks = (step.gate as GateResult | null)?.checks ?? [];
       if (!body.subject || !checks.some((c) => c.subject === body.subject && c.attestable?.includes(body.checkId))) throw bad("attest-subject-invalid");
       if (body.checkId === INVENTORY_ATTEST.mapped && !body.note) throw bad("attest-note-required"); // names the plan item the container IS

@@ -1,9 +1,9 @@
 import { CONTROL_ERROR_CODES, ControlError, CoolifyControl, coolifyRefOf, parseCoolifyStatus, type ControlTransportResponse, type CoolifyControlTransport } from "./coolify-control";
 
 class FakeTransport implements CoolifyControlTransport {
-  calls: Array<{ method: string; path: string; body?: Record<string, boolean> }> = [];
+  calls: Array<{ method: string; path: string; body?: Record<string, string | boolean> }> = [];
   constructor(private readonly answer: (method: string, path: string) => ControlTransportResponse) {}
-  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, boolean>): Promise<ControlTransportResponse> {
+  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, string | boolean>): Promise<ControlTransportResponse> {
     this.calls.push({ method, path, ...(body ? { body } : {}) });
     return this.answer(method, path);
   }
@@ -35,6 +35,37 @@ describe("the settings an in-place takeover switches off", () => {
     await expect(c403.setAutoDeploy("abc", false)).rejects.toMatchObject({ code: "forbidden", message: "forbidden" });
     const c404 = new CoolifyControl(new FakeTransport(() => ({ status: 404, body: null })));
     await expect(c404.scheduledTasks("application", "abc")).rejects.toMatchObject({ code: "not-found" });
+  });
+});
+
+describe("R28: an application's auto-deploy", () => {
+  it("is read from its settings and switched with a PATCH", async () => {
+    const t = new FakeTransport((m) => ({ status: 200, body: m === "GET" ? { status: "running", settings: { is_auto_deploy_enabled: true } } : {} }));
+    const c = new CoolifyControl(t);
+    expect(await c.autoDeploy("abc")).toBe(true);
+    await c.setAutoDeploy("abc", false);
+    expect(t.calls).toEqual([{ method: "GET", path: "/applications/abc" }, { method: "PATCH", path: "/applications/abc", body: { is_auto_deploy_enabled: false } }]);
+    expect(await new CoolifyControl(new FakeTransport(() => ({ status: 200, body: { status: "running" } }))).autoDeploy("abc")).toBeNull();
+    await expect(new CoolifyControl(new FakeTransport(() => ({ status: 403, body: null }))).setAutoDeploy("abc", false)).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
+describe("R39: the commit an application runs, and its restart at that commit", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  it("reads the last finished deployment's commit", async () => {
+    const t = new FakeTransport(() => ({ status: 200, body: [{ status: "failed", commit: "f".repeat(40), created_at: "2026-11-02" }, { status: "finished", commit: SHA, created_at: "2026-11-01" }] }));
+    expect(await new CoolifyControl(t).runningCommit("abc")).toBe(SHA);
+    expect(t.calls).toEqual([{ method: "GET", path: "/deployments/applications/abc?skip=0&take=20" }]);
+  });
+  it("starts the application at the commit through Coolify's rollback, and says not-found when the call does not exist", async () => {
+    const ok = new FakeTransport(() => ({ status: 200, body: { message: "queued" } }));
+    await new CoolifyControl(ok).rollback("abc", SHA);
+    expect(ok.calls).toEqual([{ method: "POST", path: "/applications/abc/rollback", body: { commit: SHA } }]);
+    for (const status of [404, 405]) {
+      await expect(new CoolifyControl(new FakeTransport(() => ({ status, body: null }))).rollback("abc", SHA)).rejects.toMatchObject({ code: "not-found" });
+    }
+    await expect(new CoolifyControl(ok).rollback("abc", "main; rm -rf /")).rejects.toMatchObject({ code: "rejected" });
+    await expect(new CoolifyControl(ok).rollback("../x", SHA)).rejects.toMatchObject({ code: "rejected" });
   });
 });
 

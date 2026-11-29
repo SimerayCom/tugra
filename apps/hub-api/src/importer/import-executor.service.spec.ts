@@ -44,7 +44,7 @@ function harness(over: { session?: Record<string, unknown>; dbConfigFile?: (ref:
       update: jest.fn().mockResolvedValue({}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }), // claim succeeds
     },
-    application: { findMany: jest.fn().mockResolvedValue((over.liveAppIds ?? []).map((id) => ({ id }))) },
+    application: { findMany: jest.fn().mockResolvedValue((over.liveAppIds ?? []).map((id) => ({ id }))), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     database: {
       findMany: jest.fn().mockResolvedValue((over.liveDbIds ?? []).map((id) => ({ id }))),
       findFirst: jest.fn().mockImplementation(async ({ where }: { where: { hostPort: number } }) => ((over.takenHostPorts ?? []).includes(where.hostPort) ? { id: "db-other" } : null)),
@@ -407,6 +407,26 @@ describe("ImportExecutorService.resolveGitSourceId — repo-visibility link poli
     const done = writes.map((c) => c[0].data).find((d: { status?: string }) => d.status === "DONE");
     expect(done.result.git).toEqual({ status: "linked", sourceName: "My App" });
     expect(done.output).toBe('git: linked to "My App"');
+  });
+
+  it("R36: a git app's builds are pinned to the commit the source runs, recorded for release after the move; Coolify's own pin is kept for good", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    for (const [git, release] of [[{ url: "https://github.com/o/r.git", runningCommit: sha }, true], [{ url: "https://github.com/o/r.git", commit: sha }, false]] as const) {
+      const base = fleet();
+      const f = { ...base, databases: [], apps: [{ ...base.apps[0], git }] };
+      const h = harness({ fleet: f });
+      await h.svc.apply("user-1", input(f));
+      await flush();
+      expect(h.prisma.application.updateMany).toHaveBeenCalledWith({ where: { id: "app-new", source: { in: ["GIT", "COMPOSE"] }, gitUrl: { not: null } }, data: { gitCommit: sha } });
+      const done = h.prisma.bulkTask.update.mock.calls.map((c) => c[0].data).find((d: { resourceType?: string }) => d.resourceType === "application");
+      expect(done.result.commitPin).toEqual({ commit: sha, release });
+      expect(done.output).toContain("0123456789ab");
+    }
+    // no commit known: nothing pinned, nothing recorded
+    const h = harness();
+    await h.svc.apply("user-1", input());
+    await flush();
+    expect(h.prisma.application.updateMany).not.toHaveBeenCalled();
   });
 
   it("end-to-end: an app the resolver could not link stays unlinked and the task says so loudly", async () => {
