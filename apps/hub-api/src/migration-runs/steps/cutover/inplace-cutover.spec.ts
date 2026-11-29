@@ -27,7 +27,7 @@ function build() {
     runVerify: jest.fn(async (..._a: unknown[]) => swapped),
     runGiveBack: jest.fn(async (..._a: unknown[]) => st({ status: "GIVEN_BACK" })),
   };
-  const world = { createSwap: jest.fn(async () => ({ state: "PLANNED" })), setSwapState: jest.fn(async () => undefined) };
+  const world = { createSwap: jest.fn(async () => ({ state: "PLANNED" })), setSwapState: jest.fn(async () => undefined), hubPublicUrl: () => "https://hub.example.test" };
   const h = new InPlaceCutover(port as never, world as never);
   const run = { ...makeRun({ topology: "swap-proxy", mode: "takeover" }), inPlace: true };
   const approved = { VERIFY: { status: "PASSED" as const, approval: { byUserId: "u1", at: "2026-11-28T10:00:00.000Z", boundHash: "x", acks: [], confirmedName: "edge", acceptDataRisk: false, expiresAt: null } } };
@@ -238,7 +238,7 @@ describe("CUTOVER of an in-place run: a takeover planned before apps with no dom
   });
 });
 
-describe("CUTOVER of an in-place run: the carried jobs start with the ports", () => {
+describe("CUTOVER of an in-place run: the carried jobs start once the swap is verified", () => {
   const withSettings = () => {
     const t = build();
     const importPort = { releaseHeldSettings: jest.fn(async () => ({ tasks: 2, backups: 1, failed: 0 })), reholdSettings: jest.fn(async () => ({ tasks: 2, backups: 1, failed: 0 })) };
@@ -246,18 +246,48 @@ describe("CUTOVER of an in-place run: the carried jobs start with the ports", ()
     return { ...t, h, importPort };
   };
 
-  it("switches the held tasks and backups on once the swap is made, once", async () => {
+  const verified = st({ status: "VERIFIED", verified: true, items: [{ ...base.items[0], domains: [{ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "issued" }] }] });
+
+  it("not at the bare swap: the domain, certificate and database checks have not passed yet", async () => {
     const t = withSettings();
-    const { ctx, events, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
-    await t.h.act(ctx, obsOf(base));
+    const { ctx, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await expect(t.h.act(ctx, obsOf(base))).resolves.toMatchObject({ outcome: "continue" });
     expect(t.port.runSwap).toHaveBeenCalledTimes(1);
+    expect(t.importPort.releaseHeldSettings).not.toHaveBeenCalled();
+    expect(comp.inPlaceSettingsReleased).toBeUndefined();
+  });
+
+  it("switches the held tasks and backups on once the swap is verified, once", async () => {
+    const t = withSettings();
+    t.port.runVerify.mockResolvedValueOnce(verified);
+    const { ctx, events, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.approved, CUTOVER: { compensation: { inPlaceSwapAt: "2026-11-28T10:00:00.000Z" } } } });
+    await expect(t.h.act(ctx, obsOf(swapped))).resolves.toMatchObject({ outcome: "done" });
     expect(t.importPort.releaseHeldSettings).toHaveBeenCalledWith("user1", "op1");
     expect(events.find((e) => e.code === "release.settings-on")?.params).toEqual({ tasks: 2, backups: 1 });
     expect(comp.inPlaceSettingsReleased).toBe(true);
-    // the next poll does not switch again
+    // the next drive does not switch again
     const again = makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.approved, CUTOVER: { compensation: { ...comp } } } });
-    await t.h.act(again.ctx, obsOf(swapped));
+    await t.h.act(again.ctx, obsOf(verified));
     expect(t.importPort.releaseHeldSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("a verify that put the swap back by itself switches released jobs off again", async () => {
+    const t = withSettings();
+    t.port.runVerify.mockResolvedValueOnce(st({ status: "FAILED", failureCode: "swap_start_failed" }));
+    const { ctx, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.approved, CUTOVER: { compensation: { inPlaceSwapAt: "2026-11-28T10:00:00.000Z", inPlaceSettingsReleased: true } } } });
+    await expect(t.h.act(ctx, obsOf(swapped))).rejects.toBeInstanceOf(StepFailure);
+    expect(t.importPort.reholdSettings).toHaveBeenCalledWith("user1", "op1");
+    expect(comp.inPlaceSettingsReleased).toBe(false);
+  });
+
+  it("a put-back seen on the next drive (given back, or failed) switches released jobs off again", async () => {
+    for (const back of [st({ status: "GIVEN_BACK" }), st({ status: "FAILED", failureCode: "swap_start_failed" })]) {
+      const t = withSettings();
+      const { ctx, comp } = makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.approved, CUTOVER: { compensation: { inPlaceSettingsReleased: true } } } });
+      await expect(t.h.act(ctx, obsOf(back))).rejects.toBeInstanceOf(StepFailure);
+      expect(t.importPort.reholdSettings).toHaveBeenCalledTimes(1);
+      expect(comp.inPlaceSettingsReleased).toBe(false);
+    }
   });
 
   it("never before the swap: a swap that failed and was put back releases nothing", async () => {
@@ -272,5 +302,22 @@ describe("CUTOVER of an in-place run: the carried jobs start with the ports", ()
     const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
     await expect(t.h.compensate(ctx, "reverse")).resolves.toMatchObject({ outcome: "done" });
     expect(t.importPort.reholdSettings).toHaveBeenCalledWith("user1", "op1");
+  });
+});
+
+describe("CUTOVER of an in-place run: which push path is live, per git app", () => {
+  it("the post gate warns per taken-over git app that its pushes still reach Coolify, with the shared Tugra webhook when there is one", () => {
+    const t = build();
+    const verified = st({ status: "VERIFIED", verified: true, items: [{ ...base.items[0], domains: [{ host: "web.example.com", tempCheck: "ok", finalCheck: "ok", cert: "issued" }] }] });
+    const webhooks = [
+      { appId: "a1", name: "web", kind: "github-app" as const, repo: "example.test/org/web", sourceId: "src1", autoDeploy: true },
+      { appId: "a2", name: "api", kind: "deploy-token" as const, repo: "example.test/org/api", sourceId: null, autoDeploy: false },
+    ];
+    const g = t.h.postGate({ ...obsOf(verified), webhooks });
+    expect(g.passed).toBe(true);
+    expect(g.checks.filter((c) => c.id === "cutover.webhook").map((c) => [c.subject, c.status, c.code, c.params])).toEqual([
+      ["web", "warn", "cutover.webhook-repoint-inplace", { repo: "example.test/org/web", autoDeploy: true, url: "https://hub.example.test/webhooks/github/src1" }],
+      ["api", "warn", "cutover.webhook-repoint-app-inplace", { repo: "example.test/org/api", autoDeploy: false }],
+    ]);
   });
 });

@@ -51,6 +51,7 @@ import {
   approvalValid,
   capHosts,
   chk,
+  webhookRepointChecks,
   compDate,
   compString,
   compStrings,
@@ -228,6 +229,12 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
       // an in-place takeover has no DNS flip, no holds and no probe of its own here: the takeover carries them and the swap record mirrors it
       obs.inPlace = await inPlace.state(ctx);
       obs.swap = await this.world.getSwap(run.id, run.targetServerId);
+      // the ports are Tugra's: the taken-over git apps' pushes still reach Coolify's webhook (named per app on the gate, said once as an event)
+      if (obs.inPlace && (obs.inPlace.status === "SWAPPED" || obs.inPlace.status === "VERIFIED")) {
+        const taken = new Set(obs.inPlace.items.filter((i) => !i.skipped).map((i) => i.itemRef));
+        obs.webhooks = await this.world.gitWebhookApps(apps.filter((a) => !!a.itemRef && taken.has(a.itemRef)).map((a) => a.appId));
+        await this.emitWebhookGuidance(ctx, obs, true);
+      }
       return obs;
     }
     await this.observeHolds(ctx, obs);
@@ -715,10 +722,11 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
    * points now (the guidance is a gate warning per app too). Said from `observe`, because the step usually passes on its post
    * gate without another `act`; the stored marker keeps it to once across ticks and hub restarts.
    */
-  private async emitWebhookGuidance(ctx: StepContext, obs: CutoverObs): Promise<void> {
+  private async emitWebhookGuidance(ctx: StepContext, obs: CutoverObs, inPlace = false): Promise<void> {
     if (obs.webhooks.length === 0 || ctx.dryRun || this.webhookGuided.has(ctx.run.id) || compString(ctx.step.compensation, "webhooksAt")) return;
-    if (obs.entries.some((e) => e.state === "SWITCHING" || e.state === "SWITCHED" || e.state === "VERIFY_FAILED") || obs.flipRun?.status === "running") return;
-    if (obs.entries.some((e) => e.state === "READY" && !obs.holds.has(e.hostname))) return;
+    // an in-place takeover moves no DNS: the swap having been made is the moment (the caller checks it)
+    if (!inPlace && (obs.entries.some((e) => e.state === "SWITCHING" || e.state === "SWITCHED" || e.state === "VERIFY_FAILED") || obs.flipRun?.status === "running")) return;
+    if (!inPlace && obs.entries.some((e) => e.state === "READY" && !obs.holds.has(e.hostname))) return;
     this.webhookGuided.add(ctx.run.id);
     await ctx.recordCompensation({ webhooksAt: iso(ctx.now()) });
     const base = this.world.hubPublicUrl();
@@ -727,8 +735,9 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     const repos = [...new Set(obs.webhooks.map((w) => w.repo).filter((r): r is string => !!r))];
     const params = { apps: obs.webhooks.length, shared: shared.length, own: obs.webhooks.length - shared.length, repos: capHosts(repos, 200) };
     // Apps on a GitHub App source share ONE webhook per source (the event names its URL); every other git app has its own deploy webhook.
-    if (sources.length > 0) await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.webhooks-repoint", params: { ...params, sources: capHosts(sources, 50) } });
-    else await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.webhooks-repoint-apps", params });
+    const level = inPlace ? "warn" : "info";
+    if (sources.length > 0) await ctx.emit({ stepKey: "CUTOVER", level, code: inPlace ? "cutover.webhooks-repoint-inplace" : "cutover.webhooks-repoint", params: { ...params, sources: capHosts(sources, 50) } });
+    else await ctx.emit({ stepKey: "CUTOVER", level, code: inPlace ? "cutover.webhooks-repoint-apps-inplace" : "cutover.webhooks-repoint-apps", params });
   }
 
   private async actSwap(ctx: StepContext, obs: CutoverObs): Promise<ActResult> {
@@ -862,11 +871,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
       else checks.push(chk("cutover.host", "fail", FLIPPED_STATES.includes(e.state as (typeof FLIPPED_STATES)[number]) || e.state === "CONFLICT" ? "cutover.host-not-verified" : "cutover.host-not-switched", { subject: e.hostname, params: { state: e.state, ...(hold ? { reason: hold.reason } : {}) } }));
     }
     // After the cutover each git app's webhook has to be repointed by hand (R64): one warning per app, never a failure.
-    const base = this.world.hubPublicUrl() ?? "";
-    for (const w of obs.webhooks.slice(0, 100)) {
-      if (w.kind === "github-app" && w.sourceId) checks.push(chk("cutover.webhook", "warn", "cutover.webhook-repoint", { subject: w.name, params: { repo: w.repo ?? "", autoDeploy: w.autoDeploy, url: `${base}/webhooks/github/${w.sourceId}` } }));
-      else checks.push(chk("cutover.webhook", "warn", "cutover.webhook-repoint-app", { subject: w.name, params: { repo: w.repo ?? "", autoDeploy: w.autoDeploy } }));
-    }
+    checks.push(...webhookRepointChecks(obs.webhooks, this.world.hubPublicUrl() ?? ""));
     return makeGate(checks);
   }
 

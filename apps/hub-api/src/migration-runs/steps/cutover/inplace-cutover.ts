@@ -14,8 +14,8 @@ import { IMPORT_STEPS_PORT, type ImportStepsPort } from "../import/import-ports"
 import type { GateCheck, GateResult } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
-import { approvalValid, chk, iso } from "./run-cutover-logic";
-import { CutoverWorld, type SwapRow } from "./cutover-world.service";
+import { approvalValid, chk, iso, webhookRepointChecks } from "./run-cutover-logic";
+import { CutoverWorld, type GitWebhookApp, type SwapRow } from "./cutover-world.service";
 import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, dbFailureParams, dbLoginBlock, dbSpecBlock, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, activeRefs, afterSwapFindings, isCleanPutBack, planDrift, refusalOf, staleWorkers } from "../inplace/inplace-run-logic";
 
 /** What this step reads of CUTOVER's observation (the handler's own type extends it). */
@@ -24,6 +24,8 @@ export interface InPlaceCutoverObs {
   servers: ReadonlyArray<{ serverId: string; name: string; acmeEmailOk: boolean }>;
   swap: SwapRow | null;
   inPlace?: RunTakeoverState | null;
+  /** The taken-over git apps, read once the swap was made: their pushes still reach Coolify's webhook until the owner repoints it. */
+  webhooks?: readonly GitWebhookApp[];
 }
 
 const LIVE_FROM = ["PLANNED", "STOPPING_SOURCE_PROXY", "STARTING_TARGET_PROXY"] as const;
@@ -39,8 +41,9 @@ export class InPlaceCutover {
   ) {}
 
   /**
-   * The ports are Tugra's: Coolify's containers are stopped, so the scheduled tasks and backup schedules the import carried switched off
-   * run here from now on (once; a give-back switches them off again). Never before the swap: the source still ran them.
+   * Tugra is authoritative: the swap was made AND every domain, certificate and database check passed, so the scheduled tasks and backup
+   * schedules the import carried switched off run here from now on (once; a give-back switches them off again). Never at the bare swap: a
+   * verify that fails puts the swap back and Coolify runs them again.
    */
   private async releaseSettings(ctx: StepContext): Promise<void> {
     const run = ctx.run;
@@ -50,6 +53,16 @@ export class InPlaceCutover {
     await ctx.recordCompensation({ inPlaceSettingsReleased: true });
     if (r.tasks || r.backups) await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "release.settings-on", params: { tasks: r.tasks, backups: r.backups } });
     if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.settings-failed", params: { count: r.failed } });
+  }
+
+  /** Coolify serves again (a put-back, by the owner or by itself): the carried jobs go back off, or they would run twice. Idempotent. */
+  private async reholdSettings(ctx: StepContext, force = false): Promise<void> {
+    const run = ctx.run;
+    if (!run.opId || !this.importPort?.reholdSettings) return;
+    if (!force && ctx.step.compensation?.inPlaceSettingsReleased !== true) return;
+    const r = await this.importPort.reholdSettings(ctx.actor.userId, run.opId).catch(() => ({ tasks: 0, backups: 0, failed: 1 }));
+    await ctx.recordCompensation({ inPlaceSettingsReleased: false });
+    if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.settings-rehold-failed", params: { count: r.failed } });
   }
 
   async state(ctx: StepContext): Promise<RunTakeoverState | null> {
@@ -90,6 +103,8 @@ export class InPlaceCutover {
       if (i.skipped) continue;
       for (const d of i.domains) checks.push(chk("cutover.host", d.finalCheck === "ok" && d.cert === "issued" ? "pass" : "fail", "cutover.host-not-verified", { subject: d.host, params: { check: d.finalCheck, cert: d.cert }, evidence: "hub-verified" }));
     }
+    // which push path is live, per git app: Coolify's webhook, until the owner points it at Tugra (a warning, never a failure)
+    if (obs.webhooks?.length) checks.push(...webhookRepointChecks(obs.webhooks, this.world.hubPublicUrl() ?? "", true));
     return makeGate(checks);
   }
 
@@ -192,13 +207,16 @@ export class InPlaceCutover {
     }
 
     if (st.status === "SWAPPING" || st.status === "GIVING_BACK") throw new StepFailure("cutover.inplace-swap-interrupted", { status: st.status }, false);
-    if (st.status === "GIVEN_BACK") throw new StepFailure("cutover.inplace-reversed", {}, false);
+    if (st.status === "GIVEN_BACK") {
+      await this.reholdSettings(ctx);
+      throw new StepFailure("cutover.inplace-reversed", {}, false);
+    }
     if (st.status === "FAILED") {
       await this.world.setSwapState(run.id, run.targetServerId, UNDO_FROM, "REVERSED").catch(() => undefined);
+      await this.reholdSettings(ctx);
       throw new StepFailure(st.failureCode ? CUTOVER_FAILURE[st.failureCode] : "cutover.inplace-swap-interrupted", dbFailureParams(st), isCleanPutBack(st));
     }
 
-    if (SWAPPED_STATES.has(st.status)) await this.releaseSettings(ctx);
     const comp = ctx.step.compensation;
     // a retry is the owner asking for another go: it also starts the certificate clock over (one attempt per domain is about a minute, so an old
     // swap would otherwise run out of time after the first). Remembered, because only the first drive of a retry carries the trigger and a busy
@@ -235,9 +253,14 @@ export class InPlaceCutover {
       // the pass ran: the retry's new attempts were given, and an offline note no longer holds
       if (retryNow || retryPending || comp?.inPlaceOfflineNoted === true) await ctx.recordCompensation({ inPlaceRetryPending: false, inPlaceOfflineNoted: false });
     }
+    // the verify put the swap back by itself (a domain, certificate or database check failed): Coolify serves and runs its jobs again
+    if (st.status === "GIVEN_BACK" || st.status === "FAILED") await this.reholdSettings(ctx);
     const found = afterSwapFindings(st);
     if (found.checkFailed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
-    if (st.verified) return { outcome: "done" };
+    if (st.verified) {
+      await this.releaseSettings(ctx);
+      return { outcome: "done" };
+    }
 
     if (found.checkFailed.length > 0 && age > INPLACE_VERIFY_DEADLINE_MS) throw new StepFailure("cutover.inplace-host-not-verified", { hosts: found.checkFailed.slice(0, 20), minutes: Math.round(INPLACE_VERIFY_DEADLINE_MS / 60_000) }, true);
     if (st.failureCode && st.failureCode !== "fallback_overdue") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
@@ -264,11 +287,7 @@ export class InPlaceCutover {
     if (st.status !== "GIVEN_BACK") return { outcome: "failed", code: "cutover.inplace-give-back-failed", params: { status: st.status } };
     await this.world.setSwapState(run.id, run.targetServerId, UNDO_FROM, "REVERSED").catch(() => undefined);
     // Coolify runs its tasks and backups again: the carried ones go back off (they would run twice)
-    if (run.opId && this.importPort?.reholdSettings) {
-      const r = await this.importPort.reholdSettings(ctx.actor.userId, run.opId).catch(() => ({ tasks: 0, backups: 0, failed: 1 }));
-      await ctx.recordCompensation({ inPlaceSettingsReleased: false });
-      if (r.failed) await ctx.emit({ stepKey: "CUTOVER", level: "warn", code: "release.settings-rehold-failed", params: { count: r.failed } });
-    }
+    await this.reholdSettings(ctx, true);
     await ctx.emit({ stepKey: "CUTOVER", level: "info", code: "cutover.swap-reversed" });
     return { outcome: "done" };
   }
