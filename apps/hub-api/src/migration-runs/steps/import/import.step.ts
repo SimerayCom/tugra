@@ -321,10 +321,11 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     return makeGate([{ id: "import.ready", status: "pass", code: "import.ready", evidence: "hub-verified" }]);
   }
 
-  /** The settings of the run's settled operation are still to be carried: the next act reads the source with the run's session (in place only). */
+  /** The settings of the run's settled operation are still to be carried (or the carry was short and is done again): the next act reads the source with the run's session (in place only). */
   private carryDue(ctx: StepContext, obs: ImportObs): boolean {
     const op = obs.op;
-    return isInPlaceRun(ctx.run) && !!this.port.carrySettings && !!ctx.run.sessionId && !ctx.dryRun && !!op && !op.rolledBack && !hasActive(op) && !hasBad(op) && !compOf(ctx).settings;
+    const carried = compOf(ctx).settings;
+    return isInPlaceRun(ctx.run) && !!this.port.carrySettings && !!ctx.run.sessionId && !ctx.dryRun && !!op && !op.rolledBack && !hasActive(op) && !hasBad(op) && (!carried || settingsIncomplete(carried));
   }
 
   postGate(ctx: StepContext, obs: ImportObs): GateResult {
@@ -550,7 +551,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     const run = ctx.run;
     if (!this.port.carrySettings || !run.sessionId || ctx.dryRun) return null;
     const prev = compOf(ctx).settings;
-    if (prev && !(ctx.trigger === "retry" && settingsIncomplete(prev))) return settingsIncomplete(prev) && isInPlaceRun(run) ? settingsFailure(prev) : null;
+    // an incomplete carry is done again on a retry, and when the run comes back from the wait for a live session (a failed step is not driven by ticks)
+    if (prev && !((ctx.trigger === "retry" || ctx.trigger === "tick") && settingsIncomplete(prev))) return settingsIncomplete(prev) && isInPlaceRun(run) ? settingsFailure(prev) : null;
     await ctx.assertLease();
     let report: RunSettingsReport;
     try {
@@ -559,7 +561,8 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       if (e instanceof RunLeaseLostError || e instanceof RunAbortRequestedError) throw e;
       // an in-place move does not go on without its settings: an ended session is the owner's to renew, any other error is a failure of its own
       if (isInPlaceRun(run)) {
-        if (isSessionEnded(e)) return { outcome: "wait", wait: { kind: "operator", code: SESSION_EXPIRED_CODE } };
+        // the session ended between the check and the read: the next pass sees it and parks on the session wait (a wait returned from here would not wake)
+        if (isSessionEnded(e)) return { outcome: "continue", pollAfterMs: 1000 };
         throw failureOf(e, "import.settings");
       }
       report = { sections: [{ section: "scheduledTasks", source: 0, carried: 0, failed: 0, notCarried: {}, unreadable: "error" }], ownerSections: [] };

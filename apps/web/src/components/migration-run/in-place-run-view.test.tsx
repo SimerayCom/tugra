@@ -396,6 +396,7 @@ describe("a test that needs the owner is fixed on the run's own card", () => {
     ["gate", "WAITING", "import.consent-required"],
     ["failed", "FAILED", "import.apply.consent-required"],
     ["failed", "FAILED", "import.settings.consent-required"],
+    ["failed", "FAILED", "import.settings-tasks-unreadable"],
   ] as const)("an IMPORT that needs the consent (%s, %s) shows the card to give it on the run's own card", async (kind, status, code) => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ status, currentStep: "IMPORT", allowed, nextAction: { kind, stepKey: "IMPORT", code, since: "2026-11-16T10:00:00.000Z" } as never }));
     vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:web", name: "web" })] }));

@@ -324,24 +324,65 @@ describe("Try again of a run past its first import, with the source session gone
     expect(w.stepStatus(id, "DEPLOY_DARK")).toBe("PASSED");
   });
 
-  it("a settings carry that finds the session gone anyway waits on the session too; any other error is a failure of its own, not the consent sentence", async () => {
+  it("a settings carry that finds the session gone anyway: the next look parks on the session, and the run goes on once there is one", async () => {
+    const { w } = world();
+    let ended = false;
+    wireCarry(w, () => {
+      if (!ended) return null;
+      w.port.session = "expired";
+      return new BadRequestException({ statusCode: 400, code: "session_ended", message: "x" });
+    });
+    const id = await emptySecondRun(w);
+    ended = true; // the session reads as active, yet the carry's own read finds it ended
+    await w.service.retry(ACTOR, id, "DEPLOY_DARK", {});
+    await w.settle(id, "retry");
+    expect(w.stepStatus(id, "IMPORT")).toBe("WAITING_OPERATOR");
+    expect((await w.view(id)).nextAction).toMatchObject({ kind: "session", code: "step.session-expired" });
+    ended = false;
+    w.port.session = "active";
+    await w.settle(id);
+    expect(w.store.row(id).currentStep).toBe("VERIFY");
+    expect(w.stepStatus(id, "IMPORT")).toBe("PASSED");
+  });
+
+  it("any other error of the carry is a failure of its own, not the consent sentence", async () => {
     const { w } = world();
     let boom: Error | null = null;
     wireCarry(w, () => boom);
     const id = await emptySecondRun(w);
-    // the session reads as active, yet the carry's own read finds it ended
-    boom = new BadRequestException({ statusCode: 400, code: "session_ended", message: "x" });
+    boom = new Error("agent unreachable");
     await w.service.retry(ACTOR, id, "DEPLOY_DARK", {});
+    await w.settle(id, "retry");
+    expect(w.stepStatus(id, "IMPORT")).toBe("FAILED");
+    expect(w.store.row(id).failureCode).toBe("import.settings.failed");
+  });
+});
+
+describe("a settings carry that was incomplete, tried again after the session ended", () => {
+  it("waits on the session, and once there is one it carries again instead of failing with the old report", async () => {
+    const { w } = world();
+    let unreadable = false;
+    (w.port as unknown as { carrySettings: unknown }).carrySettings = async (): Promise<RunSettingsReport> => {
+      if (w.port.session !== "active") throw new BadRequestException({ statusCode: 400, code: "session_ended", message: "x" });
+      return { sections: [{ section: "scheduledTasks", source: 0, carried: 0, failed: 0, notCarried: {}, ...(unreadable ? { unreadable: "forbidden" as const } : {}) }], ownerSections: [] };
+    };
+    const id = await emptySecondRun(w);
+    unreadable = true;
+    await w.service.retry(ACTOR, id, "DEPLOY_DARK", {});
+    await w.settle(id, "retry");
+    expect(w.store.row(id).failureCode).toBe("import.settings-tasks-unreadable");
+
+    w.port.session = "expired";
+    await w.service.retry(ACTOR, id, "IMPORT", {});
     await w.settle(id, "retry");
     expect(w.stepStatus(id, "IMPORT")).toBe("WAITING_OPERATOR");
     expect((await w.view(id)).nextAction.kind).toBe("session");
 
-    boom = new Error("agent unreachable");
-    await w.service.retry(ACTOR, id, "IMPORT", {});
-    await w.settle(id, "retry");
-    expect(w.stepStatus(id, "IMPORT")).toBe("FAILED");
-    expect(w.store.row(id).failureCode).toBe("import.settings.failed");
-    expect(w.store.row(id).failureCode).not.toBe("import.settings-tasks-unreadable");
+    unreadable = false;
+    w.port.session = "active";
+    await w.settle(id);
+    expect(w.store.row(id).currentStep).toBe("VERIFY");
+    expect(w.stepStatus(id, "IMPORT")).toBe("PASSED");
   });
 });
 
