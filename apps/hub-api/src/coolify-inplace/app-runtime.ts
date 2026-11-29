@@ -311,6 +311,26 @@ export function parseAppEnvValues(out: string, id: string, names: readonly strin
   return present && end ? vals : null;
 }
 
+/** The names of the variables a container must start with exactly as Coolify's did: a key, a password, a secret, a token (the data and the clients depend on them). */
+const SECRET_ENV_RE = /KEY|PASSWORD|PASSWD|SECRET|TOKEN|MASTER/i;
+
+/**
+ * Which credential variables of Coolify's container the Tugra record has with ANOTHER value (names only; one the hash cannot judge, such as a value
+ * with a quote, is listed too: the caller fetches it and compares exactly). A name the record lacks is not listed: it is derived from another variable
+ * or a literal of the compose file, and the read of Tugra's own container judges it once it runs.
+ */
+export function secretEnvDiffering(coolify: AppRuntime, tugraEnv: Readonly<Record<string, string>>, salt: string): string[] {
+  const out: string[] = [];
+  for (const e of coolify.spec.env) {
+    const eq = e.indexOf("=");
+    const k = e.slice(0, eq);
+    const h = e.slice(eq + 3);
+    if (!KEY_RE.test(k) || !SECRET_ENV_RE.test(k) || !Object.prototype.hasOwnProperty.call(tugraEnv, k)) continue;
+    if (envEntryHash(salt, k, tugraEnv[k]) !== h) out.push(k);
+  }
+  return out.slice(0, APPENV_MAX_NAMES);
+}
+
 /** Variable names that are never carried: the ones the run itself decides for every container (docker's own and Tugra's). */
 const ENV_NEVER = new Set(["HOSTNAME", "HOME", "PATH", "TERM"]);
 

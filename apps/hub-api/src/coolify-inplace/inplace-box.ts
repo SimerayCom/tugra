@@ -111,6 +111,8 @@ export interface BoxService {
   composeVolumes?: Array<{ key: string; dockerName: string; external: boolean }>;
   /** The network attachments the Tugra app has before the takeover. */
   networks?: ComposeNetworkRow[];
+  /** The environment the Tugra compose app's record holds (name -> value); none by default. */
+  env?: Record<string, string>;
   members: BoxSvcMember[];
   usable?: boolean;
 }
@@ -200,6 +202,16 @@ export class Box implements InPlaceWorld {
   tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown> }>();
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
+  /** The values of an app's environment, searched for the needles a caller asks about (an app that is not here answers by `mentions`). */
+  mentionsOf = new Map<string, string[]>();
+  /** The extra networks each Tugra app's record has, the apps that cannot take any (compose, swarm, a raw --network), and the ones whose write is refused. */
+  appNets = new Map<string, string[]>();
+  appNetsUnsettable = new Set<string>();
+  appNetsRefused = new Set<string>();
+  /** The networks an app's record had at the moment Tugra's container for it was created. */
+  appStartedNets = new Map<string, string[]>();
+  /** Coolify containers (by name) that report `starting` for the next N readiness polls once started, and ones that stay unhealthy. */
+  coolifyBoot = new Map<string, number>();
   mentionsUnreadable = new Set<string>();
   ctrs = new Map<string, Ctr>();
   coolifyProxy = { running: true, restart: "unless-stopped" };
@@ -740,6 +752,18 @@ export class Box implements InPlaceWorld {
     const names = /^for N in ([^;]+); do/m.exec(s)?.[1].match(/'([^']+)'/g)?.map((x) => x.slice(1, -1)) ?? [];
     const out: string[] = [];
     for (const n of names) {
+      // a container of Coolify's by its recorded name (the give-back waits for each stage to be up before it starts the next)
+      const theirs = [...this.ctrs.values()].find((c) => c.name === n);
+      if (theirs) {
+        const left = this.coolifyBoot.get(n) ?? 0;
+        if (left > 0) this.coolifyBoot.set(n, left - 1);
+        else if (theirs.running && this.coolifyBoot.has(n)) {
+          this.coolifyBoot.delete(n);
+          this.events.push(`coolify-ctr:up:${n}`);
+        }
+        out.push(`TUGRA_IP_APP|/${n}|${theirs.running ? "running" : "exited"}|${left > 0 ? "starting" : "healthy"}|0`);
+        continue;
+      }
       const id = n.replace(/^tugra_/, "");
       if (!this.tugraRunning.has(id)) {
         out.push(`TUGRA_IP_APP|/${n}|absent|none|0`);
@@ -781,8 +805,9 @@ export class Box implements InPlaceWorld {
     const names = [...(/\{\{if eq \$k ([^}]*)\}\}/.exec(s)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     this.envValueReads.push(names);
     const a = this.apps.find((x) => x.ctrId === id);
-    if (!a || !this.ctrs.get(id)) return `TUGRA_IP_APPENV|${id}|absent`;
-    const env = a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`];
+    const sm = this.svcMemberOf(id)?.m;
+    if ((!a && !sm) || !this.ctrs.get(id)) return `TUGRA_IP_APPENV|${id}|absent`;
+    const env = a ? (a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`]) : (sm?.run?.env ?? []);
     const out = [`TUGRA_IP_APPENV|${id}|present`];
     for (const e of env) if (names.includes(e.slice(0, e.indexOf("=")))) out.push(`TUGRA_IP_APPENV|${id}|v|${Buffer.from(JSON.stringify(e)).toString("base64")}`);
     out.push(`TUGRA_IP_APPENV|${id}|end`);
@@ -1127,6 +1152,8 @@ export class Box implements InPlaceWorld {
   async appEnvMap(appId: string): Promise<Record<string, string> | null> {
     const rec = this.appEnv.get(appId);
     if (rec) return { ...rec };
+    const sv = this.services.find((x) => x.appId === appId);
+    if (sv) return { ...(sv.env ?? {}) };
     const a = this.apps.find((x) => x.appId === appId);
     if (!a) return null;
     const env = a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`];
@@ -1140,8 +1167,20 @@ export class Box implements InPlaceWorld {
     this.events.push(`app-env:${appId}:${Object.keys(vars).sort().join(",")}`);
     return "set";
   }
-  async appMentions(appId: string): Promise<boolean | null> {
-    return this.mentionsUnreadable.has(appId) ? null : this.mentions.has(appId);
+  async appMentions(appId: string, needles: readonly string[] = []): Promise<boolean | null> {
+    if (this.mentionsUnreadable.has(appId)) return null;
+    const values = this.mentionsOf.get(appId);
+    if (values) return values.some((v) => needles.some((n) => v.includes(n)));
+    return this.mentions.has(appId);
+  }
+  async appNetworks(appId: string): Promise<{ networks: string[]; settable: boolean } | null> {
+    if (!this.apps.some((a) => a.appId === appId)) return null;
+    return { networks: [...(this.appNets.get(appId) ?? [])], settable: !this.appNetsUnsettable.has(appId) };
+  }
+  async setAppNetworks(_u: string, appId: string, networks: string[]): Promise<void> {
+    if (this.appNetsRefused.has(appId) || this.appNetsUnsettable.has(appId)) throw new Error("networks refused");
+    this.appNets.set(appId, [...networks]);
+    this.events.push(`app-networks:${appId}:${networks.join(",")}`);
   }
   async app(appId: string): Promise<WorldApp | null> {
     const a = this.apps.find((x) => x.appId === appId);
@@ -1209,6 +1248,7 @@ export class Box implements InPlaceWorld {
     const c = this.ctrs.get(app.ctrId)!;
     if (c.running && c.mounts.some((m) => m.rw)) throw new Error("two containers would share writable data");
     this.tugraRunning.add(appId);
+    this.appStartedNets.set(appId, [...(this.appNets.get(appId) ?? [])]);
     this.events.push(`tugra-app:start:${appId}`);
     return { ok: true };
   }

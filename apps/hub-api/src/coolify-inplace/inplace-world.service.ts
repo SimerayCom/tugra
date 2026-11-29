@@ -3,7 +3,7 @@ import { Injectable, Optional } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { ApplicationsService } from "../applications/applications.service";
-import { runTag } from "../deploy/deploy-script";
+import { hasNetworkOpt, runTag } from "../deploy/deploy-script";
 import { ProxyOpsService } from "../server-ops/proxy-ops.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { DatabasesService } from "../databases/databases.service";
@@ -23,6 +23,8 @@ import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlac
 
 /** Statuses of a guided run that holds its target server. */
 const LIVE_RUN = ["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"] as const;
+/** How long Tugra's database container gets to stop (`docker stop -t`): the same grace Coolify's containers get at the switch, so a large database flushes instead of being killed into crash recovery. */
+const DB_STOP_GRACE_SEC = 120;
 /** Statuses of a takeover that still holds its server. */
 const LIVE_TAKEOVER = ["PLANNED", "TESTING", "SWAPPING", "SWAPPED", "VERIFIED", "GIVING_BACK"];
 
@@ -123,6 +125,17 @@ export class InPlaceWorldService implements InPlaceWorld {
 
   async setComposeNetworks(userId: string, appId: string, rows: ComposeNetworkRow[]): Promise<void> {
     await this.apps.setComposeNetworks(userId, appId, rows);
+  }
+
+  async appNetworks(appId: string): Promise<{ networks: string[]; settable: boolean } | null> {
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { networks: true, source: true, clusterId: true, isPreview: true, dockerOptions: true } });
+    if (!a) return null;
+    // the same cases `ApplicationsService.setNetworks` refuses: a compose or swarm app, a preview, and an app whose raw `--network` owns its networking
+    return { networks: a.networks ?? [], settable: a.source !== "COMPOSE" && !a.clusterId && !a.isPreview && !hasNetworkOpt(a.dockerOptions) };
+  }
+
+  async setAppNetworks(userId: string, appId: string, networks: string[]): Promise<void> {
+    await this.apps.setNetworks(userId, appId, { networks });
   }
 
   async createAdoptComposeDeployment(appId: string): Promise<string> {
@@ -288,11 +301,11 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   /**
-   * Stop Tugra's container and PROVE it stopped: the database service swallows a failed `docker stop`, and a Coolify container started on the same
+   * Stop Tugra's container (with the grace Coolify's get) and PROVE it stopped: the database service swallows a failed `docker stop`, and a Coolify container started on the same
    * data while Tugra's still runs would corrupt it. Anything but a plain "not running" answer is an error, so the give-back never goes on.
    */
   async stopDatabase(userId: string, databaseId: string): Promise<void> {
-    await this.databases.stop(userId, databaseId);
+    await this.databases.stop(userId, databaseId, { graceSec: DB_STOP_GRACE_SEC });
     const row = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { serverId: true } });
     if (!row) throw new Error("database not found");
     const r = await this.agentWs.sendCommand(row.serverId, `docker inspect -f '{{.State.Running}}' ${dbContainerName({ id: databaseId })} 2>/dev/null || echo absent`, "deploy", 30_000);

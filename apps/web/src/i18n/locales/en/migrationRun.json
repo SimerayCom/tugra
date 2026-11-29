@@ -2074,6 +2074,7 @@
     "port_held": "{name} holds a host port a database of this move publishes, so Tugra's database could not start on it. Stop {name} or move it to another port.",
     "port_not_carried": "Coolify's container of database {name} publishes that host port itself, and Tugra's copy would not, so the clients that use it would lose the database. Set that port on the database in Tugra first.",
     "db_backup_missing": "Coolify backs up database {name}, and Tugra has no backup for it yet. After the move Coolify can no longer back it up. Turn on a backup for {name} in Tugra first.",
+    "service_unreachable": "{name} uses a service that is switched with this move, but Tugra cannot put {name} on the service's network (it is a compose or swarm app, or it sets its own --network in its Docker options). It would lose the service. Remove the --network option, or leave {name} and the service out of the move.",
     "unreadable": "What runs on this server could not be read in full, so nothing can be said to be safe. Try again in a minute. If it keeps happening, check that the server's agent is online and up to date.",
     "unreadableWhy": "What runs on this server could not be read in full ({name}), so nothing can be said to be safe. Try again in a minute. If it keeps happening, check that the server's agent is online and up to date.",
     "external_client": "A client from outside this server is connected to {name}. It loses its connection for a moment at the switch and then reaches Tugra's database on the same port.",

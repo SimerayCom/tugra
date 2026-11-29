@@ -248,6 +248,9 @@ export const TAKEOVER_ISSUES = [
   "service_image_moved",
   "service_networks_unmapped",
   "service_compose_unsupported",
+  // a service's containers must run with the credentials Coolify's run with (a master key, a password): not readable, or not alignable
+  "service_env_unreadable",
+  "service_env_differs",
 ] as const;
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
@@ -298,9 +301,10 @@ export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
  *  - `port_held`: another container holds a host port a database publishes,
  *  - `port_not_carried`: Coolify's container of a database publishes a host port itself that Tugra's copy would not publish (its clients would lose it),
  *  - `db_backup_missing`: Coolify backs this database up and Tugra has no backup for it yet (after the move Coolify cannot back it up),
+ *  - `service_unreachable`: an app talks to a service that is switched, but Tugra cannot put the app on the service's network (a compose or swarm app, or one with its own `--network`): it would lose the service,
  *  - `unreadable`: what runs on the server could not be read, so nothing can be said to be safe; its `name` says which part failed and the first line of the error (English, no secrets).
  */
-export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "unreadable"] as const;
+export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "service_unreachable", "unreadable"] as const;
 export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
 /**
  * What the owner should know before the switch but that does not block it:
@@ -313,7 +317,7 @@ export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
 export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup", "clients_unread", "tested_alongside"] as const;
 export type TakeoverBoxWarning = (typeof TAKEOVER_BOX_WARNINGS)[number];
 /** Why an app is switched (stopped on Coolify's side, started under Tugra) instead of being tested next to Coolify's copy. */
-export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "no_domain", "background"] as const;
+export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "service", "no_domain", "background"] as const;
 export type TakeoverSwitchReason = (typeof TAKEOVER_SWITCH_REASONS)[number];
 /** What the takeover switches off on Coolify's side for a moved resource, through Coolify's API, and gives back on the way back. */
 export const TAKEOVER_COOLIFY_CONTROLS = ["auto_deploy", "scheduled_task", "backup"] as const;
@@ -437,7 +441,7 @@ export interface TakeoverItemView {
   exclusive?: boolean;
   /** A rebuild was asked for (a guided run's choice) but this app shares writable data with Coolify's copy, so it reuses the image instead. */
   rebuildDeclined?: boolean;
-  /** The app talks to a database that is taken over with it: it starts after the database at the switch and is checked right after. */
+  /** The app talks to a database or a service that is taken over with it: it starts after them at the switch and is checked right after. */
   afterSwitch?: boolean;
   /** Why the app is switched rather than tested next to Coolify's copy. Absent for an app tested alongside. */
   switchReason?: TakeoverSwitchReason;

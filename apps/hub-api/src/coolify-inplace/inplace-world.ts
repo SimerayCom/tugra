@@ -150,6 +150,13 @@ export interface InPlaceWorld {
   service(appId: string): Promise<WorldService | null>;
   /** Replace the network attachments of the compose app's services (the whole list; empty clears). */
   setComposeNetworks(userId: string, appId: string, rows: ComposeNetworkRow[]): Promise<void>;
+  /**
+   * The extra user networks a Tugra app joins, and whether its record can take more: a classic docker-run app can; a compose app, a swarm app, a
+   * preview, or one whose Docker options set a raw `--network` cannot. `null` when the app is gone.
+   */
+  appNetworks(appId: string): Promise<{ networks: string[]; settable: boolean } | null>;
+  /** Replace the extra networks of a classic docker-run app (the whole list). Config only: a container made from the record afterwards joins them. */
+  setAppNetworks(userId: string, appId: string, networks: string[]): Promise<void>;
   /** A successful deployment row that carries the app's current compose file, so the rollback path can run the stack. Returns its id. */
   createAdoptComposeDeployment(appId: string): Promise<string>;
   database(databaseId: string): Promise<WorldDatabase | null>;

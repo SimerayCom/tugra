@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validRunCarry } from "../deploy/run-carry";
-import { APPRUN_MARK, appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadScript, carryOf, commitOfImage, envEntryHash, envToLearn, parseAppEnvValues, parseAppRunRead, type AppRuntime } from "./app-runtime";
+import { APPRUN_MARK, appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadScript, carryOf, commitOfImage, envEntryHash, envToLearn, parseAppEnvValues, parseAppRunRead, secretEnvDiffering, type AppRuntime } from "./app-runtime";
 
 const SALT = "0123456789abcdef0123456789abcdef";
 const ID = "a".repeat(64);
@@ -197,5 +197,14 @@ describe("Coolify's own runtime variables", () => {
     const coolify = { spec: { v: 1, image: "i", env: [h("PORT", "8080"), h("HOST", "0.0.0.0"), h("COOLIFY_FQDN", "x"), h("COOLIFY_CONTAINER_NAME", "n"), h("DATABASE_URL", "postgres://pguuid/db"), h("HOSTNAME", "abc")] }, aliases: [] } as unknown as Parameters<typeof envToLearn>[0];
     const r = envToLearn(coolify, { PORT: "8080", DATABASE_URL: "postgres://tugra_db_db1/db" }, { salt, carried: ["COOLIFY_CONTAINER_NAME"], tugraHosts: ["tugra_db_db1"] });
     expect(r).toEqual({ fetch: ["HOST", "COOLIFY_FQDN"], kept: ["DATABASE_URL"] });
+  });
+
+  it("lists the credential variables the record holds with another value, and no other: a name the record lacks and a plain setting are left alone", () => {
+    const salt = "0".repeat(32);
+    const h = (k: string, v: string): string => `${k}=h:${envEntryHash(salt, k, v)}`;
+    const coolify = { spec: { v: 1, image: "i", env: [h("MEILI_MASTER_KEY", "k1"), h("SERVICE_PASSWORD_X", "same"), h("API_TOKEN", "t"), h("MEILI_ENV", "production"), h("DB_SECRET", "s"), h("BAD NAME", "x")] }, aliases: [] } as unknown as Parameters<typeof secretEnvDiffering>[0];
+    const record = { MEILI_MASTER_KEY: "other", SERVICE_PASSWORD_X: "same", MEILI_ENV: "development" };
+    expect(secretEnvDiffering(coolify, record, salt)).toEqual(["MEILI_MASTER_KEY"]);
+    expect(secretEnvDiffering(coolify, { ...record, API_TOKEN: "t2", DB_SECRET: "s" }, salt)).toEqual(["MEILI_MASTER_KEY", "API_TOKEN"]);
   });
 });
