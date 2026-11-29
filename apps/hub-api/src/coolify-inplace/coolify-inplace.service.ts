@@ -1452,7 +1452,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (const row of rows) {
       if (this.active.has(row.id)) continue;
       const failureCode: TakeoverFailureCode = row.status === "SWAPPING" ? "swap_interrupted" : "give_back_failed";
-      const moved = await this.prisma.coolifyTakeover.updateMany({ where: { id: row.id, status: row.status }, data: { status: "FAILED", failureCode } });
+      const moved = await this.prisma.coolifyTakeover.updateMany({ where: { id: row.id, status: row.status }, data: { status: "FAILED", failureCode, phase: null } });
       if (moved.count === 0) continue;
       n += 1;
       await this.audit.log({ actor: row.actorId, action: "coolify.takeover.recover", target: row.id, meta: { from: row.status, failure: failureCode } });

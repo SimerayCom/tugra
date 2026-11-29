@@ -1316,11 +1316,13 @@ describe("an interrupted swap or give-back", () => {
     const t = build();
     const a = await swapOk(t);
     t.rows.get(a.id)!.status = "SWAPPING";
+    (t.rows.get(a.id) as { phase?: unknown }).phase = "switching";
     const b = build();
     const bv = await swapOk(b);
     b.rows.get(bv.id)!.status = "GIVING_BACK";
     expect(await t.svc.recoverInterrupted()).toBe(1);
-    expect(t.rows.get(a.id)).toMatchObject({ status: "FAILED", failureCode: "swap_interrupted" });
+    // the sub-step the gone process was in is cleared: a FAILED takeover never reads "Now: switching"
+    expect(t.rows.get(a.id)).toMatchObject({ status: "FAILED", failureCode: "swap_interrupted", phase: null });
     expect(await b.svc.recoverInterrupted()).toBe(1);
     expect(b.rows.get(bv.id)).toMatchObject({ status: "FAILED", failureCode: "give_back_failed" });
     expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "coolify.takeover.recover", meta: { from: "SWAPPING", failure: "swap_interrupted" } }));
