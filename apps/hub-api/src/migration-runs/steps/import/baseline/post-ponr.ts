@@ -48,12 +48,31 @@ export const heldAutoDeployIds = (ctx: StepContext): string[] => {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 };
 
+/** The earlier run and operation this run's IMPORT reused (recorded when it took the records over), or null for a run that imported its own. */
+const reuseOf = (ctx: StepContext): { run: string; opId: string } | null => {
+  const r = (ctx.stepState("IMPORT").compensation ?? {}).reuse as { state?: unknown; run?: unknown; opId?: unknown } | undefined;
+  return r && (r.state === "done" || r.state === "merge") && typeof r.run === "string" && r.run && typeof r.opId === "string" && r.opId ? { run: r.run, opId: r.opId } : null;
+};
+
 @Injectable()
 export class PostPonrRelease {
   constructor(
     @Inject(IMPORT_STEPS_PORT) private readonly port: ImportStepsPort,
     @Optional() @Inject(RUN_HINTS) private readonly hints?: RunHintStore,
   ) {}
+
+  /**
+   * The apps whose push-to-deploy this run's IMPORT switched off, plus (a run that reused an earlier run's import) the ones that earlier run
+   * held for the reused operation: they were off already when this run took them over, so a run made before the ids were carried over has not
+   * recorded them. The release still switches on only an app that is off now.
+   */
+  private async heldIds(ctx: StepContext): Promise<string[]> {
+    const own = heldAutoDeployIds(ctx);
+    const reuse = reuseOf(ctx);
+    if (!reuse || !this.port.priorAutoDeployHeld) return own;
+    const inherited = await this.port.priorAutoDeployHeld({ heldRunId: reuse.run, opId: reuse.opId });
+    return [...new Set([...own, ...inherited])];
+  }
 
   /**
    * Start the held workers and restore push-to-deploy. Idempotent; null when the run may not release yet. A worker whose earlier
@@ -108,7 +127,7 @@ export class PostPonrRelease {
     // 2) push-to-deploy. A worker this run excludes was created as a Tugra app but is never meant to run here: its switch stays off.
     if (this.port.autoDeployState && this.port.setAutoDeploy) {
       const excluded = new Set(appIdsOf(op, sets.excluded));
-      for (const id of heldAutoDeployIds(ctx)) {
+      for (const id of await this.heldIds(ctx)) {
         if (excluded.has(id)) continue;
         if ((await this.port.autoDeployState(userId, id)) !== false) continue;
         await ctx.assertLease();
@@ -222,7 +241,7 @@ export class PostPonrRelease {
       failed += r.failed;
     }
     if (this.port.autoDeployState && this.port.setAutoDeploy) {
-      for (const id of heldAutoDeployIds(ctx)) {
+      for (const id of await this.heldIds(ctx)) {
         if ((await this.port.autoDeployState(userId, id)) !== true) continue;
         try {
           await this.port.setAutoDeploy(userId, id, false);

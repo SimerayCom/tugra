@@ -15,6 +15,8 @@ function fakePort() {
   const deploys: Array<{ appId: string; id: string; key: string; status: string; requestedBy: string }> = [];
   const calls: string[] = [];
   const failDeploy = new Set<string>();
+  /** What an earlier run held for an operation, `<run>:<op>` -> app ids (the port keeps it to the operation's apps). */
+  const priorHeld: Record<string, string[]> = {};
   // R36: the commit pins the import recorded (app -> commit) and what each app holds now
   const pins = new Map<string, string>();
   const current = new Map<string, string>();
@@ -53,6 +55,7 @@ function fakePort() {
       return { pinned: true };
     },
     autoDeployState: async (_u: string, id: string) => switches.get(id) ?? null,
+    priorAutoDeployHeld: async (i: { heldRunId: string; opId: string }) => (priorHeld[`${i.heldRunId}:${i.opId}`] ?? []).filter((id) => status.has(id)),
     setAutoDeploy: async (_u: string, id: string, v: boolean) => {
       calls.push(`autoDeploy:${id}:${v ? "on" : "off"}`);
       switches.set(id, v);
@@ -65,15 +68,15 @@ function fakePort() {
       return true;
     },
   };
-  return { port: port as unknown as ImportStepsPort, switches, status, deploys, calls, failDeploy, pins, current };
+  return { port: port as unknown as ImportStepsPort, priorHeld, switches, status, deploys, calls, failDeploy, pins, current };
 }
 
-function setup(over: Parameters<typeof makeRun>[0] = {}, held: string[] = ["a1", "a2", "a3"]) {
+function setup(over: Parameters<typeof makeRun>[0] = {}, held: string[] = ["a1", "a2", "a3"], comp: Record<string, unknown> = {}) {
   const f = fakePort();
   const hints = new InMemoryRunHints();
   const release = new PostPonrRelease(f.port, hints);
   const driver = new StepDriver(makeRun({ ponrAt: PONR, ...over }));
-  driver.setStep("IMPORT", { status: "PASSED", compensation: { autoDeployHeld: held } });
+  driver.setStep("IMPORT", { status: "PASSED", compensation: { autoDeployHeld: held, ...comp } });
   return { ...f, hints, release, driver, ctx: () => driver.contextFor("OBSERVE") };
 }
 
@@ -116,6 +119,33 @@ describe("PostPonrRelease.run", () => {
     const r = await s.release.run(s.ctx());
     expect(r?.autoDeployRestored).toBe(1);
     expect(s.switches).toEqual(new Map([["a1", true], ["a2", false], ["a3", false]]));
+  });
+
+  it("a run that reused an earlier run's import (made before the ids were carried over) also restores what that run held, and only what is off now", async () => {
+    const s = setup({}, [], { reuse: { state: "done", opId: "op1", run: "runA", count: 3 } });
+    s.priorHeld["runA:op1"] = ["a1", "a2"];
+    const r = await s.release.run(s.ctx());
+    expect(r?.autoDeployRestored).toBe(2);
+    expect(s.calls.filter((c) => c.startsWith("autoDeploy:"))).toEqual(["autoDeploy:a1:on", "autoDeploy:a2:on"]);
+    expect(s.switches).toEqual(new Map([["a1", true], ["a2", true], ["a3", false]]));
+    // ids already recorded by the run are not switched twice, and an app that is on already is left alone
+    const t = setup({}, ["a1"], { reuse: { state: "merge", opId: "op1", run: "runA", count: 3 } });
+    t.priorHeld["runA:op1"] = ["a1", "a2"];
+    t.switches.set("a2", true);
+    expect((await t.release.run(t.ctx()))?.autoDeployRestored).toBe(1);
+    expect(t.calls.filter((c) => c.startsWith("autoDeploy:"))).toEqual(["autoDeploy:a1:on"]);
+  });
+
+  it("a run with no reuse is unchanged: the earlier run's list is never read", async () => {
+    const s = setup({}, ["a1"]);
+    s.priorHeld["runA:op1"] = ["a1", "a2", "a3"];
+    const read = jest.spyOn(s.port as never as { priorAutoDeployHeld: () => Promise<string[]> }, "priorAutoDeployHeld");
+    expect((await s.release.run(s.ctx()))?.autoDeployRestored).toBe(1);
+    expect(read).not.toHaveBeenCalled();
+    expect(s.switches).toEqual(new Map([["a1", true], ["a2", false], ["a3", false]]));
+    const none = setup({}, ["a1"], { reuse: { state: "none" } });
+    none.priorHeld["runA:op1"] = ["a2"];
+    expect((await none.release.run(none.ctx()))?.autoDeployRestored).toBe(1);
   });
 
   it("refuses before the point of no return, in a dry-run, and while the run is being aborted, rolled back or reversed", async () => {
