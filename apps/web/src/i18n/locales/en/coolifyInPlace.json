@@ -144,7 +144,12 @@
     "takeover_busy": "Another step is running. Wait for it.",
     "takeover_already_swapped": "The ports are already Tugra's. Check again or give back.",
     "takeover_plan_again": "This takeover was given back. Plan a new one.",
-    "takeover_tugra_proxy_in_use": "Tugra's proxy already runs on this server and serves other apps. Stop it or move those apps first."
+    "takeover_tugra_proxy_in_use": "Tugra's proxy already runs on this server and serves other apps. Stop it or move those apps first.",
+    "takeover_db_login": "A database's login could not be matched to the one Coolify's container has. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
+    "takeover_db_spec": "A database would not run exactly like Coolify's. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
+    "takeover_carry": "What Coolify runs some apps with (basic-auth gate, limits, ports, health check) could not be carried yet. Nothing was stopped or changed. Reconnect the source or allow reading secret values, then try again.",
+    "takeover_plan_stale": "This takeover was planned before apps with no domain took part, and it could not be put back to plan it again. Try again; if it stays, give the server back and start a new takeover.",
+    "takeover_source_changed": "Coolify redeployed an app after the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Test again, then switch."
   },
   "typed": {
     "label": "Type {name} to confirm",
