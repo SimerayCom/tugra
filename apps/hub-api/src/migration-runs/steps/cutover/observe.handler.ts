@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { CutoverService } from "../../../cutover/cutover.service";
+import { INPLACE_RUN_PORT, type InPlaceRunPort } from "../../../coolify-inplace/inplace-run";
 import { containerName } from "../../../deploy/deploy-script";
 import { NetProbe } from "../../../cutover/net-probe";
 import type { DryRunItem, GateCheck, GateResult } from "../../core/dto";
@@ -20,7 +21,7 @@ import { PostPonrRelease, type WorkerVerify } from "../import/baseline/post-ponr
 import { degradedItemRefs } from "../import/baseline/source-health";
 import { degradedAtSourceHosts, excuseSwapVerify, excusedBoxHosts, excusedSwapHosts } from "./baseline-hosts";
 import { CutoverStepBase } from "./cutover-step-base";
-import { CutoverWorld, type SwapRow } from "./cutover-world.service";
+import { CutoverWorld, type OpApp, type ServerFacts, type SwapRow } from "./cutover-world.service";
 import { forwardRecordOf, installForward, removeForward, FORWARD_FILE } from "./stale-dns-forward";
 import { verifySwapHosts, type SwapVerify } from "./swap-runtime";
 import { actionableEntries, capHosts, chk, compDate, earliestVerified, iso, type Entry } from "./run-cutover-logic";
@@ -73,6 +74,7 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     readonly world: CutoverWorld,
     readonly net: NetProbe,
     @Optional() private readonly release?: PostPonrRelease,
+    @Optional() @Inject(INPLACE_RUN_PORT) private readonly inPlace?: InPlaceRunPort,
   ) {
     super(registry);
   }
@@ -84,6 +86,26 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     if (!skip.size) return { names, excluded: 0 };
     const drop = new Set((await this.world.opApps(opId)).filter((a) => a.itemRef && skip.has(a.itemRef)).map((a) => containerName({ id: a.appId })));
     return { names: names.filter((n) => !drop.has(n)), excluded: drop.size };
+  }
+
+  /**
+   * The swap probe of the watched hosts, judged against the source: the run's cutover rows, or in an in-place run (which never makes
+   * rows) the takeover's active hosts, each probed at the path Coolify routed it at, an app that was degraded at the source excused by its item.
+   */
+  private async probeSwap(ctx: StepContext, facts: ServerFacts, entries: readonly Entry[], apps: () => Promise<OpApp[]>): Promise<SwapVerify | null> {
+    const run = ctx.run;
+    const healthPath = run.options.healthPath ?? "/";
+    if (!run.inPlace) return excuseSwapVerify(await verifySwapHosts(this, facts, actionableEntries(entries).map((e) => e.hostname), healthPath), run.sourceBaseline, entries, await apps());
+    const st = await this.inPlace?.runState(ctx.actor.userId, run.id);
+    const paths = new Map<string, string>();
+    const owner: Array<{ hostname: string; applicationId: string }> = [];
+    for (const i of st?.items ?? []) {
+      if (i.skipped) continue;
+      for (const d of i.domains) if (!paths.has(d.host)) { paths.set(d.host, d.path ?? healthPath); owner.push({ hostname: d.host, applicationId: i.itemRef }); }
+    }
+    const verify: SwapVerify = {};
+    for (const path of new Set(paths.values())) Object.assign(verify, await verifySwapHosts(this, facts, [...paths].filter(([, p]) => p === path).map(([h]) => h).sort(), path));
+    return excuseSwapVerify(verify, run.sourceBaseline, owner, owner.map((o) => ({ appId: o.applicationId, itemRef: o.applicationId })));
   }
 
   applicable(run: RunSnapshot): boolean {
@@ -111,7 +133,7 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     if (run.topology === "swap-proxy") {
       obs.swap = await this.world.getSwap(run.id, run.targetServerId);
       const facts = await this.world.serverFacts(run.targetServerId);
-      if (startedAt && facts && obs.swap?.state === "LIVE") obs.swapVerify = excuseSwapVerify(await verifySwapHosts(this, facts, actionableEntries(view.entries).map((e) => e.hostname), run.options.healthPath ?? "/"), run.sourceBaseline, view.entries, await this.world.opApps(opId));
+      if (startedAt && facts && obs.swap?.state === "LIVE") obs.swapVerify = await this.probeSwap(ctx, facts, view.entries, () => this.world.opApps(opId));
     }
     obs.excused = run.topology === "two-box" ? [...excusedBoxHosts(view.entries)] : excusedSwapHosts(obs.swapVerify);
     return obs;
@@ -168,7 +190,7 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
       if (verified.length) entries = (await this.cutover.check(userId, opId, { hostnames: verified, ...(run.options.healthPath ? { healthPath: run.options.healthPath } : {}) }, { degradedAtSource: await degradedAtSourceHosts(this.world, opId, run.sourceBaseline, entries) })).entries;
     } else {
       const facts = await this.world.serverFacts(run.targetServerId);
-      if (facts) swapVerify = excuseSwapVerify(await verifySwapHosts(this, facts, actionableEntries(entries).map((e) => e.hostname), run.options.healthPath ?? "/"), run.sourceBaseline, entries, await this.world.opApps(opId));
+      if (facts) swapVerify = await this.probeSwap(ctx, facts, entries, () => this.world.opApps(opId));
     }
     const crashes = await this.world.crashEventsSince(run.targetServerId, (await this.watched(run, opId)).names, startedAt);
     if (crashes > 0) throw new StepFailure("observe.crash-detected", { events: crashes }, true);

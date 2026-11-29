@@ -9,7 +9,7 @@
     "planned": "Planned",
     "tested": "Tested beside Coolify",
     "handedOver": "Ports handed over",
-    "verified": "New certificates"
+    "verified": "Certificates in place"
   },
   "stageState": {
     "done": "done",
@@ -41,8 +41,8 @@
     },
     "CUTOVER": {
       "swapping": "In place: handing the ports over. This takes a minute.",
-      "swapped": "In place: Tugra serves the sites. It is getting a new certificate for each domain.",
-      "verified": "In place: every site works and has a new certificate.",
+      "swapped": "In place: Tugra serves the sites. Coolify's certificate stays until its renewal window, then Tugra orders a new one.",
+      "verified": "In place: every site works and has a valid certificate.",
       "gaveBack": "In place: given back, Coolify serves the sites again.",
       "failed": "In place: the switch did not finish and was put back."
     }
