@@ -871,6 +871,7 @@
     "source-is-agent": "This source is read through the agent. Reconnect it with the Reconnect to Coolify button.",
     "source-not-agent": "This source is read with an API token, not through an agent. Enter the token again.",
     "source-unknown": "Tugra no longer knows where this source reads from. Start a new guided migration.",
+    "source-mismatch": "This connection reads a different Coolify server or team than this run was made for. Reconnect this run on its own.",
     "run-not-startable": "This run cannot be started in its current state. Reload the page.",
     "consent-required": "Reading secret values is not allowed for this source connection yet. Allow it on this page, then start.",
     "campaign-cancelled": "This move was cancelled, so its dry run cannot be started. Start a new guided migration.",

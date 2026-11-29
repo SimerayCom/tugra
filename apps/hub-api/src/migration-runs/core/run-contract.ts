@@ -1038,7 +1038,14 @@ export interface MigrationRunsFacade {
   /** `POST /:id/decommission`: takeover only, after FINALIZE. `admin` scope. 202. */
   decommission(actor: RunActor, id: string, body: DecommissionRunInput): Promise<MigrationRunView>;
   /** `POST /:id/source-session`: re-enter the source token (never returned). */
-  sourceSession(actor: RunActor, id: string, body: SourceSessionInput): Promise<SourceSessionResult>;
+  sourceSession(actor: RunActor, id: string, body: SourceSessionInput, hint?: { scopeLabel?: string }): Promise<SourceSessionResult>;
+  /**
+   * Bind an open run to a session that ALREADY reads the same source (the one a campaign's reconnect just made for the first run of a host): a
+   * Coolify host holds one secrets grant at a time, so the runs of one host share one session. The same plan-freshness check and compare-and-set
+   * as {@link sourceSession}; nothing is connected and the session is never ended here. 409 `source-mismatch` for a session that reads another
+   * server or Coolify team, `session-expired` for one that ended.
+   */
+  adoptSession(actor: RunActor, id: string, sessionId: string): Promise<SourceSessionResult>;
   /**
    * A new QUEUED run with the frozen inputs of a run that was aborted, rolled back or reversed (a campaign's "Make a new run for this server").
    * Its plan is checked at PREFLIGHT (a scoped run against its own items). 409 `run-not-recreatable` for any other run.

@@ -219,7 +219,7 @@ export class MigrationCampaignsService {
   private async runsOf(row: { teamId: string; label: string }): Promise<CampaignRunRow[]> {
     const rows = await this.prisma.migrationRun.findMany({
       where: { teamId: row.teamId, campaign: row.label },
-      select: { id: true, status: true, targetServerId: true, inPlace: true, dryRun: true, createdAt: true, sessionId: true, steps: { select: { key: true, status: true, approval: true } } },
+      select: { id: true, status: true, targetServerId: true, inPlace: true, dryRun: true, createdAt: true, sessionId: true, agentServerId: true, sourceTeamRef: true, steps: { select: { key: true, status: true, approval: true } } },
       orderBy: { createdAt: "asc" },
     });
     return rows.map((r) => ({ ...r, createdAt: r.createdAt ?? new Date(0), steps: (r.steps ?? []).map((s) => ({ key: s.key, status: s.status, approved: s.approval != null })) }));
@@ -298,8 +298,10 @@ export class MigrationCampaignsService {
   }
 
   /**
-   * "Reconnect all servers": every open run of the campaign whose read access to Coolify ended gets a new session through the same agent (each
-   * run is checked against its own items, see the run core). Returns how many were reconnected and, for the others, the stable refusal code.
+   * "Reconnect all servers": every open run of the campaign whose read access to Coolify ended is bound to a new session through the same agent.
+   * A Coolify host keeps one secrets grant at a time, so the open runs of one host (same agent server and Coolify team) share ONE new session:
+   * the first run connects it, the others adopt it (each run is still checked against its own items, see the run core), and the campaign row
+   * carries it. Returns how many were reconnected and, for the others, the stable refusal code (a refused run keeps the session it had).
    */
   async reconnect(actor: RunActor, id: string): Promise<CampaignView & { reconnected: number; failed: Array<{ runId: string; code: string }> }> {
     const row = await this.prisma.migrationCampaign.findUnique({ where: { id } });
@@ -310,23 +312,47 @@ export class MigrationCampaignsService {
     const runs = await this.runsOf(row);
     const plan = planOf(row);
     const open = standingRuns(plan, runs).filter((r) => !r.dryRun && OPEN.has(r.status));
-    const ids = [...new Set(open.map((r) => r.sessionId).filter((x): x is string => !!x))];
-    const sessions = ids.length ? await this.prisma.importSession.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, expiresAt: true } }) : [];
+    const ids = [...new Set([...open.map((r) => r.sessionId), row.sessionId].filter((x): x is string => !!x))];
+    const sessions = ids.length ? await this.prisma.importSession.findMany({ where: { id: { in: ids } }, select: { id: true, status: true, expiresAt: true, scopeKey: true } }) : [];
     const now = Date.now();
     const live = new Set(sessions.filter((s) => s.status === "active" && s.expiresAt.getTime() > now).map((s) => s.id));
+    // the first reconnect purges the ended session rows: the scope labels are read now, while they are still there
+    const labelOf = new Map(sessions.map((s) => [s.id, s.scopeKey]));
     let reconnected = 0;
     const failed: Array<{ runId: string; code: string }> = [];
-    for (const r of open) {
-      if (r.sessionId && live.has(r.sessionId)) continue;
-      try {
-        await this.runs.sourceSession(actor, r.id, { agent: true });
-        reconnected++;
-      } catch (e) {
-        failed.push({ runId: r.id, code: refusalCode(e) });
+    let carried: string | null = null;
+    const groups = this.hostGroups(open);
+    for (const group of groups) {
+      const dead = group.filter((r) => !(r.sessionId && live.has(r.sessionId)));
+      if (dead.length === 0) continue;
+      // the label of THIS host's own sessions; the campaign row's session names it only when the campaign reads from one host
+      const scopeLabel = group.map((r) => (r.sessionId ? labelOf.get(r.sessionId) : undefined)).find((l) => !!l) || (groups.length === 1 && row.sessionId ? labelOf.get(row.sessionId) : undefined) || undefined;
+      // a session of this host that still lives is the one the dead runs join: a second one would split the host's one grant again
+      let shared: string | null = group.find((r) => r.sessionId && live.has(r.sessionId))?.sessionId ?? null;
+      for (const r of dead) {
+        try {
+          if (shared) await this.runs.adoptSession(actor, r.id, shared);
+          else shared = (await this.runs.sourceSession(actor, r.id, { agent: true }, scopeLabel ? { scopeLabel } : {})).sessionId;
+          reconnected++;
+        } catch (e) {
+          failed.push({ runId: r.id, code: refusalCode(e) });
+        }
       }
+      carried ??= shared;
     }
+    const current = carried ? await this.prisma.migrationCampaign.update({ where: { id }, data: { sessionId: carried } }) : row;
     await this.audit.log({ actor: actor.userId, action: "migration.campaign.reconnect", target: id, meta: { teamId: row.teamId, reconnected, failed: failed.length } });
-    return { ...(await this.hydrate(row)), reconnected, failed };
+    return { ...(await this.hydrate(current)), reconnected, failed };
+  }
+
+  /** The runs that read through one grant: same agent server and Coolify team (a run that does not say where it reads from stands alone), in run order. */
+  private hostGroups(runs: readonly CampaignRunRow[]): CampaignRunRow[][] {
+    const groups = new Map<string, CampaignRunRow[]>();
+    for (const r of runs) {
+      const key = r.agentServerId ? `${r.agentServerId}|${r.sourceTeamRef ?? ""}` : r.id;
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+    return [...groups.values()];
   }
 
   /** The plan entry of a source server, the run that stands for it, and the campaign row (owner only; a cancelled campaign has nothing to change). */
@@ -371,7 +397,7 @@ interface CampaignRow {
   createdAt: Date;
 }
 
-type CampaignRunRow = AdvanceRun & { sessionId: string | null };
+type CampaignRunRow = AdvanceRun & { sessionId: string | null; agentServerId?: string | null; sourceTeamRef?: string | null };
 
 const planOf = (row: { plan: Prisma.JsonValue }): CampaignRunPlan[] => (Array.isArray(row.plan) ? (row.plan as unknown as CampaignRunPlan[]) : []);
 const OPEN = new Set(["QUEUED", "RUNNING", "WAITING", "PAUSED", "FAILED"]);

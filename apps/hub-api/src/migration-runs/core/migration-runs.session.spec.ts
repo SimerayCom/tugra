@@ -186,3 +186,72 @@ describe("a run re-binds to a renewed session of the same source through the age
     expect(Object.keys(w.env.agentConnects[0]).sort()).toEqual(["scopeLabel", "serverId", "sourceTeamRef", "teamId"]);
   });
 });
+
+describe("a run adopts the session another run of the same host just reconnected", () => {
+  const agentWorld = async () => {
+    const w = new RunWorld();
+    const s = w.env.sessions.get("s1")!;
+    s.baseUrl = "agent://srv-agent";
+    s.sourceTeamRef = "team-ref";
+    s.scopeKey = "coolify-main";
+    const id = await w.create();
+    s.state = "expired";
+    const shared = await w.env.connectAgentSession("u1", { teamId: TEAM, serverId: "srv-agent", sourceTeamRef: "team-ref" });
+    w.env.agentConnects.length = 0;
+    return { w, id, shared: shared.sessionId };
+  };
+
+  it("binds the run to the shared session without connecting or ending anything, and kicks the run", async () => {
+    const { w, id, shared } = await agentWorld();
+    const r = await w.service.adoptSession(ACTOR, id, shared);
+    expect(r.sessionId).toBe(shared);
+    expect(w.store.row(id).sessionId).toBe(shared);
+    expect(w.store.codes(id)).toContain("run.session.refreshed");
+    expect(w.env.agentConnects).toHaveLength(0);
+    expect(w.env.endedSessions).toHaveLength(0);
+  });
+
+  it("runs the same plan-freshness check: a source that changed binds nothing, and the shared session stays for the other runs", async () => {
+    const { w, id, shared } = await agentWorld();
+    w.port.plan_ = { ...w.port.plan_, planHash: "e".repeat(32) };
+    await expect(w.service.adoptSession(ACTOR, id, shared)).rejects.toThrow(/plan-changed/);
+    expect(w.store.row(id).sessionId).toBe("s1");
+    expect(w.env.endedSessions).toHaveLength(0);
+  });
+
+  it("refuses a session that reads another server or another Coolify team, a session that ended and a token session", async () => {
+    const { w, id } = await agentWorld();
+    const other = await w.env.connectAgentSession("u1", { teamId: TEAM, serverId: "srv-other", sourceTeamRef: "team-ref" });
+    await expect(w.service.adoptSession(ACTOR, id, other.sessionId)).rejects.toThrow(/source-mismatch/);
+    const team = await w.env.connectAgentSession("u1", { teamId: TEAM, serverId: "srv-agent", sourceTeamRef: "another-team" });
+    await expect(w.service.adoptSession(ACTOR, id, team.sessionId)).rejects.toThrow(/source-mismatch/);
+    const token = await w.env.connectSession("u1", { teamId: TEAM, sourceKind: "coolify", baseUrl: "https://coolify.example.com", token: "t" });
+    await expect(w.service.adoptSession(ACTOR, id, token.sessionId)).rejects.toThrow(/source-mismatch/);
+    await w.env.endSession("u1", team.sessionId);
+    await expect(w.service.adoptSession(ACTOR, id, team.sessionId)).rejects.toThrow(/session-expired/);
+    await expect(w.service.adoptSession(ACTOR, id, "nope")).rejects.toThrow(/session-expired/);
+    expect(w.store.row(id).sessionId).toBe("s1");
+  });
+
+  it("two actions at once cannot cross: a lost compare-and-set leaves the shared session alone", async () => {
+    const { w, id, shared } = await agentWorld();
+    const stale = jest.spyOn(w.store, "updateRun").mockImplementationOnce(async () => false);
+    await expect(w.service.adoptSession(ACTOR, id, shared)).rejects.toThrow(/run-not-open/);
+    stale.mockRestore();
+    expect(w.env.endedSessions).not.toContain(shared);
+  });
+
+  it("a run that is over, or a dry run, adopts nothing", async () => {
+    const { w, id, shared } = await agentWorld();
+    w.store.force(id, { status: "COMPLETED" });
+    await expect(w.service.adoptSession(ACTOR, id, shared)).rejects.toThrow(/run-not-open/);
+  });
+
+  it("a reconnect that is told the scope label keeps it when the old session row is gone", async () => {
+    const { w, id } = await agentWorld();
+    w.env.sessions.delete("s1");
+    await w.service.sourceSession(ACTOR, id, { agent: true }, { scopeLabel: "coolify-main" });
+    expect(w.env.agentConnects[0]).toMatchObject({ serverId: "srv-agent", scopeLabel: "coolify-main" });
+  });
+});
+
