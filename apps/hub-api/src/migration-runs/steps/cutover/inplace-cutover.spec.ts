@@ -394,6 +394,28 @@ describe("CUTOVER of an in-place run: the push-to-deploy the import held", () =>
     const again = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t, { ...comp }) });
     await expect(t.h.act(again.ctx, obsOf(verified))).resolves.toMatchObject({ outcome: "done" });
     expect(t.calls).toEqual(["a:on", "b:on"]);
+    // the flag is what keeps it to once: with both off again (the owner's own choice) a later tick must not switch them back on
+    t.switches.set("a", false).set("b", false);
+    const third = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t, { ...comp }) });
+    await expect(t.h.act(third.ctx, obsOf(verified))).resolves.toMatchObject({ outcome: "done" });
+    expect(t.calls).toEqual(["a:on", "b:on"]);
+  });
+
+  it("a put-back of a takeover that never released them leaves the apps' switches alone", async () => {
+    const t = withPush();
+    t.switches.set("a", true).set("b", true); // the owner's own switches
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t) });
+    await expect(t.h.act(ctx, obsOf(st({ status: "GIVEN_BACK" })))).rejects.toBeInstanceOf(StepFailure);
+    expect(t.calls).toEqual([]);
+  });
+
+  it("a switch that throws while going off again is said, and the give-back goes on", async () => {
+    const t = withPush();
+    const spy = jest.spyOn(PostPonrRelease.prototype, "reholdAutoDeploy").mockRejectedValueOnce(new Error("hub busy"));
+    const { ctx, events } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t) });
+    await expect(t.h.compensate(ctx, "reverse")).resolves.toMatchObject({ outcome: "done" });
+    spy.mockRestore();
+    expect(events.find((e) => e.code === "release.auto-deploy-rehold-failed")?.params).toEqual({ count: 1 });
   });
 
   it("not before the takeover is verified: the bare swap leaves Coolify's copies the only ones a push could reach", async () => {
@@ -432,9 +454,10 @@ describe("CUTOVER of an in-place run: the push-to-deploy the import held", () =>
   it("a push-to-deploy that could not be switched off is said, never silent", async () => {
     const t = withPush();
     t.switches.set("a", true).set("b", true);
-    jest.spyOn(PostPonrRelease.prototype, "reholdAutoDeploy").mockResolvedValueOnce({ changed: 1, failed: 1 });
+    const spy = jest.spyOn(PostPonrRelease.prototype, "reholdAutoDeploy").mockResolvedValueOnce({ changed: 1, failed: 1 });
     const { ctx, events } = makeCtx({ key: "CUTOVER", run: t.run, steps: steps(t) });
     await t.h.compensate(ctx, "reverse");
+    spy.mockRestore();
     expect(events.find((e) => e.code === "release.auto-deploy-rehold-failed")?.params).toEqual({ count: 1 });
   });
 });
