@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.42] - 2026-11-29
+
 - **Coolify can no longer start a second copy of a moved app.** At an in-place switch Tugra switches off, through Coolify's API with the move's
   token, git-push auto-deploy of every moved app and the scheduled tasks and database backups of every moved resource (recorded first, turned
   on again on give-back), and puts a small guard on the server that stops any Coolify container of a moved resource the moment Coolify starts
