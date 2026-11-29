@@ -1376,6 +1376,7 @@
     "preflight_baseline-unavailable": "The source's health could not be read, so there is no baseline to judge the new apps against.",
     "preflight_baseline-captured": "The source's health was recorded for {resources} resources, {unhealthy} of them already unhealthy.",
     "preflight_source-unhealthy": "{count} apps were already unhealthy or crashing at the source: {items}. They are judged against that, not against a healthy app.",
+    "preflight_file-mounts-not-carried": "{count} apps mount single files that the source keeps as text, such as a config file or a credentials file: {items}. The copy does not carry these files, so the apps would start without them. Add each file to the Tugra app before it goes live, then accept this to go on.",
     "preflight_images-unpinned": "{count} images have no pinned version and would be pulled as whatever the registry serves today: {items}. Record the digest the source runs, or accept the risk.",
     "preflight_images-kept-exact": "Every app keeps the exact image Coolify runs ({count} apps). Nothing is pulled again.",
     "preflight_images-pinned": "All {count} floating images have a recorded digest that will be deployed.",

@@ -33,6 +33,7 @@ import {
 } from "../../core/run-contract";
 import { SESSION_EXPIRED_CODE, applyAcks, hashOf } from "../../core/run-logic";
 import { IMPORT_STEPS_PORT, type ImportStepsPort, type SessionState, type TargetFacts } from "./import-ports";
+import { APP_FILE_MOUNT_RISK } from "../../../importer/import-planner";
 import { Memo, failureOf, includedItems, isPassive, itemsFromChecks, softenAckable, unackedBlockers } from "./step-utils";
 import { deployWindow } from "./baseline/build-window";
 import { preflightCrossCheck } from "./baseline/preflight-crosscheck";
@@ -357,6 +358,10 @@ export function preflightChecks(run: RunSnapshot, obs: PreflightObs): GateCheck[
   for (const [code, names] of unackedBlockers(plan, run)) {
     c.push({ id: `preflight.blocker.${code}`, status: "fail", code: "preflight.plan-blocker", params: { risk: code, count: names.length, items: names.slice(0, 10) }, ackable: true, ...ev });
   }
+
+  // R34: single files the source keeps as text are not carried; the owner adds them to the Tugra app (or says they are not needed)
+  const fileApps = items.filter((i) => i.kind === "app" && i.risks.some((r) => r.code === APP_FILE_MOUNT_RISK)).map((i) => i.name);
+  if (fileApps.length && !inPlace) c.push({ id: "preflight.file-mounts", status: "fail", code: "preflight.file-mounts-not-carried", params: { count: fileApps.length, items: names(fileApps) }, ackable: true, ...ev });
 
   // mapping
   if (obs.storedMappingBlocks) c.push({ id: "preflight.mapping-required", status: "fail", code: "preflight.mapping-required", ...ev });
