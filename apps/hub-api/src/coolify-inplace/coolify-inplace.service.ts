@@ -731,6 +731,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       if (portsOwnedByTugra(row)) throw new ConflictException("takeover_already_swapped");
       const items = this.itemsOf(row);
       if (items.some((i) => i.state === "given-back")) throw new ConflictException("takeover_plan_again"); // it was reversed: plan a new one
+      // Coolify redeployed an app since the plan (the owner keeps pushing): the containers the plan recorded are gone, every later test would read them
+      // as unreadable and skip the app forever. A guided run puts the takeover back and plans again (runPrepare); this endpoint says so, before touching anything
+      if (!viaRun && (await this.sourceRedeployed(row.serverId, items))) throw new ConflictException({ statusCode: 409, message: "takeover_source_redeployed", code: "takeover_source_redeployed" });
       const rb = this.rollbackOf(row);
       await this.setStatus(row, "TESTING", null);
 
@@ -784,6 +787,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       await this.audit.log({ actor: userId, action: "coolify.takeover.test", target: row.id, meta: { apps: active.length, ready: active.filter((i) => i.state === "prepared").length, domains: domainsOf(items).length, failure } });
       return this.fresh(row.id);
     });
+  }
+
+  /**
+   * Is a container the plan recorded no longer the one Coolify runs (a push deploy or a Redeploy replaced it, or it was removed)? Read the way the
+   * switch reads them (identity of id, name and image). Only for a takeover nothing of which is switched. A host that cannot be read is not "gone".
+   */
+  private async sourceRedeployed(serverId: string, items: TakeoverItem[]): Promise<boolean> {
+    const recorded = items.filter((i) => i.state !== "given-back" && hasCtrs(i)).flatMap((i) => ctrsOf(i));
+    if (recorded.length === 0) return false;
+    const here = await this.run(serverId, buildContainerDetailScript(recorded.map((c) => ({ id: c.id, name: c.name, image: c.image }))), (o) => parseContainerDetail(o, recorded.map((c) => c.id)));
+    if (!here) throw unprocessable("takeover_host_unreadable");
+    return recorded.some((c) => !here.has(c.id));
   }
 
   /** An app Tugra can make from Coolify's image: the ones whose record is compared with Coolify's container (a build runs with its own settings). */
@@ -2789,7 +2804,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     let row = await this.rowOfRun(input.runId);
     // a takeover planned before apps with no domain were part of it left them out ("no_domain"): nothing was switched yet, so it is put back and
     // planned again, and the new plan carries them (a worker left under Coolify would lose its database the moment the databases switch)
-    if (row && (row.status === "PLANNED" || row.status === "TESTING") && this.itemsOf(row).some((i) => i.state === "skipped" && i.issues.includes("no_domain"))) {
+    // (the same for a takeover whose recorded Coolify containers are gone: Coolify redeployed an app since the plan, so the test must run on what Coolify runs now)
+    if (row && (row.status === "PLANNED" || row.status === "TESTING") && !portsOwnedByTugra(row) && (this.itemsOf(row).some((i) => i.state === "skipped" && i.issues.includes("no_domain")) || (await this.sourceRedeployed(row.serverId, this.itemsOf(row))))) {
       await this.runGiveBack(userId, input.runId);
       row = await this.rowOfRun(input.runId);
       if (row && row.status !== "GIVEN_BACK") throw new ConflictException({ statusCode: 409, message: "takeover_plan_stale", code: "takeover_plan_stale" });
