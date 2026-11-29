@@ -74,7 +74,7 @@
       "session": "Moving {server} off Coolify waits: Tugra's read access to Coolify ended. Open the campaign and press Reconnect."
     },
     "failed": { "title": "Move stopped — {server}", "summary": "Moving {server} off Coolify stopped. Open the run: it says what is serving now and offers Try again or Give back." },
-    "stuck": { "title": "Still waiting for you — {server}", "summary": "Moving {server} off Coolify has been waiting for you for a long time. Open the run to go on." },
+    "stuck": { "title": "Still waiting for you — {server}", "summary": "Moving {server} off Coolify has been waiting for you for a long time. Open the run to go on.", "authLost": "Moving {server} off Coolify paused: the person who started it no longer has the rights it needs in this team. A team owner opens the run to go on." },
     "completed": { "title": "Server moved — {server}", "summary": "{server} now runs on Tugra." },
     "held": {
       "title": "Campaign stopped — {campaign}",

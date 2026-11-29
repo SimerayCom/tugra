@@ -110,7 +110,7 @@ export class RunSinkService implements RunSinkPort {
       const run = await this.prisma.migrationRun.findUnique({ where: { id: event.runId }, select: { targetServerId: true, campaign: true, dryRun: true } });
       if (!run || run.dryRun) return;
       const server = await this.prisma.server.findUnique({ where: { id: run.targetServerId }, select: { name: true } });
-      await this.notifications.fireForEvent(teamId, type, { runId: event.runId, server: server?.name ?? "", campaign: run.campaign ?? "", ...(event.waitKind ? { wait: event.waitKind } : {}) });
+      await this.notifications.fireForEvent(teamId, type, { runId: event.runId, server: server?.name ?? "", campaign: run.campaign ?? "", ...(event.waitKind ? { wait: event.waitKind } : {}), ...(event.kind === "auth-lost" ? { reason: "auth-lost" } : {}) });
     } catch (e) {
       this.logger.warn(`run ${event.runId}: notification not sent: ${e instanceof Error ? e.message : String(e)}`);
     }

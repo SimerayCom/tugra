@@ -55,5 +55,15 @@ describe("a run that needs the owner reaches the team's channels", () => {
       expect(m.links?.[0]?.url).toMatch(/^https:\/\/hub\.example\.com\/import\/runs\//);
     }
     expect(notificationType({ ...base, kind: "waiting", waitKind: "operator" })).toBe("migration_run_waiting");
+    // a run paused for lost rights says so, not "waiting for you for a long time"
+    const lost = renderEvent({ type: "migration_run_stuck", teamId: "team-1", ctx: { runId: "run-1", server: "web-1", campaign: "", reason: "auth-lost" } }, { webBaseUrl: "https://hub.example.com", t });
+    expect(lost.summary).toContain("no longer has the rights");
+    expect(lost.summary).not.toContain("long time");
+  });
+
+  it("a run that lost the starter's rights is sent with its reason", async () => {
+    const { sink, fired } = world();
+    await sink.notify("team-1", { ...base, kind: "auth-lost" });
+    expect(fired[0]).toMatchObject({ type: "migration_run_stuck", ctx: { reason: "auth-lost" } });
   });
 });

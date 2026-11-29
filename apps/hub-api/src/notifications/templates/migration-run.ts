@@ -4,7 +4,7 @@ import type { MsgLevel } from "../rendered-message";
 /**
  * migration_run_waiting | migration_run_failed | migration_run_stuck | migration_run_completed | migration_campaign_held: the move off
  * Coolify needs the owner, or finished a server. ctx: runId, server (the Tugra server name), wait (approval | operator | session),
- * campaign (label), campaignId, hold (a campaign hold code). Names and stable codes only; the sentence comes from the locale, never a code.
+ * campaign (label), campaignId, hold (a campaign hold code), reason (`auth-lost` on a stuck run paused for lost rights). Names and stable codes only; the sentence comes from the locale, never a code.
  */
 const HOLDS = new Set(["run-failed", "run-paused", "run-ended", "dry-run-pending", "start-refused"]);
 const WAITS = new Set(["approval", "operator", "session"]);
@@ -27,7 +27,8 @@ export const migrationRunTemplate: EventTemplate = {
         break;
       case "migration_run_stuck":
         kind = "stuck";
-        summaryKey = "migrationRun.stuck.summary";
+        // a run paused because the person who started it lost the rights it needs is not a long wait: it says so
+        summaryKey = s(c, "reason") === "auth-lost" ? "migrationRun.stuck.authLost" : "migrationRun.stuck.summary";
         level = "warning";
         break;
       case "migration_run_completed":
