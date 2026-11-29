@@ -277,9 +277,12 @@ describe("VERIFY of an in-place run", () => {
     // every domain the takeover serves is named in the review, the exclusive app's too (it is only checked after the switch)
     expect(review.hosts).toEqual(["api.example.com", "web.example.com"]);
     expect(review.suite.map((x) => [x.code, x.status])).toEqual([
+      // the app tested next to Coolify's copy is named: work it does on its own would run twice until the switch
+      ["verify.inplace-box-warning", "warn"],
       ["verify.inplace-domain-checked", "pass"],
       ["verify.inplace-switched", "warn"],
     ]);
+    expect(review.suite[0].params).toMatchObject({ why: "tested_alongside", name: "web" });
   });
   it("an app left out of the takeover that has a domain must be accepted by name; an old plan's app without a domain is no longer harmless: the review says it is switched with the others", () => {
     const suite = inPlaceSuite({
@@ -783,9 +786,11 @@ describe("an in-place wave of a campaign takes a compose service over with the a
     const { s } = await ready();
     const review = s.dark.review(await s.dark.state(ctxOf().ctx));
     expect(review.suite.map((x) => [x.code, x.status, x.params?.members ?? null])).toEqual([
+      ["verify.inplace-box-warning", "warn", null],
       ["verify.inplace-domain-checked", "pass", null],
       ["verify.inplace-service", "warn", 2],
     ]);
+    expect(review.suite[0].params).toMatchObject({ why: "tested_alongside" });
     expect(review.hosts).toEqual(["blog.example.com", "web.example.com"]);
   });
   it("a service left out of the takeover that has a domain must be accepted by name", () => {
