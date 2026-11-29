@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Push-to-deploy comes back on after an in-place switch.** The push-to-deploy the import held (and the one an earlier run held for a reused import) is switched back on in Tugra once the takeover is verified, and off again if the server is given back, so a push deploys on exactly one side.
+- **An app keeps reaching the services it uses.** An app whose variables name a Coolify one-click service (a search engine, a queue) joins that service's network in Tugra before the switch, and is put back on give-back. An app that cannot join is named and holds the switch. A service's keys are compared with Coolify's and carried before anything is stopped.
+- **Giving a server back starts Coolify's databases and services before the apps that use them**, and Tugra's databases are stopped with the same grace period Coolify's get.
+- **Reconnect works for runs past the first check.** A setting that can only be read with the consent (a service's compose file) no longer counts as a change of the plan, so the reconnect is not refused; the import step waits for a live session instead of failing, and skips the consent wait when it only takes over an earlier import.
+- **Reconnect all puts a host's open runs on one session**, so one consent covers the whole campaign instead of each run ending the previous one's.
+- The in-place run page shows the consent card for every step that waits for it.
+
+
 ## [0.1.0-beta.47] - 2026-11-30
 
 - **The run page of an in-place move shows the fix where the failure is.** When its test needs Coolify read again and the run's session ended, the Reconnect button is on the card; when it needs the owner's consent for secret values, the consent card for the run's own session is right there.

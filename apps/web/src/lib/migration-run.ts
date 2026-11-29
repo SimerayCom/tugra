@@ -1160,6 +1160,7 @@ export const ERROR_CODE_KEY: Record<string, string> = {
   "source-is-agent": "migrationRun.errors.source-is-agent",
   "source-not-agent": "migrationRun.errors.source-not-agent",
   "source-unknown": "migrationRun.errors.source-unknown",
+  "source-mismatch": "migrationRun.errors.source-mismatch",
   "run-not-startable": "migrationRun.errors.run-not-startable",
   "consent-required": "migrationRun.errors.consent-required",
   "campaign-cancelled": "migrationRun.errors.campaign-cancelled",
