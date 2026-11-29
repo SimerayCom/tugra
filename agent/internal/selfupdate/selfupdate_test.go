@@ -1,6 +1,9 @@
 package selfupdate
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -253,5 +256,55 @@ func TestBuildRecreateInvocationCarriesHubPin(t *testing.T) {
 	}
 	if strings.Count(script, `-e TUGRA_HUB_PIN="$HUB_PIN"`) != 2 {
 		t.Fatalf("both the new and the fallback run must carry the pin\n%s", script)
+	}
+}
+
+// After a healthy recreate the helper removes this agent's older images that no container uses, keeping the new
+// one and the old one (the next update can still fall back to it). Run against a fake docker on PATH.
+func TestRecreateRemovesUnusedOlderAgentImages(t *testing.T) {
+	_, script, err := BuildRecreateInvocation(RecreateSpec{
+		SelfName: "tugra-agent", DataVolume: "tugra-agent-data", HubURL: "wss://hub.example.com/agent",
+		NewImageRef: "ghcr.io/simeraycom/tugra-agent:0.2.0@sha256:abc", OldImageRef: "ghcr.io/simeraycom/tugra-agent:0.1.0@sha256:def",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	dir := t.TempDir()
+	logf := filepath.Join(dir, "log")
+	fake := `#!/bin/sh
+echo "$*" >> "` + logf + `"
+case "$1 $2" in
+  "inspect -f") case "$3" in *Running*) echo true ;; *RestartCount*) echo 0 ;; esac ;;
+  "image inspect") case "$5" in *0.2.0*) echo sha256:new ;; *0.1.0*) echo sha256:old ;; esac ;;
+  "images -q") [ "$4" = "ghcr.io/simeraycom/tugra-agent" ] && printf 'sha256:new\nsha256:old\nsha256:older\nsha256:pinned\n' ;;
+  "rmi sha256:pinned") exit 1 ;;
+esac
+exit 0
+`
+	for name, body := range map[string]string{"docker": fake, "sleep": "#!/bin/sh\nexit 0\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "SELF=tugra-agent", "DATA_VOL=tugra-agent-data", "HUB=wss://hub.example.com/agent",
+		"NEW_IMAGE=ghcr.io/simeraycom/tugra-agent:0.2.0@sha256:abc", "OLD_IMAGE=ghcr.io/simeraycom/tugra-agent:0.1.0@sha256:def")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("script failed: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(logf)
+	log := string(b)
+	for _, must := range []string{"rmi sha256:older", "rmi sha256:pinned"} {
+		if !strings.Contains(log, must) {
+			t.Errorf("expected %q\n---\n%s", must, log)
+		}
+	}
+	for _, never := range []string{"rmi sha256:new", "rmi sha256:old\n", "rmi -f"} {
+		if strings.Contains(log, never) {
+			t.Errorf("must not run %q\n---\n%s", never, log)
+		}
+	}
+	if strings.Contains(log, "OLD_IMAGE") || strings.Count(log, "run -d") != 1 {
+		t.Errorf("a healthy recreate must not fall back to the old image\n---\n%s", log)
 	}
 }

@@ -174,6 +174,12 @@ func BuildRecreateInvocation(s RecreateSpec) (argv []string, innerScript string,
 	lines = append(lines,
 		"  sleep 5",
 		`  if [ "$(docker inspect -f '{{.State.Running}}' "$SELF" 2>/dev/null)" = "true" ] && [ "$(docker inspect -f '{{.RestartCount}}' "$SELF" 2>/dev/null)" = "0" ]; then`,
+		// Healthy: older images of this agent's repository that no container uses go (each update left one behind, about
+		// 600 MB). The new image and the old one stay (the next update can fall back to it); rmi without -f refuses an image
+		// a container still uses (a volume pin, the netdev helper). Best-effort: a failure here never touches the new agent.
+		`    REPO="${NEW_IMAGE%%@*}"; TAG="${REPO##*:}"; case "$TAG" in */*) ;; *) REPO="${REPO%:*}" ;; esac`,
+		`    KEEP_NEW=$(docker image inspect -f '{{.Id}}' "$NEW_IMAGE" 2>/dev/null || true); KEEP_OLD=$(docker image inspect -f '{{.Id}}' "$OLD_IMAGE" 2>/dev/null || true)`,
+		`    for id in $(docker images -q --no-trunc "$REPO" 2>/dev/null || true); do [ "$id" = "$KEEP_NEW" ] || [ "$id" = "$KEEP_OLD" ] || docker rmi "$id" >/dev/null 2>&1 || true; done`,
 		"    exit 0",
 		"  fi",
 		"fi",
