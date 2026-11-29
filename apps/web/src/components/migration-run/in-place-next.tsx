@@ -85,7 +85,8 @@ export function InPlaceNextCard({ run }: { run: MigrationRunView }) {
   // a step that failed because the run's Coolify session ended, or its consent for secret values is missing: the way to fix it is on this card
   const failedCode = na.kind === "failed" ? (na.code ?? "") : "";
   const needsSession = failedCode.endsWith("inplace-carry-session");
-  const needsConsent = failedCode.endsWith("inplace-carry-consent");
+  // a wait or a failure that says the consent for secret values is missing (the import, its settings carry, the test) is fixed by the same card
+  const needsConsent = failedCode.endsWith("inplace-carry-consent") || ((na.kind === "gate" || na.kind === "operator" || na.kind === "failed") && typeof na.code === "string" && na.code.endsWith("consent-required"));
 
   return (
     <SectionCard style={{ marginBottom: 0 }}>

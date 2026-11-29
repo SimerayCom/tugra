@@ -1718,6 +1718,8 @@
     "import_settings-tags-carried": "Tags: {carried} of {total} carried.",
     "import_settings-tasks-unreadable": "The scheduled tasks could not be read, so they would stop at the switch. Allow reading scheduled task commands in this move's consent, then press Retry.",
     "import_settings-backups-unreadable": "The database backup schedules could not be read, so the databases would have no backups after the switch. Press Retry; if it keeps failing, carry them from Settings on this page.",
+    "import_settings_failed": "Carrying the scheduled tasks, backup schedules and tags failed. Press Retry; if it keeps failing, carry them from Settings on this page.",
+    "import_settings_consent-required": "Reading the source's settings needs your consent for secret values again. Allow it on this page, then press Retry.",
     "import_settings-tags-unreadable": "The tags could not be read. Press Retry, or carry them from Settings on this page.",
     "import_settings-tasks-failed": "{count} scheduled tasks could not be created here, so they would stop at the switch. Press Retry, or carry them from Settings on this page.",
     "import_settings-backups-failed": "{count} database backup schedules could not be created here, so those databases would have no backups after the switch. Press Retry, or set them in each database's Backups.",

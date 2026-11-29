@@ -1,8 +1,9 @@
-import { Logger, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, Logger, UnprocessableEntityException } from "@nestjs/common";
 import type { InPlaceRunPort, RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { ACTOR, RunWorld, SERVER, defaultPlan } from "../../core/testing/run-world";
 import { decideReuse } from "./import-reuse";
 import type { PriorOp } from "./import-ports";
+import type { RunSettingsReport } from "../../../importer/settings/import-settings.service";
 
 jest.setTimeout(30_000);
 
@@ -270,6 +271,126 @@ describe("a new run of a server an earlier run already imported (the owner gave 
 
   it("the run's server is SERVER", () => {
     expect(SERVER).toBe("srv1");
+  });
+});
+
+/** The settings carry as the real one behaves: it reads the source through the run's session, so an ended session throws session_ended. */
+function wireCarry(w: RunWorld, fail?: () => Error | null): { calls: number } {
+  const seen = { calls: 0 };
+  (w.port as unknown as { carrySettings: unknown }).carrySettings = async (): Promise<RunSettingsReport> => {
+    seen.calls++;
+    const err = fail?.() ?? (w.port.session !== "active" ? new BadRequestException({ statusCode: 400, code: "session_ended", message: "import session expired or revoked - reconnect" }) : null);
+    if (err) throw err;
+    return { sections: [{ section: "scheduledTasks", source: 0, carried: 0, failed: 0, notCarried: {} }], ownerSections: [] };
+  };
+  return seen;
+}
+/** A server given back once, then a second run that came out empty (its DEPLOY_DARK refused: takeover-no-apps), ready to be tried again. */
+async function emptySecondRun(w: RunWorld): Promise<string> {
+  await firstCampaign(w);
+  const real = { p: w.port.priorImports!.bind(w.port), a: w.port.adoptOp!.bind(w.port) };
+  (w.port as { priorImports?: unknown }).priorImports = undefined;
+  const id = await createInPlace(w);
+  await drive(w, id);
+  expect(w.status(id)).toBe("FAILED");
+  (w.port as { priorImports?: unknown }).priorImports = real.p;
+  (w.port as { adoptOp?: unknown }).adoptOp = real.a;
+  return id;
+}
+
+describe("Try again of a run past its first import, with the source session gone", () => {
+  it("adopts the earlier import, then waits for a live session (the reconnect) instead of failing with a sentence about consent, and goes on once there is one", async () => {
+    const { w } = world();
+    const carry = wireCarry(w);
+    const id = await emptySecondRun(w);
+    expect(carry.calls).toBeGreaterThan(0);
+    w.port.session = "expired";
+
+    await w.service.retry(ACTOR, id, "DEPLOY_DARK", {});
+    await w.settle(id, "retry");
+
+    expect(w.store.row(id).opId).toBe("op-1"); // the earlier import is taken over: nothing is read for that
+    expect(w.status(id)).toBe("WAITING");
+    expect(w.stepStatus(id, "IMPORT")).toBe("WAITING_OPERATOR");
+    const v = await w.view(id);
+    expect(v.nextAction).toMatchObject({ kind: "session", stepKey: "IMPORT", code: "step.session-expired" });
+    expect(w.store.row(id).failureCode).toBeNull();
+
+    w.port.session = "active";
+    await w.settle(id);
+    expect(w.status(id)).toBe("WAITING");
+    expect(w.store.row(id).currentStep).toBe("VERIFY");
+    expect(w.stepStatus(id, "IMPORT")).toBe("PASSED");
+    expect(w.stepStatus(id, "DEPLOY_DARK")).toBe("PASSED");
+  });
+
+  it("a settings carry that finds the session gone anyway waits on the session too; any other error is a failure of its own, not the consent sentence", async () => {
+    const { w } = world();
+    let boom: Error | null = null;
+    wireCarry(w, () => boom);
+    const id = await emptySecondRun(w);
+    // the session reads as active, yet the carry's own read finds it ended
+    boom = new BadRequestException({ statusCode: 400, code: "session_ended", message: "x" });
+    await w.service.retry(ACTOR, id, "DEPLOY_DARK", {});
+    await w.settle(id, "retry");
+    expect(w.stepStatus(id, "IMPORT")).toBe("WAITING_OPERATOR");
+    expect((await w.view(id)).nextAction.kind).toBe("session");
+
+    boom = new Error("agent unreachable");
+    await w.service.retry(ACTOR, id, "IMPORT", {});
+    await w.settle(id, "retry");
+    expect(w.stepStatus(id, "IMPORT")).toBe("FAILED");
+    expect(w.store.row(id).failureCode).toBe("import.settings.failed");
+    expect(w.store.row(id).failureCode).not.toBe("import.settings-tasks-unreadable");
+  });
+});
+
+describe("the page of an in-place run whose step failed while its source session is gone", () => {
+  it("says where the session reads from, so the card offers the reconnect whatever the step failed for", async () => {
+    const { w } = world();
+    wireCarry(w, () => new Error("agent unreachable"));
+    const s = w.env.sessions.get("s1")!;
+    s.baseUrl = "agent://srv-agent";
+    const id = await createInPlace(w);
+    await drive(w, id);
+    expect(w.store.row(id).failureCode).toBe("import.settings.failed");
+    expect((await w.view(id)).sourceSession).toMatchObject({ state: "active", viaAgent: true, agentServerId: "srv-agent" });
+    s.state = "expired";
+    expect((await w.view(id)).sourceSession).toMatchObject({ state: "expired", viaAgent: true, agentServerId: "srv-agent" });
+  });
+
+  it("a failed copy run carries nothing of it", async () => {
+    const w = new RunWorld();
+    wireCarry(w, () => new Error("agent unreachable"));
+    const id = await w.run();
+    w.store.force(id, { status: "FAILED" });
+    expect((await w.view(id)).sourceSession).toBeUndefined();
+  });
+});
+
+describe("the consent for secret values at IMPORT of a run that only adopts an earlier import", () => {
+  it("is not asked there: nothing is read to adopt records that exist already (the carry back-fill asks at its real need)", async () => {
+    const { w } = world();
+    await firstCampaign(w);
+    w.port.consent = { applies: true, standing: false, classes: ["env"], agentServerId: "srv-coolify" };
+    const id = await createInPlace(w);
+    await drive(w, id);
+    expect(w.store.row(id).opId).toBe("op-1");
+    expect(w.store.row(id).currentStep).toBe("VERIFY");
+    expect(applies(w)).toBe(1);
+  });
+
+  it("still waits for the consent when the run has something to import (records new since the earlier import)", async () => {
+    const { w } = world();
+    await firstCampaign(w);
+    w.port.plan_ = defaultPlan({
+      items: [...defaultPlan().items, { itemRef: "app:_:fresh", kind: "app", name: "fresh", proposed: { domain: "fresh.example.com" }, risks: [], dependsOn: [] }],
+    } as never);
+    w.port.consent = { applies: true, standing: false, classes: ["env"], agentServerId: "srv-coolify" };
+    const id = await createInPlace(w);
+    await drive(w, id);
+    expect((await w.view(id)).nextAction).toMatchObject({ stepKey: "IMPORT", code: "import.consent-required" });
+    expect(applies(w)).toBe(1);
   });
 });
 

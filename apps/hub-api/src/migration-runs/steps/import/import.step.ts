@@ -162,6 +162,13 @@ function settingsFailure(r: RunSettingsReport): ActResult {
     : { outcome: "fail", code: SETTINGS_FAILED_CODES[sectionKey(bad.section)], params: { count: bad.failed }, retryable: true };
 }
 
+/** The importer's "the import session ended" refusal (400 session_ended). */
+const isSessionEnded = (e: unknown): boolean => {
+  if (!(e instanceof HttpException)) return false;
+  const r = e.getResponse();
+  return typeof r === "object" && r !== null && (r as { code?: unknown }).code === "session_ended";
+};
+
 /** True while the run has no usable op: the next thing to do is `apply`. */
 const needsApply = (obs: ImportObs): boolean => !obs.op || obs.op.rolledBack;
 
@@ -298,10 +305,13 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
   preGate(ctx: StepContext, obs: ImportObs): GateResult {
     const comp = compOf(ctx);
     const willApply = needsApply(obs) && !(comp.applyStartedAt && comp.applyDone !== true);
-    if (willApply && obs.session !== "active") {
+    // an in-place run that adopted an earlier import applies nothing, yet its settings are carried again from the source: that needs the session too
+    if ((willApply || this.carryDue(ctx, obs)) && obs.session !== "active") {
       return makeGate([{ id: "import.session", status: "fail", code: "import.session-expired", evidence: "hub-verified" }], { wait: { kind: "operator", code: SESSION_EXPIRED_CODE } });
     }
-    if (willApply && obs.consent === "missing") {
+    // a run that only takes an earlier import over reads nothing to do it: the consent is asked later, where something is read (the carry back-fill)
+    const adoptsDirectly = obs.reuse?.kind === "use" && obs.reuse.mode === "direct";
+    if (willApply && obs.consent === "missing" && !adoptsDirectly) {
       return makeGate([{ id: "import.consent", status: "fail", code: CONSENT_REQUIRED_CODE, evidence: "hub-verified" }], { wait: { kind: "operator", code: CONSENT_REQUIRED_CODE } });
     }
     if (willApply && obs.placement && obs.placement.unmapped.length > 0) {
@@ -309,6 +319,12 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       return makeGate([{ id: "import.placement", status: "fail", code: "import.server-unmapped", params: { count: u.length, servers: u.slice(0, 10) }, evidence: "hub-verified" }]);
     }
     return makeGate([{ id: "import.ready", status: "pass", code: "import.ready", evidence: "hub-verified" }]);
+  }
+
+  /** The settings of the run's settled operation are still to be carried: the next act reads the source with the run's session (in place only). */
+  private carryDue(ctx: StepContext, obs: ImportObs): boolean {
+    const op = obs.op;
+    return isInPlaceRun(ctx.run) && !!this.port.carrySettings && !!ctx.run.sessionId && !ctx.dryRun && !!op && !op.rolledBack && !hasActive(op) && !hasBad(op) && !compOf(ctx).settings;
   }
 
   postGate(ctx: StepContext, obs: ImportObs): GateResult {
@@ -541,6 +557,11 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       report = await this.port.carrySettings(ctx.actor.userId, { sessionId: run.sessionId, sourceKind: run.sourceKind, opId: op.id });
     } catch (e) {
       if (e instanceof RunLeaseLostError || e instanceof RunAbortRequestedError) throw e;
+      // an in-place move does not go on without its settings: an ended session is the owner's to renew, any other error is a failure of its own
+      if (isInPlaceRun(run)) {
+        if (isSessionEnded(e)) return { outcome: "wait", wait: { kind: "operator", code: SESSION_EXPIRED_CODE } };
+        throw failureOf(e, "import.settings");
+      }
       report = { sections: [{ section: "scheduledTasks", source: 0, carried: 0, failed: 0, notCarried: {}, unreadable: "error" }], ownerSections: [] };
     }
     await ctx.recordCompensation({ settings: report });

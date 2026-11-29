@@ -160,8 +160,9 @@ export class MigrationRunsService implements MigrationRunsFacade {
     const [steps, names] = await Promise.all([this.store.steps(run.id), this.env.servers(this.targetIds(fresh))]);
     const view = await this.withTurn(fresh, toView(fresh, steps, names.get(fresh.targetServerId) ?? null, names));
     // a finished dry run is promoted with a live source session: say so BEFORE the start click instead of refusing it; a run parked on its
-    // session ("session ended") says where the session reads from, so the screen offers the reconnect that fits (agent or token)
-    return fresh.status === "DRY_RUN_DONE" || view.nextAction.kind === "session" ? { ...view, sourceSession: await this.sourceSessionFact(fresh) } : view;
+    // session ("session ended") says where the session reads from, so the screen offers the reconnect that fits (agent or token); so does an
+    // in-place run whose step failed for whatever reason (its card shows the reconnect when the session is gone, not only for a session code)
+    return fresh.status === "DRY_RUN_DONE" || view.nextAction.kind === "session" || (!!fresh.inPlace && view.nextAction.kind === "failed") ? { ...view, sourceSession: await this.sourceSessionFact(fresh) } : view;
   }
 
   /**

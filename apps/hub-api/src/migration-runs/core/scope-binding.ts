@@ -7,7 +7,9 @@
  *
  * The risks the owner's consent for secret values decides (whether the variable values or a basic-auth password could be read) are left
  * out of the fingerprint: a renewed session starts without that consent, and the item itself is the same. PREFLIGHT still judges those
- * risks on the live plan, so nothing they guard is weakened.
+ * risks on the live plan, so nothing they guard is weakened. The same holds for a compose item that could not be read without the consent
+ * (its compose text is the plan's body): such an item is marked, and a mark on either side (frozen with the consent and live without it, or
+ * the other way round) leaves its fingerprints uncompared, while its being added or removed still shows.
  */
 import { createHash } from "node:crypto";
 import { applyScope, resolveScope, type ScopeFailure } from "./run-scope";
@@ -25,7 +27,7 @@ export interface ScopeBinding {
   v: 1;
   scope: RunScope;
   /** itemRef -> fingerprint, kind and name (the name says on the page what was removed). */
-  items: Record<string, { h: string; kind: string; name: string }>;
+  items: Record<string, { h: string; kind: string; name: string; /** The item's compose text could not be read when this was frozen (no consent): its fingerprint says nothing. */ u?: true }>;
 }
 
 export interface ScopeDrift {
@@ -39,6 +41,9 @@ export interface ScopeDrift {
 /** Risk codes that the owner's consent (or the read access of a renewed session) decides, not the item. */
 const CONSENT_RISKS = new Set(["app.env.consentRequired", "app.env.tokenReadOnly", "app.env.unresolved", "app.env.key.invalid", "app.env.preview", "app.basicAuth.unreadable", "app.basicAuth.carried"]);
 
+/** Risk codes that say the item's compose text was not readable (the consent decides), so its plan body is a stand-in. */
+const UNREAD_WITHOUT_CONSENT = new Set(["service.compose.unavailable", "app.compose.missing"]);
+
 const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 24);
 
 function canonical(v: unknown): unknown {
@@ -46,6 +51,8 @@ function canonical(v: unknown): unknown {
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, canonical(x)]));
   return v;
 }
+
+const unreadWithoutConsent = (it: BindingPlan["items"][number]): boolean => (it.risks ?? []).some((r) => UNREAD_WITHOUT_CONSENT.has(r.code));
 
 /** One item's fingerprint: what it is and what it carries, without the consent-decided risks. */
 export function itemFingerprint(it: BindingPlan["items"][number]): string {
@@ -56,7 +63,7 @@ export function itemFingerprint(it: BindingPlan["items"][number]): string {
 /** The binding of a scope resolved against a plan: every item it keeps, fingerprinted. */
 export function bindingOf(plan: BindingPlan, scope: RunScope, inScope: ReadonlySet<string>): ScopeBinding {
   const items: ScopeBinding["items"] = {};
-  for (const it of plan.items) if (inScope.has(it.itemRef)) items[it.itemRef] = { h: itemFingerprint(it), kind: it.kind, name: it.name };
+  for (const it of plan.items) if (inScope.has(it.itemRef)) items[it.itemRef] = { h: itemFingerprint(it), kind: it.kind, name: it.name, ...(unreadWithoutConsent(it) ? { u: true as const } : {}) };
   return { v: 1, scope, items };
 }
 
@@ -84,7 +91,7 @@ export function scopeDrift(binding: ScopeBinding, plan: BindingPlan): { drift: S
   for (const [ref, it] of live) {
     const was = binding.items[ref];
     if (!was) added.push(it.name);
-    else if (was.h !== itemFingerprint(it)) changed.push(it.name);
+    else if (!was.u && !unreadWithoutConsent(it) && was.h !== itemFingerprint(it)) changed.push(it.name);
   }
   for (const [ref, was] of Object.entries(binding.items)) if (!live.has(ref)) removed.push(was.name);
   const clip = (xs: string[]) => [...new Set(xs)].sort().slice(0, CAP);
