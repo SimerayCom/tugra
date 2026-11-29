@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A foreign database dump is inspected before it is restored as the superuser.** A PostgreSQL dump from a move or a URL import is now
+  read as SQL and passed through a check before psql runs it: a `COPY ... PROGRAM` statement (also inside a function body), a psql
+  client command or quoting psql would read differently stops the restore, and nothing of it is kept. pg_dump's restrict line carries a key
+  drawn on the target, so psql itself refuses client commands. MySQL and MariaDB dumps load with `--binary-mode`, which turns off the
+  client's shell commands. An ordinary dump restores exactly as before.
 - **The freeze holds for the whole downtime window.** Coolify keeps managing the frozen apps: a git push with auto-deploy on, or a Deploy
   or Restart click, starts a new container that writes into the source after the final copy. The final copy now reads the frozen writers
   again (through the Coolify API, or by container name on the host, so a redeploy's new container is found too) before it starts and

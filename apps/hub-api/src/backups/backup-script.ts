@@ -15,6 +15,7 @@ import {
   type DbSpec,
 } from "../databases/database-script";
 import { clickhouseImportRestoreLines, mongoImportRestoreLines } from "../importer/safe-db-scripts";
+import { scannedPgRestoreLines } from "./restore-scan";
 import {
   mcHostEnv,
   mcTarget,
@@ -428,6 +429,12 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
             : // external SQL (import) → fail-loud only; its own transaction
               // structure may forbid a single wrapping transaction.
               `psql -v ON_ERROR_STOP=1 -U ${shq(username)} -d ${shq(database)}`;
+      if (opts.importMode && pgMode !== "sql-atomic") {
+        // R37: a foreign dump is restored as the superuser, so it is read as SQL and inspected on its way in (see restore-scan.ts)
+        const psql = `docker exec -i -e PGPASSWORD=${shq(password)} ${name} psql${pgMode === "custom" ? " -X -q -o /dev/null" : ""} -v ON_ERROR_STOP=1 -U ${shq(username)} -d ${shq(database)}`;
+        lines.push(...scannedPgRestoreLines(decoded, name, psql, pgMode === "custom", shq));
+        break;
+      }
       lines.push(`${decoded} | docker exec -i -e PGPASSWORD=${shq(password)} ${name} ${pg}`);
       break;
     }
@@ -444,7 +451,10 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
       // via credentialEnv) so DEFINER/SQL-SECURITY and privilege gaps in another installation's views, triggers
       // and routines don't abort the restore. Tugra's own restores stay as the app user (byte-identical).
       const restoreUser = opts.importMode ? "root" : username;
-      lines.push(`${decoded} | docker exec -i -e MYSQL_PWD=${shq(password)} ${name} ${client} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
+      // R37: --binary-mode turns off every client command of the dump (`\!` / `system` run a shell in the container) except DELIMITER and
+      // charset, in MySQL and MariaDB alike. A mysqldump / mariadb-dump file needs none of them, so its restore is unchanged.
+      const clientMode = opts.importMode ? " --binary-mode" : "";
+      lines.push(`${decoded} | docker exec -i -e MYSQL_PWD=${shq(password)} ${name} ${client}${clientMode} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
       break;
     }
     case "MONGO": {

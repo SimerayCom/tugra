@@ -321,8 +321,8 @@ describe("backup-script", () => {
 
     it("Postgres: a .dump(.gz) migration URL uses pg_restore (custom format), even with a presigned query string", () => {
       const s = buildImportScript(spec("POSTGRES"), "https://s3/b/db1/2026.dump.gz?X-Amz-Signature=sig", { encrypted: false, key: "", gzip: true });
-      expect(s).toContain("pg_restore --no-owner --clean --if-exists --single-transaction");
-      expect(s).not.toContain("ON_ERROR_STOP"); // custom format → pg_restore, not a psql data-load
+      expect(s).toContain("pg_restore -f - --no-owner --clean --if-exists --single-transaction"); // R37: read as SQL and inspected first
+      expect(s).toContain("psql -X -q -o /dev/null -v ON_ERROR_STOP=1");
     });
 
     it("a look-alike .dumped URL is NOT treated as custom format (precise match)", () => {
@@ -333,8 +333,8 @@ describe("backup-script", () => {
 
     it("pgFormat:'custom' forces pg_restore for a foreign dump whose extension lies (Coolify .dmp)", () => {
       const s = buildImportScript(spec("POSTGRES"), "https://x/backup.dmp.gz", { encrypted: false, key: "", gzip: true, pgFormat: "custom" });
-      expect(s).toContain("pg_restore --no-owner --clean --if-exists --single-transaction");
-      expect(s).not.toContain("ON_ERROR_STOP"); // custom format → pg_restore, not a psql data-load
+      expect(s).toContain("pg_restore -f - --no-owner --clean --if-exists --single-transaction"); // R37: read as SQL and inspected first
+      expect(s).toContain("psql -X -q -o /dev/null -v ON_ERROR_STOP=1");
     });
 
     it("pgFormat:'sql' forces psql even when the URL ends in .dump (explicit override beats the sniff)", () => {
@@ -351,17 +351,18 @@ describe("backup-script", () => {
 
     it("non-Postgres engines ignore the pg mode (mysql client regardless of .dump)", () => {
       const s = buildImportScript(spec("MYSQL"), "https://x/2026.dump.gz", { encrypted: false, key: "", gzip: true });
-      expect(s).toContain("mysql -u'root'"); // import loads a foreign dump as root (DEFINER/privilege safety)
+      expect(s).toContain("mysql --binary-mode -u'root'"); // import loads a foreign dump as root (DEFINER/privilege safety)
       expect(s).not.toContain("pg_restore");
     });
 
     it("import hardens the restore against a foreign installation's artifacts, clone does NOT", () => {
       // MySQL/MariaDB: import restores as root (target root pw == creds.password); clone stays the app user.
       const myImport = buildImportScript(spec("MYSQL"), "https://x/d.sql.gz", { encrypted: false, key: "", gzip: true });
-      expect(myImport).toContain("mysql -u'root'");
+      expect(myImport).toContain("mysql --binary-mode -u'root'");
       const myClone = buildRestoreScript(spec("MYSQL"), "t.sql.gz", LOCAL_DEST);
       expect(myClone).toContain("mysql -u'tugra'");
       expect(myClone).not.toContain("-u'root'");
+      expect(myClone).not.toContain("--binary-mode");
       // Mongo: import stages the source's users and roles and merges them, so the source's root user never clobbers the target's; clone keeps them.
       const mongoImport = buildImportScript(spec("MONGO"), "https://x/d.archive.gz", { encrypted: false, key: "", gzip: true });
       expect(mongoImport).toContain('--archive --drop --nsExclude "admin.system.version"');

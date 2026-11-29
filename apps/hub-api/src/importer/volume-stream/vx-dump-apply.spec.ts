@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { MOVE_STAGING_ROOT } from "../../app-moves/app-move-scripts";
 import type { DbSpec } from "../../databases/database-script";
+import { DUMP_REFUSED_EXIT } from "../../backups/restore-scan";
+import { explainDumpApplyExit } from "./vx-apply.service";
 import { MIGRATION_EXIT, buildDumpApplyScript, parseMigrationApplyOk } from "./vx-scripts";
 
 const ID = "cktransferabcdefghijklmnopq";
@@ -22,7 +24,9 @@ describe("buildDumpApplyScript (goldens)", () => {
     const s = buildDumpApplyScript({ transferId: ID, rawBytes: 3000, db: spec("POSTGRES") });
     expect(s).toContain(`ROOT=${MOVE_STAGING_ROOT}/${ID}`);
     expect(s).toContain('vx_stream() { cat "$DIR"/p.* | gunzip | head -c 3000; }');
-    expect(s).toContain("vx_stream | docker exec -i -e PGPASSWORD='p'\\''w d' tugra_db_ckdb000000000000000000001 pg_restore --no-owner --clean --if-exists --single-transaction -U 'app' -d 'appdb'");
+    // R37: the archive becomes SQL in the container and is inspected before psql runs it
+    expect(s).toContain("{ vx_stream | docker exec -i tugra_db_ckdb000000000000000000001 pg_restore -f - --no-owner --clean --if-exists --single-transaction | LC_ALL=C awk ");
+    expect(s).toContain("| docker exec -i -e PGPASSWORD='p'\\''w d' tugra_db_ckdb000000000000000000001 psql -X -q -o /dev/null -v ON_ERROR_STOP=1 -U 'app' -d 'appdb'; }");
     expect(s).not.toContain("curl"); // the URL fetch was replaced, none of it survives
     expect(s).not.toContain("dump-stream.invalid");
     expect(s).toContain('echo "TUGRA_VX_APPLY_OK entries=0"');
@@ -35,9 +39,9 @@ describe("buildDumpApplyScript (goldens)", () => {
 
   it("the MySQL family loads the SQL dump as root (an import: DEFINERs and privilege gaps of another installation must not abort it)", () => {
     const s = buildDumpApplyScript({ transferId: ID, rawBytes: 10, db: spec("MARIADB") });
-    expect(s).toContain("vx_stream | docker exec -i -e MYSQL_PWD='p'\\''w d' tugra_db_ckdb000000000000000000001 mariadb -u'root' --protocol=TCP -h127.0.0.1 'appdb'");
+    expect(s).toContain("vx_stream | docker exec -i -e MYSQL_PWD='p'\\''w d' tugra_db_ckdb000000000000000000001 mariadb --binary-mode -u'root' --protocol=TCP -h127.0.0.1 'appdb'");
     const my = buildDumpApplyScript({ transferId: ID, rawBytes: 10, db: spec("MYSQL") });
-    expect(my).toContain(" mysql -u'root' --protocol=TCP");
+    expect(my).toContain(" mysql --binary-mode -u'root' --protocol=TCP");
   });
 
   it("MongoDB restores the archive through a config file: the password is in the environment, never on an argv", () => {
@@ -93,8 +97,11 @@ case "$cmd" in
       echo "pw=\${TUGRA_DB_PW-}" > "$CAPTURE.env"
       cat > "$CAPTURE"
       [ -n "$FAIL_RESTORE" ] && exit 1
+      # pg_restore -f - prints the archive as SQL: the lab's SQL stands in for it
+      [[ "$flat" == *pg_restore* && -n "$PG_SQL" ]] && cat "$PG_SQL"
       exit 0
     fi
+    if [[ "$flat" == *" psql "* ]]; then cat > "$CAPTURE.psql"; exit 0; fi
     exit 0 ;;
 esac
 exit 1
@@ -141,7 +148,7 @@ describe("the dump apply script executed against a stubbed docker", () => {
     expect(r.code).toBe(0);
     expect(parseMigrationApplyOk(r.out)).toBe(0);
     expect(readFileSync(h.capture).equals(d)).toBe(true); // byte-identical to the dump, no decoded copy needed on disk
-    expect(readFileSync(`${h.capture}.args`, "utf8")).toContain("pg_restore --no-owner --clean --if-exists --single-transaction");
+    expect(readFileSync(`${h.capture}.args`, "utf8")).toContain("pg_restore -f - --no-owner --clean --if-exists --single-transaction");
     expect(existsSync(join(h.stage, "applied"))).toBe(true);
     expect(existsSync(join(h.stage, "0"))).toBe(false);
     expect(existsSync(join(h.stage, "applying.lock"))).toBe(false);
@@ -157,6 +164,35 @@ describe("the dump apply script executed against a stubbed docker", () => {
     expect(existsSync(join(h.stage, "applied"))).toBe(false);
     expect(readdirSync(join(h.stage, "0")).filter((f) => /^p\.\d{5}$/.test(f))).toHaveLength(parts);
     expect(existsSync(join(h.stage, "applying.lock"))).toBe(false);
+  });
+
+  it("R37: the SQL of the archive reaches psql unchanged, except the restrict key, which is drawn on the target", () => {
+    const h = host();
+    const d = dump(1200);
+    h.stageParts(d);
+    const sql = join(h.base, "dump.sql");
+    writeFileSync(sql, "\\restrict fromthedump\nBEGIN;\nCREATE TABLE public.t (id integer, note text);\nCOPY public.t (id, note) FROM stdin;\n1\tcopy it from program x\n\\.\nCOMMIT;\n\\unrestrict fromthedump\n");
+    const r = h.run(buildDumpApplyScript({ transferId: ID, rawBytes: d.length, db: spec("POSTGRES") }), { PG_SQL: sql });
+    expect(r.code).toBe(0);
+    const got = readFileSync(`${h.capture}.psql`, "utf8").split("\n");
+    expect(got[0]).toMatch(/^\\restrict [0-9a-f]{32}$/);
+    expect(got.slice(1).join("\n")).toBe("BEGIN;\nCREATE TABLE public.t (id integer, note text);\nCOPY public.t (id, note) FROM stdin;\n1\tcopy it from program x\n\\.\nCOMMIT;\n");
+    expect(existsSync(join(h.stage, "applied"))).toBe(true);
+  });
+
+  it("R37: a dump holding COPY ... PROGRAM is refused (exit 73): psql never gets that line or the COMMIT, nothing is marked applied", () => {
+    const h = host();
+    const d = dump(1200);
+    const parts = h.stageParts(d);
+    const sql = join(h.base, "dump.sql");
+    writeFileSync(sql, "BEGIN;\nCREATE TABLE public.t (id integer);\nCOPY public.t FROM\n  PROGRAM 'id';\nCOMMIT;\n");
+    const r = h.run(buildDumpApplyScript({ transferId: ID, rawBytes: d.length, db: spec("POSTGRES") }), { PG_SQL: sql });
+    expect(r.code).toBe(DUMP_REFUSED_EXIT);
+    expect(r.out).toContain("the dump was not restored: it holds COPY ... PROGRAM");
+    expect(readFileSync(`${h.capture}.psql`, "utf8")).toBe("BEGIN;\nCREATE TABLE public.t (id integer);\nCOPY public.t FROM\n");
+    expect(existsSync(join(h.stage, "applied"))).toBe(false);
+    expect(readdirSync(join(h.stage, "0")).filter((f) => /^p\.\d{5}$/.test(f))).toHaveLength(parts);
+    expect(explainDumpApplyExit(r.code)).toMatch(/run a program/);
   });
 
   it("no staged parts is exit 67, before anything touches the database", () => {
@@ -181,7 +217,7 @@ describe("the dump apply script executed against a stubbed docker", () => {
     const r = h.run(buildDumpApplyScript({ transferId: ID, rawBytes: d.length, db: spec("MARIADB") }));
     expect(r.code).toBe(0);
     expect(readFileSync(h.capture).equals(d)).toBe(true);
-    expect(readFileSync(`${h.capture}.args`, "utf8")).toContain("mariadb -uroot");
+    expect(readFileSync(`${h.capture}.args`, "utf8")).toContain("mariadb --binary-mode -uroot");
   });
 
   it("MongoDB: the staged parts reach the restore body's stdin, the readiness probe runs first, the password only in the environment", () => {
