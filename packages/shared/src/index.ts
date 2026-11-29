@@ -70,6 +70,7 @@ export const EVENT_TYPES = [
   "app_move_completed",
   "app_move_rolled_back",
   "app_move_failed",
+  "coolify_start_blocked",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -122,6 +123,7 @@ export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down", N
   container_oom: "server",
   container_unhealthy: "server",
   container_mem_pressure: "server",
+  coolify_start_blocked: "server",
   ssl_expiring: "security",
   token_expiring: "security",
   image_update_available: "updates",

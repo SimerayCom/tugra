@@ -175,6 +175,8 @@ export const TAKEOVER_ISSUES = [
   "adopt_failed",
   "volume_alias_failed",
   "volume_alias_foreign",
+  // the Coolify volume could not be pinned (kept in use) so Coolify's cleanup or "Delete volumes" could remove the data Tugra would run on
+  "volume_pin_failed",
   "prepare_failed",
   "rebuild_failed",
   // databases (their data volume is reused in place, Tugra's container runs on the same image)
@@ -201,8 +203,100 @@ export const TAKEOVER_ISSUES = [
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
 /** Why a takeover step failed (the takeover itself, not one app). */
-export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost", "database_persistence_differs"] as const;
+export const TAKEOVER_FAILURE_CODES = [
+  "probe_unavailable",
+  "exclusive_policy_failed",
+  "exclusive_stop_failed",
+  "exclusive_start_failed",
+  "swap_stop_failed",
+  "swap_start_failed",
+  "give_back_failed",
+  "fallback_overdue",
+  "cert_check_unavailable",
+  "database_start_failed",
+  "database_verify_failed",
+  "database_not_ready",
+  "database_login_failed",
+  "database_rows_differ",
+  "service_not_ready",
+  "service_verify_failed",
+  "app_not_ready",
+  "swap_error",
+  "swap_interrupted",
+  "swap_lost",
+  "database_persistence_differs",
+  // a Coolify container recorded at the test is gone or was replaced (a new deploy): it is never taken as stopped, the takeover is tested again
+  "exclusive_gone",
+  // another container still uses the data Tugra's copy was about to start on: nothing was started on it (`holder` on the Coolify side names it)
+  "volume_in_use",
+  // the guard that keeps Coolify's copies of moved resources stopped could not be put on the server
+  "guard_failed",
+  // the give-back could not prove Tugra's copy stopped, so Coolify's was not started on the same data (`holder` names what still runs)
+  "give_back_unproven",
+] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
+
+/**
+ * What blocks the switch on this server, found before anything is stopped (names of containers or databases, never a value):
+ *  - `not_moved`: Coolify serves a domain from a container that is not part of this move; it would lose its address when Coolify's proxy stops,
+ *  - `preview`: a preview deployment Coolify serves (it would lose its address too),
+ *  - `deploying`: Coolify is deploying something on this server right now,
+ *  - `uses_moved_db`: a container that is not switched with this move is connected to a database that is (it would lose it),
+ *  - `db_left_out`: an app that is switched talks to a database that is left out (it would lose it),
+ *  - `port_held`: another container holds a host port a database publishes,
+ *  - `port_not_carried`: Coolify's container of a database publishes a host port itself that Tugra's copy would not publish (its clients would lose it),
+ *  - `db_backup_missing`: Coolify backs this database up and Tugra has no backup for it yet (after the move Coolify cannot back it up),
+ *  - `unreadable`: what runs on the server could not be read, so nothing can be said to be safe.
+ */
+export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "unreadable"] as const;
+export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
+/**
+ * What the owner should know before the switch but that does not block it:
+ *  - `external_client`: a client from outside the server is connected to a database,
+ *  - `no_tugra_backup`: a database has no backup in Tugra,
+ *  - `clients_unread`: who is connected to a database could not be read (an app that reaches it by the server's address would not be seen),
+ *  - `tested_alongside`: an app is tested next to Coolify's copy until the switch; work it does on its own (a scheduler or a queue inside
+ *    the app that no variable name gives away) would run twice for that time.
+ */
+export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup", "clients_unread", "tested_alongside"] as const;
+export type TakeoverBoxWarning = (typeof TAKEOVER_BOX_WARNINGS)[number];
+/** Why an app is switched (stopped on Coolify's side, started under Tugra) instead of being tested next to Coolify's copy. */
+export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "no_domain", "background"] as const;
+export type TakeoverSwitchReason = (typeof TAKEOVER_SWITCH_REASONS)[number];
+/** What the takeover switches off on Coolify's side for a moved resource, through Coolify's API, and gives back on the way back. */
+export const TAKEOVER_COOLIFY_CONTROLS = ["auto_deploy", "scheduled_task", "backup"] as const;
+export type TakeoverCoolifyControl = (typeof TAKEOVER_COOLIFY_CONTROLS)[number];
+/**
+ * How Coolify's own settings were handled: `done` = switched off through its API; `partial` = some could not be (listed); `no_token` = the move
+ * has no Coolify API token that may change settings (an agent-only connection); `refused` = the token may not change settings; `none` = nothing done yet.
+ */
+export const TAKEOVER_COOLIFY_API_STATES = ["none", "done", "partial", "no_token", "refused"] as const;
+export type TakeoverCoolifyApiState = (typeof TAKEOVER_COOLIFY_API_STATES)[number];
+
+/**
+ * What the takeover did on Coolify's side so Coolify can never start a second copy of a moved resource, and what stands in the way of the
+ * switch. Names and fixed words only.
+ */
+export interface TakeoverCoolifySideView {
+  /** The guard on the server that stops any Coolify container of a moved resource the moment it starts: on from the switch until the give-back. */
+  guard: "off" | "on" | "failed";
+  api: TakeoverCoolifyApiState;
+  /** Switched off in Coolify through its API (given back on the way back). */
+  switchedOff: Array<{ name: string; what: TakeoverCoolifyControl }>;
+  /** Could not be switched off in Coolify (the guard still keeps Coolify's copies stopped; a task or backup of these fails in Coolify until it is turned off there). */
+  notSwitched: Array<{ name: string; what: TakeoverCoolifyControl }>;
+  /** Coolify containers of moved resources the guard stopped after they were started again (newest last, at most 20). */
+  blockedStarts: Array<{ name: string; at: string }>;
+  /** Coolify volumes kept in use by a Tugra pin, so neither Coolify's cleanup nor "Delete volumes" can remove the data Tugra runs on. */
+  pinned: number;
+  /** Found before the switch: each blocks it, by name. */
+  blockers: Array<{ name: string; reason: TakeoverBoxReason }>;
+  warnings: Array<{ name: string; reason: TakeoverBoxWarning }>;
+  /** The container that still used the data when a start or a give-back was refused. */
+  holder?: string;
+  /** The give-back could not start these again: Coolify's container that was stopped is gone (removed or replaced). Names only. */
+  gone?: string[];
+}
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */
 export type TakeoverItemKind = "app" | "database" | "service";
@@ -285,6 +379,8 @@ export interface TakeoverItemView {
   rebuildDeclined?: boolean;
   /** The app talks to a database that is taken over with it: it starts after the database at the switch and is checked right after. */
   afterSwitch?: boolean;
+  /** Why the app is switched rather than tested next to Coolify's copy. Absent for an app tested alongside. */
+  switchReason?: TakeoverSwitchReason;
   /** An app with no domain (a worker, a cron runner, a bot) only: whether its container came up ready after the switch (running, healthy where it has a health check, stable on two polls). Absent for an app with a domain. */
   ready?: "pending" | "ok" | "failed";
   issues?: TakeoverIssueCode[];
@@ -305,6 +401,8 @@ export interface TakeoverView {
   runId?: string | null;
   /** Everything the takeover did was put back (a swap that failed and reversed itself, or a give-back): it is never tested again, a new one is planned. */
   reversed?: boolean;
+  /** What was switched off on Coolify's side, and what blocks the switch. */
+  coolifySide?: TakeoverCoolifySideView;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -323,6 +421,8 @@ export interface RunInPlaceView {
   /** Every domain works through Tugra's proxy and holds a new certificate. */
   verified: boolean;
   items: TakeoverItemView[];
+  /** What was switched off on Coolify's side, and what blocks the switch. */
+  coolifySide?: TakeoverCoolifySideView;
 }
 
 // ── cleanup and completeness (lane G) ──────────────────────────────────────────────────────────────

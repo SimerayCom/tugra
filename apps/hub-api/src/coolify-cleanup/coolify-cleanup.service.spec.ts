@@ -2,6 +2,7 @@ import { unwrapHostScript } from "../common/host-exec";
 import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
 import { listHash } from "./remnant-scan";
+import { CensusReplies } from "../coolify-inplace/inplace-guard.testing";
 import type { CoolifyInventoryData } from "../coolify-takeover/coolify-inventory";
 
 const CANARY = "s3cr3t-canary-value-9f3a";
@@ -51,6 +52,9 @@ interface Opts {
   locks?: number;
   /** Status of the server's newest takeover. Default: none. */
   takeover?: string | null;
+  /** What the box census answers (default: no container, no volume) and what a pin script answers. */
+  census?: string;
+  pins?: (script: string) => string;
 }
 
 function make(o: Opts = {}) {
@@ -60,6 +64,9 @@ function make(o: Opts = {}) {
   const audits: Array<{ action: string; meta?: Record<string, unknown> }> = [];
   const caps: boolean[] = [];
   const sent: Array<{ script: string; capability: string }> = [];
+  const pinLooks: string[] = [];
+  const census = new CensusReplies();
+  const pinScripts: string[] = [];
   const volumesFixture = [{ name: "data", path: "/data" }];
   const inv = o.inv === undefined ? inventory() : o.inv;
   const prisma = {
@@ -106,6 +113,16 @@ function make(o: Opts = {}) {
       // /data/coolify is the HOST's: every script travels in the host namespaces; the specs read the script inside
       expect(raw).toContain("nsenter -t 1 -m");
       const script = unwrapHostScript(raw);
+      // the pins of the volumes Tugra runs on, made before anything is removed (see inplace-guard): a box with no alias needs none
+      if (script.includes("TUGRA_IP_BOX_END")) pinLooks.push(capability);
+      if (script.includes("tugra-census-")) {
+        if (o.census === "garbage") return { exitCode: 0, output: "garbage" };
+        return { exitCode: 0, output: census.reply(script, () => o.census ?? "TUGRA_IP_BOX_END") ?? "" };
+      }
+      if (script.includes("TUGRA_IP_PIN")) {
+        pinScripts.push(script);
+        return { exitCode: 0, output: o.pins ? o.pins(script) : "" };
+      }
       sent.push({ script, capability });
       const r = o.scripts ? o.scripts(script, sent.length) : { exitCode: 0, output: SCAN_OK() };
       if (r instanceof Error) throw r;
@@ -122,7 +139,7 @@ function make(o: Opts = {}) {
   const dns = { resolve4: jest.fn(async () => o.dnsA ?? ["203.0.113.10"]), resolve6: jest.fn(async () => [] as string[]) };
   const net = { sslAt: jest.fn(async () => ({ ok: o.ssl !== false })) };
   const svc = new CoolifyCleanupService(prisma as never, access as never, audit as never, agentWs as never, servers as never, crypto as never, dns as never, net as never);
-  return { svc, prisma, access, audit, audits, agentWs, servers, caps, sent, calls, rows, crypto, dns, net };
+  return { svc, prisma, access, audit, audits, agentWs, servers, caps, sent, calls, rows, crypto, dns, net, pinLooks, pinScripts };
 }
 
 /** Scans return the same list until the removal script has run; after it, the scan returns `after`. */
@@ -442,6 +459,44 @@ describe("CoolifyCleanupService.confirm", () => {
     expect(t.caps[t.caps.length - 1]).toBe(false);
     expect(t.audits.map((a) => a.action)).toEqual(["coolify.cleanup.confirm", "coolify.cleanup.remove", "coolify.cleanup.remove", "coolify.cleanup.done"]);
     expect(t.audits[1].meta).toMatchObject({ kind: "container", name: "coolify-proxy", code: "ok" });
+  });
+
+  // Tugra runs on an alias of Coolify's volume (an in-place takeover): removing Coolify's last container would leave the volume unused, so Coolify's
+  // own cleanup (`docker volume prune -af`) or "Delete volumes" would delete the data under Tugra. The volume is pinned first; a pin that cannot be
+  // made removes nothing.
+  const ALIASED = ["TUGRA_IP_BOXV|abc-data|/var/lib/docker/volumes/abc-data/_data|", "TUGRA_IP_BOXV|tugra_dbv_d1|/var/lib/docker/volumes/tugra_dbv_d1/_data|/var/lib/docker/volumes/abc-data/_data", "TUGRA_IP_BOX_END"].join("\n");
+  it("pins every Coolify volume Tugra runs on before any Coolify container is removed", async () => {
+    const { t, v } = await ready({ census: ALIASED, pins: () => "TUGRA_IP_PIN|abc-data|ok", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_R|network|coolify|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
+    await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
+    await t.svc.settled(v.id);
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "CLEANED", failureCode: null });
+    expect(t.pinScripts).toHaveLength(1);
+    expect(t.pinScripts[0]).toContain("pin 'abc-data'");
+    expect(t.pinScripts[0]).not.toContain("tugra_dbv_d1'");
+  });
+  it("a box with more containers than one command may return is read page by page: the volume Tugra runs on is still pinned and the cleanup goes on", async () => {
+    const many = Array.from({ length: 400 }, (_x, n) => `TUGRA_IP_BOX|${n.toString(16).padStart(64, "0")}|/side-car-${n}|true|registry.example.com/team/side-car:1.2.3|unless-stopped|||||\nTUGRA_IP_BOXM|${n.toString(16).padStart(64, "0")}|bind||/srv/side-car/${n}/a/long/folder/name|true`);
+    const { t, v } = await ready({ census: [...many, ALIASED].join("\n"), pins: () => "TUGRA_IP_PIN|abc-data|ok", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_R|network|coolify|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
+    await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
+    await t.svc.settled(v.id);
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "CLEANED", failureCode: null });
+    expect(t.pinScripts[0]).toContain("pin 'abc-data'");
+  });
+  it("a Coolify volume Tugra runs on that cannot be pinned stops the cleanup before anything is removed", async () => {
+    const { t, v } = await ready({ census: ALIASED, pins: () => "TUGRA_IP_PIN|abc-data|failed", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
+    await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
+    await t.svc.settled(v.id);
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "FAILED", failureCode: "volume_pin_failed" });
+    expect(t.sent.some((x) => isRemoval(x.script))).toBe(false);
+    expect(t.caps[t.caps.length - 1]).toBe(false);
+  });
+  it("a box whose census cannot be read is never cleaned: nothing could say which volumes Tugra runs on", async () => {
+    const { t, v } = await ready({ census: "garbage", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
+    await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
+    await t.svc.settled(v.id);
+    // said as what it is (the box could not be read), never as a pin the agent could not make
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "FAILED", failureCode: "box_unreadable" });
+    expect(t.sent.some((x) => isRemoval(x.script))).toBe(false);
   });
 
   it("a removal that did not finish for an item ends FAILED (partial) and keeps 'give back' open", async () => {

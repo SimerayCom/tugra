@@ -3235,6 +3235,8 @@ model CoolifyTakeover {
   items             Json      @default("[]") // TakeoverItemView[]
   giveBackAvailable Boolean   @default(true)
   failureCode       String?
+  /// What was switched off on Coolify's side (recorded before each change, given back on the way back), the guard and the pins on the box, and what blocks the switch. Names and fixed words only.
+  coolifySide       Json      @default("{}")
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
   finishedAt        DateTime?

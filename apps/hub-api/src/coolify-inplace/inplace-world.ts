@@ -6,6 +6,7 @@
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { HostContext } from "../common/host-exec";
 import type { DbRunSpec } from "../databases/db-run-spec";
+import type { CoolifySchedule } from "../importer/sources/coolify-control";
 
 export const INPLACE_WORLD = Symbol("INPLACE_WORLD");
 
@@ -43,6 +44,21 @@ export interface WorldDatabase {
   /** Where the image keeps its data (the engine's data directory, or the parent directory for the newer Postgres layout). */
   dataMount: string;
   volumes: Array<{ name: string; path: string }>;
+  /** The host port the record publishes the database on (Coolify's public port, carried); null/absent = none. */
+  hostPort?: number | null;
+}
+
+/**
+ * Coolify's own settings of a moved resource, through Coolify's API with the token of the move's import session (see `CoolifyControl`):
+ * git-push auto-deploy, scheduled tasks, scheduled database backups. Every call throws a `ControlError` with a fixed code on a refusal.
+ */
+export interface CoolifySettingsPort {
+  autoDeploy(uuid: string): Promise<boolean | null>;
+  setAutoDeploy(uuid: string, on: boolean): Promise<void>;
+  scheduledTasks(kind: "application" | "service", uuid: string): Promise<CoolifySchedule[]>;
+  setScheduledTask(kind: "application" | "service", uuid: string, taskUuid: string, enabled: boolean): Promise<void>;
+  databaseBackups(uuid: string): Promise<CoolifySchedule[]>;
+  setDatabaseBackup(uuid: string, backupUuid: string, enabled: boolean): Promise<void>;
 }
 
 /**
@@ -202,6 +218,18 @@ export interface InPlaceWorld {
     userId: string,
     target: { kind: "app" | "database"; id: string; image: string; repoDigests?: string[]; version?: string } | { kind: "service"; id: string; members: Array<{ service: string; image: string; repoDigests?: string[]; version?: string }> },
   ): Promise<"pinned" | "same" | "unknown" | "refused">;
+  /**
+   * Coolify's API for the settings of the moved resources, with the token of the import session the takeover (or its run) was made from; null when
+   * there is no such token (an agent-only connection, an expired session). OPTIONAL: a world without it switches nothing off on Coolify's side
+   * (the guard on the box still keeps Coolify's copies stopped).
+   */
+  coolifySettings?(takeover: { actorId: string; runId: string | null; sessionId: string | null }): Promise<CoolifySettingsPort | null>;
+  /** Does Tugra back this database up on a schedule? OPTIONAL: a world without it is read as "no". */
+  databaseBackupOn?(databaseId: string): Promise<boolean>;
+  /** The NAMES of the app's environment variables (never a value); null when they cannot be read. OPTIONAL. */
+  appEnvKeys?(appId: string): Promise<string[] | null>;
+  /** Raise a team notification (a fixed event id, names only in the context). OPTIONAL: a world without it raises none (the takeover still records it). */
+  notify?(teamId: string, event: string, ctx: Record<string, unknown>): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): Date;
 }

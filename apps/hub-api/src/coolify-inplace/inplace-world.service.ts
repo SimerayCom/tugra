@@ -15,7 +15,9 @@ import { exactImageFor } from "../importer/exact-image";
 import { writeExactImage } from "../importer/exact-record";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
-import type { AlignResult, CarryResult, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
+import { CoolifyControl } from "../importer/sources/coolify-control";
+import { NotificationsService } from "../notifications/notifications.service";
+import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
 const LIVE_RUN = ["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"] as const;
@@ -40,6 +42,7 @@ export class InPlaceWorldService implements InPlaceWorld {
     @Optional() private readonly crypto?: CryptoService,
     // The import op's remap lives in the importer: a database's login is aligned together with the apps built from it.
     @Optional() private readonly importer?: ImportExecutorService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async server(serverId: string): Promise<WorldServer | null> {
@@ -140,7 +143,7 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   async database(databaseId: string): Promise<WorldDatabase | null> {
-    const d = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { id: true, teamId: true, serverId: true, name: true, engine: true, version: true, image: true, volumes: true, pgParentMount: true } });
+    const d = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { id: true, teamId: true, serverId: true, name: true, engine: true, version: true, image: true, volumes: true, pgParentMount: true, hostPort: true } });
     if (!d) return null;
     const engine = d.engine as DbEngine;
     return {
@@ -152,7 +155,49 @@ export class InPlaceWorldService implements InPlaceWorld {
       image: d.image ?? resolveImage(engine, d.version),
       dataMount: dataMountFor(engine, pgDataLayout({ engine: d.engine, version: d.version, image: d.image, pgParentMount: d.pgParentMount })),
       volumes: asList(d.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? { name: x.name, path: x.path } : null)),
+      hostPort: d.hostPort ?? null,
     };
+  }
+
+  /**
+   * Coolify's API with the token of the import session the takeover (or the run that carries it) was made from: the run's own session when it has
+   * one, else the takeover's. Only an active Coolify API session of the same actor counts; an agent-only session holds no token (null). The token is
+   * decrypted in memory for the client and never stored, logged or returned.
+   */
+  async coolifySettings(t: { actorId: string; runId: string | null; sessionId: string | null }): Promise<CoolifySettingsPort | null> {
+    if (!this.crypto) return null;
+    const run = t.runId ? await this.prisma.migrationRun.findUnique({ where: { id: t.runId }, select: { sessionId: true } }) : null;
+    const sessionId = run?.sessionId ?? t.sessionId;
+    if (!sessionId) return null;
+    const s = await this.prisma.importSession.findUnique({ where: { id: sessionId } });
+    if (!s || s.actorId !== t.actorId || s.sourceKind !== "coolify" || s.status !== "active" || s.expiresAt.getTime() < Date.now() || s.transport === "agent") return null;
+    try {
+      return CoolifyControl.http(s.baseUrl, this.crypto.decrypt(s.tokenEnc));
+    } catch {
+      return null; // an SSRF-refused base URL or an undecryptable token: no API, the guard still stands
+    }
+  }
+
+  async databaseBackupOn(databaseId: string): Promise<boolean> {
+    const d = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupEnabled: true, backupCron: true } });
+    return !!d?.backupEnabled && !!d.backupCron;
+  }
+
+  async appEnvKeys(appId: string): Promise<string[] | null> {
+    if (!this.crypto) return null;
+    const r = await this.prisma.application.findUnique({ where: { id: appId }, select: { env: true, envEnc: true } });
+    if (!r) return null;
+    try {
+      const env = r.envEnc ? (JSON.parse(this.crypto.decrypt(r.envEnc)) as Record<string, unknown>) : ((r.env ?? {}) as Record<string, unknown>);
+      // the names only: no value is kept or returned
+      return env && typeof env === "object" && !Array.isArray(env) ? Object.keys(env) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async notify(teamId: string, event: string, ctx: Record<string, unknown>): Promise<void> {
+    await this.notifications?.fireForEvent(teamId, event, ctx);
   }
 
   async databaseLogin(databaseId: string): Promise<WorldLogin | null> {

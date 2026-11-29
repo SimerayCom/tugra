@@ -352,6 +352,21 @@ describe("database-script", () => {
       expect(s).not.toContain("'postgres:16'");
     });
 
+    it("a digest-pinned image the box already has is never pulled again: a registry outage or rate limit cannot fail the start (an in-place switch's downtime window); a tag still is", async () => {
+      const ref = `postgres:16-alpine@sha256:${"b".repeat(64)}`;
+      const s = buildDatabaseRunScript({ ...spec("POSTGRES"), image: ref });
+      expect(s).toContain(`docker image inspect '${ref}' >/dev/null 2>&1 || docker pull '${ref}'`);
+      expect(s.split("\n").filter((l) => /^docker pull /.test(l))).toEqual([]);
+      // a tag may move: it is pulled as before
+      expect(buildDatabaseRunScript(spec("POSTGRES"))).toContain("\ndocker pull 'postgres:16'\n");
+      // executed: with the image present no pull is attempted, with it missing it is
+      const { execFileSync } = await import("node:child_process");
+      const line = s.split("\n").find((l) => l.startsWith("docker image inspect"))!;
+      const run = (present: boolean) => execFileSync("bash", ["-c", `docker() { if [ "$1" = image ]; then ${present ? "return 0" : "return 1"}; fi; echo "PULL $*"; }\n${line}`], { encoding: "utf8" });
+      expect(run(true)).toBe("");
+      expect(run(false)).toBe(`PULL pull ${ref}\n`);
+    });
+
     it("is byte-identical to the pre-slice script when pitr is off/undefined (POSTGRES + REDIS goldens)", () => {
       expect(buildDatabaseRunScript(spec("POSTGRES"))).toBe(PG_GOLDEN);
       expect(buildDatabaseRunScript(spec("POSTGRES", { pitr: false }))).toBe(PG_GOLDEN);

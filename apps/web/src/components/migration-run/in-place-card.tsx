@@ -11,6 +11,7 @@ import { ResourceIcon } from "../resource-icon";
 import { formatBytes } from "../../lib/import";
 import { APP_STATE_KEY, OUTCOME_KEY, appStateOf, appStateTone, domainEvidence, inPlaceBusy, itemIconHints, outcomeOf, rowsOf, type AppState, type DomainAnswer, type DomainEvidence } from "../../lib/inplace-run";
 import type { MigrationRunView } from "../../lib/types";
+import { CoolifySide } from "../coolify-inplace/coolify-side";
 
 const POLL_MS = 5000;
 /** More apps than this fold behind "Show all N" so a big server does not make a long page. */
@@ -115,6 +116,7 @@ function AppRow({ item, takeover }: { item: TakeoverItemView; takeover: Takeover
           <p key={c} role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t(`coolifyInPlace.issue.${c}`)}</p>
         ))}
         {detail && <span style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{detail}</span>}
+        {item.switchReason && !item.skipped && <span data-testid="in-place-switch-reason" style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t(`coolifyInPlace.switchReason.${item.switchReason}`)}</span>}
       </div>
     </li>
   );
@@ -139,6 +141,7 @@ export function InPlaceCard({ run, state }: { run: MigrationRunView; state: Retu
       {view && rows.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {view.failureCode && <p role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{t(`coolifyInPlace.failure.${view.failureCode}`)}</p>}
+          <CoolifySide side={view.coolifySide} status={view.status} />
           <ul aria-label={t("inPlaceRun.appsTitle")} style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 8 }}>
             {shown.map(({ item }) => (
               <AppRow key={item.itemRef} item={item} takeover={view.status} />

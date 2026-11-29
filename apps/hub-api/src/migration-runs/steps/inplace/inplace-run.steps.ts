@@ -91,6 +91,9 @@ export class InPlaceRunSteps {
     if (dbLogin) throw new StepFailure("deploy-dark.inplace-db-login", { database: dbLogin.database, issue: dbLogin.issue }, true);
     const dbSpec = dbSpecBlock(state);
     if (dbSpec) throw new StepFailure("deploy-dark.inplace-db-spec", { database: dbSpec.database, flags: dbSpec.flags, issue: dbSpec.issue }, true);
+    // something on the box the switch would leave without its address or its database (named): the owner fixes it and tries again
+    const box = state.coolifySide?.blockers?.[0];
+    if (box) throw new StepFailure("deploy-dark.inplace-box-blocked", { name: box.name || "-", why: box.reason, count: String(state.coolifySide?.blockers.length ?? 1) }, true);
     const gate = state.gate;
     if (!gate.ok) {
       if (gate.code === "no_items") throw new StepFailure("deploy-dark.inplace-no-apps", {}, false);

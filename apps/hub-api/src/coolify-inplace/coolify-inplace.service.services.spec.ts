@@ -1,5 +1,6 @@
 import { Role } from "@prisma/client";
 import { CoolifyInPlaceService } from "./coolify-inplace.service";
+import { ownRemovals } from "./inplace-guard.testing";
 import { Box, H, type BoxApp, type BoxDb, type BoxService } from "./inplace-box";
 import { PlanSchema } from "./dto";
 
@@ -438,11 +439,13 @@ describe("swap: in dependency order, with readiness", () => {
     const t = build();
     await expect(swapOk(t)).resolves.toMatchObject({ status: "SWAPPED" });
   });
-  it("a stateless service is not stopped on the Coolify side: it ran alongside and nothing was shared", async () => {
+  it("a stateless service ran alongside and nothing was shared: Coolify's copy is stopped only once Tugra's proxy serves it, so it never runs twice after the switch", async () => {
     const t = build({ services: [stateless()] });
     const v = await swapOk(t);
     expect(v.status).toBe("SWAPPED");
-    expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    const stops = t.box.events.map((e, n) => [e, n] as const).filter(([e]) => e.startsWith("coolify-ctr:stop"));
+    expect(stops.length).toBeGreaterThan(0);
+    expect(stops.every(([, n]) => n > t.box.events.indexOf("proxy:start:public"))).toBe(true);
   });
   it("a stateless service takes on Coolify's network names at the switch, is recreated on them and waited for, before the proxies change", async () => {
     const t = build({ services: [stateless()] });
@@ -456,7 +459,8 @@ describe("swap: in dependency order, with readiness", () => {
     expect(t.box.tugraSvcRunning.get("appstl")).toHaveLength(1); // the running stack was started with them
     expect(at(t, "networks:appstl:1")).toBeLessThan(at(t, "tugra-svc:start:appstl"));
     expect(at(t, "tugra-svc:start:appstl")).toBeLessThan(at(t, "coolify-proxy:stop"));
-    expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    // Coolify's copy stops only after Tugra's proxy took the ports
+    expect(t.box.events.findIndex((e) => e.startsWith("coolify-ctr:stop"))).toBeGreaterThan(at(t, "proxy:start:public"));
     expect(v.items[0].members).toEqual([{ name: "web", ready: "ok" }]);
   });
   it("network names the hub refuses for a stateless service put the switch back before the ports change", async () => {
@@ -781,7 +785,8 @@ describe("verify and give back", () => {
     const p = await swapOk(t);
     await t.svc.verify(ACTOR, p.id);
     await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
-    for (const s of t.box.scripts) {
+    for (const raw of t.box.scripts) {
+      const s = ownRemovals(raw);
       expect(s).not.toMatch(/docker\s+(rm|kill|prune|rmi|system|container\s+rm)\b/);
       expect(s).not.toMatch(/docker\s+volume\s+(rm|prune)/);
       expect(s).not.toMatch(/\.Config\.Env|\.Env\b|--env|printenv/);

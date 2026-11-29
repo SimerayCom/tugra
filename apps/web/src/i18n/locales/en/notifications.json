@@ -50,6 +50,7 @@
   "eventScheduledTaskFailed": "Scheduled task failed",
   "eventDockerCleanupSuccess": "Docker cleanup succeeded",
   "eventDockerCleanupFailed": "Docker cleanup failed",
+  "eventCoolifyStartBlocked": "Coolify started a moved app again (stopped by Tugra)",
   "eventContainerCrashed": "Container crashed",
   "eventContainerOom": "Container out of memory",
   "eventContainerUnhealthy": "Container unhealthy",

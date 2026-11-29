@@ -19,6 +19,7 @@ import { monitorTemplate } from "./templates/monitor";
 import { volumeBackupTemplate } from "./templates/volume-backup";
 import { scheduledTaskTemplate } from "./templates/scheduled-task";
 import { dockerCleanupTemplate } from "./templates/docker-cleanup";
+import { coolifyGuardTemplate } from "./templates/coolify-guard";
 import { containerTemplate } from "./templates/container";
 import { rolloutTemplate } from "./templates/rollout";
 import { imageUpdateTemplate } from "./templates/image-update";
@@ -137,6 +138,7 @@ const REGISTRY: Record<string, EventTemplate> = {
   container_oom: containerTemplate,
   container_unhealthy: containerTemplate,
   container_mem_pressure: containerTemplate,
+  coolify_start_blocked: coolifyGuardTemplate,
   monitor_up: monitorTemplate,
   monitor_down: monitorTemplate,
   rollout_halted: rolloutTemplate,

@@ -322,12 +322,31 @@ export const EXACT_REASON_KEY: Record<string, string> = {
   refused: "migrationRun.exactReason.refused",
 };
 
+/** What on the server blocks an in-place switch (or is worth saying before it), in words: the `why` param of the in-place box codes. The sentence names `{name}`. */
+export const BOX_WHY_KEY: Record<string, string> = {
+  not_moved: "migrationRun.boxWhy.not_moved",
+  preview: "migrationRun.boxWhy.preview",
+  deploying: "migrationRun.boxWhy.deploying",
+  uses_moved_db: "migrationRun.boxWhy.uses_moved_db",
+  db_left_out: "migrationRun.boxWhy.db_left_out",
+  port_held: "migrationRun.boxWhy.port_held",
+  port_not_carried: "migrationRun.boxWhy.port_not_carried",
+  db_backup_missing: "migrationRun.boxWhy.db_backup_missing",
+  unreadable: "migrationRun.boxWhy.unreadable",
+  external_client: "migrationRun.boxWhy.external_client",
+  no_tugra_backup: "migrationRun.boxWhy.no_tugra_backup",
+  clients_unread: "migrationRun.boxWhy.clients_unread",
+  tested_alongside: "migrationRun.boxWhy.tested_alongside",
+};
+export const BOX_WHY: readonly string[] = Object.keys(BOX_WHY_KEY);
+
 /** Localize a hub code. An unknown code is shown humanized plus its params rather than hidden or guessed at. */
 export function codeText(t: T, code: string, params?: MigrationRunParams | null): string {
   const key = codeKey(code);
   const vars = paramVars(params);
   if (typeof vars.lane === "string" && vars.lane in LANE_WORD_KEY) vars.lane = t(LANE_WORD_KEY[vars.lane]);
   if (typeof vars.reason === "string" && vars.reason in EXACT_REASON_KEY) vars.reason = t(EXACT_REASON_KEY[vars.reason]);
+  if (typeof vars.why === "string" && vars.why in BOX_WHY_KEY) vars.why = t(BOX_WHY_KEY[vars.why], vars);
   const text = t(key, vars);
   if (text !== key) return text;
   const extra = Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(", ");

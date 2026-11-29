@@ -3,7 +3,7 @@
  * step handlers feed these what the takeover looks like and act on what they say. Codes, ids, counts and host names only.
  */
 import type { HttpException } from "@nestjs/common";
-import type { TakeoverFailureCode, TakeoverIssueCode } from "@tugra/shared";
+import { TAKEOVER_BOX_REASONS, type TakeoverFailureCode, type TakeoverIssueCode } from "@tugra/shared";
 import type { GateCheck } from "../../core/dto";
 import type { RunSnapshot } from "../../core/run-contract";
 import type { RunTakeoverState } from "../../../coolify-inplace/inplace-run";
@@ -42,6 +42,8 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-not-tested",
   "deploy-dark.inplace-testing",
   "deploy-dark.inplace-give-back-failed",
+  "deploy-dark.inplace-box-blocked",
+  "deploy-dark.inplace-volume-pin",
   "verify.inplace-no-takeover",
   "verify.inplace-not-tested",
   "verify.inplace-domain-checked",
@@ -60,6 +62,8 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-app-left-out",
   "verify.inplace-app-worker",
   "verify.inplace-probe-unavailable",
+  "verify.inplace-box-blocked",
+  "verify.inplace-box-warning",
   "cutover.dry.inplace",
   "cutover.inplace-owner-only",
   "cutover.inplace-server-busy",
@@ -101,6 +105,12 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-swap-error",
   "cutover.inplace-swap-interrupted-restart",
   "cutover.inplace-swap-lost",
+  "cutover.inplace-exclusive-gone",
+  "cutover.inplace-volume-in-use",
+  "cutover.inplace-guard-failed",
+  "cutover.inplace-give-back-unproven",
+  "cutover.inplace-box-blocked",
+  "cutover.inplace-volume-pin",
 ] as const;
 export type InPlaceRunCode = (typeof INPLACE_RUN_CODES)[number];
 
@@ -127,6 +137,10 @@ export const CUTOVER_FAILURE: Readonly<Record<TakeoverFailureCode, InPlaceRunCod
   swap_error: "cutover.inplace-swap-error",
   swap_interrupted: "cutover.inplace-swap-interrupted-restart",
   swap_lost: "cutover.inplace-swap-lost",
+  exclusive_gone: "cutover.inplace-exclusive-gone",
+  volume_in_use: "cutover.inplace-volume-in-use",
+  guard_failed: "cutover.inplace-guard-failed",
+  give_back_unproven: "cutover.inplace-give-back-unproven",
 };
 
 type Step = "deploy-dark" | "cutover";
@@ -140,6 +154,10 @@ const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
   return `${step}.inplace-carry-${r}` as InPlaceRunCode;
 };
 const BUSY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-server-busy", cutover: "cutover.inplace-server-busy" };
+const BOX_BLOCKED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-box-blocked", cutover: "cutover.inplace-box-blocked" };
+const VOLUME_PIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-volume-pin", cutover: "cutover.inplace-volume-pin" };
+/** The words a box blocker's reason is said with (a fixed set: the web has a sentence for each). */
+const boxReason = (r: unknown): string => (typeof r === "string" && (TAKEOVER_BOX_REASONS as readonly string[]).includes(r) ? r : "unreadable");
 
 /**
  * A refusal of the takeover service turned into the run's own code and params. The service speaks Nest exceptions with a stable
@@ -167,6 +185,16 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_carry") {
     const b = body as { reason?: unknown; apps?: unknown };
     return { code: carryCode(step, b.reason), params: { apps: typeof b.apps === "string" ? b.apps.slice(0, 200) : "" }, retryable: b.reason !== "stale" };
+  }
+  // something on the box would lose its address or its database at the switch (or holds a port, or has no backup in Tugra): nothing was stopped,
+  // the owner fixes it (named) and tries again
+  if (status === 409 && raw === "takeover_box_blocked") {
+    const b = body as { container?: unknown; reason?: unknown; count?: unknown };
+    return { code: BOX_BLOCKED[step], params: { name: typeof b.container === "string" && b.container ? b.container.slice(0, 80) : "-", why: boxReason(b.reason), count: typeof b.count === "number" ? String(b.count) : "1" }, retryable: true };
+  }
+  if (status === 409 && raw === "takeover_volume_pin") {
+    const b = body as { app?: unknown };
+    return { code: VOLUME_PIN[step], params: { app: typeof b.app === "string" && b.app ? b.app.slice(0, 80) : "-" }, retryable: true };
   }
   // an agent that is offline right now is a wait, not a verdict: the takeover is as it was and the owner (or the next poll) tries again
   return { code: REFUSED[step], params: { reason }, retryable: status === 409 || raw === "takeover_server_offline" };
@@ -235,6 +263,9 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
   const out: SuiteCheck[] = [];
   if (state.status !== "TESTING") out.push(mk("inplace-takeover", "", { status: "fail", code: "verify.inplace-not-tested", params: { status: state.status }, evidence: "hub-verified" }));
   if (state.failureCode === "probe_unavailable") out.push(mk("inplace-probe", "", { status: "fail", code: "verify.inplace-probe-unavailable", evidence: "hub-verified" }));
+  // what on the box the switch would leave without its address or its database: never left behind by an acknowledgement, the switch does not start
+  for (const b of state.coolifySide?.blockers ?? []) out.push(mk("inplace-box", `${b.reason}:${b.name}`, { status: "fail", code: "verify.inplace-box-blocked", params: { name: b.name || "-", why: b.reason }, evidence: "hub-verified" }));
+  for (const w of state.coolifySide?.warnings ?? []) out.push(mk("inplace-box-warning", `${w.reason}:${w.name}`, { status: "warn", code: "verify.inplace-box-warning", params: { name: w.name || "-", why: w.reason }, evidence: "hub-verified" }));
   for (const i of state.items) {
     if (i.skipped) {
       const issues = i.issues ?? [];
