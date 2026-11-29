@@ -317,7 +317,8 @@ describe("FREEZE with the api controller", () => {
     expect(api.calls).not.toContain("stop:application:def");
     api.calls.length = 0;
     expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toEqual({ outcome: "done" });
-    expect(api.calls).toEqual(["start:application:abc", "start:service:svc1"]);
+    expect(api.calls).toEqual(["start:application:abc", "start:service:svc1", "autodeploy:abc:on"]); // R28: auto-deploy back on where the freeze held it
+    expect(api.calls).not.toContain("autodeploy:def:on");
     expect(api.states.get("def")).toBe("stopped");
   });
 
@@ -389,6 +390,36 @@ describe("FREEZE abort with the API controller puts the source back at the code 
     const ev = ab.events.find((e) => e.code === DATA_CODES.freezeRestartRedeployed)!;
     expect(ev).toMatchObject({ level: "warn", params: { count: 2 } });
     expect((ev.params as { names: string[] }).names).not.toContain("app:s:abc"); // display names, never refs
+  });
+
+  it("R28: switches Coolify auto-deploy off for the frozen apps before stopping them, and an abort switches it back on", async () => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    api.autoDeploys.set("def", false); // already off: left alone, never switched on later
+    const h = ctx({ run, approval: APPROVAL });
+    await handler.act(h.ctx, await handler.observe(h.ctx));
+    const rec = h.comp.freeze as FreezeRecord;
+    expect(rec.api!.find((a) => a.uuid === "abc")!.autoDeployHeld).toBe(true);
+    expect(rec.api!.find((a) => a.uuid === "def")!.autoDeployHeld).toBeUndefined();
+    expect(api.calls.indexOf("autodeploy:abc:off")).toBeGreaterThan(-1);
+    expect(api.calls.indexOf("autodeploy:abc:off")).toBeLessThan(api.calls.indexOf("stop:application:abc"));
+    expect(api.calls).not.toContain("autodeploy:def:off");
+    expect(h.events.map((e) => e.code)).toContain(DATA_CODES.freezeAutoDeployHeld);
+    api.calls.length = 0;
+    expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toEqual({ outcome: "done" });
+    expect(api.calls).toContain("autodeploy:abc:on");
+    expect(api.calls).not.toContain("autodeploy:def:on");
+  });
+
+  it("R28: a token that cannot switch auto-deploy off names the apps for the owner; a failed switch back is a failed abort", async () => {
+    const run = apiRun();
+    const { handler, ctx, api } = build(run);
+    api.failAutoDeploy = true;
+    const h = ctx({ run, approval: APPROVAL });
+    await handler.act(h.ctx, await handler.observe(h.ctx));
+    const ev = h.events.find((e) => e.code === DATA_CODES.freezeAutoDeployNotHeld)!;
+    expect(ev).toMatchObject({ level: "warn", params: { count: 2 } });
+    expect(await handler.compensate(ctx({ steps: { FREEZE: { compensation: h.comp } } }).ctx, "abort")).toMatchObject({ outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: 2 } });
   });
 
   it("the dry run says what an abort does to the applications before the owner relies on the API controller", async () => {

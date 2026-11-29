@@ -56,7 +56,7 @@ export interface ControlTransportResponse {
 /** The transport seam: the real one is the guarded HTTP client below, tests inject a recorder. */
 export interface CoolifyControlTransport {
   /** `body` is sent as JSON (only the rollback has one). */
-  request(method: "GET" | "POST", path: string, body?: Record<string, string>): Promise<ControlTransportResponse>;
+  request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, string | boolean>): Promise<ControlTransportResponse>;
 }
 
 const UUID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -131,6 +131,20 @@ export class CoolifyControl {
     this.assertOk(res.status);
   }
 
+  /** R28: whether a git push deploys the application (`settings.is_auto_deploy_enabled`); null when Coolify does not say. */
+  async autoDeploy(uuid: string): Promise<boolean | null> {
+    const res = await this.transport.request("GET", this.path("application", uuid));
+    this.assertOk(res.status);
+    const st = res.body && typeof res.body === "object" ? (res.body as { settings?: { is_auto_deploy_enabled?: unknown } }).settings : undefined;
+    return typeof st?.is_auto_deploy_enabled === "boolean" ? st.is_auto_deploy_enabled : null;
+  }
+
+  /** R28: switch the application's auto-deploy on or off (`PATCH /applications/{uuid}`, the token needs the `write` ability). */
+  async setAutoDeploy(uuid: string, on: boolean): Promise<void> {
+    const res = await this.transport.request("PATCH", this.path("application", uuid), { is_auto_deploy_enabled: on });
+    this.assertOk(res.status);
+  }
+
   /** Start one resource again (the abort path). Idempotent. For an application this queues a deploy (see the file header). */
   async start(kind: CoolifyResourceKind, uuid: string): Promise<void> {
     await this.act(kind, uuid, "start");
@@ -192,7 +206,7 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
   }
 
   /** Paced under Coolify's per-user limit; a 429 honours a bounded Retry-After; a token that keeps failing authorization is paused. */
-  async request(method: "GET" | "POST", path: string, body?: Record<string, string>): Promise<ControlTransportResponse> {
+  async request(method: "GET" | "POST" | "PATCH", path: string, body?: Record<string, string | boolean>): Promise<ControlTransportResponse> {
     try {
       const res = await this.limits!.run(() => this.once(method, path, body));
       return { status: res.status, body: res.body };
@@ -205,7 +219,7 @@ export class GuardedHttpTransport implements CoolifyControlTransport {
     }
   }
 
-  private once(method: "GET" | "POST", path: string, json?: Record<string, string>): Promise<ControlTransportResponse & { retryAfter: string | null }> {
+  private once(method: "GET" | "POST" | "PATCH", path: string, json?: Record<string, string | boolean>): Promise<ControlTransportResponse & { retryAfter: string | null }> {
     const payload = json ? Buffer.from(JSON.stringify(json), "utf8") : null;
     const url = new URL(`/api/v1${path}`, this.base);
     if (url.origin !== this.base.origin) return Promise.reject(new ControlError("rejected")); // defence in depth

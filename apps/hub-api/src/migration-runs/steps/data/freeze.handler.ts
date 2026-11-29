@@ -502,9 +502,28 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         const commit = s.kind === "application" && this.api.runningCommit ? await this.api.runningCommit(run, s.uuid).catch(() => null) : null;
         running.push({ kind: s.kind, uuid: s.uuid, itemRef: s.itemRef, ...(commit?.ok && commit.commit ? { commit: commit.commit } : {}) });
       }
+      // R28: a git push would otherwise make Coolify deploy a NEW container of a frozen app inside the window. The apps whose auto-deploy is
+      // on are recorded as held BEFORE the switch (an abort switching on what was on is right even if the switch never happened)
+      const apps = running.filter((r) => r.kind === "application");
+      if (this.api.autoDeploy && this.api.setAutoDeploy) {
+        for (const r of apps) {
+          const a = await this.api.autoDeploy(run, r.uuid).catch(() => null);
+          if (a?.ok && a.on === true) r.autoDeployHeld = true;
+        }
+      }
       record = { controller: "api", api: running };
       await ctx.recordCompensation({ freeze: record }); // BEFORE the first stop: a crash can still restart them
       if (running.length === 0) return { outcome: "done" };
+      const nameOf = (ref: string) => obs.stop.find((s) => s.itemRef === ref)?.name ?? ref;
+      const held: string[] = [];
+      const notHeld: string[] = [];
+      for (const r of apps.filter((x) => x.autoDeployHeld)) {
+        await ctx.assertLease();
+        const res = await this.api.setAutoDeploy!(run, r.uuid, false).catch(() => ({ ok: false as const }));
+        (res.ok ? held : notHeld).push(nameOf(r.itemRef));
+      }
+      if (held.length) await ctx.emit({ stepKey: "FREEZE", level: "info", code: DATA_CODES.freezeAutoDeployHeld, params: { count: held.length } });
+      if (notHeld.length) await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeAutoDeployNotHeld, params: { count: notHeld.length, names: notHeld.slice(0, 20) } });
     }
     if (obs.states && obs.states.running === 0 && obs.states.unknown === 0) return { outcome: "done" };
     // an explicit retry opens a fresh confirmation window (and sends the stops again): otherwise the first timeout is final
@@ -638,12 +657,24 @@ export class FreezeHandler implements StepHandler<FreezeObs>, OnModuleInit {
         if (!res.ok) failed.push(it.itemRef);
         else if (it.kind === "application") redeployed.push(it.itemRef);
       }
+      // R28: auto-deploy goes back on where the freeze switched it off (after the start, so the start itself is not doubled by a push)
+      const notRestored: string[] = [];
+      for (const it of rec.api ?? []) {
+        if (!it.autoDeployHeld || !this.api.setAutoDeploy) continue;
+        const res = await this.api.setAutoDeploy(run, it.uuid, true).catch(() => ({ ok: false as const }));
+        if (!res.ok) notRestored.push(it.itemRef);
+      }
       if (redeployed.length) {
         const stop = await loadSnapshot(this.data, ctx).then((s) => buildStopList(s)).catch(() => [] as StopItem[]);
         const names = redeployed.map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r);
         await ctx.emit({ stepKey: "FREEZE", level: "warn", code: DATA_CODES.freezeRestartRedeployed, params: { count: redeployed.length, names: names.slice(0, 20) } });
       }
-      return failed.length ? { outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: failed.length, items: failed.slice(0, 20) } } : { outcome: "done" };
+      if (failed.length) return { outcome: "failed", code: DATA_CODES.freezeRestartFailed, params: { count: failed.length, items: failed.slice(0, 20) } };
+      if (notRestored.length) {
+        const stop = await loadSnapshot(this.data, ctx).then((s) => buildStopList(s)).catch(() => [] as StopItem[]);
+        return { outcome: "failed", code: DATA_CODES.freezeAutoDeployRestoreFailed, params: { count: notRestored.length, names: notRestored.slice(0, 20).map((r) => stop.find((s) => s.itemRef === r)?.name ?? coolifyRefOf(r)?.uuid ?? r) } };
+      }
+      return { outcome: "done" };
     }
     const containers = rec.containers ?? [];
     if (containers.length === 0) return { outcome: "nothing-to-do" };

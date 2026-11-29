@@ -360,6 +360,18 @@ export class FakeSourceApi implements SourceApiPort {
   }
   /** The commit each application runs (its last finished deployment); absent = the source does not say. */
   commits = new Map<string, string>();
+  /** Auto-deploy per application (absent = on, as Coolify's default); `failAutoDeploy` = the token cannot write. */
+  autoDeploys = new Map<string, boolean>();
+  failAutoDeploy = false;
+  async autoDeploy(_r: unknown, uuid: string): Promise<{ ok: true; on: boolean | null }> {
+    return { ok: true, on: this.autoDeploys.get(uuid) ?? true };
+  }
+  async setAutoDeploy(_r: unknown, uuid: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
+    this.calls.push(`autodeploy:${uuid}:${on ? "on" : "off"}`);
+    if (this.failAutoDeploy) return { ok: false, reason: "forbidden" };
+    this.autoDeploys.set(uuid, on);
+    return { ok: true };
+  }
   /** A Coolify without the rollback call (it answers not-found). */
   rollbackMissing = false;
   async runningCommit(_r: unknown, uuid: string): Promise<{ ok: true; commit: string | null }> {

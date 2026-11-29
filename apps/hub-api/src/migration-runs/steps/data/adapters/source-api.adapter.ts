@@ -76,4 +76,14 @@ export class CoolifySourceApi implements SourceApiPort {
     const r = await this.call(run, (c) => c.rollback(uuid, commit));
     return r.ok ? { ok: true } : r;
   }
+
+  async autoDeploy(run: RunSnapshot, uuid: string): Promise<{ ok: true; on: boolean | null } | { ok: false; reason: ApiFailure }> {
+    const r = await this.call(run, (c) => c.autoDeploy(uuid));
+    return r.ok ? { ok: true, on: r.value } : r;
+  }
+
+  async setAutoDeploy(run: RunSnapshot, uuid: string, on: boolean): Promise<{ ok: true } | { ok: false; reason: ApiFailure }> {
+    const r = await this.call(run, (c) => c.setAutoDeploy(uuid, on));
+    return r.ok ? { ok: true } : r;
+  }
 }

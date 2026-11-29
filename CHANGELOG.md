@@ -21,6 +21,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   client command or quoting psql would read differently stops the restore, and nothing of it is kept. pg_dump's restrict line carries a key
   drawn on the target, so psql itself refuses client commands. MySQL and MariaDB dumps load with `--binary-mode`, which turns off the
   client's shell commands. An ordinary dump restores exactly as before.
+- **A git push no longer restarts a frozen Coolify app.** With the API controller the freeze now switches Coolify's auto-deploy off for
+  every app it stops (only where it was on) and an abort switches it back on; when the token cannot do that, the page names the apps to
+  switch off by hand.
 - **The freeze holds for the whole downtime window.** Coolify keeps managing the frozen apps: a git push with auto-deploy on, or a Deploy
   or Restart click, starts a new container that writes into the source after the final copy. The final copy now reads the frozen writers
   again (through the Coolify API, or by container name on the host, so a redeploy's new container is found too) before it starts and
