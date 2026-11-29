@@ -1,8 +1,10 @@
 // The in-place takeover screen's rules (Coolify hub takeover, lane F). Pure: what each button may do, and the rollups the cards show.
 // The hub re-checks everything; this only decides what is worth offering.
-import { certDone } from "@tugra/shared";
 import type { TakeoverCertState, TakeoverItemView, TakeoverStatus, TakeoverView } from "@tugra/shared";
 import type { ImportOperation } from "./types";
+
+/** A domain whose certificate needs nothing now (a new one is issued, or Coolify's valid one is kept). Mirrors `certDone` of @tugra/shared, which the web cannot import as a value (its barrel pulls node-only code into the bundle). */
+export const certDone = (s: TakeoverCertState): boolean => s === "issued" || s === "kept";
 
 export type TakeoverAction = "plan" | "test" | "swap" | "verify" | "giveBack";
 

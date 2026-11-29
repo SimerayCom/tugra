@@ -1,7 +1,7 @@
 // What the run view says about an in-place takeover (Coolify hub takeover, lane F inside the guided run). Pure: no React, no network.
 // The hub states the facts (the takeover's state, per app whether Coolify's image was reused or the app was rebuilt with Tugra and
 // verified); this only turns them into locale keys and counts. Names, refs and codes only.
-import { certDone } from "@tugra/shared";
+import { certDone } from "./inplace";
 import type { RunInPlaceView, TakeoverAnswer, TakeoverCheckReason, TakeoverItemView, TakeoverStatus } from "@tugra/shared";
 import type { MigrationRunNextAction, MigrationRunStatus, MigrationRunStepKey, MigrationRunView } from "./types";
 import { STEP_TITLE_KEY } from "./migration-run";
