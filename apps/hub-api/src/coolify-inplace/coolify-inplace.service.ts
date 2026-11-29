@@ -9,6 +9,7 @@ import { buildProxyStopScript, containerName } from "../deploy/deploy-script";
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
 import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
+import { appRuntimeDiff, buildAppRunReadScript, carryOf, newSalt, parseAppRunRead } from "./app-runtime";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
 import { coolifyRefOf } from "../importer/sources/coolify-control";
 import { buildSourceInspectScript, buildSourceStartScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
@@ -650,6 +651,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
     if (item.buildMode === "rebuild-verify") {
       if (!item.rebuildDeploymentId) {
+        // Tugra's own build runs with the settings of Coolify's container too (its ulimits, capabilities, tmpfs, ...)
+        const rt = await this.alignAppRuntime(userId, row, item);
+        if (rt.state !== "same") return this.runtimeSkip(item, rt, save);
         item.rebuildDeploymentId = (await this.world.rebuild(userId, item.appId)).deploymentId;
         await save();
         return; // building: the next test reads how it went
@@ -689,10 +693,22 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (r !== "created" && r !== "present") return skip("volume_alias_failed");
       }
     }
+    // what Coolify's container runs with beyond the app's record is recorded on it first, so Tugra's container is created with exactly that
+    const rt = await this.alignAppRuntime(userId, row, item);
+    if (rt.state !== "same") return this.runtimeSkip(item, rt, save);
     // an app that shares data, or that talks to a database taken over with it, starts at the switch (the database is not there before)
     if (!item.exclusive && !item.afterSwitch) {
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId);
       if (!r.ok) return skip("prepare_failed");
+      // once it runs, it is read back next to Coolify's and compared field by field: one that runs differently is stopped and left out, by name
+      if (this.world.alignAppRunCarry) {
+        const d = await this.appRuntimeCheck(serverId, item);
+        if (!d || d.length > 0) {
+          await this.world.stopApp(userId, item.appId).catch(() => undefined);
+          return this.runtimeSkip(item, d ? { state: "unaligned", flags: d } : { state: "unreadable" }, save);
+        }
+        item.spec = { state: "same" };
+      }
       item.startedAt = this.world.now().toISOString();
     }
     item.state = "prepared";
@@ -884,7 +900,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // the container runs with the restart policy Coolify gave it; best effort (a refusal leaves Tugra's default, which is what Coolify sets too)
       if (item.container?.restart) await this.world.setRestartPolicy?.(userId, item.appId, item.container.restart).catch(() => undefined);
       const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
-      return r.ok ? null : "exclusive_start_failed";
+      if (!r.ok) return "exclusive_start_failed";
+      // before anything is judged: does Tugra's container run exactly like Coolify's (stopped now, still readable)? One that does not puts everything back, by name
+      if (this.world.alignAppRunCarry && item.buildMode === "reuse-image") {
+        const d = await this.appRuntimeCheck(serverId, item);
+        item.spec = !d ? { state: "unreadable" } : d.length > 0 ? { state: "differs", flags: d.slice(0, 20) } : { state: "same" };
+        await this.saveItems(row.id, items);
+        if (!d || d.length > 0) return "app_runtime_differs";
+      }
+      return null;
     }
     if (!(await this.joinNetworks(userId, row, items, item))) return "exclusive_start_failed";
     const r = await this.world.runAdopted(userId, item.appId, item.adoptDeploymentId as string);
@@ -1023,6 +1047,50 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const res = await this.world.alignDatabaseRunSpec(userId, item.appId, r.spec).catch(() => null);
     if (!res || res.result === "refused") return { state: "unaligned" };
     return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same", spec: r.spec };
+  }
+
+  /**
+   * Read how Coolify's container of an app runs (Config, HostConfig, mounts, variables by salted hash) and record on Tugra's app what its record
+   * cannot say itself (see deploy/run-carry.ts), so every container Tugra creates for it runs the same. `unaligned`: a setting a `docker run` here
+   * cannot reproduce (`flags` names it) or the record could not be written; `unreadable`: Coolify's container could not be read. A world that cannot
+   * record a carry compares nothing (the old behaviour).
+   */
+  private async alignAppRuntime(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[] }> {
+    if (!this.world.alignAppRunCarry) return { state: "same" };
+    const ctr = item.container;
+    if (!ctr) return { state: "unreadable" };
+    const salt = newSalt();
+    const reads = await this.run(row.serverId, buildAppRunReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }], salt), (o) => parseAppRunRead(o, [ctr.id]));
+    const r = reads?.get(ctr.id);
+    const app = await this.world.app(item.appId);
+    if (!r?.ok || !app) return { state: "unreadable" };
+    const { carry, unsupported } = carryOf(r.rt, { declaredPaths: [...app.volumes.map((v) => v.path), ...app.hostMounts.map((m) => m.containerPath)], coolifyName: ctr.name, commitSha: item.commitSha, salt });
+    if (!carry) return { state: "unaligned", flags: unsupported.slice(0, 20) };
+    const res = await this.world.alignAppRunCarry(userId, item.appId, carry).catch(() => "refused" as const);
+    return res === "refused" ? { state: "unaligned" } : { state: "same" };
+  }
+
+  /** An app left out because it would not run exactly like Coolify's container: the names of what differs are on the item, never a value. */
+  private async runtimeSkip(item: TakeoverItem, rt: { state: "same" | "unreadable" | "unaligned"; flags?: string[] }, save: () => Promise<unknown>): Promise<void> {
+    item.spec = rt.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(rt.flags?.length ? { flags: rt.flags.slice(0, 20) } : {}) };
+    item.state = "skipped";
+    item.issues = [...new Set([...item.issues, rt.state === "unreadable" ? ("app_runtime_unreadable" as const) : ("app_runtime_differs" as const)])];
+    await save();
+  }
+
+  /**
+   * Once Tugra's copy of an app runs: it and Coolify's container (running or stopped) are read in ONE script (one salt) and compared field by field
+   * (see appRuntimeDiff). The names of what differs (empty = the same); `null` when either could not be read (never a pass).
+   */
+  private async appRuntimeCheck(serverId: string, item: TakeoverItem): Promise<string[] | null> {
+    const ctr = item.container;
+    if (!ctr) return null;
+    const name = containerName({ id: item.appId });
+    const reads = await this.run(serverId, buildAppRunReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }, { name }], newSalt()), (o) => parseAppRunRead(o, [ctr.id, name]));
+    const c = reads?.get(ctr.id);
+    const t = reads?.get(name);
+    if (!c?.ok || !t?.ok) return null;
+    return appRuntimeDiff(c.rt, t.rt, { volumes: item.volumes, coolifyName: ctr.name });
   }
 
   /**

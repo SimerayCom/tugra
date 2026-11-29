@@ -393,6 +393,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(iconKey ? { iconKey } : {}),
     ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}), ...(i.login ? { login: i.login } : {}), ...(i.spec ? { spec: i.spec } : {}) } : {}),
     ...(i.kind === "service" ? { kind: i.kind, members: memberViews(i.members ?? []) } : {}),
+    ...(i.kind !== "database" && i.kind !== "service" && i.spec ? { spec: i.spec } : {}),
     buildMode: i.buildMode,
     ...(i.state === "skipped" ? { skipped: true } : {}),
     ...(i.exclusive ? { exclusive: true } : {}),

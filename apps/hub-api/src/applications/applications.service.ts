@@ -6020,6 +6020,8 @@ export class ApplicationsService {
       placementConstraints: this.appPlacement(app).constraints,
       placementSpreadLabelKey: this.appPlacement(app).spreadLabelKey,
       dockerOptions: app.dockerOptions,
+      // what an in-place takeover recorded from the source's container (classic docker-run only, like the D2 flags above)
+      ...(classic && app.runCarry ? { runCarry: app.runCarry, allowPrivilegedDockerOptions: app.allowPrivilegedDockerOptions } : {}),
       containerEntrypoint: this.argv(app.containerEntrypoint),
       containerCommand: this.argv(app.containerCommand),
       // Custom container labels: classic docker-run + swarm (not COMPOSE, which declares labels in its own YAML).

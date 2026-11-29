@@ -144,7 +144,7 @@ export interface SpecNameTarget {
 
 const SPEC_TEMPLATE = '{"Image":{{json .Config.Image}},"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},"Env":{{json .Config.Env}},"User":{{json .Config.User}},"WorkingDir":{{json .Config.WorkingDir}},"Healthcheck":{{json .Config.Healthcheck}}}';
 /** A container's run settings beyond its Config (no image has them): its HostConfig, its hostname and id (a hostname docker gave it is its id's first 12), and its networks' fixed addresses. */
-const HOST_TEMPLATE = '{"Id":{{json .Id}},"Hostname":{{json .Config.Hostname}},"Host":{{json .HostConfig}},"Networks":{{json .NetworkSettings.Networks}}}';
+export const HOST_TEMPLATE = '{"Id":{{json .Id}},"Hostname":{{json .Config.Hostname}},"Host":{{json .HostConfig}},"Networks":{{json .NetworkSettings.Networks}}}';
 
 /**
  * Per recorded container: the `Config` fields that decide what it runs (command, entrypoint, env, user, working directory, health check), the

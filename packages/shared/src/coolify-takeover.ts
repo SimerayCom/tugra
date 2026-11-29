@@ -195,6 +195,9 @@ export const TAKEOVER_ISSUES = [
   // Tugra's container must run exactly what Coolify's ran (command, settings, env): not readable, or not recordable
   "db_spec_unreadable",
   "db_spec_unaligned",
+  // an app's container must run exactly like Coolify's (command, settings, env, mounts, names): Coolify's could not be read, or Tugra's runs differently
+  "app_runtime_unreadable",
+  "app_runtime_differs",
   // services (every container of a Coolify compose service is mapped to a Tugra container on the same image, data reused in place)
   "service_member_unmapped",
   "service_member_absent",
@@ -207,7 +210,7 @@ export const TAKEOVER_ISSUES = [
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 
 /** Why a takeover step failed (the takeover itself, not one app). */
-export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost", "database_persistence_differs", "database_runtime_differs"] as const;
+export const TAKEOVER_FAILURE_CODES = ["probe_unavailable", "exclusive_policy_failed", "exclusive_stop_failed", "exclusive_start_failed", "swap_stop_failed", "swap_start_failed", "give_back_failed", "fallback_overdue", "cert_check_unavailable", "database_start_failed", "database_verify_failed", "database_not_ready", "database_login_failed", "database_rows_differ", "service_not_ready", "service_verify_failed", "app_not_ready", "swap_error", "swap_interrupted", "swap_lost", "database_persistence_differs", "database_runtime_differs", "app_runtime_differs"] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */
@@ -278,7 +281,7 @@ export interface TakeoverItemView {
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   /** Databases only: does Tugra's container start with the same login as Coolify's (compared by hash)? Absent until it was compared. */
   login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
-  /** Databases only: does the container Tugra creates run exactly what Coolify's runs (command, settings, env)? Option and variable NAMES when not. Absent until it was compared. */
+  /** Databases and apps: does the container Tugra creates run exactly what Coolify's runs (command, settings, env, mounts)? Option and variable NAMES when not. Absent until it was compared. */
   spec?: { state: TakeoverDbSpecState; flags?: string[] };
   /** Services only: every container of the service, in start order (dependencies first), with whether it came up ready and, for a database-like one, whether it answered the same. */
   members?: TakeoverMemberView[];

@@ -1,0 +1,127 @@
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { APPRUN_MARK, appRuntimeDiff, buildAppRunReadScript, carryOf, envEntryHash, parseAppRunRead, type AppRuntime } from "./app-runtime";
+
+const SALT = "0123456789abcdef0123456789abcdef";
+const ID = "a".repeat(64);
+const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+const cfg = { Image: "webuuid:aaa", Entrypoint: ["docker-entrypoint.sh"], Cmd: ["node", "server.js"], User: "", WorkingDir: "/app", Healthcheck: null };
+
+/** What the host prints for one container: its env as NAME + salted hash, never the value. */
+function lines(ref: string, o: { env: string[]; host?: Record<string, unknown>; aliases?: string[]; mounts?: string[]; health?: unknown } = { env: [] }): string[] {
+  const id = ref.length === 64 ? ref : "f".repeat(64);
+  return [
+    `${APPRUN_MARK}|${ref}|present`,
+    `${APPRUN_MARK}|${ref}|ctr|${b64({ ...cfg, ...(o.health ? { Healthcheck: o.health } : {}) })}`,
+    `${APPRUN_MARK}|${ref}|host|${b64({ Id: id, Hostname: id.slice(0, 12), Host: { NetworkMode: "coolify", ...(o.host ?? {}) }, Networks: { coolify: { Aliases: [...(o.aliases ?? []), id.slice(0, 12)] } } })}`,
+    `${APPRUN_MARK}|${ref}|img|${b64(cfg)}`,
+    ...["PATH=/usr/bin", ...o.env].map((e) => `${APPRUN_MARK}|${ref}|env|${e.slice(0, e.indexOf("="))}|${envEntryHash(SALT, e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1))}`),
+    `${APPRUN_MARK}|${ref}|ienv|PATH|${envEntryHash(SALT, "PATH", "/usr/bin")}`,
+    ...(o.mounts ?? []).map((m) => `${APPRUN_MARK}|${ref}|mount|${m}`),
+    `${APPRUN_MARK}|${ref}|end`,
+  ];
+}
+const read = (out: string[], refs: string[]): Map<string, AppRuntime> => {
+  const m = parseAppRunRead(out.join("\n"), refs)!;
+  return new Map([...m].map(([k, v]) => [k, (v as { ok: true; rt: AppRuntime }).rt]));
+};
+
+describe("app runtime read (in-place takeover)", () => {
+  it("the host script hashes every variable on the box with a salt and prints no value", () => {
+    const s = buildAppRunReadScript([{ id: ID, name: "webuuid-1", image: "webuuid:aaa" }, { name: "tugra_app1" }], SALT);
+    expect(s).toContain(`S='${SALT}'`);
+    for (const l of s.split("\n").filter((x) => x.includes(".Config.Env"))) expect(l.trim()).toMatch(/\| envh "\$1" i?env$/);
+    expect(s).not.toMatch(/docker\s+(rm|kill|stop|start|exec|update)\b/);
+    expect(() => buildAppRunReadScript([{ name: "x;rm" }], SALT)).toThrow();
+    expect(() => buildAppRunReadScript([{ name: "x" }], "short")).toThrow();
+  });
+
+  it("run on a shell with a stand-in docker, it prints the same hash the hub computes, and no value", () => {
+    const dir = mkdtempSync(join(tmpdir(), "apprun-"));
+    try {
+      const docker = join(dir, "docker");
+      // a stand-in that answers each inspect format the way docker does (Go-quoted env lines, JSON for the templates)
+      writeFileSync(
+        docker,
+        [
+          "#!/bin/sh",
+          '[ "$1" = image ] && shift',
+          'f="$3"',
+          'case "$f" in',
+          `  *'.Name}}|'*) echo '/webuuid-1|webuuid:aaa' ;;`,
+          `  *'range .Config.Env'*) if [ "$4" = sha256:img ]; then printf '%s\\n' '"PATH=/usr/bin"'; else printf '%s\\n' '"PATH=/usr/bin"' '"API_TOKEN=s3cr3t-value"' '"MULTI=a\\nb"'; fi ;;`,
+          `  '{{.Image}}') echo sha256:img ;;`,
+          `  *'"Host":'*) echo '{"Id":"${ID}","Hostname":"${ID.slice(0, 12)}","Host":{"NetworkMode":"coolify"},"Networks":{"coolify":{"Aliases":["api-internal"]}}}' ;;`,
+          `  *'"Entrypoint":'*) echo '${JSON.stringify(cfg)}' ;;`,
+          "  *) ;;",
+          "esac",
+        ].join("\n"),
+      );
+      chmodSync(docker, 0o755);
+      const out = execFileSync("sh", ["-c", buildAppRunReadScript([{ id: ID, name: "webuuid-1", image: "webuuid:aaa" }], SALT)], { env: { PATH: `${dir}:${process.env.PATH}` } }).toString();
+      expect(out).not.toContain("s3cr3t-value");
+      const r = parseAppRunRead(out, [ID])!.get(ID)!;
+      expect(r.ok).toBe(true);
+      const rt = (r as { ok: true; rt: AppRuntime }).rt;
+      expect(rt.spec.env).toEqual([`API_TOKEN=h:${envEntryHash(SALT, "API_TOKEN", "s3cr3t-value")}`, `MULTI=h:${createHashOfMulti()}`]);
+      expect(rt.aliases).toEqual(["api-internal"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("two containers that run the same compare equal; the health check is Tugra's own and never a difference", () => {
+    const m = read([...lines(ID, { env: ["PORT=8080"], host: { Ulimits: [{ Name: "nofile", Soft: 65535, Hard: 65535 }] }, aliases: ["webuuid-1", "api-internal"], health: { Test: ["CMD-SHELL", "curl -f localhost"], Interval: 5e9 } }), ...lines("tugra_app1", { env: ["PORT=8080"], host: { Ulimits: [{ Name: "nofile", Soft: 65535, Hard: 65535 }] }, aliases: ["api-internal"] })], [ID, "tugra_app1"]);
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual([]);
+  });
+
+  it("names what differs: a variable's value, a ulimit, a tmpfs, a read-only mount, a missing name; never a value", () => {
+    const m = read(
+      [
+        ...lines(ID, { env: ["PORT=8080", "API_URL=https://x"], host: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }], Tmpfs: { "/tmp": "" } }, aliases: ["api-internal"], mounts: ["bind||/srv/ca.pem|/etc/ca.pem|false"] }),
+        ...lines("tugra_app1", { env: ["PORT=3000", "API_URL=https://x"] }),
+      ],
+      [ID, "tugra_app1"],
+    );
+    const d = appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" });
+    expect(d).toEqual(["alias:api-internal", "env:PORT", "mount:/etc/ca.pem", "tmpfs:/tmp", "ulimit:nofile"]);
+    expect(d.join(",")).not.toMatch(/8080|3000/);
+  });
+
+  it("a Coolify volume Tugra aliased is the same data under Tugra's name", () => {
+    const m = read([...lines(ID, { env: [], mounts: ["volume|uuid_cfg|/var/lib/docker/volumes/uuid_cfg/_data|/cfg|false"] }), ...lines("tugra_app1", { env: [], mounts: ["volume|tugra_app1_cfg|/var/lib/docker/volumes/tugra_app1_cfg/_data|/cfg|false"] })], [ID, "tugra_app1"]);
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [{ from: "uuid_cfg", to: "tugra_app1_cfg" }], coolifyName: "webuuid-1" })).toEqual([]);
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual(["mount:/cfg"]);
+  });
+
+  it("the carry holds the HostConfig, undeclared read-only mounts and only the runtime variables the box confirmed by hash", () => {
+    const m = read([...lines(ID, { env: ["COOLIFY_CONTAINER_NAME=webuuid-1", "SOURCE_COMMIT=abc1234", "API_KEY=zzz"], host: { MemorySwappiness: 60, CpuShares: 1024 }, mounts: ["bind||/srv/ca.pem|/etc/ca.pem|false", "bind||/srv/up|/uploads|true"] })], [ID]);
+    const { carry } = carryOf(m.get(ID)!, { declaredPaths: ["/uploads"], coolifyName: "webuuid-1", commitSha: "abc1234", salt: SALT });
+    expect(carry).toEqual({ v: 1, host: { memorySwappiness: 60, cpuShares: 1024 }, mounts: [{ type: "bind", source: "/srv/ca.pem", destination: "/etc/ca.pem" }], env: ["COOLIFY_CONTAINER_NAME=webuuid-1", "SOURCE_COMMIT=abc1234"] });
+    // a commit the hub does not know is not guessed
+    expect(carryOf(m.get(ID)!, { declaredPaths: [], coolifyName: "other", commitSha: null, salt: SALT }).carry?.env).toBeUndefined();
+  });
+
+  it("a container docker run cannot reproduce here (a fixed IP) has no carry, by name", () => {
+    const out = lines(ID, { env: [] }).map((l) => (l.includes("|host|") ? `${APPRUN_MARK}|${ID}|host|${b64({ Id: ID, Hostname: ID.slice(0, 12), Host: {}, Networks: { coolify: { IPAMConfig: { IPv4Address: "10.0.1.5" } } } })}` : l));
+    const m = read(out, [ID]);
+    expect(carryOf(m.get(ID)!, { declaredPaths: [], coolifyName: "x", commitSha: null, salt: SALT })).toEqual({ carry: null, unsupported: ["ip"] });
+  });
+
+  it("a cut or incomplete answer is never a pass", () => {
+    expect(parseAppRunRead("x …(truncated)", [ID])).toBeNull();
+    const noEnd = lines(ID, { env: [] }).filter((l) => !l.endsWith("|end"));
+    expect(parseAppRunRead(noEnd.join("\n"), [ID])!.get(ID)).toEqual({ ok: false, reason: "invalid" });
+    const badKey = [...lines(ID, { env: [] }).slice(0, -1), `${APPRUN_MARK}|${ID}|env|?|${"0".repeat(64)}`, `${APPRUN_MARK}|${ID}|end`];
+    expect(parseAppRunRead(badKey.join("\n"), [ID])!.get(ID)).toEqual({ ok: false, reason: "invalid" });
+  });
+});
+
+/** The hash of `"MULTI=a\nb"` as docker's `%q` prints it (the backslash-n is two characters on the line). */
+function createHashOfMulti(): string {
+  // envEntryHash quotes plain values; this one carries Go's escape, so it is hashed as the line itself
+  const { createHash } = jest.requireActual<typeof import("node:crypto")>("node:crypto");
+  return createHash("sha256").update(`${SALT}"MULTI=a\\nb"`).digest("hex");
+}

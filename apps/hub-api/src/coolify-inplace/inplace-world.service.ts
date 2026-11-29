@@ -15,6 +15,8 @@ import { exactImageFor } from "../importer/exact-image";
 import { writeExactImage } from "../importer/exact-record";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
+import { validRunCarry, type AppRunCarry } from "../deploy/run-carry";
+import { Prisma } from "@prisma/client";
 import type { AlignResult, CarryResult, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
@@ -184,6 +186,15 @@ export class InPlaceWorldService implements InPlaceWorld {
       r = await this.databases.alignRunSpec(userId, databaseId, spec);
     }
     return r.result === "running" ? { result: "refused", differs: [] } : { result: r.result, differs: r.differs };
+  }
+
+  async alignAppRunCarry(_userId: string, appId: string, carry: AppRunCarry): Promise<"set" | "same" | "refused"> {
+    if (!validRunCarry(carry)) return "refused";
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { runCarry: true } });
+    if (!a) return "refused";
+    if (JSON.stringify(a.runCarry ?? null) === JSON.stringify(carry)) return "same";
+    await this.prisma.application.update({ where: { id: appId }, data: { runCarry: carry as unknown as Prisma.InputJsonValue } });
+    return "set";
   }
 
   async carryBackfill(userId: string, runId: string, opId: string): Promise<CarryResult> {

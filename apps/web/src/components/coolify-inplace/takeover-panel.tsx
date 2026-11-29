@@ -235,10 +235,10 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
         {worker && item.ready && <Badge tone={item.ready === "ok" ? "ok" : item.ready === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.workerReady.${item.ready}`)}</Badge>}
         {item.kind === "database" && item.verify && !item.skipped && <Badge tone={item.verify.state === "ok" ? "ok" : item.verify.state === "failed" ? "danger" : "muted"}>{t(`coolifyInPlace.database.verify.${item.verify.state}`)} ({t(`coolifyInPlace.database.level.${item.verify.level}`)})</Badge>}
         {item.kind === "database" && item.login && !item.skipped && <Badge tone={item.login.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.login.${item.login.state}`)}</Badge>}
-        {item.kind === "database" && item.spec && !item.skipped && <Badge tone={item.spec.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.spec.${item.spec.state}`)}</Badge>}
+        {item.kind !== "service" && item.spec && !item.skipped && <Badge tone={item.spec.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.spec.${item.spec.state}`)}</Badge>}
         {item.skipped && <Badge tone="danger">{t("coolifyInPlace.skipped")}</Badge>}
       </div>
-      {item.kind === "database" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
+      {item.kind !== "service" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t("coolifyInPlace.database.specFlags", { flags: item.spec.flags.join(", ") })}</p>
       )}
       {item.kind === "database" && item.verify?.state === "failed" && item.verify.reason && (

@@ -6,7 +6,7 @@ import type { RunSnapshot, StepContext, StepSnapshot } from "../../core/run-cont
 import { RunLeaseLostError, StepFailure, EMPTY_STEP_EVIDENCE } from "../../core/run-contract";
 import { InPlaceCutover } from "../cutover/inplace-cutover";
 import { InPlaceRunSteps } from "./inplace-run.steps";
-import { CUTOVER_FAILURE, INPLACE_RUN_CODES, inPlaceSuite, isInPlaceRun, refusalOf } from "./inplace-run-logic";
+import { CUTOVER_FAILURE, INPLACE_RUN_CODES, dbFailureParams, inPlaceSuite, isInPlaceRun, refusalOf } from "./inplace-run-logic";
 import { TAKEOVER_FAILURE_CODES } from "@tugra/shared";
 
 const RUN = "run1";
@@ -258,6 +258,8 @@ describe("VERIFY of an in-place run", () => {
     // every domain the takeover serves is named in the review, the exclusive app's too (it is only checked after the switch)
     expect(review.hosts).toEqual(["api.example.com", "web.example.com"]);
     expect(review.suite.map((x) => [x.code, x.status])).toEqual([
+      // the app tested beside Coolify's copy was read back and runs exactly like it
+      ["verify.inplace-app-runtime-same", "pass"],
       ["verify.inplace-domain-checked", "pass"],
       ["verify.inplace-switched", "warn"],
     ]);
@@ -761,6 +763,7 @@ describe("an in-place wave of a campaign takes a compose service over with the a
     const { s } = await ready();
     const review = s.dark.review(await s.dark.state(ctxOf().ctx));
     expect(review.suite.map((x) => [x.code, x.status, x.params?.members ?? null])).toEqual([
+      ["verify.inplace-app-runtime-same", "pass", null],
       ["verify.inplace-domain-checked", "pass", null],
       ["verify.inplace-service", "warn", 2],
     ]);
@@ -780,6 +783,13 @@ describe("an in-place wave of a campaign takes a compose service over with the a
       bindBefore: "public",
     });
     expect(suite.map((x) => [x.code, x.status, x.ackable ?? false])).toEqual([["verify.inplace-app-left-out", "fail", true]]);
+  });
+  it("an app left out because it would not run exactly like Coolify's container is named with what differs, and may be accepted by name", () => {
+    const base = { id: "tk1", status: "TESTING" as const, failureCode: null, gate: { ok: true as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" as const };
+    const suite = inPlaceSuite({ ...base, items: [{ itemRef: "app:s1:api", name: "api", buildMode: "reuse-image", skipped: true, issues: ["app_runtime_differs"], spec: { state: "differs", flags: ["env:PORT", "ulimit:nofile"] }, domains: [{ host: "api.example.com", tempCheck: "pending", finalCheck: "pending", cert: "pending" }] }] });
+    expect(suite.map((x) => [x.code, x.status, x.ackable ?? false, x.params?.flags])).toEqual([["verify.inplace-app-runtime-differs", "fail", true, "env:PORT, ulimit:nofile"]]);
+    // a switch put back because an app's copy ran differently names the app and what differed
+    expect(dbFailureParams({ items: [{ itemRef: "app:s1:api", name: "api", buildMode: "reuse-image", exclusive: true, spec: { state: "differs", flags: ["init"] }, domains: [] }] })).toEqual({ app: "api", flags: "init" });
   });
   it("CUTOVER switches the service together with the proxies and ends VERIFIED once every domain has its new certificate", async () => {
     const { r, s } = await ready();

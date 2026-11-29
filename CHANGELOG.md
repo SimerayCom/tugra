@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **An app taken over in place runs exactly like Coolify's container, and this is proven on the running copy.** Before Tugra's copy is
+  created, how Coolify's container runs is read on the server: its settings beyond the image (ulimits, tmpfs, capabilities, sysctls, DNS and
+  extra hosts, init, the CPU and memory settings Coolify gives every container, the log driver), read-only mounts the app does not declare,
+  and Coolify's own container name and commit variables. What the app's record cannot say is recorded on it and added to every `docker run`
+  (the app's own settings always win; anything that widens the container's reach into the host only where privileged options are allowed).
+  Once the copy runs it is read back next to Coolify's container and compared field by field: command, user, every variable (compared on the
+  server by salted hash, no value ever leaves it), mounts, settings and network names. A copy tested beside Coolify's that differs is stopped
+  and left out with the names of what differs; an app switched at the swap that differs puts everything back, named on the takeover and run
+  pages. A container docker cannot reproduce here (a fixed IP, GPUs) is left out before anything starts.
 - **Coolify's own proxy files are read before the switch.** The in-place plan reads the files in Coolify's proxy dynamic directory on the
   server (only names, rules, paths and URLs leave the box: no key, no basic-auth hash, no password in a URL) and the options its proxy was
   started with. A file that routes hosts Tugra does not serve, or holds an uploaded or wildcard certificate, keeps the switch from

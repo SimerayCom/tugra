@@ -30,6 +30,8 @@ export interface BoxApp {
   /** What the host reports for the image the container runs: registry digests and the image's version label (none = an older host / a local image). */
   repoDigests?: string[];
   version?: string;
+  /** How Coolify's container runs beyond its image (default: PORT and Coolify's container name in env, docker's HostConfig defaults, its name as alias). */
+  run?: { env?: string[]; host?: Record<string, unknown>; aliases?: string[] };
 }
 
 export interface BoxDb {
@@ -159,6 +161,11 @@ export class Box implements InPlaceWorld {
   tugraHostDrift = new Map<string, Record<string, unknown>>();
   redisLoses = new Set<string>();
   specCalls: string[] = [];
+  /** The run carry each Tugra app record got (recorded at the takeover), apps whose carry is refused, apps whose RUNNING copy comes up otherwise than Coolify's (env, HostConfig or aliases), and apps whose read fails. */
+  appCarry = new Map<string, unknown>();
+  failAppCarry = new Set<string>();
+  tugraAppDrift = new Map<string, { env?: string[]; host?: Record<string, unknown>; aliases?: string[] }>();
+  appRunUnreadable = new Set<string>();
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
   mentionsUnreadable = new Set<string>();
@@ -459,6 +466,7 @@ export class Box implements InPlaceWorld {
       this.catchall = false;
       return "TUGRA_IP_CATCHALL_REMOVED";
     }
+    if (s.includes("TUGRA_IP_APPRUN")) return this.appRunOut(s);
     if (s.includes("TUGRA_DBSPEC")) return this.dbSpecOut(s);
     if (s.includes("TUGRA_DBLOGIN")) return this.dbLoginOut(s);
     if (s.includes("TUGRA_IP_DBFP")) return this.dbfpOut(s);
@@ -549,6 +557,68 @@ export class Box implements InPlaceWorld {
     }
     out.push("TUGRA_IP_SVC_END");
     return out.join("\n");
+  }
+
+  /** How app containers run (`TUGRA_IP_APPRUN`): Config without env, HostConfig, image Config, salted env hashes and mounts, as the host script prints them. */
+  private appRunOut(s: string): string {
+    const salt = /^S='([0-9a-f]{32})'$/m.exec(s)?.[1] ?? "";
+    const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+    const hash = (e: string): string => sha(`${salt}"${e}"`);
+    const imageEnv = ["PATH=/usr/bin"];
+    const cfg = { Entrypoint: ["docker-entrypoint.sh"], Cmd: ["node", "server.js"], User: "", WorkingDir: "/app", Healthcheck: null };
+    const out: string[] = [];
+    const emit = (ref: string, id: string, image: string, env: string[], host: Record<string, unknown>, aliases: string[], mounts: NonNullable<BoxApp["mounts"]>): void => {
+      out.push(`TUGRA_IP_APPRUN|${ref}|present`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|ctr|${b64({ Image: image, ...cfg })}`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|host|${b64({ Id: id, Hostname: id.slice(0, 12), Host: { ShmSize: 67108864, LogConfig: { Type: "json-file", Config: {} }, ...host }, Networks: { net: { Aliases: [...aliases, id.slice(0, 12)] } } })}`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|img|${b64({ Image: image, ...cfg })}`);
+      for (const e of [...imageEnv, ...env]) out.push(`TUGRA_IP_APPRUN|${ref}|env|${e.slice(0, e.indexOf("="))}|${hash(e)}`);
+      for (const e of imageEnv) out.push(`TUGRA_IP_APPRUN|${ref}|ienv|${e.slice(0, e.indexOf("="))}|${hash(e)}`);
+      for (const m of mounts) out.push(`TUGRA_IP_APPRUN|${ref}|mount|${m.type}|${m.type === "volume" ? m.source : ""}|${m.type === "volume" ? `/var/lib/docker/volumes/${m.source}/_data` : m.source}|${m.dest}|${m.rw}`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|end`);
+    };
+    const coolifyOf = (a: BoxApp) => ({ env: a.run?.env ?? ["PORT=3000", `COOLIFY_CONTAINER_NAME=${a.ctrName}`], host: { NetworkMode: "coolify", ...(a.run?.host ?? {}) }, aliases: a.run?.aliases ?? [a.ctrName] });
+    for (const m of s.matchAll(/^read_one '([^']+)' '[^']*' '[^']*'/gm)) {
+      const own = /^tugra_(.+)$/.exec(m[1]);
+      if (own) {
+        const a = this.apps.find((x) => x.appId === own[1]);
+        if (!a || !this.tugraRunning.has(a.appId)) {
+          out.push(`TUGRA_IP_APPRUN|${m[1]}|absent`);
+          continue;
+        }
+        if (this.appRunUnreadable.has(a.appId)) continue;
+        // Tugra's container: what its record (with the carry, when one was recorded) makes docker run, unless a drift says otherwise
+        const c = coolifyOf(a);
+        const carried = this.appCarry.has(a.appId);
+        const d = this.tugraAppDrift.get(a.appId) ?? {};
+        const env = d.env ?? (carried ? c.env : c.env.filter((e) => !e.startsWith("COOLIFY_CONTAINER_NAME=") && !e.startsWith("SOURCE_COMMIT=")));
+        const host: Record<string, unknown> = { ...(d.host ?? (carried ? c.host : {})), NetworkMode: "tugra-proxy", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } };
+        const mounts = (a.mounts ?? []).map((x) => (x.type === "volume" && x.rw ? { ...x, source: this.aliasOf(a, x.source) } : x));
+        emit(m[1], "f".repeat(64), `tugra_${a.appId}:adopted`, env, host, d.aliases ?? c.aliases.filter((x) => x !== a.ctrName), mounts);
+        continue;
+      }
+      const a = this.apps.find((x) => x.ctrId === m[1]);
+      const ctr = this.ctrs.get(m[1]);
+      if (!a || !ctr) {
+        out.push(`TUGRA_IP_APPRUN|${m[1]}|absent`);
+        continue;
+      }
+      if (this.appRunUnreadable.has(a.appId)) continue;
+      const c = coolifyOf(a);
+      emit(m[1], a.ctrId, a.image, c.env, c.host, c.aliases, ctr.mounts);
+    }
+    return out.join("\n");
+  }
+  private aliasOf(a: BoxApp, from: string): string {
+    for (const [to, f] of this.aliases) if (f === from && to.includes(a.appId)) return to;
+    return from;
+  }
+  async alignAppRunCarry(_u: string, appId: string, carry: unknown): Promise<"set" | "same" | "refused"> {
+    if (this.failAppCarry.has(appId)) return "refused";
+    const same = JSON.stringify(this.appCarry.get(appId)) === JSON.stringify(carry);
+    this.appCarry.set(appId, carry);
+    this.events.push(`app-carry:${appId}`);
+    return same ? "same" : "set";
   }
 
   /** The command and settings Coolify's database containers run with (`TUGRA_DBSPEC`): the container's Config and its image's, base64 JSON, as the host script prints them. */

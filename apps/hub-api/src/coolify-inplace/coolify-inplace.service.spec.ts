@@ -802,7 +802,11 @@ describe("safety across the whole flow", () => {
     for (const s of t.box.scripts) {
       expect(s).not.toMatch(/docker\s+(rm|kill|prune|rmi|system)\b/);
       expect(s).not.toMatch(/volume\s+(rm|prune)|image\s+(rm|prune)/);
-      expect(s).not.toMatch(/\.Config\.Env|printenv|docker\s+exec/);
+      expect(s).not.toMatch(/printenv|docker\s+exec/);
+      // the app runtime read is the one script that reads the environment, and every line that does pipes it to the host-side hash
+      const envLines = s.split("\n").filter((l) => l.includes(".Config.Env"));
+      if (s.includes("TUGRA_IP_APPRUN")) expect(envLines.every((l) => /\| envh "\$1" i?env$/.test(l.trim()))).toBe(true);
+      else expect(envLines).toEqual([]);
     }
   });
   it("the Coolify proxy is only ever addressed by the id recorded at plan time", async () => {
@@ -1778,5 +1782,66 @@ describe("an app with no domain is part of the takeover", () => {
     first.status = "SWAPPED";
     await expect(t.svc.runPrepare(ACTOR, ids)).resolves.toMatchObject({ status: "SWAPPED" });
     expect(t.rows.size).toBe(1);
+  });
+});
+
+describe("an app runs exactly like Coolify's container", () => {
+  const tuned: BoxApp = { ...web, run: { env: ["PORT=8080", "HOST=0.0.0.0", `COOLIFY_CONTAINER_NAME=${web.ctrName}`], host: { Ulimits: [{ Name: "nofile", Soft: 262144, Hard: 262144 }], Tmpfs: { "/run/cache": "size=64m" }, MemorySwappiness: 60, CpuShares: 1024 }, aliases: [web.ctrName, "api-internal"] } };
+
+  it("records what Coolify's container runs beyond the record and proves Tugra's running copy is the same", async () => {
+    const t = build({ apps: [tuned] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const carry = t.box.appCarry.get("appweb") as { host?: Record<string, unknown>; env?: string[] };
+    expect(carry.host).toMatchObject({ ulimits: [{ name: "nofile", soft: 262144, hard: 262144 }], tmpfs: { "/run/cache": "size=64m" }, memorySwappiness: 60, cpuShares: 1024 });
+    // Coolify's own container name rides along (the box confirmed it by hash); no other value is in the carry
+    expect(carry.env).toEqual([`COOLIFY_CONTAINER_NAME=${web.ctrName}`]);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBeUndefined();
+    expect(item.spec).toEqual({ state: "same" });
+  });
+
+  it("a running copy that differs is stopped and left out by name, never with a value", async () => {
+    const t = build({ apps: [tuned] });
+    // a daemon that started it with another port and without the extra name
+    t.box.tugraAppDrift.set("appweb", { env: ["PORT=3000", "HOST=0.0.0.0", `COOLIFY_CONTAINER_NAME=${web.ctrName}`], aliases: [] });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items.find((i) => i.itemRef === web.itemRef)!;
+    expect(item.skipped).toBe(true);
+    expect(item.issues).toContain("app_runtime_differs");
+    expect(item.spec).toEqual({ state: "differs", flags: ["alias:api-internal", "env:PORT"] });
+    expect(JSON.stringify(item)).not.toContain("8080");
+    expect(t.box.tugraRunning.has("appweb")).toBe(false);
+  });
+
+  it("a container with a setting docker run cannot reproduce here (a fixed IP) is left out before anything starts", async () => {
+    const t = build({ apps: [{ ...web, run: { host: { NetworkMode: "coolify" } } }] });
+    const box = t.box;
+    const orig = box.exec.bind(box);
+    box.exec = async (sid, script, ms, opts) => {
+      const r = await orig(sid, script, ms, opts);
+      if (!script.includes("TUGRA_IP_APPRUN")) return r;
+      // the Coolify container sits on its network at a fixed address
+      return { ...r, output: r.output.replace(/\|host\|([A-Za-z0-9+/=]+)/, (_m, b) => { const o = JSON.parse(Buffer.from(b, "base64").toString()); o.Networks = { coolify: { IPAMConfig: { IPv4Address: "10.0.1.5" } } }; return `|host|${Buffer.from(JSON.stringify(o)).toString("base64")}`; }) };
+    };
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = v.items[0];
+    expect(item.skipped).toBe(true);
+    expect(item.spec).toEqual({ state: "differs", flags: ["ip"] });
+    expect(t.box.events.filter((e) => e.startsWith("tugra-app:start"))).toEqual([]);
+  });
+
+  it("an app switched at the swap whose copy runs differently puts everything back, named", async () => {
+    const t = build({ apps: [{ ...data, run: { host: { Init: true } } }] });
+    t.box.tugraAppDrift.set("appdb", { host: {} });
+    const v = await swapOk(t);
+    expect(v.status).toBe("FAILED");
+    expect(v.failureCode).toBe("app_runtime_differs");
+    expect(v.items[0].spec).toEqual({ state: "differs", flags: ["init"] });
+    // Coolify's container runs again, Tugra's is stopped
+    expect(t.box.ctrs.get(data.ctrId)?.running).toBe(true);
+    expect(t.box.tugraRunning.has("appdb")).toBe(false);
   });
 });
