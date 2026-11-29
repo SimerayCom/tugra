@@ -333,3 +333,26 @@ describe("VerifyHandler: R28 a frozen writer that runs again blocks the point of
     expect(handler.preGate(h.ctx, await handler.observe(h.ctx)).checks).toContainEqual(expect.objectContaining({ id: "writers-stopped", status: "pass" }));
   });
 });
+
+describe("VerifyHandler: R28 a writer that ran after the final copy stays a block once it is stopped", () => {
+  it("stopping it again does not bring its writes back: the point of no return stays closed, by name, and the act refuses for good", async () => {
+    const registry = new StepHandlerRegistryService();
+    const run = makeRun({ inputs: { sourceController: answered("api" as const) } });
+    const data = new FakeDataPort(makeSnap({ apps: [{ itemRef: "app:s:abc", name: "web" }], volumes: [copied("volume:s:abc:data")] }));
+    const runtime = new FakeRuntime();
+    runtime.rt = { apps: [{ itemRef: "app:s:abc", name: "web", status: "RUNNING", envUnresolved: 0, envDropped: 0 }], databases: [], hosts: [], incomplete: [] };
+    const api = new FakeSourceApi();
+    api.states.set("abc", "running");
+    const handler = new VerifyHandler(registry, data, new FakeObjectPort(), runtime, new FakeStats(), new FakeFlip(), new FakeDrift(), new MemoryCheckStore(), undefined, api);
+    handler.onModuleInit();
+    const h = makeCtx({ key: "VERIFY", run, steps: { FREEZE: { status: "PASSED", compensation: { freeze: { controller: "api", api: [{ kind: "application", uuid: "abc", itemRef: "app:s:abc" }] } } } } });
+    await handler.observe(h.ctx);
+    expect(h.events).toContainEqual(expect.objectContaining({ code: "data.writers-restarted-after-copy", params: { count: 1, names: ["web"] } }));
+    api.states.set("abc", "stopped");
+    const obs = await handler.observe(h.ctx);
+    const pre = handler.preGate(h.ctx, obs);
+    expect(pre.passed).toBe(false);
+    expect(pre.wait).toMatchObject({ kind: "operator", code: "data.writers-restarted-after-copy" });
+    expect(pre.checks).toContainEqual(expect.objectContaining({ id: "writers-restarted-after-copy", status: "fail", params: { count: 1, names: ["web"] } }));
+  });
+});

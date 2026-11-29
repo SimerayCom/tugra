@@ -32,6 +32,7 @@ import { PrismaCheckStore } from "./verify/check-store";
 import { VerifyIngestController } from "./verify/verify-ingest.controller";
 import { VerifyIngestService } from "./verify/verify-ingest.service";
 import { VerifyHandler } from "./verify.handler";
+import { FrozenWriterGuard } from "./writer-guard.service";
 
 /**
  * Lane B of the one-click migration orchestrator: the DATA_SEED, FREEZE, DATA_FINAL and VERIFY step handlers, which register
@@ -85,7 +86,8 @@ import { VerifyHandler } from "./verify.handler";
     FreezeHandler,
     DataFinalHandler,
     VerifyHandler,
+    FrozenWriterGuard,
   ],
-  exports: [CHECK_STORE, DATA_PORT, HOST_REPORT_PORT, RUN_HOST_COMMANDS],
+  exports: [CHECK_STORE, DATA_PORT, HOST_REPORT_PORT, RUN_HOST_COMMANDS, FrozenWriterGuard],
 })
 export class RunDataStepsModule {}

@@ -40,7 +40,7 @@ import {
   type SourceApiPort,
   type SourceHostPort,
 } from "./data-contract";
-import { WRITER_CODES, readFrozenWriters, writerChecks, type WritersView } from "./writer-check";
+import { WRITER_CODES, afterCopyChecks, readFrozenWriters, recordAfterCopy, writerChecks, type AfterCopyRecord, type WritersView } from "./writer-check";
 import { loadObjects, loadSnapshot } from "./handler-util";
 import { PARITY_CODES } from "./verify/db-stats";
 import { judgeAgainstBaseline } from "./verify/baseline-judge";
@@ -76,6 +76,8 @@ export interface VerifyObs extends Observation {
   inPlace?: RunTakeoverState | null;
   /** R28: the writers the freeze stopped, read again right before the point of no return (null = no hub-side reader). */
   writers?: WritersView | null;
+  /** R28: a frozen writer ran again after the final copy (sticky: stopping it does not bring its writes back). */
+  afterCopy?: AfterCopyRecord | null;
 }
 
 const evidenceOf = (v: unknown): DbStats | undefined => (v && typeof v === "object" && Array.isArray((v as DbStats).tables) ? (v as DbStats) : undefined);
@@ -236,6 +238,8 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
     const suite = judgeAgainstBaseline(buildVerifySuite({ snap, runtime, objects: views, sourceStats, targetStats, drift: driftResult, flip, runInputs: run.inputs }), run.sourceBaseline).suite;
     for (const id of missing) suite.push({ id: `object-gone:${id.slice(0, 40)}`, checkId: "bucket", subject: id, status: "fail", code: DATA_CODES.seedObjectGone, evidence: "hub-verified" });
     const report = reportHash(suite);
+    const writers = await readFrozenWriters(ctx, snap, { api: this.api, host: this.host });
+    const afterCopy = await recordAfterCopy(ctx, writers);
     return {
       snap,
       runtime,
@@ -248,7 +252,8 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
       storedApprovalAt: ctx.step.approval?.at ?? null,
       now,
       measuredPending,
-      writers: await readFrozenWriters(ctx, snap, { api: this.api, host: this.host }),
+      writers,
+      afterCopy,
       progress: { done: suite.filter((c) => c.status === "pass" || c.status === "warn").length, total: suite.length, unit: "item" },
     };
   }
@@ -260,7 +265,7 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
     const cls = classifySuite(obs.suite, acks);
     const ackedIds = new Set(cls.acked.map((c) => c.id));
     // R28: a writer the freeze stopped that runs again blocks the point of no return (its writes since the final copy would be lost); nobody can accept it
-    const writers = writerChecks(obs.writers ?? null);
+    const writers = [...writerChecks(obs.writers ?? null), ...afterCopyChecks(obs.afterCopy ?? null)];
     const writersOk = writers.every((c) => c.status === "pass");
     const checks = [...limitChecks(obs.suite.map((c) => toGateCheck(c, ackedIds.has(c.id)))), ...writers];
     // a human can still decide the ackable ones in the approval: only a check nobody may accept blocks the gate
@@ -325,6 +330,8 @@ export class VerifyHandler implements StepHandler<VerifyObs>, OnModuleInit {
     if (cls.blocked.length > 0 || cls.pending.length > 0 || obs.measuredPending > 0) {
       return { outcome: "fail", code: "verify.unacknowledged", params: { blocked: cls.blocked.length, pending: cls.pending.length }, retryable: true };
     }
+    const lost = afterCopyChecks(obs.afterCopy ?? null)[0];
+    if (lost) return { outcome: "fail", code: WRITER_CODES.afterCopy, params: lost.params, retryable: false };
     const restarted = writerChecks(obs.writers ?? null).find((c) => c.status !== "pass");
     if (restarted) return { outcome: "fail", code: restarted.code ?? WRITER_CODES.restarted, params: restarted.params, retryable: true };
     await ctx.assertLease();

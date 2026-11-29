@@ -70,6 +70,7 @@ import { setBounded } from "../../../common/bounded-map";
 import type { RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { isInPlaceRun } from "../inplace/inplace-run-logic";
 import { InPlaceCutover } from "./inplace-cutover";
+import { FrozenWriterGuard } from "../data/writer-guard.service";
 
 /** After the flip/swap, how long CUTOVER keeps re-verifying hosts (DNS propagation, certificates) before it fails (retryable). */
 export const VERIFY_DEADLINE_MS = 30 * 60 * 1000;
@@ -129,6 +130,8 @@ export interface CutoverObs extends Observation {
   swapHost: SwapHostState | null;
   /** In-place run only: the takeover that carries the run (null before it was planned). Everything else of the classic swap is unused then. */
   inPlace?: RunTakeoverState | null;
+  /** R28, before anything is committed: the writers the freeze stopped, read again right before the point of no return. */
+  writers?: GateCheck[];
 }
 
 /**
@@ -157,6 +160,7 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     readonly net: NetProbe,
     private readonly plans: CutoverPlanService,
     @Optional() private readonly inplace?: InPlaceCutover,
+    @Optional() private readonly writerGuard?: FrozenWriterGuard,
   ) {
     super(registry);
   }
@@ -247,6 +251,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
     }
     // The approved plan is enforced while nothing is committed yet (a committed step resumes; its flip carries its own plan hash).
     if (!this.committed(ctx, obs)) await this.pinPlan(ctx, obs);
+    // R28: VERIFY's read of the frozen writers can be minutes old: read them again right before the commit
+    if (!this.committed(ctx, obs) && this.writerGuard) obs.writers = await this.writerGuard.checks(ctx);
     // The measured end of the downtime window is a fact about the world: the first moment a host answers through Tugra.
     // Stamped where it is observed (the step usually passes on its post gate without another `act`); first write wins.
     if (!run.freezeEndedAt) {
@@ -408,6 +414,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
       checks.push(chk("cutover.verify-passed", verify.status === "PASSED" ? "pass" : "fail", "cutover.verify-not-passed"));
       const valid = approvalValid(verify.approval, ctx.now());
       checks.push(chk("cutover.approval", valid ? "pass" : "fail", verify.approval ? "cutover.approval-expired" : "cutover.approval-missing"));
+      // a frozen writer that runs again (or ran after the final copy) would lose its writes once traffic moves: nobody can accept it
+      checks.push(...(obs.writers ?? []));
       // No pin and no plan: nothing could be compared (the act decides, e.g. an unreadable source proxy fails there with its own code).
       if (obs.planPin !== null || obs.plan !== null) {
         const same = obs.plan !== null && obs.plan === obs.planPin;
@@ -443,7 +451,8 @@ export class CutoverHandler extends CutoverStepBase implements StepHandler<Cutov
       if (isMultiTarget(run)) checks.push(chk("cutover.swap-multi-target", "fail", "cutover.swap-multi-target", { params: { servers: ctx.targetServerIds.length } }));
       checks.push(...this.swapObjectChecks(ctx, obs));
     }
-    return this.planWait(checks) ?? makeGate(checks);
+    const writer = (obs.writers ?? []).find((c) => c.status === "fail");
+    return this.planWait(checks) ?? makeGate(checks, writer?.code ? { wait: { kind: "operator", code: writer.code, params: writer.params ?? {} } } : {});
   }
 
   /**

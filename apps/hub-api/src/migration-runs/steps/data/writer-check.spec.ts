@@ -1,6 +1,6 @@
 import { SourceHostFake } from "./testing/source-host-fake";
 import { FakeSourceApi, answered, makeCtx, makeRun, makeSnap } from "./testing/fakes";
-import { WRITER_CODES, readFrozenWriters, writerChecks } from "./writer-check";
+import { WRITER_CODES, copyFloor, foldRestart, readFrozenWriters, writerChecks } from "./writer-check";
 
 const hex = (c: string) => c.repeat(64);
 const APP = "app:_:wapp1";
@@ -15,7 +15,7 @@ describe("R28: the writers the freeze stopped stay stopped for the whole window"
     const api = new FakeSourceApi();
     api.states.set("wapp1", "running");
     const w = await readFrozenWriters(ctx, snap, { api });
-    expect(w).toEqual({ running: ["shop"], unknown: 0, total: 1 });
+    expect(w).toEqual({ running: ["shop"], runningRefs: [APP], unknown: 0, total: 1 });
     expect(writerChecks(w)).toEqual([expect.objectContaining({ status: "fail", code: WRITER_CODES.restarted, params: { count: 1, names: ["shop"] } })]);
     api.states.set("wapp1", "stopped");
     expect(writerChecks(await readFrozenWriters(ctx, snap, { api }))).toEqual([expect.objectContaining({ status: "pass", code: WRITER_CODES.stopped })]);
@@ -48,5 +48,25 @@ describe("R28: the writers the freeze stopped stay stopped for the whole window"
     const apiCtx = makeCtx({ key: "DATA_FINAL", run, steps: { FREEZE: { status: "PASSED", compensation: { freeze: { controller: "api", api: [] } } } } }).ctx;
     expect(await readFrozenWriters(apiCtx, snap, {})).toBeNull();
     expect(writerChecks(null)).toEqual([]);
+  });
+});
+
+describe("R28: the copy floor after a writer ran mid-copy", () => {
+  const FREEZE = new Date("2026-11-20T09:00:00.000Z");
+  const NOW_ = new Date("2026-11-20T10:00:00.000Z");
+  const snap = makeSnap({ apps: [{ itemRef: APP, name: "shop" }] });
+  it("nothing copied counts while the writer runs; after it stops only what finished later counts; it never moves before the freeze", () => {
+    const seen = foldRestart(null, { running: ["shop"], runningRefs: [APP], unknown: 0, total: 1 }, snap, true, NOW_)!;
+    expect(seen).toMatchObject({ names: ["shop"], refs: [APP], staleVolumes: [] });
+    expect(copyFloor(FREEZE, seen, NOW_)).toEqual(NOW_);
+    // an unreadable read does not clear it
+    expect(foldRestart(seen, { running: [], unknown: 1, total: 1 }, snap, true, new Date("2026-11-20T10:01:00.000Z"))).toBe(seen);
+    const cleared = foldRestart(seen, { running: [], unknown: 0, total: 1 }, snap, true, new Date("2026-11-20T10:02:00.000Z"))!;
+    expect(copyFloor(FREEZE, cleared, NOW_)).toEqual(new Date("2026-11-20T10:02:00.000Z"));
+    // seen running again: the floor waits again
+    expect(foldRestart(cleared, { running: ["shop"], runningRefs: [APP], unknown: 0, total: 1 }, snap, true, NOW_)?.clearedAt).toBeUndefined();
+    expect(copyFloor(FREEZE, null, NOW_)).toBe(FREEZE);
+    // before the copy started: nothing recorded
+    expect(foldRestart(null, { running: ["shop"], runningRefs: [APP], unknown: 0, total: 1 }, snap, false, NOW_)).toBeNull();
   });
 });
