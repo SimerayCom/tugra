@@ -228,6 +228,19 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   return { code: REFUSED[step], params: { reason }, retryable: status === 409 || raw === "takeover_server_offline" };
 }
 
+/** One line naming Coolify's proxy files and the hosts they serve (names only), as the sentence of the proxy refusal fills it. */
+export const proxyFilesLine = (files: ReadonlyArray<{ file: string; routers: ReadonlyArray<{ hosts: readonly string[] }> }>): string =>
+  files.map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.file)).join("; ").slice(0, 300) || "-";
+
+/** What Coolify's proxy files block: files that could not be read at all, or files that serve something Tugra does not carry (named). Null when nothing blocks. */
+export function proxyBlock(state: Pick<RunTakeoverState, "proxyConfig">): { unread: true } | { unread: false; files: string } | null {
+  const px = state.proxyConfig;
+  if (!px) return null;
+  if (px.unread === true) return { unread: true };
+  const blocking = px.files.filter((f) => f.state === "not_carried" || f.state === "unreadable");
+  return blocking.length > 0 ? { unread: false, files: proxyFilesLine(blocking) } : null;
+}
+
 /** The takeover was put back by itself (a failed swap reversed cleanly): Coolify serves as before and nothing was lost, so another try is safe. A failed put-back is never one. */
 export const isCleanPutBack = (st: Pick<RunTakeoverState, "status" | "failureCode">): boolean => st.status === "FAILED" && st.failureCode !== "give_back_failed";
 

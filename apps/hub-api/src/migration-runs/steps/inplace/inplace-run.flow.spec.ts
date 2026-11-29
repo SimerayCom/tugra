@@ -142,7 +142,8 @@ describe("DEPLOY_DARK of an in-place run", () => {
     r.box.proxyCfg = ["TUGRA_IP_PXCFG|flag|--entrypoints.https.forwardedheaders.trustedips", "TUGRA_IP_PXCFG|file|nas.yaml|yaml", "TUGRA_IP_PXCFG|line|nas.yaml|http:", "TUGRA_IP_PXCFG|line|nas.yaml|  routers:", "TUGRA_IP_PXCFG|line|nas.yaml|    nas:", "TUGRA_IP_PXCFG|line|nas.yaml|      rule: Host(`nas.example.com`)", "TUGRA_IP_PXCFG_END"].join("\n");
     const s = steps(r);
     const c = ctxOf();
-    await prepare(s, c);
+    // the step fails with the proxy sentence (not the generic post-gate failure), and the page keeps the lines
+    await expect(prepare(s, c)).rejects.toMatchObject({ code: "deploy-dark.inplace-proxy-routes", params: { files: "nas.yaml (nas.example.com)" }, retryable: true });
     const gate = s.dark.postGate(await s.dark.state(c.ctx));
     expect(gate.passed).toBe(false);
     expect(gate.checks.filter((x) => x.id.startsWith("deploy-dark.inplace-proxy")).map((x) => [x.code, x.status, x.params])).toEqual([

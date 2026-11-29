@@ -144,10 +144,40 @@ describe("DEPLOY_DARK hands an in-place run to the in-place engine: no build, no
     expect(await make().compensate(ctx, "cleanup")).toEqual({ outcome: "nothing-to-do" });
     expect(steps.compensate).not.toHaveBeenCalled();
   });
+  it("asks the engine to act again on Try again for an in-place run only", () => {
+    expect(make().actOnRetry(inPlaceRun())).toBe(true);
+    expect(make().actOnRetry(classicSwap)).toBe(false);
+  });
   it("without the flag the classic observe runs (the op is read)", async () => {
     port.opSnapshot.mockRejectedValueOnce(new Error("classic path reached"));
     const { ctx } = makeCtx({ key: "DEPLOY_DARK", run: classicSwap });
     await expect(make().observe(ctx)).rejects.toThrow("classic path reached");
+  });
+});
+
+describe("DEPLOY_DARK says what Coolify's proxy files block, instead of 'has not passed its test'", () => {
+  const file = (state: "not_carried" | "unreadable" | "carried" | "catchall", over: object = {}) => ({ file: "nas.yaml", state, routers: [{ name: "nas", hosts: ["nas.example.com"] }], middlewares: [], certs: 0, ...over });
+  const withProxy = (proxyConfig: RunTakeoverState["proxyConfig"]): RunTakeoverState => ({ ...tested, proxyConfig });
+  const actOn = (st: RunTakeoverState) => new InPlaceRunSteps({ runPrepare: jest.fn(async () => st) } as never).act(makeCtx({ key: "DEPLOY_DARK", run: inPlaceRun() }).ctx);
+  const noFlags = { extraFlags: [], catchall: null };
+  it("a file Tugra does not carry fails the step with the proxy-routes sentence naming the file and its hosts, retryable", async () => {
+    await expect(actOn(withProxy({ files: [file("not_carried")], ...noFlags }))).rejects.toMatchObject({ code: "deploy-dark.inplace-proxy-routes", params: { files: "nas.yaml (nas.example.com)" }, retryable: true });
+    await expect(actOn(withProxy({ files: [file("unreadable", { routers: [], file: "traefik.toml" })], ...noFlags }))).rejects.toMatchObject({ code: "deploy-dark.inplace-proxy-routes", params: { files: "traefik.toml" } });
+  });
+  it("files that could not be read at all fail it with the unread sentence", async () => {
+    await expect(actOn(withProxy({ unread: true, files: [], ...noFlags }))).rejects.toMatchObject({ code: "deploy-dark.inplace-proxy-unread", retryable: true });
+  });
+  it("carried files and the catch-all let the step finish", async () => {
+    await expect(actOn(withProxy({ files: [file("carried"), file("catchall", { file: "default_redirect_503.yaml", routers: [] })], ...noFlags }))).resolves.toEqual({ outcome: "done" });
+    await expect(actOn(tested)).resolves.toEqual({ outcome: "done" });
+  });
+  it("the post-gate keeps the test line separate from the proxy line: a blocked file fails the gate on its own line only", () => {
+    const steps = new InPlaceRunSteps({} as never);
+    const g = steps.postGate(withProxy({ files: [file("not_carried")], ...noFlags }));
+    expect(g.passed).toBe(false);
+    expect(g.checks.find((c) => c.id === "deploy-dark.inplace-tested")).toMatchObject({ status: "pass", code: "deploy-dark.inplace-testing" });
+    expect(g.checks.find((c) => c.id === "deploy-dark.inplace-proxy-routes")).toMatchObject({ status: "fail", code: "deploy-dark.inplace-proxy-routes" });
+    expect(steps.postGate({ ...tested, pending: 1 }).checks.find((c) => c.id === "deploy-dark.inplace-tested")?.status).toBe("fail");
   });
 });
 

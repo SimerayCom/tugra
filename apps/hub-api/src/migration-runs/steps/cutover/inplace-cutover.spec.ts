@@ -201,6 +201,61 @@ describe("CUTOVER of an in-place run: waiting for the agent and retrying the cer
   });
 });
 
+describe("CUTOVER of an in-place run: the approval window counts from the first swap attempt", () => {
+  const T = (hhmm: string): string => `2026-11-28T${hhmm}:00.000Z`;
+  const windowed = () => {
+    const t = build();
+    return { ...t, steps: { VERIFY: { status: "PASSED" as const, approval: { ...t.approved.VERIFY.approval, expiresAt: T("10:30") } } } };
+  };
+  const at = (t: ReturnType<typeof windowed>, hhmm: string, comp: Record<string, unknown> | null, trigger: "tick" | "retry" = "retry") =>
+    makeCtx({ key: "CUTOVER", run: t.run, steps: { ...t.steps, ...(comp ? { CUTOVER: { compensation: comp } } : {}) }, now: new Date(T(hhmm)), trigger });
+
+  it("a second put-back inside the window is not refused: the first attempt is stamped once and never overwritten", async () => {
+    const t = windowed();
+    t.port.runSwap.mockRejectedValueOnce(httpError(409, "takeover_server_busy")).mockRejectedValueOnce(httpError(409, "takeover_server_busy"));
+    const first = at(t, "10:25", null, "tick");
+    await expect(t.h.act(first.ctx, obsOf(base))).rejects.toMatchObject({ retryable: true });
+    expect(first.comp).toMatchObject({ inPlaceSwapAt: T("10:25"), inPlaceFirstSwapAt: T("10:25"), inPlaceDriftPending: true });
+    // the owner tries again after the window: the approval stood when the first attempt began, and the plan is compared again
+    const second = at(t, "10:50", first.comp);
+    await expect(t.h.act(second.ctx, obsOf(base))).rejects.toMatchObject({ retryable: true });
+    expect(t.port.runPrepare).toHaveBeenCalledTimes(1);
+    expect(second.comp).toMatchObject({ inPlaceSwapAt: T("10:50"), inPlaceFirstSwapAt: T("10:25") });
+    // and once more, hours later
+    const third = at(t, "14:00", second.comp);
+    await expect(t.h.act(third.ctx, obsOf(base))).resolves.toMatchObject({ outcome: "continue" });
+    expect(t.port.runSwap).toHaveBeenCalledTimes(3);
+  });
+  it("an approval that was already over when the first attempt began is still refused, and so is a run that never tried", async () => {
+    const t = windowed();
+    const late = at(t, "14:00", { inPlaceSwapAt: T("10:40"), inPlaceFirstSwapAt: T("10:40"), inPlaceDriftPending: true });
+    await expect(t.h.act(late.ctx, obsOf(base))).rejects.toMatchObject({ code: "cutover.approval-expired", retryable: false });
+    expect(t.port.runSwap).not.toHaveBeenCalled();
+  });
+  it("an approval given after the first attempt began is judged by its own window, not by the old stamp", async () => {
+    const t = windowed();
+    const regranted = { ...t, steps: { VERIFY: { status: "PASSED" as const, approval: { ...t.steps.VERIFY.approval, at: T("12:00"), expiresAt: T("12:30") } } } };
+    const c = at(regranted, "14:00", { inPlaceSwapAt: T("10:25"), inPlaceFirstSwapAt: T("10:25"), inPlaceDriftPending: true });
+    await expect(t.h.act(c.ctx, obsOf(base))).rejects.toMatchObject({ code: "cutover.approval-expired", retryable: false });
+    expect(t.port.runSwap).not.toHaveBeenCalled();
+  });
+  it("older runs only have the last stamp: it stands in for the first", async () => {
+    const t = windowed();
+    const c = at(t, "14:00", { inPlaceSwapAt: T("10:25"), inPlaceDriftPending: true });
+    await expect(t.h.act(c.ctx, obsOf(base))).resolves.toMatchObject({ outcome: "continue" });
+    expect(c.comp.inPlaceFirstSwapAt).toBe(T("10:25"));
+  });
+  it("the gate lets a refused swap's retry through on that approval, only while the same plan is being compared again", () => {
+    const t = windowed();
+    const status = (comp: Record<string, unknown> | null) => t.h.preGate(at(t, "14:00", comp).ctx, obsOf(base)).checks.find((x) => x.id === "cutover.approval")?.status;
+    expect(status(null)).toBe("fail");
+    expect(status({ inPlaceFirstSwapAt: T("10:25") })).toBe("fail");
+    expect(status({ inPlaceFirstSwapAt: T("10:25"), inPlaceDriftPending: true })).toBe("pass");
+    expect(status({ inPlaceSwapAt: T("10:25"), inPlaceDriftPending: true })).toBe("pass");
+    expect(status({ inPlaceFirstSwapAt: T("10:45"), inPlaceDriftPending: true })).toBe("fail");
+  });
+});
+
 describe("CUTOVER of an in-place run: a takeover planned before apps with no domain took part", () => {
   const legacyWorker = { itemRef: "app:s:worker", name: "queue-worker", buildMode: "reuse-image" as const, skipped: true, issues: ["no_domain" as never], domains: [] };
   const stale = st({ items: [...base.items, legacyWorker as never] });

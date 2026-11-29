@@ -12,7 +12,7 @@
 import { Inject, Injectable, Optional } from "@nestjs/common";
 import { certDone } from "@tugra/shared";
 import { IMPORT_STEPS_PORT, type ImportStepsPort } from "../import/import-ports";
-import type { GateCheck, GateResult } from "../../core/dto";
+import type { GateCheck, GateResult, StepApprovalRecord } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { approvalValid, chk, iso, webhookRepointChecks } from "./run-cutover-logic";
@@ -32,6 +32,25 @@ export interface InPlaceCutoverObs {
 const LIVE_FROM = ["PLANNED", "STOPPING_SOURCE_PROXY", "STARTING_TARGET_PROXY"] as const;
 const UNDO_FROM = ["PLANNED", "STOPPING_SOURCE_PROXY", "STARTING_TARGET_PROXY", "LIVE", "REVERSING"] as const;
 const SWAPPED_STATES: ReadonlySet<string> = new Set(["SWAPPED", "VERIFIED"]);
+
+/**
+ * When the first swap attempt began. `inPlaceSwapAt` is the LAST attempt (the certificate clock runs from it), so it cannot say whether the owner's
+ * approval stood when the first one began; this stamp is never overwritten. A run that began before it only has the last stamp, which stands in.
+ */
+function firstSwapAtOf(comp: Readonly<Record<string, unknown>> | null | undefined): Date | null {
+  const raw = typeof comp?.inPlaceFirstSwapAt === "string" ? comp.inPlaceFirstSwapAt : typeof comp?.inPlaceSwapAt === "string" ? comp.inPlaceSwapAt : null;
+  const at = raw === null ? null : new Date(raw);
+  return at !== null && Number.isFinite(at.getTime()) ? at : null;
+}
+
+/**
+ * The owner's approval counts while its window is open, or (to try a refused swap again) when it was open as the first attempt began: one given
+ * after that attempt is judged by its own window only, or an old stamp would keep an expired new approval alive.
+ */
+function approvedFor(approval: StepApprovalRecord | null, now: Date, firstSwapAt: Date | null): boolean {
+  if (approvalValid(approval, now)) return true;
+  return approval !== null && firstSwapAt !== null && Date.parse(approval.at) <= firstSwapAt.getTime() && approvalValid(approval, firstSwapAt);
+}
 
 @Injectable()
 export class InPlaceCutover {
@@ -86,7 +105,9 @@ export class InPlaceCutover {
     const checks: GateCheck[] = [chk("cutover.import-op", obs.opId ? "pass" : "fail", "cutover.import-op")];
     if (!committed) {
       checks.push(chk("cutover.verify-passed", verify.status === "PASSED" ? "pass" : "fail", "cutover.verify-not-passed"));
-      checks.push(chk("cutover.approval", approvalValid(verify.approval, ctx.now()) ? "pass" : "fail", verify.approval ? "cutover.approval-expired" : "cutover.approval-missing"));
+      // a swap that was refused before anything stopped is tried again on the approval that stood as it began: the retry compares the plan again (drift pending) before it acts
+      const retryOfRefused = ctx.step.compensation?.inPlaceDriftPending === true && st?.status === "TESTING";
+      checks.push(chk("cutover.approval", (retryOfRefused ? approvedFor(verify.approval, ctx.now(), firstSwapAtOf(ctx.step.compensation)) : approvalValid(verify.approval, ctx.now())) ? "pass" : "fail", verify.approval ? "cutover.approval-expired" : "cutover.approval-missing"));
       checks.push(chk("cutover.inplace-tested", st?.status === "TESTING" && st.gate.ok ? "pass" : "fail", "cutover.inplace-not-tested", { evidence: "hub-verified" }));
     }
     // a new certificate needs the server's ACME email: asked for up front, never discovered after Coolify's proxy is stopped
@@ -135,9 +156,7 @@ export class InPlaceCutover {
       if (verify.status !== "PASSED") throw new StepFailure("cutover.verify-not-passed", {}, false);
       // the owner's "Try again" is the go-ahead for the same reviewed plan (the drift check below refuses any other): an approval that stood when the first
       // swap began stays good for its clean put-back, so a fix that takes longer than the approval window never strands the run
-      const firstSwapAt = typeof ctx.step.compensation?.inPlaceSwapAt === "string" ? new Date(ctx.step.compensation.inPlaceSwapAt as string) : null;
-      const approved = approvalValid(verify.approval, ctx.now()) || (firstSwapAt !== null && Number.isFinite(firstSwapAt.getTime()) && approvalValid(verify.approval, firstSwapAt));
-      if (!approved) throw new StepFailure(verify.approval ? "cutover.approval-expired" : "cutover.approval-missing", {}, false);
+      if (!approvedFor(verify.approval, ctx.now(), firstSwapAtOf(ctx.step.compensation))) throw new StepFailure(verify.approval ? "cutover.approval-expired" : "cutover.approval-missing", {}, false);
       // the hosts the reviewed takeover served, remembered from the first retry on (a refused plan is given back and must not become the reference)
       const kept = ctx.step.compensation?.inPlaceReviewedHosts;
       const reviewedHosts = Array.isArray(kept) ? (kept as unknown[]).map(String) : activeHosts(st);
@@ -182,7 +201,7 @@ export class InPlaceCutover {
 
     if (st.status === "PLANNED" || st.status === "TESTING") {
       if (st.status !== "TESTING" || !st.gate.ok) throw new StepFailure("cutover.inplace-not-tested", {}, false);
-      await ctx.recordCompensation({ inPlaceSwapAt: iso(ctx.now()) });
+      await ctx.recordCompensation({ inPlaceSwapAt: iso(ctx.now()), inPlaceFirstSwapAt: iso(firstSwapAtOf(ctx.step.compensation) ?? ctx.now()) });
       swappedNow = true;
       await ctx.assertLease();
       // the run's swap record first, then the takeover's swap: a crash in between leaves a record the reverse knows about
@@ -199,6 +218,8 @@ export class InPlaceCutover {
         if (e instanceof RunLeaseLostError) throw e;
         const r = refusalOf("cutover", e);
         if (!r) throw e;
+        // refused before anything stopped: the retry compares the plan with the reviewed one again, and so may go on after the approval window
+        if (r.retryable) await ctx.recordCompensation({ inPlaceDriftPending: true });
         throw new StepFailure(r.code, r.params, r.retryable);
       }
       if (SWAPPED_STATES.has(st.status)) {

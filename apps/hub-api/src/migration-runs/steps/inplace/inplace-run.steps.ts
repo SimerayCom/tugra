@@ -11,7 +11,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { DryRunItem, GateCheck, GateResult } from "../../core/dto";
 import { RunLeaseLostError, StepFailure, makeGate, type CompResult, type CompensateHow, type StepContext } from "../../core/run-contract";
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
-import { dbLoginBlock, dbSpecBlock, inPlaceSuite, refusalOf } from "./inplace-run-logic";
+import { dbLoginBlock, dbSpecBlock, inPlaceSuite, proxyBlock, proxyFilesLine, refusalOf } from "./inplace-run-logic";
 import type { SuiteCheck } from "../data/verify/verify-suite";
 
 /** Poll interval while the test is still being prepared. */
@@ -48,10 +48,10 @@ export class InPlaceRunSteps {
   /** The takeover was tested and every check that runs alongside passed: the ports may be taken from here. */
   postGate(state: RunTakeoverState | null): GateResult {
     if (!state) return makeGate([{ id: "deploy-dark.inplace-tested", status: "fail", code: "deploy-dark.inplace-not-tested", evidence: "hub-verified" }]);
-    // Coolify's proxy files: a host only such a file serves would get no answer after the switch, so the test is not passed while one is not carried
+    // the test line judges the test; Coolify's proxy files are their own line below (a host only such a file serves would get no answer after the switch)
     const px = state.proxyConfig;
-    const pxBlocked = !!px && (px.unread === true || px.files.some((f) => f.state === "not_carried" || f.state === "unreadable"));
-    const tested = state.status === "TESTING" && state.gate.ok && state.pending === 0 && state.failureCode === null && !pxBlocked;
+    const block = proxyBlock(state);
+    const tested = state.status === "TESTING" && state.gate.ok && state.pending === 0 && state.failureCode === null;
     const checks: GateCheck[] = [{ id: "deploy-dark.inplace-tested", status: tested ? "pass" : "fail", code: tested ? "deploy-dark.inplace-testing" : "deploy-dark.inplace-not-tested", params: { status: state.status }, evidence: "hub-verified" }];
     // one line per database: the Tugra login against Coolify's, by hash
     for (const i of state.items) {
@@ -64,15 +64,13 @@ export class InPlaceRunSteps {
       const same = i.spec.state === "same";
       checks.push({ id: "deploy-dark.inplace-db-spec", subject: i.itemRef, status: same ? "pass" : "fail", code: same ? "deploy-dark.inplace-db-spec-same" : "deploy-dark.inplace-db-spec", params: same ? { app: i.name } : { database: i.name, flags: (i.spec.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" });
     }
-    if (px && (pxBlocked || px.files.length > 0 || px.extraFlags.length > 0)) {
-      const blocking = px.files.filter((f) => f.state === "not_carried" || f.state === "unreadable");
-      const line = (fs: typeof px.files): string => fs.map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.file)).join("; ").slice(0, 300) || "-";
+    if (px && (block || px.files.length > 0 || px.extraFlags.length > 0)) {
       checks.push(
-        pxBlocked
-          ? px.unread
+        block
+          ? block.unread
             ? { id: "deploy-dark.inplace-proxy-routes", status: "fail", code: "deploy-dark.inplace-proxy-unread", evidence: "hub-verified" }
-            : { id: "deploy-dark.inplace-proxy-routes", status: "fail", code: "deploy-dark.inplace-proxy-routes", params: { files: line(blocking) }, evidence: "hub-verified" }
-          : { id: "deploy-dark.inplace-proxy-routes", status: "pass", code: "deploy-dark.inplace-proxy-routes-carried", params: { files: line(px.files) }, evidence: "hub-verified" },
+            : { id: "deploy-dark.inplace-proxy-routes", status: "fail", code: "deploy-dark.inplace-proxy-routes", params: { files: block.files }, evidence: "hub-verified" }
+          : { id: "deploy-dark.inplace-proxy-routes", status: "pass", code: "deploy-dark.inplace-proxy-routes-carried", params: { files: proxyFilesLine(px.files) }, evidence: "hub-verified" },
       );
       // options the owner added to Coolify's proxy (trusted IPs for real client addresses, timeouts): Tugra's proxy runs its own, so they are named
       if (px.extraFlags.length > 0) checks.push({ id: "deploy-dark.inplace-proxy-flags", status: "warn", code: "deploy-dark.inplace-proxy-flags", params: { flags: px.extraFlags.join(", ").slice(0, 300) }, evidence: "hub-verified" });
@@ -137,6 +135,9 @@ export class InPlaceRunSteps {
       }
       return { outcome: "continue", pollAfterMs: INPLACE_TEST_POLL_MS };
     }
+    // Coolify's proxy files that Tugra does not carry (or could not read): named, with the sentence the switch itself would give; the owner fixes it and tries again
+    const proxy = proxyBlock(state);
+    if (proxy) throw proxy.unread ? new StepFailure("deploy-dark.inplace-proxy-unread", {}, true) : new StepFailure("deploy-dark.inplace-proxy-routes", { files: proxy.files }, true);
     return { outcome: "done" };
   }
 

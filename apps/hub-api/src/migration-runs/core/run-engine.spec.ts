@@ -634,6 +634,44 @@ describe("RunEngine: failures, retry and skip", () => {
     expect(w.store.step(id, "DATA_SEED").attempt).toBe(2);
   });
 
+  it("a step that asks to act on retry acts again on Try again even when its post-gate already passes; a plain tick never does", async () => {
+    const script = (counter: { acts: number }, actOnRetry: boolean): StubScript => ({
+      actOnRetry,
+      act: async (world) => {
+        counter.acts += 1;
+        if (counter.acts === 1) return { outcome: "fail", code: "data.volume-diverged", params: { volume: "v1" }, retryable: true };
+        world.done.add("DATA_SEED");
+        return { outcome: "done" };
+      },
+    });
+    // the world got fixed under the failed step, so its post-gate passes before the retry acts
+    const asking = { acts: 0 };
+    const w = new RunWorld({ stubs: { DATA_SEED: script(asking, true) } });
+    const id = await w.run();
+    expect(w.stepStatus(id, "DATA_SEED")).toBe("FAILED");
+    w.done.add("DATA_SEED");
+    await w.service.retry(ACTOR, id, "DATA_SEED", {});
+    await w.settle(id, "retry");
+    expect(asking.acts).toBe(2);
+    expect(w.status(id)).toBe("COMPLETED");
+    // a step that does not ask passes on the retry without acting
+    const plain = { acts: 0 };
+    const w2 = new RunWorld({ stubs: { DATA_SEED: script(plain, false) } });
+    const id2 = await w2.run();
+    w2.done.add("DATA_SEED");
+    await w2.service.retry(ACTOR, id2, "DATA_SEED", {});
+    await w2.settle(id2, "retry");
+    expect(plain.acts).toBe(1);
+    expect(w2.status(id2)).toBe("COMPLETED");
+    // a tick on a step whose effect already holds does not act, whatever the step asks for
+    const ticked = { acts: 0 };
+    const w3 = new RunWorld({ stubs: { DATA_SEED: script(ticked, true) } });
+    w3.done.add("DATA_SEED");
+    const id3 = await w3.run();
+    expect(ticked.acts).toBe(0);
+    expect(w3.status(id3)).toBe("COMPLETED");
+  });
+
   it("act returning fail with retryable=false hides retry from the view but abort still works", async () => {
     const w = new RunWorld({ stubs: { DATA_SEED: { act: async () => ({ outcome: "fail", code: "data.volume-diverged", params: { volume: "v1" }, retryable: false }) } } });
     const id = await w.run();

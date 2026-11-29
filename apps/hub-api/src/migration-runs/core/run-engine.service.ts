@@ -479,7 +479,8 @@ export class RunEngineService implements OnModuleDestroy {
     await this.persistProgress(run.id, row, obs);
 
     const post = handler.postGate(ctx, obs);
-    if (post.passed) return this.markPassed(run, row, post);
+    // a retry of a step that re-tests the world acts once, however fresh its stored pass looks (the check after the act still decides)
+    if (post.passed && !(trigger === "retry" && handler.actOnRetry?.(this.snapshot(run)))) return this.markPassed(run, row, post);
     if (actWaiting) return { kind: "idle" };
 
     // approval
