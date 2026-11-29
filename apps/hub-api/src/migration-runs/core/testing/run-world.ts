@@ -747,6 +747,12 @@ export class ScriptedImportPort implements ImportStepsPort {
     }
     return { ok: true, moved };
   }
+  async priorAutoDeployHeld(i: { heldRunId: string; opId: string }): Promise<string[]> {
+    this.reads.push("priorAutoDeployHeld");
+    const held = (this.store?.step(i.heldRunId, "IMPORT").compensation as { autoDeployHeld?: unknown } | null)?.autoDeployHeld;
+    const own = new Set((this.ops.get(i.opId)?.tasks ?? []).filter((t) => t.status === "DONE" && t.resourceType === "application" && !!t.resourceId).map((t) => t.resourceId as string));
+    return (Array.isArray(held) ? held : []).filter((x): x is string => typeof x === "string" && own.has(x));
+  }
   async cancelOp(_u: string, opId: string): Promise<void> {
     this.calls.push(`cancel:${opId}`);
     const op = this.ops.get(opId)!;

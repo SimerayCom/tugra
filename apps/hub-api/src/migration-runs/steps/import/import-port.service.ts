@@ -522,6 +522,17 @@ export class ImportPortService implements ImportStepsPort {
     });
   }
 
+  async priorAutoDeployHeld(i: { heldRunId: string; opId: string }): Promise<string[]> {
+    const step = await this.prisma.migrationRunStep.findUnique({ where: { runId_key: { runId: i.heldRunId, key: "IMPORT" } }, select: { compensation: true } });
+    const held = metaOf(step?.compensation).autoDeployHeld;
+    const ids = Array.isArray(held) ? held.filter((x): x is string => typeof x === "string") : [];
+    if (!ids.length) return [];
+    // only the apps of the operation the run uses: an id the earlier run held for another operation is not this run's to restore
+    const mine = await this.prisma.bulkTask.findMany({ where: { opId: i.opId, status: "DONE", resourceType: "application", resourceId: { in: ids } }, select: { resourceId: true } });
+    const own = new Set(mine.map((t) => t.resourceId as string));
+    return ids.filter((id) => own.has(id));
+  }
+
   async cancelOp(userId: string, opId: string): Promise<void> {
     await this.executor.cancel(userId, opId);
   }

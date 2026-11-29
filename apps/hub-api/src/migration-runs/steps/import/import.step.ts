@@ -466,8 +466,12 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
       return { outcome: "fail", code: f.code, params: f.params, retryable: true };
     }
     await ctx.patchRun({ opId });
+    // The earlier run switched push-to-deploy off for these apps and never restored it (it was given back first), so they already are off now and this
+    // run's own hold finds nothing to record. Their ids are taken over, so the release after the point of no return switches them back on.
+    const inherited = held && this.port.priorAutoDeployHeld ? await this.port.priorAutoDeployHeld({ heldRunId: held, opId }) : [];
+    const heldNow = [...new Set([...(compOf(ctx).autoDeployHeld ?? []), ...inherited])];
     // a fresh start for what the earlier operation carried: its pins and settings are done again for this run
-    await ctx.recordCompensation({ reuse: { state: "done", opId, run: held, count }, applyDone: true, adopted: false, redoOpen: false, imagesPinned: false, settings: null });
+    await ctx.recordCompensation({ reuse: { state: "done", opId, run: held, count }, applyDone: true, adopted: false, redoOpen: false, imagesPinned: false, settings: null, ...(inherited.length ? { autoDeployHeld: heldNow } : {}) });
     await ctx.emit({ level: "info", code: REUSED_EVENT_CODE, params: { op: opId, run: held ?? "-", count } });
     return { outcome: "continue", pollAfterMs: 1000 };
   }
