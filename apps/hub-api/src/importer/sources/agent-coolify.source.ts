@@ -4,6 +4,7 @@ import type { ForeignApp, ForeignFleet, ServiceBundle } from "../foreign-fleet";
 import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras, SourcePushCredentials } from "../import-source";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
 import { CoolifySource } from "./coolify.source";
+import { coolifyDeployLogText, DEPLOY_LOGS_PER_APP, type SourceDeployment } from "./coolify-map";
 import { AgentSensitiveClient, type AgentCoolifyClient } from "./agent-coolify.client";
 import { NO_OVERLAY, type AgentSecretStore, type SecretOverlay } from "./agent-secrets";
 
@@ -193,6 +194,34 @@ export class AgentCoolifySource extends CoolifySource {
       if (got.deploy_key === "loaded" || got.deploy_key === "incomplete") deployKey = this.overlay.get(keyRef, "private_key") || undefined;
     }
     return base || deployKey ? { ...(base ?? {}), ...(deployKey ? { deployKey } : {}) } : undefined;
+  }
+
+  /**
+   * The app's past deployments (from the read) with the build logs of the newest {@link DEPLOY_LOGS_PER_APP}: the log is read only when the
+   * owner allowed reading values for this import (Coolify itself shows a log only to a token that may read sensitive fields). A log that
+   * could not be read leaves its deployment in the history and says why, never silently.
+   */
+  override async fetchDeployHistory(ref: string): Promise<SourceDeployment[]> {
+    // the read's own rows never carry a log: what is said about it is decided here
+    const rows = (await super.fetchDeployHistory(ref)).map(({ logMissing: _none, ...r }) => r);
+    const newest = rows.slice(0, DEPLOY_LOGS_PER_APP);
+    if (!newest.length) return rows;
+    const mark = (why: NonNullable<SourceDeployment["logMissing"]>): SourceDeployment[] => rows.map((r, i) => (i < newest.length ? { ...r, logMissing: why } : r));
+    if (!(await this.envValuesAllowed())) return mark("no_consent");
+    let logs: Map<string, string | null>;
+    try {
+      logs = await this.agentClient.deployLogs(newest.map((r) => r.ref));
+    } catch {
+      return mark("unread");
+    }
+    return rows.map((r, i) => {
+      if (i >= newest.length) return r;
+      const raw = logs.get(r.ref);
+      if (raw === null) return { ...r, logMissing: "too_large" as const };
+      if (raw === undefined) return r;
+      const text = coolifyDeployLogText(raw);
+      return text ? { ...r, log: text.text, ...(text.cut ? { logCut: true } : {}) } : r;
+    });
   }
 
   override async fetchAppExtras(ref: string): Promise<SourceAppExtras | undefined> {

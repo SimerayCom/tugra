@@ -155,7 +155,7 @@ export interface ImportSource {
    *  signs with (for the app's git host) and its SSH deploy key (only with the owner's opt-in). Re-fetched SERVER-SIDE at apply time; in memory
    *  only (source -> setter -> encrypted column), never in the fleet, the plan, a log or a task output. `undefined` when there is none. */
   fetchPushCredentials?(ref: string): Promise<SourcePushCredentials | undefined>;
-  /** OPTIONAL read-only: the app's past deployments at the source (metadata: status, commit, trigger, times; no build log), newest first. The
+  /** OPTIONAL read-only: the app's past deployments at the source (status, commit, trigger, times, and the build log when the read may see it), newest first. The
    *  executor keeps them read-only on the created app. A failure MUST throw (the executor notes it; it never fails the app). */
   fetchDeployHistory?(ref: string): Promise<SourceDeployment[]>;
   /** OPTIONAL secret path: a service's env values + config files, re-fetched server-side at apply/preview time and keyed

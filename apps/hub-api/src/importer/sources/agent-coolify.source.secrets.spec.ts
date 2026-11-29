@@ -212,6 +212,34 @@ describe("AgentCoolifySource with the owner's consent: as complete as a read:sen
       for (const c of COOLIFY_IMPORT_READ_CLASSES) expect([...APPLY_CLASSES, ...Object.values(SETTINGS_CLASSES).flat(), ...PUSH_CLASSES]).toContain(c);
     });
 
+    it("deployment history: the build logs are read only with the consent to read values, and a failed read says so", async () => {
+      const read = () => {
+        const r = secretsRead();
+        const web = r.sections.get("applications")!.find((a) => a.uuid === "app-web")!;
+        r.sections.set("deployments", [
+          { id: 2, deployment_uuid: "dep-new", application_id: web.id, status: "finished", commit: "abcdef1", created_at: "2026-10-02T10:00:00Z", updated_at: "2026-10-02T10:01:00Z", logs_present: true },
+          { id: 1, deployment_uuid: "dep-old", application_id: web.id, status: "failed", created_at: "2026-10-01T10:00:00Z", logs_present: true },
+        ]);
+        return r;
+      };
+      const run = async (granted: any, logs: (ids: readonly string[]) => Promise<Map<string, string | null>>) => {
+        const asked: string[][] = [];
+        const port = fakePort({ granted, opened: OPENED });
+        const store = new AgentSecretStore(port, "srv-agent", "sess-1", "u1");
+        const client = new AgentCoolifyClient({ read: async () => read(), readDeployLogs: async (_s, ids) => (asked.push([...ids]), logs(ids)) }, "srv-agent", { teamRef: "1" });
+        return { asked, rows: await new AgentCoolifySource(client, store).fetchDeployHistory("app-web") };
+      };
+      const log = JSON.stringify([{ output: "Step 1/3 : FROM node:22", hidden: false }, { output: "internal helper", hidden: true }]);
+      const ok = await run([...T1], async () => new Map<string, string | null>([["dep-new", log], ["dep-old", null]]));
+      expect(ok.asked).toEqual([["dep-new", "dep-old"]]);
+      expect(ok.rows.map((r) => [r.ref, r.log ?? null, r.logMissing ?? null])).toEqual([["dep-new", "Step 1/3 : FROM node:22", null], ["dep-old", null, "too_large"]]);
+      const none = await run(null, async () => new Map());
+      expect(none.asked).toEqual([]);
+      expect(none.rows.every((r) => r.logMissing === "no_consent" && !r.log)).toBe(true);
+      const failed = await run([...T1], async () => Promise.reject(new Error("agent gone")));
+      expect(failed.rows.every((r) => r.logMissing === "unread")).toBe(true);
+    });
+
     it("push-to-deploy: the webhook secret comes with the basic-auth class, the deploy key only with its own opt-in", async () => {
       const read = () => {
         const r = secretsRead();

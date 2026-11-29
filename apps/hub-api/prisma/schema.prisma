@@ -3313,7 +3313,8 @@ model MigrationHeldSetting {
 }
 
 /// One deployment of the source platform kept by a move (Coolify's deployment history): who deployed what and when, read-only.
-/// No build log text: a log can echo a secret and is not read by the secret-free inventory.
+/// The build log is kept like Tugra's own (readable with the read:secrets scope): the lines the source showed, the app's known values
+/// masked, the newest part when it was long. It is read only with the owner's consent to read values.
 model ArchivedDeployment {
   id            String      @id @default(cuid())
   application   Application @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -3327,6 +3328,8 @@ model ArchivedDeployment {
   pullRequest   Int?
   startedAt     DateTime
   finishedAt    DateTime?
+  log           String? // the build log the source showed (hidden lines left out, the app's values masked); null = not kept
+  logCut        Boolean     @default(false) // only the newest part of a long log was kept
   createdAt     DateTime    @default(now())
 
   @@unique([appId, source, sourceRef])

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { buildAgentReadScript } from "../coolify-takeover/coolify-agent-sql";
+import { buildDeployLogScript, DEPLOY_LOG_BATCH, parseDeployLogs } from "../coolify-takeover/coolify-deploy-logs";
 import { parseAgentRead, type AgentRead } from "../coolify-takeover/coolify-agent-read";
 import { CoolifyReadError } from "../coolify-takeover/coolify-inventory";
 import type { AgentReadPort } from "./sources/agent-coolify.client";
@@ -34,5 +35,27 @@ export class AgentCoolifyReader implements AgentReadPort {
       if (e instanceof ConflictException || e instanceof BadRequestException) throw e;
       throw new ConflictException({ code: "agent_unavailable", message: "The agent on the Coolify server did not answer" });
     }
+  }
+
+  /**
+   * The stored build logs of these deployments (see coolify-deploy-logs), in small reads over the same `database` channel. Held in memory
+   * only. A read that does not finish throws a fixed error (the caller keeps the history without its logs and says so).
+   */
+  async readDeployLogs(agentServerId: string, deploymentUuids: readonly string[]): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>();
+    for (let i = 0; i < deploymentUuids.length; i += DEPLOY_LOG_BATCH) {
+      const batch = deploymentUuids.slice(i, i + DEPLOY_LOG_BATCH);
+      let streamed = "";
+      let over = false;
+      const r = await this.agentWs.sendCommand(agentServerId, buildDeployLogScript(batch), "database", READ_TIMEOUT_MS, (chunk) => {
+        if (streamed.length + chunk.length > MAX_OUTPUT_BYTES) over = true;
+        else streamed += chunk;
+      });
+      if (over) throw new Error("deploy log read too large");
+      const got = parseDeployLogs(streamed.length >= r.output.length ? streamed : r.output, batch);
+      for (const [id, text] of got.logs) out.set(id, text);
+      for (const id of got.tooLarge) out.set(id, null);
+    }
+    return out;
   }
 }

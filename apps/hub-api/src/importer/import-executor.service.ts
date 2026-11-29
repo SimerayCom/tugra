@@ -1,4 +1,5 @@
 import { imageRegistryHost, registryUrlHost } from "./registry-host";
+import { DEPLOY_LOGS_PER_APP, type SourceDeployment } from "./sources/coolify-map";
 import { gitSourcesUsableBy } from "../git-sources/source-scope";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional, UnprocessableEntityException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -943,7 +944,7 @@ export class ImportExecutorService {
       // throw after the app row exists would orphan it and a retry would duplicate it.
       const alias = eff?.containerAlias ? await this.applyAlias(userId, created.id, eff.containerAlias) : undefined;
       // The source's deployment history, kept read-only on the new app (who deployed which commit, when). Never throws.
-      const history = await this.archiveHistory(source, sourceKind, app, created.id);
+      const history = await this.archiveHistory(source, sourceKind, app, created.id, Object.values(values));
       // A registry image pulls with the team's login for that registry when the team has one (the source server was logged in to it).
       const pullLogin = await this.linkPullRegistry(userId, created.id, app);
       // Push-to-deploy keeps what the repository trusts: the deploy key already on it and its webhook's secret. Never throws.
@@ -966,7 +967,15 @@ export class ImportExecutorService {
       const envNote = notCarriedKeys.length ? `env not carried (acknowledged): ${keyList(notCarriedKeys, 20)}` : undefined;
       const git = link ? await this.gitOutcome(created.id, link, push.deployKey) : undefined;
       const aliasNote = alias && !alias.applied ? `container alias not applied: ${alias.reason}` : undefined;
-      const historyNote = history.failed ? "deployment history could not be read from the source" : undefined;
+      const historyNote = history.failed
+        ? "deployment history could not be read from the source"
+        : history.logsMissing === "no_consent"
+          ? "deployment history kept without build logs: allow reading secret values for this import to keep them"
+          : history.logsMissing === "unread"
+            ? "deployment history kept, but its build logs could not be read from the source"
+            : history.logsMissing === "too_large"
+              ? "some build logs were too large to keep; their deployments are listed without a log"
+              : undefined;
       const pullNote = pullLogin === "failed" ? "the team's registry login could not be set on this app: set it in the app's credentials" : undefined;
       const pushNote = push.webhookSecret ? "push webhook: the secret is kept; in the repository's webhook settings change only the URL to this app's deploy webhook (app → Git)" : undefined;
       const note = [volNote, cfgNote, ingressNote, flagNote, envNote, aliasNote, git?.note, historyNote, pullNote, pushNote].filter(Boolean).join("; ") || undefined;
@@ -977,7 +986,7 @@ export class ImportExecutorService {
           resourceType: "application",
           resourceId: created.id,
           // count only — never the values; `volumes` omitted entirely for an app with no mounts (byte-identical to before)
-          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}), ...(push.webhookSecret || push.deployKey ? { push: { webhookSecret: push.webhookSecret, deployKey: push.deployKey } } : {}) },
+          result: { name: created.name, ...(eff ? { sourceName: app.name, mapped: true } : {}), appId: created.id, carry: IMPORT_CARRY_VERSION, unresolvedEnv: unresolved.length, ...(alias ? { aliasApplied: alias.applied } : {}), ...(unresolvedKeys.length ? { unresolvedKeys: unresolvedKeys.slice(0, 50) } : {}), ...(droppedInvalid.length ? { droppedInvalidKeys: droppedInvalid.slice(0, 50) } : {}), ...(sourceEnvKeys.length ? { sourceEnvKeys } : {}), ...(git ? { git: git.result } : {}), ...(volumes ? { volumes } : {}), ...(postCreate.applied.length || postCreate.unmapped.length ? { postCreate: { applied: postCreate.applied, unmapped: postCreate.unmapped } } : {}), ...(postCreate.aliases ? { networkAliases: postCreate.aliases } : {}), ...(ingress.applied.length || ingress.unmapped.length ? { ingress } : {}), ...(history.kept ? { deployHistory: history.kept, deployLogs: history.logs } : {}), ...(pullLogin === "set" ? { pullLogin: true } : {}), ...(push.webhookSecret || push.deployKey ? { push: { webhookSecret: push.webhookSecret, deployKey: push.deployKey } } : {}) },
           ...(note ? { output: note } : {}),
           finishedAt: new Date(),
         },
@@ -988,16 +997,19 @@ export class ImportExecutorService {
   }
 
   /**
-   * Keep the source's past deployments of this app read-only on the created app (metadata only; no build log). Idempotent per source
+   * Keep the source's past deployments of this app read-only on the created app, with the build logs of the newest (the app's values masked). Idempotent per source
    * deployment id. NEVER throws: a history that cannot be read is a note on the task, never a failed app.
    */
-  private async archiveHistory(source: ImportSource, sourceKind: string, app: ForeignApp, appId: string): Promise<{ kept: number; failed: boolean }> {
-    if (!source.fetchDeployHistory) return { kept: 0, failed: false };
+  private async archiveHistory(source: ImportSource, sourceKind: string, app: ForeignApp, appId: string, knownValues: readonly string[] = []): Promise<{ kept: number; failed: boolean; logs: number; logsMissing?: NonNullable<SourceDeployment["logMissing"]> }> {
+    if (!source.fetchDeployHistory) return { kept: 0, failed: false, logs: 0 };
     try {
       const rows = (await source.fetchDeployHistory(app.sourceRef)).slice(0, 1000);
-      if (!rows.length) return { kept: 0, failed: false };
+      if (!rows.length) return { kept: 0, failed: false, logs: 0 };
+      // the newest logs are kept, with every value the app runs with masked (a build can echo one)
+      const withLog = (d: SourceDeployment, i: number): string | null => (i < DEPLOY_LOGS_PER_APP && d.log ? maskKnownValues(d.log, knownValues) : null);
+      const missing = rows.slice(0, DEPLOY_LOGS_PER_APP).map((d) => d.logMissing).filter((x): x is NonNullable<SourceDeployment["logMissing"]> => !!x);
       const r = await this.prisma.archivedDeployment.createMany({
-        data: rows.map((d) => ({
+        data: rows.map((d, i) => ({
           appId,
           source: sourceKind,
           sourceRef: d.ref,
@@ -1008,12 +1020,16 @@ export class ImportExecutorService {
           pullRequest: d.pullRequest ?? null,
           startedAt: d.startedAt,
           finishedAt: d.finishedAt ?? null,
+          log: withLog(d, i),
+          logCut: !!withLog(d, i) && d.logCut === true,
         })),
         skipDuplicates: true,
       });
-      return { kept: r.count, failed: false };
+      // the most telling reason first: no consent covers every log, a failed read most of them, a too-large one only itself
+      const logsMissing = (["no_consent", "unread", "too_large"] as const).find((w) => missing.includes(w));
+      return { kept: r.count, failed: false, logs: rows.filter((d, i) => withLog(d, i) !== null).length, ...(logsMissing ? { logsMissing } : {}) };
     } catch {
-      return { kept: 0, failed: true };
+      return { kept: 0, failed: true, logs: 0 };
     }
   }
 
@@ -2851,4 +2867,15 @@ export function toStatusView(op: {
       };
     }),
   };
+}
+
+/**
+ * Mask every value the app runs with in a kept build log (a build can echo one). Short values (under 6 characters: `true`, a port) would
+ * mask ordinary words and stay; the longest are masked first, so one value inside another is masked whole.
+ */
+export function maskKnownValues(text: string, values: readonly string[]): string {
+  const vs = [...new Set(values.filter((v) => typeof v === "string" && v.length >= 6))].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const v of vs) if (out.includes(v)) out = out.split(v).join("********");
+  return out;
 }

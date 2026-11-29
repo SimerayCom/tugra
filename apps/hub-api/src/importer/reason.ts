@@ -109,7 +109,7 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   coolify_previews: "Coolify runs {count} pull-request previews of this app. They are not moved: they stop answering at the switch and their data stays on the server. Previews are off in Tugra until you turn them on in the app (Coolify gave previews their own variables; Tugra previews copy the app's)",
   coolify_previews_enabled: "Coolify builds a preview for each pull request of this app. Previews are off in Tugra until you turn them on in the app (Coolify gave previews their own variables; Tugra previews copy the app's)",
   coolify_registry_auth: "the image comes from {registry}, which the source server logs in to. Tugra has no login for it yet: add the registry in Tugra (Registries) before a deploy pulls the image",
-  coolify_deploy_history: "{count} past deployments are kept read-only in the app's Deployments (who deployed which commit, and when). Their build logs are not carried",
+  coolify_deploy_history: "{count} past deployments are kept read-only in the app's Deployments (who deployed which commit, and when), with the build logs of the newest 100 when reading secret values is allowed for this import",
   coolify_inline_dockerfile: "an inline-Dockerfile app has no git repository; Tugra builds Dockerfile apps from a repo, so this app cannot be imported yet (repo-less Dockerfile apps are a planned feature)",
   dokploy_registry: "the registry credential is not carried; add the registry in Tugra before deploying a private image",
   dokploy_build_secrets: "build secret values are not read; re-add them as Tugra build secrets",

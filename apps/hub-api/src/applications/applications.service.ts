@@ -3384,8 +3384,25 @@ export class ApplicationsService {
   /** The source platform's deployments a move kept for this app (newest first). Metadata only, so any member who may see the app reads them. */
   async archivedDeployments(userId: string, id: string): Promise<ArchivedDeploymentRow[]> {
     await this.require(userId, id);
-    const rows = await this.prisma.archivedDeployment.findMany({ where: { appId: id }, orderBy: { startedAt: "desc" }, take: 1000 });
-    return rows.map((r) => ({ id: r.id, source: r.source, status: r.status, commitSha: r.commitSha, commitMessage: r.commitMessage, trigger: r.trigger, pullRequest: r.pullRequest, startedAt: r.startedAt, finishedAt: r.finishedAt }));
+    // the log text stays out of the list (it is read one at a time, like Tugra's own, with the scope that may read secrets)
+    const rows = await this.prisma.archivedDeployment.findMany({
+      where: { appId: id },
+      orderBy: { startedAt: "desc" },
+      take: 1000,
+      select: { id: true, source: true, status: true, commitSha: true, commitMessage: true, trigger: true, pullRequest: true, startedAt: true, finishedAt: true, logCut: true, log: false },
+    });
+    const withLog = new Set(
+      (await this.prisma.archivedDeployment.findMany({ where: { appId: id, log: { not: null } }, select: { id: true }, take: 1000 })).map((r) => r.id),
+    );
+    return rows.map((r) => ({ id: r.id, source: r.source, status: r.status, commitSha: r.commitSha, commitMessage: r.commitMessage, trigger: r.trigger, pullRequest: r.pullRequest, startedAt: r.startedAt, finishedAt: r.finishedAt, hasLog: withLog.has(r.id), logCut: r.logCut }));
+  }
+
+  /** The build log of one kept source deployment (writer-only, like Tugra's own deployment logs). 404 for one of another app or without a log. */
+  async archivedDeploymentLog(userId: string, id: string, depId: string): Promise<{ log: string; logCut: boolean }> {
+    await this.requireWrite(userId, id);
+    const d = await this.prisma.archivedDeployment.findFirst({ where: { id: depId, appId: id }, select: { log: true, logCut: true } });
+    if (!d || d.log === null) throw new NotFoundException("no build log was kept for this deployment");
+    return { log: d.log, logCut: d.logCut };
   }
 
   /**

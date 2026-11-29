@@ -1113,6 +1113,45 @@ export interface SourceDeployment {
   pullRequest?: number;
   startedAt: Date;
   finishedAt?: Date;
+  /** The build log as the source showed it (its hidden lines left out). Only on a read that may see it (`read:sensitive`, or the owner's consent). */
+  log?: string;
+  /** Only the newest part of a long log is in {@link log}. */
+  logCut?: boolean;
+  /** Why a log the source has is not in {@link log}: too large to read, the read failed, or the owner did not allow reading values. */
+  logMissing?: "too_large" | "unread" | "no_consent";
+}
+
+/** How many of an app's newest deployments keep their build log (the older ones keep who, what and when). */
+export const DEPLOY_LOGS_PER_APP = 100;
+
+/** How much of one build log a move keeps (the newest part). */
+export const DEPLOY_LOG_KEEP_CHARS = 256 * 1024;
+
+/**
+ * Pure: Coolify's stored deployment log (a JSON list of `{ output, type, hidden, order, ... }`, as a string or parsed) to the text its own
+ * deployment page shows: the visible lines in order, the hidden ones (Coolify's own internal commands) left out, NUL and other control
+ * characters except newline, tab and the colour escape removed. The newest {@link DEPLOY_LOG_KEEP_CHARS} are kept. Undefined when it is not
+ * a log of that shape.
+ */
+export function coolifyDeployLogText(raw: unknown): { text: string; cut: boolean } | undefined {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(list)) return undefined;
+  const entries = list
+    .filter((e): e is Record<string, unknown> => !!e && typeof e === "object" && !Array.isArray(e))
+    .filter((e) => e.hidden !== true && e.hidden !== 1 && e.hidden !== "1" && typeof e.output === "string" && e.output.length > 0)
+    .map((e, i) => ({ order: typeof e.order === "number" ? e.order : i, text: String(e.output) }))
+    .sort((a, b) => a.order - b.order);
+  // eslint-disable-next-line no-control-regex
+  const text = entries.map((e) => e.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f]/g, "")).join("\n");
+  if (!text) return undefined;
+  return text.length > DEPLOY_LOG_KEEP_CHARS ? { text: text.slice(text.length - DEPLOY_LOG_KEEP_CHARS), cut: true } : { text, cut: false };
 }
 
 const SHA_RE = /^[0-9a-f]{7,64}$/i;
@@ -1133,8 +1172,13 @@ export function parseCoolifyDeployments(body: unknown): SourceDeployment[] {
     // the first line, capped and without control characters (the same rule as Tugra's own deployments)
     const message = typeof r.commit_message === "string" ? r.commit_message.split(/\r?\n/)[0].replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) : "";
     const pr = typeof r.pull_request_id === "number" && Number.isInteger(r.pull_request_id) && r.pull_request_id > 0 ? r.pull_request_id : undefined;
+    // a read that may see the log (Coolify shows it only to a read:sensitive token) carries it
+    const log = r.logs !== undefined && r.logs !== null ? coolifyDeployLogText(r.logs) : undefined;
     out.push({
       ref,
+      ...(log ? { log: log.text, ...(log.cut ? { logCut: true } : {}) } : {}),
+      // Coolify leaves the log out of the answer for a token that may not read sensitive fields
+      ...(!("logs" in r) ? { logMissing: "no_consent" as const } : {}),
       status: typeof r.status === "string" && r.status.trim() ? r.status.trim().slice(0, 40) : "unknown",
       ...(commit ? { commitSha: commit } : {}),
       ...(message ? { commitMessage: message } : {}),

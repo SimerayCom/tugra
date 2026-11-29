@@ -279,6 +279,7 @@ export function ArchivedDeployments({ appId }: { appId: string }) {
   const t = useT();
   const chartTimes = useChartTimes();
   const [shown, setShown] = useState(ARCHIVE_PAGE);
+  const [open, setOpen] = useState<string | null>(null);
   const q = useQuery({ queryKey: ["archived-deployments", appId], queryFn: () => api.getArchivedDeployments(appId), staleTime: 5 * 60_000, retry: false });
   const rows: ArchivedDeployment[] = q.data ?? [];
   if (!rows.length) return null;
@@ -298,6 +299,12 @@ export function ArchivedDeployments({ appId }: { appId: string }) {
             {d.commitMessage && <span style={{ minWidth: 0, overflowWrap: "anywhere", color: "var(--c-tx2)" }}>{d.commitMessage}</span>}
             <span style={{ flex: 1 }} />
             <span style={{ color: "var(--c-tx3)" }}>{formatDateTime(d.startedAt, chartTimes)}</span>
+            {d.hasLog ? (
+              <Btn variant="ghost" onClick={() => setOpen((o) => (o === d.id ? null : d.id))} aria-expanded={open === d.id}>{t(open === d.id ? "apps.archived.hideLog" : "apps.archived.showLog")}</Btn>
+            ) : (
+              <span style={{ color: "var(--c-tx3)" }}>{t("apps.archived.noLog")}</span>
+            )}
+            {open === d.id && <ArchivedLog appId={appId} depId={d.id} />}
           </li>
         ))}
       </ul>
@@ -306,5 +313,23 @@ export function ArchivedDeployments({ appId }: { appId: string }) {
       )}
     </section>
     </Card>
+  );
+}
+
+/** The kept build log of one of the source platform's deployments, loaded when it is opened. */
+function ArchivedLog({ appId, depId }: { appId: string; depId: string }) {
+  const t = useT();
+  const q = useQuery({ queryKey: ["archived-deployment-log", appId, depId], queryFn: () => api.getArchivedDeploymentLog(appId, depId), staleTime: Infinity, retry: false });
+  return (
+    <div style={{ flexBasis: "100%", minWidth: 0 }} data-testid="archived-log">
+      {q.isLoading && <span style={{ color: "var(--c-tx3)" }}>{t("apps.archived.logLoading")}</span>}
+      {q.isError && <span style={{ color: "var(--c-am)" }}>{t("apps.archived.logFailed")}</span>}
+      {q.data && (
+        <>
+          {q.data.logCut && <p style={{ margin: "0 0 4px", color: "var(--c-tx3)" }}>{t("apps.archived.logCut")}</p>}
+          <pre className="mono" style={{ ...TERMINAL_PRE_STYLE, maxHeight: 420 }}><LevelLog text={collapseCarriageReturns(q.data.log)} /></pre>
+        </>
+      )}
+    </div>
   );
 }

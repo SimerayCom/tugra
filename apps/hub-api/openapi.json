@@ -21300,6 +21300,12 @@
                         "nullable": true,
                         "type": "string",
                         "format": "date-time"
+                      },
+                      "hasLog": {
+                        "type": "boolean"
+                      },
+                      "logCut": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -21311,10 +21317,118 @@
                       "trigger",
                       "pullRequest",
                       "startedAt",
-                      "finishedAt"
+                      "finishedAt",
+                      "hasLog",
+                      "logCut"
                     ],
                     "additionalProperties": false
                   }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/archived-deployments/{depId}/log": {
+      "get": {
+        "operationId": "ApplicationsController_archivedDeploymentLog",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "depId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "log": {
+                      "type": "string"
+                    },
+                    "logCut": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "log",
+                    "logCut"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }

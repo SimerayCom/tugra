@@ -16,7 +16,7 @@ CREATE TABLE "MigrationHeldSetting" (
 CREATE UNIQUE INDEX "MigrationHeldSetting_opId_kind_targetId_key" ON "MigrationHeldSetting"("opId", "kind", "targetId");
 CREATE INDEX "MigrationHeldSetting_opId_idx" ON "MigrationHeldSetting"("opId");
 
--- The source platform's deployment history, kept read-only by a move.
+-- The source platform's deployment history, kept read-only by a move (with the build log the source showed).
 CREATE TABLE "ArchivedDeployment" (
     "id" TEXT NOT NULL,
     "appId" TEXT NOT NULL,
@@ -29,6 +29,8 @@ CREATE TABLE "ArchivedDeployment" (
     "pullRequest" INTEGER,
     "startedAt" TIMESTAMP(3) NOT NULL,
     "finishedAt" TIMESTAMP(3),
+    "log" TEXT,
+    "logCut" BOOLEAN NOT NULL DEFAULT false,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "ArchivedDeployment_pkey" PRIMARY KEY ("id")
 );

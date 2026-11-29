@@ -3819,7 +3819,7 @@ export interface HubHealth {
   queues: { name: string; waiting: number; active: number; delayed: number; failed: number; lastDurationMs: number | null }[];
 }
 
-/** One past deployment of the source platform a move kept for an app (read-only; no build log). */
+/** One past deployment of the source platform a move kept for an app (read-only; its build log, when kept, is read on its own). */
 export interface ArchivedDeployment {
   id: string;
   source: string;
@@ -3830,4 +3830,8 @@ export interface ArchivedDeployment {
   pullRequest: number | null;
   startedAt: string;
   finishedAt: string | null;
+  /** A build log was kept for it. */
+  hasLog?: boolean;
+  /** Only the newest part of a long log was kept. */
+  logCut?: boolean;
 }

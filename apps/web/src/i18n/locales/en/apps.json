@@ -1403,7 +1403,13 @@
   "ipAllowlistPlaceholder": "e.g. 203.0.113.7\ne.g. 198.51.100.0/24\ne.g. 2001:db8::/32",
   "archived": {
     "title": "Before the move ({source})",
-    "desc": "{count} deployments from {source}, kept read-only: who deployed which commit, and when. Their build logs were not carried.",
+    "desc": "{count} deployments from {source}, kept read-only: who deployed which commit, and when, with the build logs of the newest ones.",
+    "showLog": "Show log",
+    "hideLog": "Hide log",
+    "logLoading": "Loading the log…",
+    "logFailed": "The log could not be loaded.",
+    "logCut": "This log was long: only its newest part was kept.",
+    "noLog": "No log kept",
     "more": "Show {n} more",
     "pr": "PR #{n}",
     "source": {
