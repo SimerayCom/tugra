@@ -43,6 +43,14 @@ describe("CoolifySide", () => {
     mount(side({ api: "done", switchedOff: [{ name: "web", what: "auto_deploy" }] }), "GIVEN_BACK");
     expect(screen.getByTestId("coolify-side-api").textContent).toContain("turn it back on there");
   });
+  it("names what Tugra could not see, and what the give-back could not start again, in plain words", () => {
+    mount(side({ warnings: [{ name: "main", reason: "clients_unread" }, { name: "web", reason: "tested_alongside" }], gone: ["queue-worker"] }), "FAILED");
+    const all = screen.getByTestId("coolify-side").textContent ?? "";
+    expect(all).toContain("could not read who is connected to database main");
+    expect(all).toContain("web is tested next to Coolify's copy until the switch");
+    expect(screen.getByTestId("coolify-side-gone").textContent).toContain("Coolify's container of queue-worker is gone");
+    expect(all).not.toMatch(/clients_unread|tested_alongside|\{name\}/);
+  });
   it("says nothing before anything was found or done", () => {
     const { container } = mount(side(), "PLANNED");
     expect(container.textContent).toBe("");

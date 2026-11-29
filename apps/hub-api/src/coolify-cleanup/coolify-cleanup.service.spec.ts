@@ -2,6 +2,7 @@ import { unwrapHostScript } from "../common/host-exec";
 import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
 import { listHash } from "./remnant-scan";
+import { CensusReplies } from "../coolify-inplace/inplace-guard.testing";
 import type { CoolifyInventoryData } from "../coolify-takeover/coolify-inventory";
 
 const CANARY = "s3cr3t-canary-value-9f3a";
@@ -64,6 +65,7 @@ function make(o: Opts = {}) {
   const caps: boolean[] = [];
   const sent: Array<{ script: string; capability: string }> = [];
   const pinLooks: string[] = [];
+  const census = new CensusReplies();
   const pinScripts: string[] = [];
   const volumesFixture = [{ name: "data", path: "/data" }];
   const inv = o.inv === undefined ? inventory() : o.inv;
@@ -112,9 +114,10 @@ function make(o: Opts = {}) {
       expect(raw).toContain("nsenter -t 1 -m");
       const script = unwrapHostScript(raw);
       // the pins of the volumes Tugra runs on, made before anything is removed (see inplace-guard): a box with no alias needs none
-      if (script.includes("TUGRA_IP_BOX_END")) {
-        pinLooks.push(capability);
-        return { exitCode: 0, output: o.census ?? "TUGRA_IP_BOX_END" };
+      if (script.includes("TUGRA_IP_BOX_END")) pinLooks.push(capability);
+      if (script.includes("tugra-census-")) {
+        if (o.census === "garbage") return { exitCode: 0, output: "garbage" };
+        return { exitCode: 0, output: census.reply(script, () => o.census ?? "TUGRA_IP_BOX_END") ?? "" };
       }
       if (script.includes("TUGRA_IP_PIN")) {
         pinScripts.push(script);
@@ -471,6 +474,14 @@ describe("CoolifyCleanupService.confirm", () => {
     expect(t.pinScripts[0]).toContain("pin 'abc-data'");
     expect(t.pinScripts[0]).not.toContain("tugra_dbv_d1'");
   });
+  it("a box with more containers than one command may return is read page by page: the volume Tugra runs on is still pinned and the cleanup goes on", async () => {
+    const many = Array.from({ length: 400 }, (_x, n) => `TUGRA_IP_BOX|${n.toString(16).padStart(64, "0")}|/side-car-${n}|true|registry.example.com/team/side-car:1.2.3|unless-stopped|||||\nTUGRA_IP_BOXM|${n.toString(16).padStart(64, "0")}|bind||/srv/side-car/${n}/a/long/folder/name|true`);
+    const { t, v } = await ready({ census: [...many, ALIASED].join("\n"), pins: () => "TUGRA_IP_PIN|abc-data|ok", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_R|network|coolify|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
+    await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
+    await t.svc.settled(v.id);
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "CLEANED", failureCode: null });
+    expect(t.pinScripts[0]).toContain("pin 'abc-data'");
+  });
   it("a Coolify volume Tugra runs on that cannot be pinned stops the cleanup before anything is removed", async () => {
     const { t, v } = await ready({ census: ALIASED, pins: () => "TUGRA_IP_PIN|abc-data|failed", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
     await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
@@ -483,7 +494,8 @@ describe("CoolifyCleanupService.confirm", () => {
     const { t, v } = await ready({ census: "garbage", scripts: afterRemoval("TUGRA_CU_R|container|coolify-proxy|ok\nTUGRA_CU_DONE\n", SCAN_CLEAN) });
     await t.svc.confirm("u1", v.id, { confirm: "edge-box", listHash: v.listHash! });
     await t.svc.settled(v.id);
-    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "FAILED", failureCode: "volume_pin_failed" });
+    // said as what it is (the box could not be read), never as a pin the agent could not make
+    expect(await t.svc.get("u1", v.id)).toMatchObject({ status: "FAILED", failureCode: "box_unreadable" });
     expect(t.sent.some((x) => isRemoval(x.script))).toBe(false);
   });
 

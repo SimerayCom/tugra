@@ -335,6 +335,8 @@ export const BOX_WHY_KEY: Record<string, string> = {
   unreadable: "migrationRun.boxWhy.unreadable",
   external_client: "migrationRun.boxWhy.external_client",
   no_tugra_backup: "migrationRun.boxWhy.no_tugra_backup",
+  clients_unread: "migrationRun.boxWhy.clients_unread",
+  tested_alongside: "migrationRun.boxWhy.tested_alongside",
 };
 export const BOX_WHY: readonly string[] = Object.keys(BOX_WHY_KEY);
 

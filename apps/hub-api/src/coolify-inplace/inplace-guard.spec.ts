@@ -14,11 +14,13 @@ import {
   holdersOf,
   itemOfCtr,
   parseBoxCensus,
+  parseCensusHead,
   parseDbClients,
   parseGuardRead,
   parsePins,
   pinName,
   portHolders,
+  readBoxCensus,
   strandedCoolify,
 } from "./inplace-guard";
 
@@ -33,7 +35,8 @@ const CENSUS = [
   ctr(H("b"), "pguuid", { ctype: "database", running: false }),
   `TUGRA_IP_BOXM|${H("b")}|volume|pguuid-data|${vol("pguuid-data")}|true`,
   `TUGRA_IP_BOXN|${H("b")}|coolify|10.0.1.3|pguuid,pg-main`,
-  ctr(H("c"), "pguuid-proxy", { ctype: "", image: "nginx:stable-alpine" }),
+  // Coolify starts a database's public proxy from a compose file with no labels at all (StartDatabaseProxy)
+  ctr(H("c"), "pguuid-proxy", { ctype: "", image: "nginx:stable-alpine", managed: false }),
   `TUGRA_IP_BOXP|${H("c")}|5433`,
   ctr(H("d"), "tugra_db_db1", { managed: false, ctype: "" }),
   `TUGRA_IP_BOXM|${H("d")}|volume|tugra_dbv_db1|${vol("tugra_dbv_db1")}|true`,
@@ -61,9 +64,11 @@ describe("the census", () => {
     expect(parseBoxCensus(`${CENSUS}…(truncated)`)).toBeNull();
   });
   it("never asks docker for an environment, and only reads", () => {
-    const s = buildBoxCensusScript();
+    const s = buildBoxCensusScript("0123456789abcdef");
     expect(s).not.toMatch(/\.Config\.Env|docker\s+(rm|stop|kill|exec|run|create|update)\b/);
+    expect(() => buildBoxCensusScript("../x")).toThrow();
   });
+
 });
 
 describe("who else writes to the data", () => {
@@ -95,7 +100,8 @@ describe("what the switch would strand", () => {
   it("a routed Coolify container of no item is named", () => {
     expect(strandedCoolify(c, items.slice(1))).toContainEqual({ name: "webuuid-20261125T101010", reason: "not_moved" });
   });
-  it("finds a database's public port proxy with its recorded identity", () => {
+  it("finds a database's public port proxy with its recorded identity, though it carries no Coolify label", () => {
+    expect(c.ctrs.find((x) => x.name === "pguuid-proxy")?.managed).toBe(false);
     expect(dbProxyOf(c, "pguuid")).toEqual({ id: H("c"), name: "pguuid-proxy", image: "nginx:stable-alpine", restart: "unless-stopped", running: true, ports: [5433] });
     expect(dbProxyOf(c, "nope")).toBeNull();
   });
@@ -121,6 +127,16 @@ describe("the guard", () => {
     const probe = (name: string) => bash(`${fn}\nmoved ${JSON.stringify(name)} && echo yes || echo no`).trim();
     for (const n of ["abc123", "abc123-20261127T101010", "abc123-proxy", "abc123-pr-4", "db-abc123", "shop-1732000000"]) expect([n, probe(n)]).toEqual([n, "yes"]);
     for (const n of ["abc1234", "xabc123", "tugra_abc123", "tugra-abc123-1", "shop-web", "other"]) expect([n, probe(n)]).toEqual([n, "no"]);
+  });
+  it("stops a database's public port proxy, which has no Coolify label, by its exact name only; any other unlabelled container is left alone", () => {
+    const loop = guardLoop({ uuids: ["abc123"] }, "tk1");
+    const fns = loop.slice(loop.indexOf("moved() {"), loop.indexOf("( while"));
+    // a fake docker: two containers with no label (the proxy, a stranger) and one labelled deploy; `block` is the only thing that acts
+    const docker = `docker() { case "$1" in ps) printf '%s\\n' 'id1|abc123-proxy|' 'id2|abc123-sidecar|' 'id3|abc123-2026|true' 'id4|tugra_abc123|true' ;; update) : ;; stop) echo "stopped $4" >&3 ;; esac; }`;
+    const out = bash(`exec 3>&1\n${docker}\n${fns.replace(/>> \/state\/hits-tk1/, ">/dev/null")}\nsweep; true`);
+    expect(out.trim().split("\n").sort()).toEqual(["stopped id1", "stopped id3"]);
+    expect(loop).toContain("docker events --filter type=container --filter event=start --format");
+    expect(loop).not.toContain("--filter label=coolify.managed=true");
   });
   it("only stops and sets restart no; it is the agent's own image, never pulled, no network; names only are written down", () => {
     const loop = guardLoop({ uuids: ["abc123"] }, "tk1");
@@ -168,5 +184,71 @@ describe("background work, by variable names only", () => {
     expect(hasBackgroundSignal(["celery_broker_url"])).toBe(true);
     expect(hasBackgroundSignal(["APP_URL", "DATABASE_URL", "PORT", "NODE_ENV"])).toBe(false);
     expect(hasBackgroundSignal(["EMAIL_VERIFIED_COLUMN"])).toBe(false);
+  });
+});
+
+describe("the census of a big box", () => {
+  const bash = (script: string): string => execFileSync("bash", ["-c", script], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  /** The agent's own cap: at most 64 KiB of output, then a truncation note. */
+  const capped = (out: string): string => (Buffer.byteLength(out) > 64 * 1024 ? `${Buffer.from(out).subarray(0, 64 * 1024).toString("latin1")}\n…(truncated)` : out);
+  /** A fake docker of `n` containers, each with a volume mount, a bind mount and a network with aliases (about a kilobyte each, like a real one). */
+  const fakeDocker = (n: number): string =>
+    [
+      "docker() {",
+      '  case "$1" in',
+      `    ps) i=0; while [ $i -lt ${n} ]; do printf '%064x\\n' $i; i=$((i+1)); done ;;`,
+      "    inspect) shift 3; for id in \"$@\"; do",
+      "      printf 'TUGRA_IP_BOX|%s|/ctr-%s|true|registry.example.com/team/image-with-a-long-name:1.2.3|unless-stopped|true|application||true|\\n' $id ${id: -6}",
+      "      printf 'TUGRA_IP_BOXM|%s|volume|vol-%s|/var/lib/docker/volumes/vol-%s/_data|true\\n' $id ${id: -6} ${id: -6}",
+      "      printf 'TUGRA_IP_BOXM|%s|bind||/srv/app/%s/a/fairly/long/host/folder/name/that/apps/use|true\\n' $id ${id: -6}",
+      "      printf 'TUGRA_IP_BOXN|%s|coolify|10.0.%s|ctr-%s,%s,alias-one,alias-two\\n' $id 1.2 ${id: -6} ${id: -12}",
+      "    done ;;",
+      "    volume) case \"$2\" in ls) echo vol-a ;; inspect) echo 'TUGRA_IP_BOXV|vol-a|/var/lib/docker/volumes/vol-a/_data|' ;; esac ;;",
+      "  esac",
+      "}",
+    ].join("\n");
+  it("one command never returns the whole of it, so it is read page by page: every container is there, checked against the size and the checksum", async () => {
+    const docker = fakeDocker(150);
+    const once = capped(bash(`${docker}\n${buildBoxCensusScript("00000000000000aa").replace(/^if \[ "\$SZ" -le \d+ \]/m, 'if [ "$SZ" -le 999999999 ]')}`));
+    // what one command of the old kind would have returned: cut, so nothing could be judged
+    expect(once).toContain("…(truncated)");
+    const scripts: string[] = [];
+    const census = await readBoxCensus(async (s) => {
+      scripts.push(s);
+      return capped(bash(`${docker}\n${s}`));
+    }, "00000000000000ab");
+    expect(census?.ctrs).toHaveLength(150);
+    expect(census?.ctrs[149].mounts).toHaveLength(2);
+    expect(census?.volumes.get("vol-a")).toBeDefined();
+    expect(scripts.filter((s) => s.includes("TUGRA_IP_BOXPG")).length).toBeGreaterThan(1);
+    // the snapshot is gone once read
+    expect(bash("ls /tmp/tugra-census-00000000000000ab 2>/dev/null || echo none").trim()).toBe("none");
+  });
+  it("a small box rides in one command", async () => {
+    const scripts: string[] = [];
+    const census = await readBoxCensus(async (s) => {
+      scripts.push(s);
+      return bash(`${fakeDocker(3)}\n${s}`);
+    }, "00000000000000ac");
+    expect(census?.ctrs).toHaveLength(3);
+    expect(scripts).toHaveLength(1);
+  });
+  it("a page that is cut, missing or altered makes the whole census unreadable (never a partial box)", async () => {
+    const docker = fakeDocker(150);
+    const run = (s: string) => capped(bash(`${docker}\n${s}`));
+    let n = 0;
+    expect(await readBoxCensus(async (s) => (s.includes("TUGRA_IP_BOXPG") && ++n === 2 ? "TUGRA_IP_BOXPG|gone" : run(s)), "00000000000000ad")).toBeNull();
+    n = 0;
+    expect(await readBoxCensus(async (s) => (s.includes("TUGRA_IP_BOXPG") && ++n === 1 ? null : run(s)), "00000000000000ae")).toBeNull();
+    // a page whose bytes differ from the snapshot fails the checksum
+    expect(
+      await readBoxCensus(async (s) => {
+        const o = run(s);
+        return s.includes("TUGRA_IP_BOXPG") && s.includes("tail -c +1 ") ? o.replace(/^(TUGRA_IP_BOXPG\|0\n)(.)/m, (_m, a: string, c: string) => `${a}${c === "A" ? "B" : "A"}`) : o;
+      }, "00000000000000af"),
+    ).toBeNull();
+    expect(bash("ls /tmp/tugra-census-00000000000000a[def] 2>/dev/null || echo none").trim()).toBe("none");
+    expect(parseCensusHead("TUGRA_IP_BOXS|FAIL")).toBeNull();
+    expect(parseCensusHead(`TUGRA_IP_BOXS|10|${"0".repeat(64)}`)).toBeNull();
   });
 });

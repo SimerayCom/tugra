@@ -16,7 +16,7 @@
  * Every value that reaches a shell is validated first and then single-quoted. Environment values are never read (`.Config.Env` is never
  * asked for); nothing here prints a secret. The only containers this file removes are its own (the guard, a pin), by name AND label.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { shq } from "../deploy/deploy-script";
 import { containerNameMatches } from "../migration-runs/steps/data/source-control/source-scripts";
 import type { CoolifyResourceKind } from "../importer/sources/coolify-control";
@@ -29,6 +29,11 @@ export const GUARD_MARK = {
   net: "TUGRA_IP_BOXN",
   vol: "TUGRA_IP_BOXV",
   end: "TUGRA_IP_BOX_END",
+  size: "TUGRA_IP_BOXS",
+  body: "TUGRA_IP_BOXB",
+  bodyEnd: "TUGRA_IP_BOXB_END",
+  page: "TUGRA_IP_BOXPG",
+  pageEnd: "TUGRA_IP_BOXPG_END",
   guard: "TUGRA_IP_GUARD",
   hit: "TUGRA_IP_GHIT",
   pin: "TUGRA_IP_PIN",
@@ -86,12 +91,28 @@ export interface BoxCensus {
   volumes: Map<string, BoxVolume>;
 }
 
+/** Bytes of the census read per command: 40 KiB -> about 54 KiB of base64, under the agent's 64 KiB output cap (agent/internal/exec). */
+export const CENSUS_CHUNK_BYTES = 40 * 1024;
+/** The largest census read (a few thousand containers): a box beyond it is not judged. */
+export const CENSUS_MAX_BYTES = 4 * 1024 * 1024;
+const TOKEN_RE = /^[0-9a-f]{16,32}$/;
+/** The snapshot of one census, in the shell's own /tmp (the agent's container, or the host's when the caller sends it there). */
+const censusFile = (token: string): string => {
+  if (!TOKEN_RE.test(token)) throw new Error("inplace: invalid census token");
+  return `/tmp/tugra-census-${token}`;
+};
+
 /**
  * Read-only: every container of the server (any state) and every volume. Names, ids, labels the takeover needs (never all of them), mounts,
  * published host ports, network addresses and aliases. No environment, no command line.
+ *
+ * A box with many containers prints more than one command may return (each container is about a kilobyte), so the census is written once to a
+ * snapshot file (plain ASCII) and the script prints its size and sha256. A small one rides along as base64; a larger one is read page by page
+ * ({@link buildBoxCensusPageScript}) and checked against the size and the checksum, so a cut read is never taken for the box.
  */
-export function buildBoxCensusScript(): string {
+export function buildBoxCensusScript(token: string): string {
   const M = GUARD_MARK;
+  const F = shq(censusFile(token));
   const label = (k: string) => `{{index .Config.Labels "${k}"}}`;
   const ctrFmt = [
     `${M.box}|{{.Id}}|{{.Name}}|{{.State.Running}}|{{.Config.Image}}|{{.HostConfig.RestartPolicy.Name}}|${label("coolify.managed")}|${label("coolify.type")}|${label("coolify.pullRequestId")}|${label("traefik.enable")}|{{if index .Config.Labels "caddy_0"}}caddy{{end}}{{"\\n"}}`,
@@ -101,13 +122,108 @@ export function buildBoxCensusScript(): string {
   ].join("");
   return [
     "set -u",
-    `ids=$(docker ps -aq --no-trunc 2>/dev/null) || { echo "${M.box}|FAIL"; exit 0; }`,
-    `if [ -n "$ids" ]; then docker inspect -f '${ctrFmt}' $ids 2>/dev/null || { echo "${M.box}|FAIL"; exit 0; }; fi`,
-    `vols=$(docker volume ls -q 2>/dev/null) || { echo "${M.box}|FAIL"; exit 0; }`,
-    `if [ -n "$vols" ]; then docker volume inspect -f '${M.vol}|{{.Name}}|{{.Mountpoint}}|{{index .Options "device"}}' $vols 2>/dev/null || { echo "${M.box}|FAIL"; exit 0; }; fi`,
-    `echo ${M.end}`,
+    "umask 077",
+    // a snapshot an earlier read left behind (the hub stopped half way) is not kept for long
+    "find /tmp -maxdepth 1 -name 'tugra-census-*' -mmin +30 -exec rm -f {} + 2>/dev/null",
+    `F=${F}`,
+    "snap() {",
+    `  ids=$(docker ps -aq --no-trunc 2>/dev/null) || { echo "${M.box}|FAIL"; return 0; }`,
+    `  if [ -n "$ids" ]; then docker inspect -f '${ctrFmt}' $ids 2>/dev/null || { echo "${M.box}|FAIL"; return 0; }; fi`,
+    `  vols=$(docker volume ls -q 2>/dev/null) || { echo "${M.box}|FAIL"; return 0; }`,
+    `  if [ -n "$vols" ]; then docker volume inspect -f '${M.vol}|{{.Name}}|{{.Mountpoint}}|{{index .Options "device"}}' $vols 2>/dev/null || { echo "${M.box}|FAIL"; return 0; }; fi`,
+    `  echo ${M.end}`,
+    "}",
+    `snap | LC_ALL=C tr -c '\\n -~' '?' > "$F" || { rm -f "$F"; echo "${M.size}|FAIL"; exit 0; }`,
+    `SZ=$(wc -c < "$F" | tr -d ' ')`,
+    `SUM=$(sha256sum < "$F" | cut -d' ' -f1)`,
+    `echo "${M.size}|$SZ|$SUM"`,
+    `if [ "$SZ" -le ${CENSUS_CHUNK_BYTES} ]; then echo ${M.body}; base64 < "$F" | tr -d '\\n'; echo; echo ${M.bodyEnd}; rm -f "$F"; fi`,
+    "exit 0",
     "",
   ].join("\n");
+}
+
+/** One page of a census snapshot (base64), from byte `offset`; the last page removes the snapshot. Prints `TUGRA_IP_BOXPG|gone` when it is not there. */
+export function buildBoxCensusPageScript(token: string, offset: number, last: boolean): string {
+  if (!Number.isInteger(offset) || offset < 0 || offset > CENSUS_MAX_BYTES) throw new Error("inplace: invalid census offset");
+  const M = GUARD_MARK;
+  return [
+    "set -u",
+    `F=${shq(censusFile(token))}`,
+    `[ -f "$F" ] || { echo "${M.page}|gone"; exit 0; }`,
+    `echo "${M.page}|${offset}"`,
+    `tail -c +${offset + 1} "$F" | head -c ${CENSUS_CHUNK_BYTES} | base64 | tr -d '\\n'`,
+    "echo",
+    `echo ${M.pageEnd}`,
+    ...(last ? ['rm -f "$F"'] : []),
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+/** Remove a census snapshot (a read given up half way). */
+export function buildBoxCensusDropScript(token: string): string {
+  return ["set -u", `rm -f ${shq(censusFile(token))}`, "exit 0", ""].join("\n");
+}
+
+const B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** The census head: its size and checksum, and the whole snapshot when it rode along. `null` for a failed, cut or malformed read. */
+export function parseCensusHead(out: string): { size: number; sha256: string; body: Buffer | null } | null {
+  if (cut(out)) return null;
+  const lines = out.split(/\r?\n/).map((l) => l.replace(/\r$/, ""));
+  const head = lines.map((l) => new RegExp(`^${GUARD_MARK.size}\\|(\\d{1,9})\\|([0-9a-f]{64})$`).exec(l)).find((m) => m !== null);
+  if (!head) return null;
+  const size = Number(head[1]);
+  const b = lines.indexOf(GUARD_MARK.body);
+  if (b < 0) return size > CENSUS_CHUNK_BYTES ? { size, sha256: head[2], body: null } : null;
+  const e = lines.indexOf(GUARD_MARK.bodyEnd, b + 1);
+  if (e < 0) return null;
+  const b64 = lines.slice(b + 1, e).join("");
+  if (!B64_RE.test(b64)) return null;
+  return { size, sha256: head[2], body: Buffer.from(b64, "base64") };
+}
+
+/** One census page, or `null` when it is gone, cut or not the page asked for. */
+export function parseCensusPage(out: string, offset: number): Buffer | null {
+  if (cut(out)) return null;
+  const lines = out.split(/\r?\n/).map((l) => l.replace(/\r$/, ""));
+  const b = lines.indexOf(`${GUARD_MARK.page}|${offset}`);
+  if (b < 0) return null;
+  const e = lines.indexOf(GUARD_MARK.pageEnd, b + 1);
+  if (e < 0) return null;
+  const b64 = lines.slice(b + 1, e).join("");
+  if (!B64_RE.test(b64)) return null;
+  const buf = Buffer.from(b64, "base64");
+  return buf.length > 0 && buf.length <= CENSUS_CHUNK_BYTES ? buf : null;
+}
+
+/**
+ * Read the census of the box through `exec` (one command at a time; `null` for a command that could not run): the snapshot, then its pages
+ * when it is larger than one command may return. The bytes are checked against the size and the sha256 the snapshot printed. `null` when
+ * anything of it could not be read (never a partial box).
+ */
+export async function readBoxCensus(exec: (script: string) => Promise<string | null>, token: string = randomBytes(8).toString("hex")): Promise<BoxCensus | null> {
+  const head = parseCensusHead((await exec(buildBoxCensusScript(token))) ?? "");
+  if (!head) return null;
+  let body = head.body;
+  if (body === null) {
+    const drop = async (): Promise<null> => {
+      await exec(buildBoxCensusDropScript(token));
+      return null;
+    };
+    if (head.size > CENSUS_MAX_BYTES) return drop();
+    const parts: Buffer[] = [];
+    for (let off = 0; off < head.size; off += CENSUS_CHUNK_BYTES) {
+      const last = off + CENSUS_CHUNK_BYTES >= head.size;
+      const page = parseCensusPage((await exec(buildBoxCensusPageScript(token, off, last))) ?? "", off);
+      if (!page) return drop();
+      parts.push(page);
+    }
+    body = Buffer.concat(parts);
+  }
+  if (body.length !== head.size || createHash("sha256").update(body).digest("hex") !== head.sha256) return null;
+  return parseBoxCensus(body.toString("latin1"));
 }
 
 /** Parse the census. `null` for a cut or failed read: nothing is then judged safe. A line that fails a check is dropped. */
@@ -248,10 +364,13 @@ export function ctrOfIp(census: BoxCensus, ip: string): BoxCtr | null {
 /** The network aliases a container answers to (besides its name), deduplicated. */
 export const aliasesOf = (c: BoxCtr): string[] => [...new Set(c.nets.flatMap((n) => n.aliases))].filter((a) => a !== c.name && !/^[0-9a-f]{12}$/.test(a));
 
-/** The public port proxy Coolify runs for a database (`<uuid>-proxy`, compose project `proxy`), when there is one. */
+/**
+ * The public port proxy Coolify runs for a database (`<uuid>-proxy`), when there is one. Coolify starts it from a compose file with NO labels
+ * (StartDatabaseProxy: no `coolify.managed`), so it is matched by its exact name alone; a name `tugra*` can never be one.
+ */
 export function dbProxyOf(census: BoxCensus, uuid: string): (RecordedCtr & { restart: InPlaceRestartPolicy; running: boolean; ports: number[] }) | null {
   if (!UUID_RE.test(uuid)) return null;
-  const c = census.ctrs.find((x) => x.name === `${uuid}-proxy` && x.managed !== false);
+  const c = census.ctrs.find((x) => x.name === `${uuid}-proxy`);
   return c && c.image ? { id: c.id, name: c.name, image: c.image, restart: c.restart, running: c.running, ports: c.ports } : null;
 }
 
@@ -331,8 +450,9 @@ function assertGuard(spec: GuardSpec): void {
 
 /**
  * The loop the guard runs (bash, inside its container, with the docker socket). A container counts as Coolify's copy of a moved resource when
- * it carries `coolify.managed=true` and its name is the resource's (`<uuid>`, `<uuid>-<anything>`: a deploy, a public port proxy, a preview;
- * `<x>-<uuid>`: a service's part; `<prefix>-<digits>`: an app with a custom name prefix). Anything named `tugra*` is never touched. Such a
+ * it carries `coolify.managed=true` and its name is the resource's (`<uuid>`, `<uuid>-<anything>`: a deploy, a preview; `<x>-<uuid>`: a
+ * service's part; `<prefix>-<digits>`: an app with a custom name prefix), or, with no label at all (Coolify gives it none), when it is a
+ * database's public port proxy `<uuid>-proxy`. Anything named `tugra*` is never touched. Such a
  * container is given restart policy `no` and stopped, and its NAME is written down once per start. A full look runs every 20 s besides each
  * start event, so an event missed while the daemon restarted is still caught.
  */
@@ -342,6 +462,7 @@ export function guardLoop(spec: GuardSpec, takeoverId: string): string {
   const hits = `/state/hits-${takeoverId}`;
   // the names are validated (letters, digits, `_`, `-`) and quoted; the glob parts stay outside the quotes so they still match
   const pats = [...spec.uuids.flatMap((u) => [shq(u), `${shq(u)}-*`, `*-${shq(u)}`]), ...(spec.prefixes ?? []).map((p) => `${shq(p)}-[0-9]*`)];
+  const proxies = spec.uuids.map((u) => `${shq(u)}-proxy`);
   return [
     "set -u",
     "mkdir -p /state",
@@ -352,18 +473,26 @@ export function guardLoop(spec: GuardSpec, takeoverId: string): string {
     "  esac",
     "  return 1",
     "}",
+    // a database's public port proxy carries no Coolify label at all: it is known by its exact name
+    "proxy() {",
+    '  case "$1" in',
+    `    ${proxies.join("|")}) return 0 ;;`,
+    "  esac",
+    "  return 1",
+    "}",
     "block() {",
     '  docker update --restart=no "$1" >/dev/null 2>&1',
     `  if docker stop -t 30 "$1" >/dev/null 2>&1; then printf "%s|%s\\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" >> ${hits}; fi`,
     "}",
     "sweep() {",
-    "  docker ps --no-trunc --filter label=coolify.managed=true --format '{{.ID}}|{{.Names}}' 2>/dev/null | while IFS='|' read -r id name; do",
-    '    moved "$name" && block "$id" "$name"',
+    `  docker ps --no-trunc --format '{{.ID}}|{{.Names}}|{{.Label "coolify.managed"}}' 2>/dev/null | while IFS='|' read -r id name managed; do`,
+    '    if [ "$managed" = true ]; then moved "$name" && block "$id" "$name"; else proxy "$name" && block "$id" "$name"; fi',
     "  done",
     "}",
     "( while :; do sweep; sleep 20; done ) &",
     "while :; do",
-    "  docker events --filter type=container --filter event=start --filter label=coolify.managed=true --format '{{.ID}}' 2>/dev/null | while read -r _; do sweep; done",
+    // every start (not only labelled ones): the database proxy Coolify starts again has no label to filter on
+    "  docker events --filter type=container --filter event=start --format '{{.ID}}' 2>/dev/null | while read -r _; do sweep; done",
     "  sleep 2",
     "done",
     "",

@@ -1874,8 +1874,10 @@
     "port_held": "{name} holds a host port a database of this move publishes, so Tugra's database could not start on it. Stop {name} or move it to another port.",
     "port_not_carried": "Coolify's container of database {name} publishes that host port itself, and Tugra's copy would not, so the clients that use it would lose the database. Set that port on the database in Tugra first.",
     "db_backup_missing": "Coolify backs up database {name}, and Tugra has no backup for it yet. After the move Coolify can no longer back it up. Turn on a backup for {name} in Tugra first.",
-    "unreadable": "What runs on this server could not be read, so nothing can be said to be safe. Check that the server's agent is online, then try again.",
+    "unreadable": "What runs on this server could not be read in full, so nothing can be said to be safe. Try again in a minute. If it keeps happening, check that the server's agent is online and up to date.",
     "external_client": "A client from outside this server is connected to {name}. It loses its connection for a moment at the switch and then reaches Tugra's database on the same port.",
-    "no_tugra_backup": "Tugra has no backup for database {name} yet. Turn one on after the move."
+    "no_tugra_backup": "Tugra has no backup for database {name} yet. Turn one on after the move.",
+    "clients_unread": "Tugra could not read who is connected to database {name}. An app that reaches it by the server's address or its public port would not be found, and would lose it at the switch. Check the apps that use {name} are part of the move.",
+    "tested_alongside": "{name} is tested next to Coolify's copy until the switch. If it runs scheduled jobs or a queue worker inside the app, that work runs twice until then."
   }
 }

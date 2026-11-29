@@ -84,6 +84,11 @@ export function CoolifySide({ side, status }: { side: TakeoverCoolifySideView | 
         </div>
       )}
       {side.holder && <p role="alert" style={{ ...small, color: "var(--c-r)", overflowWrap: "anywhere" }}>{t("coolifyInPlace.side.holder", { name: side.holder })}</p>}
+      {(side.gone ?? []).map((name) => (
+        <p key={`gone:${name}`} role="alert" data-testid="coolify-side-gone" style={{ ...small, color: "var(--c-r)", overflowWrap: "anywhere" }}>
+          {t("coolifyInPlace.side.gone", { name })}
+        </p>
+      ))}
       {side.pinned > 0 && <p style={{ ...small, color: "var(--c-tx2)" }}>{t("coolifyInPlace.side.pinned", { count: side.pinned })}</p>}
       {side.warnings.length > 0 && (
         <div>

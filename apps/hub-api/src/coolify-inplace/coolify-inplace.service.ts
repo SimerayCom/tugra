@@ -26,7 +26,6 @@ import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginO
 import { ControlError, coolifyRefOf } from "../importer/sources/coolify-control";
 import {
   aliasesOf,
-  buildBoxCensusScript,
   buildDbClientsScript,
   buildGuardInstallScript,
   buildGuardReadScript,
@@ -39,7 +38,7 @@ import {
   hasBackgroundSignal,
   holdersOf,
   itemOfCtr,
-  parseBoxCensus,
+  readBoxCensus,
   parseDbClients,
   parseGuardInstall,
   parseGuardRead,
@@ -182,6 +181,8 @@ interface SideDoc {
   blockers: Array<{ name: string; reason: TakeoverBoxReason }>;
   warnings: Array<{ name: string; reason: TakeoverBoxWarning }>;
   holder?: string;
+  /** What the give-back could not start again: Coolify's recorded container of these items is gone (names). */
+  gone?: string[];
 }
 const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], blockers: [], warnings: [] });
 
@@ -1249,7 +1250,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /** The census of the whole box (every container and volume), or null when it could not be read. */
   private async census(serverId: string): Promise<BoxCensus | null> {
-    return this.run(serverId, buildBoxCensusScript(), parseBoxCensus);
+    // read page by page when the box has more than one command may return (see readBoxCensus)
+    return readBoxCensus((script) => this.world.exec(serverId, script, HOST_T).then((r) => r.output, () => null));
   }
 
   /** The items as the census matches Coolify containers to them. */
@@ -1343,6 +1345,12 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         for (const port of coolifyDb?.ports ?? []) if (port !== db.hostPort) blockers.push({ name: `${db.name} (${port})`, reason: "port_not_carried" });
       }
     }
+    // who is connected to a database could not be read (its login, its engine, the agent): an app that reaches it by the server's address or its public
+    // port would not be seen, so it is said, never taken as "nobody"
+    for (const db of activeDbs) if (db.container && !look.clients.get(db.itemRef)) warnings.push({ name: db.name, reason: "clients_unread" });
+    // an app tested next to Coolify's copy until the switch: what it does on its own that no variable name gives away (a scheduler or a queue inside the
+    // app) runs twice for that time. Said for each one, so the owner can leave it out or stop it in Coolify first
+    for (const i of items) if (i.kind !== "database" && i.state !== "skipped" && !i.exclusive && !i.afterSwitch && i.domains.length > 0) warnings.push({ name: i.name, reason: "tested_alongside" });
     // the environment, both ways: an app left under Coolify that uses a database that is switched, and a switched app that uses one left under Coolify
     const needlesOf = (dbs: TakeoverItem[]): string[] => [...new Set(dbs.flatMap((i) => [dbContainerName({ id: i.appId }), ...(i.uuid ? [i.uuid] : [])]))];
     const leftDbs = items.filter((i) => i.kind === "database" && i.state === "skipped" && !i.issues.includes("container_absent"));
@@ -2200,12 +2208,24 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const ex = items.filter((i) => (i.exclusive || i.afterSwitch || i.coolifyStopped) && hasCtrs(i) && i.state !== "skipped");
       if (rb.exclusiveStopped && ex.length > 0) {
         const proxyOf = (i: TakeoverItem) => (i.dbProxy?.running ? [{ id: i.dbProxy.id, name: i.dbProxy.name, image: i.dbProxy.image, restart: i.dbProxy.restart, ports: "", itemRef: i.itemRef }] : []);
-        const list = [...ex.filter((i) => i.kind === "database").flatMap((i) => [...ctrsOf(i), ...proxyOf(i)]), ...ex.filter((i) => i.kind !== "database").flatMap((i) => ctrsOf(i))];
+        const recordedOf = (i: TakeoverItem) => (i.kind === "database" ? [...ctrsOf(i), ...proxyOf(i)] : ctrsOf(i));
+        const all = [...ex.filter((i) => i.kind === "database").flatMap(recordedOf), ...ex.filter((i) => i.kind !== "database").flatMap(recordedOf)];
+        const allIds = all.map((c) => c.id);
+        const here = parseContainerDetail((await this.world.exec(serverId, buildContainerDetailScript(all.map((c) => ({ id: c.id, name: c.name, image: c.image }))), HOST_T)).output, allIds);
+        if (!here) return { ok: false, step: "host" };
+        // an item whose recorded Coolify container is gone (removed, or replaced by a new deploy) cannot be given back by starting it
+        const gone = ex.filter((i) => recordedOf(i).some((c) => !here.has(c.id)));
+        if (gone.length > 0 && rb.swapStarted) {
+          // Tugra serves the box: its copies keep running (stopping them would take those sites down for good), nothing of Coolify's is touched, and
+          // the page names what Coolify no longer has
+          await this.noteGone(rowId, gone.map((i) => i.name));
+          return { ok: false, step: "coolify_containers_gone" };
+        }
+        // before Tugra took the ports (a switch put back half way) Tugra's copies serve nothing: every one stops, and every item whose containers are
+        // there gets them back, so one container Coolify replaced in the meantime never keeps the others stopped
+        const back = new Set(ex.filter((i) => !gone.includes(i)).map((i) => i.itemRef));
+        const list = all.filter((c) => back.has(c.itemRef));
         const ids = list.map((c) => c.id);
-        // Tugra's copies are only stopped when Coolify's containers are still there to start: stopping them first would take the sites down
-        // for good if the containers were removed (a cleanup, a manual prune). Nothing is stopped then and the failure is shown.
-        const here = parseContainerDetail((await this.world.exec(serverId, buildContainerDetailScript(list.map((c) => ({ id: c.id, name: c.name, image: c.image }))), HOST_T)).output, ids);
-        if (!here || ids.some((x) => !here.has(x))) return { ok: false, step: "coolify_containers_gone" };
         // every switched copy, not only the ones that share data: an app with no domain would otherwise work twice for the moment Coolify's starts
         for (const i of ex) await (i.kind === "database" ? this.world.stopDatabase(userId, i.appId) : this.world.stopApp(userId, i.appId));
         // proved, not assumed: no copy of Tugra's still runs (its container, a rolling deploy's twin, a compose member) and nothing at all writes to the
@@ -2219,10 +2239,25 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         }
         // the guard goes now, right before Coolify's containers start: it would stop them the moment they do. Nothing of Coolify's starts while it stands
         if (!(await this.takeGuard(row))) return { ok: false, step: "guard" };
-        const pol = parsePolicy((await this.world.exec(serverId, buildRestartPolicyScript(list.map((c) => ({ id: c.id, name: c.name, image: c.image, policy: c.restart }))), HOST_T)).output, ids);
-        if (ids.some((x) => pol.get(x) !== "ok")) return { ok: false, step: "coolify_policy" };
-        const start = parseStartOutput((await this.world.exec(serverId, buildSourceStartScript(list), HOST_T)).output, ids);
-        if (ids.some((x) => start.get(x) !== "started")) return { ok: false, step: "coolify_containers" };
+        if (list.length > 0) {
+          const pol = parsePolicy((await this.world.exec(serverId, buildRestartPolicyScript(list.map((c) => ({ id: c.id, name: c.name, image: c.image, policy: c.restart }))), HOST_T)).output, ids);
+          if (ids.some((x) => pol.get(x) !== "ok")) return { ok: false, step: "coolify_policy" };
+          const start = parseStartOutput((await this.world.exec(serverId, buildSourceStartScript(list), HOST_T)).output, ids);
+          if (ids.some((x) => start.get(x) !== "started")) return { ok: false, step: "coolify_containers" };
+        }
+        if (gone.length > 0) {
+          // a gone item is given back once Coolify runs a container of it again (its new deploy, or a Start the owner presses in Coolify); until then
+          // the give-back stays open and the page names it
+          const census = await this.census(serverId);
+          const ci = this.censusItems(gone);
+          const serving = new Set(census ? census.ctrs.filter((c) => c.running && !c.name.startsWith("tugra")).flatMap((c) => itemOfCtr(c.name, ci)?.itemRef ?? []) : []);
+          const waiting = gone.filter((i) => !serving.has(i.itemRef));
+          if (waiting.length > 0) {
+            await this.noteGone(rowId, waiting.map((i) => i.name));
+            return { ok: false, step: "coolify_containers_gone" };
+          }
+        }
+        await this.noteGone(rowId, []);
         rb.exclusiveStopped = false;
         await this.saveRollback(rowId, rb);
       }
@@ -2292,6 +2327,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     } catch {
       return { ok: false, step: "host" };
     }
+  }
+
+  /** Name on the page what the give-back could not start again (Coolify's recorded container is gone); `[]` clears it. */
+  private async noteGone(rowId: string, names: readonly string[]): Promise<void> {
+    const side = this.sideOf(await this.rowOf(rowId));
+    if ((side.gone ?? []).join("|") === names.join("|")) return;
+    if (names.length > 0) side.gone = [...new Set(names.map((n) => n.slice(0, 120)))].slice(0, 20);
+    else delete side.gone;
+    await this.saveSide(rowId, side);
   }
 
   // ───────────────────────────── the guided run's port ─────────────────────────────
@@ -2529,6 +2573,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       blockers: s.blockers,
       warnings: s.warnings,
       ...(s.holder ? { holder: s.holder } : {}),
+      ...(s.gone && s.gone.length > 0 ? { gone: s.gone } : {}),
     };
   }
 

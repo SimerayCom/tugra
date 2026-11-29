@@ -17,7 +17,7 @@ import { buildScanScript, classifyScan, listHash, parseScan, removable, ScanErro
 import { DnsLookupService } from "../dns/dns-lookup.service";
 import { NetProbe } from "../cutover/net-probe";
 import { checkTraffic } from "./traffic-check";
-import { aliasedVolumes, buildBoxCensusScript, buildPinScript, parseBoxCensus, parsePins } from "../coolify-inplace/inplace-guard";
+import { aliasedVolumes, buildPinScript, parsePins, readBoxCensus } from "../coolify-inplace/inplace-guard";
 import { buildRemoveScript, parseRemoveOutput } from "./remnant-remove";
 import type { ConfirmInput } from "./dto";
 
@@ -51,7 +51,7 @@ const remnantsOf = (row: CoolifyCleanup): CleanupRemnant[] => (Array.isArray(row
  * work is a signed script under the `coolify_cleanup` capability, which the hub grants for the duration of each call and takes away again.
  * Team OWNER only; every step is audited with names and counts, never a value.
  */
-/** The cleanup stopped before removing anything: a Coolify volume Tugra runs on could not be pinned. */
+/** The cleanup stopped before removing anything: the box could not be read, or a Coolify volume Tugra runs on could not be pinned. */
 class PinRefused extends Error {}
 
 @Injectable()
@@ -199,8 +199,9 @@ export class CoolifyCleanupService {
       // in use, and Coolify's cleanup or "Delete volumes" would delete the data under Tugra. Every such volume gets its pin (kept in use) FIRST; one that
       // cannot be pinned stops the cleanup before anything is removed.
       const out = await this.withCapability(serverId, async () => {
-        if (items.some((i) => i.kind === "container") && !(await this.pinAliased(serverId))) {
-          failureCode = "volume_pin_failed";
+        const pinned = items.some((i) => i.kind === "container") ? await this.pinAliased(serverId) : "ok";
+        if (pinned !== "ok") {
+          failureCode = pinned === "unreadable" ? "box_unreadable" : "volume_pin_failed";
           throw new PinRefused();
         }
         const removal = items.length ? await this.agentWs.sendCommand(serverId, onHostNamespaces(buildRemoveScript(items), { deadlineSec: REMOVE_DEADLINE_SEC }), CAPABILITY, REMOVE_TIMEOUT_MS) : { exitCode: 0, output: "TUGRA_CU_DONE" };
@@ -241,18 +242,24 @@ export class CoolifyCleanupService {
 
   // ───────────────────────────── internals ─────────────────────────────
 
-  /** Pin every Coolify volume an alias on the box points into (see `inplace-guard`). True when each one is pinned (or there is none). */
-  private async pinAliased(serverId: string): Promise<boolean> {
-    try {
-      const census = parseBoxCensus((await this.agentWs.sendCommand(serverId, onHostNamespaces(buildBoxCensusScript(), { deadlineSec: SCAN_DEADLINE_SEC }), CAPABILITY, SCAN_TIMEOUT_MS)).output);
-      if (!census) return false;
-      const vols = aliasedVolumes(census);
-      if (vols.length === 0) return true;
-      const res = parsePins((await this.agentWs.sendCommand(serverId, onHostNamespaces(buildPinScript(vols), { deadlineSec: SCAN_DEADLINE_SEC }), CAPABILITY, SCAN_TIMEOUT_MS)).output, vols);
-      return !!res && vols.every((v) => res.get(v) === "ok");
-    } catch {
-      return false;
-    }
+  /**
+   * Pin every Coolify volume an alias on the box points into (see `inplace-guard`): `ok` when each one is pinned (or there is none),
+   * `unreadable` when the containers and volumes of the box could not be read, `failed` when a pin could not be made.
+   */
+  private async pinAliased(serverId: string): Promise<"ok" | "unreadable" | "failed"> {
+    const send = (script: string): Promise<string | null> =>
+      this.agentWs.sendCommand(serverId, onHostNamespaces(script, { deadlineSec: SCAN_DEADLINE_SEC }), CAPABILITY, SCAN_TIMEOUT_MS).then(
+        (r) => r.output,
+        () => null,
+      );
+    // read page by page on a box with more containers than one command may return
+    const census = await readBoxCensus(send);
+    if (!census) return "unreadable";
+    const vols = aliasedVolumes(census);
+    if (vols.length === 0) return "ok";
+    const out = await send(buildPinScript(vols));
+    const res = out === null ? null : parsePins(out, vols);
+    return res && vols.every((v) => res.get(v) === "ok") ? "ok" : "failed";
   }
 
   /**

@@ -93,7 +93,7 @@ describe("Coolify takeover i18n contract", () => {
     expect(present("coolifyCleanup.keep", CLEANUP_KEEP_REASONS)).toEqual([]);
     expect(present("coolifyCleanup.result", CLEANUP_RESULT_CODES)).toEqual([]);
     // the failure codes the cleanup service stores, and the conflict codes it answers with
-    expect(present("coolifyCleanup.failure", ["control_plane", "no_coolify_link", "agent_offline", "agent_error", "scan_unreadable", "no_docker", "partial"])).toEqual([]);
+    expect(present("coolifyCleanup.failure", ["control_plane", "no_coolify_link", "agent_offline", "agent_error", "scan_unreadable", "box_unreadable", "volume_pin_failed", "no_docker", "partial"])).toEqual([]);
     expect(present("coolifyCleanup.error", ["incomplete", "list_changed", "not_ready", "cleanup_active", "control_plane", "no_coolify_link", "confirm_name_mismatch"])).toEqual([]);
     expect(present("projectMove.blocker", PROJECT_MOVE_BLOCKERS)).toEqual([]);
     expect(present("projectMove.warning", PROJECT_MOVE_WARNINGS)).toEqual([]);

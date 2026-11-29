@@ -251,6 +251,7 @@
     "blocked": "Coolify started these again and Tugra stopped them at once:",
     "pinned": "{count} Coolify volumes are kept in use so Coolify's cleanup cannot delete the data Tugra runs on. In Coolify, never delete a moved app with \"Delete volumes\" ticked.",
     "holder": "Still running on the same data: {name}",
+    "gone": "Coolify's container of {name} is gone (removed or replaced), so the give-back could not start it again. Start it in Coolify, then give the server back again.",
     "blockers": "Before the switch can start:",
     "warnings": "Good to know:"
   }

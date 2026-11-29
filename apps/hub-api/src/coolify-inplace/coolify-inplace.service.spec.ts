@@ -1985,3 +1985,100 @@ describe("never two writers: Coolify can never start a second copy of a moved re
     expect(again.items.find((i) => i.itemRef === "app:s1:gone")).toMatchObject({ skipped: true, issues: ["container_absent"] });
   });
 });
+
+describe("the whole box, read as it really is", () => {
+  it("Coolify's public port proxy carries no Coolify label (it is started from a compose file with none): it is still found, stopped before Tugra's database takes the port, and kept stopped by the guard", async () => {
+    const t = withDb({ db: { publicPort: 5433 } });
+    const proxy = t.box.proxyIdOf({ ...pg, publicPort: 5433 });
+    expect(t.box.ctrs.get(proxy)!.managed).toBe(false);
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    expect(t.box.ctrs.get(proxy)!.running).toBe(false);
+    expect(t.box.tugraDbRunning.has("db1")).toBe(true);
+    const guard = t.box.scripts.find((s) => s.includes("docker run -d --name tugra-coolify-guard"))!;
+    const loop = Buffer.from(/TUGRA_GUARD_B64='([A-Za-z0-9+/=]+)'/.exec(guard)![1], "base64").toString("utf8");
+    expect(loop).toContain("'pguuid'-proxy) return 0 ;;");
+    expect(loop).not.toContain("--filter label=coolify.managed=true");
+  });
+  it("a box with more containers than one command may return is read page by page, and judged like a small one", async () => {
+    const t = build();
+    for (let n = 0; n < 400; n++) t.box.strangers.push({ name: `side-car-${n}`, managed: false, mounts: [{ type: "bind", source: `/srv/sidecar/${n}/a-rather-long-folder-name`, rw: true }] });
+    const v = await swapOk(t);
+    expect(v.status).toBe("SWAPPED");
+    expect(t.box.census.pages).toBeGreaterThan(1);
+    expect(v.coolifySide?.blockers).toEqual([]);
+  });
+  it("who is connected to a database that could not be read is said on the page, never taken as nobody", async () => {
+    const t = withDb();
+    t.box.dbClientsFail.add(pg.ctrId);
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.warnings).toContainEqual({ name: "main", reason: "clients_unread" });
+    const ok = withDb();
+    const q = await plan(ok);
+    expect((await ok.svc.test(ACTOR, q.id)).coolifySide?.warnings.some((w) => w.reason === "clients_unread")).toBe(false);
+  });
+  it("every app tested next to Coolify's copy is named: work it does on its own that no variable gives away would run twice until the switch", async () => {
+    const t = build();
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.coolifySide?.warnings).toContainEqual({ name: "web", reason: "tested_alongside" });
+    // the app switched with its data is never run alongside, so it is not named
+    expect(v.coolifySide?.warnings.some((w) => w.name === "api" && w.reason === "tested_alongside")).toBe(false);
+  });
+
+  const stopHook = (t: ReturnType<typeof build>, act: () => void) => {
+    let fired = false;
+    t.box.onScript = (s) => {
+      if (!fired && s.includes("TUGRA_STOP") && s.includes(`stop_one '${worker.ctrId}'`)) {
+        fired = true;
+        act();
+      }
+    };
+  };
+  it("a Coolify container replaced while the switch stops them (a deploy in the middle) puts the switch back AND starts the others again: no app is left stopped", async () => {
+    const t = build({ apps: [web, data, worker] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    stopHook(t, () => t.box.coolifyRedeploy(worker, H("8")));
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "exclusive_gone", reversed: true });
+    // the app that shares data was stopped in the same step: it runs again with its own restart policy
+    expect(t.box.ctrs.get(data.ctrId)!.running).toBe(true);
+    expect(t.box.ctrs.get(data.ctrId)!.restart).toBe("unless-stopped");
+    // the replaced one runs as Coolify's new deploy, and nothing of Tugra's runs beside it
+    expect(t.box.ctrs.get(H("8"))!.running).toBe(true);
+    expect(t.box.tugraRunning.has("appwrk")).toBe(false);
+    expect(t.box.tugraRunning.has("appdb")).toBe(false);
+    expect(t.box.coolifyProxy.running).toBe(true);
+    expect(v.coolifySide?.gone).toBeUndefined();
+  });
+  it("a Coolify container removed in the middle of the switch: the others start again, the page names the one that is gone, and the give-back finishes once Coolify runs it again", async () => {
+    const t = build({ apps: [web, data, worker] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    stopHook(t, () => t.box.ctrs.delete(worker.ctrId));
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "give_back_failed" });
+    expect(t.box.ctrs.get(data.ctrId)!.running).toBe(true);
+    expect(v.coolifySide?.gone).toEqual(["queue-worker"]);
+    expect(t.box.tugraRunning.has("appwrk")).toBe(false);
+    // the owner starts it in Coolify (a new container): the give-back goes through
+    t.box.ctrs.set(H("7"), { name: "wrkuuid-20261128T090000", image: worker.image, running: true, restart: "unless-stopped", mounts: [] });
+    const back = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(back.status).toBe("GIVEN_BACK");
+    expect(back.coolifySide?.gone).toBeUndefined();
+    expect(t.box.ctrs.get(data.ctrId)!.running).toBe(true);
+  });
+  it("after Tugra took the ports, a Coolify container that is gone leaves everything as it is: Tugra keeps serving and the page names it", async () => {
+    const t = build({ apps: [web, data, worker] });
+    const p = await swapOk(t);
+    expect(p.status).toBe("SWAPPED");
+    t.box.ctrs.delete(worker.ctrId);
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "give_back_failed" });
+    expect(v.coolifySide?.gone).toEqual(["queue-worker"]);
+    expect(t.box.tugraRunning.has("appdb")).toBe(true);
+    expect(t.box.tugraRunning.has("appwrk")).toBe(true);
+  });
+});

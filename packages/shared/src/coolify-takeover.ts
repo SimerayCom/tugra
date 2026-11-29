@@ -250,8 +250,15 @@ export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
  */
 export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "unreadable"] as const;
 export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
-/** What the owner should know before the switch but that does not block it: a client from outside the server is connected to a database, or a database has no backup in Tugra. */
-export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup"] as const;
+/**
+ * What the owner should know before the switch but that does not block it:
+ *  - `external_client`: a client from outside the server is connected to a database,
+ *  - `no_tugra_backup`: a database has no backup in Tugra,
+ *  - `clients_unread`: who is connected to a database could not be read (an app that reaches it by the server's address would not be seen),
+ *  - `tested_alongside`: an app is tested next to Coolify's copy until the switch; work it does on its own (a scheduler or a queue inside
+ *    the app that no variable name gives away) would run twice for that time.
+ */
+export const TAKEOVER_BOX_WARNINGS = ["external_client", "no_tugra_backup", "clients_unread", "tested_alongside"] as const;
 export type TakeoverBoxWarning = (typeof TAKEOVER_BOX_WARNINGS)[number];
 /** Why an app is switched (stopped on Coolify's side, started under Tugra) instead of being tested next to Coolify's copy. */
 export const TAKEOVER_SWITCH_REASONS = ["shares_data", "database", "db_client", "no_domain", "background"] as const;
@@ -287,6 +294,8 @@ export interface TakeoverCoolifySideView {
   warnings: Array<{ name: string; reason: TakeoverBoxWarning }>;
   /** The container that still used the data when a start or a give-back was refused. */
   holder?: string;
+  /** The give-back could not start these again: Coolify's container that was stopped is gone (removed or replaced). Names only. */
+  gone?: string[];
 }
 
 /** What an item of a takeover is: an app (default), a database whose data volume is reused in place, or a compose service (one-click service or docker-compose app) with several containers. */

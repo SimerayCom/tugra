@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { buildProxyStopScript } from "../deploy/deploy-script";
 import { dbContainerName } from "../databases/database-script";
+import { CensusReplies } from "./inplace-guard.testing";
 import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
 import { ControlError, type CoolifySchedule } from "../importer/sources/coolify-control";
@@ -117,6 +118,8 @@ interface Ctr {
   ctype?: string;
   routed?: boolean;
   ports?: number[];
+  /** `false`: no `coolify.managed` label (a database's public port proxy: Coolify starts it from a compose file with no labels). */
+  managed?: boolean;
   repoDigests?: string[];
   version?: string;
   svc?: { itemRef: string; service: string; imageId: string; networks: Array<{ name: string; aliases: string[] }>; published: number; appId: string; noLabel: boolean };
@@ -232,7 +235,7 @@ export class Box implements InPlaceWorld {
     this.dbs.push(d);
     const mounts = d.mounts ?? [{ type: "volume" as const, source: `${d.ctrName}-data`, dest: d.dataMount ?? "/var/lib/postgresql/data", rw: true }];
     this.ctrs.set(d.ctrId, { name: d.ctrName, image: d.image, running: true, restart: d.restart ?? "unless-stopped", mounts, repoDigests: d.repoDigests, version: d.version, ctype: "database" });
-    if (d.publicPort) this.ctrs.set(this.proxyIdOf(d), { name: `${d.itemRef.split(":")[2]}-proxy`, image: "nginx:stable-alpine", running: true, restart: "unless-stopped", mounts: [], ctype: "", ports: [d.publicPort] });
+    if (d.publicPort) this.ctrs.set(this.proxyIdOf(d), { name: `${d.itemRef.split(":")[2]}-proxy`, image: "nginx:stable-alpine", running: true, restart: "unless-stopped", mounts: [], ctype: "", ports: [d.publicPort], managed: false });
     this.images.add(d.image);
     for (const m of mounts) if (m.type === "volume") this.volumes.add(m.source);
     return this;
@@ -271,7 +274,13 @@ export class Box implements InPlaceWorld {
   strangers: BoxStranger[] = [];
   /** The client addresses each Coolify database container sees (by container id). */
   dbClients = new Map<string, string[]>();
+  /** Database containers whose client list cannot be read (a login the probe cannot use). */
+  dbClientsFail = new Set<string>();
   censusFails = false;
+  /** Something that happens on the box right before it runs a script (Coolify deploying in the middle of the switch). */
+  onScript?: (script: string) => void;
+  /** The census exchange (a snapshot, then pages when it is larger than one command may return). */
+  census = new CensusReplies();
   /** The guard on the box: the uuids it keeps stopped, the names it stopped (with when), and whether it runs. */
   guard: { uuids: string[]; running: boolean } | null = null;
   guardHits: Array<{ at: string; name: string }> = [];
@@ -345,7 +354,7 @@ export class Box implements InPlaceWorld {
       out.push(`TUGRA_IP_BOXN|${id}|coolify|${this.ipOf(id)}|${name},`);
     };
     const vol = (v: string) => `/var/lib/docker/volumes/${v}/_data`;
-    for (const [id, c] of this.ctrs) line(id, c.name, c.running, c.image, c.restart, true, c.ctype ?? "", "", !!c.routed, c.mounts.map((m) => ({ type: m.type, name: m.type === "volume" ? m.source : "", source: m.type === "volume" ? vol(m.source) : m.source, rw: m.rw })), c.ports ?? []);
+    for (const [id, c] of this.ctrs) line(id, c.name, c.running, c.image, c.restart, c.managed !== false, c.ctype ?? "", "", !!c.routed, c.mounts.map((m) => ({ type: m.type, name: m.type === "volume" ? m.source : "", source: m.type === "volume" ? vol(m.source) : m.source, rw: m.rw })), c.ports ?? []);
     const aliasMounts = (prefix: string) => [...this.aliases.keys()].filter((t) => t.startsWith(prefix)).map((t) => ({ type: "volume", name: t, source: vol(t), rw: true }));
     for (const appId of this.tugraRunning) line(sha(`tugra:${appId}`), `tugra_${appId}`, true, `tugra_${appId}:x`, "unless-stopped", false, "", "", false, aliasMounts(`tugra_appv_${appId}_`), []);
     for (const id of this.tugraDbRunning) {
@@ -370,12 +379,14 @@ export class Box implements InPlaceWorld {
 
   /** What the box answers to the scripts of the guard file (census, live clients, the guard, the pins), or null for any other script. */
   private guardRoute(s: string): string | null {
-    if (s.includes("TUGRA_IP_BOX_END")) return this.censusFails ? "TUGRA_IP_BOX|FAIL" : this.censusOut();
+    if (s.includes("TUGRA_IP_BOX_END") && this.censusFails) return "TUGRA_IP_BOX|FAIL";
+    const census = this.census.reply(s, () => this.censusOut());
+    if (census !== null) return census;
     if (s.includes("TUGRA_IP_DBCL_END")) {
       const out: string[] = [];
       for (const m of s.matchAll(/^clients '([0-9a-f]{64})'/gm)) {
         for (const ip of this.dbClients.get(m[1]) ?? []) out.push(`TUGRA_IP_DBCL|${m[1]}|${ip}`);
-        out.push(`TUGRA_IP_DBCL_END|${m[1]}|${this.ctrs.has(m[1]) ? "ok" : "failed"}`);
+        out.push(`TUGRA_IP_DBCL_END|${m[1]}|${this.ctrs.has(m[1]) && !this.dbClientsFail.has(m[1]) ? "ok" : "failed"}`);
       }
       return out.join("\n");
     }
@@ -456,6 +467,7 @@ export class Box implements InPlaceWorld {
 
   async exec(_serverId: string, script: string, _timeoutMs?: number, opts?: { hostNetwork?: boolean; hostNamespaces?: boolean }): Promise<{ exitCode: number; output: string }> {
     this.scripts.push(script);
+    this.onScript?.(script);
     const hostNamespaces = !!opts?.hostNamespaces;
     const hostNetwork = !!opts?.hostNetwork || hostNamespaces;
     this.execOpts.push({ script, hostNetwork, hostNamespaces });
