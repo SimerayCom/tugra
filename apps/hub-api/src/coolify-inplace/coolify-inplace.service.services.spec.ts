@@ -846,3 +846,289 @@ describe("the exact image of a service's members", () => {
     expect(t.box.exactPins).toEqual([]);
   });
 });
+
+// ───────────────────────────── a service and the apps that use it ─────────────────────────────
+
+/** A Meilisearch one-click service: one container with writable data (so it is switched), reached by the api over Coolify's shared network, which is not carried. */
+const meili = (over: Partial<BoxService> = {}): BoxService => ({
+  appId: "appmeili",
+  itemRef: "service:s1:e8800uuid",
+  name: "meili",
+  hosts: [],
+  project: "tugra_appmeili",
+  compose: [{ service: "meilisearch", image: "getmeili/meilisearch:v1.11", named: [{ source: "meili_data", target: "/meili_data" }] }],
+  composeVolumes: [{ key: "meili_data", dockerName: "tugra_appmeili_meili_data", external: false }],
+  env: { SERVICE_PASSWORD_MEILISEARCH: "tugra-own-key", MEILI_ENV: "production" },
+  members: [
+    {
+      service: "meilisearch",
+      ctrId: H("d"),
+      ctrName: "meilisearch-e8800uuid",
+      image: "getmeili/meilisearch:v1.11",
+      mounts: [{ type: "volume", source: "e8800uuid_meili_data", dest: "/meili_data", rw: true }],
+      networks: [
+        { name: "e8800uuid", aliases: ["meilisearch", "meilisearch-e8800uuid"] },
+        { name: "coolify", aliases: ["meilisearch"] },
+      ],
+      run: { env: ["MEILI_MASTER_KEY=coolify-secret-key", "SERVICE_PASSWORD_MEILISEARCH=coolify-secret-key", "MEILI_ENV=development"] },
+    },
+  ],
+  ...over,
+});
+
+const api: BoxApp = { appId: "appapi", itemRef: "app:s1:apiuuid", name: "api", host: "api.example.com", ctrId: H("a"), ctrName: "apiuuid-20261125T101010", image: "apiuuid:aaa111" };
+const pg: BoxDb = { dbId: "dbpg", itemRef: "database:s1:pguuid", name: "pg", engine: "POSTGRES", ctrId: H("c"), ctrName: "pguuid", image: "postgres:16", dataMount: "/var/lib/postgresql/data", mounts: [{ type: "volume", source: "pguuid-data", dest: "/var/lib/postgresql/data", rw: true }], volumes: [] };
+/** The api's environment: where it reaches Meilisearch (a short name that resolves only on Coolify's shared network). */
+const apiEnv = (t: T, values: string[] = ["http://meilisearch:7700"]): void => void t.box.mentionsOf.set("appapi", values);
+const apiState = (t: T): Record<string, unknown> => (itemsOf(t).find((i) => i.itemRef === "app:s1:apiuuid") ?? {}) as Record<string, unknown>;
+
+describe("an app that talks to a service that is switched", () => {
+  it("is switched with it, not tested next to Coolify's copy: the service is not there for Tugra's copy until the switch", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    const p = await plan(t);
+    expect(p.items.find((i) => i.name === "api")).toMatchObject({ afterSwitch: true, switchReason: "service" });
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.tugraRunning.has("appapi")).toBe(false);
+  });
+  it("an app that does not name the service stays tested alongside", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t, ["postgres://elsewhere:5432/x"]);
+    const p = await plan(t);
+    expect(p.items.find((i) => i.name === "api")).not.toHaveProperty("afterSwitch");
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.appNets.has("appapi")).toBe(false); // nothing touched on its record
+    expect(apiState(t).networksPrior).toBeUndefined();
+  });
+  it("joins the network the service sits on through its own record before it starts, and the service's containers carry that network at the switch", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.appNets.get("appapi")).toEqual(["e8800uuid"]);
+    expect(apiState(t).networksPrior).toEqual([]);
+    t.box.events.length = 0;
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    // the api's container is made from a record that holds the service's network, and the service is on that same network under the names the api uses
+    expect(t.box.appStartedNets.get("appapi")).toEqual(["e8800uuid"]);
+    expect(t.box.tugraSvcRunning.get("appmeili")).toEqual(expect.arrayContaining([{ network: "e8800uuid", service: "meilisearch", aliases: ["meilisearch-e8800uuid"] }]));
+    expect(at(t, "tugra-svc:start:appmeili")).toBeLessThan(at(t, "tugra-app:start:appapi"));
+  });
+  it("keeps what the app had: its own networks stay and come back at the give-back, not an empty list", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    t.box.appNets.set("appapi", ["mine"]);
+    const p = await swapOk(t);
+    expect(t.box.appNets.get("appapi")).toEqual(["mine", "e8800uuid"]);
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.appNets.get("appapi")).toEqual(["mine"]);
+    expect(apiState(t).networksPrior).toBeUndefined();
+  });
+  it("is put back to what it had when the switch fails and everything is put back", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    t.box.svcExits.add("appmeili:meilisearch");
+    const v = await swapOk(t);
+    expect(v).toMatchObject({ status: "FAILED", failureCode: "service_not_ready" });
+    expect(t.box.appNets.get("appapi")).toEqual([]);
+    expect(apiState(t).networksPrior).toBeUndefined();
+  });
+  it("a network write that fails leaves nothing to put back and the box judgement names the app", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    t.box.appNetsRefused.add("appapi");
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(apiState(t).networksPrior).toBeUndefined();
+    expect(tested.coolifySide?.blockers).toContainEqual({ name: "api", reason: "service_unreachable" });
+  });
+  it("a compose or swarm app, or one with its own --network, cannot take the network: the switch is refused by name and nothing is stopped", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    t.box.appNetsUnsettable.add("appapi");
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(tested.coolifySide?.blockers).toEqual([{ name: "api", reason: "service_unreachable" }]);
+    t.box.events.length = 0;
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", container: "api", reason: "service_unreachable" } });
+    expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    expect(t.box.ctrs.get(H("d"))!.running).toBe(true);
+  });
+  it("an app that runs alongside a service that runs alongside joins its network before its copy is made", async () => {
+    const t = build({ services: [stateless()], apps: [api] });
+    apiEnv(t, ["http://web-stluuid:80"]);
+    const p = await plan(t);
+    expect(p.items.find((i) => i.name === "api")).not.toHaveProperty("afterSwitch");
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.tugraRunning.has("appapi")).toBe(true);
+    expect(t.box.appStartedNets.get("appapi")).toEqual(["stluuid"]);
+    expect(at(t, "app-networks:appapi:stluuid")).toBeLessThan(at(t, "tugra-app:start:appapi"));
+  });
+  it("an environment that cannot be read counts as talking to the service", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    t.box.mentionsUnreadable.add("appapi");
+    const p = await plan(t);
+    expect(p.items.find((i) => i.name === "api")).toMatchObject({ afterSwitch: true });
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.appNets.get("appapi")).toEqual(["e8800uuid"]);
+  });
+  it("an app that talks to a service that stays under Coolify (left out of the move) is said to lose it, by name; one that does not, and a service that is simply not running, say nothing", async () => {
+    const t = build({ services: [meili()], apps: [api] });
+    apiEnv(t);
+    t.box.failAppEnv.add("appmeili"); // the service cannot be carried: it stays under Coolify
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(tested.items.find((i) => i.name === "meili")).toMatchObject({ skipped: true });
+    expect(tested.coolifySide?.warnings).toContainEqual({ name: "api", reason: "service_left_out" });
+    const quiet = build({ services: [meili()], apps: [api] });
+    apiEnv(quiet, ["postgres://elsewhere:5432/x"]);
+    quiet.box.failAppEnv.add("appmeili");
+    const q = await plan(quiet);
+    expect((await quiet.svc.test(ACTOR, q.id)).coolifySide?.warnings.some((w) => w.reason === "service_left_out")).toBe(false);
+    const down = build({ services: [meili()], apps: [api] });
+    apiEnv(down);
+    for (const m of down.box.services[0].members) down.box.ctrs.get(m.ctrId)!.running = false;
+    const d = await plan(down);
+    expect((await down.svc.test(ACTOR, d.id)).coolifySide?.warnings.some((w) => w.reason === "service_left_out")).toBe(false);
+  });
+});
+
+describe("a service starts with the keys Coolify's containers run with", () => {
+  const sealed = (t: T): string => JSON.stringify([[...t.rows.values()], t.audit.log.mock.calls, t.box.events]);
+  it("a key the record has with another value is set to Coolify's value before anything is stopped, by name only", async () => {
+    const t = build({ services: [meili()] });
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(t.box.appEnv.get("appmeili")).toEqual({ SERVICE_PASSWORD_MEILISEARCH: "coolify-secret-key", MEILI_ENV: "production" }); // the key carried, a plain setting left alone
+    expect(tested.items[0]).toMatchObject({ envCarried: ["SERVICE_PASSWORD_MEILISEARCH"] });
+    expect(t.box.events).toContain("app-env:appmeili:SERVICE_PASSWORD_MEILISEARCH");
+    expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "coolify.takeover.env_carried", meta: { app: "meili", keys: ["SERVICE_PASSWORD_MEILISEARCH"] } }));
+    expect(sealed(t)).not.toContain("coolify-secret-key");
+    expect(sealed(t)).not.toContain("tugra-own-key");
+    expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+  });
+  it("a record that already holds Coolify's key writes nothing", async () => {
+    const t = build({ services: [meili({ env: { SERVICE_PASSWORD_MEILISEARCH: "coolify-secret-key" } })] });
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(t.box.events.some((e) => e.startsWith("app-env:"))).toBe(false);
+    expect(tested.items[0].envCarried).toBeUndefined();
+    expect(tested.items[0].skipped).toBeUndefined();
+  });
+  it("a key that cannot be carried keeps the service out at the test, with its reason and the variable named, never a value", async () => {
+    const t = build({ services: [meili()] });
+    t.box.failAppEnv.add("appmeili");
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(tested.items[0]).toMatchObject({ skipped: true, issues: ["service_env_differs"], spec: { state: "differs", flags: ["env:SERVICE_PASSWORD_MEILISEARCH"] } });
+    expect(sealed(t)).not.toContain("coolify-secret-key");
+    expect(t.box.tugraSvcRunning.size).toBe(0);
+  });
+  it("two containers that hold different values for one key cannot both be matched by one record: refused by name", async () => {
+    const two = meili({
+      compose: [
+        { service: "meilisearch", image: "getmeili/meilisearch:v1.11", named: [{ source: "meili_data", target: "/meili_data" }] },
+        { service: "worker", image: "getmeili/meilisearch:v1.11" },
+      ],
+      members: [
+        meili().members[0],
+        { service: "worker", ctrId: H("e"), ctrName: "worker-e8800uuid", image: "getmeili/meilisearch:v1.11", networks: [{ name: "e8800uuid", aliases: ["worker"] }], run: { env: ["SERVICE_PASSWORD_MEILISEARCH=another-key"] } },
+      ],
+    });
+    const t = build({ services: [two] });
+    const p = await plan(t);
+    const tested = await t.svc.test(ACTOR, p.id);
+    expect(tested.items[0]).toMatchObject({ skipped: true, issues: ["service_env_differs"], spec: { flags: ["env:SERVICE_PASSWORD_MEILISEARCH"] } });
+    expect(t.box.appEnv.has("appmeili")).toBe(false);
+  });
+  it("a key that changed in Coolify between the test and the switch is read again at the switch: refused, by name, before anything is stopped", async () => {
+    const t = build({ services: [meili({ env: { SERVICE_PASSWORD_MEILISEARCH: "coolify-secret-key" } })] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    // Coolify's container now runs another key (a redeploy with a new password) and the record cannot take it
+    t.box.services[0].members[0].run = { env: ["SERVICE_PASSWORD_MEILISEARCH=rotated-key"] };
+    t.box.failAppEnv.add("appmeili");
+    t.box.events.length = 0;
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_service_env", service: "meili", flags: "env:SERVICE_PASSWORD_MEILISEARCH" } });
+    expect(JSON.stringify(t.box.events)).not.toContain("rotated-key");
+    expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop") || e.startsWith("tugra-svc:start"))).toBe(false);
+    expect(t.box.ctrs.get(H("d"))!.running).toBe(true);
+  });
+  it("the same change that the record can take is carried at the switch, and the switch goes on", async () => {
+    const t = build({ services: [meili({ env: { SERVICE_PASSWORD_MEILISEARCH: "coolify-secret-key" } })] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.services[0].members[0].run = { env: ["SERVICE_PASSWORD_MEILISEARCH=rotated-key"] };
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(t.box.appEnv.get("appmeili")).toEqual({ SERVICE_PASSWORD_MEILISEARCH: "rotated-key" });
+  });
+  it("a service left out for its keys is looked at again by the next test once the cause is fixed, with nothing of the first attempt kept", async () => {
+    const t = build({ services: [meili()] });
+    t.box.failAppEnv.add("appmeili");
+    const p = await plan(t);
+    expect((await t.svc.test(ACTOR, p.id)).items[0]).toMatchObject({ skipped: true, issues: ["service_env_differs"], spec: { state: "differs" } });
+    t.box.failAppEnv.delete("appmeili");
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(again.items[0].skipped).toBeUndefined();
+    expect(again.items[0].issues).toBeUndefined();
+    expect(again.items[0].spec).toBeUndefined();
+    expect(again.items[0]).toMatchObject({ envCarried: ["SERVICE_PASSWORD_MEILISEARCH"] });
+    // and an unreadable one the same
+    const u = build({ services: [meili()] });
+    u.box.appEnvUnreadable.add("appmeili");
+    const q = await plan(u);
+    expect((await u.svc.test(ACTOR, q.id)).items[0]).toMatchObject({ skipped: true, issues: ["service_env_unreadable"] });
+    u.box.appEnvUnreadable.delete("appmeili");
+    expect((await u.svc.test(ACTOR, q.id)).items[0].skipped).toBeUndefined();
+  });
+  it("a refusal at the switch that the owner fixed leaves no stale mark on the service: the next switch goes through and the view carries none", async () => {
+    const t = build({ services: [meili({ env: { SERVICE_PASSWORD_MEILISEARCH: "coolify-secret-key" } })] });
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.services[0].members[0].run = { env: ["SERVICE_PASSWORD_MEILISEARCH=rotated-key"] };
+    t.box.failAppEnv.add("appmeili");
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_service_env" } });
+    expect(itemsOf(t)[0]).toMatchObject({ spec: { state: "differs" } });
+    t.box.failAppEnv.delete("appmeili");
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(v.items[0].spec).toBeUndefined();
+  });
+});
+
+describe("give back starts Coolify's containers in the order they need each other", () => {
+  it("databases first, then services, then the apps, each stage running (healthy where it has a check) before the next starts", async () => {
+    const t = build({ services: [meili()], apps: [api], dbs: [pg] });
+    apiEnv(t, ["postgres://pguuid:5432/app", "http://meilisearch:7700"]);
+    const p = await swapOk(t);
+    t.box.events.length = 0;
+    // the database is still opening for a few polls after docker started it, then the service
+    t.box.coolifyBoot.set("pguuid", 2);
+    t.box.coolifyBoot.set("meilisearch-e8800uuid", 1);
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("GIVEN_BACK");
+    const order = ["coolify-ctr:start:pguuid", "coolify-ctr:up:pguuid", "coolify-ctr:start:meilisearch-e8800uuid", "coolify-ctr:up:meilisearch-e8800uuid", "coolify-ctr:start:apiuuid-20261125T101010"].map((e) => at(t, e));
+    expect(order.every((n) => n > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(t.box.ctrs.get(H("a"))!.running).toBe(true);
+  });
+  it("a container that exits ends the wait at once: the apps still start, the give-back is not held by a database that will not come up", async () => {
+    const t = build({ services: [meili()], apps: [api], dbs: [pg] });
+    apiEnv(t, ["postgres://pguuid:5432/app", "http://meilisearch:7700"]);
+    const p = await swapOk(t);
+    const orig = t.box.exec.bind(t.box);
+    t.box.exec = async (s: string, script: string, ...rest: never[]) => {
+      const r = await orig(s, script, ...rest);
+      // the database exits as soon as docker started it
+      return script.includes("TUGRA_IP_APP_END") ? { ...r, output: r.output.replace("|running|", "|exited|") } : r;
+    };
+    const before = t.box.sleeps;
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("GIVEN_BACK");
+    expect(t.box.ctrs.get(H("a"))!.running).toBe(true);
+    // the first look found it gone and the wait ended there: it did not poll on until its bound
+    expect(t.box.sleeps - before).toBeLessThan(6);
+  });
+});

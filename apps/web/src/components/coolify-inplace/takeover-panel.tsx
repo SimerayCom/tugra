@@ -245,7 +245,7 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
         {item.kind !== "service" && item.spec && !item.skipped && <Badge tone={item.spec.state === "same" ? "ok" : "danger"}>{t(`coolifyInPlace.database.spec.${item.spec.state}`)}</Badge>}
         {item.skipped && <Badge tone="danger">{t("coolifyInPlace.skipped")}</Badge>}
       </div>
-      {item.kind !== "service" && item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
+      {item.spec?.state === "differs" && item.spec.flags && item.spec.flags.length > 0 && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t("coolifyInPlace.database.specFlags", { flags: item.spec.flags.join(", ") })}</p>
       )}
       {item.envCarried && item.envCarried.length > 0 && (

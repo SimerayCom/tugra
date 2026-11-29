@@ -105,7 +105,9 @@
     "service_image_differs": "Tugra's copy of this service builds an image or sets it with a variable, so Coolify's image cannot be reused. Set a fixed image first.",
     "service_image_moved": "The image tag of Tugra's copy now points at another image than the one Coolify's container runs. Plan again after pulling nothing, or pin the image.",
     "service_networks_unmapped": "A network or name of this service cannot be carried to Tugra's copy (unsupported characters, or more than 8 networks or 4 names).",
-    "service_compose_unsupported": "Tugra's copy of this service is not a stored compose file Tugra can run in place (a compose from git, an adopted project or a cluster app)."
+    "service_compose_unsupported": "Tugra's copy of this service is not a stored compose file Tugra can run in place (a compose from git, an adopted project or a cluster app).",
+    "service_env_unreadable": "The credentials of Coolify's containers for this service (a key or password variable, named below) could not be read, so Tugra cannot check it starts with the same ones. Check that the containers run, then plan again.",
+    "service_env_differs": "Tugra's copy of this service would start with another key or password than Coolify's containers have (named below), and it could not be set. Nothing of Coolify's was changed; Coolify keeps running it."
   },
   "failure": {
     "probe_unavailable": "The server could not run the checks (curl is missing or the proxy is not up).",
@@ -173,6 +175,7 @@
     "takeover_plan_stale": "This takeover is out of date (it was planned before apps with no domain took part, or Coolify redeployed an app since), and it could not be put back to plan it again. Try again; if it stays, give the server back and start a new takeover.",
     "takeover_source_redeployed": "Coolify redeployed an app since this takeover was planned, so the plan no longer shows what Coolify runs. Nothing was stopped or changed. Give the takeover back and plan it again.",
     "takeover_source_changed": "Coolify redeployed an app after the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Test again, then switch.",
+    "takeover_service_env": "A service would not start with the same keys and passwords as Coolify's containers. Nothing was stopped or changed. The takeover page names the service and the variables. Check that the service runs in Coolify, then try again.",
     "takeover_app_runtime": "An app would not run exactly like Coolify's container. Nothing was stopped or changed. The takeover page names the app and what differs. Check that the app runs in Coolify, then try again.",
     "takeover_proxy_changed": "Coolify's proxy was recreated since the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Press Test again, then switch."
   },
@@ -256,6 +259,7 @@
     "shares_data": "Switched, not tested alongside: it shares data with Coolify's copy.",
     "database": "Switched, not tested alongside: it talks to a database that is switched with it.",
     "db_client": "Switched, not tested alongside: it is connected to a database that is switched with it.",
+    "service": "Switched, not tested alongside: it talks to a service that is switched with it, which is not there for Tugra's copy until the switch.",
     "no_domain": "Switched, not tested alongside: it has no domain (a worker), so it would do its work twice.",
     "background": "Switched, not tested alongside: it may send mail or run jobs on its own, so it would do that twice."
   },

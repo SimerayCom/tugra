@@ -59,6 +59,11 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   networksBefore?: ComposeNetworkRow[] | null;
   /** Services only: the attachments the takeover applies at the switch (the app's own plus Coolify's networks under their aliases). */
   networksWanted?: ComposeNetworkRow[];
+  /**
+   * Apps only: the extra networks the app had before the takeover put it on the network(s) of a service it talks to (Coolify's shared network is not
+   * carried, so the app would not reach the service's containers). Recorded BEFORE the change; absent until the takeover changed them; put back at the give-back.
+   */
+  networksPrior?: string[];
   /** Databases only: the engine, and what Coolify's container showed before anything changed (the yardstick of the check after the switch). */
   engine?: string;
   dbBefore?: DbFingerprint | null;
@@ -409,7 +414,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(iconKey ? { iconKey } : {}),
     ...(i.kind === "database" ? { kind: i.kind, ...(i.verify ? { verify: i.verify } : {}), ...(i.login ? { login: i.login } : {}), ...(i.spec ? { spec: i.spec } : {}) } : {}),
     ...(i.kind === "service" ? { kind: i.kind, members: memberViews(i.members ?? []) } : {}),
-    ...(i.kind !== "database" && i.kind !== "service" && i.spec ? { spec: i.spec } : {}),
+    ...(i.kind !== "database" && i.spec ? { spec: i.spec } : {}), // a service names the credential variables it could not be matched on; its members carry their own read-back
     ...(i.envCarried?.length ? { envCarried: i.envCarried } : {}),
     buildMode: i.buildMode,
     ...(i.state === "skipped" ? { skipped: true } : {}),

@@ -701,12 +701,18 @@ export class DatabasesService {
     return { row, exitCode, output, error };
   }
 
-  async stop(userId: string, id: string): Promise<void> {
+  /**
+   * `graceSec` (opt-in): the container gets that long to shut down (`docker stop -t N`, and the command that long to run) and a command that
+   * cannot be delivered or times out is an error, not a stopped database (the caller proves the container is down). Without it: the default
+   * grace, and a failed command is swallowed, as before.
+   */
+  async stop(userId: string, id: string, opts: { graceSec?: number } = {}): Promise<void> {
     const db = await this.requireWrite(userId, id);
     // HOLD the lock (not just test it): a transition taking it right after a bare check would race the stop.
     const release = this.acquireMaintenance(id);
     try {
-      await this.agentWs.sendCommand(db.serverId, buildDbStopScript(db), "database").catch(() => undefined);
+      if (opts.graceSec) await this.agentWs.sendCommand(db.serverId, buildDbStopScript(db, { graceSec: opts.graceSec }), "database", 30_000 + opts.graceSec * 1000);
+      else await this.agentWs.sendCommand(db.serverId, buildDbStopScript(db), "database").catch(() => undefined);
       await this.prisma.database.update({ where: { id }, data: { status: DbStatus.STOPPED } });
     } finally {
       release();

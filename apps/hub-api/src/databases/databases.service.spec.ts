@@ -1083,6 +1083,38 @@ describe("DatabasesService custom config file", () => {
   });
 });
 
+describe("DatabasesService.stop: the grace of a stop", () => {
+  const run = (sendCommand: jest.Mock) => {
+    const update = jest.fn().mockResolvedValue({ ...db, status: "STOPPED" });
+    const prisma = { database: { findUnique: jest.fn().mockResolvedValue({ ...db, status: "RUNNING" }), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue("OWNER") } as unknown as TeamAccessService;
+    return { svc: make(prisma, access, { sendCommand } as unknown as AgentWsServer), update };
+  };
+
+  it("by default the container gets docker's own grace and a failed command is swallowed, as before", async () => {
+    const sendCommand = jest.fn().mockRejectedValue(new Error("agent offline"));
+    const { svc, update } = run(sendCommand);
+    await expect(svc.stop("u1", "db1")).resolves.toBeUndefined();
+    expect(String(sendCommand.mock.calls[0][1])).not.toContain(" -t ");
+    expect(sendCommand.mock.calls[0]).toHaveLength(3);
+    expect(update).toHaveBeenCalledWith({ where: { id: "db1" }, data: { status: "STOPPED" } });
+  });
+
+  it("with a grace the container gets `docker stop -t N` and the command lives longer than that, so the agent does not cut the stop short", async () => {
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
+    const { svc } = run(sendCommand);
+    await svc.stop("u1", "db1", { graceSec: 120 });
+    expect(String(sendCommand.mock.calls[0][1])).toContain("docker stop -t 120 tugra_db_db1");
+    expect(sendCommand.mock.calls[0][3]).toBeGreaterThan(120_000);
+  });
+
+  it("with a grace a command that could not be delivered is an error and the database is not recorded as stopped", async () => {
+    const { svc, update } = run(jest.fn().mockRejectedValue(new Error("agent offline")));
+    await expect(svc.stop("u1", "db1", { graceSec: 120 })).rejects.toThrow("agent offline");
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
 describe("DatabasesService.setLogin: the login Coolify's container has", () => {
   const rowOf = (engine: string, creds: Record<string, string>, status = "NEW") => ({ ...db, engine, status, credentials: `enc:${JSON.stringify(creds)}` });
   const run = (row: Record<string, unknown>) => {

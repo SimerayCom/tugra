@@ -108,6 +108,26 @@ describe("InPlaceWorldService", () => {
       expect(written).toContain("image: nginx:1.27\n");
     });
   });
+  describe("appNetworks / setAppNetworks: an app that talks to a service joins its network", () => {
+    const row = (over: Record<string, unknown> = {}) => ({ networks: ["mine"], source: "IMAGE", clusterId: null, isPreview: false, dockerOptions: null, ...over });
+    it("a docker-run app takes networks; a compose app, a swarm app, a preview and one with a raw --network do not", async () => {
+      const { w, prisma } = make();
+      prisma.application.findUnique.mockResolvedValue(row());
+      expect(await w.appNetworks("a1")).toEqual({ networks: ["mine"], settable: true });
+      for (const over of [{ source: "COMPOSE" }, { clusterId: "c1" }, { isPreview: true }, { dockerOptions: "--network=other" }, { dockerOptions: "--memory 1g --net host" }]) {
+        prisma.application.findUnique.mockResolvedValue(row(over));
+        expect(await w.appNetworks("a1")).toMatchObject({ settable: false });
+      }
+      prisma.application.findUnique.mockResolvedValue(null as never);
+      expect(await w.appNetworks("gone")).toBeNull();
+    });
+    it("the write goes through the app's own network setter (its checks and its audit)", async () => {
+      const { w, apps } = make();
+      (apps as unknown as { setNetworks: jest.Mock }).setNetworks = jest.fn(async () => undefined);
+      await w.setAppNetworks("u1", "a1", ["mine", "svcnet"]);
+      expect((apps as unknown as { setNetworks: jest.Mock }).setNetworks).toHaveBeenCalledWith("u1", "a1", { networks: ["mine", "svcnet"] });
+    });
+  });
   it("runs scripts through the agent's deploy capability and nothing else", async () => {
     const { w, agentWs } = make();
     await w.exec("srv1", "echo hi", 5000);
@@ -193,7 +213,8 @@ describe("InPlaceWorldService", () => {
     databases.provision.mockResolvedValueOnce({ status: "FAILED" });
     expect(await w.runDatabase("u", "d1")).toEqual({ ok: false });
     await w.stopDatabase("u", "d1");
-    expect(databases.stop).toHaveBeenCalledWith("u", "d1");
+    // the same grace Coolify's containers get at the switch (a large database flushes instead of being killed into crash recovery)
+    expect(databases.stop).toHaveBeenCalledWith("u", "d1", { graceSec: 120 });
   });
   it("stopping Tugra's database is proven: a container that still runs (the service swallows a failed stop) fails it, so the give-back never goes on", async () => {
     const { w, prisma, agentWs } = make();
