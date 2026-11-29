@@ -55,6 +55,19 @@ describe("one swap at a time inside a campaign", () => {
     await approve(second.w, second.a);
   });
 
+  it("the waiting run's page names the server that holds the turn before the form is filled, and says when it stopped half way", async () => {
+    const { w, a, other } = await setup();
+    expect((await w.service.get(ACTOR, a)).nextAction.turn).toBeUndefined();
+    await w.store.updateRun(other, {}, { status: "RUNNING" });
+    await w.store.updateStep(other, "VERIFY", { status: "PASSED" });
+    await w.store.updateStep(other, "CUTOVER", { status: "RUNNING" });
+    expect((await w.service.get(ACTOR, a)).nextAction.turn).toMatchObject({ runId: other, stopped: false });
+    await w.store.updateRun(other, {}, { status: "FAILED" });
+    await w.store.updateStep(other, "CUTOVER", { status: "FAILED" });
+    const na = (await w.service.get(ACTOR, a)).nextAction;
+    expect(na).toMatchObject({ kind: "approval", stepKey: "VERIFY", turn: { runId: other, stopped: true } });
+  });
+
   it("a run outside any campaign is never held by another run", async () => {
     const { w, a } = await setup(null);
     await approve(w, a);

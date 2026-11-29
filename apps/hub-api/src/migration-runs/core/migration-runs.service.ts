@@ -156,7 +156,7 @@ export class MigrationRunsService implements MigrationRunsFacade {
   private async view(run: RunRow): Promise<MigrationRunView> {
     const fresh = (await this.store.get(run.id)) ?? run;
     const [steps, names] = await Promise.all([this.store.steps(run.id), this.env.servers(this.targetIds(fresh))]);
-    const view = toView(fresh, steps, names.get(fresh.targetServerId) ?? null, names);
+    const view = await this.withTurn(fresh, toView(fresh, steps, names.get(fresh.targetServerId) ?? null, names));
     // a finished dry run is promoted with a live source session: say so BEFORE the start click instead of refusing it; a run parked on its
     // session ("session ended") says where the session reads from, so the screen offers the reconnect that fits (agent or token)
     return fresh.status === "DRY_RUN_DONE" || view.nextAction.kind === "session" ? { ...view, sourceSession: await this.sourceSessionFact(fresh) } : view;
@@ -537,15 +537,35 @@ export class MigrationRunsService implements MigrationRunsFacade {
     if (!driftEmpty(drift)) throw new ConflictException({ statusCode: 409, message: "plan-changed", drift });
   }
 
-  /** 409 `campaign-swap-busy` while another in-place run of the same campaign is switching traffic or approved to. */
-  private async assertSwapTurn(run: RunRow): Promise<void> {
-    const others = (await this.store.list({ actorId: run.actorId, teamIds: [run.teamId], campaign: run.campaign as string, limit: 200 })).filter((r) => r.id !== run.id && r.inPlace);
-    if (others.length === 0) return;
+  /**
+   * The other in-place run of the same campaign that holds the swap turn (switching, approved to, or stopped half way), or null. `stopped`
+   * says it failed half way: nothing will finish by itself, the owner gives it back or tries it again there.
+   */
+  private async swapTurnOf(run: RunRow): Promise<{ run: RunRow; stopped: boolean } | null> {
+    if (!run.inPlace || !run.campaign) return null;
+    const others = (await this.store.list({ actorId: run.actorId, teamIds: [run.teamId], campaign: run.campaign, limit: 200 })).filter((r) => r.id !== run.id && r.inPlace);
+    if (others.length === 0) return null;
     const steps = await this.store.stepsOf(others.map((r) => r.id));
     for (const o of others) {
       const mine = steps.filter((s) => s.runId === o.id).map((s) => ({ key: s.key, status: s.status as string, approved: s.approval != null }));
-      if (swapInFlight({ status: o.status, inPlace: o.inPlace, steps: mine })) throw conflict("campaign-swap-busy");
+      if (swapInFlight({ status: o.status, inPlace: o.inPlace, steps: mine })) return { run: o, stopped: o.status === "FAILED" };
     }
+    return null;
+  }
+
+  /** 409 `campaign-swap-busy` while another in-place run of the same campaign is switching traffic or approved to. */
+  private async assertSwapTurn(run: RunRow): Promise<void> {
+    if (await this.swapTurnOf(run)) throw conflict("campaign-swap-busy");
+  }
+
+  /** The VERIFY approval of an in-place campaign run names the server that holds the swap turn, so the page says so before the form is filled. */
+  private async withTurn(run: RunRow, view: MigrationRunView): Promise<MigrationRunView> {
+    const na = view.nextAction;
+    if (na.kind !== "approval" || na.stepKey !== "VERIFY") return view;
+    const turn = await this.swapTurnOf(run);
+    if (!turn) return view;
+    const names = await this.env.servers([turn.run.targetServerId]);
+    return { ...view, nextAction: { ...na, turn: { runId: turn.run.id, serverName: names.get(turn.run.targetServerId) ?? null, stopped: turn.stopped } } };
   }
 
   async start(actor: RunActor, id: string, body: StartRunInput): Promise<MigrationRunView> {

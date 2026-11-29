@@ -709,6 +709,11 @@ export const NextActionSchema = z.object({
   approval: ApprovalBindingSchema.optional(),
   attest: z.array(z.string().max(80)).optional(),
   offersCommand: z.boolean().optional(),
+  /**
+   * Set on the VERIFY approval of an in-place campaign run while another server of the campaign holds the swap turn: that run, its server's
+   * name, and whether it stopped half way (then the owner gives it back or tries it again there; nothing finishes by itself).
+   */
+  turn: z.object({ runId: z.string().max(64), serverName: z.string().max(200).nullable(), stopped: z.boolean() }).optional(),
 });
 export type NextAction = z.infer<typeof NextActionSchema>;
 

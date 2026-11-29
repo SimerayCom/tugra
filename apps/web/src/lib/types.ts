@@ -3394,6 +3394,8 @@ export interface MigrationRunNextAction {
   approval?: MigrationRunApprovalBinding;
   attest?: string[];
   offersCommand?: boolean;
+  /** On the VERIFY approval of an in-place campaign run while another server of the campaign holds the swap turn (`stopped`: it failed half way). */
+  turn?: { runId: string; serverName: string | null; stopped: boolean };
 }
 export interface MigrationRunAllowed {
   start: boolean;

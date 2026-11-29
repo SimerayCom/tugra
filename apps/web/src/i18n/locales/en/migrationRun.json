@@ -1831,6 +1831,7 @@
     "openRunConsent": "Open the run to allow reading secret values",
     "swapBlockedBy": "{name} stopped half way through its switch. Open it and press Give back or Try again there, then approve this one.",
     "swapWaitsFor": "{name} is switching now. You can approve this one when it has finished.",
+    "swapOtherServer": "Another server of this campaign",
     "sessionEnds": "Tugra's read access to Coolify ends at {time}. Reconnect before then so the next servers can start.",
     "sessionEnded": "Tugra's read access to Coolify ended. Reconnect all servers to go on.",
     "reconnectAll": "Reconnect all servers",

@@ -100537,6 +100537,29 @@
               },
               "offersCommand": {
                 "type": "boolean"
+              },
+              "turn": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "serverName": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "stopped": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "serverName",
+                  "stopped"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

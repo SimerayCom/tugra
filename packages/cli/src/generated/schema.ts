@@ -9179,6 +9179,11 @@ export interface components {
                 };
                 attest?: string[];
                 offersCommand?: boolean;
+                turn?: {
+                    runId: string;
+                    serverName: string | null;
+                    stopped: boolean;
+                };
             };
             allowed: {
                 start: boolean;
