@@ -10,29 +10,41 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **An app taken over in place runs exactly like Coolify's container, and this is proven on the running copy.** Before Tugra's copy is
   created, how Coolify's container runs is read on the server: its settings beyond the image (ulimits, tmpfs, capabilities, sysctls, DNS and
   extra hosts, init, the CPU and memory settings Coolify gives every container, the log driver), read-only mounts the app does not declare,
-  and Coolify's own container name and commit variables. What the app's record cannot say is recorded on it and added to every `docker run`
-  (the app's own settings always win; anything that widens the container's reach into the host only where privileged options are allowed).
+  and the variables Coolify's runtime adds itself (its container name, the commit, read from the image Coolify built when the plan has none,
+  `COOLIFY_URL`, `COOLIFY_FQDN`, `COOLIFY_BRANCH` and `COOLIFY_RESOURCE_UUID`, empty where Coolify left them empty), each confirmed on the
+  server by salted hash. What the app's record cannot say is recorded on it and added to every `docker run` (the app's own settings always
+  win; capabilities, security options, devices and privileged mode only where the app allows privileged host options, which the page says
+  when it names one of them).
   Once the copy runs it is read back next to Coolify's container and compared field by field: command, user, every variable (compared on the
   server by salted hash, no value ever leaves it), mounts, settings and network names. A copy tested beside Coolify's that differs is stopped
   and left out with the names of what differs; an app switched at the swap that differs puts everything back, named on the takeover and run
-  pages. A container docker cannot reproduce here (a fixed IP, GPUs) is left out before anything starts.
+  pages. A container docker cannot reproduce here (a fixed IP, GPUs) is left out before anything starts. An app Tugra rebuilds itself runs a
+  new image: it is created with Coolify's settings but not compared, and the run review says so.
+- **A compose service's containers are read back next to Coolify's.** Tugra runs a service from its compose file and does not carry what
+  Coolify gave its containers beyond the file (capabilities, limits, extra hosts, its own variables such as `SERVICE_URL_` values). Once
+  Tugra's containers run, each one is now compared with Coolify's like an app, and what differs is named per container on the takeover and
+  run pages as a warning (it does not put the switch back); before that, the page says what is not carried.
 - **Coolify's own proxy files are read before the switch.** The in-place plan reads the files in Coolify's proxy dynamic directory on the
   server (only names, rules, paths and URLs leave the box: no key, no basic-auth hash, no password in a URL) and the options its proxy was
   started with. A file that routes hosts Tugra does not serve, or holds an uploaded or wildcard certificate, keeps the switch from
   starting and is named with its hosts on the takeover and run pages, as is a directory that could not be read; Coolify's unknown-host
   answer (its 503 catch-all or redirect) is carried to Tugra's proxy at the switch and removed again at a give-back, and options the owner
-  added to Coolify's proxy (trusted proxy addresses, for example) are named as a warning.
-- **The switch never takes a valid certificate away.** At the port swap Tugra's proxy used to drop Coolify's certificate for every domain
-  and wait up to a minute per try for a new one, so HTTPS clients saw the proxy's default certificate meanwhile. Coolify's certificate is
-  now kept as the one served while it is valid for more than 30 days (its end date is read on the server), "Try again" and the timer never
-  re-order such a domain, and it is renewed once it enters its last 30 days. Orders are counted per registered domain across every
-  takeover (at most 40 a week, under Let's Encrypt's 50), and a domain with none left keeps its valid certificate until the next pass.
+  added to Coolify's proxy (trusted proxy addresses, for example) are named as a warning. Custom routes, middlewares and certificates in
+  those files are not carried yet; the page also warns never to delete `coolify.yaml`, the route of Coolify's own panel.
+- **The switch keeps Coolify's valid certificate.** At the port swap Tugra's proxy used to drop Coolify's certificate for every domain and
+  wait up to a minute per try for a new one, so HTTPS clients saw the proxy's default certificate meanwhile. Coolify's certificate is now
+  kept as the one served while it is valid for more than 30 days (its end date is read on the server), and "Try again" and the timer never
+  re-order such a domain. Once it enters its last 30 days (or its end date could not be read) it is renewed as before: the proxy serves its
+  default certificate while it asks Let's Encrypt, up to a minute per try, and Coolify's goes back when none comes. Getting the new
+  certificate before the old one is removed is not done yet; the takeover page says so. Orders are counted per registered domain across
+  every takeover (at most 40 a week, under Let's Encrypt's 50), and a domain with none left keeps its valid certificate until the next pass.
 - **"Runs exactly like Coolify's" is now proven on the running container.** The in-place database read now covers how Coolify's
   container runs beyond its command: ulimits (ClickHouse `nofile`), capabilities, security options, sysctls, devices, shm size, init,
   privileged, read-only root, DNS and extra hosts, hostname, CPU pinning, CPU and memory limits, swappiness, pids limit, the log driver
   (Coolify's fluentd log drain) and tmpfs mounts, and Tugra's container is created with every one of them. Coolify's health check is the
   check (Tugra's own no longer replaces it), and the live env wins over the env the import wrote. Once Tugra's container runs it is read
-  back and compared field by field with Coolify's; anything that differs is named (never a value) and the whole switch is put back. A
+  back and compared field by field with Coolify's; anything that differs is named (never a value) and the whole switch is put back (the
+  line before the switch now says the container is set up that way and compared once it starts, not that it already runs the same). A
   setting a container here cannot be given (a fixed IP, GPUs, a namespace shared with the host) keeps that database out by name.
 - **Database TLS keeps Coolify's certificates in place.** Coolify's TLS certificate and key are writable file binds; a database with TLS
   on was held back as "volume unmapped". The in-place move now mounts the exact files (and Coolify's CA) with the TLS flags of the live

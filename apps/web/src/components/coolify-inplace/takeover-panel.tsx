@@ -142,6 +142,11 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
             ))}
           </ul>
           {verifyHasWork(view) && <p style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("coolifyInPlace.verifyAgain")}</p>}
+          {view.items.some((i) => !i.skipped && i.domains.length > 0) && (
+            <p data-testid="takeover-cert-renew" role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>
+              {t("coolifyInPlace.certRenewNote")}
+            </p>
+          )}
         </div>
       )}
       {picking && !!opId && op.isFetching && !op.data && <Working text={t("coolifyInPlace.rebuild.loading")} />}
@@ -250,6 +255,11 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
       {!item.skipped && item.kind === "service" && item.members && item.members.length > 0 && (
         <div data-testid="takeover-members" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("coolifyInPlace.service.members")}</span>
+          {!item.members.some((m) => m.spec) && (
+            <span data-testid="takeover-service-runtime" role="note" style={{ fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>
+              {t("coolifyInPlace.service.runtimeNote")}
+            </span>
+          )}
           {item.members.map((m) => (
             <div key={m.name} data-testid="takeover-member" style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
               <span className="mono" style={{ overflowWrap: "anywhere", flex: "1 1 120px" }}>{m.name}</span>
@@ -258,6 +268,12 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
                 <Badge tone={m.verify.state === "ok" ? "ok" : m.verify.state === "failed" ? "danger" : "muted"}>
                   {t(`coolifyInPlace.database.verify.${m.verify.state}`)} ({t(`coolifyInPlace.database.level.${m.verify.level}`)})
                 </Badge>
+              )}
+              {m.spec && <Badge tone={m.spec.state === "same" ? "ok" : "warn"}>{t(`coolifyInPlace.service.spec.${m.spec.state}`)}</Badge>}
+              {m.spec?.state === "differs" && m.spec.flags && m.spec.flags.length > 0 && (
+                <span role="note" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>
+                  {m.name}: {t("coolifyInPlace.service.specFlags", { flags: m.spec.flags.join(", ") })}
+                </span>
               )}
               {m.verify?.state === "failed" && m.verify.reason && (
                 <span role="note" style={{ flexBasis: "100%", fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{m.name}: {t(`coolifyInPlace.database.reason.${m.verify.reason}`)}</span>

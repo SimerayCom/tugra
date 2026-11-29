@@ -365,6 +365,24 @@ describe("TakeoverPanel", () => {
     expect(await screen.findByRole("button", { name: "Take over the ports" })).toBeTruthy();
   });
 
+  it("names what a service's container runs differently from Coolify's on the member, as a warning; before the compare it says what is not carried", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([
+      view("SWAPPED", [
+        item({ itemRef: "service:s:blog", name: "blog", kind: "service", exclusive: true, members: [{ name: "db", ready: "ok", spec: { state: "same" } }, { name: "ghost", ready: "ok", spec: { state: "differs", flags: ["cap-add", "env:SERVICE_URL_GHOST"] } }], domains: [dom({ host: "blog.example.com", finalCheck: "ok", cert: "kept" })] }),
+        item({ itemRef: "service:s:q", name: "queue", kind: "service", exclusive: true, domains: [], members: [{ name: "q", ready: "pending" }] }),
+      ]),
+    ]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText("Runs like Coolify's")).toBeTruthy();
+    expect(within(rows[0]).getByText("Runs differently from Coolify's")).toBeTruthy();
+    expect(within(rows[0]).getByText(/ghost: Differs from Coolify's: cap-add, env:SERVICE_URL_GHOST/)).toBeTruthy();
+    expect(within(rows[0]).queryByTestId("takeover-service-runtime")).toBeNull();
+    expect(within(rows[1]).getByTestId("takeover-service-runtime").textContent).toMatch(/is not carried/);
+    // renewing a certificate may serve the proxy's default one for a while: the page says so
+    expect(screen.getByTestId("takeover-cert-renew").textContent).toMatch(/default certificate/);
+  });
+
   it("shows a service as a service: its containers in start order with whether each is up, a database among them, and the roll-up; a left-out service says why", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([
       view("SWAPPED", [

@@ -22,6 +22,7 @@
     "issued": "New certificate issued",
     "failed": "Certificate failed"
   },
+  "certRenewNote": "When Coolify's certificate for a domain enters its last 30 days (or its end date could not be read), Tugra's proxy asks Let's Encrypt for a new one. While it waits, up to a minute per try, the domain is served with the proxy's default certificate and HTTPS clients see a certificate warning; if none comes, Coolify's certificate is put back. Getting the new certificate before the old one is removed is not done yet.",
   "check": {
     "pending": "Not checked",
     "ok": "Works",
@@ -63,7 +64,7 @@
   "rollup": "{apps} apps ({skipped} left out), {domains} domains. Tested: {tested}. Checked after the switch: {checked}. New certificates: {issued}.",
   "rollupKept": "Coolify's certificate kept while still valid: {kept}.",
   "proxyFiles": {
-    "blocked": "Coolify's proxy serves these from its own files, which Tugra does not carry: {files}. After the switch those hosts would get no answer (or lose their certificate), so the switch does not start. Add the hosts to a Tugra app (and upload a custom certificate there), or delete the file in Coolify's proxy configuration if nothing uses it, then test again.",
+    "blocked": "Coolify's proxy serves these from its own files, which Tugra does not carry: {files}. After the switch those hosts would get no answer (or lose their certificate), so the switch does not start. Add the hosts to a Tugra app (and upload a custom certificate there), or delete the file in Coolify's proxy configuration if nothing uses it, then test again. Never delete coolify.yaml: it is the route of Coolify's own panel. A server that serves Coolify's panel is taken over only after the panel runs elsewhere.",
     "unread": "The files of Coolify's proxy on this server could not be read, so the switch does not start. Check that the server's agent is online, then test again.",
     "catchall503": "Unknown hosts keep getting Coolify's answer (503) after the switch.",
     "catchallRedirect": "Unknown hosts keep being redirected the way Coolify's proxy redirects them after the switch.",
@@ -96,7 +97,7 @@
     "db_spec_unreadable": "What Coolify's container runs for this database (its command and settings) could not be read, so Tugra cannot run it the same. Check that the container runs, then plan again.",
     "db_spec_unaligned": "Tugra could not be set to run this database exactly like Coolify's container (same command and settings). Nothing was changed on the server.",
     "app_runtime_unreadable": "How Coolify's container for this app runs (its command and settings) could not be read, so Tugra cannot run it the same. Check that the container exists, then plan again.",
-    "app_runtime_differs": "Tugra's copy of this app would not run exactly like Coolify's container (named below). Nothing of Coolify's was changed; Coolify keeps running it.",
+    "app_runtime_differs": "Tugra's copy of this app would not run exactly like Coolify's container (named below). Nothing of Coolify's was changed; Coolify keeps running it. If the names include cap-add, security-opt, device or privileged, turn on \"Allow privileged host options\" in the app's settings in Tugra: they are carried only for an app that allows them.",
     "service_member_unmapped": "Coolify runs a container for this service that Tugra's copy of the service has no part for. Add the part to the service first.",
     "service_member_absent": "Tugra's copy of this service has a part Coolify runs no container for. A service is taken over whole or not at all.",
     "service_member_ambiguous": "Coolify runs more than one container for a part of this service.",
@@ -124,7 +125,7 @@
     "database_runtime_differs": "A database did not run exactly like Coolify's once Tugra started it (an option, a limit or a setting differed, named on the database). Everything was put back.",
     "service_not_ready": "A service's containers did not come up ready under Tugra. If this shows after the switch, one container stopped or is not healthy. Give the server back, or check the service.",
     "app_not_ready": "An app with no domain did not come up ready under Tugra after the switch. Everything was put back.",
-    "app_runtime_differs": "An app did not run exactly like Coolify's container once Tugra started it (a setting, a limit, a variable or a name differed, named on the app). Everything was put back.",
+    "app_runtime_differs": "An app did not run exactly like Coolify's container once Tugra started it (a setting, a limit, a variable or a name differed, named on the app). Everything was put back. If the names include cap-add, security-opt, device or privileged, turn on \"Allow privileged host options\" in the app's settings in Tugra: they are carried only for an app that allows them.",
     "service_verify_failed": "A database inside a service did not look the same after Tugra took it over. Everything was put back.",
     "swap_error": "Something went wrong inside the switch. Everything was put back.",
     "swap_interrupted": "The hub restarted while the ports were being handed over. Give the server back to Coolify to put everything as it was.",
@@ -179,6 +180,13 @@
     "badge": "Service",
     "rollup": "{count} services take part ({skipped} left out). Every container up and checked: {ok}.",
     "members": "Containers, in start order",
+    "runtimeNote": "Tugra runs this service from its compose file. What Coolify gave its containers beyond the file (capabilities, limits, extra hosts, Coolify's own variables) is not carried. Once Tugra's containers run, each is read back next to Coolify's and any difference is named here; it does not put the switch back.",
+    "spec": {
+      "same": "Runs like Coolify's",
+      "differs": "Runs differently from Coolify's",
+      "unreadable": "Could not be compared with Coolify's"
+    },
+    "specFlags": "Differs from Coolify's: {flags}. Add it to the service's compose file in Tugra if the service needs it.",
     "member": {
       "ready": {
         "pending": "Checked after the switch",
