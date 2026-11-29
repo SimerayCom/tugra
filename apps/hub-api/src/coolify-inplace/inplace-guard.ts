@@ -159,9 +159,9 @@ export function buildBoxCensusScript(token: string): string {
   const label = (k: string) => `{{index .Config.Labels "${k}"}}`;
   const ctrFmt = [
     `${M.box}|{{.Id}}|{{.Name}}|{{.State.Running}}|{{.Config.Image}}|{{.HostConfig.RestartPolicy.Name}}|${label("coolify.managed")}|${label("coolify.type")}|${label("coolify.pullRequestId")}|${label("traefik.enable")}|{{if index .Config.Labels "caddy_0"}}caddy{{end}}{{"\\n"}}`,
-    `{{range .Mounts}}${M.mount}|{{$.Id}}|{{.Type}}|{{.Name}}|{{.Source}}|{{.RW}}{{"\\n"}}{{end}}`,
+    `{{range .Mounts}}${M.mount}|{{$.Id}}|{{index . "Type"}}|{{index . "Name"}}|{{index . "Source"}}|{{index . "RW"}}{{"\\n"}}{{end}}`,
     `{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}${M.port}|{{$.Id}}|{{.HostPort}}{{"\\n"}}{{end}}{{end}}`,
-    `{{range $n, $s := .NetworkSettings.Networks}}${M.net}|{{$.Id}}|{{$n}}|{{$s.IPAddress}}|{{range $i, $a := $s.Aliases}}{{if $i}},{{end}}{{$a}}{{end}}{{"\\n"}}{{end}}`,
+    `{{range $n, $s := .NetworkSettings.Networks}}${M.net}|{{$.Id}}|{{$n}}|{{index $s "IPAddress"}}|{{range $i, $a := $s.Aliases}}{{if $i}},{{end}}{{$a}}{{end}}{{"\\n"}}{{end}}`,
   ].join("");
   const volFmt = `${M.vol}|{{.Name}}|{{.Mountpoint}}|{{index .Options "device"}}`;
   return [

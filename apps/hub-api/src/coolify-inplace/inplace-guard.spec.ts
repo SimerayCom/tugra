@@ -385,3 +385,13 @@ describe("the census of a box that moves while it is read", () => {
     expect(bad.why).toMatch(/4 fields instead of 11/);
   });
 });
+
+describe("census template on a real daemon", () => {
+  it("reads optional mount and network fields with index (a bind mount has no Name: docker fails the whole template on .Name)", () => {
+    const s = buildBoxCensusScript("abcdef0123456789");
+    expect(s).toContain('{{index . "Name"}}');
+    expect(s).toContain('{{index $s "IPAddress"}}');
+    expect(s).not.toMatch(/range \.Mounts\}\}[^\n]*\{\{\.Name\}\}/);
+    expect(s).not.toContain("join $s.Aliases");
+  });
+});
