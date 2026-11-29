@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.47] - 2026-11-30
+
+- **The run page of an in-place move shows the fix where the failure is.** When its test needs Coolify read again and the run's session ended, the Reconnect button is on the card; when it needs the owner's consent for secret values, the consent card for the run's own session is right there.
+- A failure listed on the campaign page without its detail is said without an empty placeholder.
+
+
 ## [0.1.0-beta.46] - 2026-11-29
 
 - **Test again follows Coolify's latest deploy.** When Coolify redeployed an app since the takeover was planned (a push), the guided run gives the test back and plans again on the containers Coolify runs now, so the test and the switch always use the latest build. The takeover page names the redeploy and asks to plan again.
