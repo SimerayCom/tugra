@@ -4,7 +4,11 @@ import { classifyEnv, hashDiffering } from "./env-integrity";
 const salt = "0".repeat(32);
 const h = (k: string, v: string): string => `${k}=h:${envEntryHash(salt, k, v)}`;
 const rt = (env: Record<string, string>): AppRuntime => ({ spec: { v: 1, image: "i", env: Object.entries(env).map(([k, v]) => h(k, v)) }, aliases: [], imageId: "sha256:" + "a".repeat(64) }) as unknown as AppRuntime;
-const OWN = { hosts: ["tugra_db_cmx080vl90scmmp019pecfhfe"], uuids: ["hap14yfrktu3szwm6r5rugd6", "a12j8ae0gs7orcx8o8cil5yy"] };
+const OWN = {
+  hosts: ["tugra_db_cmx080vl90scmmp019pecfhfe", "tugra_db_cmx0sec00000000000000000a"],
+  uuids: ["hap14yfrktu3szwm6r5rugd6", "a12j8ae0gs7orcx8o8cil5yy", "k60kmns0inotexx30ssmknw0"],
+  owners: { tugra_db_cmx080vl90scmmp019pecfhfe: ["hap14yfrktu3szwm6r5rugd6"], tugra_db_cmx0sec00000000000000000a: ["k60kmns0inotexx30ssmknw0"] },
+};
 
 const SECTION = { DATABASE_URL: "postgres://u:p@k60kmns0inotexx30ssmknw0:5432/section", REDIS_URL: "redis://:p@z8a9f34x7rzukvkqdckbn4y3:6379", JWT: "sec" };
 const YENI = { DATABASE_URL: "postgres://u:p@hap14yfrktu3szwm6r5rugd6:5432/yeni", REDIS_URL: "redis://:p@ws26rmr5nqby960l8s7v0kd4:6379", JWT: "yeni" };
@@ -24,7 +28,14 @@ describe("classifyEnv", () => {
     expect(run({ ...YENI, JWT: "sec" })).toEqual([{ name: "JWT", class: "foreign" }]);
   });
   it("a key remapped to its own Tugra resource is expected", () => {
-    expect(run({ ...YENI, DATABASE_URL: "postgres://u:p@tugra_db_cmx080vl90scmmp019pecfhfe:5432/yeni" })).toEqual([{ name: "DATABASE_URL", class: "expected" }]);
+    const own = "postgres://u:p@tugra_db_cmx080vl90scmmp019pecfhfe:5432/yeni";
+    expect(run({ ...YENI, DATABASE_URL: own }, { exact: new Map([["DATABASE_URL", YENI.DATABASE_URL]]) })).toEqual([{ name: "DATABASE_URL", class: "expected" }]);
+    // without Coolify's own value to compare with, a host is not taken as expected
+    expect(run({ ...YENI, DATABASE_URL: own })).toEqual([{ name: "DATABASE_URL", class: "other" }]);
+  });
+  it("a host of this move's own that Coolify's value for this app does not name (a neighbour's database) is foreign, not expected", () => {
+    const neighbour = "postgres://u:p@tugra_db_cmx0sec00000000000000000a:5432/yeni";
+    expect(run({ ...YENI, DATABASE_URL: neighbour }, { exact: new Map([["DATABASE_URL", YENI.DATABASE_URL]]) })).toEqual([{ name: "DATABASE_URL", class: "foreign" }]);
   });
   it("a key the record lacks is carried-missing; a key that differs for no known reason is other", () => {
     const { REDIS_URL: _drop, ...rest } = YENI;

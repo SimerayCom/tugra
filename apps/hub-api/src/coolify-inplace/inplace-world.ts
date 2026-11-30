@@ -208,9 +208,12 @@ export interface InPlaceWorld {
   /**
    * Apply the import's env remap again, after an app's variables were set back to Coolify's values: undo what is pending and apply the plan, which
    * rewrites a host only to a resource THIS import made (never to another project's). `applied` / `nothing` (the plan had nothing to rewrite, or no
-   * remap was ever applied) / `failed`. OPTIONAL: a world without it leaves the values as Coolify's.
+   * remap was ever applied) / `failed`. `between` runs after the undo and before the plan, once: the undo puts every rewritten variable back to the value
+   * it had when the remap was applied, so what the repair set must be written AFTER it (and is what the new plan is made from). It runs even when no
+   * remap is applied and even when the undo failed to complete; a failure of it is thrown after the plan was applied again. OPTIONAL: a world without it
+   * leaves the values as Coolify's.
    */
-  reapplyEnvRemap?(userId: string, opId: string): Promise<"applied" | "nothing" | "failed">;
+  reapplyEnvRemap?(userId: string, opId: string, between?: () => Promise<void>): Promise<"applied" | "nothing" | "failed">;
   /**
    * An import made before the move carried what Coolify runs (the basic-auth gate, resource limits, published ports, health check, run options,
    * deploy hooks, host-name aliases) lacks it on its apps and databases. Set those, through the run's source session, before anything of Coolify's

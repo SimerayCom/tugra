@@ -31,7 +31,7 @@ import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names"
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
 import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { classifyEnv, hashDiffering } from "./env-integrity";
-import type { OwnScope } from "./env-guard";
+import { isTugraName, namesHost, namesSameResources, ownHostsIn, type OwnScope } from "./env-guard";
 import { buildDbRunSpecReadScript, liveDiff, parseDbRunSpecRead, specFromRead, type DbRunSpec } from "../databases/db-run-spec";
 import { APPENV_MAX_NAMES, appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadScript, carryOf, commitOfImage, envToLearn, newSalt, parseAppEnvValues, parseAppRunRead, secretEnvDiffering, type AppRuntime } from "./app-runtime";
 import { buildDbLoginReadScript, isLoginEngine, loginDiff, loginFromRead, loginOfStored, parseDbLoginRead, type DbLogin, type LoginField } from "../importer/coolify-db-login";
@@ -1525,25 +1525,38 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (!have) return { state: "unreadable" };
     // what belongs to THIS takeover: the Tugra host names of its resources (the remap put them there) and Coolify's uuid of each item
     const own = await this.ownScope(row);
-    const { fetch, kept, foreign } = envToLearn(coolify, have, { salt, carried: carried.map((e) => e.slice(0, e.indexOf("="))), own });
-    const keep = new Set(kept);
+    const { fetch, verify, foreign } = envToLearn(coolify, have, { salt, carried: carried.map((e) => e.slice(0, e.indexOf("="))), own });
+    const keep = new Set<string>();
+    const foreignKeys = new Set(foreign);
     const set: Record<string, string> = {};
-    if (fetch.length > 0) {
-      const vals = await this.run(row.serverId, buildAppEnvValuesScript({ id: ctr.id, name: ctr.name, image: ctr.image }, fetch), (o) => parseAppEnvValues(o, ctr.id, fetch));
+    const ask = [...fetch, ...verify];
+    if (ask.length > 0) {
+      const vals = await this.run(row.serverId, buildAppEnvValuesScript({ id: ctr.id, name: ctr.name, image: ctr.image }, ask), (o) => parseAppEnvValues(o, ctr.id, ask));
       if (!vals) return { state: "unreadable" };
-      for (const k of fetch) {
+      for (const k of ask) {
         const cv = vals.get(k);
         if (cv === undefined) return { state: "unreadable" };
         if (have[k] === cv) continue;
-        set[k] = cv;
+        if (!verify.includes(k)) {
+          set[k] = cv;
+        } else if (namesSameResources(cv, have[k], own)) {
+          // the remap put this app's own Tugra resource there: the one allowed change
+          keep.add(k);
+        } else if (ownHostsIn(have[k], own.hosts).some(isTugraName)) {
+          // it names a resource of this move that Coolify's value for THIS app does not: a neighbour's, never kept
+          foreignKeys.add(k);
+        } else {
+          set[k] = cv;
+        }
       }
+      vals.clear();
     }
     const keptBefore = JSON.stringify(item.envKept ?? []);
     item.envKept = [...keep].sort().slice(0, 40);
     if (item.envKept.length === 0) delete item.envKept;
     const keptChanged = JSON.stringify(item.envKept ?? []) !== keptBefore;
     // a value that names another project's resource is never kept and never read over: the item is refused by those names, the owner repairs it
-    const foreignNames = [...foreign].sort().slice(0, 20);
+    const foreignNames = [...foreignKeys].sort().slice(0, 20);
     const blocked: AppRuntimeResult | null = foreignNames.length > 0 ? { state: "unaligned", foreign: true, flags: foreignNames.map((k) => `env:${k}`) } : null;
     if (blocked) await this.audit.log({ actor: userId, action: "coolify.takeover.env_foreign", target: row.id, meta: { app: item.name, keys: foreignNames } });
     const names = Object.keys(set).sort();
@@ -1618,15 +1631,20 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   private async ownScope(row: Row): Promise<OwnScope> {
     const items = this.itemsOf(row);
     const hosts = new Set<string>();
+    const owners: Record<string, string[]> = {};
+    const own = (host: string, uuid: string): void => {
+      hosts.add(host);
+      if (uuid.length > 0) owners[host.toLowerCase()] = [...new Set([...(owners[host.toLowerCase()] ?? []), uuid])];
+    };
     for (const i of items) {
       if (!i.appId) continue;
-      hosts.add(i.kind === "database" ? dbContainerName({ id: i.appId }) : containerName({ id: i.appId }));
+      own(i.kind === "database" ? dbContainerName({ id: i.appId }) : containerName({ id: i.appId }), i.uuid);
       if (i.kind === "service") {
         const rows = [...(i.networksWanted ?? []), ...(((await this.world.service(i.appId).catch(() => null))?.networks ?? []) as ComposeNetworkRow[])];
-        for (const r of rows) for (const a of r.aliases) hosts.add(a);
+        for (const r of rows) for (const a of r.aliases) own(a, i.uuid);
       }
     }
-    return { hosts: [...hosts], uuids: [...new Set(items.map((i) => i.uuid).filter((u) => u.length >= 8))] };
+    return { hosts: [...hosts], uuids: [...new Set(items.map((i) => i.uuid).filter((u) => u.length >= 8))], owners };
   }
 
   /**
@@ -1659,8 +1677,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const c = a.container as NonNullable<TakeoverItem["container"]>;
       const exact = new Map<string, string>();
       let readable = true;
-      // a value docker prints quoted or escaped (a quote, a backslash, a non-ASCII character) is one the hash cannot judge: only those are read, exactly
-      const differing = hashDiffering(coolify, have, salt).filter((k) => /["\\]|[^\x20-\x7e]/.test(have[k]));
+      // a value docker prints quoted or escaped (a quote, a backslash, a non-ASCII character) is one the hash cannot judge, and one that names a host of this move
+      // is judged against Coolify's own value (it must name the same resource): only those are read, exactly
+      const differing = hashDiffering(coolify, have, salt).filter((k) => /["\\]|[^\x20-\x7e]/.test(have[k]) || namesHost(have[k], scope.hosts));
       for (let n = 0; n < differing.length && readable; n += APPENV_MAX_NAMES) {
         const names = differing.slice(n, n + APPENV_MAX_NAMES);
         const vals = await this.run(row.serverId, buildAppEnvValuesScript({ id: c.id, name: c.name, image: c.image }, names), (o) => parseAppEnvValues(o, c.id, names));
@@ -1691,15 +1710,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (const f of found) {
       const bad = f.keys.filter((k) => k.class === "foreign");
       const item = items.find((i) => i.itemRef === f.itemRef);
-      if (!item || bad.length === 0) continue;
+      // an app the read could not judge is never a pass: it stays out of the switch by name until the next test reads it
+      const unread = f.state === "unreadable";
+      if (!item || (bad.length === 0 && !unread)) continue;
       const names = bad.map((k) => k.name).sort().slice(0, 20);
       if (item.startedAt) await this.world.stopApp(userId, item.appId).catch(() => undefined);
       delete item.startedAt;
       delete item.readyAt;
-      item.spec = { state: "differs", flags: names.map((k) => `env:${k}`) };
+      item.spec = unread ? { state: "unreadable" } : { state: "differs", flags: names.map((k) => `env:${k}`) };
       item.state = "skipped";
-      item.issues = [...new Set([...item.issues, "env_foreign_host" as const])];
-      await this.audit.log({ actor: userId, action: "coolify.takeover.env_foreign", target: row.id, meta: { app: item.name, keys: names } });
+      item.issues = [...new Set([...item.issues, unread ? ("app_runtime_unreadable" as const) : ("env_foreign_host" as const)])];
+      if (!unread) await this.audit.log({ actor: userId, action: "coolify.takeover.env_foreign", target: row.id, meta: { app: item.name, keys: names } });
     }
   }
 
@@ -1745,12 +1766,21 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (!vals || names.some((k) => !vals.has(k))) throw unprocessable("takeover_env_unreadable");
         const set: Record<string, string> = Object.fromEntries(names.map((k) => [k, vals.get(k) as string]));
         vals.clear();
-        const res = (await this.world.carryAppEnv?.(userId, item.appId, set).catch(() => "refused" as const)) ?? "refused";
+        // The remap's undo puts every variable it rewrote back to the value it had when it was applied (the wrong one too), so the values are written
+        // AFTER the undo and BEFORE the plan is made again: the plan then rewrites a host only to a resource of this import, from Coolify's own values.
+        let res: "set" | "same" | "refused" = "refused";
+        const carry = async (): Promise<void> => {
+          res = (await this.world.carryAppEnv?.(userId, item.appId, set).catch(() => "refused" as const)) ?? "refused";
+        };
+        let again: "applied" | "nothing" | "failed";
+        try {
+          again = this.world.reapplyEnvRemap ? await this.world.reapplyEnvRemap(userId, this.planOf(row).opId, carry) : (await carry(), "nothing");
+        } catch {
+          again = "failed";
+        }
         for (const k of names) delete set[k];
         if (res === "refused") throw unprocessable("takeover_env_repair_failed");
         await this.audit.log({ actor: userId, action: "coolify.takeover.env_repaired", target: row.id, meta: { app: item.name, keys: names } });
-        // the values are Coolify's own now: the env remap puts this import's own Tugra hosts back (it never names another project's resource)
-        const again = (await this.world.reapplyEnvRemap?.(userId, this.planOf(row).opId).catch(() => "failed" as const)) ?? "nothing";
         if (again === "failed") throw unprocessable("takeover_env_repair_failed");
       }
       const after = (await this.integrityOf(row, items, new Set([itemRef])))[0];

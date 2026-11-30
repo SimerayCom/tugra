@@ -284,8 +284,10 @@ export class InPlaceWorldService implements InPlaceWorld {
     }
   }
 
-  async reapplyEnvRemap(userId: string, opId: string): Promise<"applied" | "nothing" | "failed"> {
-    return this.importer ? this.importer.remapEnvReapply(userId, opId) : "nothing";
+  async reapplyEnvRemap(userId: string, opId: string, between?: () => Promise<void>): Promise<"applied" | "nothing" | "failed"> {
+    if (this.importer) return this.importer.remapEnvReapply(userId, opId, between);
+    await between?.();
+    return "nothing";
   }
 
   async carryBackfill(userId: string, runId: string, opId: string): Promise<CarryResult> {

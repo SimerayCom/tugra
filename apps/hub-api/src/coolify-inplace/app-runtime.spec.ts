@@ -213,7 +213,7 @@ describe("Coolify's own runtime variables", () => {
     const h = (k: string, v: string): string => `${k}=h:${envEntryHash(salt, k, v)}`;
     const coolify = { spec: { v: 1, image: "i", env: [h("PORT", "8080"), h("HOST", "0.0.0.0"), h("COOLIFY_FQDN", "x"), h("COOLIFY_CONTAINER_NAME", "n"), h("DATABASE_URL", "postgres://pguuid/db"), h("HOSTNAME", "abc")] }, aliases: [] } as unknown as Parameters<typeof envToLearn>[0];
     const r = envToLearn(coolify, { PORT: "8080", DATABASE_URL: "postgres://tugra_db_db1/db" }, { salt, carried: ["COOLIFY_CONTAINER_NAME"], own: { hosts: ["tugra_db_db1"], uuids: ["pguuid"] } });
-    expect(r).toEqual({ fetch: ["HOST", "COOLIFY_FQDN"], kept: ["DATABASE_URL"], foreign: [] });
+    expect(r).toEqual({ fetch: ["HOST", "COOLIFY_FQDN"], verify: ["DATABASE_URL"], foreign: [] });
   });
 
   describe("a changed value is kept only when it names this takeover's own Tugra resource", () => {
@@ -225,24 +225,32 @@ describe("Coolify's own runtime variables", () => {
     it("another project's database host is foreign: never kept, never fetched", () => {
       const c = coolify([h("DATABASE_URL", "postgres://u:p@hap14yfrktu3szwm6r5rugd6:5432/db"), h("REDIS_URL", "redis://:p@ws26rmr5nqby960l8s7v0kd4:6379")]);
       const have = { DATABASE_URL: "postgres://u:p@k60kmns0inotexx30ssmknw0:5432/db", REDIS_URL: "redis://:p@z8a9f34x7rzukvkqdckbn4y3:6379" };
-      expect(envToLearn(c, have, { salt, carried: [], own: OWN })).toEqual({ fetch: [], kept: [], foreign: ["DATABASE_URL", "REDIS_URL"] });
+      expect(envToLearn(c, have, { salt, carried: [], own: OWN })).toEqual({ fetch: [], verify: [], foreign: ["DATABASE_URL", "REDIS_URL"] });
     });
     it("a value that names no resource of this takeover is carried from Coolify's container, even when Coolify's holds an old token the record's lacks", () => {
       const c = coolify([h("REDIS_URL", "redis://hap14yfrktu3szwm6r5rugd6:6379")]);
-      expect(envToLearn(c, { REDIS_URL: "redis://section-redis.internal:6379" }, { salt, carried: [], own: OWN })).toEqual({ fetch: ["REDIS_URL"], kept: [], foreign: [] });
+      expect(envToLearn(c, { REDIS_URL: "redis://section-redis.internal:6379" }, { salt, carried: [], own: OWN })).toEqual({ fetch: ["REDIS_URL"], verify: [], foreign: [] });
     });
     it("a value that names an own host and another project's host is foreign", () => {
       const c = coolify([h("URLS", "a")]);
       expect(envToLearn(c, { URLS: "mongodb://u:p@tugra_db_cmx080vl90scmmp019pecfhfe:27017,k60kmns0inotexx30ssmknw0:27017/d" }, { salt, carried: [], own: OWN }).foreign).toEqual(["URLS"]);
     });
-    it("another Tugra resource's container name is foreign too; an own one is kept", () => {
+    it("another Tugra resource's container name is foreign too; an own one is only a candidate, kept when Coolify's own value names the same resource", () => {
       const c = coolify([h("A", "x"), h("B", "x")]);
       const r = envToLearn(c, { A: "postgres://tugra_db_cmx999zzzzzzzzzzzzzzzzzzz:5432/d", B: "postgres://u@tugra_db_cmx080vl90scmmp019pecfhfe:5432/d" }, { salt, carried: [], own: OWN });
-      expect(r).toEqual({ fetch: [], kept: ["B"], foreign: ["A"] });
+      expect(r).toEqual({ fetch: [], verify: ["B"], foreign: ["A"] });
+    });
+    it("a candidate is never silently dropped by the cap on one read: what does not fit is foreign", () => {
+      const keys = Array.from({ length: 62 }, (_, n) => `K${n}`);
+      const c = coolify(keys.map((k) => h(k, "x")));
+      const have = Object.fromEntries(keys.map((k) => [k, "postgres://u@tugra_db_cmx080vl90scmmp019pecfhfe:5432/d"]));
+      const r = envToLearn(c, have, { salt, carried: [], own: OWN });
+      expect(r.verify).toHaveLength(60);
+      expect(r.foreign).toEqual(["K60", "K61"]);
     });
     it("a host name is matched whole: a value that merely contains an own host name inside a longer name is not kept", () => {
       const c = coolify([h("A", "x")]);
-      expect(envToLearn(c, { A: "postgres://u@xtugra_db_cmx080vl90scmmp019pecfhfe-other:5432/d" }, { salt, carried: [], own: OWN })).toEqual({ fetch: ["A"], kept: [], foreign: [] });
+      expect(envToLearn(c, { A: "postgres://u@xtugra_db_cmx080vl90scmmp019pecfhfe-other:5432/d" }, { salt, carried: [], own: OWN })).toEqual({ fetch: ["A"], verify: [], foreign: [] });
     });
   });
 

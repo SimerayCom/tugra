@@ -349,17 +349,19 @@ export const ENV_NEVER = new Set(["HOSTNAME", "HOME", "PATH", "TERM"]);
  * Which of Coolify's container variables Tugra's app record has to learn: Coolify's `env` entries (salted hashes, from the run read) that the record
  * does not have (`absent`) or has with another value (`differs`, by the hash of the value the hub knows itself; a value the hash cannot judge, such as
  * one with a quote, is fetched and compared exactly). Names only. A name the carry already brings (a recorded `carry.env`) is left to it. A value the
- * record has that names a host of THIS takeover's own Tugra resources (the env remap rewrote a database or service host there) is the one allowed
- * change, `kept`; one that names a host of another resource (another project's database, a Coolify uuid no item of the move owns) is `foreign`: never
- * kept and never read over, the caller blocks and names it. Every other differing name is fetched and carried from Coolify's container.
+ * record has that names a host of THIS takeover's own Tugra resources (the env remap rewrote a database or service host there) is only a candidate
+ * (`verify`): the caller reads Coolify's own value and keeps it only when that value names the same resource ({@link namesSameResources}), since a
+ * value that names a NEIGHBOUR's resource of the same move is as foreign as another project's. One that names a host of another resource (another
+ * project's database, a Coolify uuid no item of the move owns) is `foreign`: never kept and never read over, the caller blocks and names it. Every
+ * other differing name is fetched and carried from Coolify's container.
  */
 export function envToLearn(
   coolify: AppRuntime,
   tugraEnv: Readonly<Record<string, string>>,
   opts: { salt: string; carried: readonly string[]; own: OwnScope },
-): { fetch: string[]; kept: string[]; foreign: string[] } {
+): { fetch: string[]; verify: string[]; foreign: string[] } {
   const fetch: string[] = [];
-  const kept: string[] = [];
+  const verify: string[] = [];
   const foreign: string[] = [];
   const carried = new Set(opts.carried);
   for (const e of coolify.spec.env) {
@@ -374,10 +376,12 @@ export function envToLearn(
       continue;
     }
     if (tv !== undefined && namesHost(tv, opts.own.hosts)) {
-      kept.push(k);
+      verify.push(k);
       continue;
     }
     fetch.push(k);
   }
-  return { fetch: fetch.slice(0, APPENV_MAX_NAMES), kept, foreign };
+  // one read asks for at most APPENV_MAX_NAMES names; a name that does not fit is never taken as verified
+  const room = Math.max(0, APPENV_MAX_NAMES - Math.min(fetch.length, APPENV_MAX_NAMES));
+  return { fetch: fetch.slice(0, APPENV_MAX_NAMES), verify: verify.slice(0, room), foreign: [...foreign, ...verify.slice(room)] };
 }

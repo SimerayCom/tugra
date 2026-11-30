@@ -1866,18 +1866,32 @@ export class ImportExecutorService {
    * databases, services and apps this import made. `nothing` = no remap is applied (or the plan has nothing to rewrite): nothing changed. `failed` =
    * the undo or the apply did not complete (a retry continues from the record).
    */
-  async remapEnvReapply(userId: string, opId: string): Promise<"applied" | "nothing" | "failed"> {
-    if (!hasPendingRemap(await this.freshMeta(opId))) return "nothing";
-    const undone = await this.remapEnvUndo(userId, opId);
-    if (!undone.undone) return "failed";
-    try {
-      const plan = await this.remapEnvPlan(userId, opId);
-      await this.remapEnvApply(userId, opId, plan.planHash);
-      return "applied";
-    } catch (e) {
-      // a plan with nothing to rewrite is not a failure (the apps need no change); anything else leaves the repair pending
-      return e instanceof ConflictException && /nothing to apply/.test(e.message) ? "nothing" : "failed";
+  async remapEnvReapply(userId: string, opId: string, between?: () => Promise<void>): Promise<"applied" | "nothing" | "failed"> {
+    if (!hasPendingRemap(await this.freshMeta(opId))) {
+      await between?.();
+      return "nothing";
     }
+    const undone = (await this.remapEnvUndo(userId, opId)).undone;
+    // after the undo (it puts every rewritten variable back to the value it had at the apply: the wrong one too) and before the plan, which reads the values as they are then
+    let failure: unknown = null;
+    try {
+      await between?.();
+    } catch (e) {
+      failure = e;
+    }
+    let res: "applied" | "nothing" | "failed" = "failed";
+    if (undone) {
+      try {
+        const plan = await this.remapEnvPlan(userId, opId);
+        await this.remapEnvApply(userId, opId, plan.planHash);
+        res = "applied";
+      } catch (e) {
+        // a plan with nothing to rewrite is not a failure (the apps need no change); anything else leaves the repair pending
+        res = e instanceof ConflictException && /nothing to apply/.test(e.message) ? "nothing" : "failed";
+      }
+    }
+    if (failure !== null) throw failure;
+    return res;
   }
 
   /**

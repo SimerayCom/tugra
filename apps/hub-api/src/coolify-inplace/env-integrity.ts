@@ -4,7 +4,7 @@
  */
 import { ENV_NEVER, KEY_RE, envEntryHash, type AppRuntime } from "./app-runtime";
 import { CARRY_ENV_NAMES } from "../deploy/run-carry";
-import { foreignHostsIn, namesHost, type OwnScope } from "./env-guard";
+import { foreignHostsIn, isTugraName, namesHost, namesSameResources, ownHostsIn, type OwnScope } from "./env-guard";
 import type { EnvIntegrityClass, EnvIntegrityKey } from "@tugra/shared";
 
 /** The keys of Coolify's container the app's record is judged on: its own variables, not the ones the run itself decides or the carry brings. */
@@ -38,7 +38,7 @@ export interface ClassifyInput {
   /** The OTHER apps' Coolify containers on the same box, read with the same salt. */
   others: readonly AppRuntime[];
   scope: OwnScope;
-  /** The exact value of Coolify's container for the names {@link hashDiffering} listed (read in memory): a hash that only the quoting made differ is not a difference. */
+  /** The exact value of Coolify's container for the names {@link hashDiffering} listed (read in memory; at least those with a quote and those naming an own host): a hash that only the quoting made differ is not a difference, and a host is judged against it. */
   exact: ReadonlyMap<string, string>;
   skip?: ReadonlySet<string>;
 }
@@ -68,8 +68,12 @@ export function classifyEnv(i: ClassifyInput): EnvIntegrityKey[] {
     const cv = i.exact.get(k);
     if (cv !== undefined && cv === tv) continue;
     if (foreignHostsIn(k, tv, i.scope).length > 0 || equalsOther(k, tv, i.salt, i.others)) add(k, "foreign");
-    else if (namesHost(tv, i.scope.hosts)) add(k, "expected");
-    else add(k, "other");
+    else if (namesHost(tv, i.scope.hosts)) {
+      // a host of this move's own: expected only when Coolify's own value for THIS app names the same resource; one it does not name is a neighbour's
+      if (cv !== undefined && namesSameResources(cv, tv, i.scope)) add(k, "expected");
+      else if (cv !== undefined && ownHostsIn(tv, i.scope.hosts).some(isTugraName)) add(k, "foreign");
+      else add(k, "other");
+    } else add(k, "other");
   }
   for (const k of Object.keys(i.tugra)) if (!seen.has(k) && judged(k, skip) && equalsOther(k, i.tugra[k], i.salt, i.others)) add(k, "foreign");
   return out.sort((a, b) => a.name.localeCompare(b.name));

@@ -1246,8 +1246,12 @@ export class Box implements InPlaceWorld {
   /** The ops the import's env remap was applied again for, and whether it fails. The fake rewrites the Coolify uuid of each database of the box to its Tugra host in every app record (the host-only change the real remap makes). */
   remapCalls: string[] = [];
   failRemap = false;
-  async reapplyEnvRemap(_u: string, opId: string): Promise<"applied" | "nothing" | "failed"> {
+  /** What the remap's undo puts back per app (the value each rewritten variable had when the remap was applied: the wrong one too), before `between` runs. */
+  remapPrior = new Map<string, Record<string, string>>();
+  async reapplyEnvRemap(_u: string, opId: string, between?: () => Promise<void>): Promise<"applied" | "nothing" | "failed"> {
     this.remapCalls.push(opId);
+    for (const [appId, prior] of this.remapPrior) this.appEnv.set(appId, { ...(this.appEnv.get(appId) ?? {}), ...prior });
+    await between?.();
     if (this.failRemap) return "failed";
     let n = 0;
     for (const rec of this.appEnv.values()) {
