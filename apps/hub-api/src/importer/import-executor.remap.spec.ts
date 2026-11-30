@@ -556,6 +556,19 @@ describe("a database created with the login it HAS at the source is only ever mo
     expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "import.db_login_aligned", meta: expect.objectContaining({ databaseId: "db-1", remapRepaired: true, staleApps: 0 }) }));
   });
 
+  it("an app whose variables were set back to the source's values gets the remap applied again, only to this import's own databases; with no remap applied nothing happens", async () => {
+    const h = harness();
+    expect(await h.svc.remapEnvReapply("user-1", "op-1")).toBe("nothing");
+    expect(h.apps.setEnv).not.toHaveBeenCalled();
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    // the owner's repair put the source's own value back (the Coolify host of THIS import's database), and a foreign host stays as it is
+    h.envById.set("app-1", { ...h.envById.get("app-1")!, DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb`, FOREIGN_URL: "postgres://x:y@k60kmns0inotexx30ssmknw0:5432/other" });
+    expect(await h.svc.remapEnvReapply("user-1", "op-1")).toBe("applied");
+    expect(h.envById.get("app-1")!.DATABASE_URL).toContain("@tugra_db_1:5432/");
+    expect(h.envById.get("app-1")!.FOREIGN_URL).toBe("postgres://x:y@k60kmns0inotexx30ssmknw0:5432/other");
+  });
+
   it("is idempotent: the same login again, with the apps in order, writes nothing", async () => {
     const h = harness();
     const plan = await h.svc.remapEnvPlan("user-1", "op-1");

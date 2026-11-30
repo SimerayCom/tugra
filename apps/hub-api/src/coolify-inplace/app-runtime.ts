@@ -11,6 +11,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { HOST_TEMPLATE, specDiff, specFromRead, type DbRunSpec, type SpecNameTarget, type SpecRead, type SpecTarget } from "../databases/db-run-spec";
 import { CARRY_ENV_NAMES, type AppRunCarry } from "../deploy/run-carry";
+import { foreignHostsIn, namesHost, type OwnScope } from "./env-guard";
 
 export const APPRUN_MARK = "TUGRA_IP_APPRUN";
 
@@ -18,7 +19,7 @@ const REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const SALT_RE = /^[0-9a-f]{32}$/;
-const KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
+export const KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/;
 const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const MAX_BYTES = 128 * 1024;
 
@@ -342,21 +343,24 @@ export function secretEnvDiffering(coolify: AppRuntime, tugraEnv: Readonly<Recor
 }
 
 /** Variable names that are never carried: the ones the run itself decides for every container (docker's own and Tugra's). */
-const ENV_NEVER = new Set(["HOSTNAME", "HOME", "PATH", "TERM"]);
+export const ENV_NEVER = new Set(["HOSTNAME", "HOME", "PATH", "TERM"]);
 
 /**
  * Which of Coolify's container variables Tugra's app record has to learn: Coolify's `env` entries (salted hashes, from the run read) that the record
  * does not have (`absent`) or has with another value (`differs`, by the hash of the value the hub knows itself; a value the hash cannot judge, such as
- * one with a quote, is fetched and compared exactly). Names only. A name the carry already brings (a recorded `carry.env`) is left to it, and one whose
- * value in the record already holds a Tugra container's name (the env remap rewrote a database host there) is the one allowed change, kept.
+ * one with a quote, is fetched and compared exactly). Names only. A name the carry already brings (a recorded `carry.env`) is left to it. A value the
+ * record has that names a host of THIS takeover's own Tugra resources (the env remap rewrote a database or service host there) is the one allowed
+ * change, `kept`; one that names a host of another resource (another project's database, a Coolify uuid no item of the move owns) is `foreign`: never
+ * kept and never read over, the caller blocks and names it. Every other differing name is fetched and carried from Coolify's container.
  */
 export function envToLearn(
   coolify: AppRuntime,
   tugraEnv: Readonly<Record<string, string>>,
-  opts: { salt: string; carried: readonly string[]; tugraHosts: readonly string[] },
-): { fetch: string[]; kept: string[] } {
+  opts: { salt: string; carried: readonly string[]; own: OwnScope },
+): { fetch: string[]; kept: string[]; foreign: string[] } {
   const fetch: string[] = [];
   const kept: string[] = [];
+  const foreign: string[] = [];
   const carried = new Set(opts.carried);
   for (const e of coolify.spec.env) {
     const eq = e.indexOf("=");
@@ -365,11 +369,15 @@ export function envToLearn(
     if (!KEY_RE.test(k) || ENV_NEVER.has(k) || carried.has(k)) continue;
     const tv = Object.prototype.hasOwnProperty.call(tugraEnv, k) ? tugraEnv[k] : undefined;
     if (tv !== undefined && envEntryHash(opts.salt, k, tv) === h) continue;
-    if (tv !== undefined && opts.tugraHosts.some((x) => x && tv.includes(x))) {
+    if (tv !== undefined && foreignHostsIn(k, tv, opts.own).length > 0) {
+      foreign.push(k);
+      continue;
+    }
+    if (tv !== undefined && namesHost(tv, opts.own.hosts)) {
       kept.push(k);
       continue;
     }
     fetch.push(k);
   }
-  return { fetch: fetch.slice(0, APPENV_MAX_NAMES), kept };
+  return { fetch: fetch.slice(0, APPENV_MAX_NAMES), kept, foreign };
 }

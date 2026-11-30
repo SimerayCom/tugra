@@ -7,7 +7,7 @@ import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { CoolifyInPlaceService } from "./coolify-inplace.service";
-import { GiveBackSchema, ListQuerySchema, PlanSchema, SwapSchema, type GiveBackInput, type ListQuery, type PlanInput, type SwapInput } from "./dto";
+import { EnvRepairSchema, GiveBackSchema, ListQuerySchema, PlanSchema, SwapSchema, type EnvRepairInput, type GiveBackInput, type ListQuery, type PlanInput, type SwapInput } from "./dto";
 
 /**
  * Take a server over in place: plan, test (Tugra's proxy with no published port), swap the ports, verify with new certificates, give back to
@@ -65,6 +65,17 @@ export class CoolifyInPlaceController {
   @RequireScopes("write", "deploy")
   verify(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.inplace.verify(user.userId, id);
+  }
+
+  /**
+   * Repair the environment of one app: every variable that names another project's resource (or differs for no reason) is set back to the value of the
+   * app's own Coolify container, the import's env remap is applied again for this import's own resources, and the check reads the app again. Names only.
+   */
+  @Post(":id/env-repair")
+  @HttpCode(200)
+  @RequireScopes("write", "deploy")
+  envRepair(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(EnvRepairSchema)) body: EnvRepairInput) {
+    return this.inplace.envRepair(user.userId, id, body.itemRef);
   }
 
   /** One click back to Coolify. Needs the server's name typed. */

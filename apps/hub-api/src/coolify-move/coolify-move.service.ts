@@ -9,6 +9,8 @@ import {
   type CleanupView,
   type CoolifyHostGrantView,
   type CoolifySshRunView,
+  type EnvIntegrityCampaignReport,
+  type EnvIntegrityReport,
   type MoveOffCampaignRow,
   type MoveOffGrantState,
   type MoveOffHub,
@@ -345,6 +347,28 @@ export class CoolifyMoveService {
   async campaignStatus(userId: string, teamId: string, id?: string): Promise<{ campaigns: CampaignView[] } | { campaign: CampaignView }> {
     if (id) return { campaign: await this.campaigns.get(userId, id) };
     return { campaigns: await this.campaigns.list(userId, teamId) };
+  }
+
+  /**
+   * The environment integrity of one server's imported apps, or of every in-place server of a campaign: each app's variables against its own Coolify
+   * container, classified. Read-only on the boxes; a team owner or admin; names and classes only.
+   */
+  async envIntegrity(userId: string, q: { serverId?: string; campaignId?: string }): Promise<EnvIntegrityReport | EnvIntegrityCampaignReport> {
+    if (q.serverId) {
+      await this.access.requireRole(userId, await this.teamOfServer(q.serverId), READ_ROLES);
+      return this.inplace.envIntegrity(userId, q.serverId);
+    }
+    const campaign = await this.campaigns.get(userId, q.campaignId as string);
+    const serverIds = [...new Set(campaign.plan.filter((p) => p.kind === "in-place" && !p.skipped).map((p) => p.targetServerId))];
+    const servers: EnvIntegrityReport[] = [];
+    for (const serverId of serverIds) servers.push(await this.inplace.envIntegrity(userId, serverId));
+    return {
+      campaignId: campaign.id,
+      servers,
+      foreign: servers.reduce((n, s) => n + s.foreign, 0),
+      other: servers.reduce((n, s) => n + s.other, 0),
+      unreadable: servers.reduce((n, s) => n + s.unreadable, 0),
+    };
   }
 
   async cleanupStatus(userId: string, serverId: string): Promise<{ serverId: string; cleanup: CleanupView | null }> {

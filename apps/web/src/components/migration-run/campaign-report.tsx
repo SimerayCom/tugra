@@ -17,6 +17,7 @@ import { SkeletonTable } from "../skeleton";
 import { Badge, BackLink, Btn, EmptyState, SectionCard } from "../ui";
 import { useToast } from "../toast";
 import { NeedsYouList, WaveRow, runName } from "./campaign-progress";
+import { EnvIntegrityFleet } from "../coolify-inplace/env-integrity";
 import { TypedConfirmDialog } from "./typed-confirm";
 import { runQueryKey } from "./use-run-actions";
 
@@ -286,6 +287,10 @@ export function CampaignReport({ campaign }: { campaign: string }) {
               ))}
             </ul>
           </SectionCard>
+
+          {views.filter((v) => v.plan.some((p) => p.kind === "in-place" && !p.skipped)).map((v) => (
+            <EnvIntegrityFleet key={v.id} campaignId={v.id} />
+          ))}
 
           {!allInPlace && (
             <SectionCard title={t("migrationRun.campaign.summaryTitle")} style={{ marginBottom: 0 }}>

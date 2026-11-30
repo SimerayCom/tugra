@@ -57,7 +57,7 @@ function make(fx: Fx = {}) {
   const takeover = { list: jest.fn().mockResolvedValue([]) };
   const grants = { list: jest.fn().mockResolvedValue([]) };
   const ssh = { latestRun: jest.fn().mockResolvedValue(null), getRun: jest.fn() };
-  const inplace = { list: jest.fn().mockResolvedValue([]) };
+  const inplace = { list: jest.fn().mockResolvedValue([]), envIntegrity: jest.fn() };
   const campaigns = { list: jest.fn().mockResolvedValue([]), get: jest.fn() };
   const cleanup = { latest: jest.fn().mockResolvedValue(null) };
   const moves = { list: jest.fn().mockResolvedValue([]), get: jest.fn() };
@@ -416,6 +416,35 @@ describe("CoolifyMoveService status reads", () => {
     expect(await m.svc.campaignStatus("u1", "t1")).toEqual({ campaigns: [{ id: "c1" }] });
     expect(await m.svc.campaignStatus("u1", "t1", "c1")).toEqual({ campaign: { id: "c1" } });
     expect(m.campaigns.get).toHaveBeenCalledWith("u1", "c1");
+  });
+
+  it("envIntegrity reads one server (role-checked on its team) or every in-place server of a campaign, once each, and adds the counts up", async () => {
+    const m = make();
+    m.prisma.server.findUnique.mockResolvedValue({ teamId: "t1" });
+    m.inplace.envIntegrity.mockImplementation(async (_u: string, serverId: string) => ({ serverId, takeoverId: `tk-${serverId}`, readAt: "x", apps: [], foreign: serverId === "s1" ? 2 : 1, other: 0, unreadable: serverId === "s2" ? 1 : 0 }));
+    expect(await m.svc.envIntegrity("u1", { serverId: "s1" })).toMatchObject({ serverId: "s1", foreign: 2 });
+    expect(m.access.requireRole).toHaveBeenCalledWith("u1", "t1", expect.anything());
+    m.campaigns.get.mockResolvedValue({
+      id: "c1",
+      plan: [
+        { kind: "in-place", targetServerId: "s1" },
+        { kind: "in-place", targetServerId: "s2" },
+        { kind: "in-place", targetServerId: "s2" },
+        { kind: "other-server", targetServerId: "s3" },
+        { kind: "in-place", targetServerId: "s4", skipped: true },
+      ],
+    });
+    const r = (await m.svc.envIntegrity("u1", { campaignId: "c1" })) as { campaignId: string; servers: Array<{ serverId: string }>; foreign: number; unreadable: number };
+    expect(r.campaignId).toBe("c1");
+    expect(r.servers.map((s) => s.serverId)).toEqual(["s1", "s2"]);
+    expect(r).toMatchObject({ foreign: 3, other: 0, unreadable: 1 });
+  });
+
+  it("an envIntegrity of a server of a team the caller cannot read is refused before anything is read", async () => {
+    const m = make({ role: null });
+    m.prisma.server.findUnique.mockResolvedValue({ teamId: "t1" });
+    await expect(m.svc.envIntegrity("u1", { serverId: "s1" })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(m.inplace.envIntegrity).not.toHaveBeenCalled();
   });
 
   it("cleanupStatus returns the newest checklist or null", async () => {

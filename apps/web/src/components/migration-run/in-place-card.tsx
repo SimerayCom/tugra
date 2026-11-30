@@ -13,6 +13,7 @@ import { APP_STATE_KEY, OUTCOME_KEY, appStateOf, appStateTone, domainEvidence, i
 import type { MigrationRunView } from "../../lib/types";
 import { CoolifySide } from "../coolify-inplace/coolify-side";
 import { exactImageText } from "../coolify-inplace/exact-image-text";
+import { EnvIntegrityPanel } from "../coolify-inplace/env-integrity";
 
 const POLL_MS = 5000;
 /** More apps than this fold behind "Show all N" so a big server does not make a long page. */
@@ -142,6 +143,7 @@ export function InPlaceCard({ run, state }: { run: MigrationRunView; state: Retu
   const rows = view ? rowsOf(view) : [];
   const shown = all ? rows : rows.slice(0, FOLDED_ROWS);
   return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
     <SectionCard title={t("inPlaceRun.appsTitle")} right={view && view.status === "FAILED" ? <Badge tone="danger">{t(`coolifyInPlace.status.${view.status}`)}</Badge> : null} style={{ marginBottom: 0 }}>
       {state.isLoading && <p role="status" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)" }}>{t("inPlaceRun.loading")}</p>}
       {state.isError && <p role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)" }}>{t("inPlaceRun.unreadable")}</p>}
@@ -163,5 +165,7 @@ export function InPlaceCard({ run, state }: { run: MigrationRunView; state: Retu
         </div>
       )}
     </SectionCard>
+    {view && rows.length > 0 && <EnvIntegrityPanel serverId={run.targetServerId} />}
+    </div>
   );
 }

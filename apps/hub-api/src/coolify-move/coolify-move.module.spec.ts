@@ -44,9 +44,9 @@ describe("CoolifyMoveModule", () => {
     expect(Reflect.getMetadata("exports", CoolifyMoveModule)).toContain(CoolifyMoveService);
   });
 
-  it("the controller only reads: one GET route, no write route, no body", () => {
+  it("the controller only reads: two GET routes, no write route, no body", () => {
     const src = readFileSync(join(__dirname, "coolify-move.controller.ts"), "utf8");
-    expect([...src.matchAll(/@(Get|Post|Put|Patch|Delete)\(/g)].map((m) => m[1])).toEqual(["Get"]);
+    expect([...src.matchAll(/@(Get|Post|Put|Patch|Delete)\(/g)].map((m) => m[1])).toEqual(["Get", "Get"]);
     expect(src).not.toContain("@Body(");
     expect(src).toContain("@UseGuards(ApiAuthGuard, ScopesGuard)");
   });

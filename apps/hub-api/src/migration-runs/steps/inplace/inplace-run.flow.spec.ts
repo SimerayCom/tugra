@@ -866,6 +866,13 @@ describe("an in-place wave of a campaign takes a compose service over with the a
     // a switch put back because an app's copy ran differently names the app and what differed
     expect(dbFailureParams({ items: [{ itemRef: "app:s1:api", name: "api", buildMode: "reuse-image", exclusive: true, spec: { state: "differs", flags: ["init"] }, domains: [] }] })).toEqual({ app: "api", flags: "init" });
   });
+  it("an app left out for a variable that names another project's resource is named and can never be accepted; the switch refuses it by name", () => {
+    const base = { id: "tk1", status: "TESTING" as const, failureCode: null, gate: { ok: true as const }, pending: 0, certWorkLeft: false, verified: false, proxy: {} as never, bindBefore: "public" as const };
+    const suite = inPlaceSuite({ ...base, items: [{ itemRef: "app:s1:api", name: "api", buildMode: "reuse-image", skipped: true, issues: ["env_foreign_host"], spec: { state: "differs", flags: ["env:DATABASE_URL", "env:REDIS_URL"] }, domains: [{ host: "api.example.com", tempCheck: "pending", finalCheck: "pending", cert: "pending" }] }] });
+    expect(suite.map((x) => [x.code, x.status, x.ackable ?? false, x.params?.flags])).toEqual([["verify.inplace-env-foreign-host", "fail", false, "env:DATABASE_URL, env:REDIS_URL"]]);
+    const e = new ConflictException({ statusCode: 409, message: "takeover_env_foreign_host", code: "takeover_env_foreign_host", app: "api", flags: "env:DATABASE_URL" });
+    expect(refusalOf("cutover", e)).toEqual({ code: "cutover.inplace-env-foreign-host", params: { app: "api", flags: "env:DATABASE_URL" }, retryable: true });
+  });
   it("CUTOVER switches the service together with the proxies and ends VERIFIED once every domain has its new certificate", async () => {
     const { r, s } = await ready();
     const c = ctxOf();

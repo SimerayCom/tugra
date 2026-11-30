@@ -6,7 +6,7 @@ import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./co
 import type { CoolifySshRunView, SourceAgentGap } from "./coolify-ssh";
 import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetworkFailure, reportHubDown } from "./hub-connection";
 import { observeServerDate } from "./clock-skew";
-import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
+import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
 import type { AdviceReport, CostsReport, CostSyncResult, RescaleView } from "./costs";
 import type {
@@ -3031,6 +3031,18 @@ export const api = {
   },
   giveBackInPlace(id: string, confirm: string) {
     return apiFetch<TakeoverView>(`/coolify-inplace/${encodeURIComponent(id)}/give-back`, { method: "POST", body: JSON.stringify({ confirm }) });
+  },
+  /** The environment integrity of the imported apps of one server against their own Coolify containers: names and classes only. */
+  envIntegrityServer(serverId: string) {
+    return apiFetch<EnvIntegrityReport>(`/coolify-move/env-integrity?serverId=${encodeURIComponent(serverId)}`);
+  },
+  /** The same for every in-place server of a campaign. */
+  envIntegrityCampaign(campaignId: string) {
+    return apiFetch<EnvIntegrityCampaignReport>(`/coolify-move/env-integrity?campaignId=${encodeURIComponent(campaignId)}`);
+  },
+  /** Set one app's foreign and differing variables back to the values of its own Coolify container (owner only); the answer is the app's check afterwards. */
+  repairEnvInPlace(id: string, itemRef: string) {
+    return apiFetch<EnvRepairResult>(`/coolify-inplace/${encodeURIComponent(id)}/env-repair`, { method: "POST", body: JSON.stringify({ itemRef }) });
   },
   /** The takeover a guided run carries (null until the run planned one): per app, the image was reused or the app was rebuilt and verified. */
   async getRunInPlace(runId: string): Promise<RunInPlaceView | null> {

@@ -1840,19 +1840,9 @@ export class ImportExecutorService {
     if (set === "same" && !needsRepair) return { result: "same", staleApps: 0 };
     // recorded BEFORE the apps are touched: a crash from here on leaves a pending repair the next call continues
     await this.prisma.bulkTask.update({ where: { id: task.id }, data: { result: { ...res, credentialsCarried: true, loginRepair: "pending" } as Prisma.InputJsonValue } });
-    let remapRepaired = false;
-    if (hasPendingRemap(await this.freshMeta(opId))) {
-      const undone = await this.remapEnvUndo(userId, opId);
-      if (!undone.undone) return { result: "failed", staleApps: 0 };
-      try {
-        const plan = await this.remapEnvPlan(userId, opId);
-        await this.remapEnvApply(userId, opId, plan.planHash);
-        remapRepaired = true;
-      } catch (e) {
-        // a plan with nothing to rewrite is not a failure (the apps need no change); anything else leaves the repair pending
-        if (!(e instanceof ConflictException && /nothing to apply/.test(e.message))) return { result: "failed", staleApps: 0 };
-      }
-    }
+    const again = await this.remapEnvReapply(userId, opId);
+    if (again === "failed") return { result: "failed", staleApps: 0 };
+    const remapRepaired = again === "applied";
     // what the apps hold now: not the password this record had before (the one a fresh login minted)
     let staleApps = 0;
     if (before.password !== login.password) {
@@ -1869,6 +1859,25 @@ export class ImportExecutorService {
     const fields = (["username", "password", "database", "rootPassword"] as const).filter((k) => (before[k] ?? null) !== (login[k] ?? null));
     await this.audit.log({ actor: userId, action: "import.db_login_aligned", target: opId, meta: { databaseId, fields, remapRepaired, staleApps } });
     return { result: set === "set" || remapRepaired || needsRepair ? "aligned" : "same", staleApps };
+  }
+
+  /**
+   * Take an applied env remap back and apply it again, so what an app's variables hold is rewritten from the values they have NOW, and only to the
+   * databases, services and apps this import made. `nothing` = no remap is applied (or the plan has nothing to rewrite): nothing changed. `failed` =
+   * the undo or the apply did not complete (a retry continues from the record).
+   */
+  async remapEnvReapply(userId: string, opId: string): Promise<"applied" | "nothing" | "failed"> {
+    if (!hasPendingRemap(await this.freshMeta(opId))) return "nothing";
+    const undone = await this.remapEnvUndo(userId, opId);
+    if (!undone.undone) return "failed";
+    try {
+      const plan = await this.remapEnvPlan(userId, opId);
+      await this.remapEnvApply(userId, opId, plan.planHash);
+      return "applied";
+    } catch (e) {
+      // a plan with nothing to rewrite is not a failure (the apps need no change); anything else leaves the repair pending
+      return e instanceof ConflictException && /nothing to apply/.test(e.message) ? "nothing" : "failed";
+    }
   }
 
   /**

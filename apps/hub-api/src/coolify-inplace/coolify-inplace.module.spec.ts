@@ -49,7 +49,7 @@ describe("CoolifyInPlaceModule wiring", () => {
   it("every state-changing route needs the write scope, and the ones that touch the box need deploy too", () => {
     const src = readFileSync(join(__dirname, "coolify-inplace.controller.ts"), "utf8");
     const posts = [...src.matchAll(/@Post\("([^"]+)"\)([\s\S]*?)\n  [a-zA-Z]+\(/g)];
-    expect(posts.map((p) => p[1])).toEqual(["plan", ":id/test", ":id/swap", ":id/verify", ":id/give-back"]);
+    expect(posts.map((p) => p[1])).toEqual(["plan", ":id/test", ":id/swap", ":id/verify", ":id/env-repair", ":id/give-back"]);
     for (const p of posts) expect(p[2]).toContain('@RequireScopes("write"');
     for (const p of posts.filter((x) => x[1] !== "plan")) expect(p[2]).toContain('"deploy"');
   });

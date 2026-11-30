@@ -19,3 +19,7 @@ export type GiveBackInput = SwapInput;
 
 export const ListQuerySchema = z.object({ serverId: Id }).strict();
 export type ListQuery = z.infer<typeof ListQuerySchema>;
+
+/** `POST /coolify-inplace/:id/env-repair`: repair the environment of one app of the takeover (an app item of the plan). */
+export const EnvRepairSchema = z.object({ itemRef: z.string().regex(/^app:[\x21-\x7e]{1,280}$/, "invalid item ref") }).strict();
+export type EnvRepairInput = z.infer<typeof EnvRepairSchema>;
