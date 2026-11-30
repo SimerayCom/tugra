@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.53] - 2026-12-01
+
+- **The import binds to Coolify as it reads at that moment.** A guided run checked through a reconnected session, before secret values were allowed again, no longer fails the import with "apply mapping changed": just before applying, the import reads Coolify once more and goes on when this server's own apps are the same (a real change still stops it, with nothing created). A run that already failed this way can be tried again.
+- **Approving shows at once that it was taken** and cannot be sent twice while the hub moves the step on.
+- An in-place report says the data stayed on its own volumes instead of listing an uncompared dump; a finished run shows "Took", "Not estimated" and "Not measured"; one site reads as one site; the settings card says when the Coolify connection has ended instead of offering a Try again that cannot work.
+
 ## [0.1.0-beta.52] - 2026-11-30
 
 - **Reconnect works across teams.** A campaign whose Coolify host sits in another team reconnects with that host's own team once the old session has ended, instead of failing with "server not found".
