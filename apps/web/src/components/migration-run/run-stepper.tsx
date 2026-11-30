@@ -134,7 +134,7 @@ export function RunStepper({ run }: { run: MigrationRunView }) {
       <div data-testid="run-stepper" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: 12, color: "var(--c-tx2)" }}>
           <span>{currentIdx >= 0 && !settled ? t("migrationRun.stepper.stepOf", { n: currentIdx + 1, total }) : t("migrationRun.stepper.doneOf", { done: model.done, total })}</span>
-          {runSec !== null && <span data-testid="run-elapsed">{t("migrationRun.stepper.elapsed", { time: formatDuration(runSec) ?? "0 s" })}</span>}
+          {runSec !== null && <span data-testid="run-elapsed">{t(settled ? "migrationRun.stepper.took" : "migrationRun.stepper.elapsed", { time: formatDuration(runSec) ?? "0 s" })}</span>}
         </div>
         {model.working && moving && (
           <div className="tg-run-bar" aria-hidden style={{ position: "relative", height: 4, borderRadius: 2, background: "var(--c-bd)", overflow: "hidden" }}>

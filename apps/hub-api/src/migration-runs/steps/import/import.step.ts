@@ -50,6 +50,8 @@ import { REUSED_EVENT_CODE, REUSE_PENDING_CODE, adoptRefusal, decideReuse, previ
 import { appTasksOf, duePinsOf, earlyHeldForImage, pinExactImages, pinFloatingImages, targetOfTask, workerSetsOfOp } from "./baseline/op-safety";
 import { RUN_HINTS, type RunHint, type RunHintStore } from "./baseline/run-hints";
 import { leftOutRefs, taskLeftOut } from "../../core/run-scope";
+import { bindingOf, driftEmpty, rebasedExclusions, scopeDrift } from "../../core/scope-binding";
+import type { RunApplyInput } from "../../core/dto";
 
 /** The item tasks of the op that are about this run's own items (the ones its scope leaves out are SKIPPED by the importer and are not counted). */
 export function ownTasks(op: OpSnapshot, run: { applyInput: Parameters<typeof leftOutRefs>[0] }): ReturnType<typeof itemTasks> {
@@ -624,14 +626,21 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
   }
 
   private async applyNow(ctx: StepContext): Promise<ActResult> {
-    const run = ctx.run;
-    if (!run.sessionId) return { outcome: "fail", code: "import.session-expired", retryable: true };
+    const sessionId = ctx.run.sessionId;
+    if (!sessionId) return { outcome: "fail", code: "import.session-expired", retryable: true };
     await ctx.assertLease();
+    // before the apply marker: a refusal here creates nothing, so a retry must not go looking for an op
+    let run: StepContext["run"];
+    try {
+      run = await this.rebindBeforeApply(ctx);
+    } catch (e) {
+      throw failureOf(e, "import.apply");
+    }
     await ctx.recordCompensation({ applyStartedAt: ctx.now().toISOString(), applyDone: false });
     let opId: string;
     try {
       // The serverMap lives on the run (not in the frozen applyInput or the plan hash): the importer places each item from it.
-      const base = hasMap(ctx) ? ({ ...applyInputOf(run, run.sessionId), serverMap: run.serverMap } as ImportApplyInput) : applyInputOf(run, run.sessionId);
+      const base = hasMap(ctx) ? ({ ...applyInputOf(run, sessionId), serverMap: run.serverMap } as ImportApplyInput) : applyInputOf(run, sessionId);
       // R11: the exact images the run already knows (a promoted dry run, a retried apply) ride along in the apply input, outside the plan hash
       const input = withExactPins(base as ImportApplyInput & { imagePins?: Record<string, string> }, await this.hints(run)) as ImportApplyInput;
       opId = (await this.port.apply(ctx.actor.userId, input, { inPlace: isInPlaceRun(run) })).opId;
@@ -647,6 +656,44 @@ export class ImportStep implements StepHandler<ImportObs>, OnModuleInit {
     await ctx.recordCompensation({ applyDone: true, adopted: false, redoOpen: false, imagesPinned: false, settings: null });
     await ctx.emit({ level: "info", code: "import.applied" });
     return { outcome: "continue", pollAfterMs: 1000 };
+  }
+
+  /**
+   * A scoped run is bound to the plan PREFLIGHT read. The apply re-reads the source and must find the very same plan and mapping, but the read can
+   * differ for a reason that is not this server's: a deploy on another server since, or a connection that PREFLIGHT read before the owner allowed
+   * secret values (what the agent may read is part of the plan). So read the source now, as the apply will, and when this server's own items are
+   * the same, bind the run to that plan and its mapping before applying. When they differ nothing is applied: the plan changed for real.
+   */
+  private async rebindBeforeApply(ctx: StepContext): Promise<StepContext["run"]> {
+    const run = ctx.run;
+    const binding = run.scopeBinding;
+    if (!binding || !run.sessionId || run.opId !== null) return run;
+    const a = run.applyInput;
+    const read = { sessionId: run.sessionId, sourceKind: run.sourceKind, ...(a.dbDataModes ? { dbDataModes: a.dbDataModes } : {}) };
+    const plan = this.port.freshPlan ? await this.port.freshPlan(ctx.actor.userId, read) : await this.port.plan(ctx.actor.userId, read);
+    if (plan.planHash === run.planHash && a.planHash === run.planHash) return run;
+    const { drift, inScope } = scopeDrift(binding, plan);
+    if (!inScope || !driftEmpty(drift)) {
+      throw new StepFailure("import.plan-changed", { added: drift.added.length, removed: drift.removed.length, changed: drift.changed.length }, false);
+    }
+    const rebased = rebasedExclusions(plan, inScope, { ...(a.mapping ? { mapping: a.mapping } : {}), ...(a.serviceChoices ? { serviceChoices: a.serviceChoices } : {}) });
+    const res = await this.port.resolveMapping(ctx.actor.userId, {
+      ...read,
+      planHash: plan.planHash,
+      targetServerId: run.targetServerId,
+      ...(a.environmentId ? { environmentId: a.environmentId } : {}),
+      ...(a.reconcile !== undefined ? { reconcile: a.reconcile } : {}),
+      ...(a.acks ? { acks: a.acks } : {}),
+      ...(Object.keys(run.serverMap ?? {}).length > 0 ? { serverMap: run.serverMap } : {}),
+      mapping: rebased.mapping,
+    });
+    const scopeBinding = bindingOf(plan, binding.scope, inScope);
+    await ctx.patchRun({ planRebind: { planHash: plan.planHash, mapping: rebased.mapping, mappingHash: res.mappingHash, ...(rebased.serviceChoices ? { serviceChoices: rebased.serviceChoices } : {}), scopeBinding } });
+    await ctx.emit({ level: "info", code: "import.plan-rebound", params: { added: 0, removed: 0, changed: 0 } });
+    const { serviceChoices: _old, ...rest } = a;
+    void _old;
+    const applyInput: RunApplyInput = { ...rest, planHash: plan.planHash, mapping: rebased.mapping, mappingHash: res.mappingHash, ...(rebased.serviceChoices ? { serviceChoices: rebased.serviceChoices } : {}) };
+    return { ...run, planHash: plan.planHash, applyInput, scopeBinding };
   }
 
   /** Cancel -> wait for the fan-out to stop -> rollback -> (the next act applies a fresh op). */

@@ -169,6 +169,10 @@ export class ImportPortService implements ImportStepsPort {
     return plan;
   }
 
+  freshPlan(userId: string, i: { sessionId: string; sourceKind: RemoteSourceKind; dbDataModes?: Record<string, "volume"> }): Promise<ImportPlanResponse> {
+    return this.discoverPlan(userId, i);
+  }
+
   async planHash(userId: string, i: { sessionId: string; sourceKind: RemoteSourceKind; dbDataModes?: Record<string, "volume"> }): Promise<string> {
     return (await this.discoverPlan(userId, i)).planHash; // never cached: the source must be re-read to bind a run to it
   }

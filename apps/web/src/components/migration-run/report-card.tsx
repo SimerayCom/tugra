@@ -5,7 +5,7 @@ import { api, migrationRunReportMdUrl } from "../../lib/api";
 import { useI18n, useT } from "../../i18n/provider";
 import { Badge, SectionCard, Spinner } from "../ui";
 import { formatBytes, formatDuration } from "../../lib/import";
-import { EVIDENCE_KINDS, codeText } from "../../lib/migration-run";
+import { EVIDENCE_KINDS, codeText, isTerminalRun } from "../../lib/migration-run";
 import { stepTitleKey } from "../../lib/inplace-run";
 import type { MigrationRunDataIntegrity, MigrationRunReport } from "../../lib/types";
 import { EvidenceBadge } from "./badges";
@@ -67,6 +67,7 @@ const FLEET_NOISE_CODE = "import.task-skipped";
 
 export function ReportBody({ report, inPlace = false }: { report: MigrationRunReport; inPlace?: boolean }) {
   const t = useT();
+  const settled = isTerminalRun(report.status);
   const ev = report.evidenceSummary;
   const items = inPlace ? report.items.filter((it) => !(it.outcome === "skipped" && it.code === FLEET_NOISE_CODE)) : report.items;
   return (
@@ -79,8 +80,9 @@ export function ReportBody({ report, inPlace = false }: { report: MigrationRunRe
         </div>
       )}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 13 }}>
-        <span>{t("migrationRun.report.estimated", { time: report.window.estimatedSec === null ? t("migrationRun.window.none") : (formatDuration(report.window.estimatedSec) ?? "-") })}</span>
-        <span>{t("migrationRun.report.measured", { time: report.window.measuredSec === null ? t("migrationRun.window.none") : (formatDuration(report.window.measuredSec) ?? "-") })}</span>
+        {/* an in-place move copies no data, so there is nothing to estimate a window from; a finished run that never had a number has none to wait for */}
+        {!inPlace && <span>{t("migrationRun.report.estimated", { time: report.window.estimatedSec === null ? t(settled ? "migrationRun.window.notEstimated" : "migrationRun.window.none") : (formatDuration(report.window.estimatedSec) ?? "-") })}</span>}
+        <span>{t("migrationRun.report.measured", { time: report.window.measuredSec === null ? t(settled ? "migrationRun.window.notMeasured" : "migrationRun.window.none") : (formatDuration(report.window.measuredSec) ?? "-") })}</span>
       </div>
       {!inPlace && (
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -106,7 +108,15 @@ export function ReportBody({ report, inPlace = false }: { report: MigrationRunRe
           ))}
         </ul>
       )}
-      {(report.dataIntegrity?.length ?? 0) > 0 && <DataChecks items={report.dataIntegrity!} />}
+      {(inPlace ? report.items.some((it) => it.kind === "database") : (report.dataIntegrity?.length ?? 0) > 0) &&
+        (inPlace ? (
+          <div data-testid="report-data-in-place">
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>{t("migrationRun.report.data.title")}</div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("migrationRun.report.data.inPlace")}</p>
+          </div>
+        ) : (
+          <DataChecks items={report.dataIntegrity!} />
+        ))}
       {report.manual.length > 0 && (
         <div>
           <div style={{ fontSize: 12, fontWeight: 700, color: "var(--c-am)", marginBottom: 6 }}>{t("migrationRun.report.manual")}</div>

@@ -926,6 +926,7 @@
     "refresh": "Refresh",
     "loading": "Reading settings...",
     "failed": "Settings could not be read.",
+    "sessionEnded": "The connection to Coolify has ended (it closes after an hour without use), so its settings cannot be read here now. To bring settings along later, connect Coolify again on the Import page.",
     "retry": "Try again",
     "partial": "Some of it could not be read.",
     "empty": "Nothing to bring.",

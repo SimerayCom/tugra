@@ -52,9 +52,13 @@ export function ApprovalForm({ run, stepKey, binding, gate }: { run: MigrationRu
   const rows = ackRows(binding, gate);
   const reviewEntries = Object.entries(binding.review);
 
+  // the hub takes the approval at once but moves the step on its next turn: until then this same approval stays answered (no second click)
+  const [sentHash, setSentHash] = useState<string | null>(null);
+  const accepted = sentHash === binding.inputHash;
   const submit = useMutation({
     mutationFn: () => api.approveMigrationRunStep(run.id, stepKey, approvalPayload(binding, draft)),
     onSuccess: (next) => {
+      setSentHash(binding.inputHash);
       adopt(next);
       toast(t("migrationRun.approval.accepted"), "success");
     },
@@ -83,7 +87,7 @@ export function ApprovalForm({ run, stepKey, binding, gate }: { run: MigrationRu
       aria-label={t(STEP_TITLE_KEY[stepKey])}
       onSubmit={(e) => {
         e.preventDefault();
-        if (issues.length === 0 && !submit.isPending) submit.mutate();
+        if (issues.length === 0 && !submit.isPending && !accepted) submit.mutate();
       }}
       style={{ display: "flex", flexDirection: "column", gap: 14, border: `1px solid ${accent}`, borderRadius: "var(--r2)", padding: 14, background: `color-mix(in srgb, ${accent} 6%, transparent)` }}
     >
@@ -169,9 +173,10 @@ export function ApprovalForm({ run, stepKey, binding, gate }: { run: MigrationRu
       )}
 
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <Btn type="submit" variant={binding.ponr ? "danger" : "primary"} disabled={issues.length > 0} loading={submit.isPending}>
+        <Btn type="submit" variant={binding.ponr ? "danger" : "primary"} disabled={issues.length > 0 || accepted} loading={submit.isPending || accepted}>
           {binding.ponr ? t("migrationRun.approval.approvePonr") : t("migrationRun.approval.approve")}
         </Btn>
+        {accepted && <span role="status" data-testid="approval-accepted" style={{ fontSize: 13, color: "var(--c-tx2)" }}>{t("migrationRun.approval.acceptedWaiting")}</span>}
         {issues.filter((i) => i !== "stale").length > 0 && (
           <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: "var(--c-tx3)" }}>
             {issues.filter((i) => i !== "stale").map((i) => (

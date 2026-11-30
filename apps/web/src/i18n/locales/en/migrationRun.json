@@ -235,6 +235,7 @@
     "approve": "Approve",
     "approvePonr": "Approve and pass the point of no return",
     "accepted": "Approval recorded.",
+    "acceptedWaiting": "Accepted. The hub goes on with the step in a moment; this page updates by itself.",
     "reReview": "Review the new state",
     "issue": {
       "stale": "What you reviewed has changed since you opened this form. Review the new state before approving; the approval is bound to what you saw.",
@@ -383,6 +384,8 @@
     "estimate": "Estimated downtime window",
     "measured": "Measured downtime window",
     "none": "Not available yet",
+    "notEstimated": "Not estimated",
+    "notMeasured": "Not measured",
     "open": "Still open",
     "note": "There is a window: the source is frozen until the first moved host is verified. The estimate comes from measured sizes and speeds and is replaced by the measured number."
   },
@@ -448,6 +451,7 @@
     "manual": "Still to do by hand",
     "data": {
       "title": "Data checks",
+      "inPlace": "Nothing to compare: the databases stayed on their own volumes on this server and Tugra runs on that same data. No copy was made.",
       "lane": {
         "dump": "One dump",
         "stream": "Checked stream",
@@ -1006,7 +1010,8 @@
     "preflight_plan-unavailable": "The import plan could not be read from the source.",
     "preflight_plan-fresh": "The plan has not changed since you reviewed it.",
     "preflight_plan-changed": "The source changed since you reviewed the plan. Review the plan again.",
-    "preflight_plan-rebound": "Something changed on other servers of this Coolify. This server's own apps are the same, so the run follows the new plan and goes on.",
+    "preflight_plan-rebound": "Coolify reads differently than when the run was made (a change on another server, or a connection that may read fewer secret values). This server's own apps are the same, so the run follows the new plan and goes on.",
+    "import_plan-rebound": "Coolify read differently just before the import (a change on another server, or secret values allowed since the check). This server's own apps are the same, so the import follows the new plan.",
     "preflight_scope-changed": "This server's own apps changed since the campaign was made: {changed} changed, {added} new, {removed} gone ({items}). Check them, then accept the new plan for this server by typing its name. Nothing on the other servers changes.",
     "preflight_plan-accepted": "You accepted the new plan for this server: {changed} changed, {added} new, {removed} gone. The run goes on with it.",
     "preflight_plan-summary": "The plan covers {apps} apps, {databases} databases, {services} services and {volumes} volumes.",
@@ -1083,6 +1088,7 @@
     "import_reuse-extra-items": "The earlier import of {server} also holds {count} items that this run leaves out. Taking it over would take those too. Put them back into this move, or clean up the earlier run, then try again. Nothing was changed.",
     "import_reuse-failed": "The earlier import of {server} could not be used any more (it was removed or changed meanwhile). Try again. Nothing was changed.",
     "import_plan-changed": "The source plan changed since you reviewed it.",
+    "import_apply_mapping-changed": "Coolify read differently when the import started than at the check, so nothing was created. Try again: the import reads Coolify once more and goes on when this server's own apps are the same.",
     "import_plan-fresh": "The plan has not changed since you reviewed it.",
     "import_projection": "The import would cover {apps} apps, {databases} databases and {services} services.",
     "import_placement": "The import spreads {sources} source servers over {targets} target servers.",

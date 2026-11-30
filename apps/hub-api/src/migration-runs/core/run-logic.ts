@@ -189,10 +189,13 @@ export const failureParamsOf = (gate: GateResult | null): CodeParams | undefined
  */
 const isLegacyNoApps = (c: { code: string; params?: Record<string, unknown> }): boolean => c.code === "deploy-dark.inplace-refused" && c.params?.reason === "takeover-no-apps";
 
+/** An apply refused because the mapping moved under it: final before IMPORT learned to bind the run to the live plan again first. */
+const isLegacyMappingMoved = (c: { code: string }): boolean => c.code === "import.apply.mapping-changed";
+
 /** Is a FAILED step retryable (its failure check says so; a failed gate without one is retryable)? */
 export const isRetryable = (gate: GateResult | null): boolean => {
   const c = gate?.checks.find((x) => x.id === FAILURE_CHECK_ID);
-  return c ? c.params?.retryable !== false || isLegacyNoApps(c) : true;
+  return c ? c.params?.retryable !== false || isLegacyNoApps(c) || isLegacyMappingMoved(c) : true;
 };
 
 /**

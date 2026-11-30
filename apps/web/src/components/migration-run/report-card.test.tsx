@@ -63,6 +63,18 @@ describe("ReportBody: the poll counter and the fleet's noise", () => {
     expect(document.body.textContent).not.toMatch(/attempt/i);
     expect(screen.getByText("12 s")).toBeTruthy();
   });
+  it("an in-place report says the data stayed in place, with no copy route, row check, checksum or estimate", () => {
+    const r = { ...base, window: { estimatedSec: null, measuredSec: 36 }, items: [{ kind: "database" as const, name: "pg", outcome: "moved" as const, code: null, evidence: null }] };
+    render(<I18nProvider><ReportBody report={r} inPlace /></I18nProvider>);
+    expect(screen.getByTestId("report-data-in-place").textContent).toMatch(/stayed on their own volumes/);
+    expect(document.body.textContent).not.toMatch(/One dump|Rows not compared|No checksum|Estimated window/);
+    expect(document.body.textContent).toMatch(/Measured window: 36 s/);
+  });
+  it("a finished run without an estimate does not say 'yet'", () => {
+    mount({ ...base, window: { estimatedSec: null, measuredSec: null } });
+    expect(document.body.textContent).toMatch(/Estimated window: Not estimated/);
+    expect(document.body.textContent).toMatch(/Measured window: Not measured/);
+  });
   it("an in-place report leaves out the fleet's 'skipped by the importer' lines, the evidence counts and the step table", () => {
     const items = Array.from({ length: 5 }, (_, i) => ({ kind: "app" as const, name: `other-${i}`, outcome: "skipped" as const, code: "import.task-skipped", evidence: null }));
     const r = { ...base, items: [...items, { kind: "app" as const, name: "mine", outcome: "not-cut-over" as const, code: "cutover.skipped", evidence: null }], steps: [{ key: "IMPORT" as const, status: "PASSED" as const, attempts: 3, durationSec: 4, code: null }] };

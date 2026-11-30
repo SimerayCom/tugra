@@ -36,16 +36,20 @@ export function InPlaceApproval({ run, stepKey, binding, gate }: { run: Migratio
   const counts = takeover.data ? siteCounts(takeover.data.items) : null;
   const minutes = binding.ttlSec ? Math.max(1, Math.round(binding.ttlSec / 60)) : null;
 
+  // the hub takes the approval at once but moves the step on its next turn: until then this same approval stays answered (no second click)
+  const [sentHash, setSentHash] = useState<string | null>(null);
+  const accepted = sentHash === binding.inputHash;
   const submit = useMutation({
     mutationFn: () => api.approveMigrationRunStep(run.id, stepKey, approvalPayload(binding, draft)),
     onSuccess: (next) => {
+      setSentHash(binding.inputHash);
       adopt(next);
       toast(t("migrationRun.approval.accepted"), "success");
     },
     onError,
   });
   const onApprove = async () => {
-    if (issues.length > 0 || submit.isPending) return;
+    if (issues.length > 0 || submit.isPending || accepted) return;
     if (takesPorts && !(await confirm({ title: t("inPlaceRun.approval.confirmTitle", { server }), body: t("inPlaceRun.approval.confirmBody"), confirmLabel: t("inPlaceRun.approval.confirmButton") }))) return;
     submit.mutate();
   };
@@ -85,10 +89,11 @@ export function InPlaceApproval({ run, stepKey, binding, gate }: { run: Migratio
         </div>
       )}
       {issues.includes("name-unavailable") && <p role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-am)" }}>{t("migrationRun.approval.issue.nameUnavailable")}</p>}
-      <div>
-        <Btn type="submit" disabled={issues.length > 0} loading={submit.isPending}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <Btn type="submit" disabled={issues.length > 0 || accepted} loading={submit.isPending || accepted}>
           {takesPorts ? t("inPlaceRun.approval.takeOver", { server }) : t("inPlaceRun.approval.continue")}
         </Btn>
+        {accepted && <span role="status" data-testid="approval-accepted" style={{ fontSize: 13, color: "var(--c-tx2)" }}>{t("migrationRun.approval.acceptedWaiting")}</span>}
       </div>
     </form>
   );

@@ -7,7 +7,7 @@ import path from "node:path";
 import { I18nProvider } from "../../i18n/provider";
 import { ToastProvider } from "../toast";
 import { ImportSettingsPanel } from "./settings-panel";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import type { SettingsPreview } from "../../lib/import-settings";
 
 afterEach(() => {
@@ -49,6 +49,13 @@ const base: SettingsPreview = {
 describe("ImportSettingsPanel", () => {
   beforeEach(() => {
     vi.spyOn(api, "importSettingsPreview").mockResolvedValue(base);
+  });
+
+  it("an ended Coolify connection is said plainly, without a Try again that can only fail", async () => {
+    vi.spyOn(api, "importSettingsPreview").mockRejectedValue(new ApiError(400, "import session expired or revoked — reconnect", "session_ended"));
+    wrap(<ImportSettingsPanel sessionId="s1" kind="coolify" servers={[]} />);
+    expect((await screen.findByTestId("settings-read-failed")).textContent).toMatch(/connection to Coolify has ended/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("says which Tugra team the settings go into when it is known", async () => {

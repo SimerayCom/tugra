@@ -186,6 +186,11 @@ describe("gates", () => {
     expect(gateFromDryRun([{ code: "a.b", level: "unknown" }]).passed).toBe(false);
     expect(gateFromDryRun(Array.from({ length: 600 }, () => ({ code: "a.b", level: "info" as const }))).checks).toHaveLength(500);
   });
+  it("an apply refused for a moved mapping, stored as final by an earlier hub, can be tried again", () => {
+    expect(isRetryable(failureGate("import.apply.mapping-changed", undefined, false))).toBe(true);
+    expect(isRetryable(failureGate("import.plan-changed", undefined, false))).toBe(false);
+  });
+
   it("a failure gate carries retryable and isRetryable reads it back (a gate without one is retryable)", () => {
     expect(isRetryable(failureGate("x.y", { n: 1 }, false))).toBe(false);
     expect(isRetryable(failureGate("x.y", undefined, true))).toBe(true);

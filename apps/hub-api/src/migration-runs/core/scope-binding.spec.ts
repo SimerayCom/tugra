@@ -109,6 +109,46 @@ describe("a scoped run follows a fleet that changed elsewhere", () => {
     expect(row.planHash).toBe(NEW_HASH);
     expect((row.applyInput as { mapping: { items: Record<string, unknown> } }).mapping.items["app:srvB:worker"]).toEqual({ include: false });
     expect(w.store.codes(id)).toContain("preflight.plan-rebound");
+    expect((row.applyInput as { planHash: string }).planHash).toBe(NEW_HASH);
+  });
+
+  it("a plan that reads differently at the apply (the owner allowed secret values after PREFLIGHT) is bound again and applied", async () => {
+    const w = world();
+    const id = await w.create({ scope: { sourceServers: ["srvA"] } });
+    // PREFLIGHT reads through a renewed session without consent yet: another hash, the same own items
+    w.port.plan_ = fleet(BASE, NEW_HASH);
+    // at the apply the consent stands again: the source reads as it did when the run was made
+    const asMade = fleet(BASE);
+    Object.assign(w.port, { freshPlan: async () => ((w.port.plan_ = asMade), asMade) });
+    await w.start(id);
+    for (let i = 0; i < 6; i++) await w.settle(id);
+    expect(w.store.codes(id)).toContain("preflight.plan-rebound");
+    expect(w.store.row(id).failureCode ?? null).toBeNull();
+    expect(w.port.calls).toContain("apply");
+    expect(w.store.row(id).planHash).toBe(asMade.planHash);
+    expect((w.store.row(id).applyInput as { planHash: string }).planHash).toBe(asMade.planHash);
+    expect(w.store.codes(id)).toContain("import.plan-rebound");
+  });
+
+  it("a change of this server's own items found at the apply creates nothing", async () => {
+    const w = world();
+    const id = await w.create({ scope: { sourceServers: ["srvA"] } });
+    const changed = fleet([app("srvA", "shop", { proposed: { domain: "new.example.com" } }), ...BASE.slice(1)], NEW_HASH);
+    Object.assign(w.port, { freshPlan: async () => ((w.port.plan_ = changed), changed) });
+    await w.start(id);
+    for (let i = 0; i < 6; i++) await w.settle(id);
+    expect(w.port.calls).not.toContain("apply");
+    expect(w.store.row(id).failureCode).toBe("import.plan-changed");
+  });
+
+  it("after a re-bind the import applies with the re-bound hash, so it is not refused as a changed plan", async () => {
+    const w = world();
+    const id = await w.create({ scope: { sourceServers: ["srvA"] } });
+    w.port.plan_ = fleet([...BASE, app("srvB", "worker")], NEW_HASH);
+    await w.start(id);
+    for (let i = 0; i < 6; i++) await w.settle(id);
+    expect(w.store.row(id).failureCode ?? null).not.toBe("import.plan-changed");
+    expect(w.port.calls).toContain("apply");
   });
 
   it("a change of this server's own app waits for the owner, who accepts the new plan by typing the server name", async () => {

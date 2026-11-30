@@ -48,6 +48,20 @@ describe("ApprovalForm", () => {
     await waitFor(() => expect(approve).toHaveBeenCalledWith("run12345abcdef", "VERIFY", { boundHash: HASH, acks: [], confirmName: "tugra-1" }));
   });
 
+  it("an accepted approval stays answered until the step moves on: no second click, and it says the hub goes on", async () => {
+    const approve = vi.spyOn(api, "approveMigrationRunStep").mockResolvedValue(mkRun());
+    const m = mount(binding({ ackable: ["env-gap"], requiredAcks: ["env-gap"] }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    await waitFor(() => expect(screen.getByTestId("approval-accepted")).toBeTruthy());
+    expect((screen.getByRole("button", { name: /Approve/ }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Approve/ }));
+    expect(approve).toHaveBeenCalledTimes(1);
+    // a new approval (another bound state) is a new question
+    m.rerender(binding({ inputHash: HASH2, ackable: ["env-gap"], requiredAcks: ["env-gap"] }));
+    expect(screen.queryByTestId("approval-accepted")).toBeNull();
+  });
+
   it("requires the required acknowledgements and sends them with the bound hash", async () => {
     const approve = vi.spyOn(api, "approveMigrationRunStep").mockResolvedValue(mkRun());
     mount(binding({ ackable: ["env-gap"], requiredAcks: ["env-gap"] }));

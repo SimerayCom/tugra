@@ -245,7 +245,8 @@ export function buildReport(r: RunRow, steps: readonly StepRow[], items: readonl
         code: code(s.lastError),
       })),
     items: items.slice(0, 5000).map((i) => ({ ...i })),
-    dataIntegrity: dataIntegrity.slice(0, 2000).map((d) => ({ ...d, rows: { ...d.rows, names: [...d.rows.names] } })),
+    // an in-place move copies no data: its databases keep their own volumes, so there is no dump or stream whose integrity could be reported
+    dataIntegrity: r.inPlace === true ? [] : dataIntegrity.slice(0, 2000).map((d) => ({ ...d, rows: { ...d.rows, names: [...d.rows.names] } })),
     evidenceSummary: evidenceSummary(steps),
     manual: [...manualOf(r).map((m) => ({ code: m.code, ...(m.params ? { params: m.params } : {}) })), ...warned].slice(0, 200),
   };

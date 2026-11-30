@@ -906,10 +906,11 @@ export class RunEngineService implements OnModuleDestroy {
             patch.applyInput = RunApplyInputSchema.parse({ ...apply, mapping: { ...apply.mapping, acks }, mappingHash: p.mappingAcks.mappingHash });
           }
         }
-        if (p.planRebind !== undefined && key === "PREFLIGHT" && r.opId === null && /^[0-9a-f]{32}$/.test(p.planRebind.planHash) && /^[0-9a-f]{32}$/.test(p.planRebind.mappingHash)) {
+        if (p.planRebind !== undefined && (key === "PREFLIGHT" || key === "IMPORT") && r.opId === null && /^[0-9a-f]{32}$/.test(p.planRebind.planHash) && /^[0-9a-f]{32}$/.test(p.planRebind.mappingHash)) {
           const { serviceChoices: _old, ...apply } = RunApplyInputSchema.parse(patch.applyInput ?? r.applyInput);
           void _old;
-          patch.applyInput = RunApplyInputSchema.parse({ ...apply, mapping: p.planRebind.mapping, mappingHash: p.planRebind.mappingHash, ...(p.planRebind.serviceChoices ? { serviceChoices: p.planRebind.serviceChoices } : {}) });
+          // the apply sends this hash and the importer compares it with the live plan: it must be the re-bound one, not the one the run was made with
+          patch.applyInput = RunApplyInputSchema.parse({ ...apply, planHash: p.planRebind.planHash, mapping: p.planRebind.mapping, mappingHash: p.planRebind.mappingHash, ...(p.planRebind.serviceChoices ? { serviceChoices: p.planRebind.serviceChoices } : {}) });
           patch.planHash = p.planRebind.planHash;
           patch.scopeBinding = p.planRebind.scopeBinding;
         }

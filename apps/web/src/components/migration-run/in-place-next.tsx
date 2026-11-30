@@ -40,7 +40,7 @@ function DoneBody({ run }: { run: MigrationRunView }) {
   const sites = takeover.data ? siteCounts(takeover.data.items).certified : 0;
   return (
     <div data-testid="in-place-done" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>{sites > 0 ? t("inPlaceRun.done.body", { sites }) : t("inPlaceRun.done.bodyNoSites")}</p>
+      <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>{sites === 1 ? t("inPlaceRun.done.bodyOne") : sites > 0 ? t("inPlaceRun.done.body", { sites }) : t("inPlaceRun.done.bodyNoSites")}</p>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <LinkBtn href="/import/move-off-coolify">{t("inPlaceRun.done.another")}</LinkBtn>
         {run.campaign && (

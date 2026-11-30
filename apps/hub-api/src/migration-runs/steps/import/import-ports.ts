@@ -166,6 +166,8 @@ export interface ImportStepsPort extends RunImportPort {
   /** Re-discover + plan with the session. READ-ONLY (memoized for a short while): writes nothing, not even `lastUsedAt`. */
   plan(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind; dbDataModes?: Record<string, "volume"> }): Promise<ImportPlanResponse>;
   resolveMapping(userId: string, input: ImportMappingResolveInput): Promise<ResolvedMapping>;
+  /** Re-discover + plan with the session, never from the short memo: what the apply about to start will compare with. READ-ONLY. */
+  freshPlan?(userId: string, input: { sessionId: string; sourceKind: RemoteSourceKind; dbDataModes?: Record<string, "volume"> }): Promise<ImportPlanResponse>;
   /** The runs of the team that imported with these operations (current or earlier ones), oldest first. Read-only; optional. */
   runsOfOps?(teamId: string, opIds: readonly string[]): Promise<string[]>;
   /** A non-empty saved mapping exists for the session's source scope (the apply then demands the mapping explicitly). */

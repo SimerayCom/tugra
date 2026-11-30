@@ -166,6 +166,7 @@
   },
   "done": {
     "body": "{sites} sites answer like before and have a certificate.",
+    "bodyOne": "Your site answers like before and has a certificate.",
     "bodyNoSites": "The move is finished.",
     "another": "Move another server",
     "campaign": "Back to the move"

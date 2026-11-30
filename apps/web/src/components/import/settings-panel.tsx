@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api";
+import { sessionGone } from "../../lib/import-recovery";
 import { useT } from "../../i18n/provider";
 import { SectionCard, Btn, Spinner } from "../ui";
 import { useToast } from "../toast";
@@ -178,10 +179,14 @@ export function ImportSettingsPanel({ sessionId, kind, opId, teamId, teamName, s
     );
   }
   if (q.isError) {
+    // an ended connection is not read again by trying: say so, without a button that can only fail again
+    const ended = sessionGone(q.error);
     return (
       <SectionCard title={t("import.settings.title")} desc={t("import.settings.desc")}>
-        <p role="alert" style={{ fontSize: 13, color: "var(--c-am)", margin: "0 0 10px", overflowWrap: "anywhere" }}>{t("import.settings.failed")}</p>
-        <Btn variant="ghost" onClick={() => void q.refetch()}>{t("import.settings.retry")}</Btn>
+        <p role="alert" data-testid="settings-read-failed" style={{ fontSize: 13, color: ended ? "var(--c-tx2)" : "var(--c-am)", margin: ended ? 0 : "0 0 10px", overflowWrap: "anywhere" }}>
+          {t(ended ? "import.settings.sessionEnded" : "import.settings.failed")}
+        </p>
+        {!ended && <Btn variant="ghost" onClick={() => void q.refetch()}>{t("import.settings.retry")}</Btn>}
       </SectionCard>
     );
   }

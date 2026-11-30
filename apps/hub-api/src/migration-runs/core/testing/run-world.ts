@@ -642,6 +642,8 @@ export class ScriptedImportPort implements ImportStepsPort {
 
   async apply(userId: string, input: ImportApplyInput): Promise<{ opId: string }> {
     if (this.failApplyWith) throw this.failApplyWith;
+    // like the real executor: the apply is refused when the hash it carries is not the live plan's
+    if ((input as { planHash?: string }).planHash !== this.plan_.planHash) throw new ConflictException("the plan changed since it was previewed");
     const serverId = (input as { targetServerId: string }).targetServerId;
     const inflight = [...this.ops.values()].find((o) => o.serverId === serverId && o.tasks.some((t) => t.status === "PENDING" || t.status === "RUNNING"));
     if (inflight) throw new ConflictException("an import for this server is already in progress");
