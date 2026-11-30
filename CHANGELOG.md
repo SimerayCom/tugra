@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.50] - 2026-11-30
+
 - **A database's health check is carried exactly as docker runs it.** A check written as several strings (`["CMD-SHELL","redis-cli","ping"]`, as Coolify writes Redis's) runs only its first string, the rest are shell parameters; Tugra's copy now runs that same call and compares it the same way, so the test finds such a difference instead of the switch.
 
 
