@@ -2238,11 +2238,39 @@ describe("deploy-script", () => {
     const s = buildAppImagesRemoveScript({ id: "abc" });
     // reference filter restricts to tugra_abc:* only
     expect(s).toContain("--filter=reference='tugra_abc:*'");
-    expect(s).toContain("docker rmi -f");
+    // tags only, never `-f`: a forced remove by image id would also delete an image a pin (a created, never started container) keeps, with all its tags
+    expect(s).not.toMatch(/\brmi\b[^\n]*(\s-f\b|--force)/);
+    expect(s).toContain("docker rmi");
     expect(s).toContain("sort -u");
     // NEVER an unscoped `docker images -q` / `docker images -aq` that could nuke other apps' or base images
     expect(s).not.toMatch(/docker images\s+-a?q/);
     expect(s).not.toContain("$(docker images)");
+  });
+
+  it("app-images remove (executed, fake docker): removes the app's own TAGS one by one, never by image id and never forced; a tag docker refuses (image in use) does not stop the rest", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tugra-rmi-"));
+    try {
+      const log = join(dir, "log");
+      writeFileSync(
+        join(dir, "docker"),
+        [
+          "#!/bin/bash",
+          'echo "$*" >> "$LOG"',
+          'if [ "$1" = images ]; then printf "tugra_abc:v2\\ntugra_abc:v1\\ntugra_abc:v1\\n"; exit 0; fi',
+          'if [ "$1" = rmi ] && [ "$2" = "tugra_abc:v2" ]; then echo "Error: image is being used by stopped container" >&2; exit 1; fi',
+          "exit 0",
+        ].join("\n") + "\n",
+      );
+      chmodSync(join(dir, "docker"), 0o755);
+      writeFileSync(log, "");
+      const r = spawnSync("bash", ["-s"], { input: buildAppImagesRemoveScript({ id: "abc" }), env: { PATH: `${dir}:${process.env.PATH}`, LOG: log }, encoding: "utf8" });
+      expect(r.status).toBe(0);
+      const calls = readFileSync(log, "utf8").trim().split("\n");
+      expect(calls.filter((c) => c.startsWith("rmi"))).toEqual(["rmi tugra_abc:v1", "rmi tugra_abc:v2"]);
+      expect(calls.join("\n")).not.toMatch(/\s-f\b|--force|sha256|\b[0-9a-f]{12}\b/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("GIT + Nixpacks: clones, builds to the versioned tag, runs it, no pull", () => {

@@ -2224,11 +2224,15 @@ export function buildImageRemoveScript(app: { id: string }, version: string): st
 
 /** Remove ALL of an app's locally-stored image tags (`tugra_<appId>:*`) — used on delete when the operator
  *  opts to reclaim image disk. Scoped by a reference filter to the app's OWN tag namespace, so it never
- *  touches another app's image, a shared/base image, or anything via a bare `docker images` wildcard. An
- *  empty match makes `docker rmi` a no-op (swallowed). `-f` drops the tags even if a dangling child remains. */
+ *  touches another app's image, a shared/base image, or anything via a bare `docker images` wildcard. Each TAG
+ *  is removed on its own, never forced and never by image id: an in-place takeover keeps the exact image it
+ *  runs with a pin (a created, never started container of it), and a forced removal by id would delete that
+ *  image with all its other tags (the pin does not stop `-f`). Plain `docker rmi <tag>` only drops the name when
+ *  the image has other tags and refuses the last name of an image a container still uses; a refusal is swallowed,
+ *  and an empty match does nothing. */
 export function buildAppImagesRemoveScript(app: { id: string }): string {
   const ref = `${containerName(app)}:*`;
-  return `docker rmi -f $(docker images --filter=reference=${shq(ref)} -q | sort -u) 2>/dev/null || true`;
+  return `for t in $(docker images --filter=reference=${shq(ref)} --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | sort -u); do docker rmi "$t" >/dev/null 2>&1 || true; done`;
 }
 
 /** Remove an image by its exact stored tag — a rollback records the TARGET's tag, not its own

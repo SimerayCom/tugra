@@ -3817,7 +3817,8 @@ describe("ApplicationsService", () => {
     } as unknown as AgentWsServer;
     await make(prisma, {} as TeamAccessService, agentWs).removePreviewByPr("parent1", 5);
     expect(sentCmd).toContain("docker rm -f tugra_prev1");
-    expect(sentCmd).toContain("docker rmi -f $(docker images --filter=reference='tugra_prev1:*'"); // reclaim the preview's own images
+    expect(sentCmd).toContain("docker images --filter=reference='tugra_prev1:*'"); // reclaim the preview's own images, tag by tag
+    expect(sentCmd).not.toMatch(/\brmi\b[^\n]*(\s-f\b|--force)/); // never forced
     expect(del).toHaveBeenCalledWith({ where: { id: "prev1" } });
   });
 
