@@ -54,6 +54,8 @@ export const MC_ALIAS = "tdest";
 // To bump: pick a RELEASE from github.com/minio/mc/releases, and copy the matching `.sha256sum` for
 // linux-amd64 + linux-arm64 into the constants below.
 export const MC_VERSION = "RELEASE.2025-08-13T08-35-41Z";
+/** Upstream (archived repository) and this repository's byte-identical mirror of the same release; the sha256 pins decide. */
+export const MC_SOURCES = [`https://github.com/minio/mc/releases/download/${MC_VERSION}`, `https://github.com/SimerayCom/tugra/releases/download/mc-${MC_VERSION}`] as const;
 export const MC_SHA256: Record<string, string> = {
   amd64: "01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891",
   arm64: "14c8c9616cfce4636add161304353244e8de383b2e2752c0e9dad01d4c27c12c",
@@ -72,9 +74,12 @@ export const MC_INSTALL = [
   `    aarch64|arm64) _p=arm64; _s=${MC_SHA256.arm64};;`,
   '    *) echo "tugra: unsupported arch $_a for mc" >&2; exit 1;;',
   "  esac;",
-  `  curl -fsSL "https://github.com/minio/mc/releases/download/${MC_VERSION}/mc.linux-$_p.${MC_VERSION}" -o /usr/local/bin/mc &&`,
-  '  echo "$_s  /usr/local/bin/mc" | sha256sum -c - >/dev/null 2>&1 &&',
-  "  chmod +x /usr/local/bin/mc ||",
+  "  _ok=0;",
+  `  for _u in ${MC_SOURCES.map((u) => `"${u}"`).join(" ")}; do`,
+  `    curl -fsSL "$_u/mc.linux-$_p.${MC_VERSION}" -o /usr/local/bin/mc && echo "$_s  /usr/local/bin/mc" | sha256sum -c - >/dev/null 2>&1 && { _ok=1; break; };`,
+  "    rm -f /usr/local/bin/mc;",
+  "  done;",
+  '  [ "$_ok" = 1 ] && chmod +x /usr/local/bin/mc ||',
   '  { echo "tugra: mc download/verify failed" >&2; rm -f /usr/local/bin/mc; exit 1; };',
   "}",
 ].join("\n");

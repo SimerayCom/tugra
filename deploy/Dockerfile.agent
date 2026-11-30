@@ -51,7 +51,11 @@ RUN mkdir -p /out /tmp/geoip \
 # apps/hub-api/src/backups/destination.ts (a jest drift test enforces it). Download URL (GitHub Releases, byte-identical to
 # the former dl.min.io mirror):
 #   https://github.com/minio/mc/releases/download/${MC_VERSION}/mc.linux-${TARGETARCH}.${MC_VERSION}
-# To bump: pick a RELEASE at github.com/minio/mc/releases, copy the matching .sha256sum for linux-amd64 + linux-arm64.
+# The upstream repository is archived, so the same two files are kept byte-for-byte as a build mirror on this repository's
+# release mc-${MC_VERSION}; the mirror is used only when the upstream asset cannot be fetched, and the sha256 pins decide
+# either way (a different file from either source fails the build).
+# To bump: pick a RELEASE at github.com/minio/mc/releases, copy the matching .sha256sum for linux-amd64 + linux-arm64,
+# and publish the two files on a release named mc-<RELEASE> of this repository.
 FROM debian:bookworm-slim AS mc
 ARG TARGETARCH
 ARG MC_VERSION=RELEASE.2025-08-13T08-35-41Z
@@ -60,8 +64,10 @@ ARG MC_SHA256_ARM64=14c8c9616cfce4636add161304353244e8de383b2e2752c0e9dad01d4c27
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/* \
  && case "$TARGETARCH" in amd64) S="$MC_SHA256_AMD64";; arm64) S="$MC_SHA256_ARM64";; *) echo "unsupported arch: $TARGETARCH" >&2; exit 1;; esac \
  && mkdir -p /out \
- && curl -fsSL "https://github.com/minio/mc/releases/download/${MC_VERSION}/mc.linux-${TARGETARCH}.${MC_VERSION}" -o /out/mc \
- && echo "$S  /out/mc" | sha256sum -c - \
+ && F="mc.linux-${TARGETARCH}.${MC_VERSION}" \
+ && { { curl -fsSL "https://github.com/minio/mc/releases/download/${MC_VERSION}/${F}" -o /out/mc && echo "$S  /out/mc" | sha256sum -c - ; } \
+   || { echo "mc: upstream asset unavailable or different, using this repository's mirror" >&2; rm -f /out/mc; \
+        curl -fsSL "https://github.com/SimerayCom/tugra/releases/download/mc-${MC_VERSION}/${F}" -o /out/mc && echo "$S  /out/mc" | sha256sum -c - ; } ; } \
  && chmod 0755 /out/mc
 
 FROM debian:bookworm-slim

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MC_INSTALL, MC_SHA256, MC_VERSION } from "../backups/destination";
+import { MC_INSTALL, MC_SHA256, MC_SOURCES, MC_VERSION } from "../backups/destination";
 
 const dockerfile = readFileSync(join(__dirname, "../../../../deploy/Dockerfile.agent"), "utf8");
 const arg = (name: string): string | undefined => new RegExp(`^ARG ${name}=(\\S+)$`, "m").exec(dockerfile)?.[1];
@@ -44,5 +44,20 @@ describe("deploy/Dockerfile.agent vendors the pinned mc (drift guard)", () => {
     expect(notice).toContain("MinIO client (mc)");
     expect(notice).toContain(MC_VERSION);
     expect(notice).toMatch(/GNU Affero General Public License v3\.0/);
+  });
+
+  it("falls back to this repository's byte-identical mirror only when the upstream asset fails, and the sha256 decides for both", () => {
+    const up = dockerfile.indexOf("https://github.com/minio/mc/releases/download/${MC_VERSION}/${F}");
+    const mirror = dockerfile.indexOf("https://github.com/SimerayCom/tugra/releases/download/mc-${MC_VERSION}/${F}");
+    expect(up).toBeGreaterThan(0);
+    expect(mirror).toBeGreaterThan(up);
+    // each download is followed by its own check, and the file is only made executable after one passed
+    expect(dockerfile.slice(up, mirror)).toContain('sha256sum -c -');
+    expect(dockerfile.indexOf("sha256sum -c -", mirror)).toBeGreaterThan(mirror);
+    expect(dockerfile.indexOf("chmod 0755 /out/mc")).toBeGreaterThan(dockerfile.indexOf("sha256sum -c -", mirror));
+    expect(MC_SOURCES).toEqual([`https://github.com/minio/mc/releases/download/${MC_VERSION}`, `https://github.com/SimerayCom/tugra/releases/download/mc-${MC_VERSION}`]);
+    for (const u of MC_SOURCES) expect(MC_INSTALL).toContain(`"${u}"`);
+    expect(MC_INSTALL.indexOf("sha256sum -c -")).toBeLessThan(MC_INSTALL.indexOf("chmod +x /usr/local/bin/mc"));
+    expect(MC_INSTALL).toContain('[ "$_ok" = 1 ] && chmod +x /usr/local/bin/mc');
   });
 });
