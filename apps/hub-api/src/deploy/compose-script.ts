@@ -344,7 +344,7 @@ function mountFp(s: string): string {
  */
 function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean): string {
   const up = noCache
-    ? [...composeRefreshSteps(adoptedComposeCmd(a, "config --images")), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
+    ? [...composeRefreshSteps(adoptedComposeCmd(a, "config")), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
     : [adoptedComposeCmd(a, "--progress plain up -d")];
   return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...up, adoptedComposeCmd(a, "ps")].join("\n");
 }
@@ -417,7 +417,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
-  if (noCache) lines.push(...composeRefreshSteps(`${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config --images`));
+  if (noCache) lines.push(...composeRefreshSteps(`${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
   const upCmd = `${mlPrefix(plan.shell)}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading

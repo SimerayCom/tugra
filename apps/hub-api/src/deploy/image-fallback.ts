@@ -34,15 +34,31 @@ export function pullOrLocalSteps(ref: string, opts: { quiet?: boolean } = {}): s
 }
 
 /**
- * Compose with `--pull always` (a forced deploy): before `up`, every image of the stack is pulled on its own. An image the registry refuses but
- * that is on the server is kept (and `up` then no longer asks for a pull, which it could not get); one that is neither pullable nor on the server
- * is remembered, and if `up` then fails, {@link composeUpGuard} names it. `configImagesCmd` prints the stack's images one per line (the same
- * files and variables `up` uses); when it cannot be read the plain `--pull always` stays, exactly as before. `$TUGRA_PULL` is the flag for `up`.
+ * The images of a stack that are PULLED (a service without a `build:` section), one per line, read from `docker compose config` (the normalized
+ * YAML: 2-space service keys, 4-space service fields). A service that is built keeps its `image:` name only as the tag of what the build makes: that
+ * name is no registry's to refuse, so it is never pulled here and never counts as "missing". Anything the awk cannot read prints nothing, and
+ * the plain `--pull always` stays.
  */
-export function composeRefreshSteps(configImagesCmd: string): string[] {
+const PULLED_IMAGES_AWK = [
+  "function flush(){ if (img != \"\" && !b) print img; img = \"\"; b = 0 }",
+  "/^services:/ { s = 1; next }",
+  "/^[^ #]/ { if (s) flush(); s = 0 }",
+  "s && /^  [^ ]/ { flush() }",
+  "s && /^    build:/ { b = 1 }",
+  "s && /^    image:/ { img = $0; sub(/^    image:[ ]*/, \"\", img); gsub(/\"/, \"\", img) }",
+  "END { if (s) flush() }",
+].join(" ");
+
+/**
+ * Compose with `--pull always` (a forced deploy): before `up`, every pulled image of the stack is pulled on its own. An image the registry refuses
+ * but that is on the server is kept (and `up` then no longer asks for a pull, which it could not get); one that is neither pullable nor on the
+ * server is remembered, and if `up` then fails, {@link composeUpGuard} names it. `configCmd` prints the rendered stack (`docker compose ... config`,
+ * the same files and variables `up` uses); when it cannot be read the plain `--pull always` stays, exactly as before. `$TUGRA_PULL` is the flag for `up`.
+ */
+export function composeRefreshSteps(configCmd: string): string[] {
   return [
     'TUGRA_PULL="--pull always"; TUGRA_MISSING=""',
-    `TUGRA_IMGS=$(${configImagesCmd} 2>/dev/null) || TUGRA_IMGS=""`,
+    `TUGRA_IMGS=$(${configCmd} 2>/dev/null | awk '${PULLED_IMAGES_AWK}') || TUGRA_IMGS=""`,
     'for TUGRA_I in $TUGRA_IMGS; do',
     '  if docker pull -q "$TUGRA_I" >/dev/null; then',
     "    :",

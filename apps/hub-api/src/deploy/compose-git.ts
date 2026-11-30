@@ -154,7 +154,7 @@ export function buildComposeGitUpScript(
   const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache };
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
-  if (noCache) lines.push(...composeRefreshSteps(`${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config --images`));
+  if (noCache) lines.push(...composeRefreshSteps(`${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
   const upCmd = `${prefix}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
   lines.push(
     noCache ? composeUpGuard(upCmd) : upCmd,

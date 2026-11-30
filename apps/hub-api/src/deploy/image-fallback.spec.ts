@@ -15,7 +15,8 @@ import { IMAGE_LOCAL_MARK, IMAGE_UNAVAILABLE_MARK, composeRefreshSteps, composeU
 const bashOk = spawnSync("bash", ["-c", "echo ok"]).stdout?.toString().trim() === "ok";
 const d = bashOk ? describe : describe.skip;
 
-// Fake docker. PULL_FAIL: space separated refs whose pull fails (or ALL). LOCAL: refs present on the box. COMPOSE_IMAGES: what `compose config --images` prints.
+// Fake docker. PULL_FAIL: space separated refs whose pull fails (or ALL). LOCAL: refs present on the box. COMPOSE_IMAGES: the pulled services of `compose config`,
+// COMPOSE_BUILT: services with a `build:` section that also carry an `image:` name.
 // UP_RC: exit code of `compose ... up`. Every call is appended to $LOG.
 const FAKE = `#!/bin/bash
 echo "$*" >> "$LOG"
@@ -30,7 +31,12 @@ case "$1" in
     exit 1;;
   compose)
     case " $* " in
-      *" config --images "*) [ -n "$CONFIG_FAIL" ] && exit 1; for i in $COMPOSE_IMAGES; do echo "$i"; done; exit 0;;
+      *" config "*) [ -n "$CONFIG_FAIL" ] && exit 1
+        echo "name: p"; echo "services:"; n=0
+        for i in $COMPOSE_BUILT; do n=$((n+1)); printf '  b%s:\\n    build:\\n      context: /src\\n    image: %s\\n    restart: always\\n' "$n" "$i"; done
+        for i in $COMPOSE_IMAGES; do n=$((n+1)); printf '  s%s:\\n    image: %s\\n    restart: always\\n' "$n" "$i"; done
+        echo "volumes:"; echo "  data:"; echo "    name: p_data"; echo "    image: not-a-service-image"
+        exit 0;;
       *" up "*) exit "\${UP_RC:-0}";;
     esac
     exit 0;;
@@ -135,7 +141,7 @@ d("pull with a local fallback (real bash + fake docker)", () => {
   });
 
   describe("compose: --pull always (noCache) follows the same rule per image", () => {
-    const refresh = (cmd = "docker compose -p p -f f config --images") => [...composeRefreshSteps(cmd)].join("\n");
+    const refresh = (cmd = "docker compose -p p -f f config") => [...composeRefreshSteps(cmd)].join("\n");
     const upCmd = () => "docker compose -p p -f f up -d $TUGRA_PULL --remove-orphans";
     const full = (up: string) => ["set -e", refresh(), up, "echo UP-OK"].join("\n");
 
@@ -171,7 +177,21 @@ d("pull with a local fallback (real bash + fake docker)", () => {
       expect(r.out).not.toContain(IMAGE_UNAVAILABLE_MARK);
     });
 
-    it("an unreadable stack (config --images fails) falls back to plain --pull always exactly like before", () => {
+    it("a built service (build: + image: name) is never pulled, never counted as missing, and never drops --pull always (base images stay refreshed)", () => {
+      const r = run(full(composeUpStep()), { COMPOSE_BUILT: "myorg/built:1", COMPOSE_IMAGES: "a:1", PULL_FAIL: "myorg/built:1", LOCAL: "myorg/built:1" });
+      expect(r.status).toBe(0);
+      expect(r.log).not.toContain("pull -q myorg/built:1");
+      expect(r.log).toContain("pull -q a:1");
+      expect(r.log).toContain("up -d --pull always");
+      expect(r.out).not.toContain(IMAGE_LOCAL_MARK);
+      expect(r.log).not.toContain("not-a-service-image");
+      // and when the build fails, its image name is not reported as "can no longer be downloaded"
+      const f = run(full(composeUpStep()), { COMPOSE_BUILT: "myorg/built:1", PULL_FAIL: "ALL", LOCAL: "", UP_RC: "1" });
+      expect(f.status).toBe(1);
+      expect(f.out).not.toContain(IMAGE_UNAVAILABLE_MARK);
+    });
+
+    it("an unreadable stack (config fails) falls back to plain --pull always exactly like before", () => {
       const r = run(full(composeUpStep()), { CONFIG_FAIL: "1", COMPOSE_IMAGES: "a:1" });
       expect(r.status).toBe(0);
       expect(r.log).toContain("up -d --pull always");
@@ -184,13 +204,13 @@ d("pull with a local fallback (real bash + fake docker)", () => {
     it("buildComposeUpScript(noCache) wires it: refresh before `up`, no literal --pull always on the up line, a plain deploy is untouched", () => {
       const compose = { id: "abc", source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n    restart: unless-stopped", env: {}, hostPort: null, containerPort: null } as unknown as AppSpec;
       const forced = buildComposeUpScript(compose, true);
-      expect(forced).toContain("config --images");
+      expect(forced).toMatch(/ config 2>\/dev\/null \| awk /);
       expect(forced).toContain("$TUGRA_PULL");
-      expect(forced.indexOf("config --images")).toBeLessThan(forced.indexOf("up -d $TUGRA_PULL"));
+      expect(forced.indexOf("TUGRA_IMGS=")).toBeLessThan(forced.indexOf("up -d $TUGRA_PULL"));
       expect(forced).toContain(IMAGE_UNAVAILABLE_MARK);
       const plain = buildComposeUpScript(compose, false);
       expect(plain).not.toContain("--pull always");
-      expect(plain).not.toContain("config --images");
+      expect(plain).not.toContain("TUGRA_IMGS");
       expect(() => spawnSync("bash", ["-n"], { input: forced })).not.toThrow();
       expect(spawnSync("bash", ["-n"], { input: forced }).status).toBe(0);
     });
@@ -198,10 +218,10 @@ d("pull with a local fallback (real bash + fake docker)", () => {
     it("the git-compose force deploy keeps --build/--no-cache and gets the same refresh", () => {
       const g = { id: "abc", source: "COMPOSE", composePath: "docker-compose.yml", gitUrl: "https://github.com/u/r.git", gitBranch: "main", env: {}, hostPort: null, containerPort: null } as unknown as AppSpec;
       const s = buildComposeGitUpScript(g, "a".repeat(64), true);
-      expect(s).toContain("config --images");
+      expect(s).toContain("TUGRA_IMGS=");
       expect(s).toContain("up -d --build $TUGRA_PULL --no-cache --force-recreate --remove-orphans");
       expect(s).toContain(IMAGE_UNAVAILABLE_MARK);
-      expect(buildComposeGitUpScript(g, "a".repeat(64), false)).not.toContain("config --images");
+      expect(buildComposeGitUpScript(g, "a".repeat(64), false)).not.toContain("TUGRA_IMGS");
     });
   });
 });
