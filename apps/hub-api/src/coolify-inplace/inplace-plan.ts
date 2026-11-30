@@ -41,6 +41,10 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   coolifyStopped?: boolean;
   /** The Coolify volumes kept in use by a Tugra pin (see inplace-guard). */
   pins?: string[];
+  /** The local images (by id) kept in use by a Tugra image pin (see inplace-guard). */
+  imagePins?: string[];
+  /** The Tugra-owned local tags given to the exact images Coolify's containers run (see inplace-guard); removed at the give-back. */
+  localTags?: Array<{ id: string; tag: string }>;
   /** The container shares writable data (a volume or a bind) with Tugra's copy, so the two cannot run together: it is switched, not tested alongside. */
   exclusive: boolean;
   /**
@@ -416,6 +420,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.kind === "service" ? { kind: i.kind, members: memberViews(i.members ?? []) } : {}),
     ...(i.kind !== "database" && i.spec ? { spec: i.spec } : {}), // a service names the credential variables it could not be matched on; its members carry their own read-back
     ...(i.envCarried?.length ? { envCarried: i.envCarried } : {}),
+    ...(i.exactImage ? { exactImage: i.exactImage } : {}),
     buildMode: i.buildMode,
     ...(i.state === "skipped" ? { skipped: true } : {}),
     ...(i.exclusive ? { exclusive: true } : {}),

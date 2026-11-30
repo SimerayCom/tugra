@@ -249,13 +249,13 @@ describe("plan: every container of the service is mapped", () => {
     b.compose[0].image = "ghost:${GHOST_TAG}";
     expect((await plan(build({ services: [b] }))).items[0]).toMatchObject({ skipped: true, issues: ["service_image_differs"] });
   });
-  it("a tag that now points at another image than the container runs is refused (the image is compared by id), and an absent image too", async () => {
+  it("a tag that now points at another image than the container runs, or is gone from the box, no longer keeps the service out: the test gives the container's own image a name of its own", async () => {
     const t = build();
     t.box.imageIds.set("ghost:5", `sha256:${H("f")}`);
-    expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: ["service_image_moved"] });
+    expect((await plan(t)).items[0].skipped).toBeUndefined();
     const u = build();
     u.box.missingImages.add("postgres:16");
-    expect((await plan(u)).items[0]).toMatchObject({ skipped: true, issues: ["image_missing"] });
+    expect((await plan(u)).items[0].skipped).toBeUndefined();
   });
   it("a writable volume or folder with no counterpart in the compose app keeps the service out: starting without its data would be worse", async () => {
     const a = blog();
@@ -337,12 +337,14 @@ describe("test: data and images reused in place", () => {
     t.box.volumes.delete("svcuuid_content");
     expect((await t.svc.test(ACTOR, p.id)).items[0]).toMatchObject({ skipped: true, issues: ["volume_alias_failed"] });
   });
-  it("an image that moved between the plan and the test keeps the service out before any volume is touched", async () => {
+  it("an image that moved between the plan and the test is kept by a local tag of the id the container runs, before any volume is touched", async () => {
     const t = build();
     const p = await plan(t);
     t.box.imageIds.set("postgres:16", `sha256:${H("f")}`);
-    expect((await t.svc.test(ACTOR, p.id)).items[0]).toMatchObject({ skipped: true, issues: ["service_image_moved"] });
-    expect(t.box.svcAliases.size).toBe(0);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0].skipped).toBeUndefined();
+    expect(t.box.localTags.get(`localhost/tugra-exact/service-appsvc:${"e".repeat(12)}`)).toBe(`sha256:${H("e")}`);
+    expect(t.box.events.indexOf("exact:service:appsvc")).toBeLessThan(t.box.events.findIndex((e) => e.startsWith("svc-alias:")));
   });
   it("a database-like container that cannot be read the way its engine is checked keeps the service out: a switch nobody could verify would be a guess", async () => {
     const t = build();
@@ -839,11 +841,70 @@ describe("the exact image of a service's members", () => {
     expect(v.items[0]).toMatchObject({ skipped: true, issues: ["prepare_failed"] });
     expect(t.box.events.some((e) => e.startsWith("svc-alias:") || e.startsWith("tugra-svc:start"))).toBe(false);
   });
-  it("a stack whose images moved since the plan is left out before anything is written", async () => {
-    const t = build();
-    t.box.imageIds.set("ghost:5", `sha256:${"f".repeat(64)}`);
-    await t.svc.test(ACTOR, (await plan(t)).id);
-    expect(t.box.exactPins).toEqual([]);
+  describe("a member whose tag has moved on to a newer image gets a local tag of its own image (the Meilisearch case)", () => {
+    const OLD = `sha256:${"5".repeat(64)}`;
+    const NEWER = `sha256:${"6".repeat(64)}`;
+    const refOf = (id: string): string => `localhost/tugra-exact/service-appsvc:${id.slice(7, 19)}`;
+    const search = (): BoxService => blog({ compose: blog().compose.map((c) => (c.service === "ghost" ? { ...c, image: "getmeili/meilisearch:latest" } : c)), members: blog().members.map((m) => (m.service === "ghost" ? { ...m, image: "getmeili/meilisearch:latest", imageId: OLD, version: "v1.35.0" } : { ...m, repoDigests: [`postgres@${D2}`] })) });
+    const moved = () => {
+      const t = build({ services: [search()] });
+      t.box.imageIds.set("getmeili/meilisearch:latest", NEWER);
+      return t;
+    };
+
+    it("the moved member is tagged and handed to the world with its local ref; the digest-pinnable one keeps repo:tag@sha256", async () => {
+      const t = moved();
+      const v = await t.svc.test(ACTOR, (await plan(t)).id);
+      expect(v.items[0].skipped).toBeUndefined();
+      expect([...t.box.localTags]).toEqual([[refOf(OLD), OLD]]);
+      expect(t.box.exactPins).toEqual([
+        {
+          kind: "service",
+          id: "appsvc",
+          members: [
+            { service: "db", image: "postgres:16", repoDigests: [`postgres@${D2}`] },
+            { service: "ghost", image: "getmeili/meilisearch:latest", version: "v1.35.0", local: refOf(OLD) },
+          ],
+        },
+      ]);
+      expect(v.items[0].exactImage).toEqual({ via: "local", version: "v1.35.0", members: ["ghost"] });
+      expect(t.box.imagePins.has(OLD)).toBe(true);
+    });
+
+    it("the give-back takes the tag away with the pins", async () => {
+      const t = moved();
+      const p = await plan(t);
+      await t.svc.test(ACTOR, p.id);
+      await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+      expect(t.box.localTags.size).toBe(1);
+      await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+      expect(t.box.localTags.size).toBe(0);
+      expect(t.box.imagePins.size).toBe(0);
+    });
+
+    it("an image whose tag is still the same as the container's image and that names one digest is not tagged", async () => {
+      const t = build({ services: [blog({ members: blog().members.map((m) => ({ ...m, repoDigests: [`${m.image.split(":")[0]}@${D1}`] })) })] });
+      await t.svc.test(ACTOR, (await plan(t)).id);
+      expect(t.box.localTags.size).toBe(0);
+    });
+
+    it("a tag that cannot be made leaves the service out, by the image pin code, before anything is written", async () => {
+      const t = moved();
+      t.box.failLocalTags.add(refOf(OLD));
+      const v = await t.svc.test(ACTOR, (await plan(t)).id);
+      expect(v.items[0]).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+      expect(t.box.exactPins).toEqual([]);
+      expect(t.box.events.some((e) => e.startsWith("svc-alias:") || e.startsWith("tugra-svc:start"))).toBe(false);
+    });
+
+    it("a member whose running container is on another image id than Coolify's is named `image` on the member (a warning, like every other difference)", async () => {
+      const t = build({ services: [blog()] });
+      t.box.tugraSvcDrift.set("appsvc:ghost", { imageId: `sha256:${H("9")}` });
+      const v = await swapOk(t);
+      expect(v.status).toBe("SWAPPED");
+      expect(v.items[0].members?.find((m) => m.name === "ghost")?.spec).toEqual({ state: "differs", flags: ["image"] });
+      expect(v.items[0].members?.find((m) => m.name === "db")?.spec).toEqual({ state: "same" });
+    });
   });
 });
 
@@ -1130,5 +1191,40 @@ describe("give back starts Coolify's containers in the order they need each othe
     expect(t.box.ctrs.get(H("a"))!.running).toBe(true);
     // the first look found it gone and the wait ended there: it did not poll on until its bound
     expect(t.box.sleeps - before).toBeLessThan(6);
+  });
+});
+
+describe("the images of a service's containers are pinned", () => {
+  const GHOST = `sha256:${"1".repeat(64)}`;
+  const PG = `sha256:${"2".repeat(64)}`;
+  const withIds = (): BoxService => {
+    const s = blog();
+    s.members[0].imageId = GHOST;
+    s.members[1].imageId = PG;
+    return s;
+  };
+
+  it("each distinct image a member runs is pinned at the test, checked at the switch, kept, and removed on give-back", async () => {
+    const t = build({ services: [withIds()] });
+    for (const [ref, id] of [["ghost:5", GHOST], ["postgres:16", PG]]) t.box.imageIds.set(ref, id);
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect([...t.box.imagePins].sort()).toEqual([GHOST, PG]);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(v.coolifySide?.imagesPinned).toBe(2);
+    expect(t.box.scripts.some((x) => x.includes(`check '${GHOST}'`) && x.includes(`check '${PG}'`))).toBe(true);
+    expect(t.box.imagePins.size).toBe(2);
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.imagePins.size).toBe(0);
+  });
+
+  it("a service whose image cannot be pinned is left out with its reason", async () => {
+    const t = build({ services: [withIds()] });
+    for (const [ref, id] of [["ghost:5", GHOST], ["postgres:16", PG]]) t.box.imageIds.set(ref, id);
+    t.box.failImagePins = true;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0]).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
   });
 });

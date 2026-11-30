@@ -70,6 +70,8 @@ export function buildAppRunReadScript(targets: readonly (SpecTarget | SpecNameTa
     `  printf '${M}|%s|ctr|%s\\n' "$1" "$(b64 "$(docker inspect -f '${CFG_TEMPLATE}' "$1" 2>/dev/null)")"`,
     `  printf '${M}|%s|host|%s\\n' "$1" "$(b64 "$(docker inspect -f '${HOST_TEMPLATE}' "$1" 2>/dev/null)")"`,
     `  iid="$(docker inspect -f '{{.Image}}' "$1" 2>/dev/null)"`,
+    // the id of the image the container RUNS (never the tag's text: a tag moves, an id does not)
+    `  printf '${M}|%s|iid|%s\\n' "$1" "$iid"`,
     `  printf '${M}|%s|img|%s\\n' "$1" "$(b64 "$(docker image inspect -f '${CFG_TEMPLATE}' "$iid" 2>/dev/null)")"`,
     `  docker inspect -f '${ENV_TEMPLATE}' "$1" 2>/dev/null | envh "$1" env`,
     `  docker image inspect -f '${ENV_TEMPLATE}' "$iid" 2>/dev/null | envh "$1" ienv`,
@@ -85,6 +87,8 @@ export function buildAppRunReadScript(targets: readonly (SpecTarget | SpecNameTa
 export interface AppRuntime {
   spec: DbRunSpec;
   aliases: string[];
+  /** The id of the image the container runs (`sha256:<64 hex>`). */
+  imageId: string;
 }
 export type AppRuntimeRead = { ok: true; rt: AppRuntime } | { ok: false; reason: "absent" | "changed" | "invalid" };
 
@@ -92,7 +96,7 @@ export type AppRuntimeRead = { ok: true; rt: AppRuntime } | { ok: false; reason:
 export function parseAppRunRead(out: string, refs: readonly string[]): Map<string, AppRuntimeRead> | null {
   if (out.includes("…(truncated)")) return null;
   const want = new Set(refs);
-  type Raw = { state: "present" | "absent" | "changed"; ctr?: unknown; img?: unknown; host?: unknown; env: string[]; ienv: string[]; bad: boolean; end: boolean; mounts: SpecRead["mounts"] };
+  type Raw = { state: "present" | "absent" | "changed"; iid?: string; ctr?: unknown; img?: unknown; host?: unknown; env: string[]; ienv: string[]; bad: boolean; end: boolean; mounts: SpecRead["mounts"] };
   const raw = new Map<string, Raw>();
   const dec = (v: string): unknown => {
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(v) || v.length > MAX_BYTES * 2) return undefined;
@@ -111,7 +115,10 @@ export function parseAppRunRead(out: string, refs: readonly string[]): Map<strin
     }
     const cur = raw.get(f[1]);
     if (!cur || cur.state !== "present") continue;
-    if ((f[2] === "ctr" || f[2] === "img" || f[2] === "host") && f.length === 4) {
+    if (f[2] === "iid" && f.length === 4) {
+      if (/^sha256:[0-9a-f]{64}$/.test(f[3])) cur.iid = f[3];
+      else cur.bad = true;
+    } else if ((f[2] === "ctr" || f[2] === "img" || f[2] === "host") && f.length === 4) {
       const v = dec(f[3]);
       if (v === undefined) cur.bad = true;
       else cur[f[2]] = v;
@@ -130,7 +137,7 @@ export function parseAppRunRead(out: string, refs: readonly string[]): Map<strin
       res.set(ref, { ok: false, reason: r.state });
       continue;
     }
-    if (r.bad || !r.end || !r.ctr || !r.img || typeof r.ctr !== "object" || typeof r.img !== "object") {
+    if (r.bad || !r.end || !r.iid || !r.ctr || !r.img || typeof r.ctr !== "object" || typeof r.img !== "object") {
       res.set(ref, { ok: false, reason: "invalid" });
       continue;
     }
@@ -140,7 +147,7 @@ export function parseAppRunRead(out: string, refs: readonly string[]): Map<strin
       res.set(ref, { ok: false, reason: s.reason });
       continue;
     }
-    res.set(ref, { ok: true, rt: { spec: s.spec, aliases: aliasesOf(r.host) } });
+    res.set(ref, { ok: true, rt: { spec: s.spec, aliases: aliasesOf(r.host), imageId: r.iid } });
   }
   return res;
 }
@@ -240,12 +247,15 @@ export function carryOf(coolify: AppRuntime, ctx: CarryContext): { carry: AppRun
  * Allowed by design, never a difference: the health check (Tugra's own decides when its proxy routes to the container, Coolify's only fed
  * docker's status), the container's name, its restart policy and labels (read and carried apart), the networks' names (Tugra's own) and docker's
  * automatic aliases. A Coolify volume Tugra aliased is the same data under Tugra's name (`volumes`: Coolify name -> Tugra name).
+ *
+ * The image is compared by ID, never by the tag's text (a tag moves on; `image` is named when the two containers run different images).
  */
 export function appRuntimeDiff(coolify: AppRuntime, tugra: AppRuntime, ctx: { volumes: ReadonlyArray<{ from: string; to: string }>; coolifyName: string }): string[] {
   const alias = new Map(ctx.volumes.map((v) => [v.from, v.to]));
   const c: DbRunSpec = { ...coolify.spec, health: undefined, mounts: (coolify.spec.mounts ?? []).map((m) => (m.type === "volume" && alias.has(m.source) ? { ...m, source: alias.get(m.source)! } : m)) };
   const t: DbRunSpec = { ...tugra.spec, health: undefined };
   const out = new Set(specDiff(c, t));
+  if (coolify.imageId !== tugra.imageId) out.add("image");
   for (const a of coolify.aliases) if (a !== ctx.coolifyName && !tugra.aliases.includes(a)) out.add(`alias:${a}`);
   return [...out].sort().slice(0, 40);
 }

@@ -223,6 +223,8 @@ export const TAKEOVER_ISSUES = [
   "volume_alias_foreign",
   // the Coolify volume could not be pinned (kept in use) so Coolify's cleanup or "Delete volumes" could remove the data Tugra would run on
   "volume_pin_failed",
+  // the exact image the item runs could not be kept on the server (it is not there, or no pin could be made), so a cleanup could delete it and Tugra could never run it again without a download
+  "image_pin_failed",
   "prepare_failed",
   "rebuild_failed",
   // databases (their data volume is reused in place, Tugra's container runs on the same image)
@@ -346,6 +348,8 @@ export interface TakeoverCoolifySideView {
   blockedStarts: Array<{ name: string; at: string }>;
   /** Coolify volumes kept in use by a Tugra pin, so neither Coolify's cleanup nor "Delete volumes" can remove the data Tugra runs on. */
   pinned: number;
+  /** Local images kept in use by a Tugra pin, so neither Coolify's cleanup nor an image prune can delete what Tugra runs and no download is ever needed. Absent on a record from before. */
+  imagesPinned?: number;
   /** Found before the switch: each blocks it, by name. */
   blockers: Array<{ name: string; reason: TakeoverBoxReason }>;
   warnings: Array<{ name: string; reason: TakeoverBoxWarning }>;
@@ -429,6 +433,12 @@ export interface TakeoverItemView {
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   /** Databases only: does Tugra's container start with the same login as Coolify's (compared by hash)? Absent until it was compared. */
   login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
+  /**
+   * Kept on the exact image Coolify's container runs by a local tag Tugra gave that image (its registry tag has moved on since, or the image names no
+   * single digest), so Tugra never starts a newer one. `version` is the image's own version label when it has one; a service lists the members kept
+   * that way. Absent = the record holds the registry's own pin (or nothing to pin).
+   */
+  exactImage?: { via: "local"; version?: string; members?: string[] };
   /** Databases and apps: does the container Tugra creates run exactly what Coolify's runs (command, settings, env, mounts)? Option and variable NAMES when not. Absent until it was compared. */
   spec?: { state: TakeoverDbSpecState; flags?: string[] };
   /** Apps only: NAMES of the variables Coolify's deploy put into its container (COOLIFY_FQDN, HOST, ...) that the takeover added to the Tugra app so it runs exactly like Coolify's. Never a value. */

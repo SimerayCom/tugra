@@ -20,6 +20,7 @@ import {
   PG_PARENT_MOUNT,
   walRestoreHostDir,
 } from "../databases/database-script";
+import { pullOrLocalSteps } from "../deploy/image-fallback";
 import { backupDir, decodeChain, storedObjectSourceCmd } from "./backup-script";
 import { baseNs } from "./base-backup-script";
 import { isShippableWalName, walNs, walObjectName } from "./wal-ship-script";
@@ -252,7 +253,7 @@ export function buildPitrPrepareScript(newId: string, image: string, segments: n
   return [
     "set -e",
     `IMG=${shq(image)}`,
-    `docker pull "$IMG" >/dev/null 2>&1 || { echo "tugra: could not pull ${image}" >&2; exit 13; }`,
+    ...pullOrLocalSteps(image, { silent: true, exitCode: 13, stderr: true }),
     `PGD=$(docker run --rm --entrypoint sh "$IMG" -c 'printenv PGDATA' 2>/dev/null || true)`,
     pgdata === null
       ? `case "$PGD" in ${mount}/?*) ;; *) echo "tugra: image data dir is '$PGD', expected a directory under ${mount}" >&2; exit 22 ;; esac`
@@ -353,7 +354,7 @@ export function buildPitrSeedScript(
   lines.push(
     `VOL=${shq(vol)}`,
     `IMG=${shq(newDb.image)}`,
-    `docker pull "$IMG" >/dev/null 2>&1 || { echo "tugra: could not pull ${newDb.image}" >&2; exit 13; }`,
+    ...pullOrLocalSteps(newDb.image, { silent: true, exitCode: 13, stderr: true }),
     `docker volume create "$VOL" >/dev/null`,
     `[ -z "$(docker run --rm -v "$VOL":/d --entrypoint sh "$IMG" -c 'ls -A /d')" ] || { echo "tugra: target volume is not empty" >&2; exit 20; }`,
     `${fetch} | docker run --rm -i --user 0 --entrypoint sh -v "$VOL":${mount} "$IMG" -c ${shq(inner)}`,

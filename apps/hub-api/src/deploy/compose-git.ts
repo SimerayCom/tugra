@@ -15,6 +15,7 @@
  * every symlink in the clone and refuses the deploy if any points outside it.
  */
 
+import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { createHash } from "node:crypto";
 import {
   gitCloneSteps,
@@ -152,8 +153,11 @@ export function buildComposeGitUpScript(
   // against the RENDERED stack; the same envArg as `up` is passed explicitly (`ps` below only carries it with a prefix).
   const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache };
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
+  if (noCache) lines.push(...composeRefreshSteps(`${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
+  const upCmd = `${prefix}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
   lines.push(
-    `${prefix}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "--pull always --no-cache " : ""}--force-recreate --remove-orphans`,
+    noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),
     // `ps` interpolates the same config as `up`: same prefix (and env file) when literal / multiline variables exist.
     `${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${prefix ? envArg : ""}ps`,

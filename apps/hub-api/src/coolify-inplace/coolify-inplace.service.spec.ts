@@ -292,7 +292,7 @@ describe("test", () => {
     expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
   });
   it("an image that is not on the box leaves that app out, drops the deployment it made and never tags", async () => {
-    const t = build();
+    const t = build({ apps: [{ ...web, imageId: `sha256:${"a".repeat(64)}` }, data] }); // (the box tells an image by id: each app runs its own)
     t.box.images.delete("webuuid:aaa111");
     const p = await plan(t);
     const v = await t.svc.test(ACTOR, p.id);
@@ -1529,12 +1529,13 @@ describe("the exact image the source runs is kept in the records (digest and ver
     expect(stored).toContain(D1); // the recorded container keeps what the host reported
   });
 
-  it("a host that reports no digest and no label (an older script, a locally built image) still takes over; the world is asked with nothing to pin", async () => {
+  it("a host that reports no digest and no label (an older script, a locally built image) still takes over: the image id gets Tugra's own local tag and the record is written with it", async () => {
     const t = build({ apps: [web] });
     const p = await plan(t);
     const v = await t.svc.test(ACTOR, p.id);
     expect(v.status).toBe("TESTING");
-    expect(t.box.exactPins).toEqual([{ kind: "app", id: "appweb", image: "webuuid:aaa111" }]);
+    expect(t.box.exactPins).toEqual([{ kind: "app", id: "appweb", image: "webuuid:aaa111", local: `localhost/tugra-exact/app-appweb:${"e".repeat(12)}` }]);
+    expect(v.items[0].exactImage).toEqual({ via: "local" });
   });
 
   it("a world that cannot pin at all, and a host that reported nothing, never stop the takeover (nothing is guessed)", async () => {
@@ -2701,5 +2702,234 @@ describe("a test again looks at the box again", () => {
     expect(v.coolifySide?.blockers).toContainEqual({ name: "left", reason: "uses_moved_db" });
     expect(asked.length).toBeGreaterThan(0);
     for (const needles of asked) expect(needles).toEqual(expect.arrayContaining(["tugra_db_db1", "pguuid", ":5433"]));
+  });
+});
+
+describe("the images of a takeover are pinned like its volumes", () => {
+  /** The image id the box reports for every app and database container. */
+  const IMG = `sha256:${"e".repeat(64)}`;
+
+  it("the exact image of every item is pinned at the test (before any alias or start), so no cleanup can delete it; the view counts them", async () => {
+    const t = withDb();
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect([...t.box.imagePins]).toEqual([IMG]); // the apps and the database run the same image id on this box: one pin
+    expect(v.coolifySide?.imagesPinned).toBe(1);
+    expect(t.box.hostEvents).toContain(`imagepin:${IMG}`);
+    // the pin script itself is the one that never pulls and never starts
+    const script = t.box.scripts.find((s) => s.includes("TUGRA_IP_IPIN") && s.includes("docker create"))!;
+    expect(script).toContain("--pull never");
+    expect(script).not.toMatch(/docker\s+(start|run|pull)\b/);
+    // before the first alias / start of Tugra's copy
+    const firstWork = t.box.events.findIndex((e) => e.startsWith("alias:") || e.startsWith("tugra-app:start") || e.startsWith("tugra-db:start"));
+    expect(firstWork).toBeGreaterThanOrEqual(0);
+  });
+
+  it("is checked again at the switch, kept while Tugra runs the items, and removed on give-back exactly like the volume pins", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const swapped = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(swapped.status).toBe("SWAPPED");
+    expect(t.box.scripts.some((x) => /^check 'sha256:e{64}'/m.test(x))).toBe(true);
+    expect(t.box.imagePins.has(IMG)).toBe(true); // kept after the switch
+    expect(t.box.hostEvents.some((e) => e.startsWith("imageunpin:"))).toBe(false);
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.imagePins.size).toBe(0);
+    expect(t.box.pins.size).toBe(0);
+  });
+
+  it("a pin that went away before the switch is made again, and the switch goes on", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.imagePins.clear();
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+    expect(t.box.imagePins.has(IMG)).toBe(true);
+  });
+
+  it("a pin that cannot be made again refuses the switch with 409, naming the app and its image, and nothing of Coolify's is stopped", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.imagePins.clear();
+    t.box.failImagePins = true;
+    t.box.events.length = 0;
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({
+      response: { statusCode: 409, code: "takeover_image_pin", app: expect.any(String), image: expect.stringMatching(/:/) },
+    });
+    expect(t.box.events.filter((e) => e.includes(":stop"))).toEqual([]);
+  });
+
+  it("an image that cannot be pinned leaves the app out, named, and Tugra never runs on an image nothing protects", async () => {
+    const t = build();
+    t.box.failImagePins = true;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    for (const i of v.items) expect(i).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+    expect(t.box.events.some((e) => e.startsWith("tugra-app:start"))).toBe(false);
+  });
+
+  it("an image the box no longer has cannot be kept: the item is left out, never taken over on a guess", async () => {
+    const t = build();
+    t.box.absentImageIds.add(IMG);
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    for (const i of v.items) expect(i).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+  });
+
+  it("a takeover recorded before image pins existed (no imagePins in its side record) still gives back", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    const row = t.rows.get(p.id)!;
+    delete (row.coolifySide as Record<string, unknown>).imagePins;
+    await expect(t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" })).resolves.toMatchObject({ status: "GIVEN_BACK" });
+  });
+});
+
+describe("the exact image id of Coolify's container is kept under a Tugra-owned local tag when no registry ref names it", () => {
+  const D1 = `sha256:${"1".repeat(64)}`;
+  const OLD = `sha256:${"5".repeat(64)}`;
+  const NEW = `sha256:${"6".repeat(64)}`;
+  const search: BoxApp = { ...web, image: "getmeili/meilisearch:latest", imageId: OLD, version: "v1.35.0", repoDigests: [] };
+  const localRef = `localhost/tugra-exact/app-appweb:${"5".repeat(12)}`;
+  const moved = () => {
+    const t = build({ apps: [search] });
+    t.box.imageIds.set("getmeili/meilisearch:latest", NEW); // the tag now names a newer image on the box
+    return t;
+  };
+
+  it("a moved tag: the id of the container's image gets a tag of its own, the record is rewritten to it, the id is pinned, and the item says so with the version label", async () => {
+    const t = moved();
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0].skipped).toBeUndefined();
+    expect([...t.box.localTags]).toEqual([[localRef, OLD]]);
+    expect(t.box.exactPins).toEqual([{ kind: "app", id: "appweb", image: "getmeili/meilisearch:latest", version: "v1.35.0", local: localRef }]);
+    expect(v.items[0].exactImage).toEqual({ via: "local", version: "v1.35.0" });
+    expect(t.box.imagePins.has(OLD)).toBe(true);
+    // the tag is made before the record is written and before anything starts
+    const ev = t.box.hostEvents.concat(t.box.events);
+    expect(ev).toContain(`ltag:${localRef}`);
+    expect(t.box.events.indexOf("exact:app:appweb")).toBeLessThan(t.box.events.findIndex((e) => e.startsWith("tugra-app:start")));
+  });
+
+  it("the adopted image Tugra's copy runs is the container's image taken BY ID, never by its tag's text (a moved tag would name the newer image)", async () => {
+    const t = moved();
+    await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(t.box.adoptSources).toEqual([OLD]);
+  });
+
+  it("a tag that cannot be made for one member leaves no stray tag unrecorded: the ones made before the failure go on give-back", async () => {
+    const t = moved();
+    t.box.failLocalTags.add(localRef);
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect(t.rows.get(p.id)!.coolifySide).toMatchObject({ localTags: [{ id: OLD, tag: localRef }] });
+  });
+
+  it("a digest-pinnable image whose tag still resolves to the container's image keeps the registry pin: no local tag", async () => {
+    const t = build({ apps: [{ ...search, repoDigests: [`getmeili/meilisearch@${D1}`] }] });
+    t.box.imageIds.set("getmeili/meilisearch:latest", OLD);
+    const v = await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(t.box.localTags.size).toBe(0);
+    expect(t.box.exactPins[0]).not.toHaveProperty("local");
+    expect(v.items[0].exactImage).toBeUndefined();
+  });
+
+  it("an image with a digest whose tag has moved on is NOT pinned by the digest: the digest could name the newer image's family, the local tag names the very image", async () => {
+    const t = build({ apps: [{ ...search, repoDigests: [`getmeili/meilisearch@${D1}`] }] });
+    t.box.imageIds.set("getmeili/meilisearch:latest", NEW);
+    await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(t.box.localTags.get(localRef)).toBe(OLD);
+    expect(t.box.exactPins[0]).toMatchObject({ local: localRef });
+  });
+
+  it("an app Coolify built from git (its record builds from git) is run from its adopted image: nothing is named", async () => {
+    const t = build({ apps: [{ ...web, source: "GIT", image: "webuuid:3f9c2b1e8d7a" }] });
+    await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(t.box.localTags.size).toBe(0);
+    expect(t.box.exactPins[0]).not.toHaveProperty("local");
+  });
+
+  it("a tag that cannot be made leaves the item on Coolify with its own code, before any start", async () => {
+    const t = moved();
+    t.box.failLocalTags.add(localRef);
+    const v = await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(v.items[0]).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+    expect(t.box.exactPins).toEqual([]);
+    expect(t.box.events.some((e) => e.startsWith("tugra-app:start"))).toBe(false);
+  });
+
+  it("the record that refuses the local tag (another repository) skips the item before any start", async () => {
+    const t = moved();
+    t.box.exactAnswer = "refused";
+    const v = await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(v.items[0]).toMatchObject({ skipped: true, issues: ["prepare_failed"] });
+    expect(t.box.events.some((e) => e.startsWith("tugra-app:start"))).toBe(false);
+  });
+
+  it("the tag stays while Tugra runs the item (it is checked again at the switch and put back when missing) and goes on give-back with the pins", async () => {
+    const t = moved();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.localTags.delete(localRef); // something removed it since the test
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(t.box.localTags.get(localRef)).toBe(OLD);
+    expect(t.rows.get(p.id)!.coolifySide).toMatchObject({ localTags: [{ id: OLD, tag: localRef }] });
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.localTags.size).toBe(0);
+    expect(t.box.imagePins.size).toBe(0);
+    expect(t.rows.get(p.id)!.coolifySide).toMatchObject({ localTags: [] });
+  });
+
+  it("a tag the box cannot remove stays recorded and the give-back still ends GIVEN_BACK; pressing it again finishes the job", async () => {
+    const t = moved();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    t.box.keepLocalTags.add(localRef);
+    const v = await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("GIVEN_BACK");
+    expect(t.box.localTags.has(localRef)).toBe(true);
+    expect(t.rows.get(p.id)!.coolifySide).toMatchObject({ localTags: [{ id: OLD, tag: localRef }] });
+  });
+
+  it("the running copy that runs another image id than Coolify's container is named `image`, never the same because the tag text matches", async () => {
+    const t = build({ apps: [{ ...search, run: { host: {} } }] });
+    t.box.imageIds.set("getmeili/meilisearch:latest", OLD);
+    t.box.tugraImageDrift.set("appweb", NEW);
+    const v = await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(v.items[0]).toMatchObject({ skipped: true, issues: expect.arrayContaining(["app_runtime_differs"]), spec: { state: "differs", flags: ["image"] } });
+    expect(t.box.tugraRunning.has("appweb")).toBe(false);
+  });
+
+  it("a database: a moved tag gets its local tag, the spec is recorded for that image, and a container that comes up on another image id puts everything back, named `image`", async () => {
+    const t = withDb({ db: { image: "postgres:18-alpine", imageId: OLD, repoDigests: [] } });
+    t.box.imageIds.set("postgres:18-alpine", NEW);
+    const dbRef = `localhost/tugra-exact/database-db1:${"5".repeat(12)}`;
+    const p = await plan(t);
+    const v0 = await t.svc.test(ACTOR, p.id);
+    expect(dbItem(v0)).toMatchObject({ exactImage: { via: "local" } });
+    expect(t.box.localTags.get(dbRef)).toBe(OLD);
+    expect(t.box.exactPins).toContainEqual({ kind: "database", id: "db1", image: "postgres:18-alpine", local: dbRef });
+    expect(t.box.runSpecs.get("db1")?.image).toBe(dbRef);
+    t.box.tugraImageDrift.set("db1", NEW);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("FAILED");
+    expect(v.failureCode).toBe("database_runtime_differs");
+    expect(dbItem(v)).toMatchObject({ spec: { state: "differs", flags: ["image"] } });
+    expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
+  });
+
+  it("a database that runs the same image id passes the check", async () => {
+    const t = withDb({ db: { image: "postgres:18-alpine", imageId: OLD, repoDigests: [] } });
+    t.box.imageIds.set("postgres:18-alpine", NEW);
+    const v = await swapOk(t);
+    expect(v.status).toBe("SWAPPED");
+    expect(dbItem(v)).toMatchObject({ spec: { state: "same" }, verify: { state: "ok" } });
   });
 });

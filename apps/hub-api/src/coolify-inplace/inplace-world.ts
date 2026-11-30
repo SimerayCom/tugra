@@ -21,6 +21,15 @@ export interface WorldServer {
   proxyBind: string;
 }
 
+/**
+ * What {@link InPlaceWorld.pinExact} is asked to keep. `local` is a Tugra-owned local tag (`localhost/tugra-exact/...`) the takeover gave the exact image
+ * id Coolify's container runs, for an image whose registry ref cannot be pinned (no single digest) or whose tag has moved since: the record is
+ * then written with that tag (it replaces only the image name `image` the record holds) and the digests are not used for it.
+ */
+export type PinExactTarget =
+  | { kind: "app" | "database"; id: string; image: string; repoDigests?: string[]; version?: string; local?: string }
+  | { kind: "service"; id: string; members: Array<{ service: string; image: string; repoDigests?: string[]; version?: string; local?: string }> };
+
 export interface WorldApp {
   id: string;
   teamId: string;
@@ -34,6 +43,8 @@ export interface WorldApp {
   hostMounts: Array<{ hostPath: string; containerPath: string }>;
   /** The git branch the record builds (what Coolify's `COOLIFY_BRANCH` holds), when it has one. */
   gitBranch?: string | null;
+  /** `IMAGE` for an app that deploys a prebuilt image (its record can hold an exact image); absent = unknown (treated as an image app). */
+  source?: string;
 }
 
 /** A Tugra database as the takeover needs it: what it runs on, where its data lives and which extra volumes it declares. */
@@ -243,10 +254,7 @@ export interface InPlaceWorld {
    * `pinned` when it was written, and `refused` when the host reported one and the record cannot take it (another repository, a database
    * that was started): the caller must not start what the record would then run. OPTIONAL: a world without it pins nothing.
    */
-  pinExact?(
-    userId: string,
-    target: { kind: "app" | "database"; id: string; image: string; repoDigests?: string[]; version?: string } | { kind: "service"; id: string; members: Array<{ service: string; image: string; repoDigests?: string[]; version?: string }> },
-  ): Promise<"pinned" | "same" | "unknown" | "refused">;
+  pinExact?(userId: string, target: PinExactTarget): Promise<"pinned" | "same" | "unknown" | "refused">;
   /**
    * Coolify's API for the settings of the moved resources, with the token of the import session the takeover (or its run) was made from; null when
    * there is no such token (an agent-only connection, an expired session). OPTIONAL: a world without it switches nothing off on Coolify's side

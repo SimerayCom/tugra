@@ -19,7 +19,7 @@ import { CoolifyControl } from "../importer/sources/coolify-control";
 import { NotificationsService } from "../notifications/notifications.service";
 import { validRunCarry, type AppRunCarry } from "../deploy/run-carry";
 import { Prisma } from "@prisma/client";
-import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
+import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, PinExactTarget, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
 const LIVE_RUN = ["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"] as const;
@@ -71,7 +71,7 @@ export class InPlaceWorldService implements InPlaceWorld {
   }
 
   async app(appId: string): Promise<WorldApp | null> {
-    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, teamId: true, serverId: true, name: true, domain: true, extraDomains: true, pathPrefix: true, volumes: true, hostMounts: true, gitBranch: true } });
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { id: true, teamId: true, serverId: true, name: true, domain: true, extraDomains: true, pathPrefix: true, volumes: true, hostMounts: true, gitBranch: true, source: true } });
     if (!a) return null;
     const svc = await this.prisma.appServiceDomain.findMany({ where: { applicationId: appId }, select: { hostname: true } });
     return {
@@ -84,6 +84,7 @@ export class InPlaceWorldService implements InPlaceWorld {
       volumes: asList(a.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? { name: x.name, path: x.path } : null)),
       hostMounts: asList(a.hostMounts, (x) => (typeof x.hostPath === "string" && typeof x.containerPath === "string" ? { hostPath: x.hostPath, containerPath: x.containerPath } : null)),
       ...(a.gitBranch ? { gitBranch: a.gitBranch } : {}),
+      source: a.source,
     };
   }
 
@@ -391,19 +392,23 @@ export class InPlaceWorldService implements InPlaceWorld {
     return d.status === "QUEUED" || d.status === "RUNNING" || d.status === "SUCCESS" || d.status === "FAILED" ? d.status : "FAILED";
   }
 
-  async pinExact(
-    userId: string,
-    target: { kind: "app" | "database"; id: string; image: string; repoDigests?: string[]; version?: string } | { kind: "service"; id: string; members: Array<{ service: string; image: string; repoDigests?: string[]; version?: string }> },
-  ): Promise<"pinned" | "same" | "unknown" | "refused"> {
+  async pinExact(userId: string, target: PinExactTarget): Promise<"pinned" | "same" | "unknown" | "refused"> {
     const deps = { prisma: this.prisma, apps: this.apps, databases: this.databases };
     if (target.kind === "service") {
       const members: Record<string, string> = {};
+      const localFrom: Record<string, string> = {};
       for (const m of target.members) {
+        if (m.local) {
+          members[m.service] = m.local;
+          localFrom[m.service] = m.image;
+          continue;
+        }
         const e = exactImageFor(m.image, m.repoDigests, m.version);
         if (e) members[m.service] = e.ref;
       }
-      return Object.keys(members).length > 0 ? (await writeExactImage(deps, userId, { kind: "service", id: target.id, members })).state : "unknown";
+      return Object.keys(members).length > 0 ? (await writeExactImage(deps, userId, { kind: "service", id: target.id, members, ...(Object.keys(localFrom).length > 0 ? { localFrom } : {}) })).state : "unknown";
     }
+    if (target.local) return (await writeExactImage(deps, userId, { kind: target.kind, id: target.id, ref: target.local, localFrom: target.image })).state;
     const e = exactImageFor(target.image, target.repoDigests, target.version);
     return e ? (await writeExactImage(deps, userId, { kind: target.kind, id: target.id, ref: e.ref })).state : "unknown";
   }

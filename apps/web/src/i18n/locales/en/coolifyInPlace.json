@@ -86,6 +86,7 @@
     "volume_alias_failed": "The data volume could not be shared with Tugra's copy.",
     "volume_alias_foreign": "Tugra already has a different volume with that name.",
     "volume_pin_failed": "The data volume could not be protected from Coolify's cleanup, so Tugra does not run on it. Check that the server's agent is up to date, then test again.",
+    "image_pin_failed": "The image this runs on could not be kept on the server (it is no longer there, or it could not be protected from cleanups), so Tugra does not run it. Check that the server's agent is up to date, then test again.",
     "prepare_failed": "Tugra's copy of the app did not start.",
     "rebuild_failed": "The rebuild with Tugra failed.",
     "db_image_differs": "Tugra's copy of this database is set to another image than the one Coolify runs. Use the same image first.",
@@ -169,6 +170,7 @@
     "takeover_box_blocked": "Something on this server would lose its address or its database at the switch. It is named on the page. Nothing was changed.",
     "takeover_proxy_routes": "Coolify's proxy serves a host from its own files, which Tugra does not carry (or those files could not be read). After the switch that host would get no answer. Nothing was stopped or changed. The takeover page names the files; carry the host to Tugra or remove its file in Coolify, then try again.",
     "takeover_volume_pin": "The data of an app could not be protected from Coolify's cleanup. Nothing was changed.",
+    "takeover_image_pin": "The image of an app could not be protected from cleanups on the server, and it may not be downloadable again. Nothing was changed.",
     "takeover_db_login": "A database's login could not be matched to the one Coolify's container has. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
     "takeover_db_spec": "A database would not run exactly like Coolify's. Nothing was stopped or changed. Check that the database runs in Coolify, then try again.",
     "takeover_carry": "What Coolify runs some apps with (basic-auth gate, limits, ports, health check) could not be carried yet. Nothing was stopped or changed. Reconnect the source or allow reading secret values, then try again.",
@@ -246,6 +248,9 @@
     "specFlags": "Differs from Coolify's: {flags}"
   },
   "envCarried": "Added from Coolify's container so Tugra's copy runs the same: {names}",
+  "exactImageLocal": "Kept on the exact image Coolify runs: its tag has moved on or names no fixed version, so Tugra keeps its own name for that very image.",
+  "exactImageLocalVersion": "Kept on the exact image Coolify runs ({version} by its label): its tag has moved on or names no fixed version, so Tugra keeps its own name for that very image.",
+  "exactImageLocalMembers": "Kept on the exact images Coolify runs for: {names}. Their tags have moved on or name no fixed version, so Tugra keeps its own name for those very images.",
   "afterSwitch": "Starts after its database",
   "worker": "No domain: switched with the others",
   "workerReady": {
@@ -286,6 +291,7 @@
     "stillOff": "Still switched off in Coolify (turn it back on there):",
     "blocked": "Coolify started these again and Tugra stopped them at once:",
     "pinned": "{count} Coolify volumes are kept in use so Coolify's cleanup cannot delete the data Tugra runs on. In Coolify, never delete a moved app with \"Delete volumes\" ticked.",
+    "imagesPinned": "{count} images are kept on the server so no cleanup can delete them, and Tugra never needs to download them again.",
     "holder": "Still running on the same data: {name}",
     "gone": "Coolify's container of {name} is gone (removed or replaced), so the give-back could not start it again. Start it in Coolify, then give the server back again.",
     "blockers": "Before the switch can start:",

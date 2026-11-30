@@ -12,6 +12,7 @@ import { Modal } from "../modal";
 import { TypedConfirmField } from "../typed-confirm-field";
 import { useToast } from "../toast";
 import { CoolifySide } from "./coolify-side";
+import { exactImageText } from "./exact-image-text";
 
 type T = ReturnType<typeof useT>;
 
@@ -251,6 +252,7 @@ function ItemRow({ item, t }: { item: TakeoverItemView; t: T }) {
       {item.envCarried && item.envCarried.length > 0 && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{item.name}: {t("coolifyInPlace.envCarried", { names: item.envCarried.join(", ") })}</p>
       )}
+      {item.exactImage && <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5, overflowWrap: "anywhere" }}>{item.name}: {exactImageText(t, item.exactImage)}</p>}
       {item.kind === "database" && item.verify?.state === "failed" && item.verify.reason && (
         <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{item.name}: {t(`coolifyInPlace.database.reason.${item.verify.reason}`)}</p>
       )}

@@ -1,10 +1,18 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   aliasedVolumes,
   buildBoxCensusScript,
   buildDbClientsScript,
   buildGuardInstallScript,
   buildGuardReadScript,
+  buildImagePinCheckScript,
+  buildImagePinScript,
+  buildImageUnpinScript,
+  imagePinName,
+  parseImagePins,
   buildPinCheckScript,
   buildPinScript,
   buildUnpinScript,
@@ -394,5 +402,116 @@ describe("census template on a real daemon", () => {
     expect(s).toContain('{{index $s "IPAddress"}}');
     expect(s).not.toMatch(/range \.Mounts\}\}[^\n]*\{\{\.Name\}\}/);
     expect(s).not.toContain("join $s.Aliases");
+  });
+});
+
+
+describe("the image pins", () => {
+  const ID = `sha256:${"a".repeat(64)}`;
+  const ID2 = `sha256:${"b".repeat(64)}`;
+
+  it("keep the exact local image in use: a created, never started container of that image, no network, nothing pulled, removed only by its own label", () => {
+    const p = buildImagePinScript([ID]);
+    expect(p).toContain("docker create");
+    expect(p).toContain("--pull never");
+    expect(p).toContain("--network none");
+    expect(p).toContain("--label tugra.role=image-pin");
+    expect(p).toContain('--label "tugra.pin.image=$1"');
+    expect(p).not.toMatch(/docker\s+(start|run|rm|rmi|pull)\b/);
+    expect(p).toContain(`pin '${ID}' '${imagePinName(ID)}'`);
+    expect(buildImageUnpinScript([ID])).toContain('[ "$have" = "image-pin|$1" ]');
+    expect(buildImagePinCheckScript([ID])).not.toMatch(/docker\s+(create|rm)\b/);
+    expect(imagePinName(ID)).toMatch(/^tugra-pin-img-[0-9a-f]{20}$/);
+    expect(imagePinName(ID)).not.toBe(imagePinName(ID2));
+  });
+  it("accept an image id only", () => {
+    for (const bad of ["nginx:latest", "sha256:abc", `sha256:${"A".repeat(64)}`, "x; rm -rf /", `${ID}'`]) expect(() => buildImagePinScript([bad])).toThrow("invalid image id");
+    expect(() => buildImagePinCheckScript(["nginx"])).toThrow();
+    expect(() => buildImageUnpinScript(["nginx"])).toThrow();
+  });
+  it("parse what the host says, and nothing else", () => {
+    expect(parseImagePins(`TUGRA_IP_IPIN|${ID}|ok\nTUGRA_IP_IPIN|${ID2}|absent`, [ID, ID2])?.get(ID2)).toBe("absent");
+    expect(parseImagePins(`TUGRA_IP_IPIN|${ID}|ok`, [ID, ID2])).toBeNull();
+    expect(parseImagePins("", [ID])).toBeNull();
+    expect(parseImagePins(`TUGRA_IP_IPIN|${ID}|ok\n…(truncated)`, [ID])).toBeNull();
+    expect(parseImagePins(`TUGRA_IP_IPIN|${ID}|weird`, [ID])).toBeNull();
+  });
+
+  // the scripts, executed against a fake docker that keeps images and containers in a temp folder (and knows what `image prune -a` would remove)
+  const bashOk = spawnSync("bash", ["-c", "echo ok"]).stdout?.toString().trim() === "ok";
+  (bashOk ? describe : describe.skip)("on a box (real bash + fake docker)", () => {
+    let dir: string;
+    const FAKE = `#!/bin/bash
+echo "$*" >> "$BOX/log"
+c="$BOX/ctr"; mkdir -p "$c"
+case "$1" in
+  image)
+    case "$2" in
+      inspect) grep -qxF "$3" "$BOX/images" 2>/dev/null; exit $?;;
+      prune) [ "$3" = "-a" ] || exit 0; while read -r i; do used=0; for f in "$c"/*; do [ -f "$f" ] && [ "$(sed -n 1p "$f")" = "$i" ] && used=1; done; [ "$used" = 1 ] || sed -i.bak "/^$i$/d" "$BOX/images"; done < "$BOX/images"; exit 0;;
+    esac;;
+  inspect)
+    f="$c/$4"; [ -f "$f" ] || exit 1
+    case "$3" in
+      *tugra.pin.image*Image*) printf '%s|%s\n' "$(sed -n 3p "$f")" "$(sed -n 1p "$f")";;
+      *tugra.role*tugra.pin.image*) printf '%s|%s\n' "$(sed -n 2p "$f")" "$(sed -n 3p "$f")";;
+      *tugra.pin.image*) sed -n 3p "$f";;
+    esac; exit 0;;
+  create)
+    [ -n "$FAIL_CREATE" ] && exit 1
+    name=""; role=""; lbl=""; prev=""
+    for a in "$@"; do
+      [ "$prev" = "--name" ] && name="$a"
+      [ "$prev" = "--label" ] && { case "$a" in tugra.role=*) role="\${a#tugra.role=}";; tugra.pin.image=*) lbl="\${a#tugra.pin.image=}";; esac; }
+      prev="$a"
+    done
+    [ -f "$c/$name" ] && exit 1
+    printf '%s\n%s\n%s\n' "\${@: -1}" "$role" "$lbl" > "$c/$name"; exit 0;;
+  rm) [ -f "$c/$2" ] && { rm -f "$c/$2"; exit 0; }; exit 1;;
+esac
+exit 0
+`;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "tugra-imgpin-"));
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin", "docker"), FAKE);
+      chmodSync(join(dir, "bin", "docker"), 0o755);
+      writeFileSync(join(dir, "images"), `${ID}\n${ID2}\n`);
+    });
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+    const bash = (script: string, env: Record<string, string> = {}): string =>
+      spawnSync("bash", ["-s"], { input: script, env: { PATH: `${dir}/bin:${process.env.PATH}`, BOX: dir, ...env }, encoding: "utf8" }).stdout;
+    const images = (): string[] => readFileSync(join(dir, "images"), "utf8").split("\n").filter(Boolean);
+    const pins = (): string[] => (existsSync(join(dir, "ctr")) ? readdirSync(join(dir, "ctr")) : []);
+
+    it("pins, checks, is idempotent, and gives the pin back", () => {
+      expect(bash(buildImagePinScript([ID])).trim()).toBe(`TUGRA_IP_IPIN|${ID}|ok`);
+      expect(pins()).toEqual([imagePinName(ID)]);
+      expect(bash(buildImagePinScript([ID])).trim()).toBe(`TUGRA_IP_IPIN|${ID}|ok`); // already there: left as it is
+      expect(readFileSync(join(dir, "log"), "utf8").match(/^create /gm)).toHaveLength(1);
+      expect(bash(buildImagePinCheckScript([ID, ID2])).trim().split("\n")).toEqual([`TUGRA_IP_IPIN|${ID}|ok`, `TUGRA_IP_IPIN|${ID2}|missing`]);
+      expect(bash(buildImageUnpinScript([ID])).trim()).toBe(`TUGRA_IP_IPIN|${ID}|ok`);
+      expect(pins()).toEqual([]);
+      expect(bash(buildImageUnpinScript([ID])).trim()).toBe(`TUGRA_IP_IPIN|${ID}|ok`); // nothing left to remove is fine
+    });
+    it("a docker image prune -a (what Coolify's cleanup runs) cannot remove a pinned image; an unpinned one goes", () => {
+      bash(buildImagePinScript([ID]));
+      bash("docker image prune -a -f");
+      expect(images()).toEqual([ID]);
+      bash(buildImageUnpinScript([ID]));
+      bash("docker image prune -a -f");
+      expect(images()).toEqual([]);
+    });
+    it("an image that is not on the box is `absent` (nothing to keep), and a create that fails is `failed`", () => {
+      expect(bash(buildImagePinScript([`sha256:${"c".repeat(64)}`])).trim()).toBe(`TUGRA_IP_IPIN|sha256:${"c".repeat(64)}|absent`);
+      expect(bash(buildImagePinScript([ID]), { FAIL_CREATE: "1" }).trim()).toBe(`TUGRA_IP_IPIN|${ID}|failed`);
+      expect(pins()).toEqual([]);
+    });
+    it("never removes a container that is not its own pin of that image", () => {
+      mkdirSync(join(dir, "ctr"), { recursive: true });
+      writeFileSync(join(dir, "ctr", imagePinName(ID)), `${ID}\nvolume-pin\n${ID}\n`); // same name, another role
+      expect(bash(buildImageUnpinScript([ID])).trim()).toBe(`TUGRA_IP_IPIN|${ID}|failed`);
+      expect(pins()).toEqual([imagePinName(ID)]);
+    });
   });
 });

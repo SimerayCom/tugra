@@ -8,13 +8,15 @@ import { APPRUN_MARK, appRuntimeDiff, buildAppEnvValuesScript, buildAppRunReadSc
 const SALT = "0123456789abcdef0123456789abcdef";
 const ID = "a".repeat(64);
 const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v), "utf8").toString("base64");
+const IMG = `sha256:${"c".repeat(64)}`;
 const cfg = { Image: "webuuid:aaa", Entrypoint: ["docker-entrypoint.sh"], Cmd: ["node", "server.js"], User: "", WorkingDir: "/app", Healthcheck: null };
 
 /** What the host prints for one container: its env as NAME + salted hash, never the value. */
-function lines(ref: string, o: { env: string[]; host?: Record<string, unknown>; aliases?: string[]; mounts?: string[]; health?: unknown } = { env: [] }): string[] {
+function lines(ref: string, o: { env: string[]; host?: Record<string, unknown>; aliases?: string[]; mounts?: string[]; health?: unknown; imageId?: string | null } = { env: [] }): string[] {
   const id = ref.length === 64 ? ref : "f".repeat(64);
   return [
     `${APPRUN_MARK}|${ref}|present`,
+    ...(o.imageId === null ? [] : [`${APPRUN_MARK}|${ref}|iid|${o.imageId ?? IMG}`]),
     `${APPRUN_MARK}|${ref}|ctr|${b64({ ...cfg, ...(o.health ? { Healthcheck: o.health } : {}) })}`,
     `${APPRUN_MARK}|${ref}|host|${b64({ Id: id, Hostname: id.slice(0, 12), Host: { NetworkMode: "coolify", ...(o.host ?? {}) }, Networks: { coolify: { Aliases: [...(o.aliases ?? []), id.slice(0, 12)] } } })}`,
     `${APPRUN_MARK}|${ref}|img|${b64(cfg)}`,
@@ -52,8 +54,8 @@ describe("app runtime read (in-place takeover)", () => {
           'f="$3"',
           'case "$f" in',
           `  *'.Name}}|'*) echo '/webuuid-1|webuuid:aaa' ;;`,
-          `  *'range .Config.Env'*) if [ "$4" = sha256:img ]; then printf '%s\\n' '"PATH=/usr/bin"'; else printf '%s\\n' '"PATH=/usr/bin"' '"API_TOKEN=s3cr3t-value"' '"MULTI=a\\nb"'; fi ;;`,
-          `  '{{.Image}}') echo sha256:img ;;`,
+          `  *'range .Config.Env'*) if [ "$4" = ${IMG} ]; then printf '%s\\n' '"PATH=/usr/bin"'; else printf '%s\\n' '"PATH=/usr/bin"' '"API_TOKEN=s3cr3t-value"' '"MULTI=a\\nb"'; fi ;;`,
+          `  '{{.Image}}') echo ${IMG} ;;`,
           `  *'"Host":'*) echo '{"Id":"${ID}","Hostname":"${ID.slice(0, 12)}","Host":{"NetworkMode":"coolify"},"Networks":{"coolify":{"Aliases":["api-internal"]}}}' ;;`,
           `  *'"Entrypoint":'*) echo '${JSON.stringify(cfg)}' ;;`,
           "  *) ;;",
@@ -68,6 +70,7 @@ describe("app runtime read (in-place takeover)", () => {
       const rt = (r as { ok: true; rt: AppRuntime }).rt;
       expect(rt.spec.env).toEqual([`API_TOKEN=h:${envEntryHash(SALT, "API_TOKEN", "s3cr3t-value")}`, `MULTI=h:${createHashOfMulti()}`]);
       expect(rt.aliases).toEqual(["api-internal"]);
+      expect(rt.imageId).toBe(IMG); // the id of the image the container runs, as the host prints it
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -76,6 +79,20 @@ describe("app runtime read (in-place takeover)", () => {
   it("two containers that run the same compare equal; the health check is Tugra's own and never a difference", () => {
     const m = read([...lines(ID, { env: ["PORT=8080"], host: { Ulimits: [{ Name: "nofile", Soft: 65535, Hard: 65535 }] }, aliases: ["webuuid-1", "api-internal"], health: { Test: ["CMD-SHELL", "curl -f localhost"], Interval: 5e9 } }), ...lines("tugra_app1", { env: ["PORT=8080"], host: { Ulimits: [{ Name: "nofile", Soft: 65535, Hard: 65535 }] }, aliases: ["api-internal"] })], [ID, "tugra_app1"]);
     expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual([]);
+  });
+
+  it("two containers that run the same tag on different images differ by the named flag image: the image is compared by id, never by the tag's text", () => {
+    const other = `sha256:${"d".repeat(64)}`;
+    const m = read([...lines(ID, { env: ["PORT=8080"] }), ...lines("tugra_app1", { env: ["PORT=8080"], imageId: other })], [ID, "tugra_app1"]);
+    expect(appRuntimeDiff(m.get(ID)!, m.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual(["image"]);
+    // the same image id compares equal whatever the tag says
+    const same = read([...lines(ID, { env: [] }), ...lines("tugra_app1", { env: [] })], [ID, "tugra_app1"]);
+    expect(appRuntimeDiff(same.get(ID)!, same.get("tugra_app1")!, { volumes: [], coolifyName: "webuuid-1" })).toEqual([]);
+  });
+
+  it("a read that names no image id is not a read: it is never taken as the same image", () => {
+    const r = parseAppRunRead(lines(ID, { env: [], imageId: null }).join("\n"), [ID])!.get(ID)!;
+    expect(r).toEqual({ ok: false, reason: "invalid" });
   });
 
   it("names what differs: a variable's value, a ulimit, a tmpfs, a read-only mount, a missing name; never a value", () => {

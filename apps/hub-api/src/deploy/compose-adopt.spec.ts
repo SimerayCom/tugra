@@ -88,7 +88,7 @@ describe("deploy and lifecycle scripts of an adopted app", () => {
     expect(up).toContain("up -d");
     expect(up).not.toMatch(/remove-orphans|base64|\.env|--env-file|tugra_cl123|printf|rm -rf|\/etc\/tugra\/compose/);
     expect(up).not.toContain("SECRET");
-    expect(buildComposeUpScript(spec(), true)).toContain("up -d --pull always");
+    expect(buildComposeUpScript(spec(), true)).toContain("up -d $TUGRA_PULL"); // --pull always unless the registry refuses an image that is on the box (image-fallback.spec.ts)
   });
   it("down removes the containers only: never volumes, never the directory", () => {
     const down = buildComposeDownScript(spec(), { volumes: true });

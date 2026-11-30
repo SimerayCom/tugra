@@ -10,6 +10,9 @@ export function ownRemovals(script: string): string {
   let s = script;
   if (s.includes(`[ "$old" = 'coolify-guard' ]`) || s.includes(`[ "$role" = 'coolify-guard' ]`)) s = s.replace(/docker rm -f tugra-coolify-guard/g, "");
   if (s.includes(`[ "$have" = "volume-pin|$1" ]`)) s = s.replace(/docker rm "\$2"/g, "");
+  if (s.includes(`[ "$have" = "image-pin|$1" ]`)) s = s.replace(/docker rm "\$2"/g, "");
+  // the local tags of the exact images: only a tag that names the very image id recorded is ever removed (a name only, never forced)
+  if (s.includes("rm1() {") && s.includes(`[ "$cur" = "$1" ] ||`)) s = s.replace(/docker rmi "\$2"/g, "");
   return s;
 }
 

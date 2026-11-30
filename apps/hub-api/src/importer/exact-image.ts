@@ -105,6 +105,36 @@ export function exactImageFor(image: string, repoDigests: readonly string[] | un
   return null;
 }
 
+// ───────────────────────────── the Tugra-owned local tag ─────────────────────────────
+
+/** What a Tugra-owned local image tag looks like: `localhost/tugra-exact/<kind>-<record id>:<first 12 hex of the image id>`. It names an image that exists only on the box (never a registry's). */
+export const LOCAL_EXACT_RE = /^localhost\/tugra-exact\/(app|database|service)-([a-z0-9][a-z0-9-]{0,62}):([0-9a-f]{12})$/;
+export type LocalExactKind = "app" | "database" | "service";
+
+/** The local tag for an image id (`sha256:<64 hex>`) kept for a record; null when the record id or the image id is not one that makes a valid tag. */
+export function localExactRef(kind: LocalExactKind, recordId: string, imageId: string): string | null {
+  const hex = /^sha256:([0-9a-f]{64})$/.exec(imageId)?.[1];
+  if (!hex) return null;
+  const ref = `localhost/tugra-exact/${kind}-${recordId.toLowerCase()}:${hex.slice(0, 12)}`;
+  return LOCAL_EXACT_RE.test(ref) ? ref : null;
+}
+
+/** Is this a Tugra-owned local tag? Such a ref is never pulled and never asked of a registry. */
+export const isLocalExactRef = (ref: string): boolean => LOCAL_EXACT_RE.test(ref);
+
+/** Is this a local tag Tugra made for THIS record (any image id: the one a later takeover of the same record replaces)? */
+export function isLocalRefOfRecord(ref: string, kind: LocalExactKind, recordId: string): boolean {
+  const m = LOCAL_EXACT_RE.exec(ref);
+  return !!m && m[1] === kind && m[2] === recordId.toLowerCase();
+}
+
+/** The same image NAME: the same repository and the same tag (`latest` when none), digests left out. */
+export function sameImageName(a: string, b: string): boolean {
+  const pa = splitImage(a);
+  const pb = splitImage(b);
+  return normalizedRepo(a) === normalizedRepo(b) && (pa.tag ?? "latest") === (pb.tag ?? "latest");
+}
+
 /** `sha256:` and the first twelve hex digits, for a line a person reads. */
 export const shortDigest = (digest: string): string => digest.slice(0, 19);
 
