@@ -125,6 +125,20 @@ describe("CampaignReport", () => {
       ]);
     });
 
+    it("offers a new run for every server given back, not only the one the campaign waits on", async () => {
+      vi.mocked(api.listMigrationRuns).mockResolvedValue([
+        mkSummary({ id: "run-aaaa1111", campaign: "wave-1", targetServerId: "new1", inPlace: false, status: "FAILED", currentStep: "IMPORT", createdAt: "2026-11-24T09:00:00.000Z" }),
+        mkSummary({ id: "run-bbbb2222", campaign: "wave-1", targetServerId: "srv-a", inPlace: true, topology: "swap-proxy", status: "ABORTED", currentStep: null, createdAt: "2026-11-24T10:00:00.000Z" }),
+      ]);
+      vi.mocked(api.listCampaigns).mockResolvedValue([view({ status: "paused" })]);
+      const remake = vi.spyOn(api, "remakeCampaignServer").mockResolvedValue(view() as never);
+      wrap();
+      const btns = await screen.findAllByTestId("campaign-remake");
+      expect(btns).toHaveLength(1);
+      fireEvent.click(btns[0]);
+      await waitFor(() => expect(remake).toHaveBeenCalledWith("camp1", "a"));
+    });
+
     it("shows each run's wave, says that closing the page stops nothing, and no longer sends the owner to start every run by hand", async () => {
       vi.mocked(api.listCampaigns).mockResolvedValue([view()]);
       wrap();

@@ -67,6 +67,8 @@ const secs = (n: number | null): string => (n === null ? dash : (formatDuration(
 
 /** The report of one campaign (R15/R69): every run with its state, hosts, window and failures, and the totals over them. Built
  *  from the run list of the label plus each run's own report; the page polls while any run is still live. */
+const GIVEN_BACK: ReadonlySet<string> = new Set(["ABORTED", "ROLLED_BACK", "REVERSED"]);
+
 export function CampaignReport({ campaign }: { campaign: string }) {
   const t = useT();
   const { teams } = useTeamContext();
@@ -157,6 +159,14 @@ export function CampaignReport({ campaign }: { campaign: string }) {
     },
     onError: (e) => toast(errorText(t, e), "error"),
   });
+  // every server whose run was given back (aborted, rolled back, reversed) can get a new run from here, not only the one the campaign waits on
+  const givenBack = views.flatMap((v) =>
+    v.plan.flatMap((p, i) => {
+      const runId = v.runIds[i];
+      const row = runId ? rowOf.get(runId) : undefined;
+      return row && p.sourceServerRef && GIVEN_BACK.has(row.status) ? [{ campaignId: v.id, ref: p.sourceServerRef, runId }] : [];
+    }),
+  );
   const leave = useMutation({
     mutationFn: async (h: { campaignId: string; ref: string }) => api.leaveCampaignServer(h.campaignId, h.ref),
     onSuccess: () => {
@@ -201,6 +211,8 @@ export function CampaignReport({ campaign }: { campaign: string }) {
   const madeAt = views.map((v) => v.createdAt).sort()[0] ?? [...runs].map((r) => r.createdAt).sort()[0] ?? null;
   const rows = [...data.runs].sort((a, b) => (ranks.rankOf.get(a.id) ?? 999) - (ranks.rankOf.get(b.id) ?? 999) || (a.createdAt < b.createdAt ? -1 : 1));
   const h = headline;
+  // the server the campaign waits on already has its own buttons in the headline
+  const givenBackOthers = givenBack.filter((g) => !(h.kind === "held" && h.held?.campaignId === g.campaignId && h.held?.sourceServerRef === g.ref));
   const subjectRun = h.failedRunId ?? h.needs[0] ?? h.held?.runId ?? h.refused?.runId ?? null;
   const headParams = { name: subjectRun ? nameOf(subjectRun) : "", count: h.needs.length || h.queued, total: h.total, made: h.made, done: h.completed, reason: h.refused ? t(REFUSAL_KEY[h.refused.code] ?? "migrationRun.campaignRun.refusal.other") : "" };
   const headTitle = h.kind === "needs" ? (h.needs.length > 1 ? HEADLINE_KEY.needsMany : HEADLINE_KEY.needsOne) : HEADLINE_KEY[h.kind];
@@ -287,6 +299,19 @@ export function CampaignReport({ campaign }: { campaign: string }) {
               ))}
             </ul>
           </SectionCard>
+
+          {givenBackOthers.length > 0 && (
+            <SectionCard title={t("migrationRun.campaignRun.givenBackTitle")} style={{ marginBottom: 0 }}>
+              <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t("migrationRun.campaignRun.givenBackNote")}</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                {givenBackOthers.map((g) => (
+                  <Btn key={g.runId} data-testid="campaign-remake" onClick={() => remake.mutate({ campaignId: g.campaignId, ref: g.ref })} loading={remake.isPending && remake.variables?.ref === g.ref} disabled={remake.isPending} style={{ minHeight: 44 }}>
+                    {t("migrationRun.campaignRun.remake", { name: nameOf(g.runId) })}
+                  </Btn>
+                ))}
+              </div>
+            </SectionCard>
+          )}
 
           {views.filter((v) => v.plan.some((p) => p.kind === "in-place" && !p.skipped)).map((v) => (
             <EnvIntegrityFleet key={v.id} campaignId={v.id} />

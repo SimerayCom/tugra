@@ -27,3 +27,20 @@ describe("RunEnvService.session", () => {
     expect(await make(null).session("u1", "s1")).toBeNull();
   });
 });
+
+describe("RunEnvService.connectAgentSession", () => {
+  it("opens the session in the Coolify host's own team, not the run's (a campaign of another team reconnects after the old session row was purged)", async () => {
+    const connectAgent = jest.fn().mockResolvedValue({ sessionId: "s2", expiresAt: new Date(0) });
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue({ teamId: "team-of-coolify-host" }) } };
+    const svc = new RunEnvService(prisma as never, {} as never, { connectAgent } as never);
+    await svc.connectAgentSession("u1", { teamId: "team-of-the-run", serverId: "srv-coolify", sourceTeamRef: "ref" });
+    expect(connectAgent).toHaveBeenCalledWith("u1", expect.objectContaining({ teamId: "team-of-coolify-host", serverId: "srv-coolify" }));
+  });
+  it("keeps the given team when the server cannot be read (connectAgent then refuses it, as before)", async () => {
+    const connectAgent = jest.fn().mockResolvedValue({ sessionId: "s2", expiresAt: new Date(0) });
+    const prisma = { server: { findUnique: jest.fn().mockResolvedValue(null) } };
+    const svc = new RunEnvService(prisma as never, {} as never, { connectAgent } as never);
+    await svc.connectAgentSession("u1", { teamId: "t1", serverId: "gone" });
+    expect(connectAgent).toHaveBeenCalledWith("u1", expect.objectContaining({ teamId: "t1" }));
+  });
+});

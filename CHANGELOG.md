@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Reconnect works across teams.** A campaign whose Coolify host sits in another team reconnects with that host's own team once the old session has ended, instead of failing with "server not found".
+- **Every server given back can get a new run from the campaign page**, not only the one the campaign waits on.
+
+
 ## [0.1.0-beta.51] - 2026-11-30
 
 - **Every imported variable is read from its own row.** Coolify copies variable rows with the same id when an app is cloned, so two apps could share one; the agent now answers a variable by its row and owner, and the hub never takes a value by the shared id. An agent too old for this stops the read by name instead of guessing.

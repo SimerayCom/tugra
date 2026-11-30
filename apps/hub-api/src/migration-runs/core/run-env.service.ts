@@ -66,7 +66,11 @@ export class RunEnvService implements RunEnvPort {
   }
 
   async connectAgentSession(userId: string, input: { teamId: string; serverId: string; sourceTeamRef?: string | null; scopeLabel?: string }): Promise<{ sessionId: string; expiresAt: Date }> {
-    const r = await this.importer.connectAgent(userId, { sourceKind: "coolify", teamId: input.teamId, serverId: input.serverId, ...(input.scopeLabel ? { scopeLabel: input.scopeLabel } : {}), ...(input.sourceTeamRef ? { sourceTeamRef: input.sourceTeamRef } : {}) });
+    // the session is the Coolify host's: it lives in that server's team (a campaign of another team reconnects with it, and connectAgent still
+    // requires the actor to be owner or admin there), not in the run's team, which only matched while the old session row could still say so
+    const host = await this.prisma.server.findUnique({ where: { id: input.serverId }, select: { teamId: true } });
+    const teamId = host?.teamId ?? input.teamId;
+    const r = await this.importer.connectAgent(userId, { sourceKind: "coolify", teamId, serverId: input.serverId, ...(input.scopeLabel ? { scopeLabel: input.scopeLabel } : {}), ...(input.sourceTeamRef ? { sourceTeamRef: input.sourceTeamRef } : {}) });
     return { sessionId: r.sessionId, expiresAt: r.expiresAt };
   }
 

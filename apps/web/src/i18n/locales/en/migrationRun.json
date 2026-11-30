@@ -1938,6 +1938,8 @@
     "stepList": "Steps of {name}",
     "appsSwitched": "{moved} of {total} apps switched",
     "remake": "Make a new run for {name}",
+    "givenBackTitle": "Given back to Coolify",
+    "givenBackNote": "These servers were given back and Coolify serves them. A new run tests them again from the start, on what Coolify runs now.",
     "leave": "Leave {name} on Coolify and go on",
     "remade": "A new run was made. It starts in its turn.",
     "left": "The server stays on Coolify. The campaign goes on with the others.",
