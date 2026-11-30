@@ -165,6 +165,8 @@ export function buildDbRunSpecReadScript(targets: readonly (SpecTarget | SpecNam
     `  printf '${SPEC_MARK}|%s|ctr|%s\\n' "$1" "$(b64 "$(docker inspect -f '${SPEC_TEMPLATE}' "$1" 2>/dev/null)")"`,
     `  printf '${SPEC_MARK}|%s|host|%s\\n' "$1" "$(b64 "$(docker inspect -f '${HOST_TEMPLATE}' "$1" 2>/dev/null)")"`,
     `  iid="$(docker inspect -f '{{.Image}}' "$1" 2>/dev/null)"`,
+    // the id of the image the container RUNS (a tag moves on; an id does not)
+    `  printf '${SPEC_MARK}|%s|iid|%s\\n' "$1" "$iid"`,
     `  printf '${SPEC_MARK}|%s|img|%s\\n' "$1" "$(b64 "$(docker image inspect -f '${SPEC_TEMPLATE}' "$iid" 2>/dev/null)")"`,
     `  docker inspect -f '{{range .Mounts}}mount|{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${SPEC_MARK}|%s|%s\\n' "$1" "$l"; done`,
     "}",
@@ -176,6 +178,8 @@ export function buildDbRunSpecReadScript(targets: readonly (SpecTarget | SpecNam
 /** What the host said about one container. Holds values (env, command): keep it in memory only. */
 export interface SpecRead {
   state: "present" | "absent" | "changed";
+  /** The id of the image the container runs (`sha256:<64 hex>`); absent when the host did not report one. */
+  imageId?: string;
   ctr?: unknown;
   img?: unknown;
   host?: unknown;
@@ -205,7 +209,9 @@ export function parseDbRunSpecRead(out: string, ids: readonly string[]): Map<str
     }
     const cur = res.get(id);
     if (!cur || cur.state !== "present") continue;
-    if ((f[2] === "ctr" || f[2] === "img" || f[2] === "host") && f.length === 4) {
+    if (f[2] === "iid" && f.length === 4) {
+      if (/^sha256:[0-9a-f]{64}$/.test(f[3])) cur.imageId = f[3];
+    } else if ((f[2] === "ctr" || f[2] === "img" || f[2] === "host") && f.length === 4) {
       const v = dec(f[3]);
       if (v !== undefined) cur[f[2]] = v;
     } else if (f[2] === "mount" && f.length === 8 && (f[7] === "true" || f[7] === "false")) {

@@ -10,7 +10,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { ApplicationsService } from "../applications/applications.service";
 import type { DatabasesService } from "../databases/databases.service";
-import { isDigestPinned, isExactPinFor } from "./exact-image";
+import { decodeExact, isDigestPinned, isExactPinFor, isLocalExactRef, isLocalRefOfRecord, sameImageName } from "./exact-image";
 
 export interface ExactRecordDeps {
   prisma: Pick<PrismaService, "application" | "database">;
@@ -18,7 +18,13 @@ export interface ExactRecordDeps {
   databases: Pick<DatabasesService, "setImage">;
 }
 
-export type ExactTarget = { kind: "app" | "database"; id: string; ref: string } | { kind: "service"; id: string; members: Record<string, string> };
+/**
+ * `localFrom` marks a ref that is a Tugra-owned local tag (`tugra-exact/...`) instead of a registry pin: it is the image NAME the record holds
+ * now (the container's tag), and the only thing such a ref may replace (or an earlier local tag of the same record).
+ */
+export type ExactTarget =
+  | { kind: "app" | "database"; id: string; ref: string; localFrom?: string }
+  | { kind: "service"; id: string; members: Record<string, string>; localFrom?: Record<string, string> };
 
 /** What a write came to: the record now runs the image (`pinned` = changed, `same` = it already did or is the owner's own digest), or it cannot (`refused`). */
 export type ExactState = "pinned" | "same" | "refused";
@@ -28,7 +34,7 @@ export type ExactState = "pinned" | "same" | "refused";
  * not on a digest yet changes, so a pin never swaps what a member runs. `compose` is null when nothing changed or the compose does not
  * parse; `refused` lists the members whose compose image the pin cannot replace (another repository), which would run something else.
  */
-export function pinComposeMembersDetailed(composeFile: string, members: Record<string, string>): { compose: string | null; refused: string[] } {
+export function pinComposeMembersDetailed(composeFile: string, members: Record<string, string>, localFrom: Record<string, string> = {}, recordId = ""): { compose: string | null; refused: string[] } {
   let doc: unknown;
   try {
     doc = parseYaml(composeFile, { merge: true, maxAliasCount: 50 });
@@ -43,8 +49,16 @@ export function pinComposeMembersDetailed(composeFile: string, members: Record<s
     const def = services[member];
     if (!def || typeof def.image !== "string") continue; // a member the stack does not keep runs nothing
     if (def.image === ref || isDigestPinned(def.image)) continue; // already the image, or the owner's own digest
-    if (isExactPinFor(def.image, ref)) {
-      def.image = ref;
+    if (member in localFrom) {
+      // a local tag replaces only the image name the member holds now, or an earlier local tag of this record
+      if (isLocalExactRef(ref) && (sameImageName(def.image, localFrom[member]) || isLocalRefOfRecord(def.image, "service", recordId))) {
+        def.image = ref;
+        changed = true;
+      } else refused.push(member);
+      continue;
+    }
+    if (isExactPinFor(def.image, ref) || (!!decodeExact(ref) && isLocalRefOfRecord(def.image, "service", recordId))) {
+      def.image = ref; // (a local tag an earlier takeover of this record wrote is replaced by the registry's pin of what the source runs now)
       changed = true;
     } else refused.push(member);
   }
@@ -61,7 +75,7 @@ export async function writeExactImage(deps: ExactRecordDeps, userId: string, tar
   if (target.kind === "service") {
     const c = await deps.prisma.application.findUnique({ where: { id: target.id }, select: { source: true, composeFile: true } });
     if (!c || c.source !== "COMPOSE" || !c.composeFile) return out("refused");
-    const { compose, refused } = pinComposeMembersDetailed(c.composeFile, target.members);
+    const { compose, refused } = pinComposeMembersDetailed(c.composeFile, target.members, target.localFrom, target.id);
     if (compose) await deps.apps.setComposeFile(userId, target.id, compose);
     // some members may have been written while another is refused: `pinned` says a record changed, `state` says whether it now runs the source's images
     return { pinned: !!compose, state: refused.length ? "refused" : compose ? "pinned" : "same" };
@@ -70,15 +84,23 @@ export async function writeExactImage(deps: ExactRecordDeps, userId: string, tar
     const d = await deps.prisma.database.findUnique({ where: { id: target.id }, select: { image: true, status: true } });
     if (!d) return out("refused");
     if (d.image === target.ref) return out("same");
-    if (d.status !== "NEW" || !isExactPinFor(d.image, target.ref)) return out(isDigestPinned(d.image) ? "same" : "refused");
+    if (target.localFrom !== undefined) {
+      if (isDigestPinned(d.image)) return out("same"); // the owner's own digest (or an earlier exact pin of this very image)
+      if (d.status !== "NEW" || !mayTakeLocal(d.image, target, "database")) return out("refused");
+    } else if (d.status !== "NEW" || !(isExactPinFor(d.image, target.ref) || (!!decodeExact(target.ref) && isLocalRefOfRecord(d.image, "database", target.id)))) return out(isDigestPinned(d.image) ? "same" : "refused");
     return out((await deps.databases.setImage(userId, target.id, target.ref)).changed ? "pinned" : "same");
   }
   const a = await deps.prisma.application.findUnique({ where: { id: target.id }, select: { source: true, image: true } });
   if (!a) return out("refused");
   if (a.source !== "IMAGE" || !a.image || a.image === target.ref || isDigestPinned(a.image)) return out("same"); // nothing to pin, already it, or the owner's own digest
-  if (!isExactPinFor(a.image, target.ref)) return out("refused");
+  if (target.localFrom !== undefined ? !mayTakeLocal(a.image, target, "app") : !(isExactPinFor(a.image, target.ref) || (!!decodeExact(target.ref) && isLocalRefOfRecord(a.image, "app", target.id)))) return out("refused");
   await deps.apps.setSource(userId, target.id, { image: target.ref });
   return out("pinned");
+}
+
+/** May the record that holds `current` take the local tag of `target`: it holds the image NAME the container runs, or an earlier local tag of this same record. */
+function mayTakeLocal(current: string, target: { id: string; ref: string; localFrom?: string }, kind: "app" | "database"): boolean {
+  return isLocalExactRef(target.ref) && ((target.localFrom !== undefined && sameImageName(current, target.localFrom)) || isLocalRefOfRecord(current, kind, target.id));
 }
 
 export type ExactRestoreTarget = { kind: "app" | "database"; id: string; from: string; to: string } | { kind: "service"; id: string; members: Record<string, { from: string; to: string }> };

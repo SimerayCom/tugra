@@ -6,6 +6,8 @@
  * reach the log.
  */
 
+import { isLocalExactRef } from "../importer/exact-image";
+
 /** Printed when a failed pull was replaced by the copy already on the server. */
 export const IMAGE_LOCAL_MARK = "TUGRA_IMAGE_LOCAL";
 /** Printed when an image can neither be downloaded nor be found on the server (the deploy exits 1). */
@@ -18,17 +20,34 @@ function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
 }
 
-/** `docker pull <ref>` that falls back to the local image (see the file header). Lines for a script that runs under `set -e`. */
-export function pullOrLocalSteps(ref: string, opts: { quiet?: boolean } = {}): string[] {
+export interface PullOrLocalOpts {
+  /** `docker pull -q`. */
+  quiet?: boolean;
+  /** Nothing of the pull is printed (`>/dev/null 2>&1`), for a script whose own output is parsed. */
+  silent?: boolean;
+  /** The exit code when the image can neither be downloaded nor be found (default 1). */
+  exitCode?: number;
+  /** The worded lines go to stderr. */
+  stderr?: boolean;
+}
+
+/**
+ * `docker pull <ref>` that falls back to the local image (see the file header). Lines for a script that runs under `set -e`.
+ * A Tugra-owned local tag (`tugra-exact/...`: the exact image id a takeover kept for an item) is not a registry ref: it is never pulled,
+ * it must be on the server, or the worded error stops the script.
+ */
+export function pullOrLocalSteps(ref: string, opts: PullOrLocalOpts = {}): string[] {
   const q = shq(ref);
+  const to = opts.stderr ? " >&2" : "";
+  const fail = [`  printf '${UNAVAILABLE_FMT}' ${q}${to}`, `  exit ${opts.exitCode ?? 1}`];
+  if (isLocalExactRef(ref)) return [`if ! docker image inspect ${q} >/dev/null 2>&1; then`, ...fail, "fi"];
   return [
-    `if docker pull ${opts.quiet ? "-q " : ""}${q}; then`,
+    `if docker pull ${opts.quiet ? "-q " : ""}${q}${opts.silent ? " >/dev/null 2>&1" : ""}; then`,
     "  :",
     `elif docker image inspect ${q} >/dev/null 2>&1; then`,
-    `  printf '${LOCAL_FMT}' ${q}`,
+    `  printf '${LOCAL_FMT}' ${q}${to}`,
     "else",
-    `  printf '${UNAVAILABLE_FMT}' ${q}`,
-    "  exit 1",
+    ...fail,
     "fi",
   ];
 }
@@ -60,6 +79,13 @@ export function composeRefreshSteps(configCmd: string): string[] {
     'TUGRA_PULL="--pull always"; TUGRA_MISSING=""',
     `TUGRA_IMGS=$(${configCmd} 2>/dev/null | awk '${PULLED_IMAGES_AWK}') || TUGRA_IMGS=""`,
     'for TUGRA_I in $TUGRA_IMGS; do',
+    // a Tugra-owned local tag is no registry's: never pulled, it must be on the server (and `up` must not ask for a pull of it either)
+    '  case "$TUGRA_I" in',
+    '    tugra-exact/*)',
+    '      docker image inspect "$TUGRA_I" >/dev/null 2>&1 || TUGRA_MISSING="$TUGRA_MISSING $TUGRA_I"',
+    '      TUGRA_PULL=""',
+    "      continue;;",
+    "  esac",
     '  if docker pull -q "$TUGRA_I" >/dev/null; then',
     "    :",
     '  elif docker image inspect "$TUGRA_I" >/dev/null 2>&1; then',

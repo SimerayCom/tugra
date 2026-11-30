@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { buildPitrPreflightScript, buildPitrVerifyScript, buildWalSpoolPurgeScript, parsePitrVerify, pitrExitHint } from "./pitr-script";
 import type { DbSpec } from "../databases/database-script";
 
@@ -33,7 +34,7 @@ describe("pitr-script", () => {
       expect(s).toMatch(/already has its own archive_command[^\n]*exit 12/);
       expect(s).toMatch(/under 1 GiB free[^\n]*exit 5/i);
       expect(s).toMatch(/spool is not empty[^\n]*exit 14/);
-      expect(s).toMatch(/could not pull postgres:16[^\n]*exit 13/);
+      expect(s).toMatch(/TUGRA_IMAGE_UNAVAILABLE[^\n]*postgres:16[^\n]*>&2\n\s*exit 13/);
     });
 
     it("tolerates OUR OWN archive_command (re-enable) but refuses a foreign one", () => {
@@ -45,6 +46,27 @@ describe("pitr-script", () => {
       expect(s).toContain("docker pull 'postgres:16'");
       // the pull is the LAST probe before the ok marker
       expect(s.indexOf("docker pull")).toBeLessThan(s.indexOf("TUGRA_PITR_PREFLIGHT ok"));
+    });
+
+    it("a registry that refuses the pull does not stop it when the server has the image; a local tag of a takeover is never pulled (executed against a fake docker)", () => {
+      const block = (sc: string): string => sc.slice(Math.max(sc.indexOf("if docker pull"), sc.indexOf("if ! docker image inspect")), sc.indexOf("echo \"TUGRA_PITR_PREFLIGHT ok"));
+      const run = (sc: string, pull: boolean, local: string[]) => {
+        const fake = `docker() { case "$1" in pull) echo "PULLED $*"; ${pull ? "return 0" : "return 1"};; image) case " ${local.join(" ")} " in *" $3 "*) return 0;; esac; return 1;; esac; }\n`;
+        return spawnSync("bash", ["-s"], { input: `${fake}${block(sc)}\necho OK`, encoding: "utf8" });
+      };
+      const r1 = run(s, false, ["postgres:16"]);
+      expect(r1.status).toBe(0);
+      expect(r1.stdout).toContain("OK");
+      expect(r1.stderr).toContain("TUGRA_IMAGE_LOCAL");
+      const r2 = run(s, false, []);
+      expect(r2.status).toBe(13);
+      expect(r2.stderr).toContain("TUGRA_IMAGE_UNAVAILABLE");
+      const local = `tugra-exact/database-db1:${"5".repeat(12)}`;
+      const ls = buildPitrPreflightScript({ ...spec, image: local });
+      expect(ls).not.toContain("docker pull");
+      expect(run(ls, true, [local]).status).toBe(0);
+      expect(run(ls, true, [local]).stdout).not.toContain("PULLED");
+      expect(run(ls, true, []).status).toBe(13);
     });
 
     it("passes the password only via PGPASSWORD env (never bare on argv)", () => {

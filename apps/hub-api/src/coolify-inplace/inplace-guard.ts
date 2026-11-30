@@ -19,6 +19,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { shq } from "../deploy/deploy-script";
 import { containerNameMatches } from "../migration-runs/steps/data/source-control/source-scripts";
+import { LOCAL_EXACT_RE } from "../importer/exact-image";
 import type { CoolifyResourceKind } from "../importer/sources/coolify-control";
 import type { FingerprintEngine, InPlaceRestartPolicy, RecordedCtr } from "./inplace-scripts";
 
@@ -39,6 +40,7 @@ export const GUARD_MARK = {
   hit: "TUGRA_IP_GHIT",
   pin: "TUGRA_IP_PIN",
   imagePin: "TUGRA_IP_IPIN",
+  localTag: "TUGRA_IP_LTAG",
   client: "TUGRA_IP_DBCL",
   clientEnd: "TUGRA_IP_DBCL_END",
 } as const;
@@ -845,6 +847,90 @@ export function parseImagePins(out: string, ids: readonly string[]): Map<string,
   for (const l of out.split(/\r?\n/)) {
     const f = l.split("|");
     if (f[0] === GUARD_MARK.imagePin && f.length === 3 && want.has(f[1]) && ["ok", "absent", "failed", "missing"].includes(f[2])) res.set(f[1], f[2] as PinOutcome);
+  }
+  return res.size === want.size ? res : null;
+}
+
+// ───────────────────────────── the local tags ─────────────────────────────
+
+export interface LocalTag {
+  /** The image id (`sha256:<64 hex>`) the tag names. */
+  id: string;
+  /** The Tugra-owned tag (`tugra-exact/<kind>-<record id>:<12 hex>`). */
+  tag: string;
+}
+export type LocalTagOutcome = "ok" | "absent" | "failed" | "foreign";
+
+function localTags(tags: readonly LocalTag[]): void {
+  for (const t of tags) if (!IMAGE_ID_RE.test(t.id) || !LOCAL_EXACT_RE.test(t.tag) || !t.id.startsWith(`sha256:${t.tag.slice(-12)}`)) throw new Error("inplace: invalid local tag");
+}
+
+/**
+ * Give an image that exists only on this box a Tugra-owned name: `docker tag <id> <tag>`, never a pull. The exact image Coolify's container runs may
+ * have no registry ref that still names it (its tag moved on, it has no digest), so the Tugra record is written with this tag. Idempotent: a tag
+ * that already names that image is left as it is; one that names ANOTHER image is never moved (`foreign`). Prints
+ * `TUGRA_IP_LTAG|<tag>|ok|absent|failed|foreign` (`absent`: the image is not on the box).
+ */
+export function buildLocalTagScript(tags: readonly LocalTag[]): string {
+  localTags(tags);
+  const M = GUARD_MARK.localTag;
+  return [
+    "set -u",
+    "mk() {",
+    `  docker image inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$2"; return; }`,
+    '  cur=$(docker image inspect -f \'{{.Id}}\' "$2" 2>/dev/null) || cur=""',
+    `  if [ -n "$cur" ]; then if [ "$cur" = "$1" ]; then printf '${M}|%s|ok\\n' "$2"; else printf '${M}|%s|foreign\\n' "$2"; fi; return; fi`,
+    `  if docker tag "$1" "$2" >/dev/null 2>&1 && [ "$(docker image inspect -f '{{.Id}}' "$2" 2>/dev/null)" = "$1" ]; then printf '${M}|%s|ok\\n' "$2"; else printf '${M}|%s|failed\\n' "$2"; fi`,
+    "}",
+    ...tags.map((t) => `mk ${shq(t.id)} ${shq(t.tag)}`),
+    "",
+  ].join("\n");
+}
+
+/** Read-only: does each tag name its image? Prints `TUGRA_IP_LTAG|<tag>|ok|absent|failed` (`failed` = the tag is gone or names another image). */
+export function buildLocalTagCheckScript(tags: readonly LocalTag[]): string {
+  localTags(tags);
+  const M = GUARD_MARK.localTag;
+  return [
+    "set -u",
+    "chk() {",
+    `  docker image inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$2"; return; }`,
+    `  if [ "$(docker image inspect -f '{{.Id}}' "$2" 2>/dev/null)" = "$1" ]; then printf '${M}|%s|ok\\n' "$2"; else printf '${M}|%s|failed\\n' "$2"; fi`,
+    "}",
+    ...tags.map((t) => `chk ${shq(t.id)} ${shq(t.tag)}`),
+    "",
+  ].join("\n");
+}
+
+/**
+ * Take the local tags away (the give-back). Only the NAME goes, never an image another container runs, and never forced: a tag that names ANOTHER
+ * image is not ours and is left (reported `ok`: nothing of ours remains). `docker rmi <name>` only drops a name when the image keeps another name or
+ * no container uses it; when Coolify's own container runs the image under no other name docker refuses (`failed`): the name then stays, recorded,
+ * harmless (the image keeps running and keeps its pin), and a later give-back or cleanup takes it when docker allows.
+ */
+export function buildLocalUntagScript(tags: readonly LocalTag[]): string {
+  localTags(tags);
+  const M = GUARD_MARK.localTag;
+  return [
+    "set -u",
+    "rm1() {",
+    '  cur=$(docker image inspect -f \'{{.Id}}\' "$2" 2>/dev/null) || { printf \'' + M + '|%s|ok\\n\' "$2"; return; }',
+    `  [ "$cur" = "$1" ] || { printf '${M}|%s|ok\\n' "$2"; return; }`,
+    '  docker rmi "$2" >/dev/null 2>&1 || true',
+    `  if docker image inspect "$2" >/dev/null 2>&1; then printf '${M}|%s|failed\\n' "$2"; else printf '${M}|%s|ok\\n' "$2"; fi`,
+    "}",
+    ...tags.map((t) => `rm1 ${shq(t.id)} ${shq(t.tag)}`),
+    "",
+  ].join("\n");
+}
+
+export function parseLocalTags(out: string, tags: readonly LocalTag[]): Map<string, LocalTagOutcome> | null {
+  if (cut(out)) return null;
+  const want = new Set(tags.map((t) => t.tag));
+  const res = new Map<string, LocalTagOutcome>();
+  for (const l of out.split(/\r?\n/)) {
+    const f = l.split("|");
+    if (f[0] === GUARD_MARK.localTag && f.length === 3 && want.has(f[1]) && ["ok", "absent", "failed", "foreign"].includes(f[2])) res.set(f[1], f[2] as LocalTagOutcome);
   }
   return res.size === want.size ? res : null;
 }

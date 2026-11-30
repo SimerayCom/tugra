@@ -365,6 +365,14 @@ describe("TakeoverPanel", () => {
     const rows = await screen.findAllByTestId("takeover-item");
     expect(within(rows[0]).getByText("web: Added from Coolify's container so Tugra's copy runs the same: COOLIFY_FQDN, COOLIFY_URL, HOST")).toBeTruthy();
   });
+  it("says an item is kept on the exact image Coolify runs by Tugra's own name for it, with the version label when the image has one", async () => {
+    vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ itemRef: "app:s:search", name: "search", exactImage: { via: "local", version: "v1.35.0" } }), item({ itemRef: "service:s:blog", name: "blog", kind: "service", exactImage: { via: "local", members: ["ghost", "db"] } })])]);
+    mount();
+    const rows = await screen.findAllByTestId("takeover-item");
+    expect(within(rows[0]).getByText(/search: Kept on the exact image Coolify runs \(v1\.35\.0 by its label\)/)).toBeTruthy();
+    expect(within(rows[1]).getByText(/blog: Kept on the exact images Coolify runs for: ghost, db/)).toBeTruthy();
+    expect(within(rows[0]).queryByText(/\{version\}|\{names\}/)).toBeNull();
+  });
   it("an app that starts after its database does not block taking the ports for lack of a test", async () => {
     vi.spyOn(api, "listInPlace").mockResolvedValue([view("TESTING", [item({ afterSwitch: true, domains: [dom({ tempCheck: "pending" })] }), item({ itemRef: "database:s:pg", name: "main", kind: "database", exclusive: true, domains: [], verify: { level: "counts", state: "pending" } })])]);
     mount();

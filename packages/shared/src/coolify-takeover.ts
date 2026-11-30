@@ -433,6 +433,12 @@ export interface TakeoverItemView {
   verify?: { level: TakeoverDbVerifyLevel; state: "pending" | "ok" | "failed"; reason?: TakeoverDbVerifyReason };
   /** Databases only: does Tugra's container start with the same login as Coolify's (compared by hash)? Absent until it was compared. */
   login?: { state: TakeoverDbLoginState; fields?: TakeoverDbLoginField[] };
+  /**
+   * Kept on the exact image Coolify's container runs by a local tag Tugra gave that image (its registry tag has moved on since, or the image names no
+   * single digest), so Tugra never starts a newer one. `version` is the image's own version label when it has one; a service lists the members kept
+   * that way. Absent = the record holds the registry's own pin (or nothing to pin).
+   */
+  exactImage?: { via: "local"; version?: string; members?: string[] };
   /** Databases and apps: does the container Tugra creates run exactly what Coolify's runs (command, settings, env, mounts)? Option and variable NAMES when not. Absent until it was compared. */
   spec?: { state: TakeoverDbSpecState; flags?: string[] };
   /** Apps only: NAMES of the variables Coolify's deploy put into its container (COOLIFY_FQDN, HOST, ...) that the takeover added to the Tugra app so it runs exactly like Coolify's. Never a value. */

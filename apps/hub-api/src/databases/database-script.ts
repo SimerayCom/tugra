@@ -5,6 +5,7 @@
  * Redis which takes a `--requirepass` command argument).
  */
 
+import { pullOrLocalSteps } from "../deploy/image-fallback";
 import { runSpecArgs, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 
 export const DB_NET = "tugra-net";
@@ -660,8 +661,12 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     ...(ssl ? [sslPrepareScript(db.id)] : []),
     ...(configFile ? [dbConfigPrepareScript(db.id, db.configFile!, db.engine)] : []),
     // an image pinned by digest is the same bytes wherever it comes from: when the box has it, nothing is asked of the registry (a rate limit or an
-    // outage can then never fail a start, which matters most inside an in-place switch's downtime window). A tag is pulled as before.
-    /@sha256:[0-9a-f]{64}$/.test(db.image) ? `docker image inspect ${shq(db.image)} >/dev/null 2>&1 || docker pull ${shq(db.image)}` : `docker pull ${shq(db.image)}`,
+    // outage can then never fail a start, which matters most inside an in-place switch's downtime window). A tag is pulled as before, and a
+    // registry that no longer serves it (or is down) does not stop a start of the image already on the server. A Tugra-owned local tag (the exact
+    // image a takeover kept) is never pulled: it must be on the server.
+    ...(/@sha256:[0-9a-f]{64}$/.test(db.image)
+      ? [`if ! docker image inspect ${shq(db.image)} >/dev/null 2>&1; then`, ...pullOrLocalSteps(db.image).map((l) => `  ${l}`), "fi"]
+      : pullOrLocalSteps(db.image)),
     ...(legacyAnon ? legacyAnonRecreate(name, runArgs) : [`docker rm -f ${name} 2>/dev/null || true`, runArgs]),
     ...(pitr ? [`docker exec -u root ${name} chown postgres:postgres ${WAL_CONTAINER_DIR}`] : []),
     `docker ps --filter name=${name} --format '{{.Status}}'`,

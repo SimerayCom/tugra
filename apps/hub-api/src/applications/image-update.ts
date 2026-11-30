@@ -1,6 +1,7 @@
 import { Prisma, type Application } from "@prisma/client";
 import { z } from "zod";
 import type { PrismaService } from "../prisma/prisma.service";
+import { isLocalExactRef } from "../importer/exact-image";
 
 /**
  * Pure logic for the per-app "image update available" check (IMAGE apps): reference parsing, the closed error
@@ -100,6 +101,7 @@ export function probeRefOf(ref: string): string | null {
 
 /** True when the ref names a MOVING tag we can probe (parsable and not pinned to a digest). */
 export function isCheckableRef(ref: string): boolean {
+  if (isLocalExactRef(ref)) return false; // a Tugra-owned local tag names an image that exists only on the server: no registry knows it
   const p = parseImageRef(ref);
   return p !== null && p.digest === null;
 }
@@ -189,6 +191,7 @@ export function computeImageUpdateView(app: ViewApp, live: LiveImage | null | un
     deployedDigest: canWrite ? (extra.deployed ?? null) : null,
   });
   if (!app.imageUpdateCheck || operatorOff) return mk("disabled"); // per-app opt-out, or the operator kill switch (no probe will ever run)
+  if (isLocalExactRef(app.image!)) return mk("pinned"); // kept on the exact image a takeover found running: nothing to follow
   const ref = parseImageRef(app.image!);
   if (!ref) return mk("unsupported"); // not a reference we can parse — never claimed to be "pinned"
   // An exact pin (`repo:tag@sha256:...`) still follows its tag: what it runs IS the digest it is pinned to, so that is the baseline (no

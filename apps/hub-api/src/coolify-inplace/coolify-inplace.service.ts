@@ -40,6 +40,9 @@ import {
   buildImagePinCheckScript,
   buildImagePinScript,
   buildImageUnpinScript,
+  buildLocalTagCheckScript,
+  buildLocalTagScript,
+  buildLocalUntagScript,
   buildPinCheckScript,
   buildPinScript,
   buildUnpinScript,
@@ -55,6 +58,7 @@ import {
   parseGuardRead,
   parseGuardRemove,
   parseImagePins,
+  parseLocalTags,
   parsePins,
   portHolders,
   strandedCoolify,
@@ -62,7 +66,8 @@ import {
   type BoxCtr,
   type CensusItem,
 } from "./inplace-guard";
-import type { CoolifySettingsPort } from "./inplace-world";
+import type { CoolifySettingsPort, PinExactTarget } from "./inplace-world";
+import { exactImageFor, isDigestPinned, localExactRef, type LocalExactKind } from "../importer/exact-image";
 import { buildSourceInspectScript, buildSourceStartScript, buildSourceStateScript, buildSourceStopScript, parseSourceInspect, parseStartOutput, parseStateOutput, parseStopOutput } from "../migration-runs/steps/data/source-control/source-scripts";
 import type { CoolifyProxySnapshot } from "../migration-runs/steps/cutover/proxy-swap";
 import { inspectSourceProxy, reverseSwapOnHost, stopSourceProxy, swapHostState, targetPublishesWeb } from "../migration-runs/steps/cutover/swap-runtime";
@@ -199,13 +204,15 @@ interface SideDoc {
   pins: string[];
   /** Local images (by id) kept in use by a Tugra pin: the exact image of every item, so no cleanup can delete it and no pull is ever needed. */
   imagePins: string[];
+  /** The Tugra-owned local tags given to exact images (id and tag), removed at the give-back. */
+  localTags: Array<{ id: string; tag: string }>;
   blockers: Array<{ name: string; reason: TakeoverBoxReason }>;
   warnings: Array<{ name: string; reason: TakeoverBoxWarning }>;
   holder?: string;
   /** What the give-back could not start again: Coolify's recorded container of these items is gone (names). */
   gone?: string[];
 }
-const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], imagePins: [], blockers: [], warnings: [] });
+const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], imagePins: [], localTags: [], blockers: [], warnings: [] });
 
 /**
  * Issues a "Try again" may clear: the login, the settings, the yardstick or the data alias of an item could not be done, an app could not be made to run
@@ -257,6 +264,8 @@ type UndoResult = { ok: true; networksLeft: number } | { ok: false; step: string
 /** The exact image a container runs (registry digests, version label), as the host reported it; nothing when it reported none (an older host, a locally built image). */
 /** The image reference an item runs (what a refusal names): its container's, or the first member's. Never an id, never a login. */
 const imageNameOf = (i: TakeoverItem | undefined): string => (i?.container?.image ?? i?.members?.[0]?.container.image ?? "").slice(0, 120);
+/** An image reference the host script reads by name (one that is not this is never asked about). */
+const TAG_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const exactOf = (d: { repoDigests?: string[]; imageVersion?: string }): { repoDigests?: string[]; imageVersion?: string } => ({ ...(d.repoDigests?.length ? { repoDigests: d.repoDigests } : {}), ...(d.imageVersion ? { imageVersion: d.imageVersion } : {}) });
 
 const exactParts = (c: { repoDigests?: string[]; imageVersion?: string }): { repoDigests?: string[]; version?: string } => ({ ...(c.repoDigests?.length ? { repoDigests: c.repoDigests } : {}), ...(c.imageVersion ? { version: c.imageVersion } : {}) });
@@ -623,17 +632,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         skip("service_image_differs");
         continue;
       }
-      const refs = [...new Set(images as string[])];
-      const ids = await this.run(serverId, buildImageIdsScript(refs), (o) => parseImageIds(o, refs));
-      if (!ids) throw unprocessable("takeover_host_unreadable");
-      if (refs.some((r) => ids.get(r) === "missing")) {
-        skip("image_missing");
-        continue;
-      }
-      if (order.some((k) => ids.get(compose[k].image as string) !== (byService.get(k) as ServiceCtrFacts[])[0].imageId)) {
-        skip("service_image_moved");
-        continue;
-      }
+      // the image of a container whose tag has moved on since (or that names no digest) is kept by a Tugra-owned local tag of its id at the test
       let exclusive = false;
       const members: ServiceMemberRecord[] = [];
       for (const k of order) {
@@ -934,17 +933,65 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   /**
    * Keep the exact image the source runs in the record the import created (see `InPlaceWorld.pinExact`), BEFORE anything of the item is
-   * aliased or started, so nothing Tugra starts later can run a newer image than the source runs. Returns false when the host reported an
-   * exact image and the record cannot take it (another repository, a database that was started) or the write failed: the item is then
-   * left on Coolify, never started on whatever its record says. A host that reported nothing (an older script, a locally built image)
-   * and a world that cannot pin are not a failure: nothing is guessed.
+   * aliased or started, so nothing Tugra starts later can run a newer image than the source runs. Tugra runs every item on the EXACT image id
+   * Coolify's container runs: the registry's own pin (`repo:tag@sha256:...`) when the image names one digest AND its tag still resolves to that
+   * very image on the box; otherwise (no single digest, or the tag has moved on to a newer image since the container started) the image id gets a
+   * Tugra-owned local tag (`tugra-exact/<kind>-<id>:<12 hex>`) and the record is written with that tag. `null` when it is kept (or nothing was to
+   * be kept: a host that reported nothing, a world that cannot pin); `prepare_failed` when the record cannot take the image or the write failed
+   * (the item is then left on Coolify, never started on whatever its record says); `image_pin_failed` when the local tag could not be made.
    */
-  private async keepExactImage(userId: string, target: Parameters<NonNullable<InPlaceWorld["pinExact"]>>[1]): Promise<boolean> {
-    if (!this.world.pinExact) return true;
+  private async keepExactImages(userId: string, row: Row, items: TakeoverItem[], item: TakeoverItem): Promise<"prepare_failed" | "image_pin_failed" | null> {
+    if (!this.world.pinExact) return null;
     try {
-      return (await this.world.pinExact(userId, target)) !== "refused";
+      const kind: LocalExactKind = item.kind === "database" ? "database" : item.kind === "service" ? "service" : "app";
+      type Entry = { service?: string; ctr: NonNullable<TakeoverItem["container"]>; tagRef: string; local?: string };
+      const entries: Entry[] = item.kind === "service" ? (item.members ?? []).map((m) => ({ service: m.service, ctr: m.container, tagRef: m.composeImage })) : item.container ? [{ ctr: item.container, tagRef: item.container.image }] : [];
+      let wantLocal = entries.length > 0;
+      if (kind === "app") {
+        // an app Coolify built from git runs its adopted image (Tugra's own tag of it) and its record builds from git: there is no image to name
+        const app = await this.world.app(item.appId);
+        if ((app?.source !== undefined && app.source !== "IMAGE") || !!commitOfImage(item.container?.image ?? "", item.uuid)) wantLocal = false;
+      }
+      if (wantLocal) {
+        const refs = [...new Set(entries.map((e) => e.tagRef).filter((r) => TAG_REF_RE.test(r)))];
+        const ids = refs.length > 0 ? await this.run(row.serverId, buildImageIdsScript(refs), (o) => parseImageIds(o, refs)) : new Map<string, string>();
+        if (!ids) return "prepare_failed";
+        for (const e of entries) {
+          if (isDigestPinned(e.ctr.image) || !TAG_REF_RE.test(e.tagRef)) continue; // already an exact ref
+          const digest = exactImageFor(e.ctr.image, e.ctr.repoDigests, e.ctr.imageVersion);
+          // the registry's pin names the image the TAG resolves to: one digest, and the tag still resolves to the container's own image
+          if (digest && ids.get(e.tagRef) === e.ctr.imageId) continue;
+          const ref = localExactRef(kind, item.appId, e.ctr.imageId);
+          if (!ref) return "image_pin_failed";
+          e.local = ref;
+        }
+        const tags = [...new Map(entries.filter((e) => e.local).map((e) => [e.local as string, { id: e.ctr.imageId, tag: e.local as string }])).values()];
+        if (tags.length > 0) {
+          const res = await this.run(row.serverId, buildLocalTagScript(tags), (o) => parseLocalTags(o, tags));
+          if (!res || tags.some((t) => res.get(t.tag) !== "ok")) return "image_pin_failed";
+          // recorded before the record is written: a failure after this still leaves the tags where the give-back removes them
+          item.localTags = [...new Map([...(item.localTags ?? []), ...tags].map((t) => [t.tag, t])).values()];
+          const side = this.sideOf(await this.rowOf(row.id));
+          side.localTags = [...new Map([...side.localTags, ...tags].map((t) => [t.tag, t])).values()];
+          await this.saveSide(row.id, side);
+        }
+      }
+      const withLocal = (c: Entry): Record<string, unknown> => ({ ...exactParts(c.ctr), ...(c.local ? { local: c.local } : {}) });
+      const target: PinExactTarget =
+        item.kind === "service"
+          ? { kind: "service", id: item.appId, members: entries.map((e) => ({ service: e.service as string, image: e.ctr.image, ...withLocal(e) })) }
+          : { kind, id: item.appId, image: entries[0]?.ctr.image ?? "", ...(entries[0] ? withLocal(entries[0]) : {}) } as PinExactTarget;
+      if (entries.length === 0 && item.kind !== "service") return null;
+      if ((await this.world.pinExact(userId, target)) === "refused") return "prepare_failed";
+      const kept = entries.filter((e) => e.local);
+      if (kept.length > 0) {
+        const version = kept.length === 1 ? kept[0].ctr.imageVersion : undefined;
+        item.exactImage = { via: "local", ...(version && /^[A-Za-z0-9][A-Za-z0-9._+~-]{0,63}$/.test(version) ? { version } : {}), ...(item.kind === "service" ? { members: kept.map((e) => e.service as string) } : {}) };
+      } else delete item.exactImage;
+      await this.saveItems(row.id, items);
+      return null;
     } catch {
-      return false;
+      return "prepare_failed";
     }
   }
 
@@ -994,7 +1041,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       item.adoptTag = null;
       return skip(adopt === "missing" ? "image_missing" : "adopt_failed");
     }
-    if (!(await this.keepExactImage(userId, { kind: "app", id: item.appId, image: ctr.image, ...exactParts(ctr) }))) return skip("prepare_failed");
+    const keptApp = await this.keepExactImages(userId, row, items, item);
+    if (keptApp) return skip(keptApp);
     if (!(await this.pinImages(row, item, this.imageIdsOf(item)))) return skip("image_pin_failed");
     if (item.volumes.length > 0) {
       const targets = item.volumes.map((v) => v.to);
@@ -1043,7 +1091,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     };
     const ctr = item.container;
     if (!ctr || !isFingerprintEngine(item.engine ?? "")) return skip("container_absent");
-    if (!(await this.keepExactImage(row.actorId, { kind: "database", id: item.appId, image: ctr.image, ...exactParts(ctr) }))) return skip("prepare_failed");
+    const keptDb = await this.keepExactImages(row.actorId, row, items, item);
+    if (keptDb) return skip(keptDb);
     if (!(await this.pinImages(row, item, this.imageIdsOf(item)))) return skip("image_pin_failed");
     if (item.volumes.length > 0) {
       const targets = item.volumes.map((v) => v.to);
@@ -1093,14 +1142,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     };
     if (members.length === 0 || !item.project) return skip("container_absent");
 
-    // 1. the same images as the containers run, by id (a tag may have moved since the plan)
-    const refs = [...new Set(members.map((m) => m.composeImage))];
-    const ids = await this.run(serverId, buildImageIdsScript(refs), (o) => parseImageIds(o, refs));
-    if (!ids) return skip("prepare_failed");
-    if (refs.some((r) => ids.get(r) === "missing")) return skip("image_missing");
-    if (members.some((m) => ids.get(m.composeImage) !== m.container.imageId)) return skip("service_image_moved");
-    // the images are the same: keep exactly the one the containers run in the stored compose, so a later redeploy never pulls a newer one
-    if (!(await this.keepExactImage(userId, { kind: "service", id: item.appId, members: members.map((m) => ({ service: m.service, image: m.container.image, ...exactParts(m.container) })) }))) return skip("prepare_failed");
+    // 1. the exact images the containers run, by id: a tag that has moved on since (or an image with no digest) gets a Tugra-owned local tag of the
+    // image the container runs, and the stored compose runs that, so a later redeploy never pulls a newer one
+    const keptSvc = await this.keepExactImages(userId, row, items, item);
+    if (keptSvc) return skip(keptSvc);
     if (!(await this.pinImages(row, item, this.imageIdsOf(item)))) return skip("image_pin_failed");
 
     // the keys and passwords Coolify's containers run with: the record starts the service with the same, or the service stays out, by name
@@ -1400,18 +1445,23 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * `unaligned` = it could not be recorded, or the container created from the record would still differ (`flags` = NAMES of what, never a value).
    * `unreadable` = Coolify's container could not be read. A world that cannot record one keeps Tugra's own command (the old behaviour).
    */
-  private async alignSpec(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[]; spec?: DbRunSpec }> {
+  private async alignSpec(userId: string, row: Row, item: TakeoverItem): Promise<{ state: "same" | "unreadable" | "unaligned"; flags?: string[]; spec?: DbRunSpec; imageId?: string }> {
     const ctr = item.container;
     if (!this.world.alignDatabaseRunSpec) return { state: "same" };
     if (!ctr) return { state: "unreadable" };
     const reads = await this.run(row.serverId, buildDbRunSpecReadScript([{ id: ctr.id, name: ctr.name, image: ctr.image }]), (o) => parseDbRunSpecRead(o, [ctr.id]));
-    const r = specFromRead(reads?.get(ctr.id));
-    if (!r.ok) return { state: "unreadable" };
+    const read = reads?.get(ctr.id);
+    const r = specFromRead(read);
+    // the image id of Coolify's container is the yardstick of the image check after the start: a read that names none is not one to compare against
+    if (!r.ok || !read?.imageId) return { state: "unreadable" };
     // a setting docker run cannot reproduce here (a fixed IP, GPUs, a shared namespace) keeps the database out by name, before anything is recorded
     if (r.spec.host?.unsupported?.length) return { state: "unaligned", flags: r.spec.host.unsupported.slice(0, 20) };
-    const res = await this.world.alignDatabaseRunSpec(userId, item.appId, r.spec).catch(() => null);
+    // a database kept on a Tugra-owned local tag runs that image: the spec is recorded for it (it applies only to the image its record runs)
+    const local = item.exactImage?.via === "local" ? localExactRef("database", item.appId, ctr.imageId) : null;
+    const spec: DbRunSpec = local ? { ...r.spec, image: local } : r.spec;
+    const res = await this.world.alignDatabaseRunSpec(userId, item.appId, spec).catch(() => null);
     if (!res || res.result === "refused") return { state: "unaligned" };
-    return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same", spec: r.spec };
+    return res.differs.length > 0 ? { state: "unaligned", flags: res.differs.slice(0, 20) } : { state: "same", spec, imageId: read.imageId };
   }
 
   /**
@@ -1572,15 +1622,18 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * what "runs exactly like Coolify's" means, never the record compared with itself. Returns the names of what differs per database (empty = the same);
    * a container that cannot be read is `null` (never a pass).
    */
-  private async liveSpecCheck(serverId: string, dbs: TakeoverItem[], coolify: ReadonlyMap<string, DbRunSpec>): Promise<Map<string, string[] | null>> {
+  private async liveSpecCheck(serverId: string, dbs: TakeoverItem[], coolify: ReadonlyMap<string, DbRunSpec>, coolifyImages: ReadonlyMap<string, string>): Promise<Map<string, string[] | null>> {
     const out = new Map<string, string[] | null>();
     const want = dbs.filter((i) => coolify.has(i.appId));
     if (want.length === 0) return out;
     const names = want.map((i) => dbContainerName({ id: i.appId }));
     const reads = await this.run(serverId, buildDbRunSpecReadScript(names.map((name) => ({ name }))), (o) => parseDbRunSpecRead(o, names));
     for (const i of want) {
-      const r = specFromRead(reads?.get(dbContainerName({ id: i.appId })));
-      out.set(i.appId, r.ok ? liveDiff(coolify.get(i.appId)!, r.spec, managedEnvNames(i.engine as DbEngine)).slice(0, 20) : null);
+      const rd = reads?.get(dbContainerName({ id: i.appId }));
+      const r = specFromRead(rd);
+      // the image is compared by ID: Tugra's container runs the very image Coolify's does, whatever its tag says; one that cannot be told is a difference
+      const image = !!rd?.imageId && coolifyImages.get(i.appId) === rd.imageId ? [] : ["image"];
+      out.set(i.appId, r.ok ? [...liveDiff(coolify.get(i.appId)!, r.spec, managedEnvNames(i.engine as DbEngine)), ...image].slice(0, 20) : null);
     }
     return out;
   }
@@ -2196,6 +2249,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const pc = await this.readProxyConfig(row, server.id);
     if (pc.unread || blockingFiles(pc as ProxyConfig).length > 0) throw new ConflictException({ statusCode: 409, message: "takeover_proxy_routes", code: "takeover_proxy_routes", ...(pc.unread ? { unread: true } : { files: blockingLine(pc) }) });
     const coolifySpecs = new Map<string, DbRunSpec>();
+    const coolifyImages = new Map<string, string>();
     for (const i of items.filter((x) => x.state === "prepared" && x.kind === "database" && x.exclusive && hasCtrs(x))) {
       const a = await this.alignLogin(userId, row, i);
       i.login = a.state === "same" ? { state: "same" } : { state: a.state === "unreadable" ? "unreadable" : "differs", ...(a.fields?.length ? { fields: a.fields } : {}) };
@@ -2208,6 +2262,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         throw new ConflictException({ statusCode: 409, message: "takeover_db_spec", code: "takeover_db_spec", database: i.name.slice(0, 80), ...(sp.flags?.length ? { flags: sp.flags.join(", ").slice(0, 200) } : {}) });
       }
       if (sp.spec) coolifySpecs.set(i.appId, sp.spec);
+      if (sp.imageId) coolifyImages.set(i.appId, sp.imageId);
     }
     // Every container recorded at the test must still be the one Coolify runs: one that is gone or was replaced (a push deploy, a Redeploy) is never
     // taken as stopped. Nothing of Coolify's has been touched: the test is put back and planned again.
@@ -2274,6 +2329,20 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (bad !== undefined) {
           const owner = items.find((x) => this.dataOf(x).volumes.includes(bad));
           throw new ConflictException({ statusCode: 409, message: "takeover_volume_pin", code: "takeover_volume_pin", app: (owner?.name ?? "").slice(0, 80) });
+        }
+      }
+    }
+    // the local tags of the exact images are checked again (a cleanup or a person may have removed one since the test): put back, or the switch does not start
+    const toTag = [...new Map(items.filter((x) => x.state === "prepared").flatMap((x) => x.localTags ?? []).map((t) => [t.tag, t])).values()];
+    if (toTag.length > 0) {
+      const have = await this.run(server.id, buildLocalTagCheckScript(toTag), (o) => parseLocalTags(o, toTag));
+      const gone = toTag.filter((t) => have?.get(t.tag) !== "ok");
+      if (gone.length > 0) {
+        const again = await this.run(server.id, buildLocalTagScript(gone), (o) => parseLocalTags(o, gone));
+        const bad = gone.find((t) => again?.get(t.tag) !== "ok");
+        if (bad !== undefined) {
+          const owner = items.find((x) => (x.localTags ?? []).some((t) => t.tag === bad.tag));
+          throw new ConflictException({ statusCode: 409, message: "takeover_image_pin", code: "takeover_image_pin", app: (owner?.name ?? "").slice(0, 80), image: imageNameOf(owner) });
         }
       }
     }
@@ -2392,7 +2461,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (!r.ok) return this.abandon(userId, row, items, "database_start_failed");
       }
       // before any data is judged: does each container Tugra started run exactly what Coolify's ran? One that does not puts everything back, by name
-      const live = await this.liveSpecCheck(server.id, dbs, coolifySpecs);
+      const live = await this.liveSpecCheck(server.id, dbs, coolifySpecs, coolifyImages);
       for (const i of dbs) {
         if (!live.has(i.appId)) continue;
         const d = live.get(i.appId);
@@ -2984,6 +3053,19 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         side.imagePins = res ? imagePinned.filter((v) => res.get(v) !== "ok") : imagePinned;
         await this.saveSide(rowId, side);
         for (const i of items) delete i.imagePins;
+      }
+      // and the local tags given to the exact images: Coolify's containers run those images again, the names Tugra gave them go
+      const localTagged = this.sideOf(await this.rowOf(rowId)).localTags;
+      if (localTagged.length > 0) {
+        const res = await this.run(serverId, buildLocalUntagScript(localTagged), (o) => parseLocalTags(o, localTagged));
+        const side = this.sideOf(await this.rowOf(rowId));
+        side.localTags = res ? localTagged.filter((t) => res.get(t.tag) !== "ok") : localTagged;
+        await this.saveSide(rowId, side);
+        const left = new Set(side.localTags.map((t) => t.tag));
+        for (const i of items) {
+          if (i.localTags) i.localTags = i.localTags.filter((t) => left.has(t.tag));
+          if (i.localTags?.length === 0) delete i.localTags;
+        }
       }
       // 5. the compose apps' network attachments go back to what they were (the takeover added Coolify's). Last, once Coolify's containers run
       // again: a refusal is reported and never keeps Coolify's containers down; what was not restored stays recorded on the item

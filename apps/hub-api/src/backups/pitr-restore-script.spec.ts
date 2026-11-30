@@ -157,6 +157,12 @@ describe("pitr-restore-script — prepare / stage", () => {
   it("prepare: pulls, refuses a moved PGDATA (22), resolves the postgres uid by NAME, df-guards, 0700 dir", () => {
     const s = buildPitrPrepareScript("new1", "postgres:16", 10);
     expect(s).toContain("docker pull");
+    // a registry that refuses it does not stop a restore onto the image the server has; a takeover's local tag is never pulled, and its absence is the worded error with the same exit code
+    expect(s).toMatch(/elif docker image inspect 'postgres:16'/);
+    expect(s).toMatch(/TUGRA_IMAGE_UNAVAILABLE[^\n]*postgres:16[^\n]*>&2\n\s*exit 13/);
+    const local = buildPitrPrepareScript("new1", `tugra-exact/database-db1:${"5".repeat(12)}`, 10);
+    expect(local).not.toContain("docker pull");
+    expect(local).toMatch(/exit 13/);
     expect(s).toContain("printenv PGDATA");
     expect(s).toMatch(/expected \/var\/lib\/postgresql\/data[^\n]*exit 22/);
     expect(s).toContain("--entrypoint id \"$IMG\" -u postgres");

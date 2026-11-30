@@ -98,6 +98,30 @@ d("pull with a local fallback (real bash + fake docker)", () => {
       expect(run(s, { PULL_FAIL: "ALL", LOCAL: REF }).status).toBe(1); // the tag alone is not the pinned image
     });
 
+    it("a Tugra-owned local tag (the exact image a takeover kept) is never pulled: it must be on the server, or the worded error stops the script", () => {
+      const local = `tugra-exact/app-abc:${"5".repeat(12)}`;
+      const s = ["set -e", ...pullOrLocalSteps(local, { quiet: true }), "echo DONE"].join("\n");
+      expect(s).not.toContain("docker pull");
+      const ok = run(s, { LOCAL: local });
+      expect(ok.status).toBe(0);
+      expect(ok.log).not.toContain("pull");
+      expect(ok.out).toContain("DONE");
+      const gone = run(s, { LOCAL: "other:1" });
+      expect(gone.status).toBe(1);
+      expect(gone.out).toContain(`${IMAGE_UNAVAILABLE_MARK}:`);
+      expect(gone.out).toContain(local);
+      expect(gone.log).not.toContain("pull");
+    });
+
+    it("the exit code and the stream of the worded lines can be chosen (a script whose callers read exit 13 and stderr)", () => {
+      const s = ["set -e", ...pullOrLocalSteps(REF, { silent: true, exitCode: 13, stderr: true }), "echo DONE"].join("\n");
+      const r = run(s, { PULL_FAIL: "ALL", LOCAL: "other:1" });
+      expect(r.status).toBe(13);
+      expect(r.stdout).not.toContain(IMAGE_UNAVAILABLE_MARK);
+      expect(r.out).toContain(IMAGE_UNAVAILABLE_MARK);
+      expect(run(s, { PULL_FAIL: "ALL", LOCAL: REF }).status).toBe(0);
+    });
+
     it("an odd reference can never inject shell or reach the log unquoted", () => {
       const evil = "x';touch /tmp/pwn;'";
       const s = pullOrLocalSteps(evil, { quiet: false }).join("\n");
@@ -161,6 +185,21 @@ d("pull with a local fallback (real bash + fake docker)", () => {
       expect(r.out).toContain("minio/minio:old");
       expect(r.log).toContain("up -d --remove-orphans");
       expect(r.log).not.toContain("--pull always");
+    });
+
+    it("a Tugra-owned local tag of a stack member is never pulled and `up` is not asked to pull it; absent from the box, a failing `up` names it", () => {
+      const local = `tugra-exact/service-s1:${"5".repeat(12)}`;
+      const r = run(full(composeUpStep()), { COMPOSE_IMAGES: `a:1 ${local}`, LOCAL: local });
+      expect(r.status).toBe(0);
+      expect(r.log).toContain("pull -q a:1");
+      expect(r.log).not.toContain(`pull -q ${local}`);
+      expect(r.log).toContain("up -d --remove-orphans");
+      expect(r.log).not.toContain("--pull always");
+      const gone = run(full(composeUpStep()), { COMPOSE_IMAGES: local, LOCAL: "", UP_RC: "1" });
+      expect(gone.status).toBe(1);
+      expect(gone.out).toContain(`${IMAGE_UNAVAILABLE_MARK}:`);
+      expect(gone.out).toContain(local);
+      expect(gone.log).not.toContain("pull");
     });
 
     it("an image that cannot be pulled and is not on the box makes a failing `up` name it with the specific error", () => {

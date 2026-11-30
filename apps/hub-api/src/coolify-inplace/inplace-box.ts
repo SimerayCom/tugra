@@ -11,7 +11,7 @@ import type { ComposeNetworkRow } from "../deploy/deploy-script";
 import type { DbRunSpec } from "../databases/db-run-spec";
 import { ControlError, type CoolifySchedule } from "../importer/sources/coolify-control";
 import { CARRY_ENV_NAMES } from "../deploy/run-carry";
-import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
+import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, PinExactTarget, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldLogin, WorldServer, WorldService } from "./inplace-world";
 
 export const H = (c: string): string => c.repeat(64);
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -33,6 +33,10 @@ export interface BoxApp {
   /** What the host reports for the image the container runs: registry digests and the image's version label (none = an older host / a local image). */
   repoDigests?: string[];
   version?: string;
+  /** The id of the image Coolify's container runs (default: one id for every image). */
+  imageId?: string;
+  /** What the Tugra record of the app is made from (default: unspecified, read as an image app). */
+  source?: string;
   /** How Coolify's container runs beyond its image (default: PORT and Coolify's container name in env, docker's HostConfig defaults, its name as alias). */
   run?: { env?: string[]; host?: Record<string, unknown>; aliases?: string[] };
 }
@@ -56,6 +60,8 @@ export interface BoxDb {
   restart?: string;
   repoDigests?: string[];
   version?: string;
+  /** The id of the image Coolify's container runs (default: one id for every image). */
+  imageId?: string;
   /** The command and the env Coolify's container runs with beyond its image's (default: a Redis with --appendonly, a Postgres with a -c setting). */
   coolifyCmd?: string[];
   coolifyEnv?: string[];
@@ -131,6 +137,7 @@ interface Ctr {
   managed?: boolean;
   repoDigests?: string[];
   version?: string;
+  imageId?: string;
   svc?: { itemRef: string; service: string; imageId: string; networks: Array<{ name: string; aliases: string[] }>; published: number; appId: string; noLabel: boolean };
 }
 
@@ -201,7 +208,13 @@ export class Box implements InPlaceWorld {
   appEnvUnreadable = new Set<string>();
   envValueReads: string[][] = [];
   /** How Tugra's container of a service member runs differently from Coolify's (`appId:service`). */
-  tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown> }>();
+  tugraSvcDrift = new Map<string, { env?: string[]; host?: Record<string, unknown>; imageId?: string }>();
+  /** Tugra's RUNNING container of an app or a database (by id) that runs another image than Coolify's container does (the record's tag moved, say). */
+  tugraImageDrift = new Map<string, string>();
+  /** Local tags the box holds (tag -> image id), tags that cannot be made, and tags that cannot be removed. */
+  localTags = new Map<string, string>();
+  failLocalTags = new Set<string>();
+  keepLocalTags = new Set<string>();
   /** apps whose environment mentions a database, and apps whose environment cannot be read */
   mentions = new Set<string>();
   /** The values of an app's environment, searched for the needles a caller asks about (an app that is not here answers by `mentions`). */
@@ -266,7 +279,7 @@ export class Box implements InPlaceWorld {
 
   add(a: BoxApp): this {
     this.apps.push(a);
-    this.ctrs.set(a.ctrId, { name: a.ctrName, image: a.image, running: a.ctrRunning ?? true, restart: a.restart ?? "unless-stopped", mounts: a.mounts ?? [], repoDigests: a.repoDigests, version: a.version, ctype: "application", routed: !!a.host });
+    this.ctrs.set(a.ctrId, { name: a.ctrName, image: a.image, running: a.ctrRunning ?? true, restart: a.restart ?? "unless-stopped", mounts: a.mounts ?? [], repoDigests: a.repoDigests, version: a.version, ctype: "application", routed: !!a.host, imageId: a.imageId });
     this.images.add(a.image);
     for (const m of a.mounts ?? []) if (m.type === "volume") this.volumes.add(m.source);
     this.acme.add(a.host);
@@ -276,7 +289,7 @@ export class Box implements InPlaceWorld {
   addDb(d: BoxDb): this {
     this.dbs.push(d);
     const mounts = d.mounts ?? [{ type: "volume" as const, source: `${d.ctrName}-data`, dest: d.dataMount ?? "/var/lib/postgresql/data", rw: true }];
-    this.ctrs.set(d.ctrId, { name: d.ctrName, image: d.image, running: true, restart: d.restart ?? "unless-stopped", mounts, repoDigests: d.repoDigests, version: d.version, ctype: "database" });
+    this.ctrs.set(d.ctrId, { name: d.ctrName, image: d.image, running: true, restart: d.restart ?? "unless-stopped", mounts, repoDigests: d.repoDigests, version: d.version, ctype: "database", imageId: d.imageId });
     if (d.publicPort) this.ctrs.set(this.proxyIdOf(d), { name: `${d.itemRef.split(":")[2]}-proxy`, image: "nginx:stable-alpine", running: true, restart: "unless-stopped", mounts: [], ctype: "", ports: [d.publicPort], managed: false });
     this.images.add(d.image);
     for (const m of mounts) if (m.type === "volume") this.volumes.add(m.source);
@@ -450,6 +463,31 @@ export class Box implements InPlaceWorld {
       this.guard = null;
       this.hostEvents.push("guard:off");
       return "TUGRA_IP_GUARD|off";
+    }
+    if (s.includes("TUGRA_IP_LTAG")) {
+      const out: string[] = [];
+      for (const m of s.matchAll(/^(mk|chk|rm1) '(sha256:[0-9a-f]{64})' '([^']+)'$/gm)) {
+        const [, verb, id, tag] = m;
+        const at = this.localTags.get(tag);
+        if (this.absentImageIds.has(id) && verb !== "rm1") out.push(`TUGRA_IP_LTAG|${tag}|absent`);
+        else if (verb === "mk") {
+          if (at !== undefined) out.push(`TUGRA_IP_LTAG|${tag}|${at === id ? "ok" : "foreign"}`);
+          else if (this.failLocalTags.has(tag)) out.push(`TUGRA_IP_LTAG|${tag}|failed`);
+          else {
+            this.localTags.set(tag, id);
+            this.hostEvents.push(`ltag:${tag}`);
+            out.push(`TUGRA_IP_LTAG|${tag}|ok`);
+          }
+        } else if (verb === "chk") out.push(`TUGRA_IP_LTAG|${tag}|${at === id ? "ok" : "failed"}`);
+        else if (at !== id) out.push(`TUGRA_IP_LTAG|${tag}|ok`);
+        else if (this.keepLocalTags.has(tag)) out.push(`TUGRA_IP_LTAG|${tag}|failed`);
+        else {
+          this.localTags.delete(tag);
+          this.hostEvents.push(`luntag:${tag}`);
+          out.push(`TUGRA_IP_LTAG|${tag}|ok`);
+        }
+      }
+      return out.join("\n");
     }
     if (s.includes("TUGRA_IP_IPIN")) {
       const out: string[] = [];
@@ -630,7 +668,7 @@ export class Box implements InPlaceWorld {
       for (const id of this.hostsIn(s, /^detail '([0-9a-f]{64})'/gm)) {
         const c = this.ctrs.get(id);
         if (!c) continue;
-        out.push(`TUGRA_IP_RESTART|${id}|${c.restart}`, `TUGRA_IP_IMAGE|${id}|sha256:${H("e")}`, ...this.exactLines(id, c));
+        out.push(`TUGRA_IP_RESTART|${id}|${c.restart}`, `TUGRA_IP_IMAGE|${id}|${c.imageId ?? `sha256:${H("e")}`}`, ...this.exactLines(id, c));
         for (const m of c.mounts) out.push(`TUGRA_IP_MOUNT|${id}|${m.type}|${m.type === "volume" ? m.source : ""}|${m.type === "volume" ? `/var/lib/docker/volumes/${m.source}/_data` : m.source}|${m.dest}|${m.rw}`);
       }
       out.push("TUGRA_IP_DETAIL_END");
@@ -849,8 +887,9 @@ export class Box implements InPlaceWorld {
     const imageEnv = ["PATH=/usr/bin"];
     const cfg = { Entrypoint: ["docker-entrypoint.sh"], Cmd: ["node", "server.js"], User: "", WorkingDir: "/app", Healthcheck: null };
     const out: string[] = [];
-    const emit = (ref: string, id: string, image: string, env: string[], host: Record<string, unknown>, aliases: string[], mounts: NonNullable<BoxApp["mounts"]>): void => {
+    const emit = (ref: string, id: string, image: string, env: string[], host: Record<string, unknown>, aliases: string[], mounts: NonNullable<BoxApp["mounts"]>, imageId: string = `sha256:${H("e")}`): void => {
       out.push(`TUGRA_IP_APPRUN|${ref}|present`);
+      out.push(`TUGRA_IP_APPRUN|${ref}|iid|${imageId}`);
       out.push(`TUGRA_IP_APPRUN|${ref}|ctr|${b64({ Image: image, ...cfg })}`);
       out.push(`TUGRA_IP_APPRUN|${ref}|host|${b64({ Id: id, Hostname: id.slice(0, 12), Host: { ShmSize: 67108864, LogConfig: { Type: "json-file", Config: {} }, ...host }, Networks: { net: { Aliases: [...aliases, id.slice(0, 12)] } } })}`);
       out.push(`TUGRA_IP_APPRUN|${ref}|img|${b64({ Image: image, ...cfg })}`);
@@ -868,13 +907,13 @@ export class Box implements InPlaceWorld {
         const tm = tv.members.find((x) => this.tugraSvcName(tv, x.service) === m[1])!;
         const d = this.tugraSvcDrift.get(`${tv.appId}:${tm.service}`) ?? {};
         const mounts = (this.ctrs.get(tm.ctrId)?.mounts ?? []).map((x) => (x.type === "volume" ? { ...x, source: [...this.aliases].find(([, f]) => f === x.source)?.[0] ?? x.source } : x));
-        emit(m[1], "e".repeat(64), tm.image, d.env ?? tm.run?.env ?? [], { ...(d.host ?? tm.run?.host ?? {}), NetworkMode: "tugra" }, svcAliases(tm), mounts);
+        emit(m[1], "e".repeat(64), tm.image, d.env ?? tm.run?.env ?? [], { ...(d.host ?? tm.run?.host ?? {}), NetworkMode: "tugra" }, svcAliases(tm), mounts, d.imageId ?? tm.imageId);
         continue;
       }
       const cv = this.services.find((v) => v.members.some((x) => x.ctrId === m[1]));
       if (cv) {
         const cm = cv.members.find((x) => x.ctrId === m[1])!;
-        emit(m[1], cm.ctrId, cm.image, cm.run?.env ?? [], { NetworkMode: "coolify", ...(cm.run?.host ?? {}) }, svcAliases(cm), this.ctrs.get(cm.ctrId)?.mounts ?? []);
+        emit(m[1], cm.ctrId, cm.image, cm.run?.env ?? [], { NetworkMode: "coolify", ...(cm.run?.host ?? {}) }, svcAliases(cm), this.ctrs.get(cm.ctrId)?.mounts ?? [], cm.imageId);
         continue;
       }
       const own = /^tugra_(.+)$/.exec(m[1]);
@@ -896,7 +935,7 @@ export class Box implements InPlaceWorld {
         const env = d.env ?? (rec ? [...Object.entries(rec).map(([k, v]) => `${k}=${v}`), ...carryEnv.filter((e) => !(e.slice(0, e.indexOf("=")) in rec))] : [...c.env.filter((e) => !CARRY_ENV_NAMES.includes(e.slice(0, e.indexOf("=")))), ...carryEnv]);
         const host: Record<string, unknown> = { ...(d.host ?? (carried ? c.host : {})), NetworkMode: "tugra-proxy", LogConfig: { Type: "json-file", Config: { "max-size": "10m" } } };
         const mounts = (a.mounts ?? []).map((x) => (x.type === "volume" && x.rw ? { ...x, source: this.aliasOf(a, x.source) } : x));
-        emit(m[1], "f".repeat(64), `tugra_${a.appId}:adopted`, env, host, d.aliases ?? c.aliases.filter((x) => x !== a.ctrName), mounts);
+        emit(m[1], "f".repeat(64), `tugra_${a.appId}:adopted`, env, host, d.aliases ?? c.aliases.filter((x) => x !== a.ctrName), mounts, this.tugraImageDrift.get(a.appId) ?? a.imageId);
         continue;
       }
       const a = this.apps.find((x) => x.ctrId === m[1]);
@@ -907,7 +946,7 @@ export class Box implements InPlaceWorld {
       }
       if (this.appRunUnreadable.has(a.appId)) continue;
       const c = coolifyOf(a);
-      emit(m[1], a.ctrId, a.image, c.env, c.host, c.aliases, ctr.mounts);
+      emit(m[1], a.ctrId, a.image, c.env, c.host, c.aliases, ctr.mounts, a.imageId);
     }
     return out.join("\n");
   }
@@ -939,6 +978,7 @@ export class Box implements InPlaceWorld {
           continue;
         }
         out.push(`TUGRA_DBSPEC|${m[1]}|present`);
+        out.push(`TUGRA_DBSPEC|${m[1]}|iid|${this.tugraImageDrift.get(d.dbId) ?? d.imageId ?? `sha256:${H("e")}`}`);
         const redis = d.engine === "REDIS" || d.engine === "KEYDB" || d.engine === "DRAGONFLY";
         const imageEnv = ["PATH=/usr/bin"];
         const ex = spec?.exec;
@@ -954,6 +994,7 @@ export class Box implements InPlaceWorld {
         continue;
       }
       out.push(`TUGRA_DBSPEC|${m[1]}|present`);
+      out.push(`TUGRA_DBSPEC|${m[1]}|iid|${db.imageId ?? `sha256:${H("e")}`}`);
       if (this.specUnreadable.has(db.dbId)) continue; // present, no Config: the host could not read it
       const l = this.dbLoginOf(db);
       const redis = db.engine === "REDIS" || db.engine === "KEYDB" || db.engine === "DRAGONFLY";
@@ -1212,7 +1253,7 @@ export class Box implements InPlaceWorld {
   }
   async app(appId: string): Promise<WorldApp | null> {
     const a = this.apps.find((x) => x.appId === appId);
-    return a ? { id: a.appId, teamId: this.teamId, serverId: this.serverId, name: a.name, hosts: [a.host], volumes: a.volumes ?? [], hostMounts: [] } : null;
+    return a ? { id: a.appId, teamId: this.teamId, serverId: this.serverId, name: a.name, hosts: [a.host], volumes: a.volumes ?? [], hostMounts: [], ...(a.source ? { source: a.source } : {}) } : null;
   }
   async setProxyBind(_s: string, bind: "public" | "loopback" | "none"): Promise<void> {
     this.bind = bind;
@@ -1309,7 +1350,7 @@ export class Box implements InPlaceWorld {
   failExactPin = false;
   /** What the world answers to a pin: `refused` models a record that cannot take the image (another repository, a database that was started). */
   exactAnswer: "pinned" | "same" | "unknown" | "refused" = "pinned";
-  async pinExact(_u: string, target: Parameters<NonNullable<InPlaceWorld["pinExact"]>>[1]): Promise<"pinned" | "same" | "unknown" | "refused"> {
+  async pinExact(_u: string, target: PinExactTarget): Promise<"pinned" | "same" | "unknown" | "refused"> {
     if (this.failExactPin) throw new Error("db down");
     this.exactPins.push(target as unknown as Record<string, unknown>);
     this.events.push(`exact:${target.kind}:${target.id}`);

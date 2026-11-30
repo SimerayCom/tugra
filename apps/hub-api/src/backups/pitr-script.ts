@@ -6,6 +6,7 @@
  */
 
 import { type DbCredentials, type DbSpec, dbContainerName, walHostDir, WAL_CONTAINER_DIR } from "../databases/database-script";
+import { pullOrLocalSteps } from "../deploy/image-fallback";
 import { readinessPrelude } from "./backup-script";
 
 function shq(v: string): string {
@@ -71,7 +72,8 @@ export function buildPitrPreflightScript(db: DbSpec): string {
     // Spool must be empty (or absent): leftovers would be mixed into the new chain or shipped as stale WAL.
     `if [ -d ${shq(spool)} ] && [ -n "$(ls -A ${shq(spool)} 2>/dev/null)" ]; then echo "tugra: the WAL spool is not empty (leftover from an earlier session); disable PITR with purge first" >&2; exit 14; fi`,
     // Pre-pull so a registry failure aborts BEFORE the recreate removes the running container.
-    `docker pull ${shq(db.image)} >/dev/null 2>&1 || { echo "tugra: could not pull ${db.image}" >&2; exit 13; }`,
+    // (a registry that no longer serves the image does not stop it when the server has it; a Tugra-owned local tag is never pulled)
+    ...pullOrLocalSteps(db.image, { silent: true, exitCode: 13, stderr: true }),
     `echo "TUGRA_PITR_PREFLIGHT ok wal_level=$WAL"`,
   );
   return lines.join("\n");

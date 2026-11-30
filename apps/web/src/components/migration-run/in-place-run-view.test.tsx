@@ -127,6 +127,16 @@ describe("the page of an in-place run is short", () => {
     expect(within(fed).getByTestId("in-place-env-carried").textContent).toBe("Added from Coolify's container so Tugra's copy runs the same: COOLIFY_FQDN, HOST");
   });
 
+  it("says an app is kept on the exact image Coolify runs (with the version label), and says nothing for one that is not", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "DEPLOY_DARK" }));
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:search", name: "search", exactImage: { via: "local", version: "v1.35.0" } }), item({ itemRef: "app:s:plain", name: "plain" })] }));
+    wrap();
+    const rows = await screen.findAllByTestId("in-place-app");
+    const search = rows.find((r) => within(r).queryByText("search"))!;
+    expect(within(search).getByTestId("in-place-exact-image").textContent).toMatch(/^Kept on the exact image Coolify runs \(v1\.35\.0 by its label\)/);
+    expect(within(rows.find((r) => within(r).queryByText("plain"))!).queryByTestId("in-place-exact-image")).toBeNull();
+  });
+
   it("shows why a domain differs and what Coolify and Tugra each answered, side by side, from the hub's check", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "DEPLOY_DARK", status: "FAILED", nextAction: { kind: "failed", stepKey: "DEPLOY_DARK", code: "step.failed", since: "2026-11-16T10:00:00.000Z" } }));
     const bad = { ...dom("app.example.com", "failed"), check: { reason: "status_differs" as const, coolify: { status: 200, bytes: 5120, location: null }, tugra: { status: 302, bytes: 0, location: "https://app.example.com/login" } } };

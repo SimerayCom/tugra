@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pullOrLocalSteps } from "../deploy/image-fallback";
 import {
   dataMountFor,
   pgDataLayout,
@@ -342,14 +343,14 @@ describe("database-script", () => {
     const PG_GOLDEN =
       "set -e\n" +
       "docker network create tugra-net 2>/dev/null || true\n" +
-      "docker pull 'postgres:16'\n" +
+      `${pullOrLocalSteps("postgres:16").join("\n")}\n` +
       "docker rm -f tugra_db_db1 2>/dev/null || true\n" +
       "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/var/lib/postgresql/data -e 'POSTGRES_USER=tugra' -e 'POSTGRES_PASSWORD=p@ss' -e 'POSTGRES_DB=appdb' 'postgres:16'\n" +
       "docker ps --filter name=tugra_db_db1 --format '{{.Status}}'";
     const REDIS_GOLDEN =
       "set -e\n" +
       "docker network create tugra-net 2>/dev/null || true\n" +
-      "docker pull 'redis:7-alpine'\n" +
+      `${pullOrLocalSteps("redis:7-alpine").join("\n")}\n` +
       "docker rm -f tugra_db_db1 2>/dev/null || true\n" +
       "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/data 'redis:7-alpine' redis-server --requirepass 'p@ss'\n" +
       "docker ps --filter name=tugra_db_db1 --format '{{.Status}}'";
@@ -365,16 +366,54 @@ describe("database-script", () => {
     it("a digest-pinned image the box already has is never pulled again: a registry outage or rate limit cannot fail the start (an in-place switch's downtime window); a tag still is", async () => {
       const ref = `postgres:16-alpine@sha256:${"b".repeat(64)}`;
       const s = buildDatabaseRunScript({ ...spec("POSTGRES"), image: ref });
-      expect(s).toContain(`docker image inspect '${ref}' >/dev/null 2>&1 || docker pull '${ref}'`);
+      expect(s).toContain(`if ! docker image inspect '${ref}' >/dev/null 2>&1; then`);
       expect(s.split("\n").filter((l) => /^docker pull /.test(l))).toEqual([]);
       // a tag may move: it is pulled as before
-      expect(buildDatabaseRunScript(spec("POSTGRES"))).toContain("\ndocker pull 'postgres:16'\n");
+      expect(buildDatabaseRunScript(spec("POSTGRES"))).toContain("\nif docker pull 'postgres:16'; then\n");
       // executed: with the image present no pull is attempted, with it missing it is
       const { execFileSync } = await import("node:child_process");
-      const line = s.split("\n").find((l) => l.startsWith("docker image inspect"))!;
-      const run = (present: boolean) => execFileSync("bash", ["-c", `docker() { if [ "$1" = image ]; then ${present ? "return 0" : "return 1"}; fi; echo "PULL $*"; }\n${line}`], { encoding: "utf8" });
+      const head = s.slice(s.indexOf("if ! docker image inspect"), s.indexOf("docker rm -f tugra_db_db1"));
+      const run = (present: boolean) => execFileSync("bash", ["-c", `docker() { if [ "$1" = image ]; then ${present ? "return 0" : "return 1"}; fi; echo "PULL $*"; }\n${head}`], { encoding: "utf8" });
       expect(run(true)).toBe("");
       expect(run(false)).toBe(`PULL pull ${ref}\n`);
+    });
+
+    // executed against a fake docker: a registry that refuses the pull does not stop a start of the image already on the server
+    describe("the pull of a database image falls back to the copy on the server", () => {
+      const withDocker = async (script: string, o: { pull: boolean; local: string[] }) => {
+        const { spawnSync: sp } = await import("node:child_process");
+        const body = `docker() { case "$1" in pull) echo "pull $*"; ${o.pull ? "return 0" : "echo refused >&2; return 1"};; image) case " ${o.local.join(" ")} " in *" $3 "*) return 0;; esac; return 1;; *) echo "run $1";; esac; }\n${script}`;
+        const r = sp("bash", ["-s"], { input: body, encoding: "utf8" });
+        return { status: r.status, out: `${r.stdout}${r.stderr}` };
+      };
+      const pullPart = (s: string): string => s.slice(s.indexOf("\nif "), s.indexOf("docker rm -f tugra_db_db1")).replace(/^\n/, "");
+      it("a tag the registry refuses but the server has: the start goes on and says so", async () => {
+        const s = buildDatabaseRunScript(spec("POSTGRES"));
+        const r = await withDocker(`set -e\n${pullPart(s)}\necho DONE`, { pull: false, local: ["postgres:16"] });
+        expect(r.status).toBe(0);
+        expect(r.out).toContain("TUGRA_IMAGE_LOCAL");
+        expect(r.out).toContain("DONE");
+      });
+      it("neither pullable nor on the server: the worded error and exit 1, nothing after it runs", async () => {
+        const s = buildDatabaseRunScript(spec("POSTGRES"));
+        const r = await withDocker(`set -e\n${pullPart(s)}\necho DONE`, { pull: false, local: [] });
+        expect(r.status).toBe(1);
+        expect(r.out).toContain("TUGRA_IMAGE_UNAVAILABLE");
+        expect(r.out).not.toContain("DONE");
+      });
+      it("a Tugra-owned local tag is never pulled: on the server it starts, absent it stops with the worded error", async () => {
+        const ref = `tugra-exact/database-db1:${"5".repeat(12)}`;
+        const s = buildDatabaseRunScript({ ...spec("POSTGRES"), image: ref });
+        expect(s).not.toContain("docker pull");
+        const ok = await withDocker(`set -e\n${pullPart(s)}\necho DONE`, { pull: true, local: [ref] });
+        expect(ok.status).toBe(0);
+        expect(ok.out).not.toContain("pull ");
+        expect(ok.out).toContain("DONE");
+        const gone = await withDocker(`set -e\n${pullPart(s)}\necho DONE`, { pull: true, local: [] });
+        expect(gone.status).toBe(1);
+        expect(gone.out).toContain("TUGRA_IMAGE_UNAVAILABLE");
+        expect(gone.out).not.toContain("pull ");
+      });
     });
 
     it("is byte-identical to the pre-slice script when pitr is off/undefined (POSTGRES + REDIS goldens)", () => {
