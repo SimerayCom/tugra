@@ -109,7 +109,7 @@ describe("InPlaceWorldService", () => {
     });
   });
   describe("pinExact with a local tag: the record is written with Tugra's own name for the image the container runs", () => {
-    const local = `tugra-exact/app-a1:${"5".repeat(12)}`;
+    const local = `localhost/tugra-exact/app-a1:${"5".repeat(12)}`;
     it("an app: the tag replaces the image name the record holds, whatever digests the host reported (the tag names the very image)", async () => {
       const { w, prisma, apps } = make();
       prisma.application.findUnique.mockResolvedValue({ source: "IMAGE", image: "getmeili/meilisearch:latest" });
@@ -119,10 +119,10 @@ describe("InPlaceWorldService", () => {
     it("a database and a stack's members take theirs the same way; a member without one keeps its registry pin", async () => {
       const { w, prisma, databases, apps } = make();
       prisma.database.findUnique.mockResolvedValueOnce({ image: "postgres:18-alpine", status: "NEW" });
-      expect(await w.pinExact("u1", { kind: "database", id: "d1", image: "postgres:18-alpine", local: `tugra-exact/database-d1:${"5".repeat(12)}` })).toBe("pinned");
-      expect(databases.setImage).toHaveBeenCalledWith("u1", "d1", `tugra-exact/database-d1:${"5".repeat(12)}`);
+      expect(await w.pinExact("u1", { kind: "database", id: "d1", image: "postgres:18-alpine", local: `localhost/tugra-exact/database-d1:${"5".repeat(12)}` })).toBe("pinned");
+      expect(databases.setImage).toHaveBeenCalledWith("u1", "d1", `localhost/tugra-exact/database-d1:${"5".repeat(12)}`);
       prisma.application.findUnique.mockResolvedValue({ source: "COMPOSE", composeFile: "services:\n  s:\n    image: getmeili/meilisearch:latest\n  db:\n    image: postgres:16\n" });
-      const sl = `tugra-exact/service-s1:${"5".repeat(12)}`;
+      const sl = `localhost/tugra-exact/service-s1:${"5".repeat(12)}`;
       expect(await w.pinExact("u1", { kind: "service", id: "s1", members: [{ service: "s", image: "getmeili/meilisearch:latest", local: sl }, { service: "db", image: "postgres:16", repoDigests: [`postgres@${"sha256:" + "1".repeat(64)}`] }] })).toBe("pinned");
       const written = (apps.setComposeFile.mock.calls[0] as unknown as [string, string, string])[2];
       expect(written).toContain(`image: ${sl}`);

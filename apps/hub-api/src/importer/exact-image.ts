@@ -107,15 +107,15 @@ export function exactImageFor(image: string, repoDigests: readonly string[] | un
 
 // ───────────────────────────── the Tugra-owned local tag ─────────────────────────────
 
-/** What a Tugra-owned local image tag looks like: `tugra-exact/<kind>-<record id>:<first 12 hex of the image id>`. It names an image that exists only on the box (never a registry's). */
-export const LOCAL_EXACT_RE = /^tugra-exact\/(app|database|service)-([a-z0-9][a-z0-9-]{0,62}):([0-9a-f]{12})$/;
+/** What a Tugra-owned local image tag looks like: `localhost/tugra-exact/<kind>-<record id>:<first 12 hex of the image id>`. It names an image that exists only on the box (never a registry's). */
+export const LOCAL_EXACT_RE = /^localhost\/tugra-exact\/(app|database|service)-([a-z0-9][a-z0-9-]{0,62}):([0-9a-f]{12})$/;
 export type LocalExactKind = "app" | "database" | "service";
 
 /** The local tag for an image id (`sha256:<64 hex>`) kept for a record; null when the record id or the image id is not one that makes a valid tag. */
 export function localExactRef(kind: LocalExactKind, recordId: string, imageId: string): string | null {
   const hex = /^sha256:([0-9a-f]{64})$/.exec(imageId)?.[1];
   if (!hex) return null;
-  const ref = `tugra-exact/${kind}-${recordId.toLowerCase()}:${hex.slice(0, 12)}`;
+  const ref = `localhost/tugra-exact/${kind}-${recordId.toLowerCase()}:${hex.slice(0, 12)}`;
   return LOCAL_EXACT_RE.test(ref) ? ref : null;
 }
 

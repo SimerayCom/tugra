@@ -19,7 +19,7 @@ export interface ExactRecordDeps {
 }
 
 /**
- * `localFrom` marks a ref that is a Tugra-owned local tag (`tugra-exact/...`) instead of a registry pin: it is the image NAME the record holds
+ * `localFrom` marks a ref that is a Tugra-owned local tag (`localhost/tugra-exact/...`) instead of a registry pin: it is the image NAME the record holds
  * now (the container's tag), and the only thing such a ref may replace (or an earlier local tag of the same record).
  */
 export type ExactTarget =

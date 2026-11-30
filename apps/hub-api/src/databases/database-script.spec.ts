@@ -402,7 +402,7 @@ describe("database-script", () => {
         expect(r.out).not.toContain("DONE");
       });
       it("a Tugra-owned local tag is never pulled: on the server it starts, absent it stops with the worded error", async () => {
-        const ref = `tugra-exact/database-db1:${"5".repeat(12)}`;
+        const ref = `localhost/tugra-exact/database-db1:${"5".repeat(12)}`;
         const s = buildDatabaseRunScript({ ...spec("POSTGRES"), image: ref });
         expect(s).not.toContain("docker pull");
         const ok = await withDocker(`set -e\n${pullPart(s)}\necho DONE`, { pull: true, local: [ref] });

@@ -99,7 +99,7 @@ d("pull with a local fallback (real bash + fake docker)", () => {
     });
 
     it("a Tugra-owned local tag (the exact image a takeover kept) is never pulled: it must be on the server, or the worded error stops the script", () => {
-      const local = `tugra-exact/app-abc:${"5".repeat(12)}`;
+      const local = `localhost/tugra-exact/app-abc:${"5".repeat(12)}`;
       const s = ["set -e", ...pullOrLocalSteps(local, { quiet: true }), "echo DONE"].join("\n");
       expect(s).not.toContain("docker pull");
       const ok = run(s, { LOCAL: local });
@@ -188,7 +188,7 @@ d("pull with a local fallback (real bash + fake docker)", () => {
     });
 
     it("a Tugra-owned local tag of a stack member is never pulled and `up` is not asked to pull it; absent from the box, a failing `up` names it", () => {
-      const local = `tugra-exact/service-s1:${"5".repeat(12)}`;
+      const local = `localhost/tugra-exact/service-s1:${"5".repeat(12)}`;
       const r = run(full(composeUpStep()), { COMPOSE_IMAGES: `a:1 ${local}`, LOCAL: local });
       expect(r.status).toBe(0);
       expect(r.log).toContain("pull -q a:1");

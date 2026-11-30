@@ -343,7 +343,7 @@ describe("test: data and images reused in place", () => {
     t.box.imageIds.set("postgres:16", `sha256:${H("f")}`);
     const v = await t.svc.test(ACTOR, p.id);
     expect(v.items[0].skipped).toBeUndefined();
-    expect(t.box.localTags.get(`tugra-exact/service-appsvc:${"e".repeat(12)}`)).toBe(`sha256:${H("e")}`);
+    expect(t.box.localTags.get(`localhost/tugra-exact/service-appsvc:${"e".repeat(12)}`)).toBe(`sha256:${H("e")}`);
     expect(t.box.events.indexOf("exact:service:appsvc")).toBeLessThan(t.box.events.findIndex((e) => e.startsWith("svc-alias:")));
   });
   it("a database-like container that cannot be read the way its engine is checked keeps the service out: a switch nobody could verify would be a guess", async () => {
@@ -844,7 +844,7 @@ describe("the exact image of a service's members", () => {
   describe("a member whose tag has moved on to a newer image gets a local tag of its own image (the Meilisearch case)", () => {
     const OLD = `sha256:${"5".repeat(64)}`;
     const NEWER = `sha256:${"6".repeat(64)}`;
-    const refOf = (id: string): string => `tugra-exact/service-appsvc:${id.slice(7, 19)}`;
+    const refOf = (id: string): string => `localhost/tugra-exact/service-appsvc:${id.slice(7, 19)}`;
     const search = (): BoxService => blog({ compose: blog().compose.map((c) => (c.service === "ghost" ? { ...c, image: "getmeili/meilisearch:latest" } : c)), members: blog().members.map((m) => (m.service === "ghost" ? { ...m, image: "getmeili/meilisearch:latest", imageId: OLD, version: "v1.35.0" } : { ...m, repoDigests: [`postgres@${D2}`] })) });
     const moved = () => {
       const t = build({ services: [search()] });

@@ -7,18 +7,18 @@ import { isLocalExactRef, isLocalRefOfRecord, localExactRef, sameImageName } fro
 
 const ID = `sha256:${"5".repeat(64)}`;
 const ID2 = `sha256:${"6".repeat(64)}`;
-const TAG = `tugra-exact/app-appweb:${"5".repeat(12)}`;
+const TAG = `localhost/tugra-exact/app-appweb:${"5".repeat(12)}`;
 const T = { id: ID, tag: TAG };
 
 describe("local tag names", () => {
-  it("are tugra-exact/<kind>-<record id>:<first 12 hex of the id>, validated", () => {
+  it("are localhost/tugra-exact/<kind>-<record id>:<first 12 hex of the id>, validated", () => {
     expect(localExactRef("app", "appweb", ID)).toBe(TAG);
-    expect(localExactRef("database", "Db1", ID)).toBe(`tugra-exact/database-db1:${"5".repeat(12)}`);
+    expect(localExactRef("database", "Db1", ID)).toBe(`localhost/tugra-exact/database-db1:${"5".repeat(12)}`);
     expect(localExactRef("service", "x y", ID)).toBeNull();
     expect(localExactRef("app", "a", "sha256:abc")).toBeNull();
     expect(isLocalExactRef(TAG)).toBe(true);
-    expect(isLocalExactRef("tugra-exact/other:1")).toBe(false);
-    expect(isLocalExactRef("ghcr.io/x/tugra-exact/app-a:1")).toBe(false);
+    expect(isLocalExactRef("localhost/tugra-exact/other:1")).toBe(false);
+    expect(isLocalExactRef("ghcr.io/x/localhost/tugra-exact/app-a:1")).toBe(false);
     expect(isLocalRefOfRecord(TAG, "app", "appweb")).toBe(true);
     expect(isLocalRefOfRecord(TAG, "app", "other")).toBe(false);
     expect(isLocalRefOfRecord(TAG, "database", "appweb")).toBe(false);
@@ -30,7 +30,7 @@ describe("local tag names", () => {
 
 describe("the local tag scripts", () => {
   it("accept only an image id and a tag that belongs to it", () => {
-    expect(() => buildLocalTagScript([{ id: ID, tag: `tugra-exact/app-appweb:${"6".repeat(12)}` }])).toThrow("invalid local tag");
+    expect(() => buildLocalTagScript([{ id: ID, tag: `localhost/tugra-exact/app-appweb:${"6".repeat(12)}` }])).toThrow("invalid local tag");
     expect(() => buildLocalTagScript([{ id: "nginx", tag: TAG }])).toThrow();
     expect(() => buildLocalTagScript([{ id: ID, tag: "nginx:latest" }])).toThrow();
     expect(() => buildLocalUntagScript([{ id: ID, tag: "x'; rm -rf /" }])).toThrow();
@@ -103,7 +103,7 @@ exit 1
       expect(bash(buildLocalTagCheckScript([T])).trim()).toBe(`TUGRA_IP_LTAG|${TAG}|ok`);
     });
     it("an image that is not on the box is absent, a tag that cannot be made is failed, and a tag that names another image is never moved", () => {
-      expect(bash(buildLocalTagScript([{ id: ID2, tag: `tugra-exact/app-appweb:${"6".repeat(12)}` }])).trim()).toBe(`TUGRA_IP_LTAG|tugra-exact/app-appweb:${"6".repeat(12)}|absent`);
+      expect(bash(buildLocalTagScript([{ id: ID2, tag: `localhost/tugra-exact/app-appweb:${"6".repeat(12)}` }])).trim()).toBe(`TUGRA_IP_LTAG|localhost/tugra-exact/app-appweb:${"6".repeat(12)}|absent`);
       expect(bash(buildLocalTagScript([T]), { FAIL_TAG: "1" }).trim()).toBe(`TUGRA_IP_LTAG|${TAG}|failed`);
       writeFileSync(join(dir, "tags"), `${TAG} ${ID2}\n`);
       expect(bash(buildLocalTagScript([T])).trim()).toBe(`TUGRA_IP_LTAG|${TAG}|foreign`);

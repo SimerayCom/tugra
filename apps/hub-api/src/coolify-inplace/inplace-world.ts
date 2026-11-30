@@ -22,7 +22,7 @@ export interface WorldServer {
 }
 
 /**
- * What {@link InPlaceWorld.pinExact} is asked to keep. `local` is a Tugra-owned local tag (`tugra-exact/...`) the takeover gave the exact image
+ * What {@link InPlaceWorld.pinExact} is asked to keep. `local` is a Tugra-owned local tag (`localhost/tugra-exact/...`) the takeover gave the exact image
  * id Coolify's container runs, for an image whose registry ref cannot be pinned (no single digest) or whose tag has moved since: the record is
  * then written with that tag (it replaces only the image name `image` the record holds) and the digests are not used for it.
  */

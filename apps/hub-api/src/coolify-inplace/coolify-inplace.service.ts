@@ -936,7 +936,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * aliased or started, so nothing Tugra starts later can run a newer image than the source runs. Tugra runs every item on the EXACT image id
    * Coolify's container runs: the registry's own pin (`repo:tag@sha256:...`) when the image names one digest AND its tag still resolves to that
    * very image on the box; otherwise (no single digest, or the tag has moved on to a newer image since the container started) the image id gets a
-   * Tugra-owned local tag (`tugra-exact/<kind>-<id>:<12 hex>`) and the record is written with that tag. `null` when it is kept (or nothing was to
+   * Tugra-owned local tag (`localhost/tugra-exact/<kind>-<id>:<12 hex>`) and the record is written with that tag. `null` when it is kept (or nothing was to
    * be kept: a host that reported nothing, a world that cannot pin); `prepare_failed` when the record cannot take the image or the write failed
    * (the item is then left on Coolify, never started on whatever its record says); `image_pin_failed` when the local tag could not be made.
    */

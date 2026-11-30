@@ -856,7 +856,7 @@ export function parseImagePins(out: string, ids: readonly string[]): Map<string,
 export interface LocalTag {
   /** The image id (`sha256:<64 hex>`) the tag names. */
   id: string;
-  /** The Tugra-owned tag (`tugra-exact/<kind>-<record id>:<12 hex>`). */
+  /** The Tugra-owned tag (`localhost/tugra-exact/<kind>-<record id>:<12 hex>`). */
   tag: string;
 }
 export type LocalTagOutcome = "ok" | "absent" | "failed" | "foreign";

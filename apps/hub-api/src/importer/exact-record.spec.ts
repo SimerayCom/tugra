@@ -62,7 +62,7 @@ describe("writeExactImage with a Tugra-owned local tag: it replaces the image NA
     const databases = { setImage: jest.fn().mockResolvedValue({ changed: true }) };
     return { deps: { prisma, apps, databases } as never, apps, databases };
   };
-  const ref = (kind: string, id: string) => `tugra-exact/${kind}-${id}:${"5".repeat(12)}`;
+  const ref = (kind: string, id: string) => `localhost/tugra-exact/${kind}-${id}:${"5".repeat(12)}`;
 
   it("an IMAGE app on the moved tag takes the local tag; the same ref again changes nothing; another image is refused", async () => {
     const a = mk({ source: "IMAGE", image: "getmeili/meilisearch:latest" });
@@ -78,12 +78,12 @@ describe("writeExactImage with a Tugra-owned local tag: it replaces the image NA
     expect(await writeExactImage(forged.deps, "u1", { kind: "app", id: "a1", ref: "evil/other:1", localFrom: "getmeili/meilisearch:latest" })).toEqual({ pinned: false, state: "refused" });
   });
   it("a local tag of an earlier takeover of the SAME record is replaced by a newer one, or by the registry's pin; another record's tag is never touched", async () => {
-    const old = `tugra-exact/app-a1:${"4".repeat(12)}`;
+    const old = `localhost/tugra-exact/app-a1:${"4".repeat(12)}`;
     const a = mk({ source: "IMAGE", image: old });
     expect(await writeExactImage(a.deps, "u1", { kind: "app", id: "a1", ref: ref("app", "a1"), localFrom: "redis:7.2" })).toMatchObject({ state: "pinned" });
     const b = mk({ source: "IMAGE", image: old });
     expect(await writeExactImage(b.deps, "u1", { kind: "app", id: "a1", ref: `redis:7.2@${D("1")}` })).toMatchObject({ state: "pinned" });
-    const c = mk({ source: "IMAGE", image: `tugra-exact/app-zzz:${"4".repeat(12)}` });
+    const c = mk({ source: "IMAGE", image: `localhost/tugra-exact/app-zzz:${"4".repeat(12)}` });
     expect(await writeExactImage(c.deps, "u1", { kind: "app", id: "a1", ref: ref("app", "a1"), localFrom: "redis:7.2" })).toMatchObject({ state: "refused" });
   });
   it("a database that was never started takes it; a started one never changes; an owner's digest stays", async () => {

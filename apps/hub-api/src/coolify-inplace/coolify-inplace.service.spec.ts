@@ -1534,7 +1534,7 @@ describe("the exact image the source runs is kept in the records (digest and ver
     const p = await plan(t);
     const v = await t.svc.test(ACTOR, p.id);
     expect(v.status).toBe("TESTING");
-    expect(t.box.exactPins).toEqual([{ kind: "app", id: "appweb", image: "webuuid:aaa111", local: `tugra-exact/app-appweb:${"e".repeat(12)}` }]);
+    expect(t.box.exactPins).toEqual([{ kind: "app", id: "appweb", image: "webuuid:aaa111", local: `localhost/tugra-exact/app-appweb:${"e".repeat(12)}` }]);
     expect(v.items[0].exactImage).toEqual({ via: "local" });
   });
 
@@ -2794,7 +2794,7 @@ describe("the exact image id of Coolify's container is kept under a Tugra-owned 
   const OLD = `sha256:${"5".repeat(64)}`;
   const NEW = `sha256:${"6".repeat(64)}`;
   const search: BoxApp = { ...web, image: "getmeili/meilisearch:latest", imageId: OLD, version: "v1.35.0", repoDigests: [] };
-  const localRef = `tugra-exact/app-appweb:${"5".repeat(12)}`;
+  const localRef = `localhost/tugra-exact/app-appweb:${"5".repeat(12)}`;
   const moved = () => {
     const t = build({ apps: [search] });
     t.box.imageIds.set("getmeili/meilisearch:latest", NEW); // the tag now names a newer image on the box
@@ -2910,7 +2910,7 @@ describe("the exact image id of Coolify's container is kept under a Tugra-owned 
   it("a database: a moved tag gets its local tag, the spec is recorded for that image, and a container that comes up on another image id puts everything back, named `image`", async () => {
     const t = withDb({ db: { image: "postgres:18-alpine", imageId: OLD, repoDigests: [] } });
     t.box.imageIds.set("postgres:18-alpine", NEW);
-    const dbRef = `tugra-exact/database-db1:${"5".repeat(12)}`;
+    const dbRef = `localhost/tugra-exact/database-db1:${"5".repeat(12)}`;
     const p = await plan(t);
     const v0 = await t.svc.test(ACTOR, p.id);
     expect(dbItem(v0)).toMatchObject({ exactImage: { via: "local" } });

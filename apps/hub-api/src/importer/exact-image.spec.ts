@@ -123,3 +123,14 @@ describe("decodeExactHint: a recorded exact image always carries its digest", ()
     expect(decodeExactHint("x/y; id")).toBeNull();
   });
 });
+
+describe("a Tugra-owned local tag never names a registry", () => {
+  it("lives under localhost/, so a missing tag can never be pulled from Docker Hub or any other public registry", async () => {
+    const { localExactRef, LOCAL_EXACT_RE } = await import("./exact-image");
+    const ref = localExactRef("service", "cmx0gu5w105qqpf01no8sqzsb", `sha256:${"ab".repeat(32)}`);
+    expect(ref).toBe("localhost/tugra-exact/service-cmx0gu5w105qqpf01no8sqzsb:abababababab");
+    expect(LOCAL_EXACT_RE.test(ref as string)).toBe(true);
+    // the old, registry-resolvable form is not one of ours any more
+    expect(LOCAL_EXACT_RE.test("tugra-exact/service-cmx0gu5w105qqpf01no8sqzsb:abababababab")).toBe(false);
+  });
+});

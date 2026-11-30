@@ -33,7 +33,7 @@ export interface PullOrLocalOpts {
 
 /**
  * `docker pull <ref>` that falls back to the local image (see the file header). Lines for a script that runs under `set -e`.
- * A Tugra-owned local tag (`tugra-exact/...`: the exact image id a takeover kept for an item) is not a registry ref: it is never pulled,
+ * A Tugra-owned local tag (`localhost/tugra-exact/...`: the exact image id a takeover kept for an item) is not a registry ref: it is never pulled,
  * it must be on the server, or the worded error stops the script.
  */
 export function pullOrLocalSteps(ref: string, opts: PullOrLocalOpts = {}): string[] {
@@ -81,7 +81,7 @@ export function composeRefreshSteps(configCmd: string): string[] {
     'for TUGRA_I in $TUGRA_IMGS; do',
     // a Tugra-owned local tag is no registry's: never pulled, it must be on the server (and `up` must not ask for a pull of it either)
     '  case "$TUGRA_I" in',
-    '    tugra-exact/*)',
+    '    localhost/tugra-exact/*)',
     '      docker image inspect "$TUGRA_I" >/dev/null 2>&1 || TUGRA_MISSING="$TUGRA_MISSING $TUGRA_I"',
     '      TUGRA_PULL=""',
     "      continue;;",

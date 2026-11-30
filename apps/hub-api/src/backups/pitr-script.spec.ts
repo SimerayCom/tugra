@@ -61,7 +61,7 @@ describe("pitr-script", () => {
       const r2 = run(s, false, []);
       expect(r2.status).toBe(13);
       expect(r2.stderr).toContain("TUGRA_IMAGE_UNAVAILABLE");
-      const local = `tugra-exact/database-db1:${"5".repeat(12)}`;
+      const local = `localhost/tugra-exact/database-db1:${"5".repeat(12)}`;
       const ls = buildPitrPreflightScript({ ...spec, image: local });
       expect(ls).not.toContain("docker pull");
       expect(run(ls, true, [local]).status).toBe(0);

@@ -105,7 +105,7 @@ describe("computeImageUpdateView", () => {
     expect(view(app({ imageUpdateCheck: false, imageCheckError: "auth" }))).toMatchObject({ state: "disabled", enabled: false, updateAvailable: false, error: null });
   });
   it("a Tugra-owned local tag (the exact image a takeover kept) is never asked of a registry and is shown as pinned", () => {
-    const local = `tugra-exact/app-a1:${"5".repeat(12)}`;
+    const local = `localhost/tugra-exact/app-a1:${"5".repeat(12)}`;
     expect(isCheckableRef(local)).toBe(false);
     expect(probeRefOf(local)).toBeNull();
     expect(view(app({ image: local }))?.state).toBe("pinned");
