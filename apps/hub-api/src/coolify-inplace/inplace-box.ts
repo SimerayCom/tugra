@@ -269,6 +269,8 @@ export class Box implements InPlaceWorld {
   busy = false;
   deploymentSeq = 0;
   adopted = new Map<string, string>();
+  /** What each image adoption tagged from (a name, or an image id). */
+  adoptSources: string[] = [];
   dropped: string[] = [];
   stoppedApps: string[] = [];
   sleeps = 0;
@@ -676,7 +678,12 @@ export class Box implements InPlaceWorld {
     }
     if (s.includes("TUGRA_IP_ADOPT")) {
       const m = /docker image inspect '([^']+)'.*\n.*docker tag '([^']+)' '([^']+)'/.exec(s);
-      if (!m || !this.images.has(m[1])) return "TUGRA_IP_ADOPT|missing";
+      // a source named by id is present when a container of the box runs that image and the box still has it
+      const idOf = (c: { svc?: { imageId: string }; imageId?: string }): string => c.svc?.imageId ?? c.imageId ?? `sha256:${H("e")}`;
+      const runners = m ? [...this.ctrs.values()].filter((c) => idOf(c) === m[1]) : [];
+      const byId = !!m && /^sha256:[0-9a-f]{64}$/.test(m[1]) && runners.length > 0 && runners.every((c) => this.images.has(c.image));
+      if (!m || !(byId || this.images.has(m[1]))) return "TUGRA_IP_ADOPT|missing";
+      this.adoptSources.push(m[1]);
       this.tags.add(m[3]);
       this.events.push(`tag:${m[3]}`);
       return "TUGRA_IP_ADOPT|ok";

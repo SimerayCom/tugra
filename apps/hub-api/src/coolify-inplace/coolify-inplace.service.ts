@@ -957,23 +957,25 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         const ids = refs.length > 0 ? await this.run(row.serverId, buildImageIdsScript(refs), (o) => parseImageIds(o, refs)) : new Map<string, string>();
         if (!ids) return "prepare_failed";
         for (const e of entries) {
-          if (isDigestPinned(e.ctr.image) || !TAG_REF_RE.test(e.tagRef)) continue; // already an exact ref
+          if (isDigestPinned(e.ctr.image)) continue; // already an exact ref
           const digest = exactImageFor(e.ctr.image, e.ctr.repoDigests, e.ctr.imageVersion);
           // the registry's pin names the image the TAG resolves to: one digest, and the tag still resolves to the container's own image
-          if (digest && ids.get(e.tagRef) === e.ctr.imageId) continue;
+          // (a tag the host cannot be asked about is not a moved one the registry pin could not name: no digest then means a local tag, never "unpinned")
+          if (digest && (!TAG_REF_RE.test(e.tagRef) || ids.get(e.tagRef) === e.ctr.imageId)) continue;
           const ref = localExactRef(kind, item.appId, e.ctr.imageId);
           if (!ref) return "image_pin_failed";
           e.local = ref;
         }
         const tags = [...new Map(entries.filter((e) => e.local).map((e) => [e.local as string, { id: e.ctr.imageId, tag: e.local as string }])).values()];
         if (tags.length > 0) {
-          const res = await this.run(row.serverId, buildLocalTagScript(tags), (o) => parseLocalTags(o, tags));
-          if (!res || tags.some((t) => res.get(t.tag) !== "ok")) return "image_pin_failed";
-          // recorded before the record is written: a failure after this still leaves the tags where the give-back removes them
+          // recorded BEFORE they are made: a tag made by a script that then fails (one of several, an unreadable answer) or a record that refuses
+          // later is still one the give-back removes (it only ever takes a name that names that very image id)
           item.localTags = [...new Map([...(item.localTags ?? []), ...tags].map((t) => [t.tag, t])).values()];
           const side = this.sideOf(await this.rowOf(row.id));
           side.localTags = [...new Map([...side.localTags, ...tags].map((t) => [t.tag, t])).values()];
           await this.saveSide(row.id, side);
+          const res = await this.run(row.serverId, buildLocalTagScript(tags), (o) => parseLocalTags(o, tags));
+          if (!res || tags.some((t) => res.get(t.tag) !== "ok")) return "image_pin_failed";
         }
       }
       const withLocal = (c: Entry): Record<string, unknown> => ({ ...exactParts(c.ctr), ...(c.local ? { local: c.local } : {}) });
@@ -1034,7 +1036,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       item.adoptTag = adoptTagFor(item.appId, item.adoptDeploymentId);
       await save();
     }
-    const adopt = await this.run(serverId, buildAdoptImageScript({ image: ctr.image, tag: item.adoptTag as string }), parseAdopt);
+    // by the id of the image the container RUNS, never by its tag's text: a tag that has moved on since names a newer image, and Tugra's copy would start on that one
+    const adoptFrom = /^sha256:[0-9a-f]{64}$/.test(ctr.imageId) ? ctr.imageId : ctr.image;
+    const adopt = await this.run(serverId, buildAdoptImageScript({ image: adoptFrom, tag: item.adoptTag as string }), parseAdopt);
     if (adopt !== "ok") {
       await this.world.dropAdoptDeployment(item.adoptDeploymentId).catch(() => undefined);
       item.adoptDeploymentId = null;

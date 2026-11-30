@@ -292,7 +292,7 @@ describe("test", () => {
     expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
   });
   it("an image that is not on the box leaves that app out, drops the deployment it made and never tags", async () => {
-    const t = build();
+    const t = build({ apps: [{ ...web, imageId: `sha256:${"a".repeat(64)}` }, data] }); // (the box tells an image by id: each app runs its own)
     t.box.images.delete("webuuid:aaa111");
     const p = await plan(t);
     const v = await t.svc.test(ACTOR, p.id);
@@ -2814,6 +2814,20 @@ describe("the exact image id of Coolify's container is kept under a Tugra-owned 
     const ev = t.box.hostEvents.concat(t.box.events);
     expect(ev).toContain(`ltag:${localRef}`);
     expect(t.box.events.indexOf("exact:app:appweb")).toBeLessThan(t.box.events.findIndex((e) => e.startsWith("tugra-app:start")));
+  });
+
+  it("the adopted image Tugra's copy runs is the container's image taken BY ID, never by its tag's text (a moved tag would name the newer image)", async () => {
+    const t = moved();
+    await t.svc.test(ACTOR, (await plan(t)).id);
+    expect(t.box.adoptSources).toEqual([OLD]);
+  });
+
+  it("a tag that cannot be made for one member leaves no stray tag unrecorded: the ones made before the failure go on give-back", async () => {
+    const t = moved();
+    t.box.failLocalTags.add(localRef);
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect(t.rows.get(p.id)!.coolifySide).toMatchObject({ localTags: [{ id: OLD, tag: localRef }] });
   });
 
   it("a digest-pinnable image whose tag still resolves to the container's image keeps the registry pin: no local tag", async () => {
