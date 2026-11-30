@@ -1,5 +1,5 @@
 import { COOLIFY_IMPORT_APPLY_CLASSES, COOLIFY_IMPORT_PUSH_CLASSES, type AgentPlanAdditions, type CoolifySecretClass } from "@tugra/shared";
-import { ForbiddenException, HttpException } from "@nestjs/common";
+import { ConflictException, ForbiddenException, HttpException } from "@nestjs/common";
 import type { ForeignApp, ForeignFleet, ServiceBundle } from "../foreign-fleet";
 import type { DiscoverOptions, FetchedDbCredentials, FetchedSecrets, ImportSourceCapabilities, SourceAppExtras, SourcePushCredentials } from "../import-source";
 import type { RawSettings, SettingsSection } from "../settings/settings-types";
@@ -131,7 +131,17 @@ export class AgentCoolifySource extends CoolifySource {
   async beginApply(): Promise<void> {
     if (!this.store) throw consentRequired();
     if ((await this.store.consentedClasses()).length === 0) throw consentRequired();
+    await this.assertVariablesReadable(); // before anything is created
     this.store.reset();
+  }
+
+  /**
+   * Variables are only read through an agent that can tell the rows of two owners apart. Coolify's clone copies a variable's uuid, so by uuid
+   * alone one app's value can stand for another's: when the inventory shows such a uuid and the agent only knows uuid refs, the variables are
+   * not read at all (409 `env_agent_update_required`) and nothing is guessed.
+   */
+  private async assertVariablesReadable(): Promise<void> {
+    if ((await this.agentClient.agentView()).envRefsAmbiguous()) throw envAgentUpdateRequired();
   }
 
   /** The apply is over: forget what was read and, unless a guided run still needs it, end the owner's consent for this session. */
@@ -255,6 +265,7 @@ export class AgentCoolifySource extends CoolifySource {
   private async ensure(classes: readonly CoolifySecretClass[]): Promise<Record<string, string>> {
     if (!this.store || classes.length === 0) return {};
     const view = await this.agentClient.agentView();
+    if (classes.some((c) => c === "env" || c === "shared_env")) await this.assertVariablesReadable();
     return this.store.ensure(classes, () => view.secretRefs());
   }
 }
@@ -285,6 +296,14 @@ function withAgentBasicAuth(app: ForeignApp, gateAllowed: boolean): ForeignApp {
 
 function consentRequired(): ForbiddenException {
   return new ForbiddenException({ statusCode: 403, code: "consent_required", message: "allow reading secret values for this import first" });
+}
+
+function envAgentUpdateRequired(): ConflictException {
+  return new ConflictException({
+    statusCode: 409,
+    code: "env_agent_update_required",
+    message: "Some variables in this Coolify share one id (a cloned app keeps its original's), and the agent on the Coolify host cannot tell their owners apart. Update the agent on the Coolify host, then try again.",
+  });
 }
 
 /** A token path tells the user to use a `read:sensitive` token; on the agent path the same text is read by the sealed secret step. */

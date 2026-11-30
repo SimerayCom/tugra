@@ -5,8 +5,13 @@
  * Lane B owns this file. Other lanes only import from it.
  */
 
-/** What an agent may be asked to read: the `kind` half of a `kind:uuid` ref. */
-export const COOLIFY_SECRET_REF_KINDS = ["env", "shared_env", "database", "service", "application", "scheduled_task", "s3", "notification", "git_app", "private_key", "file_volume"] as const;
+/**
+ * What an agent may be asked to read: the `kind` half of a `kind:id` ref. `env_row` and `shared_env_row` name a variable by its row id AND its
+ * owner (`env_row:<row id>-<owner model>-<owner id>`, `shared_env_row:<row id>-<scope type>-<scope id>`), because Coolify's clone copies a
+ * variable's uuid and one uuid can then stand for rows of several apps. The uuid kinds `env` and `shared_env` stay for an agent without
+ * {@link AGENT_FEATURE_COOLIFY_ENV_ROW}.
+ */
+export const COOLIFY_SECRET_REF_KINDS = ["env", "shared_env", "database", "service", "application", "scheduled_task", "s3", "notification", "git_app", "private_key", "file_volume", "env_row", "shared_env_row"] as const;
 export type CoolifySecretRefKind = (typeof COOLIFY_SECRET_REF_KINDS)[number];
 
 /** The consent classes. T1 are on by default; T2 need an explicit opt-in. T0 (APP_KEY, Coolify's own passwords, SSH private keys) is never readable. */
@@ -37,8 +42,12 @@ export const COOLIFY_IMPORT_SETTINGS_CLASSES: readonly CoolifySecretClass[] = ["
 export const COOLIFY_IMPORT_PUSH_CLASSES: readonly CoolifySecretClass[] = ["deploy_key"];
 export const COOLIFY_IMPORT_READ_CLASSES: readonly CoolifySecretClass[] = [...COOLIFY_IMPORT_APPLY_CLASSES, ...COOLIFY_IMPORT_SETTINGS_CLASSES, ...COOLIFY_IMPORT_PUSH_CLASSES];
 
-/** Fixed codes the agent puts on the wire for one value it could not hand over. Never a message, never a value. */
-export const COOLIFY_SECRET_WIRE_CODES = ["ok", "bad_mac", "bad_payload", "no_key", "key_prev", "unsupported_cipher", "unsupported_serialization", "column_missing", "too_large"] as const;
+/**
+ * Fixed codes the agent puts on the wire for one value it could not hand over. Never a message, never a value.
+ * `duplicate_ref`: the key of the ref was on more than one row, so no value is given (never a guess between owners). `ambiguous_ref`: the hub
+ * received two answers for one value and keeps neither.
+ */
+export const COOLIFY_SECRET_WIRE_CODES = ["ok", "bad_mac", "bad_payload", "no_key", "key_prev", "unsupported_cipher", "unsupported_serialization", "column_missing", "too_large", "duplicate_ref", "ambiguous_ref"] as const;
 export type CoolifySecretWireCode = (typeof COOLIFY_SECRET_WIRE_CODES)[number];
 
 /** The sealed envelope: `tse1.` + base64url body. Per value: ephemeral X25519, HKDF-SHA256, AES-256-GCM. */

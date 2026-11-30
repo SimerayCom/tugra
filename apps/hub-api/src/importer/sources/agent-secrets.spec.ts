@@ -79,6 +79,57 @@ describe("AgentSecretStore", () => {
     expect(s.unreadable()).toEqual([{ itemRef: "env:a", field: "value", code: "bad_mac" }]);
   });
 
+  describe("one value answered twice", () => {
+    /** A port that answers a ref with the records it is told to, in the order given (an agent that sees one key on two rows). */
+    const portAnswering = (records: Array<{ ref: string; field: string; value?: string; code?: string }>) => {
+      const port = fakePort({});
+      port.fetchEncrypted = async (input) => ({
+        values: records.filter((r) => r.value !== undefined && input.refs.includes(r.ref)).map((r) => ({ ref: r.ref, field: r.field, cls: "env" as const, enc: `tk1.fake:${r.value}` })),
+        unreadable: records.filter((r) => r.code && input.refs.includes(r.ref)).map((r) => ({ itemRef: r.ref, field: r.field, code: r.code as any })),
+      });
+      return port;
+    };
+
+    it.each([
+      ["two values, the first one wins in no order", [{ ref: "env:a", field: "value", value: "FIRST" }, { ref: "env:a", field: "value", value: "SECOND" }]],
+      ["the same two values in the other order", [{ ref: "env:a", field: "value", value: "SECOND" }, { ref: "env:a", field: "value", value: "FIRST" }]],
+      ["two equal values (never trusted either)", [{ ref: "env:a", field: "value", value: "SAME" }, { ref: "env:a", field: "value", value: "SAME" }]],
+      ["a value and a code", [{ ref: "env:a", field: "value", value: "FIRST" }, { ref: "env:a", field: "value", code: "bad_mac" }]],
+      ["a code and a value", [{ ref: "env:a", field: "value", code: "bad_mac" }, { ref: "env:a", field: "value", value: "FIRST" }]],
+    ])("%s: the key is unreadable (ambiguous_ref), never last-wins", async (_name, records) => {
+      const s = new AgentSecretStore(portAnswering([...records, { ref: "env:b", field: "value", value: "BBB" }]), "srv", "sess-1", "u1");
+      await s.ensure(["env"], refs);
+      expect(s.get("env:a", "value")).toBeUndefined();
+      expect(s.codeOf("env:a", "value")).toBe("ambiguous_ref");
+      expect(s.unreadable()).toEqual([{ itemRef: "env:a", field: "value", code: "ambiguous_ref" }]);
+      // the ref next to it is untouched
+      expect(s.get("env:b", "value")).toBe("BBB");
+    });
+
+    it("three answers are as ambiguous as two", async () => {
+      const s = new AgentSecretStore(portAnswering([1, 2, 3].map((n) => ({ ref: "env:a", field: "value", value: `V${n}` }))), "srv", "sess-1", "u1");
+      await s.ensure(["env"], refs);
+      expect(s.get("env:a", "value")).toBeUndefined();
+      expect(s.codeOf("env:a", "value")).toBe("ambiguous_ref");
+    });
+
+    it("a different field of the same ref is not a duplicate", async () => {
+      const s = new AgentSecretStore(portAnswering([{ ref: "database:d", field: "postgres_conf", value: "CONF" }, { ref: "database:d", field: "postgres_password", value: "PW" }]), "srv", "sess-1", "u1");
+      await s.ensure(["db_credentials"], () => ({ db_credentials: ["database:d"] }));
+      expect(s.get("database:d", "postgres_conf")).toBe("CONF");
+      expect(s.credential("database:d", "postgres_password")).toBe("PW");
+    });
+
+    it("a database password asked twice is ambiguous too, and is not left in the credential map", async () => {
+      const port = fakePort({});
+      port.fetchEncrypted = async () => ({ values: [1, 2].map((n) => ({ ref: "database:d", field: "postgres_password", cls: "db_credentials" as const, enc: `tk1.fake:P${n}` })), unreadable: [] });
+      const s = new AgentSecretStore(port, "srv", "sess-1", "u1");
+      await s.ensure(["db_credentials"], () => ({ db_credentials: ["database:d"] }));
+      expect(s.credential("database:d", "postgres_password")).toBeUndefined();
+      expect(s.codeOf("database:d", "postgres_password")).toBe("ambiguous_ref");
+    });
+  });
+
   it("keeps a database password apart: only the credential accessor gives it out, never the text accessor", async () => {
     const port = fakePort({ opened: OPENED });
     const s = new AgentSecretStore(port, "srv", "sess-1", "u1");

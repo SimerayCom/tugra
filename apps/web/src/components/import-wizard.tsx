@@ -33,7 +33,7 @@ import { ResumeNote } from "./import/resume-note";
 import { coolifyTeams, settingsTeamOf, teamScope } from "../lib/import-team";
 import { TeamMapStep } from "./import/team-map-step";
 import { AgentMatchStep } from "./import/agent-match-step";
-import { agentConsentOf, isConsentRequired, needsConsent, needsMatchStep } from "../lib/coolify-agent";
+import { agentConsentOf, isConsentRequired, isEnvAgentUpdateRequired, needsConsent, needsMatchStep } from "../lib/coolify-agent";
 import { AgentConsentGate } from "./import/agent-consent-gate";
 import { MoreInfo } from "./help-link";
 import { guideUrl } from "../lib/help-links";
@@ -821,6 +821,10 @@ function PlanView({
       if (isConsentRequired(e)) {
         toast(t("coolifySecrets.error.consent_required"), "error");
         onRecheck(); // the plan no longer shows a consent: the card to allow it again appears below
+        return;
+      }
+      if (isEnvAgentUpdateRequired(e)) {
+        toast(t("coolifySecrets.error.env_agent_update_required"), "error");
         return;
       }
       const recovery = recoveryOf(e);

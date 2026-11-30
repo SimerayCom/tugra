@@ -1245,6 +1245,18 @@ describe("ImportWizard", () => {
         expect((screen.getByRole("button", { name: "Import to Tugra" }) as HTMLButtonElement).disabled).toBe(true);
       });
 
+      it("a 409 env_agent_update_required says in one fixed line that the agent must be updated (no raw message)", async () => {
+        const toasts: string[] = [];
+        const off = subscribeToast((m) => toasts.push(m.message));
+        vi.spyOn(api, "importPlan").mockResolvedValue(noMatchPlan(true));
+        vi.spyOn(api, "importApply").mockRejectedValue(new ApiError(409, "raw english agent", "env_agent_update_required"));
+        await reachPreview();
+        fireEvent.click(screen.getByRole("button", { name: "Import to Tugra" }));
+        await waitFor(() => expect(toasts.some((m) => m.includes("Update the agent on the Coolify host"))).toBe(true));
+        expect(toasts.some((m) => m.includes("raw english agent"))).toBe(false);
+        off();
+      });
+
       it("another refusal is not read as a missing consent: the plan is not read again", async () => {
         const planSpy = vi.spyOn(api, "importPlan").mockResolvedValue(noMatchPlan(true));
         vi.spyOn(api, "importApply").mockRejectedValue(new ApiError(403, "forbidden", "not_enabled"));

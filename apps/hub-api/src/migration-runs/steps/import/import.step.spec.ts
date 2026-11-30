@@ -96,6 +96,15 @@ describe("IMPORT", () => {
     expect(w.store.step(id, "IMPORT").compensation).toMatchObject({ applyStartedAt: null }); // nothing was created
   });
 
+  it("the apply refused because the agent cannot tell variables of two apps apart is a named failure the owner can retry after updating the agent", async () => {
+    const w = new RunWorld();
+    w.port.failApplyWith = new ConflictException({ statusCode: 409, code: "env_agent_update_required", message: "update the agent on the Coolify host" });
+    const id = await w.run();
+    expect(w.store.row(id).failureCode).toBe("import.apply.env-agent-update-required");
+    expect((await importStep(w, id)).allowed.retry).toBe(true);
+    expect(w.store.step(id, "IMPORT").compensation).toMatchObject({ applyStartedAt: null }); // nothing was created
+  });
+
   it("a git app that still needs a source is a warning, not a failure", async () => {
     const w = new RunWorld();
     w.port.gitStatus.set("app:_:web", "needs_source");

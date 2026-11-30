@@ -264,6 +264,18 @@ describe("ImportReviewStep", () => {
     expect(toasts.some((m) => m.includes("raw english consent"))).toBe(false);
   });
 
+  it("a 409 env_agent_update_required says in one fixed line that the agent on the Coolify host must be updated (no raw message)", async () => {
+    const { ApiError } = await import("../lib/api");
+    vi.spyOn(api, "importApply").mockRejectedValue(new ApiError(409, "raw english agent", "env_agent_update_required"));
+    wrap(<ImportReviewStep plan={plan()} kind="coolify" sessionId="s1" servers={servers} teams={teams} onApplied={() => undefined} onBack={() => undefined} />);
+    const apply = await screen.findByRole("button", { name: /^Apply 2 apps/ });
+    await waitFor(() => expect((apply as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(apply);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(toasts.some((m) => m.includes("Update the agent on the Coolify host"))).toBe(true));
+    expect(toasts.some((m) => m.includes("raw english agent"))).toBe(false);
+  });
+
   it("advisory validation: aria-invalid + aria-describedby with an icon and text; Esc reverts the draft; Enter commits", async () => {
     mount();
     await screen.findByRole("button", { name: /^Apply 2 apps/ });

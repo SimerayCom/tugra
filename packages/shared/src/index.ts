@@ -232,6 +232,12 @@ export const AGENT_FEATURE_HUB_ORIGIN_ENV = "hub_origin_env_v1";
 export const AGENT_FEATURE_HUB_ENDPOINTS = "hub_endpoints_v1";
 /** Coolify hub takeover: the agent understands the typed, signed frames of each lane. Absent on older agents. */
 export const AGENT_FEATURE_COOLIFY_SECRETS = "coolify_secrets_v1";
+/**
+ * `coolify_env_row_v1`: the sealed read answers `env_row:` / `shared_env_row:` refs (a variable named by its row id and its owner, verified in
+ * SQL). An agent without it only knows uuid refs, which are not safe where Coolify's clones share a uuid: the hub refuses to read variables
+ * through such an agent when the inventory shows one.
+ */
+export const AGENT_FEATURE_COOLIFY_ENV_ROW = "coolify_env_row_v1";
 export const AGENT_FEATURE_COOLIFY_SSH = "coolify_ssh_v1";
 export const AGENT_FEATURE_COOLIFY_TAKEOVER = "coolify_takeover_v1";
 export const AGENT_FEATURE_COOLIFY_CLEANUP = "coolify_cleanup_v1";

@@ -8,6 +8,11 @@ export interface AgentReadPort {
   read(agentServerId: string): Promise<AgentRead>;
   /** The stored build logs of these deployments (Coolify's raw log text, by deployment uuid; null = too large to read). Optional; absent = no log read. */
   readDeployLogs?(agentServerId: string, deploymentUuids: readonly string[]): Promise<Map<string, string | null>>;
+  /**
+   * Does the agent on that host answer variables by row id and owner (`coolify_env_row_v1`)? Optional; absent = no. Read at the moment the
+   * snapshot is built, so the refs the view hands out are the ones the agent that will be asked understands.
+   */
+  supportsEnvRowRefs?(agentServerId: string): boolean;
 }
 
 /**
@@ -33,7 +38,7 @@ export class AgentCoolifyClient implements CoolifyClient {
   agentView(): Promise<AgentView> {
     this.view ??= this.port
       .read(this.agentServerId)
-      .then((r) => buildAgentView(r, this.agentServerId, this.viewOptions))
+      .then((r) => buildAgentView(r, this.agentServerId, { ...this.viewOptions, envRowRefs: this.port.supportsEnvRowRefs?.(this.agentServerId) === true }))
       .catch((e) => {
         this.view = undefined;
         throw e;

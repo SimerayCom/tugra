@@ -392,6 +392,10 @@ func (g *Gate) stageA(ctx context.Context, p plan, revoked func() bool) (rows []
 			}
 			sc := bufio.NewScanner(&out)
 			sc.Buffer(make([]byte, 64<<10), maxStageBytes)
+			// One ref names one row. A key that comes back on more than one row (Coolify copies a variable's uuid when it clones an app) is
+			// never guessed between: it answers a fixed code and no value, so another owner's value cannot be taken for this one.
+			answered := map[string][]psqlRow{}
+			var order []string
 			for sc.Scan() {
 				line := bytes.TrimSpace(sc.Bytes())
 				if len(line) == 0 {
@@ -402,7 +406,20 @@ func (g *Gate) stageA(ctx context.Context, p plan, revoked func() bool) (rows []
 					continue
 				}
 				ref := kind + ":" + r.Ref
+				if _, seen := answered[ref]; !seen {
+					order = append(order, ref)
+				}
+				answered[ref] = append(answered[ref], r)
+			}
+			for _, ref := range order {
 				found[ref] = true
+				if len(answered[ref]) > 1 {
+					for _, f := range fields {
+						direct = append(direct, protocol.CoolifySecretRecord{Ref: ref, Field: f.Col, Code: CodeDuplicateRef})
+					}
+					continue
+				}
+				r := answered[ref][0]
 				for _, f := range fields {
 					cell, present := r.F[f.Col]
 					switch {
@@ -462,9 +479,13 @@ func (g *Gate) stageB(ctx context.Context, sc *scrubber) (key, prev string, code
 
 var fieldRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 
+// CodeDuplicateRef: the key of a ref came back on more than one row, so no value is given for it (see stageA). `ambiguous_ref` is the hub's
+// own word for the same refusal when it sees two answers for one value; it is in the set so both sides share one vocabulary.
+const CodeDuplicateRef = "duplicate_ref"
+
 var okWireCodes = map[string]bool{
 	"bad_mac": true, "bad_payload": true, "no_key": true, "key_prev": true, "unsupported_cipher": true,
-	"unsupported_serialization": true, "column_missing": true, "too_large": true,
+	"unsupported_serialization": true, "column_missing": true, "too_large": true, CodeDuplicateRef: true, "ambiguous_ref": true,
 }
 
 // stageC runs the helper: key line and rows in, sealed records out, relayed as they come. The agent never parses an envelope body; it

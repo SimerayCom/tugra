@@ -2,6 +2,7 @@ import {
   AGENT_CAPABILITIES,
   AGENT_FEATURE_COOLIFY_CLEANUP,
   AGENT_FEATURE_COOLIFY_SECRETS,
+  AGENT_FEATURE_COOLIFY_ENV_ROW,
   AGENT_FEATURE_COOLIFY_SSH,
   AGENT_FEATURE_COOLIFY_TAKEOVER,
   AGENT_SESSION_URL_PREFIX,
@@ -11,6 +12,7 @@ import {
   COOLIFY_RUN_CAPABILITIES,
   COOLIFY_SECRET_CLASSES,
   COOLIFY_SECRET_REF_KINDS,
+  COOLIFY_SECRET_REF_RE,
   COOLIFY_SECRET_TIER,
   COOLIFY_SECRET_WIRE_CODES,
   COOLIFY_SECRETS_GRANT_DEFAULT_HOURS,
@@ -63,6 +65,12 @@ describe("coolify takeover contract: capabilities", () => {
     expect(flags).toEqual(["coolify_secrets_v1", "coolify_ssh_v1", "coolify_takeover_v1", "coolify_cleanup_v1"]);
   });
 
+  it("names the variable-by-row-and-owner read, its two ref kinds and nothing else of the uuid kinds", () => {
+    expect(AGENT_FEATURE_COOLIFY_ENV_ROW).toBe("coolify_env_row_v1");
+    expect(COOLIFY_SECRET_REF_KINDS).toEqual(expect.arrayContaining(["env", "shared_env", "env_row", "shared_env_row"]));
+    for (const ref of ["env_row:41-application-12", "shared_env_row:7-team-1"]) expect(COOLIFY_SECRET_REF_RE.test(ref)).toBe(true);
+  });
+
   it("types the signed frames into the hub and agent message unions", () => {
     const req: CoolifySecretsReqMsg = { type: "coolify_secrets_req", reqId: "r", runId: "run", classes: ["env"], refs: ["env:abc"], recipientKey: "k", exp: 1, capability: "coolify_secrets" };
     const hub: HubMessage = req;
@@ -85,7 +93,7 @@ describe("coolify takeover contract: secrets", () => {
   });
 
   it("keeps the fixed wire codes, with ok first and no free text", () => {
-    expect([...COOLIFY_SECRET_WIRE_CODES]).toEqual(["ok", "bad_mac", "bad_payload", "no_key", "key_prev", "unsupported_cipher", "unsupported_serialization", "column_missing", "too_large"]);
+    expect([...COOLIFY_SECRET_WIRE_CODES]).toEqual(["ok", "bad_mac", "bad_payload", "no_key", "key_prev", "unsupported_cipher", "unsupported_serialization", "column_missing", "too_large", "duplicate_ref", "ambiguous_ref"]);
     for (const c of COOLIFY_SECRET_WIRE_CODES) expect(c).toMatch(/^[a-z_]+$/);
   });
 

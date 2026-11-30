@@ -120,6 +120,18 @@ describe("CoolifySecretsService: reading sealed values", () => {
     expect(r.usedPreviousKey).toBe(true);
   });
 
+  it("asks for a variable by its row and owner, opens it under that exact ref, and reports a key the agent found on two rows as unreadable", async () => {
+    const t = await make({
+      values: { "env_row:41-application-12|value": { cls: "env", plain: "own" } },
+      extra: () => [{ ref: "env_row:99-application-12", field: "value", code: "duplicate_ref" }],
+    });
+    const r = await t.svc2.fetchEncrypted({ serverId: "s1", refs: ["env_row:41-application-12", "env_row:99-application-12", "shared_env_row:7-team-1"] });
+    expect(r.read).toBe(1);
+    expect(r.values.map((v) => [v.ref, v.field])).toEqual([["env_row:41-application-12", "value"]]);
+    expect(r.unreadable).toEqual([{ itemRef: "env_row:99-application-12", field: "value", code: "duplicate_ref" }]);
+    expect(t.requests[0].refs).toEqual(["env_row:41-application-12", "env_row:99-application-12", "shared_env_row:7-team-1"]);
+  });
+
   it("treats the agent as untrusted: drops unasked refs, classes outside the consent, odd fields and plaintext in place of an envelope", async () => {
     const t = await make({
       values: { "env:a|value": { cls: "env", plain: "real" } },
