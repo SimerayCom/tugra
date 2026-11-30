@@ -6,7 +6,7 @@ import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { CoolifyMoveService } from "./coolify-move.service";
-import { StatusQuerySchema, type StatusQuery } from "./dto";
+import { IntegrityQuerySchema, StatusQuerySchema, type IntegrityQuery, type StatusQuery } from "./dto";
 
 /**
  * The guided "Move off Coolify" progress: one read-only view over every server of a team. Team owner or admin only. Nothing here acts on a
@@ -22,5 +22,11 @@ export class CoolifyMoveController {
   @Get("status")
   status(@CurrentUser() user: AuthUser, @Query(new ZodValidationPipe(StatusQuerySchema)) q: StatusQuery) {
     return this.move.status(user.userId, q.teamId);
+  }
+
+  /** The environment integrity of the imported apps of one server or one campaign, against their own Coolify containers. Read-only; names and classes only. */
+  @Get("env-integrity")
+  envIntegrity(@CurrentUser() user: AuthUser, @Query(new ZodValidationPipe(IntegrityQuerySchema)) q: IntegrityQuery) {
+    return this.move.envIntegrity(user.userId, q);
   }
 }

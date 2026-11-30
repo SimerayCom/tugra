@@ -30,7 +30,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md. When you add or
     // remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(82);
+    expect(MCP_TOOLS).toHaveLength(83);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -1277,7 +1277,7 @@ describe("guided migration run tools", () => {
 });
 
 describe("move-off-Coolify status tools", () => {
-  const NAMES = ["coolify_move_status", "coolify_takeover_status", "migration_campaign_status", "coolify_cleanup_status", "coolify_ssh_install_status", "project_move_status"];
+  const NAMES = ["coolify_move_status", "coolify_takeover_status", "migration_campaign_status", "env_integrity", "coolify_cleanup_status", "coolify_ssh_install_status", "project_move_status"];
   const mk = () => {
     const coolifyMove = {
       status: jest.fn().mockResolvedValue({ steps: [] }),
@@ -1286,6 +1286,7 @@ describe("move-off-Coolify status tools", () => {
       cleanupStatus: jest.fn().mockResolvedValue({ cleanup: null }),
       sshInstallStatus: jest.fn().mockResolvedValue({ run: null }),
       projectMoveStatus: jest.fn().mockResolvedValue({ moves: [] }),
+      envIntegrity: jest.fn().mockResolvedValue({ apps: [] }),
     };
     return { deps: { coolifyMove } as unknown as McpDeps, coolifyMove };
   };
@@ -1310,6 +1311,10 @@ describe("move-off-Coolify status tools", () => {
     expect(coolifyMove.sshInstallStatus).toHaveBeenCalledWith("u1", "s1", undefined);
     await tool("coolify_ssh_install_status").execute(deps, "u1", { serverId: "s1", runId: "r1" });
     expect(coolifyMove.sshInstallStatus).toHaveBeenLastCalledWith("u1", "s1", "r1");
+    await tool("env_integrity").execute(deps, "u1", { serverId: "s1" });
+    expect(coolifyMove.envIntegrity).toHaveBeenCalledWith("u1", { serverId: "s1" });
+    await tool("env_integrity").execute(deps, "u1", { campaignId: "c1" });
+    expect(coolifyMove.envIntegrity).toHaveBeenLastCalledWith("u1", { campaignId: "c1" });
     await tool("project_move_status").execute(deps, "u1", { projectId: "p1" });
     expect(coolifyMove.projectMoveStatus).toHaveBeenCalledWith("u1", "p1", undefined);
     await tool("project_move_status").execute(deps, "u1", { projectId: "p1", moveId: "m1" });
@@ -1321,6 +1326,10 @@ describe("move-off-Coolify status tools", () => {
     const bad = [{}, { teamId: "" }, { teamId: 5 }, { teamId: "x".repeat(65) }];
     for (const a of bad) await expect(Promise.resolve().then(() => tool("coolify_move_status").execute(deps, "u1", a))).rejects.toThrow();
     await expect(Promise.resolve().then(() => tool("coolify_takeover_status").execute(deps, "u1", {}))).rejects.toThrow(/serverId/);
+    // one of serverId and campaignId, never both and never neither
+    await expect(Promise.resolve().then(() => tool("env_integrity").execute(deps, "u1", {}))).rejects.toThrow(/serverId or campaignId/);
+    await expect(Promise.resolve().then(() => tool("env_integrity").execute(deps, "u1", { serverId: "s1", campaignId: "c1" }))).rejects.toThrow(/serverId or campaignId/);
+    await expect(Promise.resolve().then(() => tool("env_integrity").execute(deps, "u1", { serverId: 5 }))).rejects.toThrow(/serverId/);
     // an optional id that is present but wrong is an error, never a silent switch to the list
     await expect(Promise.resolve().then(() => tool("migration_campaign_status").execute(deps, "u1", { teamId: "t1", id: 7 }))).rejects.toThrow(/id/);
     await expect(Promise.resolve().then(() => tool("coolify_ssh_install_status").execute(deps, "u1", { serverId: "s1", runId: "" }))).rejects.toThrow(/runId/);

@@ -556,6 +556,44 @@ describe("a database created with the login it HAS at the source is only ever mo
     expect(h.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "import.db_login_aligned", meta: expect.objectContaining({ databaseId: "db-1", remapRepaired: true, staleApps: 0 }) }));
   });
 
+  it("an app whose variables were set back to the source's values gets the remap applied again, only to this import's own databases; with no remap applied nothing happens", async () => {
+    const h = harness();
+    expect(await h.svc.remapEnvReapply("user-1", "op-1")).toBe("nothing");
+    expect(h.apps.setEnv).not.toHaveBeenCalled();
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    // the owner's repair put the source's own value back (the Coolify host of THIS import's database), and a foreign host stays as it is
+    h.envById.set("app-1", { ...h.envById.get("app-1")!, DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb`, FOREIGN_URL: "postgres://x:y@k60kmns0inotexx30ssmknw0:5432/other" });
+    expect(await h.svc.remapEnvReapply("user-1", "op-1")).toBe("applied");
+    expect(h.envById.get("app-1")!.DATABASE_URL).toContain("@tugra_db_1:5432/");
+    expect(h.envById.get("app-1")!.FOREIGN_URL).toBe("postgres://x:y@k60kmns0inotexx30ssmknw0:5432/other");
+  });
+
+  it("what the repair writes goes in AFTER the undo and BEFORE the new plan: the undo's restore of the old value never wins, and a failing step is thrown after the remap is applied again", async () => {
+    const h = harness();
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    const seen: string[] = [];
+    const own = `postgres://appuser:S3cr3t@${UUID}:5432/appdb`;
+    // a value written BEFORE the call is put back to the snapshot by the undo (the record the remap was applied over: the wrong one too)
+    h.envById.set("app-1", { ...h.envById.get("app-1")!, DATABASE_URL: "postgres://x:y@k60kmns0inotexx30ssmknw0:5432/other" });
+    const res = await h.svc.remapEnvReapply("user-1", "op-1", async () => {
+      seen.push(h.envById.get("app-1")!.DATABASE_URL);
+      h.envById.set("app-1", { ...h.envById.get("app-1")!, DATABASE_URL: `${own}?sslmode=disable` });
+    });
+    expect(seen).toEqual([own]);
+    expect(res).toBe("applied");
+    expect(h.envById.get("app-1")!.DATABASE_URL).toMatch(/@tugra_db_1:5432\/appdb/);
+    expect(h.envById.get("app-1")!.DATABASE_URL).toContain("sslmode=disable");
+    // with no remap applied the step still runs, once, and nothing else happens
+    const none = harness();
+    let ran = 0;
+    expect(await none.svc.remapEnvReapply("user-1", "op-1", async () => void (ran += 1))).toBe("nothing");
+    expect(ran).toBe(1);
+    // a step that throws: the plan is applied again first, then the error comes out
+    await expect(h.svc.remapEnvReapply("user-1", "op-1", async () => { throw new Error("write failed"); })).rejects.toThrow("write failed");
+  });
+
   it("is idempotent: the same login again, with the apps in order, writes nothing", async () => {
     const h = harness();
     const plan = await h.svc.remapEnvPlan("user-1", "op-1");

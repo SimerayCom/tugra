@@ -2322,8 +2322,8 @@ describe("an app carries the variables Coolify's deploy put into its container",
     expect(item.spec).toEqual({ state: "same" });
     expect(t.box.appEnv.get("appweb")!.DATABASE_URL).toBe("postgres://app:s3cret@tugra_db_db1:5432/main");
     expect(item.envCarried).toEqual(["COOLIFY_FQDN", "COOLIFY_URL", "HOST"]);
-    // the remapped key was not even read
-    expect(t.box.envValueReads.flat()).not.toContain("DATABASE_URL");
+    // the remapped key is read (Coolify's own value must name the same database) and never written
+    expect(t.box.events.filter((e) => e.startsWith("app-env:")).join("|")).not.toContain("DATABASE_URL");
     expect(JSON.stringify(v)).not.toContain("s3cret");
   });
 
@@ -2931,5 +2931,231 @@ describe("the exact image id of Coolify's container is kept under a Tugra-owned 
     const v = await swapOk(t);
     expect(v.status).toBe("SWAPPED");
     expect(dbItem(v)).toMatchObject({ spec: { state: "same" }, verify: { state: "ok" } });
+  });
+});
+
+// ───────────────────────────── one project's values never reach another app ─────────────────────────────
+
+describe("an imported app never keeps another project's environment values", () => {
+  const PGU = "hap14yfrktu3szwm6r5rugd6";
+  const RDU = "ws26rmr5nqby960l8s7v0kd4";
+  const SECTION_PG = "k60kmns0inotexx30ssmknw0";
+  const SECTION_RD = "z8a9f34x7rzukvkqdckbn4y3";
+  const yeniPg = `postgres://yeni:ypw@${PGU}:5432/yeni`;
+  const yeniRd = `redis://:rpw@${RDU}:6379`;
+  const sectionPg = `postgres://sec:spw@${SECTION_PG}:5432/section`;
+  const sectionRd = `redis://:spw2@${SECTION_RD}:6379`;
+  const yeni: BoxApp = { appId: "appyeni", itemRef: "app:s1:a12j8ae0gs7orcx8o8cil5yy", name: "yeni-api", host: "api.yeni.example.com", ctrId: H("a"), ctrName: "a12j8ae0gs7orcx8o8cil5yy-20261125T101010", image: "a12j8ae0gs7orcx8o8cil5yy:aaa111", run: { env: ["PORT=3000", `DATABASE_URL=${yeniPg}`, `REDIS_URL=${yeniRd}`, "JWT_SECRET=yeni-jwt"] } };
+  const section: BoxApp = { appId: "appsec", itemRef: "app:s1:yqg4hpti7433da333516xra3", name: "section-api", host: "api.section.example.com", ctrId: H("b"), ctrName: "yqg4hpti7433da333516xra3-20261125T101010", image: "yqg4hpti7433da333516xra3:bbb222", run: { env: ["PORT=3000", `DATABASE_URL=${sectionPg}`, `REDIS_URL=${sectionRd}`, "JWT_SECRET=section-jwt"] } };
+  const pgdb: BoxDb = { dbId: "cmx080vl90scmmp019pecfhfe", itemRef: `database:s1:${PGU}`, name: "yeni-db", engine: "POSTGRES", ctrId: H("c"), ctrName: PGU, image: "postgres:16-alpine", rows: 42 };
+  const rddb: BoxDb = { dbId: "cmx080vm10scnmp019pecfhff", itemRef: `database:s1:${RDU}`, name: "yeni-redis", engine: "REDIS", ctrId: H("d"), ctrName: RDU, image: "redis:7", rows: 1 };
+  const ownPg = "postgres://yeni:ypw@tugra_db_cmx080vl90scmmp019pecfhfe:5432/yeni";
+  const ownRd = "redis://:rpw@tugra_db_cmx080vm10scnmp019pecfhff:6379";
+  const world = () => {
+    const t = build({ apps: [yeni, section], dbs: [pgdb, rddb] });
+    t.box.mentions.add("appyeni");
+    t.box.mentions.add("appsec");
+    return t;
+  };
+  const YENI_ENV = { PORT: "3000", JWT_SECRET: "yeni-jwt" };
+  const itemOf = (v: { items: TakeoverItemView[] }) => v.items.find((i) => i.itemRef === yeni.itemRef)!;
+  const noValues = (t: ReturnType<typeof build>, v: unknown) => {
+    for (const text of [JSON.stringify(v), JSON.stringify(t.audit.log.mock.calls), JSON.stringify(t.prisma.coolifyTakeover.update.mock.calls)]) {
+      for (const secret of ["ypw", "spw", "rpw", "yeni-jwt", "section-jwt", SECTION_PG, SECTION_RD]) expect(text).not.toContain(secret);
+    }
+  };
+
+  it("a value that names another project's database is refused by its name: never kept, never overwritten, and the test is blocked", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: sectionPg, REDIS_URL: sectionRd });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = itemOf(v);
+    expect(item.skipped).toBe(true);
+    expect(item.issues).toEqual(["env_foreign_host"]);
+    expect(item.spec).toEqual({ state: "differs", flags: ["env:DATABASE_URL", "env:REDIS_URL"] });
+    expect(item.envCarried).toBeUndefined();
+    // nothing of it was kept as an allowed change, and the record still holds what it held (the repair is the owner's)
+    expect(t.box.appEnv.get("appyeni")).toMatchObject({ DATABASE_URL: sectionPg, REDIS_URL: sectionRd });
+    expect(t.box.events.filter((e) => e.startsWith("tugra-app:start") && e.endsWith(":appyeni"))).toEqual([]);
+    const audit = t.audit.log.mock.calls.map((c) => c[0] as { action: string; meta?: Record<string, unknown> }).find((c) => c.action === "coolify.takeover.env_foreign")!;
+    expect(audit.meta).toEqual({ app: "yeni-api", keys: ["DATABASE_URL", "REDIS_URL"] });
+    noValues(t, v);
+  });
+
+  it("a key remapped to this takeover's own database stays: kept, named on the item, the app is not skipped", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: ownPg, REDIS_URL: ownRd });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    const item = itemOf(v);
+    expect(item.skipped).toBeUndefined();
+    expect(item.issues).toBeUndefined();
+    expect(t.box.appEnv.get("appyeni")).toMatchObject({ DATABASE_URL: ownPg, REDIS_URL: ownRd });
+    const rep = await t.svc.envIntegrity(ACTOR, "srv1");
+    expect(rep.foreign).toBe(0);
+    expect(rep.apps.find((a) => a.itemRef === yeni.itemRef)!.keys).toEqual(expect.arrayContaining([{ name: "DATABASE_URL", class: "expected" }, { name: "REDIS_URL", class: "expected" }]));
+    noValues(t, [v, rep]);
+  });
+
+  it("a key that differs and names nothing of this takeover is carried from the app's own Coolify container, like any other", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: ownPg, REDIS_URL: "redis://cache.internal:6379" });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(itemOf(v).skipped).toBeUndefined();
+    expect(itemOf(v).envCarried).toContain("REDIS_URL");
+    expect(t.box.appEnv.get("appyeni")!.REDIS_URL).toBe(yeniRd);
+    expect(t.box.appEnv.get("appyeni")!.DATABASE_URL).toBe(ownPg);
+  });
+
+  it("the integrity check names foreign keys (the YeniSes case: values equal to another app's Coolify value), changes nothing and returns no value", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: sectionPg, REDIS_URL: sectionRd, JWT_SECRET: "section-jwt" });
+    await plan(t);
+    const before = JSON.stringify([...t.box.appEnv]);
+    const rep = await t.svc.envIntegrity(ACTOR, "srv1");
+    const app = rep.apps.find((a) => a.itemRef === yeni.itemRef)!;
+    expect(app.state).toBe("differs");
+    expect(app.keys).toEqual([
+      { name: "DATABASE_URL", class: "foreign" },
+      { name: "JWT_SECRET", class: "foreign" },
+      { name: "REDIS_URL", class: "foreign" },
+    ]);
+    expect(rep).toMatchObject({ foreign: 3, other: 0, unreadable: 0 });
+    // the other app is clean, nothing was written, and no script of the read changed the box
+    expect(rep.apps.find((a) => a.itemRef === section.itemRef)!.state).toBe("ok");
+    expect(JSON.stringify([...t.box.appEnv])).toBe(before);
+    expect(t.box.events).toEqual([]);
+    noValues(t, rep);
+  });
+
+  it("the test blocks on a foreign key even when the carry cannot run, by name", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: yeniPg, REDIS_URL: yeniRd, JWT_SECRET: "section-jwt" });
+    (t.box as { carryAppEnv?: unknown }).carryAppEnv = undefined;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(itemOf(v)).toMatchObject({ skipped: true, issues: ["env_foreign_host"], spec: { state: "differs", flags: ["env:JWT_SECRET"] } });
+    expect(itemOf(v).skipped).toBe(true);
+    expect(section.itemRef && v.items.find((i) => i.itemRef === section.itemRef)!.skipped).toBeUndefined();
+    noValues(t, v);
+  });
+
+  it("repair sets foreign keys back to the app's own Coolify values, applies the remap again for this import's own resources, and the check then passes; Try again takes the app up", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: sectionPg, REDIS_URL: sectionRd });
+    const p = await plan(t);
+    const blocked = await t.svc.test(ACTOR, p.id);
+    expect(itemOf(blocked).issues).toEqual(["env_foreign_host"]);
+    const r = await t.svc.envRepair(ACTOR, p.id, yeni.itemRef);
+    expect(r.repaired).toEqual(["DATABASE_URL", "REDIS_URL"]);
+    expect(r.after.state).toBe("differs");
+    expect(r.after.keys).toEqual([
+      { name: "DATABASE_URL", class: "expected" },
+      { name: "REDIS_URL", class: "expected" },
+    ]);
+    // the values are the app's own (rewritten to its own Tugra databases), never Section's
+    expect(t.box.appEnv.get("appyeni")).toMatchObject({ DATABASE_URL: ownPg, REDIS_URL: ownRd });
+    expect(t.box.remapCalls).toEqual(["op1"]);
+    const audit = t.audit.log.mock.calls.map((c) => c[0] as { action: string; meta?: Record<string, unknown> }).filter((c) => c.action === "coolify.takeover.env_repaired");
+    expect(audit.map((a) => a.meta)).toEqual([{ app: "yeni-api", keys: ["DATABASE_URL", "REDIS_URL"] }]);
+    // the app is planned again, and the next test passes
+    const again = await t.svc.test(ACTOR, p.id);
+    expect(itemOf(again).skipped).toBeUndefined();
+    expect(itemOf(again).issues).toBeUndefined();
+    expect((await t.svc.envIntegrity(ACTOR, "srv1")).foreign).toBe(0);
+    noValues(t, [r, again]);
+  });
+
+  describe("a neighbour's resource of the same move is another app's too", () => {
+    const secdb: BoxDb = { dbId: "cmx0sec00000000000000000a", itemRef: `database:s1:${SECTION_PG}`, name: "section-db", engine: "POSTGRES", ctrId: H("e"), ctrName: SECTION_PG, image: "postgres:16-alpine", rows: 3 };
+    const neighbourPg = "postgres://yeni:ypw@tugra_db_cmx0sec00000000000000000a:5432/yeni";
+    const twoDbs = () => {
+      const t = build({ apps: [yeni, section], dbs: [pgdb, rddb, secdb] });
+      t.box.mentions.add("appyeni");
+      t.box.mentions.add("appsec");
+      return t;
+    };
+
+    it("a value naming the host the remap gives ANOTHER app's database is foreign (Coolify's own value for this app names its own), never kept; the integrity check names it", async () => {
+      const t = twoDbs();
+      t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: neighbourPg, REDIS_URL: ownRd });
+      const p = await plan(t);
+      const check = await t.svc.envIntegrity(ACTOR, "srv1");
+      expect(check.apps.find((a) => a.itemRef === yeni.itemRef)!.keys).toEqual([
+        { name: "DATABASE_URL", class: "foreign" },
+        { name: "REDIS_URL", class: "expected" },
+      ]);
+      const v = await t.svc.test(ACTOR, p.id);
+      expect(itemOf(v)).toMatchObject({ skipped: true, issues: ["env_foreign_host"], spec: { state: "differs", flags: ["env:DATABASE_URL"] } });
+      expect(t.box.appEnv.get("appyeni")!.DATABASE_URL).toBe(neighbourPg);
+      for (const text of [JSON.stringify([v, check]), JSON.stringify(t.audit.log.mock.calls)]) for (const secret of ["ypw", "spw", "rpw", "yeni-jwt"]) expect(text).not.toContain(secret);
+    });
+
+    it("repair puts the app's own value back even when the remap's undo restores the wrong one: the values are written after the undo and before the new plan", async () => {
+      const t = twoDbs();
+      t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: neighbourPg, REDIS_URL: ownRd });
+      t.box.remapPrior.set("appyeni", { DATABASE_URL: neighbourPg });
+      const p = await plan(t);
+      const blocked = await t.svc.test(ACTOR, p.id);
+      expect(itemOf(blocked).issues).toEqual(["env_foreign_host"]);
+      const r = await t.svc.envRepair(ACTOR, p.id, yeni.itemRef);
+      expect(r.repaired).toEqual(["DATABASE_URL"]);
+      expect(t.box.appEnv.get("appyeni")!.DATABASE_URL).toBe(ownPg);
+      expect(r.after.keys).toEqual([
+        { name: "DATABASE_URL", class: "expected" },
+        { name: "REDIS_URL", class: "expected" },
+      ]);
+    });
+  });
+
+  it("the integrity check is for owners and admins (another team's member cannot tell it exists), says so when nothing is planned, and names an unreadable app, never passing it", async () => {
+    const t = world();
+    expect(await t.svc.envIntegrity(ACTOR, "srv1")).toMatchObject({ none: true, takeoverId: null, apps: [], foreign: 0, serverName: "edge-box" });
+    await plan(t);
+    (t.access.teamRole as jest.Mock).mockResolvedValue(Role.ADMIN);
+    expect((await t.svc.envIntegrity(ACTOR, "srv1")).none).toBeUndefined();
+    t.box.appEnvUnreadable.add("appyeni");
+    const rep = await t.svc.envIntegrity(ACTOR, "srv1");
+    expect(rep.apps.find((a) => a.itemRef === yeni.itemRef)).toMatchObject({ state: "unreadable", keys: [] });
+    expect(rep.unreadable).toBe(1);
+    (t.access.teamRole as jest.Mock).mockResolvedValue(null);
+    await expect(t.svc.envIntegrity(ACTOR, "srv1")).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it("repair of a clean app changes nothing; it is owner-only, refuses an unknown app, and a failed remap or write is a named refusal", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: ownPg, REDIS_URL: ownRd });
+    const p = await plan(t);
+    const r = await t.svc.envRepair(ACTOR, p.id, yeni.itemRef);
+    expect(r.repaired).toEqual([]);
+    expect(t.box.remapCalls).toEqual([]);
+    await expect(t.svc.envRepair(ACTOR, p.id, "app:s1:nothere")).rejects.toBeInstanceOf(NotFoundException);
+    (t.access.teamRole as jest.Mock).mockResolvedValue(Role.ADMIN);
+    await expect(t.svc.envRepair(ACTOR, p.id, yeni.itemRef)).rejects.toBeInstanceOf(ForbiddenException);
+    (t.access.teamRole as jest.Mock).mockResolvedValue(Role.OWNER);
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: sectionPg });
+    t.box.failAppEnv.add("appyeni");
+    await expect(t.svc.envRepair(ACTOR, p.id, yeni.itemRef)).rejects.toMatchObject({ response: expect.objectContaining({ message: "takeover_env_repair_failed" }) });
+    t.box.failAppEnv.delete("appyeni");
+    t.box.failRemap = true;
+    await expect(t.svc.envRepair(ACTOR, p.id, yeni.itemRef)).rejects.toMatchObject({ response: expect.objectContaining({ message: "takeover_env_repair_failed" }) });
+  });
+
+  it("the switch of an app that starts with its database refuses 409 before anything stops when its environment changed to another project's value after the test", async () => {
+    const t = world();
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: ownPg, REDIS_URL: ownRd });
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(itemOf(v).afterSwitch).toBe(true);
+    expect(itemOf(v).skipped).toBeUndefined();
+    // the record is changed after the test (an edit, a second import)
+    t.box.appEnv.set("appyeni", { ...YENI_ENV, DATABASE_URL: sectionPg, REDIS_URL: ownRd });
+    const stopsBefore = t.box.events.filter((e) => e.startsWith("coolify-ctr:stop") || e === "coolify-proxy:stop").length;
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: expect.objectContaining({ message: "takeover_env_foreign_host", app: "yeni-api", flags: "env:DATABASE_URL" }) });
+    expect(t.box.events.filter((e) => e.startsWith("coolify-ctr:stop") || e === "coolify-proxy:stop")).toHaveLength(stopsBefore);
+    expect((await t.svc.get(ACTOR, p.id)).status).not.toBe("SWAPPING");
+    expect(itemOf(await t.svc.get(ACTOR, p.id)).issues).toBeUndefined();
   });
 });

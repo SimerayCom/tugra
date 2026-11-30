@@ -212,6 +212,17 @@ function embeddedUuidHosts(value: string): string[] {
   return found;
 }
 
+/**
+ * Every Coolify uuid-shaped host a value names: in an authority URL or a multi-host connection string, as `host=`, and as a bare `<uuid>` under a
+ * host-like key or `<uuid>:<port>` under any key. The hosts only (the callers keep names, never a value).
+ */
+export function uuidHostsOf(key: string, value: string): string[] {
+  const out = new Set(embeddedUuidHosts(value));
+  const hp = /^([^:]+):(\d+)$/.exec(value);
+  if (hp ? isCoolifyUuidHost(hp[1]) : isCoolifyUuidHost(value) && unresolvedBareKeyOk(key, value)) out.add(hp ? hp[1] : value);
+  return [...out];
+}
+
 /** A var KEY that plausibly holds a host (used only when ctx.bareHostKeyGate is on — i.e. a readable-slug source
  *  like Dokploy — so a name-shaped value in a non-host var is not mistaken for a host). */
 const HOST_LIKE_KEY = /(?:^|_)(HOST|HOSTNAME|ADDR|ADDRESS|ENDPOINT|SERVER|NODE|MASTER|PRIMARY|REPLICA|LEADER)(?:_|$)/i;

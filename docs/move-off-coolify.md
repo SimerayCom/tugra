@@ -131,8 +131,8 @@ If the agent cannot be installed on the Coolify server, choose **Connect with an
 The progress is read-only everywhere it is offered:
 
 - **CLI:** `tugra coolify status --team <id>` shows every server and the four steps. `tugra coolify takeover <serverId>`, `consent --team <id>`, `campaigns --team <id>`, `cleanup <serverId>`, `ssh <coolifyHostServerId>` and `move <projectId>` show the rest. None of them changes a server.
-- **MCP:** `coolify_move_status`, `coolify_takeover_status`, `migration_campaign_status`, `coolify_cleanup_status`, `coolify_ssh_install_status` and `project_move_status`. They need a token with the `read` scope, return names, counts and statuses only, and never a secret value, key or token. Pressing the buttons stays in the panel.
-- **API:** `GET /api/v1/coolify-move/status?teamId=<id>`.
+- **MCP:** `coolify_move_status`, `coolify_takeover_status`, `migration_campaign_status`, `env_integrity`, `coolify_cleanup_status`, `coolify_ssh_install_status` and `project_move_status`. They need a token with the `read` scope, return names, counts and statuses only, and never a secret value, key or token. `env_integrity` compares every imported app's variables with its own Coolify container (by hash, in memory) and names each difference as expected, carried-missing, foreign or other; it never returns a value. Pressing the buttons, repairing an app's environment included, stays in the panel.
+- **API:** `GET /api/v1/coolify-move/status?teamId=<id>` and `GET /api/v1/coolify-move/env-integrity?serverId=<id>` (or `campaignId=<id>`). Repairing one app's environment is `POST /api/v1/coolify-inplace/<takeoverId>/env-repair` with `{ "itemRef": "app:..." }` (team owner).
 
 ## Does it affect Coolify?
 

@@ -100,6 +100,7 @@
     "db_spec_unaligned": "Tugra could not be set to run this database exactly like Coolify's container (same command and settings). Nothing was changed on the server.",
     "app_runtime_unreadable": "How Coolify's container for this app runs (its command and settings) could not be read, so Tugra cannot run it the same. Check that the container exists, then plan again.",
     "app_runtime_differs": "Tugra's copy of this app would not run exactly like Coolify's container (named below). Nothing of Coolify's was changed; Coolify keeps running it. If the names include cap-add, security-opt, device or privileged, turn on \"Allow privileged host options\" in the app's settings in Tugra: they are carried only for an app that allows them.",
+    "env_foreign_host": "A variable of this app names a host of another project's resource (named below), so it is left out and Coolify keeps running it. Nothing was kept or carried from it. Press Repair to set those variables back to the values of this app's own Coolify container, then try again.",
     "service_member_unmapped": "Coolify runs a container for this service that Tugra's copy of the service has no part for. Add the part to the service first.",
     "service_member_absent": "Tugra's copy of this service has a part Coolify runs no container for. A service is taken over whole or not at all.",
     "service_member_ambiguous": "Coolify runs more than one container for a part of this service.",
@@ -178,6 +179,9 @@
     "takeover_source_redeployed": "Coolify redeployed an app since this takeover was planned, so the plan no longer shows what Coolify runs. Nothing was stopped or changed. Give the takeover back and plan it again.",
     "takeover_source_changed": "Coolify redeployed an app after the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Test again, then switch.",
     "takeover_service_env": "A service would not start with the same keys and passwords as Coolify's containers. Nothing was stopped or changed. The takeover page names the service and the variables. Check that the service runs in Coolify, then try again.",
+    "takeover_env_foreign_host": "An app has a variable that names another project's resource. Nothing was stopped or changed. The takeover page names the app and the variables: repair them there, then try again.",
+    "takeover_env_unreadable": "The environment of this app or of its Coolify container could not be read. Check that the container runs, then try again.",
+    "takeover_env_repair_failed": "The variables could not be set back to the values of the app's own Coolify container. Nothing was left half done: check the app and try again.",
     "takeover_app_runtime": "An app would not run exactly like Coolify's container. Nothing was stopped or changed. The takeover page names the app and what differs. Check that the app runs in Coolify, then try again.",
     "takeover_proxy_changed": "Coolify's proxy was recreated since the test, so the test no longer shows what would be switched. Nothing was stopped or changed. Press Test again, then switch."
   },
@@ -246,6 +250,30 @@
       "unreadable": "What Coolify's container runs could not be read"
     },
     "specFlags": "Differs from Coolify's: {flags}"
+  },
+  "envIntegrity": {
+    "title": "Environment values",
+    "desc": "Compares the variables of every imported app with the variables of its own Coolify container. Only names are shown, never a value.",
+    "check": "Check environment values",
+    "checkCampaign": "Check every server of this campaign",
+    "checkAgain": "Check again",
+    "checking": "Checking...",
+    "failed": "The check could not run. Try again.",
+    "none": "Nothing is planned on {server} yet, so there is nothing to compare.",
+    "noServers": "This campaign has no in-place server to check.",
+    "noApps": "This server has no imported app to compare.",
+    "clean": "Every variable matches the app's own Coolify container.",
+    "summary": "{foreign} belong to another project, {other} differ for no known reason, {unreadable} apps could not be read.",
+    "unreadable": "Could not be read. Check that the app's container runs in Coolify, then check again.",
+    "class": {
+      "expected": "Points at the app's own Tugra resource",
+      "carried_missing": "Missing here, carried from Coolify",
+      "foreign": "Belongs to another project",
+      "other": "Differs"
+    },
+    "repair": "Repair {name}",
+    "repairHint": "Sets the variables that belong to another project or differ back to the values of this app's own Coolify container, then rewrites the hosts of this import's own databases and services again. Nothing of Coolify's is changed.",
+    "repaired": "{name}: {count} variables set back to the app's own values."
   },
   "envCarried": "Added from Coolify's container so Tugra's copy runs the same: {names}",
   "exactImageLocal": "Kept on the exact image Coolify runs: its tag has moved on or names no fixed version, so Tugra keeps its own name for that very image.",

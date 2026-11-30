@@ -52,7 +52,7 @@ curl -s https://your-tugra-host/api/v1/mcp \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_applications","arguments":{}}}'
 ```
 
-Es ist derselbe `POST /api/v1/mcp`-Endpunkt, dieselbe Authentifizierung per Personal Access Token, dieselben Scopes und dieselbe IP-Allowlist wie bei der darunterliegenden REST-API — keine separaten Zugangsdaten, und es werden nie entschlüsselte Secret-Werte an das Modell zurückgegeben. Der Katalog umfasst **82 Tools**: 45 nur lesende (darunter Fleet-Status, Health- und App-Listen-Übersichten in einem Aufruf sowie ein Datei-Browser für Volumes in einer Sandbox) plus 37 PAT-gescopte Mutate-/Ops-Tools (Deploy · einen wartenden Deploy abbrechen · Neustart · Live-Skalierung · Rollback · Env setzen · einen Server neu starten (Bestätigung per Tippen, danach verifiziert) · einen Cloud-Server beim Anbieter ein- und ausschalten, auch bei offline Agent (Bestätigung per Tippen) · Swarm bilden/erweitern · flottenweite Aktionen über einen Cluster · DNS-Einrichtung einer Domain mit einem Klick · der geführte Migrationslauf, standardmäßig als Dry-Run). Jedes Mutate-Tool nutzt exakt dieselben Team-Berechtigungsprüfungen und denselben Audit-Trail wie die REST-API, und die unumkehrbaren (Swarm auflösen, App entfernen) verlangen eine ausdrückliche Namensbestätigung. OAuth für Drittanbieter-Clients steht noch auf der Roadmap.
+Es ist derselbe `POST /api/v1/mcp`-Endpunkt, dieselbe Authentifizierung per Personal Access Token, dieselben Scopes und dieselbe IP-Allowlist wie bei der darunterliegenden REST-API — keine separaten Zugangsdaten, und es werden nie entschlüsselte Secret-Werte an das Modell zurückgegeben. Der Katalog umfasst **83 Tools**: 46 nur lesende (darunter Fleet-Status, Health- und App-Listen-Übersichten in einem Aufruf sowie ein Datei-Browser für Volumes in einer Sandbox) plus 37 PAT-gescopte Mutate-/Ops-Tools (Deploy · einen wartenden Deploy abbrechen · Neustart · Live-Skalierung · Rollback · Env setzen · einen Server neu starten (Bestätigung per Tippen, danach verifiziert) · einen Cloud-Server beim Anbieter ein- und ausschalten, auch bei offline Agent (Bestätigung per Tippen) · Swarm bilden/erweitern · flottenweite Aktionen über einen Cluster · DNS-Einrichtung einer Domain mit einem Klick · der geführte Migrationslauf, standardmäßig als Dry-Run). Jedes Mutate-Tool nutzt exakt dieselben Team-Berechtigungsprüfungen und denselben Audit-Trail wie die REST-API, und die unumkehrbaren (Swarm auflösen, App entfernen) verlangen eine ausdrückliche Namensbestätigung. OAuth für Drittanbieter-Clients steht noch auf der Roadmap.
 
 ## Was ist Tugra?
 
@@ -61,7 +61,7 @@ Tugra ist eine selbst hostbare Open-Core-Control-Plane zum Deployen, Überwachen
 ## Warum Tugra
 
 - **Flotte zuerst, nicht Einzelmaschine** — fassen Sie Server zu Clustern zusammen, bilden Sie darüber einen echten Docker Swarm und führen Sie mit einem einzigen Bulk-Operations-Aufruf einen Befehl auf Ihrer gesamten Flotte aus, statt sich per SSH auf jeder einzelnen Maschine einzuloggen.
-- **Auch agentennativ** — ein integrierter MCP-Server stellt 82 Tools bereit (lesende sowie schreibende und Flotten-Tools mit PAT-Scope) über `POST /api/v1/mcp`, abgesichert durch dieselben Personal Access Tokens wie die REST API.
+- **Auch agentennativ** — ein integrierter MCP-Server stellt 83 Tools bereit (lesende sowie schreibende und Flotten-Tools mit PAT-Scope) über `POST /api/v1/mcp`, abgesichert durch dieselben Personal Access Tokens wie die REST API.
 - **9 Datenbank-Engines, ein Workflow** — PostgreSQL, MySQL, MariaDB, MongoDB, Redis, KeyDB, Dragonfly, ClickHouse und LibSQL, alle auf dieselbe Weise bereitgestellt; acht davon haben integrierte logische Dump-/Restore-Backups (LibSQL, das kein Dump-Tool hat, wird nur durch dateibasierte Volume-Backups abgedeckt — stoppen Sie die App zuvor, um eine konsistente Kopie zu erhalten).
 - **Echtes TLS, echte Wildcards** — automatische Let's-Encrypt-Zertifikate pro App über Traefik, dazu DNS-01-Wildcard-Zertifikate (`*.yourdomain.com`) für Cluster-/Swarm-Ingress — nicht nur HTTP-01 für einzelne Domains.
 - **Offsite-Backups** — geplante Dumps auf lokalen Speicher oder S3-kompatiblen Objektspeicher (S3/R2/MinIO), optional verschlüsselt (gpg AES-256), mit Restore per Klick; geplante **Restore-Verify-Übungen** belegen, dass sich ein Backup tatsächlich wiederherstellen lässt, und PostgreSQL bietet **Point-in-Time-Recovery** (WAL-Shipping + Base-Backups, Restore auf jede beliebige Sekunde direkt im Panel).
@@ -106,7 +106,7 @@ Ein direkter Vergleich mit den selbst hostbaren PaaS-Tools, die tatsächlich eva
 | Teams / RBAC | ✅ | ✅ | ✅ | ~⁷ | — | — |
 | SSO / OIDC | ✅ (Pro)⁸ | ✅ | ✅ | ~⁷ | — | — |
 | Audit-Log | ✅ | ✅ | ✅ | ~⁷ | — | — |
-| MCP / Agentensteuerung | ✅ 82 tools⁵ | ✅ | ✅ | ~⁷ | — | ~² |
+| MCP / Agentensteuerung | ✅ 83 tools⁵ | ✅ | ✅ | ~⁷ | — | ~² |
 | **Vertrauen & Lizenz** | | | | | | |
 | Nutzungsstatistik | Anonym, Opt-out (nur Zähler) | n/a | n/a | n/a | n/a | n/a |
 | Migration zu Tugra (Import aus Coolify) | ✅⁹ | — | — | — | — | — |
@@ -200,7 +200,7 @@ Live-Logs, Metriken und das Terminal werden per WebSocket gestreamt. Die vollst�
 - [x] Live-Metriken, Build-Logs & Web-Terminal (WebSocket-Streams; das Terminal ist per Capability abgesichert und standardmäßig deaktiviert)
 - [x] Datenbanken (9 Engines) mit Backups & Restore (lokal + S3/R2 offsite)
 - [x] Multi-Server-Cluster + Aufbau von Docker Swarm, Bulk-Operationen über die Flotte
-- [x] Nativer MCP-Server — 82 Tools (lesende sowie schreibende und Flotten-Tools mit PAT-Scope) + geführte Prompts
+- [x] Nativer MCP-Server — 83 Tools (lesende sowie schreibende und Flotten-Tools mit PAT-Scope) + geführte Prompts
 - [x] App Store — 280+ Ein-Klick-Vorlagen + Home-Mode-Launcher
 - [x] Dateimanager für App-Volumes — durchsuchen, herunterladen, hochladen, bearbeiten, umbenennen, Berechtigungen ändern und löschen (Schreibzugriff ist eine optionale Server-Capability; Web-UI, dazu MCP `list_files` zum Lesen)
 - [x] Preview-Deployments (pro Pull Request)

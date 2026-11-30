@@ -1243,6 +1243,30 @@ export class Box implements InPlaceWorld {
     this.events.push(`app-env:${appId}:${Object.keys(vars).sort().join(",")}`);
     return "set";
   }
+  /** The ops the import's env remap was applied again for, and whether it fails. The fake rewrites the Coolify uuid of each database of the box to its Tugra host in every app record (the host-only change the real remap makes). */
+  remapCalls: string[] = [];
+  failRemap = false;
+  /** What the remap's undo puts back per app (the value each rewritten variable had when the remap was applied: the wrong one too), before `between` runs. */
+  remapPrior = new Map<string, Record<string, string>>();
+  async reapplyEnvRemap(_u: string, opId: string, between?: () => Promise<void>): Promise<"applied" | "nothing" | "failed"> {
+    this.remapCalls.push(opId);
+    for (const [appId, prior] of this.remapPrior) this.appEnv.set(appId, { ...(this.appEnv.get(appId) ?? {}), ...prior });
+    await between?.();
+    if (this.failRemap) return "failed";
+    let n = 0;
+    for (const rec of this.appEnv.values()) {
+      for (const k of Object.keys(rec)) {
+        for (const d of this.dbs) {
+          const uuid = d.itemRef.split(":")[2];
+          if (uuid && rec[k].includes(uuid)) {
+            rec[k] = rec[k].replaceAll(uuid, dbContainerName({ id: d.dbId }));
+            n += 1;
+          }
+        }
+      }
+    }
+    return n > 0 ? "applied" : "nothing";
+  }
   async appMentions(appId: string, needles: readonly string[] = []): Promise<boolean | null> {
     if (this.mentionsUnreadable.has(appId)) return null;
     const values = this.mentionsOf.get(appId);

@@ -242,6 +242,8 @@ export const TAKEOVER_ISSUES = [
   // an app's container must run exactly like Coolify's (command, settings, env, mounts, names): Coolify's could not be read, or Tugra's runs differently
   "app_runtime_unreadable",
   "app_runtime_differs",
+  // an app's environment holds the host of another project's resource (another Coolify resource that is not part of this move): it is never kept or carried, the owner repairs it (names only)
+  "env_foreign_host",
   // services (every container of a Coolify compose service is mapped to a Tugra container on the same image, data reused in place)
   "service_member_unmapped",
   "service_member_absent",
@@ -518,6 +520,64 @@ export interface RunInPlaceView {
   coolifySide?: TakeoverCoolifySideView;
   /** What the hub is doing on the box right now (see {@link TakeoverView.phase}); null when nothing runs. Absent on an older hub. */
   phase?: TakeoverPhaseView | null;
+}
+
+// ── environment integrity (names only, never a value) ──────────────────────────────────────────────
+
+/**
+ * How a variable of an imported app that differs from the same variable of the app's own Coolify container is classified:
+ *  - `expected`: Tugra's value names the app's own Tugra resource (the env remap rewrote a database or service host),
+ *  - `carried_missing`: the Tugra record lacks it; the takeover carries it from Coolify's container,
+ *  - `foreign`: it equals another app's value on the same server, or it names a resource of another project (another Coolify uuid, another Tugra resource),
+ *  - `other`: it differs for no known reason.
+ */
+export const ENV_INTEGRITY_CLASSES = ["expected", "carried_missing", "foreign", "other"] as const;
+export type EnvIntegrityClass = (typeof ENV_INTEGRITY_CLASSES)[number];
+
+export interface EnvIntegrityKey {
+  name: string;
+  class: EnvIntegrityClass;
+}
+
+/** One imported app: `ok` = nothing differs, `differs` = names listed, `unreadable` = Coolify's container or Tugra's record could not be read (never taken as a pass). */
+export interface EnvIntegrityApp {
+  itemRef: string;
+  name: string;
+  appId?: string;
+  state: "ok" | "differs" | "unreadable";
+  keys: EnvIntegrityKey[];
+}
+
+export interface EnvIntegrityReport {
+  serverId: string;
+  serverName: string;
+  takeoverId: string | null;
+  /** The server has no takeover to compare against (nothing was planned yet). */
+  none?: boolean;
+  readAt: string;
+  apps: EnvIntegrityApp[];
+  /** Counts over the apps: how many keys are foreign / other, and how many apps could not be read. */
+  foreign: number;
+  other: number;
+  unreadable: number;
+}
+
+/** The integrity of every server of a campaign (in-place runs): the servers that have no takeover are listed apart. */
+export interface EnvIntegrityCampaignReport {
+  campaignId: string;
+  servers: EnvIntegrityReport[];
+  foreign: number;
+  other: number;
+  unreadable: number;
+}
+
+/** What repairing one app's environment did: the names set back to the app's own Coolify container, and the check read again afterwards. */
+export interface EnvRepairResult {
+  itemRef: string;
+  name: string;
+  repaired: string[];
+  /** The check of the app after the repair: `ok` or the names still differing. */
+  after: EnvIntegrityApp;
 }
 
 // ── cleanup and completeness (lane G) ──────────────────────────────────────────────────────────────

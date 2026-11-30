@@ -1241,6 +1241,17 @@ export const MCP_TOOLS: McpTool[] = [
     execute: async (d, userId, a) => d.coolifyMove.campaignStatus(userId, reqId(a, "teamId"), a.id === undefined ? undefined : reqId(a, "id")),
   },
   {
+    name: "env_integrity",
+    description:
+      "Environment integrity of the apps imported from Coolify: each app's variables compared (by salted hash, in memory) with the same variables of its own Coolify container, and every variable that differs classified as expected (remapped to the app's own Tugra resource), carried-missing (the takeover brings it), foreign (equals another app's value on the same server, or names another project's resource) or other. Names and classes only, never a value. Args: serverId (one server) or campaignId (every in-place server of a campaign), not both. Team owner or admin. Read-only on the servers; repairing stays in the panel.",
+    scope: "read",
+    inputSchema: { type: "object", properties: { serverId: { type: "string" }, campaignId: { type: "string" } } },
+    execute: async (d, userId, a) => {
+      if ((a.serverId === undefined) === (a.campaignId === undefined)) throw new Error("invalid arguments: give serverId or campaignId");
+      return d.coolifyMove.envIntegrity(userId, a.serverId === undefined ? { campaignId: reqId(a, "campaignId") } : { serverId: reqId(a, "serverId") });
+    },
+  },
+  {
     name: "coolify_cleanup_status",
     description:
       "The newest Coolify cleanup checklist of one server (null when none was made): Coolify's items compared one by one with their Tugra counterparts (missing refs, unreadable rows), the leftovers found (names and sizes, with why one is kept), and whether the checklist is complete. Never a value or key. Args: serverId. Team owner or admin. Read-only; it does not check the server, to check or remove use the panel.",

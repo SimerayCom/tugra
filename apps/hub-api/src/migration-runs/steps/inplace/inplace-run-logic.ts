@@ -68,6 +68,7 @@ export const INPLACE_RUN_CODES = [
   "verify.inplace-app-runtime-same",
   "verify.inplace-app-runtime-differs",
   "verify.inplace-app-runtime-unreadable",
+  "verify.inplace-env-foreign-host",
   "verify.inplace-app-rebuild-runtime",
   "verify.inplace-service-runtime",
   "verify.inplace-service-runtime-same",
@@ -109,6 +110,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-proxy-unread",
   "cutover.inplace-source-changed",
   "cutover.inplace-app-runtime",
+  "cutover.inplace-env-foreign-host",
   "cutover.inplace-service-env",
   "cutover.inplace-proxy-changed",
   "cutover.inplace-carry-session",
@@ -218,6 +220,11 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_app_runtime") {
     const b = body as { app?: unknown; flags?: unknown };
     return { code: "cutover.inplace-app-runtime", params: { app: typeof b.app === "string" ? b.app.slice(0, 80) : "", flags: typeof b.flags === "string" && b.flags ? b.flags.slice(0, 200) : "-" }, retryable: true };
+  }
+  // an app's environment names another project's resource (names only): nothing was stopped, the owner repairs the variables and the retry tests again
+  if (status === 409 && raw === "takeover_env_foreign_host") {
+    const b = body as { app?: unknown; flags?: unknown };
+    return { code: "cutover.inplace-env-foreign-host", params: { app: typeof b.app === "string" ? b.app.slice(0, 80) : "", flags: typeof b.flags === "string" && b.flags ? b.flags.slice(0, 200) : "-" }, retryable: true };
   }
   // a service would not start with the keys and passwords Coolify's containers run with (names only): refused before anything was stopped, the retry reads them again
   if (status === 409 && raw === "takeover_service_env") {
@@ -347,6 +354,11 @@ export function inPlaceSuite(state: RunTakeoverState | null): SuiteCheck[] {
       // and one whose command and settings could not be carried: the swap does not start either
       if (i.kind === "database" && issues.some((x) => DB_SPEC_ISSUES.has(x))) {
         out.push(mk("inplace-db-spec", i.itemRef, i.spec?.state === "differs" ? { status: "fail", code: "verify.inplace-db-spec-differs", params: { app: i.name, flags: (i.spec.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" } : { status: "fail", code: "verify.inplace-db-spec-unreadable", params: { app: i.name }, evidence: "hub-verified" }));
+        continue;
+      }
+      // an app whose environment names another project's resource is never left out by an acknowledgement: the owner repairs the variables (named), the swap does not start
+      if (i.kind !== "database" && i.kind !== "service" && issues.includes("env_foreign_host")) {
+        out.push(mk("inplace-app", i.itemRef, { status: "fail", code: "verify.inplace-env-foreign-host", params: { app: i.name, flags: (i.spec?.flags ?? []).join(", ") || "-" }, evidence: "hub-verified" }));
         continue;
       }
       // an app whose container would not run exactly like Coolify's: left out by name with what differs (a site that would lose its address, so the owner accepts it or fixes it)

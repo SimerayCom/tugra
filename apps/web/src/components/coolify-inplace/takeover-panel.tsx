@@ -12,22 +12,13 @@ import { Modal } from "../modal";
 import { TypedConfirmField } from "../typed-confirm-field";
 import { useToast } from "../toast";
 import { CoolifySide } from "./coolify-side";
+import { EnvIntegrityPanel } from "./env-integrity";
+import { takeoverErrorText } from "./takeover-error";
 import { exactImageText } from "./exact-image-text";
 
 type T = ReturnType<typeof useT>;
 
-/** A localized line for a failed call: the hub's stable code when the web knows it, else a generic one. Never the response text. */
-export function takeoverErrorText(t: T, e: unknown): string {
-  if (e instanceof ApiError) {
-    const keys = [e.code, e.message].filter((x): x is string => !!x).map((c) => `coolifyInPlace.error.${c.replaceAll("-", "_")}`);
-    for (const k of keys) {
-      const text = t(k);
-      if (text !== k) return text;
-    }
-    if (e.status === 403) return t("coolifyInPlace.error.forbidden");
-  }
-  return t("coolifyInPlace.error.generic");
-}
+export { takeoverErrorText } from "./takeover-error";
 
 const CERT_TONE: Record<TakeoverCertState, "muted" | "warn" | "ok" | "danger"> = { pending: "muted", fallback: "warn", issued: "ok", failed: "danger", kept: "ok" };
 const CHECK_TONE = { pending: "muted", ok: "ok", failed: "danger" } as const;
@@ -97,6 +88,7 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
   const label = (a: TakeoverAction): string => t(`coolifyInPlace.action.${a}`);
 
   return (
+    <>
     <SectionCard title={t("coolifyInPlace.title")} desc={t("coolifyInPlace.subtitle")} style={{ padding: 20, marginBottom: 0 }}>
       {q.isLoading && <Spinner />}
       {q.isError && <p role="alert" style={{ color: "var(--c-r)", fontSize: 13 }}>{t("coolifyInPlace.error.generic")}</p>}
@@ -207,6 +199,12 @@ export function TakeoverPanel({ serverId, serverName, opId }: { serverId: string
         </Modal>
       )}
     </SectionCard>
+    {view && !isReversed(view) && (
+      <div style={{ marginTop: 16 }}>
+        <EnvIntegrityPanel serverId={serverId} />
+      </div>
+    )}
+    </>
   );
 }
 
