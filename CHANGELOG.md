@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **An in-place takeover runs every app, database and service on the exact image Coolify's container runs.** When the tag on the server has moved to a newer image, or the image has no registry digest, Tugra keeps the container's own image under a local tag, so a search index or database is never opened by a newer version than the one that wrote it. The page names it, and the app, database and service compares check the image itself, not only its name.
+- **Images a takeover runs on are kept on the server.** Like the volumes, they are pinned so no cleanup can delete them, and the pins go with the give-back.
+- **A deploy uses the image already on the server when a registry no longer serves it** (MinIO's images, for example). A pulled image is still refreshed as before; an image that is neither downloadable nor on the server stops the deploy with a sentence that says so. Database and point-in-time restore images follow the same rule.
+- Removing an app's images never forces the removal of an image another container or a pin still uses.
+- The agent image takes its pinned MinIO client from this repository's byte-identical mirror when the upstream download fails.
+
+
 ## [0.1.0-beta.48] - 2026-11-30
 
 - **Push-to-deploy comes back on after an in-place switch.** The push-to-deploy the import held (and the one an earlier run held for a reused import) is switched back on in Tugra once the takeover is verified, and off again if the server is given back, so a push deploys on exactly one side.
