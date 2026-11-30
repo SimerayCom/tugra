@@ -1142,7 +1142,8 @@ describe("deploy-script", () => {
   });
 
   it("deploy (build=true): no image-existence guard — the image is built/pulled in-script", () => {
-    expect(buildRunScript(base, "v1", true)).not.toContain("docker image inspect");
+    // the pull step may look for the upstream image (image-fallback), but the rollback guard on the versioned tag is not there
+    expect(buildRunScript(base, "v1", true)).not.toContain("docker image inspect tugra_abc");
   });
 
   it("force deploy (noCache) adds --no-cache to Dockerfile builds only when requested", () => {
@@ -2579,7 +2580,7 @@ describe("container ops + networking", () => {
   const dom: AppSpec = { ...withEnv, domain: "x.com" };
   const rollingOpts = { probe: { kind: "httpExternal" as const, port: 80, path: "/" }, ...gate };
 
-  describe("byte-identity matrix (golden values captured from the pre-change builders)", () => {
+  describe("byte-identity matrix (golden values; the scripts that pull an IMAGE were regenerated when the pull gained its local fallback)", () => {
     it("domain app run line is unchanged", () => {
       expect(runLine(buildRunScript(dom, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --env-file /etc/tugra/env/abc.env --network tugra-proxy --label 'traefik.enable=true' --label 'traefik.http.routers.tugra_abc.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc.entrypoints=websecure' --label 'traefik.http.routers.tugra_abc.tls.certresolver=le' --label 'traefik.http.services.tugra_abc.loadbalancer.server.port=80' --label 'traefik.http.routers.tugra_abc-web.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc-web.entrypoints=web' --label 'traefik.http.routers.tugra_abc-web.middlewares=tugra_abc-redirect' --label 'traefik.http.middlewares.tugra_abc-redirect.redirectscheme.scheme=https' --label 'traefik.docker.network=tugra-proxy' 'tugra_abc:v1'");
     });
@@ -2594,16 +2595,16 @@ describe("container ops + networking", () => {
     });
     it("whole swap scripts are unchanged when every new field is unset/null/0", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
-      expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("28f196c571155e8c8b916c5d0673529666fa359c8cbaab0071e776f94b7ccfe1");
-      expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("c509ecc91b9514aea4799261efcc584f65b9899b4947c1085e1cf70a8ea2bd98");
-      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("47f047fd5cf634a6553425e356230bf642dae40d9d2574bdf9e05290c0ea3b6f");
+      expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("5be507e30b317b547e1ad336246fd618d8eabf903971511c778811b7b3db3f90");
+      expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6ad066fd43211f38ad1e00497c430454efadd685bf49b4940ef436a3a2e6e9fc");
+      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("1b217b3f4366be7fe8b81fc9041e4f5b4509cfe689dc33bf763c7e6ed3558cc5");
       expect(
         sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
-      ).toBe("1dba91f7fe8844a4ff74fa108eb05f56da24a8ee624336761a0bd4bfd10825fc");
+      ).toBe("20e58797bd3eff63567850bd8542bb25cf340329d5826f9cd50647ac4319b0f8");
       expect(
         sha(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
-      ).toBe("b0368331d6cd6a95a1f6d642dfedfdf44a8ed8ad9decd41c9cee694b611ee2b1");
-      expect(sha(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("0fad3ec7600ac783a3e75d09961669daa9d41755e54f476f5356b98a6e8007a3");
+      ).toBe("1c257250893b5f6cbaaf65548984b65b093b062e59733ba97b862eeba2a10055");
+      expect(sha(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("0a9c42f555a2cf0c14f6ef8bca38ab6f386be1a26f3272a683223ab2cad38bde");
     });
   });
 

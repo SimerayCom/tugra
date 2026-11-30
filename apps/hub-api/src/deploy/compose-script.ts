@@ -25,6 +25,7 @@ import {
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
+import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
 
 /** A named volume declared in a compose app's docker-compose.yml. `dockerName` is the real docker
@@ -342,7 +343,10 @@ function mountFp(s: string): string {
  * and files are the source of truth). No `--remove-orphans`: services the files no longer declare are the user's to remove.
  */
 function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean): string {
-  return ["set -e", ...ADOPT_IMAGE_PRELUDE, adoptedComposeCmd(a, `--progress plain up -d${noCache ? " --pull always" : ""}`), adoptedComposeCmd(a, "ps")].join("\n");
+  const up = noCache
+    ? [...composeRefreshSteps(adoptedComposeCmd(a, "config --images")), composeUpGuard(adoptedComposeCmd(a, "--progress plain up -d $TUGRA_PULL"))]
+    : [adoptedComposeCmd(a, "--progress plain up -d")];
+  return ["set -e", ...ADOPT_IMAGE_PRELUDE, ...up, adoptedComposeCmd(a, "ps")].join("\n");
 }
 
 export function buildComposeUpScript(app: AppSpec, noCache = false): string {
@@ -411,10 +415,14 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const hooks = composeHookPlan(app, app.composeFile ?? "");
   const hookOpts = { proj, files: `-f ${file} ${overrideArg}`, envArg, prefix: mlPrefix(plan.shell), noCache };
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server
+  // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
+  if (noCache) lines.push(...composeRefreshSteps(`${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config --images`));
+  const upCmd = `${mlPrefix(plan.shell)}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.
-    `${mlPrefix(plan.shell)}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "--pull always " : ""}--remove-orphans`,
+    noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),
     // `ps` interpolates the same config as `up`, so it carries the same prefix (a `${VAR:?}` or a flagged value in a
     // port / image would otherwise fail the final step of an otherwise successful deploy).

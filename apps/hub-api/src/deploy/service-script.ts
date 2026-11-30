@@ -14,6 +14,7 @@
  *    — an accepted Docker-Swarm trade-off, same as `--with-registry-auth`.)
  *  - Swarm resolves+pins every task to a digest; we capture it via `service inspect` for byte-exact rollback.
  */
+import { pullOrLocalSteps } from "./image-fallback";
 import { customContainerLabelFlags, assertSafeCustomLabels } from "./custom-labels";
 import { RegistryAuth, containerName, registryLoginPrelude, registryLogoutSteps, envFileB64, envFilePath, ENV_DIR } from "./deploy-script";
 
@@ -463,7 +464,7 @@ export function buildInspectEntrypointScript(ref: string, auth?: RegistryAuth | 
   return [
     "set -e",
     ...registryLoginPrelude(auth),
-    `docker pull -q ${q}`,
+    ...pullOrLocalSteps(ref, { quiet: true }),
     ...registryLogoutSteps(auth),
     `echo "TUGRA_ENTRYPOINT=$(docker inspect ${q} --format '{{json .Config.Entrypoint}}')"`,
     `echo "TUGRA_CMD=$(docker inspect ${q} --format '{{json .Config.Cmd}}')"`,

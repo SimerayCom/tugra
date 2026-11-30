@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
 import { injectableBuildArgs, looksSensitiveKey } from "./build-args";
@@ -1081,7 +1082,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
   if (app.registryPull) {
     return [
       ...registryLoginPrelude(app.registryPull.auth),
-      `docker pull ${shq(app.registryPull.ref)}`,
+      ...pullOrLocalSteps(app.registryPull.ref),
       `docker tag ${shq(app.registryPull.ref)} ${tag}`,
       ...registryLogoutSteps(app.registryPull.auth),
     ];
@@ -1263,7 +1264,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     ...registryLoginPrelude(app.registryAuth),
     // `-q` keeps the pull output to a single line so the TUGRA_DIGEST marker below can never be pushed
     // past the agent's 64KB head-capped output buffer by a large multi-layer image's progress noise.
-    `docker pull -q ${shq(imageRef(app))}`,
+    ...pullOrLocalSteps(imageRef(app), { quiet: true }),
     // Record the immutable upstream digest of what we just pulled (provenance + byte-exact rollback).
     // Best-effort + set-e-safe: a locally-loaded image with no RepoDigests just emits nothing.
     `TUGRA_D=$(docker inspect --format '{{index .RepoDigests 0}}' ${shq(imageRef(app))} 2>/dev/null || true)`,

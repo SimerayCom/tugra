@@ -47,7 +47,9 @@ describe("compose-script", () => {
   });
 
   it("force deploy (noCache) re-pulls images with --pull always", () => {
-    expect(buildComposeUpScript(base, true)).toContain("up -d --pull always --remove-orphans");
+    const forced = buildComposeUpScript(base, true);
+    expect(forced).toContain("up -d $TUGRA_PULL --remove-orphans");
+    expect(forced).toContain('TUGRA_PULL="--pull always"');
     expect(buildComposeUpScript(base, false)).toContain("up -d --remove-orphans");
     expect(buildComposeUpScript(base, false)).not.toContain("--pull always");
   });

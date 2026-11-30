@@ -82,7 +82,9 @@ describe("buildComposeGitUpScript", () => {
   });
 
   it("force (noCache) adds --pull always --no-cache", () => {
-    expect(buildComposeGitUpScript(base, sha, true)).toContain("up -d --build --pull always --no-cache --force-recreate --remove-orphans");
+    const forced = buildComposeGitUpScript(base, sha, true);
+    expect(forced).toContain("up -d --build $TUGRA_PULL --no-cache --force-recreate --remove-orphans");
+    expect(forced).toContain('TUGRA_PULL="--pull always"');
     expect(s).not.toContain("--no-cache");
   });
 
