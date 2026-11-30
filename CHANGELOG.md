@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Every imported variable is read from its own row.** Coolify copies variable rows with the same id when an app is cloned, so two apps could share one; the agent now answers a variable by its row and owner, and the hub never takes a value by the shared id. An agent too old for this stops the read by name instead of guessing.
+- **An app never keeps another app's connection.** A value Tugra rewrote is kept only when it points at the app's own database or service; one that names another app's resource stops the test by name, and again before the switch.
+- **Variable integrity check and repair.** The test compares every variable of every app with its own Coolify container (by fingerprint, values are never shown) and names the ones that differ; a repair writes the app's own values back. Also available as a read-only MCP tool.
+- A server-level shared variable reference is shown as unresolved instead of being copied as text.
+
+
 ## [0.1.0-beta.50] - 2026-11-30
 
 - **A database's health check is carried exactly as docker runs it.** A check written as several strings (`["CMD-SHELL","redis-cli","ping"]`, as Coolify writes Redis's) runs only its first string, the rest are shell parameters; Tugra's copy now runs that same call and compares it the same way, so the test finds such a difference instead of the switch.
