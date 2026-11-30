@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
+import { AGENT_FEATURE_COOLIFY_ENV_ROW } from "@tugra/shared";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { buildAgentReadScript } from "../coolify-takeover/coolify-agent-sql";
 import { buildDeployLogScript, DEPLOY_LOG_BATCH, parseDeployLogs } from "../coolify-takeover/coolify-deploy-logs";
@@ -17,6 +18,11 @@ const MAX_OUTPUT_BYTES = 96 * 1024 * 1024;
 @Injectable()
 export class AgentCoolifyReader implements AgentReadPort {
   constructor(private readonly agentWs: AgentWsServer) {}
+
+  /** Does the connected agent answer variables by row id and owner? False for an older agent and when it is offline. */
+  supportsEnvRowRefs(agentServerId: string): boolean {
+    return this.agentWs.agentSupports(agentServerId, AGENT_FEATURE_COOLIFY_ENV_ROW);
+  }
 
   async read(agentServerId: string): Promise<AgentRead> {
     if (!this.agentWs.isOnline(agentServerId)) throw new ConflictException({ code: "agent_offline", message: "The agent on the Coolify server is offline" });

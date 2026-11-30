@@ -97,6 +97,12 @@ const REF_RE = /^[a-z0-9_]{1,20}:[A-Za-z0-9_-]{1,64}$/;
 export interface AgentViewOptions {
   /** The Coolify team whose settings (notifications, shared variables, tags, members, S3) the settings routes answer. Default: the only team that has projects. */
   teamRef?: string;
+  /**
+   * The agent answers variables by row id AND owner (`env_row:<id>-<owner model>-<owner id>`, `shared_env_row:<id>-<scope type>-<scope id>`; the
+   * agent feature `coolify_env_row_v1`). Without it a variable can only be asked for by its uuid, which Coolify's clone copies to the clone's
+   * rows: see {@link AgentView.envRefsAmbiguous}.
+   */
+  envRowRefs?: boolean;
 }
 
 export interface AgentView {
@@ -108,6 +114,12 @@ export interface AgentView {
   route(path: string, overlay?: SecretOverlay, sensitive?: boolean): unknown;
   /** The `kind:id` refs of the secrets this Coolify holds, per consent class: what the sealed read has to ask for. */
   secretRefs(): SecretRefPlan;
+  /**
+   * True when variables would have to be asked for by uuid (the agent has no row refs) and a uuid that a variable this import would read
+   * is on more than one row of Coolify's table (a clone keeps the uuid). A lookup by uuid then returns rows of several owners and cannot say
+   * which is whose, so the variables must not be read through that agent. Never true with row refs, and never true for a clean Coolify.
+   */
+  envRefsAmbiguous(): boolean;
   /**
    * The refs the PLAN needs sealed text for, and nothing else: the compose text of compose-based apps and of services (the plan reads
    * `docker_compose_raw` only). No Dockerfile-only or labels-only app, no config-file content, no variable, no database setting.
@@ -300,10 +312,52 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   const needsTeamChoice = !currentTeamId && teamsInPlan.size > 1;
 
   const sharedRows = rows("shared_vars");
-  const sharedUuid = new Map<string, string>(); // `${type}:${scopeId}:${key}` -> row uuid
+  const sharedScopeId = (v: Row): string => (v.type === "team" ? key(v.team_id) : v.type === "project" ? key(v.project_id) : v.type === "environment" ? key(v.environment_id) : "");
+
+  // ── how a variable is named for the sealed read ──────────────────────────────────────────────────
+  // By its row id AND its owner when the agent can verify both; otherwise by its uuid, which is only safe while no other row holds it
+  // (Coolify's clone copies a variable's uuid, so a clone's rows share it with the original's).
+  const ID_RE = /^[0-9]{1,18}$/;
+  const OWNER_MODEL_RE = /^[a-z0-9]{1,40}$/;
+  const SCOPE_TYPES = new Set(["team", "project", "environment"]);
+  const repeatedUuids = (list: Row[]): Set<string> => {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const r of list) if (typeof r.uuid === "string") (seen.has(r.uuid) ? repeated : seen).add(r.uuid);
+    return repeated;
+  };
+  const envRowsAll = rows("env_vars");
+  // every row counts, a preview or valueless one too: a lookup by uuid returns all of them
+  const envRepeated = repeatedUuids(envRowsAll);
+  const sharedRepeated = repeatedUuids(sharedRows);
+  const envRefOf = (e: Row): string => {
+    if (opts.envRowRefs) {
+      const model = kindOf(e.resourceable_type);
+      return ID_RE.test(key(e.id)) && OWNER_MODEL_RE.test(model) && ID_RE.test(key(e.resourceable_id)) ? `env_row:${key(e.id)}-${model}-${key(e.resourceable_id)}` : "";
+    }
+    return typeof e.uuid === "string" ? `env:${e.uuid}` : "";
+  };
+  const sharedRefOf = (v: Row): string => {
+    if (opts.envRowRefs) {
+      const type = str(v.type) ?? "";
+      const scope = sharedScopeId(v);
+      return ID_RE.test(key(v.id)) && SCOPE_TYPES.has(type) && ID_RE.test(scope) ? `shared_env_row:${key(v.id)}-${type}-${scope}` : "";
+    }
+    return typeof v.uuid === "string" ? `shared_env:${v.uuid}` : "";
+  };
+  /** The variable rows the import asks values for (a preview row's value is never read). */
+  const askedEnvRows = (): Row[] => envRowsAll.filter((e) => e.is_preview !== true && e.value_present === true);
+  const askedSharedRows = (): Row[] => sharedRows.filter((v) => v.value_present === true);
+  /** By uuid only, a repeated uuid names rows of several owners: such a row is never asked for. */
+  const askable = (ref: string, uuid: unknown, repeated: Set<string>): boolean => ref !== "" && (opts.envRowRefs === true || typeof uuid !== "string" || !repeated.has(uuid));
+  const envRefsAmbiguous = (): boolean =>
+    opts.envRowRefs !== true && (askedEnvRows().some((e) => typeof e.uuid === "string" && envRepeated.has(e.uuid)) || askedSharedRows().some((v) => typeof v.uuid === "string" && sharedRepeated.has(v.uuid)));
+
+  const sharedRefByKey = new Map<string, string>(); // `${type}:${scopeId}:${key}` -> the variable's sealed ref
   for (const v of sharedRows) {
-    const scopeId = v.type === "team" ? key(v.team_id) : v.type === "project" ? key(v.project_id) : v.type === "environment" ? key(v.environment_id) : "";
-    if (typeof v.uuid === "string" && typeof v.key === "string" && scopeId) sharedUuid.set(`${String(v.type)}:${scopeId}:${v.key}`, v.uuid);
+    const scopeId = sharedScopeId(v);
+    const ref = sharedRefOf(v);
+    if (ref && typeof v.key === "string" && scopeId) sharedRefByKey.set(`${String(v.type)}:${scopeId}:${v.key}`, ref);
   }
   const projectOfEnvironment = new Map<string, string>();
   const environmentName = new Map<string, string>();
@@ -320,8 +374,8 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     const scopeOf: Record<string, string> = { team: teamOfProject.get(projectId) ?? "", project: projectId, environment: key(environmentId) };
     let all = true;
     const out = value.replace(SHARED_REF_RE, (whole, scope: string, name: string) => {
-      const uuid = scopeOf[scope] ? sharedUuid.get(`${scope}:${scopeOf[scope]}:${name}`) : undefined;
-      const v = uuid ? overlay.get(`shared_env:${uuid}`, "value") : undefined;
+      const ref = scopeOf[scope] ? sharedRefByKey.get(`${scope}:${scopeOf[scope]}:${name}`) : undefined;
+      const v = ref ? overlay.get(ref, "value") : undefined;
       if (v === undefined) {
         all = false;
         return whole;
@@ -334,7 +388,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     sharedRows
       .filter((v) => v.type === type && key(type === "team" ? v.team_id : type === "project" ? v.project_id : v.environment_id) === scopeId)
       .map((v) => {
-        const ref = typeof v.uuid === "string" ? `shared_env:${v.uuid}` : "";
+        const ref = sharedRefOf(v);
         const value = ref ? overlay.get(ref, "value") : undefined;
         return { key: v.key, is_preview: false, is_shown_once: v.is_shown_once === true, is_multiline: v.is_multiline === true, is_literal: v.is_literal === true, ...(value !== undefined ? { value } : {}) };
       });
@@ -388,7 +442,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   // ── the paths that carry values (sensitive mode only) ────────────────────────────────────────────
   const envRowWithValue = (e: Row, environmentId: unknown, overlay: SecretOverlay): Record<string, unknown> => {
     const base = envRow(e);
-    const ref = typeof e.uuid === "string" ? `env:${e.uuid}` : "";
+    const ref = envRefOf(e);
     const v = ref ? overlay.get(ref, "value") : undefined;
     if (v !== undefined) {
       const real = e.is_literal === true ? undefined : expandShared(v, environmentId, overlay);
@@ -658,7 +712,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   let presentSets: { env: Set<string>; files: Set<string> } | undefined;
   const presentRefs = (): { env: Set<string>; files: Set<string> } =>
     (presentSets ??= {
-      env: new Set(rows("env_vars").filter((e) => e.is_preview !== true && e.value_present === true && typeof e.uuid === "string").map((e) => `env:${e.uuid}`)),
+      env: new Set(askedEnvRows().map(envRefOf).filter((r) => r !== "")),
       files: new Set(rows("file_volumes").filter((v) => kindOf(v.resource_type) === "service" && v.content_present === true && v.id !== undefined).map((v) => `file_volume:${key(v.id)}`)),
     });
   const presenceOverlay: SecretOverlay = {
@@ -693,8 +747,9 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     const hookedApps = rows("applications").filter((a) => COOLIFY_WEBHOOK_SECRET_COLUMNS.some((c) => a[`${c}_present`] === true) && typeof a.uuid === "string");
     const textServices = rows("services").filter((x) => x.docker_compose_raw_present === true);
     return {
-      env: uniq(rows("env_vars").filter((e) => e.is_preview !== true && e.value_present === true && typeof e.uuid === "string").map((e) => `env:${e.uuid}`)),
-      shared_env: uniq(sharedRows.filter((v) => v.value_present === true && typeof v.uuid === "string").map((v) => `shared_env:${v.uuid}`)),
+      // a variable is named by its row id and owner; by uuid only while no other row holds that uuid (see envRefsAmbiguous)
+      env: uniq(askedEnvRows().filter((e) => askable(envRefOf(e), e.uuid, envRepeated)).map(envRefOf)),
+      shared_env: uniq(askedSharedRows().filter((v) => askable(sharedRefOf(v), v.uuid, sharedRepeated)).map(sharedRefOf)),
       service_compose: uniq([
         ...textApps.filter((a) => typeof a.uuid === "string").map((a) => `application:${a.uuid}`),
         ...textServices.filter((x) => typeof x.uuid === "string").map((x) => `service:${x.uuid}`),
@@ -712,7 +767,7 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
     };
   };
 
-  return { route, secretRefs, planRefs, presence: () => presenceOverlay, deployKeyRefOf, currentTeam, needsTeamChoice, versionText: () => imageVersion(read.image), meta, teams, warnings };
+  return { route, secretRefs, envRefsAmbiguous, planRefs, presence: () => presenceOverlay, deployKeyRefOf, currentTeam, needsTeamChoice, versionText: () => imageVersion(read.image), meta, teams, warnings };
 }
 
 /** The version token of an image reference (`ghcr.io/coollabsio/coolify:4.0.0-beta.463` -> `4.0.0-beta.463`). */

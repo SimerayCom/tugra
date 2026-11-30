@@ -128,7 +128,7 @@ const REPLACED: SectionSpec[] = [
   {
     name: "env_vars",
     table: "environment_variables",
-    // `uuid` names the row for the sealed read (ref `env:<uuid>`); it is an id, not a secret.
+    // `id` and the owner (`resourceable_*`) name the row for the sealed read (ref `env_row:<id>-<owner model>-<owner id>`); `uuid` is kept for an agent that only knows uuid refs. Coolify's clone copies a uuid, so it is never the whole name. None of them is a secret.
     plain: ["id", "uuid", "key", "is_preview", "is_build_time", "is_buildtime", "is_runtime", "is_literal", "is_multiline", "is_shown_once", "resourceable_type", "resourceable_id"],
     present: ["value"],
     limit: 100000,

@@ -5,12 +5,24 @@ import { buildAgentReadScript } from "../coolify-takeover/coolify-agent-sql";
 const good = (extra = "") =>
   ["TUGRA_CFY_IMAGE ghcr.io/coollabsio/coolify:4.0.0-beta.463", "TUGRA_CFY_RO on", "TUGRA_CFY_ISO repeatable read", "TUGRA_CFY_BEGIN servers", '[{"id":0,"uuid":"s"}]', "TUGRA_CFY_END servers", "TUGRA_CFY_DONE", extra].join("\n");
 
+const features = new Set<string>();
+
 function make(send: jest.Mock, online = true) {
-  const ws = { isOnline: jest.fn(() => online), sendCommand: send };
+  const ws = { isOnline: jest.fn(() => online), sendCommand: send, agentSupports: jest.fn((_id: string, f: string) => f === "coolify_env_row_v1" && features.has(f)) };
   return { reader: new AgentCoolifyReader(ws as never), ws };
 }
 
 describe("AgentCoolifyReader", () => {
+  it("says an agent answers variables by row and owner only when it advertises coolify_env_row_v1", () => {
+    const { reader, ws } = make(jest.fn());
+    features.clear();
+    expect(reader.supportsEnvRowRefs("srv1")).toBe(false);
+    features.add("coolify_env_row_v1");
+    expect(reader.supportsEnvRowRefs("srv1")).toBe(true);
+    expect(ws.agentSupports).toHaveBeenCalledWith("srv1", "coolify_env_row_v1");
+    features.clear();
+  });
+
   it("runs the constant read script through the signed command channel with the database capability", async () => {
     const send = jest.fn(async () => ({ output: good() }));
     const { reader, ws } = make(send);

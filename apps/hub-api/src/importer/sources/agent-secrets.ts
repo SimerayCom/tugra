@@ -117,10 +117,27 @@ export class AgentSecretStore implements SecretOverlay {
     }
     const remaining = new Set(res.incomplete?.remainingRefs ?? []);
     for (const r of refs) if (!remaining.has(r)) asked.add(r);
+    // One value, one answer. A slot that comes back more than once (an agent that saw one key on two rows) is never resolved by taking the
+    // last, or the first, or by comparing: neither answer is kept and the key is unreadable (`ambiguous_ref`), so a value of another owner
+    // cannot stand in for this one.
+    const answers = new Map<string, number>();
+    for (const v of res.values) answers.set(slot(v.ref, v.field), (answers.get(slot(v.ref, v.field)) ?? 0) + 1);
+    for (const u of res.unreadable) answers.set(slot(u.itemRef, u.field), (answers.get(slot(u.itemRef, u.field)) ?? 0) + 1);
+    const ambiguous = new Set([...answers].filter(([, n]) => n > 1).map(([k]) => k));
     for (const v of res.values) {
-      (isDbCredential(v.ref, v.field) ? this.credEnc : this.enc).set(slot(v.ref, v.field), v.enc);
+      const k = slot(v.ref, v.field);
+      if (ambiguous.has(k)) continue;
+      (isDbCredential(v.ref, v.field) ? this.credEnc : this.enc).set(k, v.enc);
     }
-    for (const u of res.unreadable) this.codes.set(slot(u.itemRef, u.field), u.code);
+    for (const u of res.unreadable) {
+      const k = slot(u.itemRef, u.field);
+      if (!ambiguous.has(k)) this.codes.set(k, u.code);
+    }
+    for (const k of ambiguous) {
+      this.enc.delete(k);
+      this.credEnc.delete(k);
+      this.codes.set(k, "ambiguous_ref");
+    }
     if (res.incomplete) this.incompleteClasses.add(cls);
     else this.incompleteClasses.delete(cls);
     return res.incomplete ? "incomplete" : "loaded";
