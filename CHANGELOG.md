@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.52] - 2026-11-30
+
 - **Reconnect works across teams.** A campaign whose Coolify host sits in another team reconnects with that host's own team once the old session has ended, instead of failing with "server not found".
 - **Every server given back can get a new run from the campaign page**, not only the one the campaign waits on.
 
