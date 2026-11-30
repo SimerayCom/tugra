@@ -568,8 +568,7 @@ export function runSpecArgs(spec: DbRunSpec, o: { healthCmdSet?: boolean; extraC
   if (spec.health) {
     if (spec.health === "none") flags.push("--no-healthcheck");
     else {
-      const [kind, ...rest] = spec.health.test;
-      const cmd = kind === "CMD-SHELL" ? rest.join(" ") : kind === "CMD" ? rest.map(shq).join(" ") : "";
+      const cmd = healthShellCmd(spec.health.test);
       if (cmd) {
         flags.push(`--health-cmd ${shq(cmd)}`);
         if (spec.health.interval) flags.push(`--health-interval=${spec.health.interval}ns`);
@@ -666,9 +665,20 @@ export function specDiff(want: DbRunSpec, have: DbRunSpec): string[] {
 function normHealth(h: DbRunSpec["health"]): DbRunSpec["health"] | null {
   if (!h) return null;
   if (h === "none") return "none";
-  const [kind, ...rest] = h.test;
-  const test = kind === "CMD" ? ["CMD-SHELL", rest.map(shq).join(" ")] : h.test;
-  return { ...h, test };
+  const cmd = healthShellCmd(h.test);
+  return { ...h, test: cmd ? ["CMD-SHELL", cmd] : h.test };
+}
+
+/**
+ * The one shell string `--health-cmd` takes for a recorded check, running exactly what docker runs for it. Docker runs `CMD-SHELL a b c` as
+ * `sh -c a b c`: only `a` is the command and `b c` are its positional parameters (`["CMD-SHELL","redis-cli","ping"]` runs `redis-cli` alone),
+ * so a check of more than one string is kept as that same `sh -c` call, never joined into `a b c`. `CMD a b` runs the words as given.
+ */
+export function healthShellCmd(test: readonly string[]): string {
+  const [kind, ...rest] = test;
+  if (kind === "CMD") return rest.map(shq).join(" ");
+  if (kind !== "CMD-SHELL" || rest.length === 0) return "";
+  return rest.length === 1 ? rest[0] : `sh -c ${rest.map(shq).join(" ")}`;
 }
 
 /** The names of the host settings two specs run differently with (`ulimit:nofile`, `cap-add`, `shm-size`, `memory`, `log-driver`, ...). Values are compared, never returned. */

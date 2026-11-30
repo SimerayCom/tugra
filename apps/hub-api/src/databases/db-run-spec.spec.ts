@@ -343,3 +343,36 @@ describe("the verdict compares Tugra's RUNNING container with Coolify's, not the
     expect(liveDiff(c, t)).toEqual(["env:POSTGRES_DB"]);
   });
 });
+
+describe("a CMD-SHELL check of more than one string (Coolify's redis: [CMD-SHELL, redis-cli, ping])", () => {
+  const coolify = ["CMD-SHELL", "redis-cli", "ping"];
+  it("is carried as the same sh -c call docker runs, and Tugra's container built from it compares the same", async () => {
+    const { healthShellCmd } = await import("./db-run-spec");
+    const cmd = healthShellCmd(coolify);
+    expect(cmd).toBe("sh -c 'redis-cli' 'ping'");
+    const base = { env: [], health: { test: coolify, interval: 15e9, timeout: 5e9, startPeriod: 5e9, retries: 5 } } as never;
+    const tugra = { env: [], health: { test: ["CMD-SHELL", cmd], interval: 15e9, timeout: 5e9, startPeriod: 5e9, retries: 5 } } as never;
+    expect(specDiff(base, tugra)).not.toContain("healthcheck");
+    // the old joined form runs `redis-cli ping`, which is not what Coolify's check runs: still a difference
+    const joined = { env: [], health: { test: ["CMD-SHELL", "redis-cli ping"], interval: 15e9, timeout: 5e9, startPeriod: 5e9, retries: 5 } } as never;
+    expect(specDiff(base, joined)).toContain("healthcheck");
+    expect(runSpecArgs(base, {}).flags).toContain(`--health-cmd 'sh -c '\\''redis-cli'\\'' '\\''ping'\\'''`);
+  });
+  it("runs exactly what docker runs for the recorded check (the extra strings are positional parameters, not words)", async () => {
+    const { healthShellCmd } = await import("./db-run-spec");
+    const dir = mkdtempSync(join(tmpdir(), "hc-"));
+    try {
+      writeFileSync(join(dir, "redis-cli"), '#!/bin/sh\necho "args:$*"\n');
+      chmodSync(join(dir, "redis-cli"), 0o755);
+      const env = { ...process.env, PATH: `${dir}:/usr/bin:/bin` };
+      // docker: sh -c <test[1]> <test[2..]>
+      const docker = spawnSync("/bin/sh", ["-c", coolify[1], ...coolify.slice(2)], { env, encoding: "utf8" }).stdout;
+      // Tugra: --health-cmd X runs sh -c X
+      const tugra = spawnSync("/bin/sh", ["-c", healthShellCmd(coolify)], { env, encoding: "utf8" }).stdout;
+      expect(tugra).toBe(docker);
+      expect(docker).toBe("args:\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
