@@ -350,8 +350,10 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   const askedSharedRows = (): Row[] => sharedRows.filter((v) => v.value_present === true);
   /** By uuid only, a repeated uuid names rows of several owners: such a row is never asked for. */
   const askable = (ref: string, uuid: unknown, repeated: Set<string>): boolean => ref !== "" && (opts.envRowRefs === true || typeof uuid !== "string" || !repeated.has(uuid));
+  // a table that was read only in part cannot show that no uuid is shared: by uuid it is treated as shared
+  const variablesCut = read.truncated.includes("env_vars") || read.truncated.includes("shared_vars");
   const envRefsAmbiguous = (): boolean =>
-    opts.envRowRefs !== true && (askedEnvRows().some((e) => typeof e.uuid === "string" && envRepeated.has(e.uuid)) || askedSharedRows().some((v) => typeof v.uuid === "string" && sharedRepeated.has(v.uuid)));
+    opts.envRowRefs !== true && (variablesCut || askedEnvRows().some((e) => typeof e.uuid === "string" && envRepeated.has(e.uuid)) || askedSharedRows().some((v) => typeof v.uuid === "string" && sharedRepeated.has(v.uuid)));
 
   const sharedRefByKey = new Map<string, string>(); // `${type}:${scopeId}:${key}` -> the variable's sealed ref
   for (const v of sharedRows) {

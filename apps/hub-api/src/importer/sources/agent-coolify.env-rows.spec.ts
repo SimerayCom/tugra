@@ -109,6 +109,16 @@ describe("variables named by their row and their owner", () => {
       expect(buildAgentView(read, "srv", { teamRef: "1", envRowRefs: true }).secretRefs().shared_env).toEqual(["shared_env_row:31-team-1", "shared_env_row:32-team-2"]);
     });
 
+    it("a variable table that was read only in part cannot rule out a shared uuid: by uuid it is refused, by row it is not", () => {
+      const read = secretsRead();
+      read.truncated = ["env_vars"];
+      expect(buildAgentView(read, "srv", {}).envRefsAmbiguous()).toBe(true);
+      expect(buildAgentView(read, "srv", { envRowRefs: true }).envRefsAmbiguous()).toBe(false);
+      const shared = secretsRead();
+      shared.truncated = ["shared_vars"];
+      expect(buildAgentView(shared, "srv", {}).envRefsAmbiguous()).toBe(true);
+    });
+
     it("a uuid shared only by rows nobody would ask for (no value, preview) does not make the read ambiguous", () => {
       const read = secretsRead();
       read.sections.set("env_vars", [

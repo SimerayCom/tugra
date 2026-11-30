@@ -31,7 +31,7 @@ import {
   setAck,
   setItemField,
 } from "../lib/import-mapping";
-import { isConsentRequired } from "../lib/coolify-agent";
+import { isConsentRequired, isEnvAgentUpdateRequired } from "../lib/coolify-agent";
 import type { ImportApplyExtras, ImportMappingDoc, ImportPlan, ImportRemoteKind, ImportResolved, Team } from "../lib/types";
 
 const label: React.CSSProperties = { display: "block", fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" };
@@ -203,6 +203,10 @@ export function ImportReviewStep({
         // The consent for secret values no longer stands: back to the plan, where it can be allowed again.
         toast(t("coolifySecrets.error.consent_required"), "error");
         onConsentRequired?.();
+        return;
+      }
+      if (isEnvAgentUpdateRequired(e)) {
+        toast(t("coolifySecrets.error.env_agent_update_required"), "error");
         return;
       }
       const recovery = recoveryOf(e);

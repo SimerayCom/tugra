@@ -60,6 +60,12 @@ export function isConsentRequired(e: unknown): boolean {
   return !!x && x.status === 403 && x.code === "consent_required";
 }
 
+/** The hub refused an apply because the agent on the Coolify host cannot tell apart the variables of two apps that share an id (it must be updated). */
+export function isEnvAgentUpdateRequired(e: unknown): boolean {
+  const x = e as { status?: unknown; code?: unknown } | null;
+  return !!x && x.status === 409 && x.code === "env_agent_update_required";
+}
+
 export type MatchKind = "certain" | "probable" | "weak" | "none";
 
 export interface EvidenceLine {
