@@ -30,6 +30,8 @@ describe("classifyEnvRow", () => {
   it("a literal row is never interpolated, so brace text in it is real data (not an unexpanded reference)", () => {
     expect(classifyEnvRow({ key: "TPL", value: "{{team.X}}", real_value: "{{team.X}}", is_literal: true })).toEqual({ kind: "value", key: "TPL", value: "{{team.X}}" });
     expect(classifyEnvRow({ key: "TPL2", value: "{{ project.X }}" })).toMatchObject({ kind: "unresolved", reason: "SHARED_UNEXPANDED" });
+    // a server-level reference (Coolify 4.7 server shared variables) is never copied as text either
+    expect(classifyEnvRow({ key: "SRV", value: "{{server.COOLIFY_SERVER_UUID}}" })).toMatchObject({ kind: "unresolved", reason: "SHARED_UNEXPANDED" });
   });
 });
 

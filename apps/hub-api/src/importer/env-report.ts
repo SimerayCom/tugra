@@ -30,8 +30,8 @@ export interface EnvRowLike {
 export const ENV_REPORT_MAX_ENTRIES = 200;
 export const ENV_REPORT_KEY_MAX = 128;
 
-/** A Coolify shared-variable reference that the API did not expand (`{{team.X}}`, `{{project.X}}`, `{{environment.X}}`). */
-const SHARED_REF_RE = /\{\{\s*(team|project|environment)\./;
+/** A Coolify shared-variable reference that the API did not expand (`{{team.X}}`, `{{project.X}}`, `{{environment.X}}`, `{{server.X}}`). */
+const SHARED_REF_RE = /\{\{\s*(team|project|environment|server)\./;
 
 export type RowClass =
   | { kind: "skip" } // no usable key

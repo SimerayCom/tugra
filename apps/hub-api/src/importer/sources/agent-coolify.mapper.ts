@@ -91,7 +91,8 @@ function withText(row: Record<string, unknown>, overlay: SecretOverlay, ref: str
 /** The notification channels of Coolify and the secret columns of each (the sealed class `notification`). */
 const NOTIFY_KINDS = { email: "notify_email", discord: "notify_discord", telegram: "notify_telegram", slack: "notify_slack", pushover: "notify_pushover", webhook: "notify_webhook" } as const;
 const NOTIFY_SECRET_FIELDS = ["smtp_password", "resend_api_key", "discord_webhook_url", "slack_webhook_url", "telegram_token", "pushover_user_key", "pushover_api_token", "webhook_url"] as const;
-const SHARED_REF_RE = /\{\{\s*(team|project|environment)\.([A-Za-z0-9_.-]{1,128})\s*\}\}/g;
+// `server` is matched so a server-level reference is never copied as text: it has no scope here, so the value stays unresolved
+const SHARED_REF_RE = /\{\{\s*(team|project|environment|server)\.([A-Za-z0-9_.-]{1,128})\s*\}\}/g;
 const REF_RE = /^[a-z0-9_]{1,20}:[A-Za-z0-9_-]{1,64}$/;
 
 export interface AgentViewOptions {
