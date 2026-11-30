@@ -61,7 +61,8 @@ type fakeHost struct {
 	helperHook  func()       // called when the helper starts (tests block or flip state here)
 	runs        int
 	failHelper  bool
-	helperTrash string // when set, the fake helper prints this extra stdout line before its real output
+	helperTrash string         // when set, the fake helper prints this extra stdout line before its real output
+	repeat      map[string]int // "table/id" -> how many times the fake database answers that row (a key that is not unique)
 	rnd         io.Reader
 }
 
@@ -155,7 +156,13 @@ func (h *fakeHost) psql(stdin io.Reader, stdout io.Writer) error {
 			f[c] = cell
 		}
 		b, _ := json.Marshal(map[string]any{"ref": id, "f": f})
-		stdout.Write(append(b, '\n'))
+		times := 1
+		if n := h.repeat[tm[1]+"/"+id]; n > 1 {
+			times = n
+		}
+		for i := 0; i < times; i++ {
+			stdout.Write(append(b, '\n'))
+		}
 	}
 	return nil
 }

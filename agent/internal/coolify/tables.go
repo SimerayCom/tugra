@@ -33,7 +33,7 @@ const (
 var Classes = []string{ClassEnv, ClassSharedEnv, ClassDBCreds, ClassBasicAuth, ClassServiceYAML, ClassTaskCommand, ClassS3, ClassNotify, ClassGitAppKey, ClassDeployKey}
 
 // Kinds is the list of ref kinds, in the shared order.
-var Kinds = []string{"env", "shared_env", "database", "service", "application", "scheduled_task", "s3", "notification", "git_app", "private_key", "file_volume"}
+var Kinds = []string{"env", "shared_env", "database", "service", "application", "scheduled_task", "s3", "notification", "git_app", "private_key", "file_volume", "env_row", "shared_env_row"}
 
 // Field forms: how the helper treats the stored text.
 const (
@@ -56,16 +56,39 @@ type Field struct {
 
 // Table is one source table of a kind.
 type Table struct {
-	Name   string
-	Key    string // SQL expression of the ref's id; a fixed literal from this file
-	Guard  string // extra WHERE condition (fixed literal) or ""
-	Fields []Field
+	Name string
+	Key  string // SQL column (optionally `::text`) of the ref's id; a fixed literal from this file
+	// KeyExpr, when set, replaces Key: a fixed SQL expression (over the alias `t`) whose text is the ref's whole id. The row-owned kinds
+	// build it from the row id AND its owner, so a ref can only match the one row of the one owner it names; a uuid that two rows share
+	// (Coolify's clone copies it) can never stand for a row of another owner.
+	KeyExpr string
+	// IDShape, when set, is the shape every id of this kind must have (checked before any SQL is built).
+	IDShape *regexp.Regexp
+	Guard   string // extra WHERE condition (fixed literal) or ""
+	Fields  []Field
 }
+
+// A variable row is named by `<row id>-<owner model, lower case>-<owner id>` (`41-application-12`): the model is the last segment of
+// resourceable_type. A shared variable by `<row id>-<scope type>-<scope id>` (`7-team-1`). Both are rebuilt in SQL from the row's own columns
+// and compared with the requested id, so a row of another owner never matches, whatever its uuid is.
+const (
+	envRowKeyExpr    = `t.id::text || '-' || lower(substring(t.resourceable_type from '[^\\]*$')) || '-' || t.resourceable_id::text`
+	sharedRowKeyExpr = `t.id::text || '-' || t.type || '-' || (case t.type when 'team' then t.team_id::text when 'project' then t.project_id::text when 'environment' then t.environment_id::text end)`
+)
+
+var (
+	envRowIDRe    = regexp.MustCompile(`^[0-9]{1,18}-[a-z0-9]{1,40}-[0-9]{1,18}$`)
+	sharedRowIDRe = regexp.MustCompile(`^[0-9]{1,18}-(team|project|environment)-[0-9]{1,18}$`)
+)
 
 var kindTables = map[string][]Table{
 	"env": {{Name: "environment_variables", Key: "uuid", Fields: []Field{{Col: "value", Class: ClassEnv, Form: FormSerialized}}}},
 	// shared_environment_variables carrying a uuid column is assumed (LAB-DOĞRULA); without it the kind answers column_missing.
 	"shared_env": {{Name: "shared_environment_variables", Key: "uuid", Fields: []Field{{Col: "value", Class: ClassSharedEnv, Form: FormString}}}},
+	// The same two tables, named by the row and its owner instead of by uuid (Coolify's clone copies the uuid of a variable, so one uuid can
+	// stand for rows of several apps). The hub asks this way when the agent advertises it; the uuid kinds stay for an older hub.
+	"env_row":        {{Name: "environment_variables", KeyExpr: envRowKeyExpr, IDShape: envRowIDRe, Fields: []Field{{Col: "value", Class: ClassEnv, Form: FormSerialized}}}},
+	"shared_env_row": {{Name: "shared_environment_variables", KeyExpr: sharedRowKeyExpr, IDShape: sharedRowIDRe, Fields: []Field{{Col: "value", Class: ClassSharedEnv, Form: FormString}}}},
 	"database": {
 		{Name: "standalone_postgresqls", Key: "uuid", Fields: []Field{{Col: "postgres_password", Class: ClassDBCreds, Form: FormString}, {Col: "postgres_conf", Class: ClassDBCreds, Form: FormPlain, Optional: true}}},
 		{Name: "standalone_mysqls", Key: "uuid", Fields: []Field{{Col: "mysql_password", Class: ClassDBCreds, Form: FormString}, {Col: "mysql_root_password", Class: ClassDBCreds, Form: FormString}, {Col: "mysql_conf", Class: ClassDBCreds, Form: FormPlain, Optional: true}}},
@@ -135,8 +158,14 @@ func SplitRef(ref string) (kind, id string, ok bool) {
 	if m == nil {
 		return "", "", false
 	}
-	if _, known := kindTables[m[1]]; !known {
+	tables, known := kindTables[m[1]]
+	if !known {
 		return "", "", false
+	}
+	for _, t := range tables {
+		if t.IDShape != nil && !t.IDShape.MatchString(m[2]) {
+			return "", "", false
+		}
 	}
 	return m[1], m[2], true
 }
@@ -167,7 +196,7 @@ func kindHasClass(kind string, consent map[string]bool) bool {
 // stored text. Only consented columns are named, so a class the owner did not tick is never even selected. ids must already have
 // passed SplitRef.
 func BuildQuery(t Table, ids []string, consent map[string]bool) (string, []Field, error) {
-	if !identRe.MatchString(t.Key) || !identRe.MatchString(t.Name) {
+	if (t.KeyExpr == "") == (t.Key == "") || (t.Key != "" && !identRe.MatchString(t.Key)) || !identRe.MatchString(t.Name) {
 		return "", nil, fmt.Errorf("bad table spec")
 	}
 	var fields []Field
@@ -192,11 +221,14 @@ func BuildQuery(t Table, ids []string, consent map[string]bool) (string, []Field
 		}
 		lits[i] = "'" + id + "'"
 	}
-	key := strings.TrimSuffix(t.Key, "::text")
-	where := fmt.Sprintf("t.%s::text in (%s)", key, strings.Join(lits, ","))
+	keyText := "t." + strings.TrimSuffix(t.Key, "::text") + "::text"
+	if t.KeyExpr != "" {
+		keyText = "(" + t.KeyExpr + ")"
+	}
+	where := fmt.Sprintf("%s in (%s)", keyText, strings.Join(lits, ","))
 	if t.Guard != "" {
 		where += " and " + t.Guard
 	}
-	sql := fmt.Sprintf("select json_build_object('ref', t.%s::text, 'f', json_build_object(%s))::text from %s t where %s;\n", key, strings.Join(cols, ", "), t.Name, where)
+	sql := fmt.Sprintf("select json_build_object('ref', %s, 'f', json_build_object(%s))::text from %s t where %s;\n", keyText, strings.Join(cols, ", "), t.Name, where)
 	return sql, fields, nil
 }

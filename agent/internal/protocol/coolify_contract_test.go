@@ -16,7 +16,7 @@ func TestCoolifyTakeoverNamesMirrorShared(t *testing.T) {
 	}
 	flags := map[string]string{
 		FeatureCoolifySecrets: "coolify_secrets_v1", FeatureCoolifySSH: "coolify_ssh_v1",
-		FeatureCoolifyTakeover: "coolify_takeover_v1", FeatureCoolifyCleanup: "coolify_cleanup_v1",
+		FeatureCoolifyTakeover: "coolify_takeover_v1", FeatureCoolifyCleanup: "coolify_cleanup_v1", FeatureCoolifyEnvRow: "coolify_env_row_v1",
 	}
 	for got, exp := range flags {
 		if got != exp {
@@ -29,7 +29,7 @@ func TestCoolifyTakeoverNamesMirrorShared(t *testing.T) {
 // that implemented its frame. Secrets (lane B) and SSH install (lane C) are implemented, so both must be advertised.
 func TestCoolifyTakeoverFeaturesNotAdvertisedYet(t *testing.T) {
 	banned := map[string]bool{FeatureCoolifyTakeover: true, FeatureCoolifyCleanup: true}
-	for _, want := range []string{FeatureCoolifySecrets, FeatureCoolifySSH} {
+	for _, want := range []string{FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow} {
 		found := false
 		for _, f := range Features {
 			if f == want {

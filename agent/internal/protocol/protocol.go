@@ -125,6 +125,7 @@ const (
 	CapCoolifyCleanup  = "coolify_cleanup"  // remove Coolify's leftovers after the owner confirms
 
 	FeatureCoolifySecrets  = "coolify_secrets_v1"
+	FeatureCoolifyEnvRow   = "coolify_env_row_v1" // the sealed read answers env_row / shared_env_row refs: a variable named by its row id AND its owner
 	FeatureCoolifySSH      = "coolify_ssh_v1"
 	FeatureCoolifyTakeover = "coolify_takeover_v1"
 	FeatureCoolifyCleanup  = "coolify_cleanup_v1"
@@ -134,7 +135,7 @@ const (
 var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCoolifyTakeover, CapCoolifyCleanup}
 
 // Features is the list this agent advertises in enroll/auth.
-var Features = []string{FeatureCmdJournal, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH}
+var Features = []string{FeatureCmdJournal, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"
 // frame. It tells the hub which list revision the agent holds and which endpoint this very session is on, so the hub
