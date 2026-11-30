@@ -1132,3 +1132,38 @@ describe("give back starts Coolify's containers in the order they need each othe
     expect(t.box.sleeps - before).toBeLessThan(6);
   });
 });
+
+describe("the images of a service's containers are pinned", () => {
+  const GHOST = `sha256:${"1".repeat(64)}`;
+  const PG = `sha256:${"2".repeat(64)}`;
+  const withIds = (): BoxService => {
+    const s = blog();
+    s.members[0].imageId = GHOST;
+    s.members[1].imageId = PG;
+    return s;
+  };
+
+  it("each distinct image a member runs is pinned at the test, checked at the switch, kept, and removed on give-back", async () => {
+    const t = build({ services: [withIds()] });
+    for (const [ref, id] of [["ghost:5", GHOST], ["postgres:16", PG]]) t.box.imageIds.set(ref, id);
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect([...t.box.imagePins].sort()).toEqual([GHOST, PG]);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.status).toBe("SWAPPED");
+    expect(v.coolifySide?.imagesPinned).toBe(2);
+    expect(t.box.scripts.some((x) => x.includes(`check '${GHOST}'`) && x.includes(`check '${PG}'`))).toBe(true);
+    expect(t.box.imagePins.size).toBe(2);
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.imagePins.size).toBe(0);
+  });
+
+  it("a service whose image cannot be pinned is left out with its reason", async () => {
+    const t = build({ services: [withIds()] });
+    for (const [ref, id] of [["ghost:5", GHOST], ["postgres:16", PG]]) t.box.imageIds.set(ref, id);
+    t.box.failImagePins = true;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.items[0]).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+  });
+});

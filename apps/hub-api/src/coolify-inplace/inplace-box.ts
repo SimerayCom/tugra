@@ -330,6 +330,10 @@ export class Box implements InPlaceWorld {
   /** Coolify volumes kept in use by a Tugra pin, and pins that cannot be made. */
   pins = new Set<string>();
   failPins = false;
+  /** Local images (by id) kept in use by a Tugra image pin, pins that cannot be made, and image ids the host no longer has. */
+  imagePins = new Set<string>();
+  failImagePins = false;
+  absentImageIds = new Set<string>();
   /** Things the box did that the takeover's own event list does not need to carry (the guard, the pins). */
   hostEvents: string[] = [];
   /** Tugra containers that do not stop when asked (a hung `docker stop`): the app ids. */
@@ -446,6 +450,27 @@ export class Box implements InPlaceWorld {
       this.guard = null;
       this.hostEvents.push("guard:off");
       return "TUGRA_IP_GUARD|off";
+    }
+    if (s.includes("TUGRA_IP_IPIN")) {
+      const out: string[] = [];
+      for (const m of s.matchAll(/^(pin|check|unpin) '(sha256:[0-9a-f]{64})' '[^']+'$/gm)) {
+        const [, verb, id] = m;
+        if (this.absentImageIds.has(id)) out.push(`TUGRA_IP_IPIN|${id}|absent`);
+        else if (verb === "pin") {
+          if (this.failImagePins) out.push(`TUGRA_IP_IPIN|${id}|failed`);
+          else {
+            if (!this.imagePins.has(id)) this.hostEvents.push(`imagepin:${id}`);
+            this.imagePins.add(id);
+            out.push(`TUGRA_IP_IPIN|${id}|ok`);
+          }
+        } else if (verb === "check") out.push(`TUGRA_IP_IPIN|${id}|${this.imagePins.has(id) ? "ok" : "missing"}`);
+        else {
+          this.imagePins.delete(id);
+          this.hostEvents.push(`imageunpin:${id}`);
+          out.push(`TUGRA_IP_IPIN|${id}|ok`);
+        }
+      }
+      return out.join("\n");
     }
     if (s.includes("TUGRA_IP_PIN")) {
       const out: string[] = [];

@@ -38,6 +38,7 @@ export const GUARD_MARK = {
   guard: "TUGRA_IP_GUARD",
   hit: "TUGRA_IP_GHIT",
   pin: "TUGRA_IP_PIN",
+  imagePin: "TUGRA_IP_IPIN",
   client: "TUGRA_IP_DBCL",
   clientEnd: "TUGRA_IP_DBCL_END",
 } as const;
@@ -47,8 +48,10 @@ export const GUARD_NAME = "tugra-coolify-guard";
 export const GUARD_STATE_VOLUME = "tugra-coolify-guard-state";
 const GUARD_ROLE = "coolify-guard";
 const PIN_ROLE = "volume-pin";
+const IMAGE_PIN_ROLE = "image-pin";
 
 const HEX64 = /^[0-9a-f]{64}$/;
+const IMAGE_ID_RE = /^sha256:[0-9a-f]{64}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const VOL_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
@@ -770,6 +773,78 @@ export function parsePins(out: string, volumes: readonly string[]): Map<string, 
   for (const l of out.split(/\r?\n/)) {
     const f = l.split("|");
     if (f[0] === GUARD_MARK.pin && f.length === 3 && want.has(f[1]) && ["ok", "absent", "failed", "missing"].includes(f[2])) res.set(f[1], f[2] as PinOutcome);
+  }
+  return res.size === want.size ? res : null;
+}
+
+// ───────────────────────────── the image pins ─────────────────────────────
+
+/** The pin container of one local image, by its id (several items that run the same image share it). */
+export const imagePinName = (imageId: string): string => `tugra-pin-img-${createHash("sha256").update(imageId).digest("hex").slice(0, 20)}`;
+
+function imageIds(ids: readonly string[]): void {
+  for (const i of ids) if (!IMAGE_ID_RE.test(i)) throw new Error("inplace: invalid image id");
+}
+
+/**
+ * Keep the exact image an item runs on the box (a registry may no longer serve it, and Coolify's Docker cleanup or `docker image prune -a`
+ * removes every image no container uses): a created, never started container OF THAT IMAGE (by id, never pulled, no network). Idempotent: a pin
+ * that is there is left as it is. Prints `TUGRA_IP_IPIN|<image id>|ok|absent|failed` (`absent`: the image is not on the box, nothing to keep).
+ */
+export function buildImagePinScript(ids: readonly string[]): string {
+  imageIds(ids);
+  const M = GUARD_MARK.imagePin;
+  return [
+    "set -u",
+    "pin() {",
+    `  docker image inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$1"; return; }`,
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.pin.image"}}' "$2" 2>/dev/null) && [ "$have" = "$1" ] && { printf '${M}|%s|ok\\n' "$1"; return; }`,
+    `  if docker create --name "$2" --pull never --network none --restart no --label tugra.role=${IMAGE_PIN_ROLE} --label "tugra.pin.image=$1" --entrypoint true "$1" >/dev/null 2>&1; then printf '${M}|%s|ok\\n' "$1"; else printf '${M}|%s|failed\\n' "$1"; fi`,
+    "}",
+    ...ids.map((i) => `pin ${shq(i)} ${shq(imagePinName(i))}`),
+    "",
+  ].join("\n");
+}
+
+/** Read-only: is each image pinned (the pin container exists, carries the label and runs that image)? Prints `TUGRA_IP_IPIN|<image id>|ok|missing|absent`. */
+export function buildImagePinCheckScript(ids: readonly string[]): string {
+  imageIds(ids);
+  const M = GUARD_MARK.imagePin;
+  return [
+    "set -u",
+    "check() {",
+    `  docker image inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$1"; return; }`,
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.pin.image"}}|{{.Image}}' "$2" 2>/dev/null) || { printf '${M}|%s|missing\\n' "$1"; return; }`,
+    `  if [ "$have" = "$1|$1" ]; then printf '${M}|%s|ok\\n' "$1"; else printf '${M}|%s|missing\\n' "$1"; fi`,
+    "}",
+    ...ids.map((i) => `check ${shq(i)} ${shq(imagePinName(i))}`),
+    "",
+  ].join("\n");
+}
+
+/** Take the image pins away (the give-back). Only a container with the image-pin role and label for that image is removed. */
+export function buildImageUnpinScript(ids: readonly string[]): string {
+  imageIds(ids);
+  const M = GUARD_MARK.imagePin;
+  return [
+    "set -u",
+    "unpin() {",
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.role"}}|{{index .Config.Labels "tugra.pin.image"}}' "$2" 2>/dev/null) || { printf '${M}|%s|ok\\n' "$1"; return; }`,
+    `  [ "$have" = "${IMAGE_PIN_ROLE}|$1" ] || { printf '${M}|%s|failed\\n' "$1"; return; }`,
+    `  if docker rm "$2" >/dev/null 2>&1; then printf '${M}|%s|ok\\n' "$1"; else printf '${M}|%s|failed\\n' "$1"; fi`,
+    "}",
+    ...ids.map((i) => `unpin ${shq(i)} ${shq(imagePinName(i))}`),
+    "",
+  ].join("\n");
+}
+
+export function parseImagePins(out: string, ids: readonly string[]): Map<string, PinOutcome> | null {
+  if (cut(out)) return null;
+  const want = new Set(ids);
+  const res = new Map<string, PinOutcome>();
+  for (const l of out.split(/\r?\n/)) {
+    const f = l.split("|");
+    if (f[0] === GUARD_MARK.imagePin && f.length === 3 && want.has(f[1]) && ["ok", "absent", "failed", "missing"].includes(f[2])) res.set(f[1], f[2] as PinOutcome);
   }
   return res.size === want.size ? res : null;
 }

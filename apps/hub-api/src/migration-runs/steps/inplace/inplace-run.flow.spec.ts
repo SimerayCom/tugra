@@ -271,6 +271,9 @@ describe("what on the box would be left without its address or its database, in 
     expect(refusalOf("cutover", odd)?.params.why).toBe("unreadable");
     const pin = new ConflictException({ statusCode: 409, message: "takeover_volume_pin", code: "takeover_volume_pin", app: "api" });
     expect(refusalOf("cutover", pin)).toEqual({ code: "cutover.inplace-volume-pin", params: { app: "api" }, retryable: true });
+    const img = new ConflictException({ statusCode: 409, message: "takeover_image_pin", code: "takeover_image_pin", app: "api", image: "minio/minio:RELEASE.2025" });
+    expect(refusalOf("cutover", img)).toEqual({ code: "cutover.inplace-image-pin", params: { app: "api", image: "minio/minio:RELEASE.2025" }, retryable: true });
+    expect(refusalOf("deploy-dark", img)?.code).toBe("deploy-dark.inplace-image-pin");
   });
   it("every new failure of the switch has its run code", () => {
     expect(CUTOVER_FAILURE.exclusive_gone).toBe("cutover.inplace-exclusive-gone");

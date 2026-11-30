@@ -21,7 +21,7 @@ export function CoolifySide({ side, status }: { side: TakeoverCoolifySideView | 
   const t = useT();
   if (!side) return null;
   const switched = status === "SWAPPING" || status === "SWAPPED" || status === "VERIFIED" || status === "GIVING_BACK" || status === "FAILED" || status === "GIVEN_BACK";
-  const hasAny = side.blockers.length > 0 || side.warnings.length > 0 || switched || side.pinned > 0;
+  const hasAny = side.blockers.length > 0 || side.warnings.length > 0 || switched || side.pinned > 0 || (side.imagesPinned ?? 0) > 0;
   if (!hasAny) return null;
   const small = { margin: 0, fontSize: 12, lineHeight: 1.5 } as const;
   const list = { margin: "2px 0 0", paddingLeft: 18, fontSize: 12, lineHeight: 1.5 } as const;
@@ -89,6 +89,7 @@ export function CoolifySide({ side, status }: { side: TakeoverCoolifySideView | 
         </p>
       ))}
       {side.pinned > 0 && <p style={{ ...small, color: "var(--c-tx2)" }}>{t("coolifyInPlace.side.pinned", { count: side.pinned })}</p>}
+      {(side.imagesPinned ?? 0) > 0 && <p style={{ ...small, color: "var(--c-tx2)" }}>{t("coolifyInPlace.side.imagesPinned", { count: side.imagesPinned ?? 0 })}</p>}
       {side.warnings.length > 0 && (
         <div>
           <p style={{ ...small, color: "var(--c-tx3)" }}>{t("coolifyInPlace.side.warnings")}</p>

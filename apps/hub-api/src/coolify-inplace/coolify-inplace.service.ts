@@ -37,6 +37,9 @@ import {
   buildGuardInstallScript,
   buildGuardReadScript,
   buildGuardRemoveScript,
+  buildImagePinCheckScript,
+  buildImagePinScript,
+  buildImageUnpinScript,
   buildPinCheckScript,
   buildPinScript,
   buildUnpinScript,
@@ -51,6 +54,7 @@ import {
   parseGuardInstall,
   parseGuardRead,
   parseGuardRemove,
+  parseImagePins,
   parsePins,
   portHolders,
   strandedCoolify,
@@ -193,19 +197,21 @@ interface SideDoc {
   changes: Array<{ what: TakeoverCoolifyControl; kind: "application" | "service" | "database"; uuid: string; task?: string; name: string; state: "pending" | "off" | "failed" | "restored" }>;
   hits: Array<{ name: string; at: string }>;
   pins: string[];
+  /** Local images (by id) kept in use by a Tugra pin: the exact image of every item, so no cleanup can delete it and no pull is ever needed. */
+  imagePins: string[];
   blockers: Array<{ name: string; reason: TakeoverBoxReason }>;
   warnings: Array<{ name: string; reason: TakeoverBoxWarning }>;
   holder?: string;
   /** What the give-back could not start again: Coolify's recorded container of these items is gone (names). */
   gone?: string[];
 }
-const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], blockers: [], warnings: [] });
+const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], imagePins: [], blockers: [], warnings: [] });
 
 /**
  * Issues a "Try again" may clear: the login, the settings, the yardstick or the data alias of an item could not be done, an app could not be made to run
  * like Coolify's container (or Coolify's could not be read), or a build failed, and the cause may be fixed since.
  */
-const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned", "db_spec_unreadable", "db_spec_unaligned", "db_verify_failed", "prepare_failed", "volume_alias_failed", "volume_pin_failed", "adopt_failed", "app_runtime_differs", "app_runtime_unreadable", "service_env_unreadable", "service_env_differs", "rebuild_failed"]);
+const RETRY_FIXABLE: ReadonlySet<TakeoverIssueCode> = new Set<TakeoverIssueCode>(["db_login_unreadable", "db_login_unaligned", "db_spec_unreadable", "db_spec_unaligned", "db_verify_failed", "prepare_failed", "volume_alias_failed", "volume_pin_failed", "image_pin_failed", "adopt_failed", "app_runtime_differs", "app_runtime_unreadable", "service_env_unreadable", "service_env_differs", "rebuild_failed"]);
 
 /** What the box looked like at one moment: the census and, per database item, the addresses of its live clients (null = not read). */
 interface BoxLook {
@@ -249,6 +255,8 @@ interface Rollback {
 type UndoResult = { ok: true; networksLeft: number } | { ok: false; step: string };
 
 /** The exact image a container runs (registry digests, version label), as the host reported it; nothing when it reported none (an older host, a locally built image). */
+/** The image reference an item runs (what a refusal names): its container's, or the first member's. Never an id, never a login. */
+const imageNameOf = (i: TakeoverItem | undefined): string => (i?.container?.image ?? i?.members?.[0]?.container.image ?? "").slice(0, 120);
 const exactOf = (d: { repoDigests?: string[]; imageVersion?: string }): { repoDigests?: string[]; imageVersion?: string } => ({ ...(d.repoDigests?.length ? { repoDigests: d.repoDigests } : {}), ...(d.imageVersion ? { imageVersion: d.imageVersion } : {}) });
 
 const exactParts = (c: { repoDigests?: string[]; imageVersion?: string }): { repoDigests?: string[]; version?: string } => ({ ...(c.repoDigests?.length ? { repoDigests: c.repoDigests } : {}), ...(c.imageVersion ? { version: c.imageVersion } : {}) });
@@ -987,6 +995,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       return skip(adopt === "missing" ? "image_missing" : "adopt_failed");
     }
     if (!(await this.keepExactImage(userId, { kind: "app", id: item.appId, image: ctr.image, ...exactParts(ctr) }))) return skip("prepare_failed");
+    if (!(await this.pinImages(row, item, this.imageIdsOf(item)))) return skip("image_pin_failed");
     if (item.volumes.length > 0) {
       const targets = item.volumes.map((v) => v.to);
       const res = await this.run(serverId, buildVolumeAliasScript(item.volumes), (o) => parseAlias(o, targets));
@@ -1035,6 +1044,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const ctr = item.container;
     if (!ctr || !isFingerprintEngine(item.engine ?? "")) return skip("container_absent");
     if (!(await this.keepExactImage(row.actorId, { kind: "database", id: item.appId, image: ctr.image, ...exactParts(ctr) }))) return skip("prepare_failed");
+    if (!(await this.pinImages(row, item, this.imageIdsOf(item)))) return skip("image_pin_failed");
     if (item.volumes.length > 0) {
       const targets = item.volumes.map((v) => v.to);
       const res = await this.run(row.serverId, buildVolumeAliasScript(item.volumes), (o) => parseAlias(o, targets));
@@ -1091,6 +1101,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (members.some((m) => ids.get(m.composeImage) !== m.container.imageId)) return skip("service_image_moved");
     // the images are the same: keep exactly the one the containers run in the stored compose, so a later redeploy never pulls a newer one
     if (!(await this.keepExactImage(userId, { kind: "service", id: item.appId, members: members.map((m) => ({ service: m.service, image: m.container.image, ...exactParts(m.container) })) }))) return skip("prepare_failed");
+    if (!(await this.pinImages(row, item, this.imageIdsOf(item)))) return skip("image_pin_failed");
 
     // the keys and passwords Coolify's containers run with: the record starts the service with the same, or the service stays out, by name
     const env = await this.alignServiceEnv(userId, row, item);
@@ -1883,6 +1894,27 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return true;
   }
 
+  /**
+   * Keep these local images (a Tugra pin each: a created, never started container of the exact image) so neither Coolify's Docker cleanup nor a
+   * `docker image prune -a` can delete what Tugra runs, and Tugra never needs to pull it. `false` when an image is not on the box or cannot be pinned.
+   */
+  private async pinImages(row: Row, item: TakeoverItem, ids: readonly string[]): Promise<boolean> {
+    const want = [...new Set(ids)];
+    if (want.length === 0) return true;
+    const res = await this.run(row.serverId, buildImagePinScript(want), (o) => parseImagePins(o, want));
+    if (!res || want.some((v) => res.get(v) !== "ok")) return false;
+    item.imagePins = [...new Set([...(item.imagePins ?? []), ...want])];
+    const side = this.sideOf(await this.rowOf(row.id));
+    side.imagePins = [...new Set([...side.imagePins, ...want])];
+    await this.saveSide(row.id, side);
+    return true;
+  }
+
+  /** The ids of the local images an item runs on: its container's, or those of every member of a service. */
+  private imageIdsOf(i: TakeoverItem): string[] {
+    return [...new Set([...(i.container ? [i.container.imageId] : []), ...(i.members ?? []).map((m) => m.container.imageId)])];
+  }
+
   /** The Coolify data of an item: its volumes (by name) and its host folders. */
   private dataOf(i: TakeoverItem): { volumes: string[]; binds: string[] } {
     return {
@@ -2242,6 +2274,20 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         if (bad !== undefined) {
           const owner = items.find((x) => this.dataOf(x).volumes.includes(bad));
           throw new ConflictException({ statusCode: 409, message: "takeover_volume_pin", code: "takeover_volume_pin", app: (owner?.name ?? "").slice(0, 80) });
+        }
+      }
+    }
+    // the exact image of every item is pinned too (a registry may not serve it again, and a cleanup removes every image no container uses)
+    const toPinImg = [...new Set(items.filter((x) => x.state === "prepared").flatMap((x) => this.imageIdsOf(x)))];
+    if (toPinImg.length > 0) {
+      const have = await this.run(server.id, buildImagePinCheckScript(toPinImg), (o) => parseImagePins(o, toPinImg));
+      const missing = toPinImg.filter((v) => have?.get(v) !== "ok");
+      if (missing.length > 0) {
+        const again = await this.run(server.id, buildImagePinScript(missing), (o) => parseImagePins(o, missing));
+        const bad = missing.find((v) => again?.get(v) !== "ok");
+        if (bad !== undefined) {
+          const owner = items.find((x) => this.imageIdsOf(x).includes(bad));
+          throw new ConflictException({ statusCode: 409, message: "takeover_image_pin", code: "takeover_image_pin", app: (owner?.name ?? "").slice(0, 80), image: imageNameOf(owner) });
         }
       }
     }
@@ -2930,6 +2976,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.saveSide(rowId, side);
         for (const i of items) delete i.pins;
       }
+      // and the image pins: the images are used by Tugra's containers or by Coolify's again, nothing needs them kept any more
+      const imagePinned = this.sideOf(await this.rowOf(rowId)).imagePins;
+      if (imagePinned.length > 0) {
+        const res = await this.run(serverId, buildImageUnpinScript(imagePinned), (o) => parseImagePins(o, imagePinned));
+        const side = this.sideOf(await this.rowOf(rowId));
+        side.imagePins = res ? imagePinned.filter((v) => res.get(v) !== "ok") : imagePinned;
+        await this.saveSide(rowId, side);
+        for (const i of items) delete i.imagePins;
+      }
       // 5. the compose apps' network attachments go back to what they were (the takeover added Coolify's). Last, once Coolify's containers run
       // again: a refusal is reported and never keeps Coolify's containers down; what was not restored stays recorded on the item
       let networksLeft = 0;
@@ -3226,6 +3281,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       notSwitched: s.changes.filter((c) => c.state === "failed").map((c) => ({ name: c.name, what: c.what })),
       blockedStarts: s.hits.slice(-20),
       pinned: s.pins.length,
+      imagesPinned: s.imagePins.length,
       blockers: s.blockers,
       warnings: s.warnings,
       ...(s.holder ? { holder: s.holder } : {}),

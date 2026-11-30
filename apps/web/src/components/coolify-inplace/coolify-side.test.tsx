@@ -46,6 +46,15 @@ describe("CoolifySide", () => {
     expect(all).toContain("never delete a moved app with \"Delete volumes\" ticked");
     expect(all).not.toMatch(/auto_deploy|partial|\{count\}/);
   });
+  it("says how many images are kept on the server, and says nothing for a record from before image pins", () => {
+    mount(side({ guard: "on", imagesPinned: 3 }), "SWAPPED");
+    const all = screen.getByTestId("coolify-side").textContent ?? "";
+    expect(all).toContain("3 images are kept on the server");
+    expect(all).not.toMatch(/\{count\}|imagesPinned/);
+    cleanup();
+    mount(side({ guard: "on" }), "SWAPPED");
+    expect(screen.getByTestId("coolify-side").textContent ?? "").not.toContain("images are kept");
+  });
   it("without a token that may change settings it says to turn them off in Coolify by hand", () => {
     mount(side({ guard: "on", api: "no_token" }), "SWAPPED");
     expect(screen.getByTestId("coolify-side-api").textContent).toContain("Turn them off in Coolify for the moved apps");

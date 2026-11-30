@@ -41,6 +41,8 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   coolifyStopped?: boolean;
   /** The Coolify volumes kept in use by a Tugra pin (see inplace-guard). */
   pins?: string[];
+  /** The local images (by id) kept in use by a Tugra image pin (see inplace-guard). */
+  imagePins?: string[];
   /** The container shares writable data (a volume or a bind) with Tugra's copy, so the two cannot run together: it is switched, not tested alongside. */
   exclusive: boolean;
   /**

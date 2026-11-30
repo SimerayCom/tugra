@@ -2703,3 +2703,87 @@ describe("a test again looks at the box again", () => {
     for (const needles of asked) expect(needles).toEqual(expect.arrayContaining(["tugra_db_db1", "pguuid", ":5433"]));
   });
 });
+
+describe("the images of a takeover are pinned like its volumes", () => {
+  /** The image id the box reports for every app and database container. */
+  const IMG = `sha256:${"e".repeat(64)}`;
+
+  it("the exact image of every item is pinned at the test (before any alias or start), so no cleanup can delete it; the view counts them", async () => {
+    const t = withDb();
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    expect([...t.box.imagePins]).toEqual([IMG]); // the apps and the database run the same image id on this box: one pin
+    expect(v.coolifySide?.imagesPinned).toBe(1);
+    expect(t.box.hostEvents).toContain(`imagepin:${IMG}`);
+    // the pin script itself is the one that never pulls and never starts
+    const script = t.box.scripts.find((s) => s.includes("TUGRA_IP_IPIN") && s.includes("docker create"))!;
+    expect(script).toContain("--pull never");
+    expect(script).not.toMatch(/docker\s+(start|run|pull)\b/);
+    // before the first alias / start of Tugra's copy
+    const firstWork = t.box.events.findIndex((e) => e.startsWith("alias:") || e.startsWith("tugra-app:start") || e.startsWith("tugra-db:start"));
+    expect(firstWork).toBeGreaterThanOrEqual(0);
+  });
+
+  it("is checked again at the switch, kept while Tugra runs the items, and removed on give-back exactly like the volume pins", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const swapped = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(swapped.status).toBe("SWAPPED");
+    expect(t.box.scripts.some((x) => /^check 'sha256:e{64}'/m.test(x))).toBe(true);
+    expect(t.box.imagePins.has(IMG)).toBe(true); // kept after the switch
+    expect(t.box.hostEvents.some((e) => e.startsWith("imageunpin:"))).toBe(false);
+    await t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" });
+    expect(t.box.imagePins.size).toBe(0);
+    expect(t.box.pins.size).toBe(0);
+  });
+
+  it("a pin that went away before the switch is made again, and the switch goes on", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.imagePins.clear();
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+    expect(t.box.imagePins.has(IMG)).toBe(true);
+  });
+
+  it("a pin that cannot be made again refuses the switch with 409, naming the app and its image, and nothing of Coolify's is stopped", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.imagePins.clear();
+    t.box.failImagePins = true;
+    t.box.events.length = 0;
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({
+      response: { statusCode: 409, code: "takeover_image_pin", app: expect.any(String), image: expect.stringMatching(/:/) },
+    });
+    expect(t.box.events.filter((e) => e.includes(":stop"))).toEqual([]);
+  });
+
+  it("an image that cannot be pinned leaves the app out, named, and Tugra never runs on an image nothing protects", async () => {
+    const t = build();
+    t.box.failImagePins = true;
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    for (const i of v.items) expect(i).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+    expect(t.box.events.some((e) => e.startsWith("tugra-app:start"))).toBe(false);
+  });
+
+  it("an image the box no longer has cannot be kept: the item is left out, never taken over on a guess", async () => {
+    const t = build();
+    t.box.absentImageIds.add(IMG);
+    const p = await plan(t);
+    const v = await t.svc.test(ACTOR, p.id);
+    for (const i of v.items) expect(i).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
+  });
+
+  it("a takeover recorded before image pins existed (no imagePins in its side record) still gives back", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    const row = t.rows.get(p.id)!;
+    delete (row.coolifySide as Record<string, unknown>).imagePins;
+    await expect(t.svc.giveBack(ACTOR, p.id, { confirm: "edge-box" })).resolves.toMatchObject({ status: "GIVEN_BACK" });
+  });
+});

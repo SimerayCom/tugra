@@ -48,6 +48,7 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-give-back-failed",
   "deploy-dark.inplace-box-blocked",
   "deploy-dark.inplace-volume-pin",
+  "deploy-dark.inplace-image-pin",
   "verify.inplace-no-takeover",
   "verify.inplace-not-tested",
   "verify.inplace-domain-checked",
@@ -130,6 +131,7 @@ export const INPLACE_RUN_CODES = [
   "cutover.inplace-give-back-unproven",
   "cutover.inplace-box-blocked",
   "cutover.inplace-volume-pin",
+  "cutover.inplace-image-pin",
 ] as const;
 export type InPlaceRunCode = (typeof INPLACE_RUN_CODES)[number];
 
@@ -179,6 +181,7 @@ const carryCode = (step: Step, reason: unknown): InPlaceRunCode => {
 const BUSY: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-server-busy", cutover: "cutover.inplace-server-busy" };
 const BOX_BLOCKED: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-box-blocked", cutover: "cutover.inplace-box-blocked" };
 const VOLUME_PIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-volume-pin", cutover: "cutover.inplace-volume-pin" };
+const IMAGE_PIN: Readonly<Record<Step, InPlaceRunCode>> = { "deploy-dark": "deploy-dark.inplace-image-pin", cutover: "cutover.inplace-image-pin" };
 /** The words a box blocker's reason is said with (a fixed set: the web has a sentence for each). */
 const boxReason = (r: unknown): string => (typeof r === "string" && (TAKEOVER_BOX_REASONS as readonly string[]).includes(r) ? r : "unreadable");
 
@@ -238,6 +241,11 @@ export function refusalOf(step: Step, e: unknown): { code: InPlaceRunCode; param
   if (status === 409 && raw === "takeover_volume_pin") {
     const b = body as { app?: unknown };
     return { code: VOLUME_PIN[step], params: { app: typeof b.app === "string" && b.app ? b.app.slice(0, 80) : "-" }, retryable: true };
+  }
+  // the exact image an app runs could not be kept on the server (named): nothing was stopped, the owner fixes the agent and tries again
+  if (status === 409 && raw === "takeover_image_pin") {
+    const b = body as { app?: unknown; image?: unknown };
+    return { code: IMAGE_PIN[step], params: { app: typeof b.app === "string" && b.app ? b.app.slice(0, 80) : "-", image: typeof b.image === "string" && b.image ? b.image.slice(0, 120) : "-" }, retryable: true };
   }
   // an agent that is offline right now is a wait, not a verdict: the takeover is as it was and the owner (or the next poll) tries again
   return { code: REFUSED[step], params: { reason }, retryable: status === 409 || raw === "takeover_server_offline" };
