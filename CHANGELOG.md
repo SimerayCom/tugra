@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.57] - 2026-12-01
+
+- **An in-place takeover sets Coolify's own variables to the value Coolify ran with** when the imported record holds another one (an image app that Coolify ran with an empty `COOLIFY_BRANCH` and the import recorded as `main`). The app is no longer left out of the move for it.
+- **Push-to-deploy is switched back on after a move whose import was reused more than once.** The apps an earlier run switched off are now found through every run in between, not only the one just before.
+
 ## [0.1.0-beta.56] - 2026-12-01
 
 - **Containers with a host file or folder next to their volume are read in full.** Docker's template fails on a bind mount's missing name, so every mount of such a container read as empty: a database with a config file (a Redis with its own `redis.conf`) was left out as "data does not map", its run settings lost the file, and an app's host folder (uploads) was not seen. Every mount read now takes the optional fields by index, and a guard test keeps it that way.
