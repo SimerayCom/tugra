@@ -1240,8 +1240,10 @@ export class MigrationRunsService implements MigrationRunsFacade {
     if (!serverId) throw conflict("source-unknown");
     const shared = await this.env.session(actor.userId, sessionId);
     if (!shared || shared.state !== "active" || shared.expiresAt.getTime() <= this.engine.clock.now().getTime()) throw conflict("session-expired");
-    // the shared session must read the very server and Coolify team this run was made for, and sit in the run's team
-    if (shared.baseUrl !== `${AGENT_SESSION_URL_PREFIX}${serverId}` || (shared.sourceTeamRef ?? null) !== (run.sourceTeamRef ?? old?.sourceTeamRef ?? null) || shared.teamId !== (old?.teamId ?? run.teamId)) {
+    // the shared session must read the very server and Coolify team this run was made for, and sit in the team a reconnect of this run connects
+    // in: the Coolify host's own (see connectAgentSession), which is not the run's team when the campaign moves another team's servers
+    const sessionTeam = old?.teamId ?? (this.env.agentSessionTeam ? await this.env.agentSessionTeam(serverId, run.teamId) : run.teamId);
+    if (shared.baseUrl !== `${AGENT_SESSION_URL_PREFIX}${serverId}` || (shared.sourceTeamRef ?? null) !== (run.sourceTeamRef ?? old?.sourceTeamRef ?? null) || shared.teamId !== sessionTeam) {
       throw conflict("source-mismatch");
     }
     await this.assertSessionFresh(actor, shared, run);

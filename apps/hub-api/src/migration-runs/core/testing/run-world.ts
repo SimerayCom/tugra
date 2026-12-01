@@ -433,11 +433,17 @@ export class FakeEnv implements RunEnvPort {
   /** Agent sessions the run page asked for (the reconnect), and the sessions given back. */
   agentConnects: Array<{ teamId: string; serverId: string; sourceTeamRef?: string | null; scopeLabel?: string }> = [];
   endedSessions: string[] = [];
+  /** The team each Coolify host server sits in (absent = the caller's team), like the real port reads it. */
+  hostTeams = new Map<string, string>();
+  async agentSessionTeam(serverId: string, fallbackTeamId: string): Promise<string> {
+    return this.hostTeams.get(serverId) ?? fallbackTeamId;
+  }
   async connectAgentSession(_u: string, input: { teamId: string; serverId: string; sourceTeamRef?: string | null; scopeLabel?: string }) {
     this.agentConnects.push(input);
     const id = `s-agent-${++this.n}`;
     const expiresAt = new Date(this.clock.t + 3_600_000);
-    this.sessions.set(id, { ...this.session0(id), baseUrl: `agent://${input.serverId}`, expiresAt, sourceTeamRef: input.sourceTeamRef ?? null });
+    const teamId = await this.agentSessionTeam(input.serverId, input.teamId);
+    this.sessions.set(id, { ...this.session0(id), teamId, baseUrl: `agent://${input.serverId}`, expiresAt, sourceTeamRef: input.sourceTeamRef ?? null });
     return { sessionId: id, expiresAt };
   }
   async endSession(_u: string, id: string): Promise<void> {

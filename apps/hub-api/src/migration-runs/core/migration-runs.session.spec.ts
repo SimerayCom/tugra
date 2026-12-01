@@ -247,6 +247,29 @@ describe("a run adopts the session another run of the same host just reconnected
     await expect(w.service.adoptSession(ACTOR, id, shared)).rejects.toThrow(/run-not-open/);
   });
 
+  it("the Coolify host sits in another team and the old session row is gone: a run joins the session another run reconnected in the host's team", async () => {
+    const w = new RunWorld();
+    const s = w.env.sessions.get("s1")!;
+    s.baseUrl = "agent://srv-agent";
+    s.sourceTeamRef = "team-ref";
+    const b = await w.create();
+    w.env.hostTeams.set("srv-agent", "team-of-the-coolify-host");
+    w.env.sessions.delete("s1"); // purged once it ended: no old row tells the team any more
+    // the campaign's first run reconnected: the port connects in the Coolify host's team
+    const first = await w.env.connectAgentSession("u1", { teamId: TEAM, serverId: "srv-agent", sourceTeamRef: "team-ref" });
+    expect(w.env.sessions.get(first.sessionId)!.teamId).toBe("team-of-the-coolify-host");
+    await expect(w.service.adoptSession(ACTOR, b, first.sessionId)).resolves.toMatchObject({ sessionId: first.sessionId });
+    expect(w.store.row(b).sessionId).toBe(first.sessionId);
+  });
+
+  it("a session of a third team is still refused", async () => {
+    const { w, id } = await agentWorld();
+    w.env.hostTeams.set("srv-agent", "team-of-the-coolify-host");
+    const stray = await w.env.connectAgentSession("u1", { teamId: TEAM, serverId: "srv-agent", sourceTeamRef: "team-ref" });
+    w.env.sessions.get(stray.sessionId)!.teamId = "some-other-team";
+    await expect(w.service.adoptSession(ACTOR, id, stray.sessionId)).rejects.toThrow(/source-mismatch/);
+  });
+
   it("a reconnect that is told the scope label keeps it when the old session row is gone", async () => {
     const { w, id } = await agentWorld();
     w.env.sessions.delete("s1");

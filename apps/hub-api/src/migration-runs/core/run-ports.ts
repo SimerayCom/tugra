@@ -51,6 +51,8 @@ export interface RunEnvPort {
   renewSessions?(sessionIds: readonly string[]): Promise<void>;
   /** OPTIONAL: connect a NEW import session through the agent on the Coolify host the run's source session read (no token). The hub does what the owner's "reconnect" does. */
   connectAgentSession?(userId: string, input: { teamId: string; serverId: string; sourceTeamRef?: string | null; scopeLabel?: string }): Promise<{ sessionId: string; expiresAt: Date }>;
+  /** The team an agent session of this Coolify host lives in (the host server's team, else `fallbackTeamId`): what {@link connectAgentSession} connects in. */
+  agentSessionTeam?(serverId: string, fallbackTeamId: string): Promise<string>;
   /** OPTIONAL: end an import session the caller made and will not use (a reconnect whose plan changed). Best effort. */
   endSession?(userId: string, sessionId: string): Promise<void>;
   /** OPTIONAL: the campaign of this label on the team was cancelled (a finished dry run of it must not be promoted any more). A port that cannot tell never blocks. */
