@@ -368,8 +368,11 @@ export function envToLearn(
     const eq = e.indexOf("=");
     const k = e.slice(0, eq);
     const h = e.slice(eq + 3);
-    if (!KEY_RE.test(k) || ENV_NEVER.has(k) || carried.has(k)) continue;
+    if (!KEY_RE.test(k) || ENV_NEVER.has(k)) continue;
     const tv = Object.prototype.hasOwnProperty.call(tugraEnv, k) ? tugraEnv[k] : undefined;
+    // the run carry adds Coolify's own variable only where the record has none: a record holding it with another value (an import's guess of
+    // COOLIFY_BRANCH for an image app Coolify ran with an empty one) would win over the carry, so that value is set to Coolify's like any other
+    if (carried.has(k) && tv === undefined) continue;
     if (tv !== undefined && envEntryHash(opts.salt, k, tv) === h) continue;
     if (tv !== undefined && foreignHostsIn(k, tv, opts.own).length > 0) {
       foreign.push(k);

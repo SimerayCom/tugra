@@ -216,6 +216,15 @@ describe("Coolify's own runtime variables", () => {
     expect(r).toEqual({ fetch: ["HOST", "COOLIFY_FQDN"], verify: ["DATABASE_URL"], foreign: [] });
   });
 
+  it("a carried Coolify variable the record holds with another value is learned (the record would win over the carry)", () => {
+    const salt = "0".repeat(32);
+    const h = (k: string, v: string): string => `${k}=h:${envEntryHash(salt, k, v)}`;
+    const coolify = { spec: { v: 1, image: "i", env: [h("COOLIFY_BRANCH", ""), h("COOLIFY_RESOURCE_UUID", "u1"), h("COOLIFY_CONTAINER_NAME", "n")] }, aliases: [] } as unknown as Parameters<typeof envToLearn>[0];
+    const carried = ["COOLIFY_BRANCH", "COOLIFY_RESOURCE_UUID", "COOLIFY_CONTAINER_NAME"];
+    const r = envToLearn(coolify, { COOLIFY_BRANCH: "main", COOLIFY_RESOURCE_UUID: "u1" }, { salt, carried, own: { hosts: [], uuids: [] } });
+    expect(r).toEqual({ fetch: ["COOLIFY_BRANCH"], verify: [], foreign: [] });
+  });
+
   describe("a changed value is kept only when it names this takeover's own Tugra resource", () => {
     const salt = "0".repeat(32);
     const h = (k: string, v: string): string => `${k}=h:${envEntryHash(salt, k, v)}`;
