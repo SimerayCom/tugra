@@ -466,7 +466,7 @@ cb_jq() { printf '%s' "$1" | jq -e "$2" >/dev/null; }
 cb_agent_asserts() {
   local b="$1" insp
   insp="$(cb_dk "$b" inspect "$CB_AGENT_NAME")"
-  lab_check "the agent runs on Docker's default bridge (not the host network)" cb_jq "$insp" '.[0].HostConfig.NetworkMode == "default"'
+  lab_check "the agent runs on Docker's default bridge (not the host network)" cb_jq "$insp" '.[0].HostConfig.NetworkMode | (. == "default" or . == "bridge")'
   lab_check "the agent has no host pid namespace and is not privileged" cb_jq "$insp" '.[0].HostConfig | (.PidMode == "") and (.Privileged == false)'
   lab_check "the agent mounts exactly the installer's three paths" cb_jq "$insp" '[.[0].Mounts[].Destination] | sort == ["/etc/tugra", "/root/.tugra", "/var/run/docker.sock"]'
   lab_check "TUGRA_AGENT_IMAGE is set on the agent" cb_jq "$insp" '[.[0].Config.Env[] | select(startswith("TUGRA_AGENT_IMAGE="))] | length == 1'
