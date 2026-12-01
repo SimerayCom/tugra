@@ -41,7 +41,7 @@ export const consentMissing = (c: MigrationRunSecretsConsent | undefined): boole
  * THAT session. A run (or a promotion on a renewed session) without it says so here and lets the owner allow it, instead of failing at its
  * import step. Shown while the consent is missing, and kept (with its "Stop allowing") for the rest of the visit once it was just given.
  */
-export function RunConsentPanel({ run, consent, onChanged }: { run: Pick<MigrationRunView, "id">; consent: MigrationRunSecretsConsent | undefined; onChanged?: () => void }) {
+export function RunConsentPanel({ run, consent, onChanged }: { run: Pick<MigrationRunView, "id">; consent: MigrationRunSecretsConsent | undefined; onChanged?: (granted: boolean) => void }) {
   const t = useT();
   const qc = useQueryClient();
   const [touched, setTouched] = useState(false);
@@ -64,7 +64,7 @@ export function RunConsentPanel({ run, consent, onChanged }: { run: Pick<Migrati
           onChanged={(g) => {
             if (g) setTouched(true);
             void qc.invalidateQueries({ queryKey: ["migration-run-secrets-consent", run.id] });
-            onChanged?.();
+            onChanged?.(!!g);
           }}
         />
       ) : (

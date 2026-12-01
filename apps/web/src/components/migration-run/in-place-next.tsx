@@ -10,7 +10,7 @@ import { ActivitySpinner, Btn, LinkBtn, SectionCard } from "../ui";
 import { formatDuration } from "../../lib/import";
 import { blockingChecks, campaignReportHref, codeText, secondsUntil, timerEndOf } from "../../lib/migration-run";
 import { nextHeadingKey, siteCounts } from "../../lib/inplace-run";
-import type { MigrationRunStepView, MigrationRunView } from "../../lib/types";
+import type { MigrationRunStepKey, MigrationRunStepView, MigrationRunView } from "../../lib/types";
 import { AgentSessionReconnect } from "./agent-session-reconnect";
 import { GateChecks } from "./gate-checks";
 import { GiveBackButton } from "./give-back";
@@ -53,10 +53,24 @@ function DoneBody({ run }: { run: MigrationRunView }) {
   );
 }
 
-/** The test re-reads Coolify through the run's own session and needs the owner's consent for that session: the card to give it, right here. */
-function InPlaceConsent({ run }: { run: MigrationRunView }) {
+/**
+ * The test re-reads Coolify through the run's own session and needs the owner's consent for that session: the card to give it, right here.
+ * A step that stopped only for want of that consent is tried again the moment it is given, so Allow is the one click (no separate Try again).
+ */
+function InPlaceConsent({ run, retryStep }: { run: MigrationRunView; retryStep?: MigrationRunStepKey }) {
   const q = useRunConsent(run, { enabled: true });
-  return <RunConsentPanel run={run} consent={q.data} onChanged={() => void q.refetch()} />;
+  const { adopt, onError } = useRunPlumbing(run.id);
+  const retry = useMutation({ mutationFn: (key: MigrationRunStepKey) => api.retryMigrationRunStep(run.id, key), onSuccess: adopt, onError });
+  return (
+    <RunConsentPanel
+      run={run}
+      consent={q.data}
+      onChanged={(granted) => {
+        void q.refetch();
+        if (granted && retryStep && !retry.isPending) retry.mutate(retryStep);
+      }}
+    />
+  );
 }
 
 /**
@@ -155,7 +169,7 @@ export function InPlaceNextCard({ run }: { run: MigrationRunView }) {
             )}
 
             {run.allowed.sourceSession && (na.kind === "session" || needsSession || (run.sourceSession != null && run.sourceSession.state !== "active")) && (run.sourceSession?.viaAgent === true && !run.dryRun ? <AgentSessionReconnect runId={run.id} /> : <SourceSessionForm runId={run.id} />)}
-            {needsConsent && <InPlaceConsent run={run} />}
+            {needsConsent && <InPlaceConsent run={run} {...(failedCode && step && step.allowed.retry ? { retryStep: step.key } : {})} />}
 
             {na.kind === "paused" && run.allowed.resume && (
               <div>

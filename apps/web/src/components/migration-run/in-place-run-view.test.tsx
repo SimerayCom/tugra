@@ -401,6 +401,24 @@ describe("a test that needs the owner is fixed on the run's own card", () => {
     expect(await screen.findByTestId("run-consent")).toBeTruthy();
     expect(consent).toHaveBeenCalled();
   });
+  it("Allow on that card tries the stopped step again by itself: one click, no separate Try again", async () => {
+    const st = FLOW.map((k) => (k === "DEPLOY_DARK" ? mkStep(k, "FAILED", { allowed: { approve: false, retry: true, skip: false, evidence: false, attach: false, command: false } }) : mkStep(k, "PENDING")));
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(
+      inPlaceRun({ status: "FAILED", currentStep: "DEPLOY_DARK", allowed, nextAction: { kind: "failed", stepKey: "DEPLOY_DARK", code: "deploy-dark.inplace-carry-consent", since: "2026-11-16T10:00:00.000Z" } }, st),
+    );
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:web", name: "web" })] }));
+    vi.spyOn(api, "listServers").mockResolvedValue([{ id: "host1", name: "Coolify host", teamId: "t9", status: "ONLINE" }] as never);
+    vi.spyOn(api, "getMigrationRunSecretsConsent").mockResolvedValue({ applies: true, standing: false, classes: [], sessionId: "s1", serverId: "host1" });
+    vi.spyOn(api, "coolifySecretsGrants").mockResolvedValue([] as never);
+    vi.spyOn(api, "coolifySecretsGrant").mockResolvedValue({ id: "g1", serverId: "host1", kind: "secrets", classes: ["env"], expiresAt: "2099-01-01T00:00:00.000Z" } as never);
+    const retry = vi.spyOn(api, "retryMigrationRunStep").mockResolvedValue(inPlaceRun() as never);
+    wrap();
+    await screen.findByTestId("run-consent");
+    fireEvent.change(screen.getByLabelText("Type the Coolify server name to allow it"), { target: { value: "Coolify host" } });
+    fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(retry).toHaveBeenCalledWith("run12345abcdef", "DEPLOY_DARK"));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
   it.each([
     ["operator", "WAITING", "import.consent-required"],
     ["gate", "WAITING", "import.consent-required"],
