@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.58] - 2026-12-02
+
+- **A Coolify service is taken over with the domains its proxy serves.** A service such as MinIO keeps its domains in its containers' proxy labels while its own Coolify row is empty; the takeover now reads them (each host with its port) and gives Tugra's copy the same, or leaves the service out when a route cannot be served the same way. A give-back puts the copy's domains back.
+- **The monitor Tugra makes for an app counts the app's own answer as up.** An API with no page at `/` (404) is no longer reported down; a 5xx, a timeout or the proxy's own no-route page still is.
+
 ## [0.1.0-beta.57] - 2026-12-01
 
 - **An in-place takeover sets Coolify's own variables to the value Coolify ran with** when the imported record holds another one (an image app that Coolify ran with an empty `COOLIFY_BRANCH` and the import recorded as `main`). The app is no longer left out of the move for it.
