@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.56] - 2026-12-01
+
+- **Containers with a host file or folder next to their volume are read in full.** Docker's template fails on a bind mount's missing name, so every mount of such a container read as empty: a database with a config file (a Redis with its own `redis.conf`) was left out as "data does not map", its run settings lost the file, and an app's host folder (uploads) was not seen. Every mount read now takes the optional fields by index, and a guard test keeps it that way.
+- **A test planned by an earlier release is planned again** when it left an item out because the item could not be read or was not running then.
+- **An image's run settings are read on newer docker** too (its config no longer has the field the read asked for).
+
 ## [0.1.0-beta.55] - 2026-12-01
 
 - **A database whose image tag was pulled again is taken over.** When the same tag (`redis:7.2`) was pulled for another container after it was created, Docker lists the older container by its image id and the takeover read it as changed and left the database out, with every app that uses it. The container's own image is read now.
