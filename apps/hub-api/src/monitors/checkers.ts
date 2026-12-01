@@ -46,6 +46,15 @@ export function statusAccepted(status: number, list: readonly string[] | null | 
   return ranges.some(([lo, hi]) => status >= lo && status <= hi);
 }
 
+/** The body Traefik answers with when no router matches the host: the app was never reached. */
+const PROXY_NO_ROUTE = "404 page not found";
+
+/** Did the app itself answer? Any status below 500, but not the proxy's own "no route" 404 (the app is not routed at all). */
+export function appAnswered(status: number, body: string): boolean {
+  if (status < 200 || status >= 500) return false;
+  return !(status === 404 && body.trim() === PROXY_NO_ROUTE);
+}
+
 /** Flip a result for "upside down" monitors (UP when the target is NOT reachable). */
 export function applyUpsideDown(r: CheckResult): CheckResult {
   return { up: !r.up, ms: r.ms, msg: `${r.msg} (inverted)`, cause: null };
@@ -63,7 +72,7 @@ function requestOnce(
   method: string,
   headers: Record<string, string>,
   body: string | undefined,
-  readBody: boolean,
+  readBody: boolean | "on-404",
   ignoreTls: boolean,
   signal: AbortSignal,
 ): Promise<RawResponse> {
@@ -78,7 +87,7 @@ function requestOnce(
           location: typeof res.headers.location === "string" ? res.headers.location : undefined,
           server: typeof res.headers.server === "string" ? res.headers.server : undefined,
         };
-        if (!readBody || method === "HEAD") {
+        if (!readBody || method === "HEAD" || (readBody === "on-404" && base.status !== 404)) {
           res.destroy();
           resolve({ ...base, body: "" });
           return;
@@ -128,7 +137,10 @@ export const httpCheck: Checker = async (m, opts) => {
     }
     let body = opts?.body !== undefined && opts.body !== "" ? opts.body : undefined;
     if (body !== undefined) headers["content-length"] = String(Buffer.byteLength(body));
-    const needBody = m.type === "KEYWORD";
+    // the monitor Tugra made for an app (no status rule of its own) asks whether the app answers: anything below 500 is the app's answer (an API
+    // with no page at `/` answers 404), except the proxy's own "no route" page; a 5xx, a timeout or a refused connection is down
+    const answers = m.type === "HTTP" && m.auto === true && !!m.appId && parseStatusRanges(m.acceptedStatus).length === 0;
+    const needBody: boolean | "on-404" = m.type === "KEYWORD" ? true : answers ? "on-404" : false;
     const max = Math.max(0, m.maxRedirects ?? 10);
     let res: RawResponse | null = null;
     for (let hop = 0; ; hop++) {
@@ -157,7 +169,7 @@ export const httpCheck: Checker = async (m, opts) => {
     }
     clearTimeout(timer);
     const ms = Date.now() - start;
-    const ok = statusAccepted(res.status, m.acceptedStatus);
+    const ok = answers ? appAnswered(res.status, res.body) : statusAccepted(res.status, m.acceptedStatus);
     if (!ok) {
       const cause = cloudflareCause(res.status);
       return {

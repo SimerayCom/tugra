@@ -10,6 +10,7 @@ import {
   metricCheckResult,
   parseStatusRanges,
   pingCheck,
+  appAnswered,
   statusAccepted,
   tcpCheck,
 } from "./checkers";
@@ -42,6 +43,17 @@ const monitor = (target: string): Monitor =>
     createdAt: new Date(),
   }) as unknown as Monitor;
 
+describe("the monitor Tugra made for an app asks whether the app answers", () => {
+  it("appAnswered: below 500 is the app's answer, the proxy's own no-route 404 and a 5xx are not", () => {
+    expect(appAnswered(200, "")).toBe(true);
+    expect(appAnswered(404, '{"message":"Cannot GET /"}')).toBe(true);
+    expect(appAnswered(401, "")).toBe(true);
+    expect(appAnswered(404, "404 page not found\n")).toBe(false);
+    expect(appAnswered(502, "Bad Gateway")).toBe(false);
+    expect(appAnswered(503, "")).toBe(false);
+  });
+});
+
 describe("httpCheck", () => {
   let server: http.Server;
   let base = "";
@@ -57,6 +69,10 @@ describe("httpCheck", () => {
         if (url.startsWith("/status/")) {
           res.statusCode = Number(url.slice("/status/".length));
           return res.end("status");
+        }
+        if (url === "/noroute") {
+          res.statusCode = 404;
+          return res.end("404 page not found\n");
         }
         if (url === "/redirect") {
           res.statusCode = 302;
@@ -89,6 +105,15 @@ describe("httpCheck", () => {
     const r = await httpCheck(monitor(`${base}/ok`));
     expect(r.up).toBe(true);
     expect(r.msg).toBe("HTTP 200");
+  });
+
+  it("an app's own monitor: the app's 404 at / is up, the proxy's no-route 404 and a 5xx are down; a monitor with a status rule keeps it", async () => {
+    const auto = (t: string) => ({ ...monitor(t), auto: true, appId: "a1" }) as unknown as typeof monitor extends (t: string) => infer R ? R : never;
+    expect((await httpCheck(auto(`${base}/status/404`))).up).toBe(true);
+    expect((await httpCheck(auto(`${base}/noroute`))).up).toBe(false);
+    expect((await httpCheck(auto(`${base}/status/502`))).up).toBe(false);
+    expect((await httpCheck({ ...auto(`${base}/status/404`), acceptedStatus: ["200-299"] })).up).toBe(false);
+    expect((await httpCheck(monitor(`${base}/status/404`))).up).toBe(false);
   });
 
   it("is down on a 5xx response", async () => {
