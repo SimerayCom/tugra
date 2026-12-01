@@ -8,6 +8,7 @@ import { formatBytes } from "../../lib/import";
 import { Btn, SectionCard, Spinner } from "../ui";
 import { useRunPlumbing } from "./use-run-actions";
 import type { MigrationRunView, VerificationReport, VerificationView, VerifyPageSample, VerifyVerdict } from "../../lib/types";
+import { formatDateTime } from "../../lib/format-time";
 
 const verdictColor: Record<VerifyVerdict, string> = { same: "var(--c-g)", similar: "var(--c-g)", differs: "var(--c-r)", unknown: "var(--c-am)" };
 const heading: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.05em", margin: "0 0 8px" };
@@ -220,7 +221,7 @@ export function VerifyReportCard({ run }: { run: MigrationRunView }) {
         {report && (
           <>
             <Headline report={report} />
-            <div style={muted}>{t("migrationRun.verifyReport.at", { at: new Date(report.at).toLocaleString() })}</div>
+            <div style={muted}>{t("migrationRun.verifyReport.at", { at: formatDateTime(report.at) })}</div>
             <Pages report={report} />
             <Databases report={report} />
             <Volumes report={report} />

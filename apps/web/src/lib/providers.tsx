@@ -10,6 +10,7 @@ import { ConfirmProvider } from "../components/confirm";
 import { ToastProvider } from "../components/toast";
 import { TeamScopeProvider } from "../components/team-scope";
 import { BrandingProvider } from "../components/branding";
+import { TimeZoneProvider } from "../components/time-zone";
 
 export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(
@@ -37,7 +38,9 @@ export function Providers({ children }: { children: ReactNode }) {
           <ToastProvider>
             <ConfirmProvider>
               <AuthProvider>
-                <TeamScopeProvider>{children}</TeamScopeProvider>
+                <TeamScopeProvider>
+                  <TimeZoneProvider>{children}</TimeZoneProvider>
+                </TeamScopeProvider>
               </AuthProvider>
             </ConfirmProvider>
           </ToastProvider>

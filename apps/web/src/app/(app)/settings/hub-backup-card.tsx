@@ -10,6 +10,7 @@ import { Btn, Card } from "../../../components/ui";
 import { ScheduleField, scheduleFromFields, scheduleToFields, type ScheduleValue } from "../../../components/backups/schedule-field";
 import { KeysExportModal } from "./keys-export-modal";
 import { DeadmanSection, OffBoxNudge, RestoreDrillSection } from "./hub-backup-safety";
+import { formatDateTime } from "../../../lib/format-time";
 
 /**
  * Owner-only scheduled backup of the HUB's OWN Postgres (control-plane DB). Runs on the local agent, always
@@ -145,7 +146,7 @@ export function HubBackupCard() {
 
       {data?.last && (
         <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 14 }}>
-          {t("settings.hubBackup_lastRun", { status: data.last.status, at: data.last.at ? new Date(data.last.at).toLocaleString() : "—" })}
+          {t("settings.hubBackup_lastRun", { status: data.last.status, at: data.last.at ? formatDateTime(data.last.at) : "—" })}
         </div>
       )}
       {data && data.items.length > 0 && (
@@ -153,7 +154,7 @@ export function HubBackupCard() {
           {data.items.slice(0, 8).map((b) => (
             <div key={b.id} style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 12, borderTop: "1px solid var(--c-bd)", paddingTop: 6 }}>
               <span style={{ fontWeight: 700, color: b.status === "SUCCESS" ? "var(--c-g)" : b.status === "FAILED" ? "var(--c-r)" : "var(--c-am)" }}>{b.status}</span>
-              <span style={{ color: "var(--c-tx3)" }}>{new Date(b.createdAt).toLocaleString()}</span>
+              <span style={{ color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
               <span style={{ flex: 1 }} />
               <button onClick={() => api.deleteHubBackupItem(b.id).then(invalidate)} aria-label={t("common.remove")} style={{ background: "transparent", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-r)", fontSize: 11, cursor: "pointer", padding: "2px 8px", font: "inherit" }}>{t("settings.hubBackup_delete")}</button>
             </div>

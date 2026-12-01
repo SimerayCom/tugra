@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useT } from "../i18n/provider";
 import { useChartTimes, type ChartTimes } from "../lib/appearance";
-import { formatUtc, withUtc } from "../lib/format-time";
+import { formatUtc, formatWithOptions, withUtc } from "../lib/format-time";
 
 /** Compact trend line for table rows. `fixedMax` pins the top of the scale (e.g. 100 for a percent series)
  *  so a quiet host reads as a low flat line instead of being stretched to fill the cell. */
@@ -107,17 +107,15 @@ export function fmtAxis(v: number): string {
  *  same day and clock-only labels would collide, e.g. 24h → "14:05 … 14:05") add the day so each tick is unique;
  *  long windows show a short date. */
 export function formatTick(ts: number, spanMs: number): string {
-  const d = new Date(ts);
-  if (spanMs <= 12 * 3600_000) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (spanMs <= 3 * 86400_000) return d.toLocaleString([], { day: "numeric", hour: "2-digit", minute: "2-digit" });
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  if (spanMs <= 12 * 3600_000) return formatWithOptions(ts, { hour: "2-digit", minute: "2-digit" });
+  if (spanMs <= 3 * 86400_000) return formatWithOptions(ts, { day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatWithOptions(ts, { month: "short", day: "numeric" });
 }
 
-/** Local timestamp for the tooltip (seconds only when the window is short enough for them to matter). */
+/** Timestamp in the panel's time zone for the tooltip (seconds only when the window is short enough for them to matter). */
 export function formatStampLocal(ts: number, spanMs: number): string {
-  const d = new Date(ts);
-  if (spanMs <= 2 * 3600_000) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  if (spanMs <= 2 * 3600_000) return formatWithOptions(ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return formatWithOptions(ts, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 /** The same instant in UTC, at the precision of formatStampLocal (the tooltip's second line). */
@@ -591,7 +589,7 @@ export function MetricChart({
   const timeBreak = useMemo(() => detectGaps(validTimes, interval), [validTimes, interval]);
   const xs = useMemo(() => pointXs(n, validTimes, width), [n, validTimes, width]);
   // Event markers share the point X-scale (validTimes) so they can never drift from the data; skipped in
-  // static small-multiple mode. Titles are built in the memo (toLocaleString/formatStamp is slow to re-run
+  // static small-multiple mode. Titles are built in the memo (formatStamp is slow to re-run
   // on every hover frame).
   const markers = useMemo(() => (interactive ? eventMarkers(events, validTimes, width) : []), [interactive, events, validTimes, width]);
   const spanForStamp = validTimes && n > 1 ? validTimes[n - 1] - validTimes[0] : 0;

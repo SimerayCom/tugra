@@ -10,6 +10,7 @@ import { Btn, Card } from "../../../components/ui";
 import { Field, TextInput } from "../../../components/form";
 import { HelpLink, MoreInfo } from "../../../components/help-link";
 import type { AgentMoveStatus, PanelDomainStatus } from "../../../lib/types";
+import { formatDate } from "../../../lib/format-time";
 
 // A bare hostname (no scheme, port, path, wildcard or IP literal) — the same shape the hub validates.
 const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -227,7 +228,7 @@ export function PanelDomainCard() {
 /** "N of M agents moved to the new address; these did not: …" — the old address keeps answering the rest meanwhile. */
 function AgentsMoving({ agents, busy, onRelease, boxStyle }: { agents: AgentMoveStatus; busy: boolean; onRelease: () => void; boxStyle: CSSProperties }) {
   const t = useT();
-  const date = new Date(agents.expiresAt).toLocaleDateString();
+  const date = formatDate(agents.expiresAt);
   return (
     <div role="status" aria-live="polite" style={boxStyle} data-testid="panel-domain-agents">
       <div style={{ fontWeight: 600 }}>{t("settings.panelDomain_agentsTitle")}</div>

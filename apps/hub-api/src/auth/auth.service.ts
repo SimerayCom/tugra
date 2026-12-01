@@ -88,6 +88,12 @@ export interface PublicUser {
   emailVerified: boolean;
   uiMode: string;
   isInstanceOwner: boolean;
+  /** The user's own IANA display zone; null = follows the hub default. */
+  timezone: string | null;
+  /** What the panel actually uses: own zone, else the hub default, else UTC. */
+  effectiveTimezone: string;
+  /** The hub-wide default alone (UTC when none was chosen), for the "Hub default (...)" choice in the picker. */
+  hubTimezone: string;
 }
 
 interface RefreshPayload {
@@ -224,6 +230,7 @@ export class AuthService {
     name?: string,
     setupCode?: string,
     observedUrl?: string, // the panel URL the owner's browser used — pins the single-box server's reachable IP
+    timezone?: string, // the registering browser's IANA zone; the first user's becomes the hub default
   ): Promise<{ user: PublicUser; tokens: TokenPair }> {
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -240,6 +247,10 @@ export class AuthService {
       // the claim (never locks the instance "initialized" with no owner).
       const firstUser =
         (await tx.instanceSettings.updateMany({ where: { id: "singleton", initializedAt: null }, data: { initializedAt: new Date() } })).count === 1;
+      // The owner's browser zone becomes the hub-wide default, unless one is already set (installer / earlier owner).
+      if (firstUser && timezone) {
+        await tx.instanceSettings.updateMany({ where: { id: "singleton", defaultTimezone: null }, data: { defaultTimezone: timezone } });
+      }
       const created = await tx.user.create({
         data: { email, password: passwordHash, name: name ?? null, isInstanceOwner: firstUser, uiMode: this.defaultUiMode() },
       });
@@ -259,7 +270,7 @@ export class AuthService {
     // web banner nudge the user to confirm. We await the token persistence (fast, fail-soft) but the
     // SMTP send itself stays fire-and-forget inside the helper, so register latency isn't SMTP-bound.
     await this.sendEmailVerification(user.id, user.email, user.name).catch(() => undefined);
-    return { user: this.toPublicUser(user), tokens };
+    return { user: this.toPublicUser(user, await this.hubTimezone()), tokens };
   }
 
   /**
@@ -663,7 +674,7 @@ export class AuthService {
   }
 
   async me(userId: string): Promise<PublicUser> {
-    return this.toPublicUser(await this.requireUser(userId));
+    return this.toPublicUser(await this.requireUser(userId), await this.hubTimezone());
   }
 
   /**
@@ -674,7 +685,7 @@ export class AuthService {
    */
   async updateProfile(
     userId: string,
-    input: { name?: string; email?: string; uiMode?: "fleet" | "home"; currentPassword?: string },
+    input: { name?: string; email?: string; uiMode?: "fleet" | "home"; timezone?: string | null; currentPassword?: string },
   ): Promise<PublicUser> {
     const user = await this.requireUser(userId);
     let emailChangeTarget: string | null = null;
@@ -693,6 +704,7 @@ export class AuthService {
       data: {
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.uiMode !== undefined ? { uiMode: input.uiMode } : {}),
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
       },
     });
     await this.audit.log({ actor: userId, action: "auth.profile.update" });
@@ -701,7 +713,7 @@ export class AuthService {
       // Security notice to the CURRENT (old) address so a change is never silent to the real owner.
       void this.mail.send(user.email, emailChangeNoticeEmail({ name: updated.name, newEmail: emailChangeTarget })).catch(() => undefined);
     }
-    return this.toPublicUser(updated);
+    return this.toPublicUser(updated, await this.hubTimezone());
   }
 
   /** Change the current user's password (verifies the current one first). Returns a FRESH token
@@ -892,15 +904,24 @@ export class AuthService {
     return user;
   }
 
-  private toPublicUser(user: {
-    id: string;
-    email: string;
-    name: string | null;
-    twoFaEnabled: boolean;
-    emailVerified: boolean;
-    uiMode: string;
-    isInstanceOwner: boolean;
-  }): PublicUser {
+  /** The hub-wide default display zone (InstanceSettings.defaultTimezone), or null when none was chosen. */
+  private async hubTimezone(): Promise<string | null> {
+    return (await this.instanceSettings.get())?.defaultTimezone ?? null;
+  }
+
+  private toPublicUser(
+    user: {
+      id: string;
+      email: string;
+      name: string | null;
+      twoFaEnabled: boolean;
+      emailVerified: boolean;
+      uiMode: string;
+      isInstanceOwner: boolean;
+      timezone?: string | null;
+    },
+    hubTimezone: string | null,
+  ): PublicUser {
     return {
       id: user.id,
       email: user.email,
@@ -909,6 +930,9 @@ export class AuthService {
       emailVerified: user.emailVerified,
       uiMode: user.uiMode,
       isInstanceOwner: user.isInstanceOwner,
+      timezone: user.timezone ?? null,
+      effectiveTimezone: user.timezone ?? hubTimezone ?? "UTC",
+      hubTimezone: hubTimezone ?? "UTC",
     };
   }
 }

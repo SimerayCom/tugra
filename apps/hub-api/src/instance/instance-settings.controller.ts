@@ -248,6 +248,7 @@ export class InstanceSettingsController {
       publicUrl: s.publicUrl,
       acmeEmail: s.acmeEmail,
       require2fa: s.require2faForAdmins,
+      defaultTimezone: s.defaultTimezone,
       suggested,
       edition: currentEdition(),
     };
@@ -259,7 +260,7 @@ export class InstanceSettingsController {
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(UpdateInstanceSettingsSchema)) body: UpdateInstanceSettingsInput,
   ) {
-    const patch: { apiEnabled?: boolean; apiAllowedIps?: string[]; publicUrl?: string | null; acmeEmail?: string | null; require2faForAdmins?: boolean } = {};
+    const patch: { apiEnabled?: boolean; apiAllowedIps?: string[]; publicUrl?: string | null; acmeEmail?: string | null; require2faForAdmins?: boolean; defaultTimezone?: string | null } = {};
     if (body.apiEnabled !== undefined) patch.apiEnabled = body.apiEnabled;
     if (body.apiAllowedIps !== undefined) {
       patch.apiAllowedIps = body.apiAllowedIps.map((e) => e.trim()).filter(Boolean);
@@ -267,6 +268,7 @@ export class InstanceSettingsController {
     // Map a falsy value ("" or null) to null so the owner can CLEAR the field; a real value is stored as-is.
     if (body.publicUrl !== undefined) patch.publicUrl = body.publicUrl || null;
     if (body.acmeEmail !== undefined) patch.acmeEmail = body.acmeEmail || null;
+    if (body.defaultTimezone !== undefined) patch.defaultTimezone = body.defaultTimezone;
     if (body.require2fa !== undefined) {
       // Never lock the owner out: the policy can only be switched ON by an owner who has 2FA themselves, so at
       // least one account always satisfies it (and everyone else is steered to enrol, never stranded).
@@ -284,7 +286,7 @@ export class InstanceSettingsController {
       target: "singleton",
       ...(body.require2fa !== undefined ? { meta: { require2fa: body.require2fa } } : {}),
     });
-    return { apiEnabled: s.apiEnabled, apiAllowedIps: s.apiAllowedIps, publicUrl: s.publicUrl, acmeEmail: s.acmeEmail, require2fa: s.require2faForAdmins };
+    return { apiEnabled: s.apiEnabled, apiAllowedIps: s.apiAllowedIps, publicUrl: s.publicUrl, acmeEmail: s.acmeEmail, require2fa: s.require2faForAdmins, defaultTimezone: s.defaultTimezone };
   }
 
   /**

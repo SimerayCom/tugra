@@ -12,6 +12,7 @@ import { useToast } from "../../../components/toast";
 import { useConfirm } from "../../../components/confirm";
 import { Badge, Btn, Card, EmptyState, Spinner } from "../../../components/ui";
 import { PageTitle } from "../../../components/page-header";
+import { formatDateTime } from "../../../lib/format-time";
 
 /**
  * The customer portal: what a Client of a team sees and nothing more. Apps, uptime and backups of each team the
@@ -136,7 +137,7 @@ function BackupRow({ db, first }: { db: Database; first: boolean }) {
         last.status === "FAILED" ? (
           <Badge tone="danger">{t("portal.backupFailed")}</Badge>
         ) : (
-          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("portal.lastBackup", { time: new Date(last.completedAt ?? last.createdAt).toLocaleString() })}</span>
+          <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("portal.lastBackup", { time: formatDateTime(last.completedAt ?? last.createdAt) })}</span>
         )
       ) : (
         <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{q.isLoading ? "…" : t("portal.noBackups")}</span>

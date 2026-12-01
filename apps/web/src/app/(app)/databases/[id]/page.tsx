@@ -43,6 +43,8 @@ import { Select } from "../../../../components/form";
 import { BlockedNote } from "../../../../components/cta-parts";
 import { blockTag, serverBlock } from "../../../../lib/cta-readiness";
 import { compatibleRestoreTargets } from "../../../../lib/restore";
+import { formatDateTime, formatUtc } from "../../../../lib/format-time";
+import { useTimeZone } from "../../../../components/time-zone";
 
 export default function DatabaseDetailPage() {
   const t = useT();
@@ -488,7 +490,7 @@ export default function DatabaseDetailPage() {
               <input style={{ ...fieldSm, width: 120 }} value={verifyCron} onChange={(e) => setVerifyCron(e.target.value)} placeholder="0 4 * * 0" />
             </label>
             <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-              {t("databases.lastVerified")}: {db.lastVerifiedAt ? new Date(db.lastVerifiedAt).toLocaleString() : t("databases.neverVerified")}
+              {t("databases.lastVerified")}: {db.lastVerifiedAt ? formatDateTime(db.lastVerifiedAt) : t("databases.neverVerified")}
             </span>
             <Btn variant="ghost" onClick={() => saveVerify.mutate()} disabled={saveVerify.isPending}>{t("databases.save")}</Btn>
           </div>
@@ -500,7 +502,7 @@ export default function DatabaseDetailPage() {
                   <span style={{ fontSize: 11, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
                   <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{b.filename}</span>
                   <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatSize(b.sizeBytes)}</span>
-                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{new Date(b.createdAt).toLocaleString()}</span>
+                  <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
                   <button onClick={() => setRunDetailId(b.id)} style={linkBtn}>{t("databases.runDetails")}</button>
                   {b.destinationType === "S3" && b.status === "SUCCESS" && (
                     <button onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("databases.exportHint")} style={{ ...linkBtn, color: "var(--c-a)" }}>
@@ -560,9 +562,9 @@ export default function DatabaseDetailPage() {
                     <span style={{ fontSize: 11, fontWeight: 700, color: restoreColor(r.status) }}>{r.status}</span>
                     <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t(`databases.restoreKind_${r.kind}`)}</span>
                     {r.kind === "PITR" && r.targetTime && (
-                      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrRestoredAt", { time: new Date(r.targetTime).toLocaleString() })}</span>
+                      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrRestoredAt", { time: formatDateTime(r.targetTime) })}</span>
                     )}
-                    <span style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{new Date(r.createdAt).toLocaleString()}</span>
+                    <span style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{formatDateTime(r.createdAt)}</span>
                     {r.kind === "PITR" && r.status === "SUCCESS" && r.targetDatabaseId && r.targetDatabaseId !== id && (
                       <a href={`/databases/${r.targetDatabaseId}`} style={{ fontSize: 11, color: "var(--c-a)" }}>{t("databases.pitrOpenRestored")}</a>
                     )}
@@ -620,6 +622,7 @@ const limField: React.CSSProperties = {
  */
 function DbPitrCard({ id, db, running }: { id: string; db: Database; running: boolean }) {
   const t = useT();
+  const zone = useTimeZone();
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -791,7 +794,7 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
             <span aria-hidden style={{ width: 8, height: 8, borderRadius: 999, background: stateColor }} />
             <span style={{ color: stateColor, fontWeight: 600 }}>{stateLabel}</span>
           </span>
-          {state === "ACTIVE" && status?.enabledAt && <span>{t("databases.pitrEnabledSince", { date: new Date(status.enabledAt).toLocaleString() })}</span>}
+          {state === "ACTIVE" && status?.enabledAt && <span>{t("databases.pitrEnabledSince", { date: formatDateTime(status.enabledAt) })}</span>}
           {destLabel && <span style={{ color: "var(--c-tx3)" }}>{t("databases.pitrDestination", { type: destLabel })}</span>}
         </div>
         {state === "ARMING" && <div role="status" style={{ color: "var(--c-am)" }}>{t("databases.pitrArmingHint")}</div>}
@@ -823,7 +826,7 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
               : winLoading
                 ? t("databases.pitrWindowLoading")
                 : bounds && win?.earliest && win?.latest
-                  ? t("databases.pitrWindow", { from: new Date(win.earliest).toLocaleString(), to: new Date(win.latest).toLocaleString() })
+                  ? t("databases.pitrWindow", { from: formatDateTime(win.earliest), to: formatDateTime(win.latest) })
                   : win?.reason
                     ? `${t("databases.pitrWindowNone")} — ${t(`databases.pitrWindowReason_${win.reason}`)}`
                     : winError
@@ -901,10 +904,10 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
             <div style={{ fontSize: 15, fontWeight: 600 }}>{t("databases.pitrRestoreTitle")}</div>
             <p style={{ fontSize: 12, color: "var(--c-tx2)", margin: 0 }}>{t("databases.pitrRestoreDesc")}</p>
             <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-              {t("databases.pitrWindow", { from: new Date(snap.earliest).toLocaleString(), to: new Date(snap.latest).toLocaleString() })}
+              {t("databases.pitrWindow", { from: formatDateTime(snap.earliest), to: formatDateTime(snap.latest) })}
             </div>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx2)" }}>
-              {t("databases.pitrTargetTime")}
+              {t("databases.pitrTargetTime", { zone })}
               <input
                 style={limField}
                 type="datetime-local"
@@ -913,12 +916,12 @@ function DbPitrCard({ id, db, running }: { id: string; db: Database; running: bo
                 max={snap.max}
                 value={pickTime}
                 onChange={(e) => setPickTime(e.target.value)}
-                aria-label={t("databases.pitrTargetTime")}
+                aria-label={t("databases.pitrTargetTime", { zone })}
                 disabled={restore.isPending}
               />
             </label>
             {/* The exact instant that will be sent (UTC) — removes any local-time / DST ambiguity before committing. */}
-            {picked && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrPickedInstant", { iso: picked.toISOString() })}</div>}
+            {picked && <div className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.pitrPickedInstant", { utc: formatUtc(picked, { seconds: true }) })}</div>}
             <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: 0 }}>{t("databases.pitrTargetTimeHint")}</p>
             <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--c-tx2)" }}>
               {t("databases.pitrNewName")}

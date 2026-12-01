@@ -8,14 +8,14 @@ import { filterAudit, auditToCsv } from "../../../lib/audit";
 import { useT } from "../../../i18n/provider";
 import { Badge, Btn, Card, EmptyState } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
+import { formatDateTime } from "../../../lib/format-time";
 import { TextInput } from "../../../components/form";
 import { useTeamScope } from "../../../components/team-scope";
 import { useToast } from "../../../components/toast";
 import { Skeleton, SkeletonTable } from "../../../components/skeleton";
 
 function fmt(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleString();
+  return formatDateTime(iso);
 }
 
 export default function AuditPage() {

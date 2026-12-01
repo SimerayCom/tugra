@@ -20,6 +20,7 @@ import { NeedsYouList, WaveRow, runName } from "./campaign-progress";
 import { EnvIntegrityFleet } from "../coolify-inplace/env-integrity";
 import { TypedConfirmDialog } from "./typed-confirm";
 import { runQueryKey } from "./use-run-actions";
+import { formatDateTime } from "../../lib/format-time";
 
 const OUTCOME_KEY = { failed: "migrationRun.campaign.outcome.failed", "not-cut-over": "migrationRun.campaign.outcome.not-cut-over" } as const;
 const dash = "-";
@@ -265,7 +266,7 @@ export function CampaignReport({ campaign }: { campaign: string }) {
               </div>
               {sessionEnd && h.kind !== "done" && h.kind !== "cancelled" && (
                 <div data-testid="campaign-session" role={sessionEnded ? "alert" : "note"} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 13, lineHeight: 1.5, color: sessionEnded ? "var(--c-am)" : "var(--c-tx2)" }}>
-                  <span style={{ flex: "1 1 240px", minWidth: 0 }}>{sessionEnded ? t("migrationRun.campaignRun.sessionEnded") : t("migrationRun.campaignRun.sessionEnds", { time: new Date(sessionEnd).toLocaleString() })}</span>
+                  <span style={{ flex: "1 1 240px", minWidth: 0 }}>{sessionEnded ? t("migrationRun.campaignRun.sessionEnded") : t("migrationRun.campaignRun.sessionEnds", { time: formatDateTime(sessionEnd) })}</span>
                   <Btn variant={sessionEnded ? undefined : "ghost"} onClick={() => reconnect.mutate()} loading={reconnect.isPending} style={{ minHeight: 44 }}>
                     {t("migrationRun.campaignRun.reconnectAll")}
                   </Btn>

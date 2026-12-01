@@ -26,6 +26,7 @@ import { EvidenceBadge, StepStatusBadge, StepStatusMark } from "./badges";
 import { GateChecks } from "./gate-checks";
 import { isSimpleInPlace, stepNoteKey } from "../../lib/inplace-run";
 import type { TakeoverStatus } from "@tugra/shared";
+import { formatDateTime } from "../../lib/format-time";
 
 const DRY_COLOR = { block: "var(--c-r)", unknown: "var(--c-am)", warn: "var(--c-am)", info: "var(--c-tx3)" } as const;
 
@@ -95,7 +96,7 @@ function StepBody({ step, note }: { step: MigrationRunStepView; note: string | n
       {step.approval && (
         <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
           {t("migrationRun.step.approvedAt", { when: relativeTime(step.approval.at) })}
-          {step.approval.expiresAt && <> · {t("migrationRun.step.approvalExpiresAt", { when: new Date(step.approval.expiresAt).toLocaleString() })}</>}
+          {step.approval.expiresAt && <> · {t("migrationRun.step.approvalExpiresAt", { when: formatDateTime(step.approval.expiresAt) })}</>}
         </div>
       )}
       {step.evidence.attestations.length > 0 && (

@@ -16,6 +16,7 @@ import { Select, TextInput } from "./form";
 import { AppFileEditor } from "./app-file-editor";
 import { ChmodDialog, DatastoreAckDialog, DeleteConfirmDialog, NewEntryDialog, OverwriteDialog, RenameDialog } from "./app-file-dialogs";
 import { UploadQueuePanel, useUploadQueue } from "./app-file-uploads";
+import { formatDateTime } from "../lib/format-time";
 
 type Dialog =
   | { kind: "new"; type: "file" | "folder" }
@@ -658,7 +659,7 @@ function FileRow({
         {entry.type === "dir" ? "—" : fmtBytes(entry.size)}
       </span>
       <span aria-hidden style={{ fontSize: 12, color: "var(--c-tx3)", flexShrink: 0, width: 150, textAlign: "right" }} className="hide-narrow">
-        {entry.mtime ? new Date(entry.mtime * 1000).toLocaleString() : ""}
+        {entry.mtime ? formatDateTime(entry.mtime * 1000) : ""}
       </span>
     </>
   );

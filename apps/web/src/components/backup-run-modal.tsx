@@ -8,6 +8,7 @@ import type { BackupStatus } from "../lib/types";
 import { Btn } from "./ui";
 import { Modal } from "./modal";
 import { CopyBtn, CopyRow } from "./copy-row";
+import { formatDateTime } from "../lib/format-time";
 
 /** The slice of a Backup / VolumeBackup row the detail modal needs (both views satisfy it). */
 export interface BackupRun {
@@ -52,8 +53,8 @@ export function BackupRunModal({
   const dest = destinationName || (s3 ? "S3" : t("databases.localDisk"));
   const rows: Array<[string, string]> = [
     ...(run.volumeName ? ([[t("databases.runVolume"), run.volumeName]] as Array<[string, string]>) : []),
-    [t("databases.runStarted"), new Date(run.createdAt).toLocaleString()],
-    [t("databases.runFinished"), run.completedAt ? new Date(run.completedAt).toLocaleString() : "—"],
+    [t("databases.runStarted"), formatDateTime(run.createdAt)],
+    [t("databases.runFinished"), run.completedAt ? formatDateTime(run.completedAt) : "—"],
     [t("databases.runDuration"), formatDuration(run.durationMs)],
     [t("databases.runSize"), formatSize(run.sizeBytes)],
     ...(run.exitCode != null ? ([[t("databases.runExitCode"), String(run.exitCode)]] as Array<[string, string]>) : []),

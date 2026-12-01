@@ -21,6 +21,7 @@ import {
   subscriptionBody,
   useInstallPrompt,
 } from "../../../lib/pwa";
+import { formatDate } from "../../../lib/format-time";
 
 const hint: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", margin: "6px 0 14px", lineHeight: 1.5 };
 
@@ -137,7 +138,7 @@ export function PushDevicesCard() {
                     <div style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>
                       {name} {d.id === thisId && <Badge tone="gold">{t("pwa.deviceThis")}</Badge>}
                     </div>
-                    <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("pwa.deviceAdded", { date: new Date(d.createdAt).toLocaleDateString() })}</div>
+                    <div style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("pwa.deviceAdded", { date: formatDate(d.createdAt) })}</div>
                   </div>
                   <IconBtn label={t("pwa.deviceRemove", { name })} danger onClick={() => remove.mutate(d.id)}><Trash2 size={15} /></IconBtn>
                 </li>

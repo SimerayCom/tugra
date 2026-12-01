@@ -12,6 +12,7 @@ import { Badge, Btn } from "../ui";
 import type { DrainDelivery, LogDrain } from "../../lib/types";
 import { draftFromDrain, draftToPayload, validateDraft, type DrainDraft } from "./drain-model";
 import { DrainForm, scopeKind, type DrainScope } from "./drain-form";
+import { formatDateTime } from "../../lib/format-time";
 
 const DELIVERY_TONE: Record<DrainDelivery, "muted" | "gold" | "lapis" | "danger" | "warn" | "ok"> = {
   ok: "ok",
@@ -35,7 +36,7 @@ export function DeliveryInfo({ delivery, status }: { delivery: DrainDelivery; st
           {t("logdrains.status_line", { sent: status.sent, dropped: status.dropped })}
           {status.truncated ? ` · ${t("logdrains.truncatedLines", { n: status.truncated })}` : ""}
           {status.errClass ? ` · ${t(`logdrains.err_${status.errClass}`)}` : ""}
-          {status.lastOkAt ? ` · ${t("logdrains.lastDelivery", { time: new Date(status.lastOkAt).toLocaleString() })}` : ""}
+          {status.lastOkAt ? ` · ${t("logdrains.lastDelivery", { time: formatDateTime(status.lastOkAt) })}` : ""}
         </span>
       )}
     </span>

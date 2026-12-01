@@ -10569,6 +10569,7 @@ export interface operations {
                     publicUrl?: (string | "") | null;
                     acmeEmail?: (string | "") | null;
                     require2fa?: boolean;
+                    defaultTimezone?: string | null;
                 };
             };
         };
@@ -11430,6 +11431,7 @@ export interface operations {
                     password: string;
                     name?: string;
                     setupCode?: string;
+                    timezone?: string;
                 };
             };
         };
@@ -11894,6 +11896,7 @@ export interface operations {
                     email?: string;
                     /** @enum {string} */
                     uiMode?: "fleet" | "home";
+                    timezone?: string | null;
                     currentPassword?: string;
                 };
             };

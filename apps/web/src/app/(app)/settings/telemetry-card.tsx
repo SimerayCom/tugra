@@ -7,6 +7,7 @@ import { useAuth } from "../../../lib/auth";
 import { useT } from "../../../i18n/provider";
 import { Badge, Btn, Card } from "../../../components/ui";
 import { useToast } from "../../../components/toast";
+import { formatDateTime } from "../../../lib/format-time";
 
 const FIELD_KEYS = [
   "settings.telemetryFieldHub",
@@ -63,7 +64,7 @@ export function TelemetryCard() {
   if (!isOwner) return null;
 
   const hours = data ? Math.round(data.intervalMin / 60) : 24;
-  const lastSent = data?.lastSentAt ? new Date(data.lastSentAt).toLocaleString() : t("settings.telemetryNever");
+  const lastSent = data?.lastSentAt ? formatDateTime(data.lastSentAt) : t("settings.telemetryNever");
 
   return (
     <Card style={{ padding: 18 }}>

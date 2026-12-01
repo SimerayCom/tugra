@@ -187,7 +187,7 @@ export function DeploymentDetailView({
       {/* Config diff */}
       <div style={{ marginBottom: 14 }}>
         <div style={label}>{t("apps.configChanges", { count: d.configChanges?.length ?? 0 })}</div>
-        {d.diffBase && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{t("apps.depConfigDiffBase", { when: new Date(d.diffBase.createdAt).toLocaleString() })}</div>}
+        {d.diffBase && <div style={{ fontSize: 11, color: "var(--c-tx3)", marginBottom: 6 }}>{t("apps.depConfigDiffBase", { when: formatDateTime(d.diffBase.createdAt) })}</div>}
         {!d.diffBase ? (
           <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.depConfigNoBase")}</div>
         ) : !d.configChanges || d.configChanges.length === 0 ? (

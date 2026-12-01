@@ -9,6 +9,7 @@ import { Badge, Btn, Card } from "../../../components/ui";
 import { Modal } from "../../../components/modal";
 import { useToast } from "../../../components/toast";
 import type { SecretsKeyInfo } from "../../../lib/types";
+import { formatDateTime } from "../../../lib/format-time";
 
 const ERR_CODES = new Set(["referenced", "grace", "rotation_running", "ring_degraded", "no_root", "not_decrypt_only", "not_retired", "already_env_root", "unknown_key"]);
 
@@ -175,7 +176,7 @@ export function SecretsKeyCard() {
               {data.lastRun.error
                 ? t("settings.secretsKeyLastRunError", { error: data.lastRun.error })
                 : t("settings.secretsKeyLastRun", {
-                    when: new Date(data.lastRun.finishedAt ?? data.lastRun.startedAt).toLocaleString(),
+                    when: formatDateTime(data.lastRun.finishedAt ?? data.lastRun.startedAt),
                     rewritten: data.lastRun.rewritten,
                     alreadyCurrent: data.lastRun.alreadyCurrent,
                     unreadable: data.lastRun.unreadable,

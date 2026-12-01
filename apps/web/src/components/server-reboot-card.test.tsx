@@ -195,7 +195,7 @@ describe("Schedule", () => {
     expect(iso).toMatch(/Z$/);
     const utc = iso.slice(0, 16).replace("T", " ") + " UTC";
     expect(within(dlg).getByText(new RegExp(`Stored as ${utc}`))).toBeTruthy();
-    expect(within(dlg).getByText(/Local time:/)).toBeTruthy();
+    expect(within(dlg).getByText(/^In .+: /)).toBeTruthy();
   });
 
   it("refuses a time in the past or beyond 7 days, and re-enables for a good one", async () => {

@@ -4,6 +4,8 @@
  * locale files. Nothing here talks to the network; the codes never leave the browser.
  */
 
+import { formatDateTime } from "./format-time";
+
 export interface RecoveryCodesFileInput {
   codes: string[];
   /** The hub's address as the owner sees it, e.g. `https://hub.acme.test`. */
@@ -26,7 +28,7 @@ export function recoveryCodesFilename(origin: string, now: Date): string {
 }
 
 export function buildRecoveryCodesFile(i: RecoveryCodesFileInput): { filename: string; text: string } {
-  const text = [i.labels.title, "", `${i.labels.hub}: ${i.origin}`, `${i.labels.created}: ${i.now.toISOString()}`, "", ...i.codes, "", i.labels.hint, ""].join("\n");
+  const text = [i.labels.title, "", `${i.labels.hub}: ${i.origin}`, `${i.labels.created}: ${formatDateTime(i.now, "local")}`, "", ...i.codes, "", i.labels.hint, ""].join("\n");
   return { filename: recoveryCodesFilename(i.origin, i.now), text };
 }
 
@@ -41,7 +43,7 @@ h1{font-size:18px;margin:0 0 8px}
 p{margin:2px 0;color:#333}
 ul{list-style:none;padding:0;margin:20px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 24px}
 li{font:16px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.04em}
-</style></head><body><h1>${escapeHtml(i.labels.title)}</h1><p>${escapeHtml(i.labels.hub)}: ${escapeHtml(i.origin)}</p><p>${escapeHtml(i.labels.created)}: ${escapeHtml(i.now.toISOString())}</p><ul>${items}</ul><p>${escapeHtml(i.labels.hint)}</p></body></html>`;
+</style></head><body><h1>${escapeHtml(i.labels.title)}</h1><p>${escapeHtml(i.labels.hub)}: ${escapeHtml(i.origin)}</p><p>${escapeHtml(i.labels.created)}: ${escapeHtml(formatDateTime(i.now, "local"))}</p><ul>${items}</ul><p>${escapeHtml(i.labels.hint)}</p></body></html>`;
 }
 
 /** Hand `text` to the browser as a file download. */

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isValidIpOrCidr } from "../common/ip-allowlist";
+import { TimezoneSchema } from "../common/timezone-schema";
 
 /**
  * Owner patch for instance-level settings. Covers the API-gating fields plus the onboarding basics
@@ -21,6 +22,8 @@ export const UpdateInstanceSettingsSchema = z.object({
   acmeEmail: z.union([z.string().email(), z.literal("")]).nullable().optional(),
   // "Require 2FA for owners/admins". Turning it ON needs the acting owner to have 2FA already (controller check).
   require2fa: z.boolean().optional(),
+  // The hub-wide display time zone (IANA) for users who chose none; null clears it (the panel then falls back to UTC).
+  defaultTimezone: TimezoneSchema.nullable().optional(),
 });
 export type UpdateInstanceSettingsInput = z.infer<typeof UpdateInstanceSettingsSchema>;
 

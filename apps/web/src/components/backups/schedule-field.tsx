@@ -4,6 +4,8 @@ import { useEffect, useId, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
+import { formatDateTime } from "../../lib/format-time";
+import { useTimeZone } from "../time-zone";
 
 export interface ScheduleValue {
   mode: "interval" | "cron";
@@ -57,20 +59,6 @@ const chip = (active: boolean): CSSProperties => ({
   fontFamily: "inherit",
 });
 
-/** An ISO instant formatted in the HUB's timezone (the cron fires there), falling back to the browser's local
- *  format when the zone string is missing or not understood by this browser. */
-export function formatInZone(iso: string, timeZone: string | null | undefined): string {
-  const d = new Date(iso);
-  if (timeZone) {
-    try {
-      return d.toLocaleString(undefined, { timeZone });
-    } catch {
-      /* unknown zone: fall through to the browser's own zone */
-    }
-  }
-  return d.toLocaleString();
-}
-
 /**
  * Schedule editor shared by database, volume and hub backups: an "every N hours" interval OR a 5-field cron
  * (presets + custom) with a live preview of the next fires in the hub's timezone. `minGapHours` flags a cron
@@ -78,6 +66,7 @@ export function formatInZone(iso: string, timeZone: string | null | undefined): 
  */
 export function ScheduleField({ value, onChange, minGapHours }: { value: ScheduleValue; onChange: (v: ScheduleValue) => void; minGapHours?: number }) {
   const t = useT();
+  const shownZone = useTimeZone();
   // A unique radio group per editor: the app volume card and a per-volume policy modal can be mounted together, and
   // same-named radios outside a <form> form ONE native group (arrow keys / checked state would cross editors).
   const groupName = `schedule-mode-${useId()}`;
@@ -139,9 +128,9 @@ export function ScheduleField({ value, onChange, minGapHours }: { value: Schedul
             <div style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>
               <div style={{ fontWeight: 600, color: "var(--c-tx2)" }}>{t("backups.nextRuns")}</div>
               <ul style={{ margin: "2px 0", paddingLeft: 18 }}>
-                {preview.nextRuns.map((r) => <li key={r}>{formatInZone(r, preview.timezone)}</li>)}
+                {preview.nextRuns.map((r) => <li key={r}>{formatDateTime(r)}</li>)}
               </ul>
-              <div>{t("backups.nextRunsTz", { tz: preview.timezone })}</div>
+              <div>{t("backups.nextRunsTz", { shown: shownZone, tz: preview.timezone })}</div>
             </div>
           )}
         </>

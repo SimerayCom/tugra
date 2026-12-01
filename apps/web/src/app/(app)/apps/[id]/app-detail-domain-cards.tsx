@@ -13,6 +13,7 @@ import { api } from "../../../../lib/api";
 import { copyText } from "../../../../lib/clipboard";
 import { basicAuthSaveRemovesAll, canSaveBasicAuth, completeBasicAuthRows, hasIncompleteBasicAuthRow } from "../../../../lib/basic-auth";
 import { envField } from "./app-detail-shared";
+import { formatDate } from "../../../../lib/format-time";
 
 /** Protect a routed app with HTTP Basic Auth. Passwords are write-only (the API returns only usernames), so
  *  the card lists who's protected and edits by REPLACING the whole set — saving an empty list removes it. */
@@ -481,7 +482,7 @@ export function CustomCertCard({
             {certDomains.length ? certDomains.join(", ") : "—"}
           </span>
           {certNotAfter && (
-            <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.certExpires", { date: new Date(certNotAfter).toLocaleDateString() })}</span>
+            <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.certExpires", { date: formatDate(certNotAfter) })}</span>
           )}
           <Btn
             variant="dangerGhost"

@@ -7,6 +7,7 @@ import type { ContainerCrashEvent, ContainerRuntimeState } from "../lib/types";
 import { useT } from "../i18n/provider";
 import { Badge, EmptyState, Spinner } from "./ui";
 import { relativeTime } from "../lib/fleet";
+import { formatDateTime } from "../lib/format-time";
 import { containerBadges } from "../lib/container-badges";
 import { friendlyContainer } from "../lib/log-container";
 import { TERMINAL_PRE_STYLE } from "../lib/terminal-theme";
@@ -99,7 +100,7 @@ function ContainerSummary({ c }: { c: ContainerRuntimeState }) {
         <Badge key={b.key} tone={b.tone}>{t(`apps.crash.badge_${b.key}`, b.vars)}</Badge>
       ))}
       {c.finishedAt && !running && (
-        <span style={{ fontSize: 12, color: "var(--c-tx3)" }} title={c.finishedAt}>
+        <span style={{ fontSize: 12, color: "var(--c-tx3)" }} title={formatDateTime(c.finishedAt)}>
           {t("apps.crash.finished")} {relativeTime(c.finishedAt)}
         </span>
       )}

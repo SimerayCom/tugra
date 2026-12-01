@@ -35,6 +35,7 @@ import type {
   ImportRemoteKind,
 } from "./types";
 import { formatBytes, formatDuration } from "./import";
+import { formatMedium } from "./format-time";
 
 /** Pure helpers for the guided-migration pages (tested in migration-run.test.ts). The hub speaks CODES + PARAMS only;
  *  every word the operator reads comes from `migrationRun.*` in the locale JSON through the literal-key maps below. */
@@ -296,14 +297,14 @@ const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}
 
 /**
  * Params as interpolation vars; a list that is long is cut with a "+N" tail so a message never floods the screen. A number under a key ending in
- * `Bytes` is shown as a size ("1.2 GiB"); a timestamp under a key ending in `At` is shown in the reader's own clock, not as a raw ISO string.
+ * `Bytes` is shown as a size ("1.2 GiB"); a timestamp under a key ending in `At` is shown on the panel's time-zone clock, never as a raw ISO string.
  */
 export function paramVars(params: MigrationRunParams | null | undefined): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(params ?? {})) {
     if (Array.isArray(v) && v.length > 5) out[k] = `${paramText(v.slice(0, 5))} +${v.length - 5}`;
     else if (typeof v === "number") out[k] = /Bytes$/.test(k) && v >= 0 ? formatBytes(v) : v;
-    else if (typeof v === "string" && /At$/.test(k) && ISO_TIME_RE.test(v)) out[k] = new Date(v).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    else if (typeof v === "string" && /At$/.test(k) && ISO_TIME_RE.test(v)) out[k] = formatMedium(v);
     else out[k] = paramText(v);
   }
   return out;

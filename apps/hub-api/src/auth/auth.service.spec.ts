@@ -11,6 +11,7 @@ import { TotpService } from "./totp.service";
 import { AuditService } from "../audit/audit.service";
 import { MailService } from "../mail/mail.service";
 import { InstanceSettingsService } from "../instance/instance-settings.service";
+import { UpdateProfileSchema } from "./dto/auth.schemas";
 
 class FakeRedis {
   private kv = new Map<string, string>();
@@ -314,6 +315,41 @@ describe("AuthService.updateProfile", () => {
     const res = await makeService(prisma).updateProfile("u1", { uiMode: "home" });
     expect(res.uiMode).toBe("home");
     expect(update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { uiMode: "home" } });
+  });
+
+  it("sets the user's own time zone and reports it as the effective one", async () => {
+    const update = jest.fn().mockResolvedValue({ ...me, timezone: "Asia/Tokyo" });
+    const prisma = { user: { findUnique: jest.fn().mockResolvedValue(me), update } } as unknown as PrismaService;
+    const res = await makeService(prisma).updateProfile("u1", { timezone: "Asia/Tokyo" });
+    expect(update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { timezone: "Asia/Tokyo" } });
+    expect(res).toMatchObject({ timezone: "Asia/Tokyo", effectiveTimezone: "Asia/Tokyo" });
+  });
+
+  it("clearing the zone (null) falls back to the hub default, then UTC", async () => {
+    const update = jest.fn().mockResolvedValue({ ...me, timezone: null });
+    const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ ...me, timezone: "Asia/Tokyo" }), update } } as unknown as PrismaService;
+    const withHub = makeService(prisma, { get: jest.fn().mockResolvedValue({ defaultTimezone: "Europe/Istanbul" }), update: jest.fn() });
+    const res = await withHub.updateProfile("u1", { timezone: null });
+    expect(update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { timezone: null } });
+    expect(res).toMatchObject({ timezone: null, effectiveTimezone: "Europe/Istanbul" });
+    const noHub = makeService(prisma, { get: jest.fn().mockResolvedValue({ defaultTimezone: null }), update: jest.fn() });
+    expect((await noHub.updateProfile("u1", { timezone: null })).effectiveTimezone).toBe("UTC");
+  });
+
+  it("me() reports own zone ?? hub default ?? UTC", async () => {
+    const find = (tz: string | null) => ({ user: { findUnique: jest.fn().mockResolvedValue({ ...me, timezone: tz }) } }) as unknown as PrismaService;
+    const hub = (tz: string | null) => ({ get: jest.fn().mockResolvedValue({ defaultTimezone: tz }), update: jest.fn() });
+    expect(await makeService(find("Asia/Tokyo"), hub("Europe/Istanbul")).me("u1")).toMatchObject({ timezone: "Asia/Tokyo", effectiveTimezone: "Asia/Tokyo" });
+    expect(await makeService(find("Asia/Tokyo"), hub("Europe/Istanbul")).me("u1")).toMatchObject({ hubTimezone: "Europe/Istanbul" });
+    expect(await makeService(find(null), hub("Europe/Istanbul")).me("u1")).toMatchObject({ timezone: null, effectiveTimezone: "Europe/Istanbul" });
+    expect(await makeService(find(null), hub(null)).me("u1")).toMatchObject({ timezone: null, effectiveTimezone: "UTC", hubTimezone: "UTC" });
+  });
+
+  it("the profile schema validates the zone (IANA only, null allowed) and counts it as an update", () => {
+    expect(UpdateProfileSchema.safeParse({ timezone: "Europe/Istanbul" }).success).toBe(true);
+    expect(UpdateProfileSchema.safeParse({ timezone: null }).success).toBe(true);
+    expect(UpdateProfileSchema.safeParse({ timezone: "Not/AZone" }).success).toBe(false);
+    expect(UpdateProfileSchema.safeParse({}).success).toBe(false);
   });
 
   it("requires the current password to change the email (sudo re-auth)", async () => {
@@ -679,6 +715,21 @@ describe("AuthService — first-run setup code (SETUP_CODE)", () => {
     await expect(svc.register("a@x.io", "password123")).rejects.toThrow(/setup code/i);
     await expect(svc.register("a@x.io", "password123", undefined, "wrong")).rejects.toThrow(/setup code/i);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("stores the first registrant's browser zone as the hub default, only while none is set", async () => {
+    const { prisma, updateMany } = prismaFresh();
+    const svc = svcWith(undefined, null, false, prisma);
+    await svc.register("a@x.io", "password123", undefined, undefined, undefined, "Europe/Istanbul");
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: "singleton", defaultTimezone: null }, data: { defaultTimezone: "Europe/Istanbul" } });
+  });
+
+  it("ignores the zone for a later registrant (the hub default is the first owner's)", async () => {
+    const { prisma, updateMany } = prismaFresh();
+    updateMany.mockResolvedValue({ count: 0 });
+    const svc = svcWith(undefined, new Date(), true, prisma);
+    await svc.register("b@x.io", "password123", undefined, undefined, undefined, "Asia/Tokyo");
+    expect(updateMany).toHaveBeenCalledTimes(1); // only the initializedAt claim, never a defaultTimezone write
   });
 
   it("allows the first register with the correct code (becomes owner)", async () => {

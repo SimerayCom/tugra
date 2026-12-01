@@ -12,6 +12,7 @@ import { useT } from "../i18n/provider";
 import { useToast } from "./toast";
 import { useOptionalConfirm } from "./confirm";
 import { Btn, Card } from "./ui";
+import { formatDate } from "../lib/format-time";
 
 const barTrack = { height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden", flex: 1, minWidth: 80 } as const;
 
@@ -93,7 +94,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
   const accent = current.phase === "COMPLETED" ? "var(--c-g)" : current.phase === "FAILED" ? "var(--c-r)" : "var(--c-am)";
   const reason = current.failureReason ? codeText(t, "Err", current.failureReason) : "";
   const steps = moveSteps(current.phase, current.failurePhase);
-  const date = current.archiveUntil ? new Date(current.archiveUntil).toLocaleDateString() : "";
+  const date = current.archiveUntil ? formatDate(current.archiveUntil) : "";
   const showArchive = current.phase === "COMPLETED" && !!current.archiveUntil && !current.sourcePurgedAt;
   const keptSnapshot = terminal && current.phase !== "COMPLETED" && !!current.snapshotKept;
 

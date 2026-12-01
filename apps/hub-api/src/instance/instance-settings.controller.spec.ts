@@ -12,7 +12,7 @@ import type { LicenseService } from "../license/license.service";
 import type { TelemetryService } from "../telemetry/telemetry.service";
 import type { MailService } from "../mail/mail.service";
 import { RotateSecretsKeySchema, SecretsKeyIdParamSchema } from "./secrets-key.dto";
-import { UpdateMailSettingsSchema, MailTestSchema } from "./dto";
+import { UpdateMailSettingsSchema, MailTestSchema, UpdateInstanceSettingsSchema } from "./dto";
 import { REQUIRE_EDITION } from "../common/edition";
 
 // The SSRF guard does real DNS resolution (tested in safe-url's own spec); mock it here so the controller
@@ -42,6 +42,7 @@ interface CurrentSettings {
   oidcAllowedDomains?: string[];
   require2faForAdmins?: boolean;
   panelDomain?: string | null;
+  defaultTimezone?: string | null;
 }
 
 function make(current: CurrentSettings, opts: { env?: Record<string, string>; ownerTwoFa?: boolean } = {}) {
@@ -55,6 +56,7 @@ function make(current: CurrentSettings, opts: { env?: Record<string, string>; ow
     oidcAllowedDomains: [] as string[],
     require2faForAdmins: false,
     panelDomain: null as string | null,
+    defaultTimezone: null as string | null,
     ...current,
   };
   const updated = { ...full };
@@ -136,6 +138,7 @@ describe("InstanceSettingsController", () => {
       publicUrl: "https://hub.example.com",
       acmeEmail: "a@b.co",
       require2fa: false,
+      defaultTimezone: null,
       suggested: { publicUrl: "http://hub.acme.test", acmeEmail: "owner@acme.test" },
       edition: "pro",
     });
@@ -172,7 +175,7 @@ describe("InstanceSettingsController", () => {
     const { ctrl, settings, audit } = make({ apiEnabled: true, apiAllowedIps: [] });
     const res = await ctrl.updateSettings(OWNER, { apiEnabled: false, apiAllowedIps: ["1.2.3.4", "", "  ", "10.0.0.0/8"] });
     expect(settings.update).toHaveBeenCalledWith({ apiEnabled: false, apiAllowedIps: ["1.2.3.4", "10.0.0.0/8"] });
-    expect(res).toEqual({ apiEnabled: false, apiAllowedIps: ["1.2.3.4", "10.0.0.0/8"], publicUrl: null, acmeEmail: null, require2fa: false });
+    expect(res).toEqual({ apiEnabled: false, apiAllowedIps: ["1.2.3.4", "10.0.0.0/8"], publicUrl: null, acmeEmail: null, require2fa: false, defaultTimezone: null });
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "instance_settings.update", actor: "owner1" }));
   });
 
@@ -187,6 +190,28 @@ describe("InstanceSettingsController", () => {
     const res = await ctrl.updateSettings(OWNER, { publicUrl: "https://hub.example.com", acmeEmail: "ops@example.com" });
     expect(settings.update).toHaveBeenCalledWith({ publicUrl: "https://hub.example.com", acmeEmail: "ops@example.com" });
     expect(res).toMatchObject({ publicUrl: "https://hub.example.com", acmeEmail: "ops@example.com" });
+  });
+
+  it("sets and clears the hub default time zone, and reports it", async () => {
+    const { ctrl, settings } = make({ apiEnabled: true, apiAllowedIps: [] });
+    const set = await ctrl.updateSettings(OWNER, { defaultTimezone: "Europe/Istanbul" });
+    expect(settings.update).toHaveBeenCalledWith({ defaultTimezone: "Europe/Istanbul" });
+    expect(set).toMatchObject({ defaultTimezone: "Europe/Istanbul" });
+    const cleared = await ctrl.updateSettings(OWNER, { defaultTimezone: null });
+    expect(settings.update).toHaveBeenLastCalledWith({ defaultTimezone: null });
+    expect(cleared).toMatchObject({ defaultTimezone: null });
+  });
+
+  it("getSettings reports the stored hub default time zone", async () => {
+    const { ctrl } = make({ apiEnabled: true, apiAllowedIps: [], defaultTimezone: "Europe/Istanbul" });
+    expect(await ctrl.getSettings(OWNER, REQ)).toMatchObject({ defaultTimezone: "Europe/Istanbul" });
+  });
+
+  it("the settings schema accepts IANA zones and rejects anything else with a 400-able error", () => {
+    expect(UpdateInstanceSettingsSchema.safeParse({ defaultTimezone: "Asia/Tokyo" }).success).toBe(true);
+    expect(UpdateInstanceSettingsSchema.safeParse({ defaultTimezone: null }).success).toBe(true);
+    expect(UpdateInstanceSettingsSchema.safeParse({ defaultTimezone: "Mars/Base" }).success).toBe(false);
+    expect(UpdateInstanceSettingsSchema.safeParse({ defaultTimezone: "+03:00" }).success).toBe(false);
   });
 
   it("clears publicUrl + acmeEmail when the owner submits empty strings (falsy → null)", async () => {

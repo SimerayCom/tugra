@@ -8,6 +8,7 @@ import { useT } from "../../../i18n/provider";
 import { Btn, Card } from "../../../components/ui";
 import { Field } from "../../../components/form";
 import { useToast } from "../../../components/toast";
+import { formatDate } from "../../../lib/format-time";
 
 /**
  * Owner-only license/plan card. Shows the effective plan + license validity/expiry and lets the owner paste
@@ -47,7 +48,7 @@ export function LicenseCard() {
 
   const plan = data?.plan ?? "community";
   const planLabel = plan.charAt(0).toUpperCase() + plan.slice(1);
-  const expiry = data?.expiresAt ? new Date(data.expiresAt).toLocaleDateString() : null;
+  const expiry = data?.expiresAt ? formatDate(data.expiresAt) : null;
 
   const field: React.CSSProperties = {
     width: "100%", padding: "8px 10px", background: "var(--c-el)", border: "1px solid var(--c-bd)",

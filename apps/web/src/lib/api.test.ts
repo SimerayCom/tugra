@@ -297,3 +297,23 @@ describe("api.importConnectAgent (Coolify through the agent on its host)", () =>
     expect(out.read.counts.servers).toBe(1);
   });
 });
+
+describe("api.register time zone", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends the browser's IANA zone so the first owner's zone becomes the hub default", async () => {
+    const fetchMock = vi.fn(async () => jsonRes(200, { user: { id: "u1" }, tokens: { accessToken: "a", refreshToken: "b" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.register("owner@x.co", "supersecret1", "Owner");
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body).toMatchObject({ email: "owner@x.co", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  });
+
+  it("an explicit zone wins", async () => {
+    const fetchMock = vi.fn(async () => jsonRes(200, { user: { id: "u1" }, tokens: { accessToken: "a", refreshToken: "b" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.register("owner@x.co", "supersecret1", undefined, undefined, "Asia/Tokyo");
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body.timezone).toBe("Asia/Tokyo");
+  });
+});

@@ -11,6 +11,7 @@ import { Field, Select } from "../form";
 import { isTerminalRun } from "../../lib/migration-run";
 import { useRunPlumbing } from "./use-run-actions";
 import type { MigrationRunView, SnapshotInfo, SnapshotView } from "../../lib/types";
+import { formatDate, formatDateTime } from "../../lib/format-time";
 
 export const snapshotKey = (runId: string) => ["migration-run-snapshot", runId] as const;
 const LOCAL = "__local__";
@@ -123,11 +124,11 @@ export function SnapshotCard({ run }: { run: MigrationRunView }) {
               {snap.status === "SKIPPED" && <div style={{ fontSize: 14, fontWeight: 600 }}>{snap.note ? t(NOTE_KEY[snap.note] ?? NOTE_KEY["internal-error"]) : t("migrationRun.snapshot.skipped")}</div>}
               {snap.status === "PLANNED" && (<><div style={{ fontSize: 14, fontWeight: 600 }}>{t("migrationRun.snapshot.reassure")}</div><div style={muted}>{t("migrationRun.snapshot.planned")}</div></>)}
               {snap.status === "CAPTURING" && <div style={{ fontSize: 14, fontWeight: 600 }}>{t("migrationRun.snapshot.capturing")}</div>}
-              {snap.status === "SUCCESS" && (<><div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-g)" }}>{t("migrationRun.snapshot.success")}</div><div style={muted}>{t("migrationRun.snapshot.successDesc", { date: snap.expiresAt ? new Date(snap.expiresAt).toLocaleDateString() : "—", where })}</div></>)}
+              {snap.status === "SUCCESS" && (<><div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-g)" }}>{t("migrationRun.snapshot.success")}</div><div style={muted}>{t("migrationRun.snapshot.successDesc", { date: snap.expiresAt ? formatDate(snap.expiresAt) : "—", where })}</div></>)}
               {snap.status === "PARTIAL" && <div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-am)" }}>{t("migrationRun.snapshot.partial")}</div>}
               {snap.status === "FAILED" && (<><div style={{ fontSize: 15, fontWeight: 700, color: "var(--c-r)" }}>{t("migrationRun.snapshot.failed")}</div>{snap.note && <div style={muted}>{t(NOTE_KEY[snap.note] ?? NOTE_KEY["internal-error"])}</div>}</>)}
               {snap.status === "EXPIRED" && <div style={{ fontSize: 14 }}>{t("migrationRun.snapshot.expired")}</div>}
-              {snap.restoredAt && <div style={muted}>{t("migrationRun.snapshot.restored", { date: new Date(snap.restoredAt).toLocaleString() })}</div>}
+              {snap.restoredAt && <div style={muted}>{t("migrationRun.snapshot.restored", { date: formatDateTime(snap.restoredAt) })}</div>}
             </div>
             {snap.destinationType === "LOCAL" && snap.status !== "SKIPPED" && snap.status !== "EXPIRED" && <Warn>{t("migrationRun.snapshot.localWarn")}</Warn>}
             {snap.items.length > 0 && <Items run={run} snap={snap} onDone={adopt} />}

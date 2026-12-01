@@ -13,6 +13,9 @@ import { Badge, Btn, Card, EmptyState, SectionCard, Spinner } from "../../../../
 import { Checkbox, Field, TextInput, Textarea } from "../../../../components/form";
 import { TeamPicker } from "../../../../components/team-picker";
 import { PageTitle } from "../../../../components/page-header";
+import { formatDateTime } from "../../../../lib/format-time";
+import { fromZonedInputValue } from "../../../../lib/time-zone";
+import { useTimeZone } from "../../../../components/time-zone";
 
 export default function StatusPageSettingsPage() {
   const t = useT();
@@ -195,13 +198,14 @@ function Links({ page, emailAvailable }: { page: StatusPageSettings; emailAvaila
   );
 }
 
-/** A `datetime-local` value (local wall time) as an ISO instant. */
+/** A `datetime-local` value (wall time in the panel's time zone) as an ISO instant. */
 function toIso(local: string): string {
-  return new Date(local).toISOString();
+  return (fromZonedInputValue(local) ?? new Date(local)).toISOString();
 }
 
 function Maintenance({ teamId, page, onChanged }: { teamId: string; page: StatusPageSettings; onChanged: (n: StatusPageManage) => void }) {
   const t = useT();
+  const zone = useTimeZone();
   const toast = useToast();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -225,7 +229,7 @@ function Maintenance({ teamId, page, onChanged }: { teamId: string; page: Status
             <li key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span style={{ flex: "1 1 200px", fontSize: 13 }}>
                 <strong>{m.title}</strong>
-                <span style={{ color: "var(--c-tx3)", marginLeft: 8, fontSize: 12 }}>{new Date(m.startsAt).toLocaleString()} – {new Date(m.endsAt).toLocaleString()}</span>
+                <span style={{ color: "var(--c-tx3)", marginLeft: 8, fontSize: 12 }}>{formatDateTime(m.startsAt)} – {formatDateTime(m.endsAt)}</span>
               </span>
               <Badge tone={m.state === "active" ? "warn" : "muted"}>{t(stateKey[m.state])}</Badge>
               <Btn variant="ghost" onClick={() => del.mutate(m.id)} disabled={del.isPending}>{t("statusPage.settings.maintRemove")}</Btn>
@@ -235,8 +239,8 @@ function Maintenance({ teamId, page, onChanged }: { teamId: string; page: Status
       )}
       <form onSubmit={(e) => { e.preventDefault(); if (ready) add.mutate(); }} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, alignItems: "end" }}>
         <Field label={t("statusPage.settings.maintName")}><TextInput value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} required /></Field>
-        <Field label={t("statusPage.settings.maintStarts")}><TextInput type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></Field>
-        <Field label={t("statusPage.settings.maintEnds")}><TextInput type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} required /></Field>
+        <Field label={t("statusPage.settings.maintStarts")} hint={t("common.inTimeZone", { zone })}><TextInput type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></Field>
+        <Field label={t("statusPage.settings.maintEnds")} hint={t("common.inTimeZone", { zone })}><TextInput type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} required /></Field>
         <Field label={t("statusPage.settings.maintDetails")} style={{ gridColumn: "1 / -1" }}><Textarea rows={2} value={body} maxLength={1000} onChange={(e) => setBody(e.target.value)} /></Field>
         <div><Btn type="submit" loading={add.isPending} disabled={!ready}>{t("statusPage.settings.maintAdd")}</Btn></div>
       </form>

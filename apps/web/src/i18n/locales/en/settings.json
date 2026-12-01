@@ -389,7 +389,7 @@
   "secretsKeyBackToEnv": "Back to .env key",
   "secretsKeyBackToEnvConfirm": "Make the SECRETS_ENCRYPTION_KEY from your .env the encryption key again and re-encrypt all secrets under it? Rotated keys stay readable until you retire them.",
   "appearance": "Appearance",
-  "appearanceDesc": "How Tugra looks on this device. Stored in your browser only — nothing is sent to the server.",
+  "appearanceDesc": "How Tugra looks on this device. Stored in your browser only, except the time zone, which is saved to your account.",
   "appearanceTheme": "Color theme",
   "appearanceThemeHint": "Light, dark, follow your system, or build your own.",
   "appearanceThemeLight": "Light",
@@ -418,7 +418,7 @@
   "appearanceStyle3d": "3D",
   "appearanceStyleFlat": "Flat",
   "appearanceChartTimes": "Chart times",
-  "appearanceChartTimesHint": "Chart tooltips and deployment timestamps show your local time, optionally with the same moment in UTC.",
+  "appearanceChartTimesHint": "Times in the panel are shown in your time zone, optionally with the same moment in UTC.",
   "appearanceTimesLocal": "Your time",
   "appearanceTimesLocalUtc": "Your time + UTC",
   "sectionAppearance": "Appearance",
@@ -629,5 +629,13 @@
   "hubHealthQueueDurSep": " · last run {ms} ms",
   "updateHeldAuto": "The automatic update is waiting. It checks again every {minutes} minutes and runs the first time the hub is idle.",
   "updateHeldManual": "Updating now would cut this off. Wait for it to finish, or update anyway.",
-  "updateHeldSince": "Waiting since {when}."
+  "updateHeldSince": "Waiting since {when}.",
+  "timeZone": "Time zone",
+  "timeZoneHint": "Every date and time in the panel is shown in this zone. Saved to your account.",
+  "timeZoneHubDefault": "Hub default ({zone})",
+  "timeZoneSaved": "Time zone saved.",
+  "hubTimeZone": "Hub default time zone",
+  "hubTimeZoneDesc": "Shown to everyone who has not picked their own time zone. Set when the hub was first set up.",
+  "hubTimeZoneNone": "Not set (UTC)",
+  "hubTimeZoneSaved": "Hub time zone saved."
 }

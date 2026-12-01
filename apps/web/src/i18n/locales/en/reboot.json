@@ -12,7 +12,7 @@
     "titleNow": "Reboot {server} now?",
     "titleSchedule": "Schedule a reboot of {server}",
     "when": "Reboot at",
-    "scheduleLocal": "Local time: {local}",
+    "scheduleLocal": "In {zone}: {local}",
     "scheduleUtc": "Stored as {utc}",
     "scheduleRange": "Between 1 minute and 7 days from now.",
     "impactTitle": "What happens",

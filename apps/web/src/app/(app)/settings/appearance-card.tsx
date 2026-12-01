@@ -1,8 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useT } from "../../../i18n/provider";
 import { Card } from "../../../components/ui";
+import { TimeZoneSelect } from "../../../components/time-zone-select";
+import { api } from "../../../lib/api";
+import { useAuth } from "../../../lib/auth";
+import { emitToast } from "../../../lib/toast-bus";
 import {
   CHART_TIMES,
   NAV_STYLES,
@@ -69,6 +73,47 @@ function OptionGroup<T extends string>({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The signed-in user's own display time zone. "Hub default" (the first option) clears it so the zone chosen for the
+ * whole hub applies. Unlike the other preferences this one is saved to the account, so it follows the user to every
+ * browser; the app tree repaints in the new zone once the refreshed profile arrives.
+ */
+function TimeZoneGroup() {
+  const t = useT();
+  const { user, reload } = useAuth();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (zone: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.updateProfile({ timezone: zone === "" ? null : zone });
+      await reload();
+      emitToast(t("settings.timeZoneSaved"), "success");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t("common.somethingWentWrong"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ padding: "14px 0", borderTop: "1px solid var(--c-bd)" }}>
+      <label htmlFor="ap-timezone" style={{ display: "block", fontWeight: 600, fontSize: 13 }}>{t("settings.timeZone")}</label>
+      <div style={{ fontSize: 12, color: "var(--c-tx3)", margin: "2px 0 10px" }}>{t("settings.timeZoneHint")}</div>
+      <TimeZoneSelect
+        id="ap-timezone"
+        value={user?.timezone ?? ""}
+        onChange={(z) => void save(z)}
+        emptyLabel={t("settings.timeZoneHubDefault", { zone: user?.hubTimezone ?? "UTC" })}
+        disabled={saving || !user}
+      />
+      {error && <div role="alert" style={{ color: "var(--c-r)", fontSize: 12, marginTop: 6 }}>{error}</div>}
     </div>
   );
 }
@@ -202,6 +247,8 @@ export function AppearanceCard() {
         options={CHART_TIMES.map((v) => ({ value: v, label: v === "local" ? t("settings.appearanceTimesLocal") : t("settings.appearanceTimesLocalUtc") }))}
         onChange={ap.setChartTimes}
       />
+
+      <TimeZoneGroup />
     </Card>
   );
 }

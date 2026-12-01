@@ -9,6 +9,7 @@ import { MODE_HINT_KEY, TOPOLOGY_HINT_KEY, UNKNOWN_SOURCE_HOST, VERSION_VERDICT_
 import { relativeTime } from "../../lib/fleet";
 import type { MigrationRunView } from "../../lib/types";
 import { MeterBar } from "../meter-bar";
+import { formatDateTime } from "../../lib/format-time";
 
 /** The banner under the title: where the run stands relative to the point of no return and what mode it is in. A dry-run is
  *  stated plainly as having changed nothing; what it found is the decision screen's job. */
@@ -25,7 +26,7 @@ export function RunBanners({ run }: { run: MigrationRunView }) {
         <div role="status" style={{ display: "flex", gap: 10, alignItems: "flex-start", border: "1px solid var(--c-r)", borderRadius: "var(--r1)", padding: "10px 12px", background: "color-mix(in srgb, var(--c-r) 8%, transparent)" }}>
           <ShieldAlert size={18} color="var(--c-r)" aria-hidden style={{ flexShrink: 0, marginTop: 1 }} />
           <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-            <strong style={{ color: "var(--c-r)" }}>{t("migrationRun.banner.ponrPast", { when: new Date(run.ponrAt).toLocaleString() })}</strong> {t("migrationRun.banner.ponrPastBody")}
+            <strong style={{ color: "var(--c-r)" }}>{t("migrationRun.banner.ponrPast", { when: formatDateTime(run.ponrAt) })}</strong> {t("migrationRun.banner.ponrPastBody")}
           </div>
         </div>
       ) : (

@@ -1,4 +1,6 @@
 import type { RebootReport, RebootState, RebootView } from "./types";
+import { formatMedium } from "./format-time";
+import { fromZonedInputValue, toZonedInputValue } from "./time-zone";
 
 /** The limits the hub enforces on a scheduled reboot (kept here so the form can say so before the round trip). */
 export const REBOOT_MIN_LEAD_MS = 60_000;
@@ -32,18 +34,15 @@ export function rebootSteps(r: Pick<RebootView, "mode">): RebootPhase[] {
   return r.mode === "scheduled" ? ["scheduled", "rebooting", "waiting", "verifying"] : ["rebooting", "waiting", "verifying"];
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** The value an `<input type="datetime-local">` takes for this instant, in the BROWSER's local time. */
-export function toLocalInputValue(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The value an `<input type="datetime-local">` takes for this instant, on the clock of the panel's time zone. */
+export function toLocalInputValue(d: Date, zone?: string): string {
+  return toZonedInputValue(d, zone);
 }
 
-/** A datetime-local value (local time, no offset) -> the ISO UTC instant it names; null when it is not a date. */
-export function fromLocalInputValue(v: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(v)) return null;
-  const t = new Date(v).getTime();
-  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+/** A datetime-local value (wall time in the panel's time zone, no offset) -> the ISO UTC instant it names; null when it is not a date. */
+export function fromLocalInputValue(v: string, zone?: string): string | null {
+  const d = fromZonedInputValue(v, zone);
+  return d && Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
 /** A sensible default for the picker: an hour from now, on the next 5-minute mark. */
@@ -71,11 +70,10 @@ export function formatUtc(iso: string): string {
   return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/** The instant in the viewer's own time zone. */
-export function formatLocal(iso: string, locale?: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return "";
-  return d.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+/** The instant in the panel's time zone. */
+export function formatLocal(iso: string): string {
+  if (isNaN(new Date(iso).getTime())) return "";
+  return formatMedium(iso);
 }
 
 /** Everything in a report that did not come back as it should: names only, for a short summary line. */

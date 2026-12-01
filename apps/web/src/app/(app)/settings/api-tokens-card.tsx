@@ -15,6 +15,7 @@ import { useConfirm } from "../../../components/confirm";
 import { ApiTokenForm, SCOPE_OPTIONS, field } from "./api-token-form";
 import { ApiTokenReveal } from "./api-token-reveal";
 import { ApiTokenUsage } from "./api-token-usage";
+import { formatDate, formatDateTime } from "../../../lib/format-time";
 
 type FormMode = "custom" | "mcp" | null;
 
@@ -94,7 +95,7 @@ export function ApiTokensCard() {
     if (ex.state === "none") return <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.tokenNoExpiry")}</span>;
     if (ex.state === "expired") return <Badge tone="danger">{t("settings.tokenExpired")}</Badge>;
     if (ex.state === "soon") return <Badge tone="warn">{ex.days === 1 ? t("settings.tokenDayLeft") : t("settings.tokenDaysLeft", { n: ex.days })}</Badge>;
-    return <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.tokenExpires", { date: new Date(tk.expiresAt!).toLocaleDateString() })}</span>;
+    return <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("settings.tokenExpires", { date: formatDate(tk.expiresAt!) })}</span>;
   };
 
   const open = (m: Exclude<FormMode, null>) => {
@@ -184,7 +185,7 @@ export function ApiTokensCard() {
                         </span>
                       </td>
                       <td data-label={t("settings.tokenColLastUsed")} style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-                        {tk.lastUsedAt ? <span title={new Date(tk.lastUsedAt).toLocaleString()}>{relativeTime(tk.lastUsedAt, t)}</span> : t("settings.tokenNever")}
+                        {tk.lastUsedAt ? <span title={formatDateTime(tk.lastUsedAt)}>{relativeTime(tk.lastUsedAt, t)}</span> : t("settings.tokenNever")}
                       </td>
                       <td data-label={t("settings.tokenColExpires")}>{expiryNode(tk)}</td>
                       <td data-label={t("settings.tokenColCreatedBy")} style={{ fontSize: 12, color: "var(--c-tx3)", wordBreak: "break-word" }}>

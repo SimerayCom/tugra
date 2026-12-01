@@ -60,6 +60,7 @@ import { ScopedTeamBadge, useTeamContext } from "../../../../components/team-sco
 import { HelpLink } from "../../../../components/help-link";
 import { ServerAccessHelp } from "../../../../components/server-access-help";
 import { TypedConfirmField } from "../../../../components/typed-confirm-field";
+import { formatClock, formatDateTime } from "../../../../lib/format-time";
 
 const serverColor = (s: ServerStatus) =>
   s === "ONLINE" ? "var(--c-g)" : s === "PENDING" ? "var(--c-am)" : "var(--c-r)";
@@ -198,7 +199,7 @@ export default function ServerDetailPage() {
             <Info label={t("servers.ipAddress")} value={<MainIp server={server} />} />
             <Info label={t("servers.team")} value={teamOf(server.teamId)?.name ?? "—"} />
             <Info label={<>{t("servers.sealLabel")}<InfoTip label={t("servers.sealAbout")} text={t("servers.sealHint")} /></>} value={server.seal ? t("servers.sealed") : "—"} />
-            <Info label={t("servers.lastSeen")} value={server.lastSeenAt ? new Date(server.lastSeenAt).toLocaleTimeString() : "—"} />
+            <Info label={t("servers.lastSeen")} value={server.lastSeenAt ? formatClock(server.lastSeenAt) : "—"} />
             {server.clusterId && (
               <Info
                 label={t("servers.cluster")}
@@ -606,7 +607,7 @@ function ServerAuditCard({ id }: { id: string }) {
   });
   const entries = data?.pages?.flatMap((p) => p.entries) ?? [];
   const shown = filterAudit(entries, q);
-  const fmt = (iso: string) => new Date(iso).toLocaleString();
+  const fmt = (iso: string) => formatDateTime(iso);
 
   if (isError && entries.length === 0) return <Card style={{ padding: 16, marginTop: 20 }}><ErrorState onRetry={() => refetch()} /></Card>;
   if (isLoading) return <Card style={{ padding: 16, marginTop: 20, display: "flex", justifyContent: "center" }}><Spinner /></Card>;
@@ -1124,7 +1125,7 @@ function CleanupCard({ id, server }: { id: string; server: ServerView }) {
           {server.cleanupEnabled
             ? `${schedulePart} ${diskPart}.`
             : t("servers.cleanupStateOffHint")}
-          {` · ${t("servers.lastCleanup")}: ${server.lastCleanupAt ? new Date(server.lastCleanupAt).toLocaleString() : t("servers.cleanupNeverRan")}`}
+          {` · ${t("servers.lastCleanup")}: ${server.lastCleanupAt ? formatDateTime(server.lastCleanupAt) : t("servers.cleanupNeverRan")}`}
         </div>
       </div>
       <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" }}>{t("servers.cleanupDesc")}</p>

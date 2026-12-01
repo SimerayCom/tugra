@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildRecoveryCodesFile, buildRecoveryCodesPrintHtml, recoveryCodesFilename } from "./recovery-codes-file";
+import { formatDateTime } from "./format-time";
 
 const now = new Date("2026-12-01T10:20:30.000Z");
 const labels = { title: "Recovery codes", hub: "Hub", created: "Created", hint: "Each code works once." };
@@ -19,7 +20,7 @@ describe("buildRecoveryCodesFile", () => {
     const { filename, text } = buildRecoveryCodesFile({ codes: ["AAAA-1111", "BBBB-2222"], origin: "https://hub.acme.test", now, labels });
     expect(filename).toContain("hub.acme.test");
     expect(text).toContain("Hub: https://hub.acme.test");
-    expect(text).toContain("Created: 2026-12-01T10:20:30.000Z");
+    expect(text).toContain(`Created: ${formatDateTime(now, "local")}`);
     expect(text.split("\n")).toEqual(expect.arrayContaining(["AAAA-1111", "BBBB-2222"]));
   });
 });

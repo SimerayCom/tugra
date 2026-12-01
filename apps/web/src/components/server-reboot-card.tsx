@@ -27,6 +27,7 @@ import {
   type RebootPhase,
 } from "../lib/reboot";
 import { TypedConfirmField } from "./typed-confirm-field";
+import { useTimeZone } from "./time-zone";
 
 type Tone = "ok" | "warn" | "danger" | "muted";
 const RESULT_TONE: Record<RebootResult, Tone> = { ok: "ok", degraded: "warn", failed: "danger", cancelled: "muted" };
@@ -99,6 +100,7 @@ export function ServerRebootCard({ id, serverName, canWrite }: { id: string; ser
 
 function RebootDialog({ id, serverName, mode, onClose, onDone }: { id: string; serverName: string; mode: "now" | "schedule"; onClose: () => void; onDone: () => void }) {
   const t = useT();
+  const zone = useTimeZone();
   const [typed, setTyped] = useState("");
   const [when, setWhen] = useState(() => defaultScheduleValue(Date.now()));
   const preview = useQuery({ queryKey: ["server-reboot-preview", id], queryFn: () => api.getServerRebootPreview(id), staleTime: 0, gcTime: 0 });
@@ -142,7 +144,7 @@ function RebootDialog({ id, serverName, mode, onClose, onDone }: { id: string; s
           ) : (
             iso && (
               <span style={{ display: "block", fontSize: 12, color: "var(--c-tx3)", marginTop: 6, lineHeight: 1.5 }}>
-                {t("reboot.dialog.scheduleLocal", { local: formatLocal(iso) })}
+                {t("reboot.dialog.scheduleLocal", { zone, local: formatLocal(iso) })}
                 <br />
                 {t("reboot.dialog.scheduleUtc", { utc: formatUtc(iso) })}
               </span>

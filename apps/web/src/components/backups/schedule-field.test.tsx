@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { I18nProvider } from "../../i18n/provider";
 import { api } from "../../lib/api";
-import { ScheduleField, formatInZone, scheduleFromFields, scheduleToFields, scheduleComplete, type ScheduleValue } from "./schedule-field";
+import { ScheduleField, scheduleFromFields, scheduleToFields, scheduleComplete, type ScheduleValue } from "./schedule-field";
 
 function Harness({ initial, minGapHours, onValue }: { initial: ScheduleValue; minGapHours?: number; onValue?: (v: ScheduleValue) => void }) {
   const [v, setV] = useState(initial);
@@ -106,14 +106,5 @@ describe("ScheduleField — radio groups and timezone", () => {
     expect(names[0]).toBe(names[1]);
     expect(names[2]).toBe(names[3]);
     expect(names[0]).not.toBe(names[2]);
-  });
-
-  it("formatInZone renders in the hub's zone, not the browser's, and tolerates a bad zone", () => {
-    const iso = "2026-11-16T03:00:00Z";
-    // Pacific/Kiritimati is UTC+14 -> 17:00 on the 16th; UTC -> 03:00
-    expect(formatInZone(iso, "Pacific/Kiritimati")).toMatch(/17:00|5:00/);
-    expect(formatInZone(iso, "UTC")).toMatch(/03:00|3:00/);
-    expect(formatInZone(iso, "Not/AZone")).toBe(new Date(iso).toLocaleString());
-    expect(formatInZone(iso, null)).toBe(new Date(iso).toLocaleString());
   });
 });

@@ -49,6 +49,7 @@ model User {
   emailVerified      Boolean                 @default(false)
   emailVerifiedAt    DateTime?
   uiMode             String                  @default("fleet") // "fleet" | "home"
+  timezone           String? // IANA zone the panel shows this user's times in; null = follow the hub default
   isInstanceOwner    Boolean                 @default(false) // the first user to register; owns instance-level settings
   memberships        Membership[]
   apiTokens          ApiToken[]
@@ -2364,6 +2365,8 @@ model InstanceSettings {
   edition              String    @default("community") // community | pro | cloud
   publicUrl            String?
   acmeEmail            String?
+  // IANA zone every user without their own choice sees times in; set at first-run from the owner's browser, owner-editable.
+  defaultTimezone      String?
   // Panel-TLS (DİLİM 1): the control panel's own HTTPS hostname (opt-in). When set (install.sh --auto-tls
   // or env PANEL_DOMAIN), the hub provisions a Traefik file-provider router for the panel. env PANEL_TLS=1 +
   // PANEL_DOMAIN win over this (synced to DB at bootstrap). Null = bring-your-own-proxy (unchanged).

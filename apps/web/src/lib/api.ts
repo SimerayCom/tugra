@@ -6,6 +6,7 @@ import type { CoolifyChecklist, CoolifyDetect, CoolifyInventoryView } from "./co
 import type { CoolifySshRunView, SourceAgentGap } from "./coolify-ssh";
 import { HUB_UNREACHABLE_CODE, hubUnreachableMessage, isHubDownStatus, isNetworkFailure, reportHubDown } from "./hub-connection";
 import { observeServerDate } from "./clock-skew";
+import { browserTimeZone } from "./time-zone";
 import type { CampaignRunPlan, CampaignTeamPlan, CampaignView, EnvIntegrityCampaignReport, EnvIntegrityReport, EnvRepairResult, RunInPlaceView, SourceServerPlacementView, TakeoverView } from "@tugra/shared";
 import type { CampaignCreateBody, CampaignCreated } from "./campaign";
 import type { AdviceReport, CostsReport, CostSyncResult, RescaleView } from "./costs";
@@ -622,11 +623,12 @@ const cutoverPost = <T>(opId: string, sub: string, body?: unknown) =>
   apiFetch<T>(`${cutoverBase(opId)}${sub}`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
 export const api = {
-  async register(email: string, password: string, name?: string, setupCode?: string) {
-    // The hub sets the httpOnly session cookies on the response; we only need the user back.
+  async register(email: string, password: string, name?: string, setupCode?: string, timezone: string = browserTimeZone()) {
+    // The hub sets the httpOnly session cookies on the response; we only need the user back. The browser's time zone
+    // rides along: the very first account's zone becomes the hub's default (everyone else's is ignored).
     const out = await apiFetch<{ user: PublicUser; tokens: TokenPair }>(
       "/auth/register",
-      { method: "POST", body: JSON.stringify({ email, password, name, setupCode }) },
+      { method: "POST", body: JSON.stringify({ email, password, name, setupCode, timezone }) },
       false,
     );
     return out.user;
@@ -678,6 +680,7 @@ export const api = {
     publicUrl?: string | null;
     acmeEmail?: string | null;
     require2fa?: boolean;
+    defaultTimezone?: string | null;
   }) {
     return apiFetch<OwnerInstanceSettings>("/instance/settings", { method: "PATCH", body: JSON.stringify(patch) });
   },
@@ -834,7 +837,7 @@ export const api = {
   restoreSecretsKey(keyId: string) {
     return apiFetch<{ keyId: string; state: "DECRYPT_ONLY" }>(`/instance/secrets-key/keys/${encodeURIComponent(keyId)}/restore`, { method: "POST" });
   },
-  updateProfile(input: { name?: string; email?: string; uiMode?: "fleet" | "home"; currentPassword?: string }) {
+  updateProfile(input: { name?: string; email?: string; uiMode?: "fleet" | "home"; timezone?: string | null; currentPassword?: string }) {
     // An email change is deferred (confirmed via a link to the new address) and requires the current
     // password — the response keeps the OLD email until the new one is confirmed.
     return apiFetch<PublicUser>("/auth/me", { method: "PATCH", body: JSON.stringify(input) });

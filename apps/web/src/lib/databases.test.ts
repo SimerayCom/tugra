@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { dbColor, isDbTransitional, defaultPort, engineLabel, engineSupportsBackup } from "./databases";
+import { dbColor, isDbTransitional, defaultPort, engineLabel, engineSupportsBackup, fromDatetimeLocal, toDatetimeLocal } from "./databases";
 
 describe("database helpers", () => {
   it("maps db status to a color", () => {
@@ -35,5 +35,15 @@ describe("database helpers", () => {
   it("maps libSQL's label + HTTP port", () => {
     expect(engineLabel("LIBSQL")).toBe("libSQL");
     expect(defaultPort("LIBSQL")).toBe(8080);
+  });
+});
+
+describe("point-in-time picker values", () => {
+  it("are read and written on the clock of the given zone", () => {
+    const d = fromDatetimeLocal("2026-11-27T15:30:10", "Europe/Istanbul")!;
+    expect(d.toISOString()).toBe("2026-11-27T12:30:10.000Z");
+    expect(toDatetimeLocal(d, "Asia/Tokyo")).toBe("2026-11-27T21:30:10");
+    expect(fromDatetimeLocal("", "UTC")).toBeNull();
+    expect(fromDatetimeLocal("garbage", "UTC")).toBeNull();
   });
 });

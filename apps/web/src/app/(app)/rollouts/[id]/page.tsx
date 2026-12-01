@@ -13,6 +13,7 @@ import { PageTitle } from "../../../../components/page-header";
 import { SkeletonCard } from "../../../../components/skeleton";
 import { useConfirm } from "../../../../components/confirm";
 import { useToast } from "../../../../components/toast";
+import { formatClock } from "../../../../lib/format-time";
 
 export default function RolloutDetailPage() {
   const t = useT();
@@ -94,7 +95,7 @@ export default function RolloutDetailPage() {
           )}
           {r.status === "ROLLING_BACK" && <div role="status" style={{ color: "var(--c-tx3)", fontSize: 12, marginBottom: 12 }}>{t("rollouts.rollingBack")}</div>}
           {r.status === "RUNNING" && r.bakeUntil && (
-            <div role="status" style={{ color: "var(--c-tx3)", fontSize: 12, marginBottom: 12 }}>{t("rollouts.baking", { time: new Date(r.bakeUntil).toLocaleTimeString() })}</div>
+            <div role="status" style={{ color: "var(--c-tx3)", fontSize: 12, marginBottom: 12 }}>{t("rollouts.baking", { time: formatClock(r.bakeUntil) })}</div>
           )}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 14 }}>
             {targetsByWave(r.targets, r.waveCount).map((wave, i) => (

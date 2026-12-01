@@ -33,6 +33,7 @@ import {
 } from "../lib/import-mapping";
 import { isConsentRequired, isEnvAgentUpdateRequired } from "../lib/coolify-agent";
 import type { ImportApplyExtras, ImportMappingDoc, ImportPlan, ImportRemoteKind, ImportResolved, Team } from "../lib/types";
+import { formatDateTime } from "../lib/format-time";
 
 const label: React.CSSProperties = { display: "block", fontSize: 12, color: "var(--c-tx3)", margin: "0 0 4px" };
 const field: React.CSSProperties = { width: "100%", minHeight: 44, padding: "8px 10px", fontSize: 14, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", fontFamily: "inherit", boxSizing: "border-box" };
@@ -261,7 +262,7 @@ export function ImportReviewStep({
           <div style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, marginBottom: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", fontSize: 12 }}>
             <span style={{ flex: 1, minWidth: 200 }}>
               {stored?.lastAppliedAt
-                ? t("import.review.profileLoaded", { version: storedVersion ?? stored.version ?? 1, date: new Date(stored.lastAppliedAt).toLocaleString() })
+                ? t("import.review.profileLoaded", { version: storedVersion ?? stored.version ?? 1, date: formatDateTime(stored.lastAppliedAt) })
                 : t("import.review.profileLoadedNever", { version: storedVersion ?? 1 })}
             </span>
             <Btn variant="ghost" onClick={() => discard.mutate()} loading={discard.isPending}>{t("import.review.profileDiscard")}</Btn>

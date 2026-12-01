@@ -41,6 +41,7 @@ import { ImportChecklist } from "./import-checklist";
 import { GuidedStartAction, GuidedStartBar, type GuidedStartProps } from "./migration-run/guided-run-launcher";
 import { START_ANCHOR } from "../lib/launch-start";
 import type { Team, ImportApplyExtras, ImportPlan, ImportPlanItem, ImportRiskLevel, ImportOperation, ImportOpTask, ImportRemoteKind, ImportServiceChoice, ImportTaskStatus, MintedMigrationToken, ImportRemapPlan, ImportRemapResult, VxCommands } from "../lib/types";
+import { formatDateTime } from "../lib/format-time";
 
 const toneColor: Record<"danger" | "warning" | "info", string> = {
   danger: "var(--c-r)",
@@ -1226,11 +1227,11 @@ function MigrateDataCard({ opId, sourceKind = "coolify" }: { opId: string; sourc
         <>
           <div style={{ fontSize: 12, color: "var(--c-am)", marginBottom: 6 }}>{t("import.migrateTokenOnce")}</div>
           {!shown && <CommandBox cmd={minted.command} />}
-          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("import.migrateExpires", { date: new Date(minted.expiresAt).toLocaleString() })}</div>
+          <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 6 }}>{t("import.migrateExpires", { date: formatDateTime(minted.expiresAt) })}</div>
         </>
       ) : (
         <>
-          {active && <div style={{ fontSize: 12, color: "var(--c-g)", marginBottom: 8 }}>{t("import.migrateActive", { date: state?.expiresAt ? new Date(state.expiresAt).toLocaleString() : "" })}</div>}
+          {active && <div style={{ fontSize: 12, color: "var(--c-g)", marginBottom: 8 }}>{t("import.migrateActive", { date: state?.expiresAt ? formatDateTime(state.expiresAt) : "" })}</div>}
           {!shown && state?.commandTemplate && <CommandBox cmd={state.commandTemplate} muted />}
           <div style={{ marginTop: 10 }}>
             <Btn onClick={() => mint.mutate(active)} loading={mint.isPending}>

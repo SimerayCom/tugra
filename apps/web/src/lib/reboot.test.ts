@@ -37,6 +37,11 @@ describe("schedule inputs (local time in, UTC out)", () => {
     expect(iso).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/);
     expect(toLocalInputValue(new Date(iso))).toBe(local);
   });
+  it("reads the picker on the clock of the given zone", () => {
+    const iso = fromLocalInputValue("2026-11-27T15:30", "Europe/Istanbul")!;
+    expect(iso).toBe("2026-11-27T12:30:00.000Z");
+    expect(toLocalInputValue(new Date(iso), "Asia/Tokyo")).toBe("2026-11-27T21:30");
+  });
   it("rejects values that are not a date-time", () => {
     for (const v of ["", "tomorrow", "2026-11-27", "2026-13-45T99:99"]) expect(fromLocalInputValue(v), v).toBeNull();
   });

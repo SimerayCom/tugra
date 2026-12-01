@@ -13,6 +13,7 @@ import { useConfirm } from "../../../components/confirm";
 import { Field, TextInput } from "../../../components/form";
 import { TeamPicker } from "../../../components/team-picker";
 import type { SecretProvider } from "../../../lib/types";
+import { formatDate } from "../../../lib/format-time";
 
 export default function SecretProvidersPage() {
   const t = useT();
@@ -137,7 +138,7 @@ function SecretProviderRow({ provider, proReady, isPro }: { provider: SecretProv
           </div>
           <div style={{ fontSize: 12, color: "var(--c-tx3)", fontFamily: "var(--font-mono, monospace)", overflowWrap: "anywhere", marginTop: 4 }}>{provider.address}</div>
           <div style={{ fontSize: 11, color: "var(--c-tx3)", marginTop: 4, display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <span>{provider.lastVerifiedAt ? t("secretProviders.lastVerified", { date: new Date(provider.lastVerifiedAt).toLocaleDateString() }) : t("secretProviders.neverVerified")}</span>
+            <span>{provider.lastVerifiedAt ? t("secretProviders.lastVerified", { date: formatDate(provider.lastVerifiedAt) }) : t("secretProviders.neverVerified")}</span>
             <span>{t("secretProviders.usedBy", { n: provider.refCount })}</span>
           </div>
         </div>

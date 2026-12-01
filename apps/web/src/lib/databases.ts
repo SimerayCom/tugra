@@ -1,4 +1,5 @@
 import type { DbEngine, DbStatus } from "./types";
+import { fromZonedInputValue, toZonedInputValue } from "./time-zone";
 
 /** Transitional states: the resource is on its way to RUNNING (or has never been provisioned). */
 export function isDbTransitional(s: DbStatus | string): boolean {
@@ -80,18 +81,16 @@ export function pitrAvailable(db: { engine: DbEngine; backupSupported: boolean }
   return db.engine === "POSTGRES" && db.backupSupported;
 }
 
-const pad2 = (n: number) => String(n).padStart(2, "0");
-
-/** A Date as the LOCAL `YYYY-MM-DDTHH:mm:ss` string a `<input type="datetime-local" step="1">` holds. */
-export function toDatetimeLocal(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+/** A Date as the `YYYY-MM-DDTHH:mm:ss` string a `<input type="datetime-local" step="1">` holds, on the panel's time zone's clock. */
+export function toDatetimeLocal(d: Date, zone?: string): string {
+  return toZonedInputValue(d, zone, { seconds: true });
 }
 
-/** The input's local string back to a Date (null when empty/invalid). The browser parses it in local time. */
-export function fromDatetimeLocal(s: string): Date | null {
+/** The input's string (wall time in the panel's time zone) back to a Date (null when empty/invalid). */
+export function fromDatetimeLocal(s: string, zone?: string): Date | null {
   if (!s) return null;
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? null : d;
+  const d = fromZonedInputValue(s, zone);
+  return d && !Number.isNaN(d.getTime()) ? d : null;
 }
 
 /** How far before the window's upper bound the picker defaults to: the very end is the moment most likely to have

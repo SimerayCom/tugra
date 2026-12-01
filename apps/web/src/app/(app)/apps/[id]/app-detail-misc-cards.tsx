@@ -24,6 +24,7 @@ import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import { type Application, type ComposePreviewResult, type Deployment, type PrProvider, type ScheduledTask } from "../../../../lib/types";
 import { linkKindText } from "./app-links-menu";
 import { envField, taskRunColor } from "./app-detail-shared";
+import { formatDateTime } from "../../../../lib/format-time";
 
 /** At-a-glance summary for a non-compose app's Overview tab: the live URL plus a compact stat grid
  *  (status, source, exposure, placement, resources, port, environment, last deployment). Replaces the
@@ -382,7 +383,7 @@ export function TaskRunHistory({ appId, taskId }: { appId: string; taskId: strin
             <span style={{ color: taskRunColor(r.status), fontWeight: 600 }}>{t(`apps.taskStatus_${r.status}`)}</span>
             <Badge tone="muted">{r.trigger === "manual" ? t("apps.taskTriggerManual") : t("apps.taskTriggerSchedule")}</Badge>
             {r.exitCode != null && <span className="mono" style={{ color: "var(--c-tx3)" }}>{t("apps.taskExitCode")}: {r.exitCode}</span>}
-            <span style={{ color: "var(--c-tx3)" }} title={new Date(r.startedAt).toLocaleString()}>{relativeTime(r.startedAt)}</span>
+            <span style={{ color: "var(--c-tx3)" }} title={formatDateTime(r.startedAt)}>{relativeTime(r.startedAt)}</span>
             {r.durationMs != null && <span style={{ color: "var(--c-tx3)" }}>{Math.round(r.durationMs / 100) / 10}s</span>}
           </div>
           {r.error && <span style={{ fontSize: 11, color: "var(--c-r)" }}>{r.error}</span>}
@@ -447,7 +448,7 @@ export function TaskRow({ appId, task }: { appId: string; task: ScheduledTask })
         {task.timeoutSec != null && <span style={{ fontSize: 11, color: "var(--c-tx3)" }} title={t("apps.taskTimeoutHint")}>{t("apps.taskTimeoutShort", { n: task.timeoutSec })}</span>}
         {task.timezone && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskZone", { timezone: task.timezone })}</span>}
         {task.container && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskService", { service: task.container })}</span>}
-        {task.lastRunAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskLastRun")}: {new Date(task.lastRunAt).toLocaleString()}</span>}
+        {task.lastRunAt && <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.taskLastRun")}: {formatDateTime(task.lastRunAt)}</span>}
         <IconBtn label={t("apps.taskRunNow")} onClick={() => run.mutate()} disabled={run.isPending}><Play size={14} /></IconBtn>
         <IconBtn label={t("apps.taskHistory")} onClick={() => setShowHistory((v) => !v)}><History size={14} /></IconBtn>
         <IconBtn label={t("common.edit")} onClick={startEdit}><Pencil size={14} /></IconBtn>

@@ -1,4 +1,5 @@
 import type { CutoverEntryView, CutoverView } from "./api";
+import { formatDateTime } from "./format-time";
 
 // Pure view helpers for the SSL/DNS cutover panel. Every user-facing code (state, DNS, certificate, block reason,
 // warning) is addressed through a LITERAL i18n key so the static key-coverage test can see it.
@@ -142,4 +143,4 @@ export function flippedSourceApps(entries: CutoverEntryView[]): Array<{ applicat
   return [...byApp.values()];
 }
 
-export const fmtWhen = (iso: string | null): string => (iso ? new Date(iso).toLocaleString() : "—");
+export const fmtWhen = (iso: string | null): string => (iso ? formatDateTime(iso) : "—");

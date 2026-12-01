@@ -17,6 +17,7 @@
   "removedNamed": "{name} removed",
   "dismiss": "Dismiss",
   "undo": "Undo",
+  "inTimeZone": "Time zone: {zone}",
   "somethingWentWrong": "Something went wrong.",
   "unsaved": "Unsaved changes",
   "leaveUnsavedTitle": "Unsaved changes",

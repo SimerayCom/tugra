@@ -79,7 +79,7 @@ export class AuthController {
     // Dual-mode: also set httpOnly session cookies for the browser, while keeping `tokens` in the
     // body so PAT/CLI/e2e bearer clients are unaffected. The request's public host pins the single-box
     // server's reachable IP at first-owner claim (no outbound probe) so deployed-app URLs resolve at once.
-    const result = await this.auth.register(body.email, body.password, body.name, body.setupCode, publicUrlFrom(req));
+    const result = await this.auth.register(body.email, body.password, body.name, body.setupCode, publicUrlFrom(req), body.timezone);
     setAuthCookies(res, result.tokens);
     return result;
   }

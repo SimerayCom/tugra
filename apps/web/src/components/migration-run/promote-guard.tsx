@@ -15,6 +15,7 @@ import { AgentGapNotice } from "./agent-gap-notice";
 import { SourceSessionForm } from "./source-session-card";
 import { RunConsentPanel, consentMissing, useRunConsent } from "./run-consent";
 import { sessionQueryKey, useFreshSession } from "./use-run-actions";
+import { formatClock } from "../../lib/format-time";
 
 const note = { margin: 0, fontSize: 12, lineHeight: 1.5, color: "var(--c-am)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } as const;
 
@@ -142,7 +143,7 @@ function AgentReconnect({ run, block, servers }: { run: MigrationRunView; block:
         </div>
       )}
       {failed && <p role="alert" style={{ ...note, color: "var(--c-r)" }}>{t("migrationRun.promote.session.error")}</p>}
-      {fresh && <div style={{ fontSize: 12, color: "var(--c-g)" }}>{t("migrationRun.promote.session.ready", { when: new Date(fresh.expiresAt).toLocaleTimeString() })}</div>}
+      {fresh && <div style={{ fontSize: 12, color: "var(--c-g)" }}>{t("migrationRun.promote.session.ready", { when: formatClock(fresh.expiresAt) })}</div>}
     </div>
   );
 }

@@ -97,6 +97,12 @@ export interface PublicUser {
   twoFaEnabled: boolean;
   emailVerified: boolean;
   uiMode: "fleet" | "home";
+  /** The user's own display time zone (IANA); null = follow the hub default. */
+  timezone?: string | null;
+  /** The zone the panel shows times in: own ?? hub default ?? "UTC". */
+  effectiveTimezone?: string;
+  /** The hub-wide default zone alone ("UTC" when none was chosen). */
+  hubTimezone?: string;
   /** First registered user / sole owner of this self-hosted instance — gates owner-only UI. */
   isInstanceOwner: boolean;
   /** The instance requires 2FA for owners/admins and this account hasn't enrolled yet (GET /auth/me only). */
@@ -260,6 +266,8 @@ export interface OwnerInstanceSettings {
   acmeEmail: string | null;
   /** Owners/admins without two-factor are confined to account self-service until they enrol. */
   require2fa?: boolean;
+  /** The IANA zone every user without their own choice sees times in; null = none chosen (UTC). */
+  defaultTimezone?: string | null;
   /** What the installer already knew, to pre-fill the still-empty fields (GET only). */
   suggested?: { publicUrl: string | null; acmeEmail: string | null };
   /** Read-only env/license edition (surfaced by GET, never PATCHable). */

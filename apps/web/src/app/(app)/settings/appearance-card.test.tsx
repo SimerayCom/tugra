@@ -1,9 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import React from "react";
 import { I18nProvider } from "../../../i18n/provider";
 import { KEYS } from "../../../lib/appearance";
+import { api } from "../../../lib/api";
+import type { PublicUser } from "../../../lib/types";
 import { AppearanceCard } from "./appearance-card";
+
+const h = vi.hoisted(() => ({ user: { id: "u1", timezone: null, hubTimezone: "Europe/Istanbul" } as Partial<PublicUser>, reload: vi.fn() }));
+vi.mock("../../../lib/auth", () => ({ useAuth: () => ({ user: h.user, reload: h.reload }) }));
 
 const wrap = () =>
   render(
@@ -84,5 +89,57 @@ describe("AppearanceCard", () => {
     wrap();
     expect(radio("Style", "3D")).toHaveAttribute("aria-checked", "true");
     expect(radio("Page width", "Centered")).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("AppearanceCard time zone", () => {
+  const select = () => screen.getByLabelText("Time zone") as HTMLSelectElement;
+
+  beforeEach(() => {
+    h.user = { id: "u1", timezone: null, hubTimezone: "Europe/Istanbul" };
+    h.reload.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("lists the hub default first, then the IANA zones", () => {
+    wrap();
+    const options = Array.from(select().options);
+    expect(options[0].value).toBe("");
+    expect(options[0].textContent).toBe("Hub default (Europe/Istanbul)");
+    expect(options.map((o) => o.value)).toContain("Asia/Tokyo");
+    expect(options.map((o) => o.value)).toContain("UTC");
+    expect(select().value).toBe("");
+  });
+
+  it("shows the user's own zone as selected", () => {
+    h.user = { id: "u1", timezone: "Asia/Tokyo", hubTimezone: "Europe/Istanbul" };
+    wrap();
+    expect(select().value).toBe("Asia/Tokyo");
+  });
+
+  it("saves a chosen zone to the user's own setting and refreshes the profile", async () => {
+    const upd = vi.spyOn(api, "updateProfile").mockResolvedValue({} as PublicUser);
+    wrap();
+    fireEvent.change(select(), { target: { value: "Asia/Tokyo" } });
+    await waitFor(() => expect(upd).toHaveBeenCalledWith({ timezone: "Asia/Tokyo" }));
+    await waitFor(() => expect(h.reload).toHaveBeenCalled());
+    upd.mockRestore();
+  });
+
+  it("picking the hub default clears the user's zone (null)", async () => {
+    h.user = { id: "u1", timezone: "Asia/Tokyo", hubTimezone: "Europe/Istanbul" };
+    const upd = vi.spyOn(api, "updateProfile").mockResolvedValue({} as PublicUser);
+    wrap();
+    fireEvent.change(select(), { target: { value: "" } });
+    await waitFor(() => expect(upd).toHaveBeenCalledWith({ timezone: null }));
+    upd.mockRestore();
+  });
+
+  it("shows the error and keeps the control usable when saving fails", async () => {
+    const upd = vi.spyOn(api, "updateProfile").mockRejectedValue(new Error("nope"));
+    wrap();
+    fireEvent.change(select(), { target: { value: "Asia/Tokyo" } });
+    expect((await screen.findByRole("alert")).textContent).toBe("nope");
+    expect(h.reload).not.toHaveBeenCalled();
+    upd.mockRestore();
   });
 });

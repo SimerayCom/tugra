@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { Btn } from "./ui";
+import { formatDate } from "../lib/format-time";
 
 /**
  * Pick a team DNS credential to use for this server's DNS-01 certificates. Picking one COPIES its token onto the
@@ -49,7 +50,7 @@ export function AcmeDnsCredentialPicker({
           {!picked.canWrite
             ? t("servers.acmeDns.readOnly")
             : picked.lastVerifiedAt
-              ? t("servers.acmeDns.coverageVerified", { date: new Date(picked.lastVerifiedAt).toLocaleDateString() })
+              ? t("servers.acmeDns.coverageVerified", { date: formatDate(picked.lastVerifiedAt) })
               : t("servers.acmeDns.coverageUnverified")}
         </span>
       )}

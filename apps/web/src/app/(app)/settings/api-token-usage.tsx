@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../../lib/api";
 import { relativeTime } from "../../../lib/fleet";
 import { useT } from "../../../i18n/provider";
+import { formatDateTime } from "../../../lib/format-time";
 
 /** A token's bounded recent-use history: when, from where, which tool, which client. Never shows the token. */
 export function ApiTokenUsage({ tokenId }: { tokenId: string }) {
@@ -37,7 +38,7 @@ export function ApiTokenUsage({ tokenId }: { tokenId: string }) {
             <tbody>
               {data.map((u) => (
                 <tr key={u.id} style={{ borderTop: "1px solid var(--c-bd)" }}>
-                  <td style={{ ...cell, whiteSpace: "nowrap" }} title={new Date(u.at).toLocaleString()}>{relativeTime(u.at, t)}</td>
+                  <td style={{ ...cell, whiteSpace: "nowrap" }} title={formatDateTime(u.at)}>{relativeTime(u.at, t)}</td>
                   <td className="mono" style={cell}>{u.ip ?? t("settings.tokenUnknown")}</td>
                   <td className="mono" style={{ ...cell, wordBreak: "break-word" }}>
                     {u.action ?? t("settings.tokenUnknown")}

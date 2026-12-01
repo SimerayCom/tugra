@@ -14,6 +14,7 @@ import { useT } from "../../../../../../i18n/provider";
 import { ApiError, api } from "../../../../../../lib/api";
 import { deploymentColor } from "../../../../../../lib/apps";
 import { DeploymentDetailView } from "../../deployment-detail";
+import { formatDateTime } from "../../../../../../lib/format-time";
 
 /** HTTP status of a failed apiFetch (ApiError carries it); null for network/unknown errors. */
 function statusOf(e: unknown): number | null {
@@ -75,7 +76,7 @@ export default function DeploymentDetailPage() {
         { label: t("nav.apps"), href: "/apps" },
         { label: appName, href: `/apps/${id}` },
         { label: t("apps.depBreadcrumbDeployments"), href: `/apps/${id}?tab=deployments` },
-        { label: d ? new Date(d.createdAt).toLocaleString() : depId.slice(0, 8) },
+        { label: d ? formatDateTime(d.createdAt) : depId.slice(0, 8) },
       ]}
       title={t("apps.depDetailTitle")}
       icon={<Rocket size={18} color="var(--c-lapis)" />}

@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { Btn } from "../ui";
 import { Field, TextInput } from "../form";
 import { sessionQueryKey, useFreshSession, useRunPlumbing } from "./use-run-actions";
+import { formatClock } from "../../lib/format-time";
 
 /** The import session lasts one hour; a run lasts hours or days. When a step needs the source again, the operator
  *  re-enters the source API token here. It goes straight into the hub's encrypted session and is never shown again. */
@@ -36,7 +37,7 @@ export function SourceSessionForm({ runId }: { runId: string }) {
       <Field label={t("migrationRun.session.token")} hint={t("migrationRun.session.hint")}>
         <TextInput type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" spellCheck={false} style={{ minHeight: 44 }} />
       </Field>
-      {fresh && <div style={{ fontSize: 12, color: "var(--c-g)" }}>{t("migrationRun.session.active", { when: new Date(fresh.expiresAt).toLocaleTimeString() })}</div>}
+      {fresh && <div style={{ fontSize: 12, color: "var(--c-g)" }}>{t("migrationRun.session.active", { when: formatClock(fresh.expiresAt) })}</div>}
       <div>
         <Btn type="submit" disabled={!token.trim()} loading={refresh.isPending}>{t("migrationRun.session.button")}</Btn>
       </div>

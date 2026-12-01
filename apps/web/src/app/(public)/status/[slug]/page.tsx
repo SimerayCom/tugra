@@ -10,6 +10,7 @@ import { dayColor, incidentDuration, monitorTone, overallTone } from "../../../.
 import { useT } from "../../../../i18n/provider";
 import { Badge, Btn, Card, Spinner } from "../../../../components/ui";
 import { fieldStyle } from "../../../../components/form";
+import { formatClock, formatDateTime } from "../../../../lib/format-time";
 
 const BANNER: Record<ReturnType<typeof overallTone>, string> = {
   ok: "var(--c-g)",
@@ -99,7 +100,7 @@ function StatusView({ slug, data }: { slug: string; data: PublicStatus }) {
                   <Badge tone={m.state === "active" ? "warn" : "muted"}>{t(m.state === "active" ? "statusPage.maintActive" : "statusPage.maintScheduled")}</Badge>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>
-                  <time dateTime={m.startsAt}>{new Date(m.startsAt).toLocaleString()}</time> – <time dateTime={m.endsAt}>{new Date(m.endsAt).toLocaleString()}</time>
+                  <time dateTime={m.startsAt}>{formatDateTime(m.startsAt)}</time> – <time dateTime={m.endsAt}>{formatDateTime(m.endsAt)}</time>
                 </div>
                 {m.body && <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--c-tx2)", whiteSpace: "pre-wrap" }}>{m.body}</p>}
               </Card>
@@ -122,7 +123,7 @@ function StatusView({ slug, data }: { slug: string; data: PublicStatus }) {
                     <Badge tone={i.resolvedAt ? "ok" : "danger"}>{i.resolvedAt ? incidentDuration(i.startedAt, i.resolvedAt, t) : t("statusPage.incidentOngoing")}</Badge>
                   </div>
                   <div style={{ fontSize: 12, color: "var(--c-tx3)", marginTop: 4 }}>
-                    <time dateTime={i.startedAt}>{new Date(i.startedAt).toLocaleString()}</time>
+                    <time dateTime={i.startedAt}>{formatDateTime(i.startedAt)}</time>
                     {i.resolvedAt && <> · {t("statusPage.incidentResolved", { duration: incidentDuration(i.startedAt, i.resolvedAt, t) })}</>}
                   </div>
                 </Card>
@@ -134,7 +135,7 @@ function StatusView({ slug, data }: { slug: string; data: PublicStatus }) {
 
       <Subscribe slug={slug} emailUpdates={data.emailUpdates} />
 
-      <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)" }}>{t("statusPage.updatedAt", { time: new Date(data.updatedAt).toLocaleTimeString() })}</p>
+      <p style={{ margin: 0, fontSize: 11, color: "var(--c-tx3)" }}>{t("statusPage.updatedAt", { time: formatClock(data.updatedAt) })}</p>
     </div>
   );
 }

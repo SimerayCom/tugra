@@ -1,5 +1,6 @@
 /** Pure helpers for a channel's delivery rules (quiet hours, rate limit, repeat window): form draft <-> API body. */
 import type { ChannelPolicy, ChannelPolicyInput } from "./types";
+import { currentTimeZone } from "./time-zone";
 
 export interface PolicyDraft {
   quietOn: boolean;
@@ -18,12 +19,9 @@ export const REPEAT_WINDOWS = ["", "0", "300", "600", "1800", "3600"] as const;
 
 export const MAX_RATE_PER_MIN = 600;
 
+/** The zone a new quiet-hours window starts in: the panel's own (the user's, else the hub's, else the browser's). */
 export function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
+  return currentTimeZone();
 }
 
 export function draftFromPolicy(p: ChannelPolicy | undefined, tz: string = browserTimeZone()): PolicyDraft {

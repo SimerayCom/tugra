@@ -8,10 +8,11 @@ import { useT } from "../../../i18n/provider";
 import { useToast } from "../../../components/toast";
 import { Btn } from "../../../components/ui";
 import type { HubBackupView } from "../../../lib/types";
+import { formatDateTime } from "../../../lib/format-time";
 
 const fieldStyle: React.CSSProperties = { background: "var(--c-bg)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", color: "var(--c-tx)", padding: "6px 8px", font: "inherit", fontSize: 13 };
 const note: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 };
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "—");
+const when = (iso: string | null) => (iso ? formatDateTime(iso) : "—");
 
 /** The "keep it somewhere else" nudge shown while the hub backup only lives on this server's own disk. */
 export function OffBoxNudge() {

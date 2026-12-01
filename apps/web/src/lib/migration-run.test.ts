@@ -1,4 +1,6 @@
 import { formatBytes } from "./import";
+import { formatMedium } from "./format-time";
+import { setCurrentTimeZone } from "./time-zone";
 import { describe, it, expect } from "vitest";
 import {
   MIGRATION_RUN_STEP_KEYS,
@@ -182,6 +184,16 @@ describe("codes and params", () => {
     expect(vars.bytes).toBe(5); // only the `...Bytes` convention is a size
     expect(vars.n).toBe(4);
     expect(paramVars({ dumpBytes: null }).dumpBytes).toBe("-");
+  });
+  it("shows an *At timestamp param in the panel's time zone, never as raw ISO", () => {
+    setCurrentTimeZone("Asia/Tokyo");
+    const vars = paramVars({ watchUntilAt: "2026-12-01T03:23:34.634Z", note: "2026-12-01T03:23:34.634Z" });
+    expect(vars.watchUntilAt).toBe(formatMedium("2026-12-01T03:23:34.634Z", "local", "Asia/Tokyo"));
+    expect(String(vars.watchUntilAt)).not.toContain("T03:23");
+    expect(String(vars.watchUntilAt)).toMatch(/12:23/); // 03:23 UTC is 12:23 in Tokyo
+    expect(vars.note).toBe("2026-12-01T03:23:34.634Z"); // only the *At convention is a time
+    expect(paramVars({ label: "2026-12-01 backup" }).label).toBe("2026-12-01 backup"); // text that merely starts like a date stays text
+    setCurrentTimeZone(null);
   });
   it("describes the route of a database in plain words, with its size", () => {
     expect(codeText(t, "data-seed.db-lane-stream", { engine: "POSTGRES", dumpBytes: 3 * 1024 ** 3 })).toBe(`This POSTGRES database (${formatBytes(3 * 1024 ** 3)}) moves as a checked stream. Any size works.`);

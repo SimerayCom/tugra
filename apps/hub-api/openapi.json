@@ -2190,6 +2190,11 @@
                   },
                   "require2fa": {
                     "type": "boolean"
+                  },
+                  "defaultTimezone": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 64
                   }
                 },
                 "additionalProperties": false
@@ -3346,6 +3351,10 @@
                   "setupCode": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "maxLength": 64
                   }
                 },
                 "required": [
@@ -3914,6 +3923,11 @@
                       "fleet",
                       "home"
                     ]
+                  },
+                  "timezone": {
+                    "nullable": true,
+                    "type": "string",
+                    "maxLength": 64
                   },
                   "currentPassword": {
                     "type": "string"

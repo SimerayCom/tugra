@@ -13,7 +13,7 @@
     "custom": "Custom"
   },
   "nextRuns": "Next runs",
-  "nextRunsTz": "Times shown in the hub's timezone: {tz}",
+  "nextRunsTz": "Times shown in {shown}. The expression itself is read in the hub's timezone: {tz}",
   "cronInvalid": "Not a valid cron expression.",
   "cronTooFrequent": "This cron can run more often than once an hour, which is not allowed here.",
   "retention": "Retention",

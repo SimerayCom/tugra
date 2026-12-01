@@ -17,6 +17,7 @@ import { api } from "../../../../lib/api";
 import { backupColor, formatSize, lastErrorLine } from "../../../../lib/backups";
 import { type AppVolume, type HostMount } from "../../../../lib/types";
 import { envField, volField } from "./app-detail-shared";
+import { formatDateTime } from "../../../../lib/format-time";
 
 export function VolumesCard({ id, volumes }: { id: string; volumes: AppVolume[] }) {
   const t = useT();
@@ -279,7 +280,7 @@ export function VolumeBackupsCard({ id, volumes }: { id: string; volumes: AppVol
               <span style={{ fontSize: 11, fontWeight: 700, color: backupColor(b.status) }}>{b.status}</span>
               <span className="mono" style={{ fontSize: 11, color: "var(--c-tx2)", width: 90 }}>{b.volumeName}</span>
               <span style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{formatSize(b.sizeBytes)}</span>
-              <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{new Date(b.createdAt).toLocaleString()}</span>
+              <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatDateTime(b.createdAt)}</span>
               <button onClick={() => setRunDetailId(b.id)} style={{ background: "transparent", border: "none", color: "var(--c-tx2)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>{t("databases.runDetails")}</button>
               {b.destinationType === "S3" && b.status === "SUCCESS" && (
                 <button onClick={() => exportUrl.mutate(b.id)} disabled={exportUrl.isPending} title={t("apps.volExportHint")} style={{ background: "transparent", border: "none", color: "var(--c-a)", fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>
@@ -294,7 +295,7 @@ export function VolumeBackupsCard({ id, volumes }: { id: string; volumes: AppVol
               >
                 {restore.isPending && restore.variables === b.id ? t("apps.volRestoring") : t("databases.restore")}
               </button>
-              <button aria-label={t("common.delete")} aria-busy={(del.isPending && del.variables === b.id) || undefined} disabled={del.isPending && del.variables === b.id} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: new Date(b.createdAt).toLocaleString() }), danger: true })) del.mutate(b.id); }} style={{ background: "transparent", border: "none", color: "var(--c-r)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", opacity: del.isPending && del.variables === b.id ? 0.5 : 1 }}>{del.isPending && del.variables === b.id ? <ActivitySpinner /> : <X size={14} />}</button>
+              <button aria-label={t("common.delete")} aria-busy={(del.isPending && del.variables === b.id) || undefined} disabled={del.isPending && del.variables === b.id} onClick={async () => { if (await confirm({ body: t("common.deleteNamedConfirm", { name: formatDateTime(b.createdAt) }), danger: true })) del.mutate(b.id); }} style={{ background: "transparent", border: "none", color: "var(--c-r)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", opacity: del.isPending && del.variables === b.id ? 0.5 : 1 }}>{del.isPending && del.variables === b.id ? <ActivitySpinner /> : <X size={14} />}</button>
             </div>
             {b.status === "FAILED" && (
               // A failed row must say WHY (not look empty): the last line of the scrubbed output, full text in the modal.

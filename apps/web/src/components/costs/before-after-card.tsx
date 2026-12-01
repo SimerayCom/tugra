@@ -11,6 +11,7 @@ import { IconBtn } from "../icon-btn";
 import { CopyBtn } from "../copy-row";
 import { useToast } from "../toast";
 import { formatMoney, parseMoneyInput, type TeamCost } from "../../lib/costs";
+import { formatDate } from "../../lib/format-time";
 
 /** "Before and after migration": save today's bill (or type what was paid), then see what the new setup saves. */
 export function BeforeAfterCard({ team }: { team: TeamCost }) {
@@ -108,7 +109,7 @@ export function BeforeAfterCard({ team }: { team: TeamCost }) {
       )}
       {!cmp && latest && (
         <p style={{ fontSize: 13, color: "var(--c-tx3)", margin: 0 }}>
-          {t("costs.compare.before")}: {formatMoney(latest.monthlyCents, latest.currency)} · {t("costs.compare.savedOn", { date: new Date(latest.createdAt).toLocaleDateString("en") })}
+          {t("costs.compare.before")}: {formatMoney(latest.monthlyCents, latest.currency)} · {t("costs.compare.savedOn", { date: formatDate(latest.createdAt) })}
         </p>
       )}
 

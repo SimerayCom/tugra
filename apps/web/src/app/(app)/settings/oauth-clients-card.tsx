@@ -9,6 +9,7 @@ import { useToast } from "../../../components/toast";
 import { useConfirm } from "../../../components/confirm";
 import { Btn, Card, EmptyState } from "../../../components/ui";
 import { SCOPE_OPTIONS } from "./api-token-form";
+import { formatDateTime } from "../../../lib/format-time";
 
 /** The MCP clients the user signed in to over OAuth, with a one-click revoke. */
 export function OAuthClientsCard() {
@@ -63,7 +64,7 @@ export function OAuthClientsCard() {
                     </span>
                   </td>
                   <td data-label={t("oauth.colLastUsed")} style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-                    {g.lastUsedAt ? <span title={new Date(g.lastUsedAt).toLocaleString()}>{relativeTime(g.lastUsedAt, t)}</span> : t("oauth.never")}
+                    {g.lastUsedAt ? <span title={formatDateTime(g.lastUsedAt)}>{relativeTime(g.lastUsedAt, t)}</span> : t("oauth.never")}
                   </td>
                   <td data-label={t("oauth.colActions")}>
                     <Btn

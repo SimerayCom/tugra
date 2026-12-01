@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TimezoneSchema } from "../../common/timezone-schema";
 
 export const RegisterSchema = z.object({
   email: z.string().email(),
@@ -7,6 +8,8 @@ export const RegisterSchema = z.object({
   // First-run owner-claim code, required only on a fresh instance installed with SETUP_CODE set (the
   // welcome form shows the field iff GET /instance/status reports setupCodeRequired). Ignored otherwise.
   setupCode: z.string().min(1).optional(),
+  // The browser's IANA zone. On the very first registration it becomes the hub's default time zone (if none is set yet).
+  timezone: TimezoneSchema.optional(),
 });
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 
@@ -42,11 +45,13 @@ export const UpdateProfileSchema = z
     name: z.string().min(1).max(100).optional(),
     email: z.string().email().optional(),
     uiMode: z.enum(["fleet", "home"]).optional(),
+    // The user's own display zone (IANA); null clears it so the hub default applies again.
+    timezone: TimezoneSchema.nullable().optional(),
     // Required only when changing the email — sudo re-auth so a stolen session can't swap the address.
     currentPassword: z.string().optional(),
   })
   .refine(
-    (v) => v.name !== undefined || v.email !== undefined || v.uiMode !== undefined,
+    (v) => v.name !== undefined || v.email !== undefined || v.uiMode !== undefined || v.timezone !== undefined,
     "nothing to update",
   );
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
