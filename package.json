@@ -20,6 +20,7 @@
   },
   "pnpm": {
     "overrides": {
+      "cross-spawn": "^7.1.0",
       "next": "^15.5.29",
       "effect": "3.22.1",
       "proxy-addr": "^2.0.8",
