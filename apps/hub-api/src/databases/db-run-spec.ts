@@ -143,6 +143,11 @@ export interface SpecNameTarget {
 }
 
 const SPEC_TEMPLATE = '{"Image":{{json .Config.Image}},"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},"Env":{{json .Config.Env}},"User":{{json .Config.User}},"WorkingDir":{{json .Config.WorkingDir}},"Healthcheck":{{json .Config.Healthcheck}}}';
+/**
+ * The same fields of an IMAGE's config, without `Image`: an image's config has no such field in newer docker (its CLI then fails the whole
+ * template and prints nothing), and the image's own name is never used, only what it bakes in.
+ */
+const IMAGE_TEMPLATE = '{"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}},"Env":{{json .Config.Env}},"User":{{json .Config.User}},"WorkingDir":{{json .Config.WorkingDir}},"Healthcheck":{{json .Config.Healthcheck}}}';
 /** A container's run settings beyond its Config (no image has them): its HostConfig, its hostname and id (a hostname docker gave it is its id's first 12), and its networks' fixed addresses. */
 export const HOST_TEMPLATE = '{"Id":{{json .Id}},"Hostname":{{json .Config.Hostname}},"Host":{{json .HostConfig}},"Networks":{{json .NetworkSettings.Networks}}}';
 
@@ -167,7 +172,7 @@ export function buildDbRunSpecReadScript(targets: readonly (SpecTarget | SpecNam
     `  iid="$(docker inspect -f '{{.Image}}' "$1" 2>/dev/null)"`,
     // the id of the image the container RUNS (a tag moves on; an id does not)
     `  printf '${SPEC_MARK}|%s|iid|%s\\n' "$1" "$iid"`,
-    `  printf '${SPEC_MARK}|%s|img|%s\\n' "$1" "$(b64 "$(docker image inspect -f '${SPEC_TEMPLATE}' "$iid" 2>/dev/null)")"`,
+    `  printf '${SPEC_MARK}|%s|img|%s\\n' "$1" "$(b64 "$(docker image inspect -f '${IMAGE_TEMPLATE}' "$iid" 2>/dev/null)")"`,
     `  docker inspect -f '{{range .Mounts}}mount|{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${SPEC_MARK}|%s|%s\\n' "$1" "$l"; done`,
     "}",
     ...targets.map((t) => ("id" in t ? `read_one ${shq(t.id)} ${shq(t.name)} ${shq(t.image)}` : `read_one ${shq(t.name)} ${shq(t.name)} ''`)),
