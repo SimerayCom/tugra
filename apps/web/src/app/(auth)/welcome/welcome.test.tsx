@@ -158,7 +158,7 @@ describe("WelcomePage wizard", () => {
   it("instance-basics: asks for the team name (empty for the default 'My Team'), renames the team and saves the basics", async () => {
     h.auth = { user: owner, loading: false, initialized: true, reload: vi.fn() };
     h.search = "step=instance-basics";
-    vi.spyOn(api, "getInstanceSettings").mockResolvedValue({ ...emptySettings, suggested: { publicUrl: "https://hub.acme.test", acmeEmail: "ops@acme.test" } });
+    vi.spyOn(api, "getInstanceSettings").mockResolvedValue({ ...emptySettings, defaultTimezone: "Europe/Istanbul", suggested: { publicUrl: "https://hub.acme.test", acmeEmail: "ops@acme.test" } } as never);
     vi.spyOn(api, "listTeams").mockResolvedValue([team] as never);
     const rename = vi.spyOn(api, "renameTeam").mockResolvedValue(undefined as never);
     const upd = vi.spyOn(api, "updateInstanceSettings").mockResolvedValue({} as never);
@@ -167,9 +167,13 @@ describe("WelcomePage wizard", () => {
     expect(name.value).toBe(""); // never "<Name>'s Team" / the placeholder
     await waitFor(() => expect((screen.getByLabelText("Public URL") as HTMLInputElement).value).toBe("https://hub.acme.test"));
     fireEvent.change(name, { target: { value: "Acme Inc." } });
+    // the zone registration detected is shown to confirm or change
+    const zone = screen.getByLabelText("Time zone") as HTMLSelectElement;
+    await waitFor(() => expect(zone.value).toBe("Europe/Istanbul"));
+    fireEvent.change(zone, { target: { value: "Asia/Tokyo" } });
     fireEvent.click(screen.getByRole("button", { name: "Save & continue" }));
     await waitFor(() => expect(rename).toHaveBeenCalledWith("t1", "Acme Inc."));
-    await waitFor(() => expect(upd).toHaveBeenCalledWith({ publicUrl: "https://hub.acme.test", acmeEmail: "ops@acme.test" }));
+    await waitFor(() => expect(upd).toHaveBeenCalledWith({ publicUrl: "https://hub.acme.test", acmeEmail: "ops@acme.test", defaultTimezone: "Asia/Tokyo" }));
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/welcome?step=email"));
   });
 

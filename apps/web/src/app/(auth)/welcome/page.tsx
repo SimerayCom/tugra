@@ -16,6 +16,8 @@ import { CenteredSpinner } from "../../../components/shell";
 import { installPhase } from "../../../lib/server-install";
 import { InstallTransportNote } from "../../../components/install-transport-note";
 import { HelpLink } from "../../../components/help-link";
+import { TimeZoneSelect } from "../../../components/time-zone-select";
+import { browserTimeZone } from "../../../lib/time-zone";
 import { resolveStep, isSkippable, nextStep, prevStep, stepNumber, TOTAL_STEPS, type Step } from "../../../lib/onboarding-wizard";
 
 type Tr = ReturnType<typeof useT>;
@@ -298,6 +300,7 @@ function InstanceBasicsStep({ t, onNext, onSkip }: { t: Tr; onNext: () => void; 
   const [teamName, setTeamName] = useState("");
   const [publicUrl, setPublicUrl] = useState("");
   const [acmeEmail, setAcmeEmail] = useState("");
+  const [zone, setZone] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -307,6 +310,8 @@ function InstanceBasicsStep({ t, onNext, onSkip }: { t: Tr; onNext: () => void; 
     if (data) {
       setPublicUrl(data.publicUrl ?? data.suggested?.publicUrl ?? "");
       setAcmeEmail(data.acmeEmail ?? data.suggested?.acmeEmail ?? "");
+      // registration stored the owner's browser zone as the hub default: shown here to confirm or change
+      setZone(data.defaultTimezone ?? browserTimeZone());
     }
   }, [data]);
   // The placeholder name registration gave the team is not a name: leave the field empty for the owner to fill.
@@ -327,7 +332,7 @@ function InstanceBasicsStep({ t, onNext, onSkip }: { t: Tr; onNext: () => void; 
     try {
       const name = teamName.trim();
       if (team && name && name !== team.name) await api.renameTeam(team.id, name);
-      await api.updateInstanceSettings({ publicUrl, acmeEmail });
+      await api.updateInstanceSettings({ publicUrl, acmeEmail, defaultTimezone: zone || null });
       onNext();
     } catch (e) {
       setErr(e instanceof Error ? e.message : t("onboarding.createFailed"));
@@ -347,6 +352,9 @@ function InstanceBasicsStep({ t, onNext, onSkip }: { t: Tr; onNext: () => void; 
         </Field>
         <Field label={t("onboarding.acmeEmail")} htmlFor="ob-acme" hint={t("onboarding.acmeEmailHint")}>
           <TextInput id="ob-acme" type="email" value={acmeEmail} onChange={(e) => setAcmeEmail(e.target.value)} />
+        </Field>
+        <Field label={t("onboarding.timeZone")} htmlFor="ob-tz" hint={t("onboarding.timeZoneHint")}>
+          <TimeZoneSelect id="ob-tz" value={zone} onChange={setZone} emptyLabel={t("onboarding.timeZoneUtc")} />
         </Field>
         <More t={t}>{t("onboarding.basicsMore")}</More>
         {err && <div style={errStyle}>{err}</div>}
