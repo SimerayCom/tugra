@@ -74,6 +74,8 @@ const CONSENT_HOLDING_STATUSES: Array<"QUEUED" | "RUNNING" | "WAITING" | "PAUSED
 ];
 
 const metaOf = (m: unknown): Record<string, unknown> => (typeof m === "object" && m ? (m as Record<string, unknown>) : {});
+/** How many earlier runs a chain of reused imports is followed back for the apps whose push-to-deploy was switched off. */
+const PRIOR_HOLD_DEPTH = 10;
 
 /**
  * Reasons the env rewrite lists that a takeover on the machine the source runs on does not change. `cross-server-target`: the app and the
@@ -527,9 +529,21 @@ export class ImportPortService implements ImportStepsPort {
   }
 
   async priorAutoDeployHeld(i: { heldRunId: string; opId: string }): Promise<string[]> {
-    const step = await this.prisma.migrationRunStep.findUnique({ where: { runId_key: { runId: i.heldRunId, key: "IMPORT" } }, select: { compensation: true } });
-    const held = metaOf(step?.compensation).autoDeployHeld;
-    const ids = Array.isArray(held) ? held.filter((x): x is string => typeof x === "string") : [];
+    // the earlier run may itself have reused the import of a run before it (and, made before the ids were carried over, not recorded what that run
+    // held): the chain of reuses is followed back to the run that switched push-to-deploy off, a few links at most
+    const found = new Set<string>();
+    const seen = new Set<string>();
+    let runId: string | null = i.heldRunId;
+    while (runId && !seen.has(runId) && seen.size < PRIOR_HOLD_DEPTH) {
+      seen.add(runId);
+      const step: { compensation: unknown } | null = await this.prisma.migrationRunStep.findUnique({ where: { runId_key: { runId, key: "IMPORT" } }, select: { compensation: true } });
+      const comp = metaOf(step?.compensation);
+      const held = comp.autoDeployHeld;
+      if (Array.isArray(held)) for (const x of held) if (typeof x === "string") found.add(x);
+      const reuse = metaOf(comp.reuse);
+      runId = typeof reuse.run === "string" && reuse.opId === i.opId ? reuse.run : null;
+    }
+    const ids = [...found];
     if (!ids.length) return [];
     // only the apps of the operation the run uses: an id the earlier run held for another operation is not this run's to restore
     const mine = await this.prisma.bulkTask.findMany({ where: { opId: i.opId, status: "DONE", resourceType: "application", resourceId: { in: ids } }, select: { resourceId: true } });

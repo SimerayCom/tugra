@@ -132,4 +132,22 @@ describe("priorAutoDeployHeld", () => {
     const m = base();
     for (const r of ["run-2", "run-3", "run-unknown"]) expect(await m.svc.priorAutoDeployHeld({ heldRunId: r, opId: "op-1" })).toEqual([]);
   });
+  it("follows a chain of reused imports back to the run that held them (a run in between recorded nothing), only for the same operation, and stops on a loop", async () => {
+    const m = make({
+      ops: [op("op-1"), op("op-2")],
+      tasks: [task("a", "op-1", "app:_:web"), task("b", "op-1", "app:_:api"), task("d", "op-2", "app:_:other")],
+      runs: [],
+      steps: {
+        "run-3": { reuse: { state: "done", opId: "op-1", run: "run-2" } },
+        "run-2": { reuse: { state: "done", opId: "op-1", run: "run-1" } },
+        "run-1": { autoDeployHeld: ["res-a", "res-b", "res-d"] },
+        "run-x": { reuse: { state: "done", opId: "op-2", run: "run-1" } },
+        "loop-a": { reuse: { state: "done", opId: "op-1", run: "loop-b" } },
+        "loop-b": { reuse: { state: "done", opId: "op-1", run: "loop-a" } },
+      },
+    });
+    expect((await m.svc.priorAutoDeployHeld({ heldRunId: "run-3", opId: "op-1" })).sort()).toEqual(["res-a", "res-b"]);
+    expect(await m.svc.priorAutoDeployHeld({ heldRunId: "run-x", opId: "op-1" })).toEqual([]);
+    expect(await m.svc.priorAutoDeployHeld({ heldRunId: "loop-a", opId: "op-1" })).toEqual([]);
+  });
 });
