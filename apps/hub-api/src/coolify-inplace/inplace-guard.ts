@@ -25,6 +25,7 @@ import type { FingerprintEngine, InPlaceRestartPolicy, RecordedCtr } from "./inp
 
 export const GUARD_MARK = {
   box: "TUGRA_IP_BOX",
+  started: "TUGRA_IP_BOXT",
   mount: "TUGRA_IP_BOXM",
   port: "TUGRA_IP_BOXP",
   net: "TUGRA_IP_BOXN",
@@ -85,6 +86,8 @@ export interface BoxCtr {
   mounts: Array<{ type: "volume" | "bind" | "other"; name: string; source: string; rw: boolean }>;
   ports: number[];
   nets: Array<{ net: string; ip: string; aliases: string[] }>;
+  /** When the container last started (docker's RFC 3339 time), absent when the host did not say. */
+  startedAt?: string;
 }
 export interface BoxVolume {
   name: string;
@@ -164,6 +167,7 @@ export function buildBoxCensusScript(token: string): string {
   const label = (k: string) => `{{index .Config.Labels "${k}"}}`;
   const ctrFmt = [
     `${M.box}|{{.Id}}|{{.Name}}|{{.State.Running}}|{{.Config.Image}}|{{.HostConfig.RestartPolicy.Name}}|${label("coolify.managed")}|${label("coolify.type")}|${label("coolify.pullRequestId")}|${label("traefik.enable")}|{{if index .Config.Labels "caddy_0"}}caddy{{end}}{{"\\n"}}`,
+    `${M.started}|{{.Id}}|{{.State.StartedAt}}{{"\\n"}}`,
     `{{range .Mounts}}${M.mount}|{{$.Id}}|{{index . "Type"}}|{{index . "Name"}}|{{index . "Source"}}|{{index . "RW"}}{{"\\n"}}{{end}}`,
     `{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}${M.port}|{{$.Id}}|{{.HostPort}}{{"\\n"}}{{end}}{{end}}`,
     `{{range $n, $s := .NetworkSettings.Networks}}${M.net}|{{$.Id}}|{{$n}}|{{index $s "IPAddress"}}|{{range $i, $a := $s.Aliases}}{{if $i}},{{end}}{{$a}}{{end}}{{"\\n"}}{{end}}`,
@@ -407,6 +411,8 @@ export function parseBoxCensusWhy(out: string): { census: BoxCensus; why?: undef
       if (f[4] && !PATH_RE.test(f[4])) continue;
       // a mount whose access cannot be read counts as writable
       c.mounts.push({ type: t, name: t === "volume" ? f[3] : "", source: f[4], rw: f[5] !== "false" });
+    } else if (f[0] === GUARD_MARK.started && f.length === 3 && c && /^\d{4}-\d{2}-\d{2}T[0-9:.]+(Z|[+-]\d{2}:\d{2})$/.test(f[2])) {
+      c.startedAt = f[2];
     } else if (f[0] === GUARD_MARK.port && f.length === 3 && c && /^\d{1,5}$/.test(f[2])) {
       const p = Number(f[2]);
       if (p > 0 && p < 65536 && !c.ports.includes(p)) c.ports.push(p);
@@ -452,6 +458,13 @@ const COOLIFY_INFRA = new Set(["coolify-proxy", "coolify", "coolify-db", "coolif
 const isHelper = (c: BoxCtr): boolean => /(^|\/)coollabsio\/coolify-helper(:|@|$)/.test(c.image);
 const isInfra = (c: BoxCtr): boolean => COOLIFY_INFRA.has(c.name) || /(^|\/)coollabsio\/(sentinel|coolify)(:|@|$)/.test(c.image);
 
+/** How long a Coolify deploy can run at most (its build timeout is an hour by default; owners raise it): a helper older than this builds nothing. */
+export const HELPER_STALE_MS = 6 * 3_600_000;
+const helperIsStale = (c: BoxCtr, now: number): boolean => {
+  const t = c.startedAt ? Date.parse(c.startedAt) : Number.NaN;
+  return Number.isFinite(t) && now - t > HELPER_STALE_MS;
+};
+
 /** One Coolify resource of the takeover, as the census matches containers to it. */
 export interface CensusItem {
   itemRef: string;
@@ -478,12 +491,15 @@ export function itemOfCtr(name: string, items: readonly CensusItem[]): CensusIte
  * routing labels) that belongs to no item of this takeover, a preview deployment (of any app: Coolify's proxy stops for all of them), and a
  * deploy that runs right now (its helper). Left-out items are not here: the review already names each and asks for the owner's word.
  */
-export function strandedCoolify(census: BoxCensus, items: readonly CensusItem[]): Array<{ name: string; reason: "not_moved" | "preview" | "deploying" }> {
+export function strandedCoolify(census: BoxCensus, items: readonly CensusItem[], now: number = Date.now()): Array<{ name: string; reason: "not_moved" | "preview" | "deploying" }> {
   const out: Array<{ name: string; reason: "not_moved" | "preview" | "deploying" }> = [];
   for (const c of census.ctrs) {
     if (!c.running || !c.managed || c.name.startsWith("tugra")) continue;
     if (isHelper(c)) {
-      out.push({ name: c.name, reason: "deploying" });
+      // Coolify removes a deploy's helper when the deploy ends: one that has run for hours is left over from a deploy that never finished
+      // (an older Coolify, a crash) and builds nothing. Only a helper started within the longest a deploy can run is a deploy in progress;
+      // one whose start time the host did not report is taken as one, never guessed away.
+      if (!helperIsStale(c, now)) out.push({ name: c.name, reason: "deploying" });
       continue;
     }
     if (isInfra(c)) continue;

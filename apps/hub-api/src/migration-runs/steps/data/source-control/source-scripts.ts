@@ -74,7 +74,9 @@ export function buildSourceInspectScript(items: readonly InspectTarget[]): strin
   }
   return [
     "set -u",
-    "emit() { printf 'TUGRA_CTR\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$id\" \"$name\" \"$image\" \"$ports\" \"$state\"; }",
+    // a container whose tag was pulled again after it was created (another container took a newer `redis:7.2`) is listed by its image id:
+    // the image it was created from is its own record (what every identity check compares), so that is what is reported
+    "emit() { case \"$image\" in sha256:*) own=\"$(docker inspect -f '{{.Config.Image}}' \"$id\" 2>/dev/null)\"; [ -n \"$own\" ] && image=\"$own\";; esac; printf 'TUGRA_CTR\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$id\" \"$name\" \"$image\" \"$ports\" \"$state\"; }",
     // `|` (not a tab): read(1) collapses runs of IFS WHITESPACE, which would shift every field after an empty Ports column.
     "docker ps -a --no-trunc --format '{{.ID}}|{{.Names}}|{{.Image}}|{{.Ports}}|{{.State}}' | while IFS='|' read -r id name image ports state; do",
     '  case "$name" in',

@@ -152,6 +152,16 @@ describe("source scripts executed against a fake source host", () => {
     expect(host.forbiddenCalls()).toEqual([]);
   });
 
+  it("a container whose tag was pulled again is reported with the image it was created from, not the image ID docker ps shows", async () => {
+    host = new SourceHostFake({
+      containers: [{ id: A, name: "abc", image: "redis:7.2", listedAs: `sha256:${"f".repeat(64)}`, ports: "", running: true }],
+    });
+    const one = [{ itemRef: "database:s:abc" }];
+    const found = parseSourceInspect((await host.run("srv", buildSourceInspectScript(one), "migrate", 20_000)).output, one);
+    expect(found).toHaveLength(1);
+    expect(found[0].image).toBe("redis:7.2");
+  });
+
   it("discovers, stops and restarts a Coolify 4.7 app container (<uuid>-YYYYMMDDTHHMMSS) and ignores its preview", async () => {
     host = new SourceHostFake({
       containers: [

@@ -21,6 +21,7 @@ import {
   hasBackgroundSignal,
   holdersOf,
   itemOfCtr,
+  GUARD_MARK,
   parseBoxCensus,
   parseBoxCensusWhy,
   parseCensusHead,
@@ -106,6 +107,14 @@ describe("what the switch would strand", () => {
       { name: "deploy-x", reason: "deploying" },
     ]);
     expect(itemOfCtr("pguuid-proxy", items)?.itemRef).toBe("database:s:pguuid");
+  });
+  it("a Coolify helper that has run for hours is left over from a deploy that never finished: not a deploy in progress", () => {
+    const at = (iso: string) => parseBoxCensus(CENSUS.replace(`${ctr(H("2"), "deploy-x", { image: "ghcr.io/coollabsio/coolify-helper:1.0.8", ctype: "" })}`, `${ctr(H("2"), "deploy-x", { image: "ghcr.io/coollabsio/coolify-helper:1.0.8", ctype: "" })}\n${GUARD_MARK.started}|${H("2")}|${iso}`))!;
+    const now = Date.parse("2026-12-01T12:00:00Z");
+    expect(strandedCoolify(at("2026-07-15T17:42:59.28718783Z"), items, now)).not.toContainEqual({ name: "deploy-x", reason: "deploying" });
+    expect(strandedCoolify(at("2026-12-01T11:50:00.000000000Z"), items, now)).toContainEqual({ name: "deploy-x", reason: "deploying" });
+    // no start time reported: taken as a deploy, never guessed away
+    expect(strandedCoolify(c, items, now)).toContainEqual({ name: "deploy-x", reason: "deploying" });
   });
   it("a routed Coolify container of no item is named", () => {
     expect(strandedCoolify(c, items.slice(1))).toContainEqual({ name: "webuuid-20261125T101010", reason: "not_moved" });

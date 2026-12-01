@@ -21,6 +21,8 @@ export interface FakeContainer {
   id: string;
   name: string;
   image: string;
+  /** What \`docker ps\` shows for its image when the tag moved on (an image ID); \`inspect .Config.Image\` still says \`image\`. */
+  listedAs?: string;
   ports?: string;
   running: boolean;
 }
@@ -49,7 +51,8 @@ const render = (tpl, c) =>
     .replace(/\\{\\{\\.Id\\}\\}/g, c.id)
     .replace(/\\{\\{\\.Names\\}\\}/g, c.name)
     .replace(/\\{\\{\\.Name\\}\\}/g, "/" + c.name)
-    .replace(/\\{\\{\\.Image\\}\\}/g, c.image)
+    // \`docker ps\` lists a container by its image ID once its tag points to another image (pulled again since it was created)
+    .replace(/\\{\\{\\.Image\\}\\}/g, c.listedAs || c.image)
     .replace(/\\{\\{\\.Config\\.Image\\}\\}/g, c.image)
     .replace(/\\{\\{\\.Ports\\}\\}/g, c.ports || "")
     .replace(/\\{\\{\\.State\\}\\}/g, c.running ? "running" : "exited")
