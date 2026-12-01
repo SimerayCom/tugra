@@ -486,6 +486,14 @@ esac
     expect(s).not.toMatch(/rm\s+-[a-z]*r|>\s*\/(?!dev\/null)|>>/);
     expect(spawnSync("/bin/sh", ["-n", "-c", s]).status).toBe(0);
   });
+  it("the Postgres count session lifts the database's own statement_timeout for itself (a 10 s limit cut the count of a big table), before every count", () => {
+    const s = buildDbFingerprintScript([{ engine: "POSTGRES", ref: rec }]);
+    const body = s.slice(s.indexOf("pgcounts() {"), s.indexOf("mycounts() {"));
+    expect(body).toMatch(/echo "set statement_timeout = 0;"; \$DX -i "\$1" sh -c/);
+    expect(body.indexOf("set statement_timeout = 0;")).toBeLessThan(body.indexOf("SQL"));
+    expect(body).toMatch(/\} \| \$DX -i "\$1" sh -c/);
+    expect(s).not.toMatch(/alter (database|role|system)/i);
+  });
   it("refuses an engine it cannot check, a bad recorded container and a hostile name before anything runs", () => {
     expect(() => buildDbFingerprintScript([{ engine: "CLICKHOUSE" as never, ref: rec }])).toThrow();
     expect(() => buildDbFingerprintScript([{ engine: "POSTGRES", ref: { kind: "recorded", ctr: { ...ctr, id: "short" } } }])).toThrow();

@@ -624,10 +624,13 @@ export function buildDbFingerprintScript(targets: readonly DbTarget[], opts: { w
     "summarize() {",
     `  awk -F'|' 'NF>=2 { t++; r+=$NF } END { printf "%d|%d\\n", t+0, r+0 }'`,
     "}",
+    // the count session lifts the database's own statement_timeout for itself only (a database can set one that a full count of a big table
+    // outlasts): nothing of the database's settings changes, and the hub's own time limit still bounds the whole read
     "pgcounts() {",
-    `  $DX -i "$1" sh -c '${pgcli}' <<'SQL' | $DX -i "$1" sh -c '${pgcli}'`,
+    `  { echo "set statement_timeout = 0;"; $DX -i "$1" sh -c '${pgcli}' <<'SQL'`,
     PG_LIST,
     "SQL",
+    `  } | $DX -i "$1" sh -c '${pgcli}'`,
     "}",
     "mycounts() {",
     `  $DX -i "$1" sh -c '${mycli}' <<'SQL' | $DX -i "$1" sh -c '${mycli}'`,
