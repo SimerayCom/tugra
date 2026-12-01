@@ -1797,6 +1797,18 @@ describe("an app with no domain is part of the takeover", () => {
     expect(v.items.find((i) => i.itemRef === worker.itemRef)?.skipped).toBeUndefined();
     expect(t.box.tugraRunning.has("appwrk")).toBe(false);
   });
+  it.each([["container_changed"], ["container_absent"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
+    const t = build({ apps: [web, worker] });
+    const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
+    await t.svc.runPrepare(ACTOR, ids);
+    const first = [...t.rows.values()][0];
+    const w = (first.items as Array<Record<string, unknown>>).find((i) => i.itemRef === worker.itemRef)!;
+    Object.assign(w, { state: "skipped", issues: [issue], afterSwitch: undefined, ready: undefined, container: null });
+    const v = await t.svc.runPrepare(ACTOR, ids);
+    expect(t.rows.size).toBe(2);
+    expect(first.status).toBe("GIVEN_BACK");
+    expect(v.items.find((i) => i.itemRef === worker.itemRef)?.skipped).toBeUndefined();
+  });
   it("a takeover that is already swapped is never replanned, whatever it says", async () => {
     const t = build({ apps: [web, worker] });
     const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
