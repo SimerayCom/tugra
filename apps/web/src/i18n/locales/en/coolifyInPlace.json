@@ -67,6 +67,7 @@
     "blocked": "Coolify's proxy serves these from its own files, which Tugra does not carry: {files}. After the switch those hosts would get no answer (or lose their certificate), so the switch does not start. Add the hosts to a Tugra app (and upload a custom certificate there), or delete the file in Coolify's proxy configuration if nothing uses it, then test again. Never delete coolify.yaml: it is the route of Coolify's own panel. A server that serves Coolify's panel is taken over only after the panel runs elsewhere.",
     "unread": "The files of Coolify's proxy on this server could not be read, so the switch does not start. Check that the server's agent is online, then test again.",
     "catchall503": "Unknown hosts keep getting Coolify's answer (503) after the switch.",
+    "catchall503Page": "Unknown hosts keep getting a 503 after the switch, but as Tugra's plain answer: Coolify's own error page for them is not carried.",
     "catchallRedirect": "Unknown hosts keep being redirected the way Coolify's proxy redirects them after the switch.",
     "flags": "Coolify's proxy was started with options you added, which Tugra's proxy does not run: {flags}. Check that no app relies on them before the switch."
   },

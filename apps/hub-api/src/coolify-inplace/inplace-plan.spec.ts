@@ -1,5 +1,6 @@
 import { TAKEOVER_STATUSES, TAKEOVER_CERT_STATES, type TakeoverStatus } from "@tugra/shared";
-import { keepable, ordersByDomain, registeredDomain, ctrsOf, hasCtrs, membersVerified, stopCtrs, adoptTagFor, canCertTransition, canGiveBack, canTakeoverTransition, cleanCommit, certWorkLeft, domainsOf, FALLBACK_MAX_MS, isVerified, overdueFallbacks, judgeProbe, mapDbMounts, mapMounts, portsMayBeTugras, sameImageRef, swapGate, toItemView, type TakeoverItem } from "./inplace-plan";
+import { keepable, ordersByDomain, registeredDomain, ctrsOf, hasCtrs, membersVerified, stopCtrs, adoptTagFor, canCertTransition, canGiveBack, canTakeoverTransition, cleanCommit, certWorkLeft, domainsOf, FALLBACK_MAX_MS, isVerified, overdueFallbacks, judgeProbe, mapDbMounts, mapMounts,
+  bindsToCarry, portsMayBeTugras, sameImageRef, swapGate, toItemView, type TakeoverItem } from "./inplace-plan";
 import type { ProbeResult } from "./inplace-scripts";
 
 const H = (c: string) => c.repeat(64);
@@ -43,7 +44,7 @@ describe("judgeProbe", () => {
 });
 
 describe("mapMounts", () => {
-  const app = { id: "app1", volumes: [{ name: "data", path: "/data" }], hostMounts: [{ hostPath: "/srv/media", containerPath: "/media" }] };
+  const app = { id: "app1", volumes: [{ name: "data", path: "/data" }], hostMounts: [{ hostPath: "/srv/media", containerPath: "/media", readOnly: false }] };
   it("a Coolify volume becomes an alias of the Tugra volume declared for that path, and the app is exclusive", () => {
     const r = mapMounts({ mounts: [{ type: "volume", source: "abc-data", destination: "/data", rw: true }] }, app);
     expect(r).toEqual({ volumes: [{ from: "abc-data", to: "tugra_appv_app1_data" }], binds: 0, bindPaths: [], exclusive: true, issues: [] });
@@ -51,6 +52,10 @@ describe("mapMounts", () => {
   it("a bind mount declared on the Tugra app counts and makes the app exclusive", () => {
     const r = mapMounts({ mounts: [{ type: "bind", source: "/srv/media", destination: "/media", rw: true }] }, app);
     expect(r).toEqual({ volumes: [], binds: 1, bindPaths: ["/srv/media"], exclusive: true, issues: [] });
+  });
+  it("a host folder Coolify writes but the Tugra app mounts read-only is no counterpart: it would only show at the switch", () => {
+    const ro = { ...app, hostMounts: [{ hostPath: "/srv/media", containerPath: "/media" }] };
+    expect(mapMounts({ mounts: [{ type: "bind", source: "/srv/media", destination: "/media", rw: true }] }, ro).issues).toEqual(["bind_unmapped"]);
   });
   it("a writable volume or bind with no counterpart is an issue", () => {
     expect(mapMounts({ mounts: [{ type: "volume", source: "abc-x", destination: "/other", rw: true }] }, app).issues).toEqual(["volume_unmapped"]);
@@ -344,5 +349,37 @@ describe("certificates kept while valid, the renewal window and the order budget
     expect(registeredDomain("api.firma.com.tr")).toBe("firma.com.tr");
     const m = ordersByDomain([{ certOrders: { "a.example.com": ["2026-11-25T10:00:00Z", "2026-11-01T10:00:00Z"], "b.example.com": ["2026-11-26T09:00:00Z"] } }], now);
     expect(m.get("example.com")).toBe(2);
+  });
+});
+
+describe("bindsToCarry", () => {
+  const ok = () => true;
+  it("takes Coolify's host folders where they are and drops the empty volume the import declared at that path", () => {
+    const app = { volumes: [{ name: "uploads", path: "/up" }, { name: "cache", path: "/cache" }], hostMounts: [] };
+    expect(bindsToCarry({ mounts: [{ type: "bind", source: "/pixr-crm-uploads", destination: "/up", rw: true }, { type: "bind", source: "/etc/ssl/x.pem", destination: "/x.pem", rw: false }] }, app, ok)).toEqual({
+      hostMounts: [
+        { hostPath: "/pixr-crm-uploads", containerPath: "/up", readOnly: false },
+        { hostPath: "/etc/ssl/x.pem", containerPath: "/x.pem", readOnly: true },
+      ],
+      dropVolumePaths: ["/up"],
+    });
+  });
+  it("fixes a read-only Tugra mount of a folder Coolify writes, and keeps the app's other host folders", () => {
+    const app = { volumes: [], hostMounts: [{ hostPath: "/a", containerPath: "/a" }, { hostPath: "/media", containerPath: "/media" }] };
+    expect(bindsToCarry({ mounts: [{ type: "bind", source: "/a", destination: "/a", rw: true }] }, app, ok)).toEqual({
+      hostMounts: [
+        { hostPath: "/media", containerPath: "/media", readOnly: true },
+        { hostPath: "/a", containerPath: "/a", readOnly: false },
+      ],
+      dropVolumePaths: [],
+    });
+  });
+  it("nothing to do when the app already mounts them the same way", () => {
+    const app = { volumes: [], hostMounts: [{ hostPath: "/a", containerPath: "/a", readOnly: false }] };
+    expect(bindsToCarry({ mounts: [{ type: "bind", source: "/a", destination: "/a", rw: true }, { type: "volume", source: "v", destination: "/v", rw: true }] }, app, ok)).toBeNull();
+  });
+  it("a path the app's own setting refuses is not carried", () => {
+    const app = { volumes: [{ name: "h", path: "/host" }], hostMounts: [] };
+    expect(bindsToCarry({ mounts: [{ type: "bind", source: "/etc", destination: "/host", rw: true }] }, app, () => false)).toBeNull();
   });
 });

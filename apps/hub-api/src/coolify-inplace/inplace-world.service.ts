@@ -19,6 +19,7 @@ import { CoolifyControl } from "../importer/sources/coolify-control";
 import { NotificationsService } from "../notifications/notifications.service";
 import { validRunCarry, type AppRunCarry } from "../deploy/run-carry";
 import { Prisma } from "@prisma/client";
+import { validateHostMounts } from "../deploy/docker-options-safety";
 import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, PinExactTarget, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
 
 /** Statuses of a guided run that holds its target server. */
@@ -82,7 +83,7 @@ export class InPlaceWorldService implements InPlaceWorld {
       hosts: [...(a.domain ? [a.domain] : []), ...(a.extraDomains ?? []), ...svc.map((s) => s.hostname)],
       ...(a.domain && a.pathPrefix ? { paths: { [a.domain.trim().toLowerCase()]: a.pathPrefix } } : {}),
       volumes: asList(a.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? { name: x.name, path: x.path } : null)),
-      hostMounts: asList(a.hostMounts, (x) => (typeof x.hostPath === "string" && typeof x.containerPath === "string" ? { hostPath: x.hostPath, containerPath: x.containerPath } : null)),
+      hostMounts: asList(a.hostMounts, (x) => (typeof x.hostPath === "string" && typeof x.containerPath === "string" ? { hostPath: x.hostPath, containerPath: x.containerPath, readOnly: x.readOnly !== false } : null)),
       ...(a.gitBranch ? { gitBranch: a.gitBranch } : {}),
       source: a.source,
     };
@@ -137,6 +138,15 @@ export class InPlaceWorldService implements InPlaceWorld {
 
   async setAppNetworks(userId: string, appId: string, networks: string[]): Promise<void> {
     await this.apps.setNetworks(userId, appId, { networks });
+  }
+
+  async carryAppHostMounts(appId: string, mounts: Array<{ hostPath: string; containerPath: string; readOnly: boolean }>, dropVolumePaths: string[]): Promise<void> {
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { volumes: true } });
+    if (!a) return;
+    const clean = validateHostMounts(mounts); // the same rules as the app's own setting: absolute, no docker socket, no protected system path
+    const drop = new Set(dropVolumePaths);
+    const volumes = asList(a.volumes, (x) => (typeof x.name === "string" && typeof x.path === "string" ? x : null)).filter((v) => !drop.has(v.path as string));
+    await this.prisma.application.update({ where: { id: appId }, data: { hostMounts: clean as unknown as Prisma.InputJsonValue, volumes: volumes as unknown as Prisma.InputJsonValue } });
   }
 
   async createAdoptComposeDeployment(appId: string): Promise<string> {
@@ -198,7 +208,12 @@ export class InPlaceWorldService implements InPlaceWorld {
 
   async databaseBackupOn(databaseId: string): Promise<boolean> {
     const d = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupEnabled: true, backupCron: true } });
-    return !!d?.backupEnabled && !!d.backupCron;
+    if (!!d?.backupEnabled && !!d.backupCron) return true;
+    // the move carried Coolify's schedule and holds it off until the switch (so the two never back up the same data at once): the release
+    // turns it on with the switch itself, so after the switch the database is backed up as it was at Coolify
+    if (!d?.backupCron) return false;
+    const held = await this.prisma.migrationHeldSetting.findFirst({ where: { kind: "backup", targetId: databaseId, enabled: true, releasedAt: null }, select: { id: true } });
+    return !!held;
   }
 
   async appEnvKeys(appId: string): Promise<string[] | null> {

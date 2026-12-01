@@ -476,7 +476,7 @@ export interface TakeoverProxyConfigView {
   files: Array<{ file: string; state: "catchall" | "carried" | "not_carried" | "unreadable"; routers: Array<{ name: string; hosts: string[] }>; middlewares: string[]; certs: number }>;
   /** Option names the owner added to Coolify's proxy (not carried; Tugra's proxy runs its own). */
   extraFlags: string[];
-  catchall: { kind: "503" } | { kind: "redirect"; url: string } | null;
+  catchall: { kind: "503"; errorPage?: true } | { kind: "redirect"; url: string } | null;
 }
 
 export interface TakeoverView {

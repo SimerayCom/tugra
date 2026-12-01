@@ -100,6 +100,7 @@ import {
   registeredDomain,
   ORDER_BUDGET,
   judgeProbe,
+  bindsToCarry,
   mapDbMounts,
   mapMounts,
   sameImageRef,
@@ -107,6 +108,17 @@ import {
   toItemView,
   type TakeoverItem,
 } from "./inplace-plan";
+import { validateHostMounts } from "../deploy/docker-options-safety";
+
+/** Would the app's own host-folder setting take this mount (absolute paths, no docker socket, no protected system path)? */
+const acceptsHostMount = (m: { hostPath: string; containerPath: string; readOnly: boolean }): boolean => {
+  try {
+    validateHostMounts([m]);
+    return true;
+  } catch {
+    return false;
+  }
+};
 import {
   buildAdoptImageScript,
   buildAppReadyScript,
@@ -437,8 +449,16 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
     const items: TakeoverItem[] = [];
     for (const a of apps) {
-      const app = await this.world.app(a.appId);
+      let app = await this.world.app(a.appId);
       if (!app || app.teamId !== teamId || app.serverId !== serverId) continue;
+      // the host folders Coolify's container mounts are on this same machine: the Tugra app takes them where they are (see bindsToCarry)
+      const one = byRef.get(a.itemRef);
+      const d0 = one && one.length === 1 ? detail.get(one[0].id) : undefined;
+      const carry = d0 ? bindsToCarry(d0, app, acceptsHostMount) : null;
+      if (carry) {
+        await this.world.carryAppHostMounts(app.id, carry.hostMounts, carry.dropVolumePaths);
+        app = (await this.world.app(a.appId)) ?? app;
+      }
       const hosts = [...new Set(app.hosts.map((h) => h.trim().toLowerCase()).filter((h) => CUTOVER_HOSTNAME_RE.test(h)))];
       const base: TakeoverItem = {
         itemRef: a.itemRef,

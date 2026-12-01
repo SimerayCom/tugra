@@ -28,6 +28,8 @@ export interface BoxApp {
   /** Coolify's container mounts: a rw volume makes the app exclusive. */
   mounts?: Array<{ type: "volume" | "bind"; source: string; dest: string; rw: boolean }>;
   volumes?: Array<{ name: string; path: string }>;
+  /** The Tugra app's host folders (none = the import declared none). */
+  hostMounts?: Array<{ hostPath: string; containerPath: string; readOnly?: boolean }>;
   ctrRunning?: boolean;
   restart?: string;
   /** What the host reports for the image the container runs: registry digests and the image's version label (none = an older host / a local image). */
@@ -1284,7 +1286,14 @@ export class Box implements InPlaceWorld {
   }
   async app(appId: string): Promise<WorldApp | null> {
     const a = this.apps.find((x) => x.appId === appId);
-    return a ? { id: a.appId, teamId: this.teamId, serverId: this.serverId, name: a.name, hosts: [a.host], volumes: a.volumes ?? [], hostMounts: [], ...(a.source ? { source: a.source } : {}) } : null;
+    return a ? { id: a.appId, teamId: this.teamId, serverId: this.serverId, name: a.name, hosts: [a.host], volumes: a.volumes ?? [], hostMounts: a.hostMounts ?? [], ...(a.source ? { source: a.source } : {}) } : null;
+  }
+  async carryAppHostMounts(appId: string, mounts: Array<{ hostPath: string; containerPath: string; readOnly: boolean }>, dropVolumePaths: string[]): Promise<void> {
+    const a = this.apps.find((x) => x.appId === appId);
+    if (!a) return;
+    a.hostMounts = mounts.map((m) => ({ ...m }));
+    a.volumes = (a.volumes ?? []).filter((v) => !dropVolumePaths.includes(v.path));
+    this.events.push(`host-mounts:${appId}:${mounts.map((m) => `${m.hostPath}>${m.containerPath}${m.readOnly ? ":ro" : ""}`).join(",")}`);
   }
   async setProxyBind(_s: string, bind: "public" | "loopback" | "none"): Promise<void> {
     this.bind = bind;

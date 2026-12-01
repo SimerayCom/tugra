@@ -109,7 +109,7 @@ export type TakeoverIssue = TakeoverIssueCode;
  */
 export function mapMounts(
   detail: Pick<CtrDetail, "mounts">,
-  app: { id: string; volumes: ReadonlyArray<{ name: string; path: string }>; hostMounts: ReadonlyArray<{ hostPath: string; containerPath: string }> },
+  app: { id: string; volumes: ReadonlyArray<{ name: string; path: string }>; hostMounts: ReadonlyArray<{ hostPath: string; containerPath: string; readOnly?: boolean }> },
 ): { volumes: Array<{ from: string; to: string }>; binds: number; bindPaths: string[]; exclusive: boolean; issues: TakeoverIssue[] } {
   const volumes: Array<{ from: string; to: string }> = [];
   const issues: TakeoverIssue[] = [];
@@ -127,7 +127,9 @@ export function mapMounts(
       volumes.push({ from: m.source, to: appVolumeName(app, v.name) });
       if (m.rw) exclusive = true;
     } else {
-      const h = app.hostMounts.find((x) => x.hostPath === m.source && x.containerPath === m.destination);
+      // the same folder at the same path, and writable exactly when Coolify's is: a read-only Tugra mount of a folder Coolify writes would only
+      // show at the switch (the runtime differs), after Coolify's container was stopped
+      const h = app.hostMounts.find((x) => x.hostPath === m.source && x.containerPath === m.destination && (x.readOnly ?? true) === !m.rw);
       if (!h) {
         if (m.rw) issues.push("bind_unmapped");
         continue;
@@ -138,6 +140,43 @@ export function mapMounts(
     }
   }
   return { volumes, binds, bindPaths, exclusive, issues: [...new Set(issues)] };
+}
+
+/**
+ * The host folders (and files) Coolify's container for an app mounts that the Tugra app does not mount the same way yet. In place the box is the
+ * same machine, so the folder is the app's own data where it already is: the Tugra app takes the same host path at the same container path,
+ * writable exactly when Coolify's is, and the empty named volume the import declared at that path is dropped. A path the app's own setting
+ * refuses (the docker socket, a protected system path, a relative or odd path) is not carried: the bind stays unmapped and the app is left out.
+ * Pure: the caller writes the result and reads the app again.
+ */
+export function bindsToCarry(
+  detail: Pick<CtrDetail, "mounts">,
+  app: { volumes: ReadonlyArray<{ name: string; path: string }>; hostMounts: ReadonlyArray<{ hostPath: string; containerPath: string; readOnly?: boolean }> },
+  accepts: (m: { hostPath: string; containerPath: string; readOnly: boolean }) => boolean,
+): { hostMounts: Array<{ hostPath: string; containerPath: string; readOnly: boolean }>; dropVolumePaths: string[] } | null {
+  const binds = detail.mounts.filter((m) => m.type === "bind");
+  const kept = app.hostMounts
+    .filter((x) => !binds.some((m) => m.destination === x.containerPath))
+    .map((x) => ({ hostPath: x.hostPath, containerPath: x.containerPath, readOnly: x.readOnly ?? true }));
+  const wanted: Array<{ hostPath: string; containerPath: string; readOnly: boolean }> = [];
+  for (const m of binds) {
+    const want = { hostPath: m.source, containerPath: m.destination, readOnly: !m.rw };
+    const had = app.hostMounts.find((x) => x.containerPath === m.destination);
+    if (had && had.hostPath === want.hostPath && (had.readOnly ?? true) === want.readOnly) {
+      wanted.push(want);
+      continue;
+    }
+    if (!accepts(want)) {
+      if (had) wanted.push({ hostPath: had.hostPath, containerPath: had.containerPath, readOnly: had.readOnly ?? true });
+      continue;
+    }
+    wanted.push(want);
+  }
+  const next = [...kept, ...wanted];
+  const same = next.length === app.hostMounts.length && next.every((n) => app.hostMounts.some((x) => x.hostPath === n.hostPath && x.containerPath === n.containerPath && (x.readOnly ?? true) === n.readOnly));
+  const dropVolumePaths = app.volumes.filter((v) => wanted.some((w) => w.containerPath === v.path)).map((v) => v.path);
+  if (same && dropVolumePaths.length === 0) return null;
+  return { hostMounts: next, dropVolumePaths };
 }
 
 /**

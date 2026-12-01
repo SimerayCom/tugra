@@ -221,7 +221,7 @@ function ProxyFilesNote({ config, t }: { config: NonNullable<TakeoverView["proxy
   if (blocking.length > 0) return <p data-testid="takeover-proxy-files" role="alert" style={{ margin: 0, fontSize: 12, color: "var(--c-r)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.blocked", { files: line })}</p>;
   return (
     <>
-      {config.catchall && <p data-testid="takeover-proxy-files" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t(config.catchall.kind === "redirect" ? "coolifyInPlace.proxyFiles.catchallRedirect" : "coolifyInPlace.proxyFiles.catchall503")}</p>}
+      {config.catchall && <p data-testid="takeover-proxy-files" style={{ margin: 0, fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t(config.catchall.kind === "redirect" ? "coolifyInPlace.proxyFiles.catchallRedirect" : config.catchall.errorPage ? "coolifyInPlace.proxyFiles.catchall503Page" : "coolifyInPlace.proxyFiles.catchall503")}</p>}
       {config.extraFlags.length > 0 && <p role="note" style={{ margin: 0, fontSize: 12, color: "var(--c-am)", lineHeight: 1.5 }}>{t("coolifyInPlace.proxyFiles.flags", { flags: config.extraFlags.join(", ") })}</p>}
     </>
   );

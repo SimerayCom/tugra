@@ -40,7 +40,7 @@ export interface WorldApp {
   /** The path a host is routed at (the app's path prefix on its primary domain), by host. Absent = every host at its root. */
   paths?: Record<string, string>;
   volumes: Array<{ name: string; path: string }>;
-  hostMounts: Array<{ hostPath: string; containerPath: string }>;
+  hostMounts: Array<{ hostPath: string; containerPath: string; readOnly?: boolean }>;
   /** The git branch the record builds (what Coolify's `COOLIFY_BRANCH` holds), when it has one. */
   gitBranch?: string | null;
   /** `IMAGE` for an app that deploys a prebuilt image (its record can hold an exact image); absent = unknown (treated as an image app). */
@@ -168,6 +168,11 @@ export interface InPlaceWorld {
   appNetworks(appId: string): Promise<{ networks: string[]; settable: boolean } | null>;
   /** Replace the extra networks of a classic docker-run app (the whole list). Config only: a container made from the record afterwards joins them. */
   setAppNetworks(userId: string, appId: string, networks: string[]): Promise<void>;
+  /**
+   * Give the app the host folders Coolify's container mounts on this same box (the whole list, validated like the app's own setting) and drop the
+   * empty named volumes the import declared at those container paths. Config only: the container made at the switch mounts them.
+   */
+  carryAppHostMounts(appId: string, mounts: Array<{ hostPath: string; containerPath: string; readOnly: boolean }>, dropVolumePaths: string[]): Promise<void>;
   /** A successful deployment row that carries the app's current compose file, so the rollback path can run the stack. Returns its id. */
   createAdoptComposeDeployment(appId: string): Promise<string>;
   database(databaseId: string): Promise<WorldDatabase | null>;

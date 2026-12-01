@@ -8,6 +8,7 @@ function make() {
     bulkTask: { findMany: jest.fn() },
     application: { findMany: jest.fn(), findUnique: jest.fn() },
     database: { findMany: jest.fn(), findUnique: jest.fn() },
+    migrationHeldSetting: { findFirst: jest.fn(async () => null) },
     appServiceDomain: { findMany: jest.fn(async () => [{ hostname: "svc.example.com" }]) },
     coolifyTakeover: { count: jest.fn(async () => 0) },
     migrationRun: { count: jest.fn(async () => 0) },
@@ -59,6 +60,17 @@ describe("InPlaceWorldService", () => {
       expect(await w.carryPending("op1")).toBe(0);
     });
   });
+  it("a database backup the move carried and holds until the switch counts as on: the switch turns it on with Coolify's schedule", async () => {
+    const { w, prisma } = make();
+    prisma.database.findUnique.mockResolvedValue({ backupEnabled: false, backupCron: "0 3 * * *" });
+    expect(await w.databaseBackupOn("db1")).toBe(false);
+    prisma.migrationHeldSetting.findFirst.mockResolvedValueOnce({ id: "h1" } as never);
+    expect(await w.databaseBackupOn("db1")).toBe(true);
+    expect(prisma.migrationHeldSetting.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { kind: "backup", targetId: "db1", enabled: true, releasedAt: null } }));
+    prisma.database.findUnique.mockResolvedValue({ backupEnabled: true, backupCron: "0 3 * * *" });
+    expect(await w.databaseBackupOn("db1")).toBe(true);
+  });
+
   it("opApps is null for an unknown op", async () => {
     const { w, prisma } = make();
     prisma.bulkOperation.findUnique.mockResolvedValueOnce(null as never);
@@ -67,7 +79,7 @@ describe("InPlaceWorldService", () => {
   it("app reads the hosts it serves (domain, extra domains, compose service hosts) and its declared volumes and mounts", async () => {
     const { w, prisma } = make();
     prisma.application.findUnique.mockResolvedValue({ id: "a1", teamId: "t", serverId: "s", name: "web", domain: "a.example.com", extraDomains: ["b.example.com"], volumes: [{ name: "data", path: "/data" }, { bad: 1 }], hostMounts: [{ hostPath: "/srv", containerPath: "/m" }], gitBranch: "main" });
-    expect(await w.app("a1")).toEqual({ id: "a1", teamId: "t", serverId: "s", name: "web", hosts: ["a.example.com", "b.example.com", "svc.example.com"], volumes: [{ name: "data", path: "/data" }], hostMounts: [{ hostPath: "/srv", containerPath: "/m" }], gitBranch: "main" });
+    expect(await w.app("a1")).toEqual({ id: "a1", teamId: "t", serverId: "s", name: "web", hosts: ["a.example.com", "b.example.com", "svc.example.com"], volumes: [{ name: "data", path: "/data" }], hostMounts: [{ hostPath: "/srv", containerPath: "/m", readOnly: true }], gitBranch: "main" });
   });
   describe("pinExact: the record keeps the exact image the Coolify container runs", () => {
     const D1 = `sha256:${"1".repeat(64)}`;

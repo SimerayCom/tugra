@@ -174,6 +174,24 @@ describe("plan", () => {
     expect(byRef["app:s1:gone"]).toMatchObject({ skipped: true, issues: ["container_absent"] });
     expect(byRef["app:s1:webuuid"].skipped).toBeUndefined();
   });
+  it("a host folder Coolify's container writes (same machine) is taken where it is: same path, writable, the empty volume dropped", async () => {
+    const pixr: BoxApp = { ...web, appId: "apppixr", itemRef: "app:s1:pixruuid", ctrId: H("e"), ctrName: "pixruuid-20261125T101010", host: "crm.example.com", image: "pixr:1", mounts: [{ type: "bind", source: "/pixr-crm-uploads", dest: "/var/www/html/public/uploads", rw: true }], volumes: [{ name: "var-www-html-public-uploads", path: "/var/www/html/public/uploads" }] };
+    const t = build({ apps: [pixr] });
+    const v = await plan(t);
+    expect(v.items[0]).toMatchObject({ itemRef: "app:s1:pixruuid", exclusive: true });
+    expect(v.items[0].skipped).toBeUndefined();
+    expect(t.box.events).toContain("host-mounts:apppixr:/pixr-crm-uploads>/var/www/html/public/uploads");
+    const app = t.box.apps.find((a) => a.appId === "apppixr")!;
+    expect(app.volumes).toEqual([]);
+    expect(app.hostMounts).toEqual([{ hostPath: "/pixr-crm-uploads", containerPath: "/var/www/html/public/uploads", readOnly: false }]);
+  });
+  it("a protected system path or the docker socket is never carried: the app stays out", async () => {
+    for (const source of ["/etc", "/var/run/docker.sock"]) {
+      const t = build({ apps: [{ ...web, mounts: [{ type: "bind", source, dest: "/host", rw: true }] }] });
+      expect((await plan(t)).items[0]).toMatchObject({ skipped: true, issues: ["bind_unmapped"] });
+    }
+  });
+
   it("an app that shares writable data cannot be rebuilt next to Coolify's copy", async () => {
     await expect(plan(build(), ["app:s1:dbuuid"])).rejects.toMatchObject({ response: { code: "takeover_rebuild_needs_side_by_side" } });
   });

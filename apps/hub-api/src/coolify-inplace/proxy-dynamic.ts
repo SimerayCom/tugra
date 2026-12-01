@@ -86,7 +86,8 @@ export interface ProxyConfig {
   /** Option names of the proxy's command that Coolify does not start it with (`--entrypoints.https.forwardedheaders.trustedips`): not carried. */
   extraFlags: string[];
   /** What Coolify answers an unknown host with: a 503, a redirect to `url`, or nothing (Coolify's default page is off). */
-  catchall: { kind: "503" } | { kind: "redirect"; url: string } | null;
+  /** `errorPage`: Coolify answered unknown hosts with its own error page (its error-pages container); Tugra answers them with a plain 503. */
+  catchall: { kind: "503"; errorPage?: true } | { kind: "redirect"; url: string } | null;
 }
 
 /** Coolify's own proxy options (generateDefaultProxyConfiguration, every 4.x release): anything else was added by the owner. Compared lower-case. */
@@ -166,7 +167,11 @@ export function parseProxyFile(file: string, lines: readonly string[]): Omit<Pro
     middlewares: [...middlewares].sort(),
     certs,
   };
-  return { ...out, ...(replacement ? { catchallUrl: replacement } : {}), catchallRouter: routers.has("catchall") };
+  // Coolify writes its catch-all as one router (`catchall`, both entry points) or, with its custom error pages on, as two (`catchall` on https and
+  // `catchall-http` on http) behind an `error-pages` middleware: both are its unknown-host answer when every router matches any host
+  const names = [...routers.keys()];
+  const catchallRouter = names.includes("catchall") && names.every((n) => n === "catchall" || n === "catchall-http") && out.routers.every((r) => r.hosts.length === 1 && r.hosts[0] === "*");
+  return { ...out, ...(replacement ? { catchallUrl: replacement } : {}), catchallRouter };
 }
 
 /** Parse the read. `null` for a cut output or one with no END marker (never a pass on a partial read). */
@@ -196,8 +201,8 @@ export function parseProxyConfig(out: string): ProxyConfig | null {
     }
     const p = parseProxyFile(file, body.get(file) ?? []);
     const { catchallUrl, catchallRouter, ...view } = p;
-    if (file === COOLIFY_CATCHALL_FILE && catchallRouter && p.routers.length === 1 && p.certs === 0) {
-      catchall = catchallUrl && /^https?:\/\/[\x21-\x7e]{1,500}$/.test(catchallUrl) ? { kind: "redirect", url: catchallUrl } : { kind: "503" };
+    if (file === COOLIFY_CATCHALL_FILE && catchallRouter && p.certs === 0) {
+      catchall = catchallUrl && /^https?:\/\/[\x21-\x7e]{1,500}$/.test(catchallUrl) ? { kind: "redirect", url: catchallUrl } : { kind: "503", ...(p.middlewares.includes("error-pages") ? { errorPage: true as const } : {}) };
       files.push({ ...view, state: "catchall" });
       continue;
     }
