@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.55] - 2026-12-01
+
+- **A database whose image tag was pulled again is taken over.** When the same tag (`redis:7.2`) was pulled for another container after it was created, Docker lists the older container by its image id and the takeover read it as changed and left the database out, with every app that uses it. The container's own image is read now.
+- **A leftover Coolify helper is not a deploy.** A Coolify helper container that has run for hours (left over from a deploy that never finished) no longer stops the test as "Coolify is deploying"; one started within the last hours still does.
+- **Reconnect all reconnects every server of the campaign**, also when the Coolify host sits in another team.
+- **Allow is one click:** a step that stopped only for the permission to read secret values is tried again as soon as it is given.
+- cross-spawn pinned to 7.1.
+
 ## [0.1.0-beta.54] - 2026-12-01
 
 - **Host folders move with the app.** In an in-place move, a folder of the server that Coolify's container mounts (uploads kept outside Docker, a config file) is mounted the same way by Tugra's container, writable exactly when Coolify's is, instead of leaving the app out. The docker socket and protected system paths are still never mounted.
