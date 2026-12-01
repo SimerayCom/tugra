@@ -7,7 +7,7 @@ import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { ActivitySpinner, Btn, SectionCard } from "../ui";
 import { formatDuration } from "../../lib/import";
-import { NEXT_KIND_KEY, STEP_TITLE_KEY, blockingChecks, codeText, secondsUntil } from "../../lib/migration-run";
+import { NEXT_KIND_KEY, STEP_TITLE_KEY, blockingChecks, codeText, secondsUntil, timerEndOf } from "../../lib/migration-run";
 import type { MigrationRunStepView, MigrationRunView } from "../../lib/types";
 import { relativeTime } from "../../lib/fleet";
 import { ApprovalForm } from "./approval-form";
@@ -44,7 +44,7 @@ function CopyNextCard({ run }: { run: MigrationRunView }) {
   const resume = useMutation({ mutationFn: () => api.resumeMigrationRun(run.id), onSuccess: adopt, onError });
   const retry = useMutation({ mutationFn: () => api.retryMigrationRunStep(run.id, step!.key), onSuccess: adopt, onError });
   const stepName = step ? t(STEP_TITLE_KEY[step.key]) : null;
-  const left = na.kind === "timer" ? secondsUntil(na.notBefore ?? step?.notBefore ?? null, now) : null;
+  const left = na.kind === "timer" ? secondsUntil(timerEndOf(na, step?.notBefore), now) : null;
 
   return (
     <SectionCard

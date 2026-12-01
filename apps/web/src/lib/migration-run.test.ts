@@ -60,6 +60,7 @@ import {
   runRefetchInterval,
   runStatusColor,
   secondsUntil,
+  timerEndOf,
   stepStatusColor,
   stepsSummary,
   visibleSteps,
@@ -750,5 +751,18 @@ describe("exact images (the image the source runs)", () => {
     const { groupExactImages } = await import("./migration-run");
     const g = groupExactImages([base, { ...base, itemRef: "service:s:z", name: "", member: "meili" }, { ...base, itemRef: "service:s:z", name: "", member: "redis", kept: true }]);
     expect(g.map((x) => [x.itemRef, x.name, x.rows.length])).toEqual([["app:s:a", "web", 1], ["service:s:z", "z", 2]]);
+  });
+});
+
+describe("the watch after the switch", () => {
+  it("counts down to the end of the window, not to the next check", () => {
+    expect(timerEndOf({ notBefore: "2026-12-01T02:58:34Z", params: { windowEndsAt: "2026-12-01T03:23:34.634Z" } }, null)).toBe("2026-12-01T03:23:34.634Z");
+    expect(timerEndOf({ notBefore: "2026-12-01T02:58:34Z", params: {} }, null)).toBe("2026-12-01T02:58:34Z");
+    expect(timerEndOf({ notBefore: null }, "2026-12-01T02:59:00Z")).toBe("2026-12-01T02:59:00Z");
+  });
+  it("shows a time param in the reader's clock, not as a raw ISO string", () => {
+    const v = paramVars({ windowEndsAt: "2026-12-01T03:23:34.634Z", name: "2026-12-01T03:23:34Z" });
+    expect(String(v.windowEndsAt)).not.toMatch(/T03:23:34/);
+    expect(v.name).toBe("2026-12-01T03:23:34Z");
   });
 });

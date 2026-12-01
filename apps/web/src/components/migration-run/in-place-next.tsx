@@ -8,7 +8,7 @@ import { api } from "../../lib/api";
 import { useT } from "../../i18n/provider";
 import { ActivitySpinner, Btn, LinkBtn, SectionCard } from "../ui";
 import { formatDuration } from "../../lib/import";
-import { blockingChecks, campaignReportHref, codeText, secondsUntil } from "../../lib/migration-run";
+import { blockingChecks, campaignReportHref, codeText, secondsUntil, timerEndOf } from "../../lib/migration-run";
 import { nextHeadingKey, siteCounts } from "../../lib/inplace-run";
 import type { MigrationRunStepView, MigrationRunView } from "../../lib/types";
 import { AgentSessionReconnect } from "./agent-session-reconnect";
@@ -73,7 +73,7 @@ export function InPlaceNextCard({ run }: { run: MigrationRunView }) {
   const now = useNow(na.kind === "timer");
   const resume = useMutation({ mutationFn: () => api.resumeMigrationRun(run.id), onSuccess: adopt, onError });
   const retry = useMutation({ mutationFn: () => api.retryMigrationRunStep(run.id, step!.key), onSuccess: adopt, onError });
-  const left = na.kind === "timer" ? secondsUntil(na.notBefore ?? step?.notBefore ?? null, now) : null;
+  const left = na.kind === "timer" ? secondsUntil(timerEndOf(na, step?.notBefore), now) : null;
   const done = run.status === "COMPLETED";
   const ended = ["ABORTED", "ROLLED_BACK", "REVERSED"].includes(run.status);
   const switched = takeover.data?.status === "SWAPPING" || takeover.data?.status === "SWAPPED" || takeover.data?.status === "VERIFIED";

@@ -292,12 +292,18 @@ export function paramText(v: MigrationRunParamValue | undefined): string {
   return String(v);
 }
 
-/** Params as interpolation vars; a list that is long is cut with a "+N" tail so a message never floods the screen. A number under a key ending in `Bytes` is shown as a size ("1.2 GiB"). */
+const ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Params as interpolation vars; a list that is long is cut with a "+N" tail so a message never floods the screen. A number under a key ending in
+ * `Bytes` is shown as a size ("1.2 GiB"); a timestamp under a key ending in `At` is shown in the reader's own clock, not as a raw ISO string.
+ */
 export function paramVars(params: MigrationRunParams | null | undefined): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(params ?? {})) {
     if (Array.isArray(v) && v.length > 5) out[k] = `${paramText(v.slice(0, 5))} +${v.length - 5}`;
     else if (typeof v === "number") out[k] = /Bytes$/.test(k) && v >= 0 ? formatBytes(v) : v;
+    else if (typeof v === "string" && /At$/.test(k) && ISO_TIME_RE.test(v)) out[k] = new Date(v).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     else out[k] = paramText(v);
   }
   return out;
@@ -460,6 +466,16 @@ export function progressText(t: T, p: MigrationRunProgress): string {
 }
 
 /** Seconds left until an instant (never negative); null when there is none. */
+/**
+ * When a timer step is really done, for the "About N remaining" line: the watch after the switch re-checks every few minutes (its `notBefore` is
+ * the next check) but ends at `windowEndsAt`, so that is the time left; any other timer ends at its `notBefore`.
+ */
+export function timerEndOf(na: { notBefore?: string | null; params?: MigrationRunParams | null }, stepNotBefore: string | null | undefined): string | null {
+  const end = na.params?.windowEndsAt;
+  if (typeof end === "string" && ISO_TIME_RE.test(end)) return end;
+  return na.notBefore ?? stepNotBefore ?? null;
+}
+
 export function secondsUntil(iso: string | null | undefined, now: number): number | null {
   if (!iso) return null;
   const ms = new Date(iso).getTime();
