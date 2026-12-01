@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.54] - 2026-12-01
+
+- **Host folders move with the app.** In an in-place move, a folder of the server that Coolify's container mounts (uploads kept outside Docker, a config file) is mounted the same way by Tugra's container, writable exactly when Coolify's is, instead of leaving the app out. The docker socket and protected system paths are still never mounted.
+- **A database backup the move holds until the switch counts as a backup**, so a database Coolify backs up no longer stops the test with "backup missing".
+- **Coolify's catch-all with its custom error pages on** is recognised as Coolify's own and no longer stops the switch; the page says unknown hosts get Tugra's plain 503.
+- **Time zone.** Every time in the panel is shown in the user's own time zone (Settings, Appearance), else the hub's (chosen in setup, detected from the browser, editable by the owner in Settings). No more raw timestamps in sentences; date pickers read and write in that zone.
+- The watch after the switch counts down to the end of its window instead of to its next check.
+
 ## [0.1.0-beta.53] - 2026-12-01
 
 - **The import binds to Coolify as it reads at that moment.** A guided run checked through a reconnected session, before secret values were allowed again, no longer fails the import with "apply mapping changed": just before applying, the import reads Coolify once more and goes on when this server's own apps are the same (a real change still stops it, with nothing created). A run that already failed this way can be tried again.
