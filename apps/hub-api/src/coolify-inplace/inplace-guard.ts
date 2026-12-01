@@ -759,7 +759,7 @@ export function buildPinCheckScript(volumes: readonly string[]): string {
     "set -u",
     "check() {",
     `  docker volume inspect "$1" >/dev/null 2>&1 || { printf '${M}|%s|absent\\n' "$1"; return; }`,
-    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.pin.volume"}}|{{range .Mounts}}{{.Name}},{{end}}' "$2" 2>/dev/null) || { printf '${M}|%s|missing\\n' "$1"; return; }`,
+    `  have=$(docker inspect -f '{{index .Config.Labels "tugra.pin.volume"}}|{{range .Mounts}}{{with index . "Name"}}{{.}}{{end}},{{end}}' "$2" 2>/dev/null) || { printf '${M}|%s|missing\\n' "$1"; return; }`,
     `  case "$have" in "$1|"*"$1,"*) printf '${M}|%s|ok\\n' "$1" ;; *) printf '${M}|%s|missing\\n' "$1" ;; esac`,
     "}",
     ...volumes.map((v) => `check ${shq(v)} ${shq(pinName(v))}`),

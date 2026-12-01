@@ -76,7 +76,7 @@ export function buildAppRunReadScript(targets: readonly (SpecTarget | SpecNameTa
     `  printf '${M}|%s|img|%s\\n' "$1" "$(b64 "$(docker image inspect -f '${CFG_TEMPLATE}' "$iid" 2>/dev/null)")"`,
     `  docker inspect -f '${ENV_TEMPLATE}' "$1" 2>/dev/null | envh "$1" env`,
     `  docker image inspect -f '${ENV_TEMPLATE}' "$iid" 2>/dev/null | envh "$1" ienv`,
-    `  docker inspect -f '{{range .Mounts}}mount|{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${M}|%s|%s\\n' "$1" "$l"; done`,
+    `  docker inspect -f '{{range .Mounts}}mount|{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{with index . "Source"}}{{.}}{{end}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${M}|%s|%s\\n' "$1" "$l"; done`,
     `  printf '${M}|%s|end\\n' "$1"`,
     "}",
     ...targets.map((t) => ("id" in t ? `read_one ${shq(t.id)} ${shq(t.name)} ${shq(t.image)}` : `read_one ${shq(t.name)} ${shq(t.name)} ''`)),

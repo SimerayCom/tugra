@@ -537,7 +537,7 @@ export function publicConnectionUri(db: DbSpec, publicHost: string, hostPort: nu
 
 /** Shell that sets PGANON to the name of the volume mounted at the PostgreSQL parent directory of container `c` (empty when there is none). */
 function pgAnonLookup(c: string): string {
-  return `docker inspect -f '{{range .Mounts}}{{if eq .Destination "${PG_PARENT_MOUNT}"}}{{.Name}}{{end}}{{end}}' ${c} 2>/dev/null`;
+  return `docker inspect -f '{{range .Mounts}}{{if eq .Destination "${PG_PARENT_MOUNT}"}}{{with index . "Name"}}{{.}}{{end}}{{end}}{{end}}' ${c} 2>/dev/null`;
 }
 
 /**

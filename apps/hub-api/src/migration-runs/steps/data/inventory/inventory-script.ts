@@ -220,7 +220,7 @@ tugra_inventory() {
     emit ctr "$id" "$name" "$image" "$state"
     if [ "$state" = running ]; then rdigs "$id"; fi
     dbmeta "$id" "$image" "$state"
-    docker inspect -f '{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\n"}}{{end}}' "$id" > "$W/m" 2>/dev/null </dev/null
+    docker inspect -f '{{range .Mounts}}{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{with index . "Source"}}{{.}}{{end}}|{{.Destination}}|{{.RW}}{{"\n"}}{{end}}' "$id" > "$W/m" 2>/dev/null </dev/null
     while IFS='|' read -r mt mn ms md mrw; do
       case "$mt" in
         volume) emit mount "$id" volume "$mn" "$(clean "$ms")" "$(clean "$md")" "$mrw"; printf '%s\n' "$mn" >> "$W/used" ;;

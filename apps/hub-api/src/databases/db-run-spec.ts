@@ -173,7 +173,7 @@ export function buildDbRunSpecReadScript(targets: readonly (SpecTarget | SpecNam
     // the id of the image the container RUNS (a tag moves on; an id does not)
     `  printf '${SPEC_MARK}|%s|iid|%s\\n' "$1" "$iid"`,
     `  printf '${SPEC_MARK}|%s|img|%s\\n' "$1" "$(b64 "$(docker image inspect -f '${IMAGE_TEMPLATE}' "$iid" 2>/dev/null)")"`,
-    `  docker inspect -f '{{range .Mounts}}mount|{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${SPEC_MARK}|%s|%s\\n' "$1" "$l"; done`,
+    `  docker inspect -f '{{range .Mounts}}mount|{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null | while IFS= read -r l; do [ -n "$l" ] && printf '${SPEC_MARK}|%s|%s\\n' "$1" "$l"; done`,
     "}",
     ...targets.map((t) => ("id" in t ? `read_one ${shq(t.id)} ${shq(t.name)} ${shq(t.image)}` : `read_one ${shq(t.name)} ${shq(t.name)} ''`)),
     "",

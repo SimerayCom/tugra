@@ -106,7 +106,7 @@ export function buildDumpScript(container: string, image: string): string {
     `ref=${container}`,
     `img=$(docker inspect --format '{{.Config.Image}}' "$ref" 2>/dev/null) || { echo ${MARK.gone}; exit 0; }`,
     `case "$img" in *uptime-kuma*) ;; *) echo ${MARK.notKuma}; exit 0 ;; esac`,
-    `src=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$ref" 2>/dev/null)`,
+    `src=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{if eq (index . "Type") "volume"}}{{with index . "Name"}}{{.}}{{end}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$ref" 2>/dev/null)`,
     `[ -n "$src" ] || { echo ${MARK.noData}; exit 0; }`,
     "inner=$(cat <<'TUGRA_KUMA_EOF'",
     inner,

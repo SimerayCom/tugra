@@ -57,7 +57,7 @@ export function buildServiceDetailScript(containers: readonly RecordedCtr[]): st
     `  printf '${IP_MARK.restart}|%s|%s\\n' "$1" "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$1" 2>/dev/null)"`,
     `  printf '${IP_MARK.image}|%s|%s\\n' "$1" "$(docker inspect -f '{{.Image}}' "$1" 2>/dev/null)"`,
     ...EXACT_IMAGE_LINES,
-    `  docker inspect -f '{{range .Mounts}}${IP_MARK.mount}|{{$.Id}}|{{.Type}}|{{.Name}}|{{.Source}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
+    `  docker inspect -f '{{range .Mounts}}${IP_MARK.mount}|{{$.Id}}|{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{with index . "Source"}}{{.}}{{end}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
     `  printf '${SVC_MARK.ctr}|%s|%s|%s\\n' "$1" "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$1" 2>/dev/null)" "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$1" 2>/dev/null)"`,
     `  docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}${SVC_MARK.net}|{{$.Id}}|{{$k}}|{{range $v.Aliases}}{{.}},{{end}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
     "}",

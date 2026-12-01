@@ -574,7 +574,7 @@ describe("database-script: the PostgreSQL data layout (16 / 17 / 18)", () => {
   it("a PostgreSQL 18 database created before the fix keeps its mount and re-attaches the anonymous volume it already uses", () => {
     const s = buildDatabaseRunScript(spec("POSTGRES", { image: "postgres:18", pgLayout: "legacy-anon" }));
     expect(mount(s)).toBe("/var/lib/postgresql/data");
-    expect(s).toContain("PGANON=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination \"/var/lib/postgresql\"}}{{.Name}}{{end}}{{end}}' tugra_db_db1 2>/dev/null || true)");
+    expect(s).toContain("PGANON=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination \"/var/lib/postgresql\"}}{{with index . \"Name\"}}{{.}}{{end}}{{end}}{{end}}' tugra_db_db1 2>/dev/null || true)");
     expect(s.indexOf("PGANON=$(")).toBeLessThan(s.indexOf("docker rename tugra_db_db1 tugra_db_db1_prev"));
     expect(s).toContain("${PGANON:+-v ${PGANON}:/var/lib/postgresql}");
   });
