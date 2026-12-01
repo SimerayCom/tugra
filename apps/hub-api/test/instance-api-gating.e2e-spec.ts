@@ -84,6 +84,7 @@ describe("instance API gating (e2e)", () => {
         acmeEmail: null,
         edition: expect.any(String),
         require2fa: false,
+        defaultTimezone: null,
         suggested: expect.any(Object),
       });
 
