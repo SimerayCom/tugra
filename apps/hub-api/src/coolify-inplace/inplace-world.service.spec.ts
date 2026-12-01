@@ -323,6 +323,8 @@ describe("InPlaceWorldService", () => {
       composeVolumes: [{ key: "data", dockerName: "tugra_a1_data", external: false }],
       networks: [{ network: "n", service: "web", aliases: ["w"] }],
       usable: true,
+      source: undefined,
+      serviceDomains: [{ hostname: "svc.example.com" }],
     });
   });
   it("a git compose, an adopted project, a clustered app and a non-compose app are not usable", async () => {

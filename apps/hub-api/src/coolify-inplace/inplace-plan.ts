@@ -63,6 +63,10 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   networksBefore?: ComposeNetworkRow[] | null;
   /** Services only: the attachments the takeover applies at the switch (the app's own plus Coolify's networks under their aliases). */
   networksWanted?: ComposeNetworkRow[];
+  /** Services only: the per-service domains the takeover gives the compose app (its own plus the hosts Coolify's proxy routes to the containers). */
+  routesWanted?: Array<{ service: string; hostname: string; port: number }>;
+  /** Services only: the per-service domains the compose app had before the takeover changed them, kept to put back. Absent until changed. */
+  routesBefore?: Array<{ service: string; hostname: string; port: number }>;
   /**
    * Apps only: the extra networks the app had before the takeover put it on the network(s) of a service it talks to (Coolify's shared network is not
    * carried, so the app would not reach the service's containers). Recorded BEFORE the change; absent until the takeover changed them; put back at the give-back.

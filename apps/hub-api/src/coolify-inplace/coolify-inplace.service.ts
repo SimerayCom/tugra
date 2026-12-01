@@ -153,7 +153,7 @@ import {
 } from "./inplace-scripts";
 import { INPLACE_WORLD, type InPlaceWorld, type OpService } from "./inplace-world";
 import { buildImageIdsScript, buildServiceDetailScript, buildServiceReadyScript, buildServiceVolumeScript, parseImageIds, parseServiceDetail, parseServiceReady, type ServiceVolumeAlias } from "./inplace-service-scripts";
-import { engineOfImage, judgeReady, mapNetworks, mapServiceMounts, memberLevel, memberSame, parseServiceCompose, sameNetworkRows, startOrder, type MemberProbe, type ServiceCtrFacts, type ServiceMemberRecord } from "./inplace-service";
+import { engineOfImage, judgeReady, mapNetworks, mapServiceMounts, memberLevel, memberSame, parseServiceCompose, sameNetworkRows, serviceRoutes, startOrder, type MemberProbe, type ServiceCtrFacts, type ServiceMemberRecord } from "./inplace-service";
 import type { HostContext } from "../common/host-exec";
 import type { GiveBackInput, PlanInput, SwapInput } from "./dto";
 import type { InPlaceRunPort, RunTakeoverState } from "./inplace-run";
@@ -686,11 +686,15 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       }
       const nets = mapNetworks(members.map((m) => ({ service: m.service, container: m.container, networks: (byService.get(m.service) as ServiceCtrFacts[])[0].networks })), svc.networks, base.uuid);
       for (const i of nets.issues) issues.add(i);
+      // the domains Coolify's proxy routes to the containers (their labels say it; a Coolify service's own row can be empty): Tugra serves the same
+      const routes = serviceRoutes(order.map((k) => ({ service: k, routes: (byService.get(k) as ServiceCtrFacts[])[0].routes })), svc.serviceDomains);
+      for (const i of routes.issues) issues.add(i);
+      const domains = [...new Set([...base.domains.map((d) => d.host), ...routes.hosts.filter((h) => CUTOVER_HOSTNAME_RE.test(h))])].map((host) => ({ host, tempCheck: "pending" as const, finalCheck: "pending" as const, cert: "pending" as const }));
       if (issues.size > 0) {
-        skip(...issues);
+        out.push({ ...base, domains, state: "skipped", issues: [...issues] });
         continue;
       }
-      out.push({ ...base, members, exclusive, ...(sameNetworkRows(nets.rows, svc.networks) ? {} : { networksWanted: nets.rows }) });
+      out.push({ ...base, domains, members, exclusive, ...(sameNetworkRows(nets.rows, svc.networks) ? {} : { networksWanted: nets.rows }), ...(routes.wanted ? { routesWanted: routes.wanted } : {}) });
     }
     return out;
   }
@@ -1192,6 +1196,19 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (env.state !== "same") {
       item.spec = env.state === "unreadable" ? { state: "unreadable" } : { state: "differs", ...(env.flags?.length ? { flags: env.flags.slice(0, 20) } : {}) };
       return skip(env.state === "unreadable" ? "service_env_unreadable" : "service_env_differs");
+    }
+
+    // the domains Coolify's proxy routes to the service: the record routes the same ones (what it had is kept BEFORE the change, to put back)
+    if (item.routesWanted) {
+      if (item.routesBefore === undefined) {
+        item.routesBefore = (await this.world.service(item.appId))?.serviceDomains ?? [];
+        await save();
+      }
+      try {
+        await this.world.setServiceDomains(userId, item.appId, item.routesWanted);
+      } catch {
+        return skip("service_route_refused");
+      }
     }
 
     // 2. the data: every volume and folder of every container, aliased
@@ -3298,6 +3315,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
           const now = (await this.world.service(i.appId).catch(() => null))?.networks;
           if (!now || !sameNetworkRows(now, before)) await this.world.setComposeNetworks(userId, i.appId, before);
           i.networksBefore = undefined;
+        } catch {
+          networksLeft += 1;
+        }
+        await this.saveItems(rowId, items);
+      }
+      // the per-service domains the takeover gave a compose app go back too (Coolify's proxy serves them again)
+      for (const i of items) {
+        if (i.kind !== "service" || i.routesBefore === undefined) continue;
+        try {
+          await this.world.setServiceDomains(userId, i.appId, i.routesBefore);
+          delete i.routesBefore;
         } catch {
           networksLeft += 1;
         }

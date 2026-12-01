@@ -1,4 +1,4 @@
-import { engineOfImage, judgeReady, mapNetworks, mapServiceMounts, memberViews, parseServiceCompose, sameNetworkRows, startOrder, type ComposeVolumeFacts, type MemberProbe, type ServiceMemberRecord } from "./inplace-service";
+import { engineOfImage, judgeReady, mapNetworks, mapServiceMounts, memberViews, parseServiceCompose, routesOfLabels, sameNetworkRows, serviceRoutes, startOrder, type ComposeVolumeFacts, type MemberProbe, type ServiceMemberRecord } from "./inplace-service";
 
 const vols: ComposeVolumeFacts[] = [
   { key: "data", dockerName: "tugra_app_data", external: false },
@@ -187,5 +187,47 @@ describe("memberViews", () => {
       { name: "db", ready: "ok", verify: { level: "counts", state: "ok" } },
       { name: "web", ready: "failed" },
     ]);
+  });
+});
+
+describe("routesOfLabels: the hosts Coolify's proxy routes to a container", () => {
+  it("reads each router's hosts and the port of its service, the only service when it names none, one row per host", () => {
+    expect(
+      routesOfLabels({
+        routers: { a: { rule: "Host(`x.example.com`) && PathPrefix(`/`)" }, b: { rule: "Host(`y.example.com`,`Z.example.com`)", service: "s2" } },
+        ports: { s2: "9001" },
+      }),
+    ).toEqual([
+      { host: "x.example.com", port: 9001 },
+      { host: "y.example.com", port: 9001 },
+      { host: "z.example.com", port: 9001 },
+    ]);
+  });
+  it("a router with no host is not a domain; a path, another matcher or one host on two ports is unsupported", () => {
+    expect(routesOfLabels({ routers: { c: { rule: "PathPrefix(`/`)" } }, ports: { c: "80" } })).toEqual([]);
+    expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`) && PathPrefix(`/api`)" } }, ports: { a: "80" } })).toBe("unsupported");
+    expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`) && Headers(`X`,`1`)" } }, ports: { a: "80" } })).toBe("unsupported");
+    expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`)", service: "p1" }, b: { rule: "Host(`x.example.com`)", service: "p2" } }, ports: { p1: "80", p2: "81" } })).toBe("unsupported");
+    expect(routesOfLabels({ routers: { a: { rule: "Host(`x.example.com`)", service: "nope" } }, ports: { p1: "80" } })).toBe("unsupported");
+  });
+});
+
+describe("serviceRoutes: Coolify's routes next to the record's", () => {
+  const members = [{ service: "minio", routes: [{ host: "s3.example.com", port: 9000 }, { host: "s3-console.example.com", port: 9001 }] }];
+  it("carries the hosts the record lacks, keeping its own rows", () => {
+    expect(serviceRoutes(members, [{ service: "minio", hostname: "s3.example.com", port: 9000 }])).toEqual({
+      issues: [],
+      hosts: ["s3-console.example.com", "s3.example.com"],
+      wanted: [
+        { service: "minio", hostname: "s3.example.com", port: 9000 },
+        { service: "minio", hostname: "s3-console.example.com", port: 9001 },
+      ],
+    });
+  });
+  it("nothing to carry when the record has them all; a host routed elsewhere or an unsupported route is an issue and carries nothing", () => {
+    expect(serviceRoutes(members, [{ service: "minio", hostname: "s3.example.com", port: 9000 }, { service: "minio", hostname: "s3-console.example.com", port: 9001 }]).wanted).toBeUndefined();
+    expect(serviceRoutes(members, [{ service: "other", hostname: "s3.example.com", port: 9000 }])).toMatchObject({ issues: ["service_route_differs"] });
+    expect(serviceRoutes([{ service: "minio", routes: "unsupported" }], [])).toMatchObject({ issues: ["service_route_unsupported"] });
+    expect(serviceRoutes(members, [{ service: "other", hostname: "s3.example.com", port: 9000 }]).wanted).toBeUndefined();
   });
 });

@@ -110,7 +110,53 @@ export interface CtrNetwork {
   aliases: string[];
 }
 
-/** What the host showed for one container of the Coolify service (no environment, no label but the compose service name). */
+/** One host Coolify's proxy routes to a container, and the container port it reaches. */
+export interface CtrRoute {
+  host: string;
+  port: number;
+}
+
+/** The proxy labels of one container: its routers (`traefik.http.routers.<name>.rule|service`) and its services' ports. */
+export interface CtrRouteLabels {
+  routers: Record<string, { rule?: string; service?: string }>;
+  ports: Record<string, string>;
+}
+
+const ROUTE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/**
+ * The hosts Coolify's proxy routes to a container, read from its Traefik labels (what the proxy really serves: a Coolify service keeps its domains
+ * there, its database row can be empty). Every router names its hosts with `Host(...)` (one or more) and reaches a service whose load balancer
+ * port is the container port; a router with no service of its own uses the container's only service. `unsupported` when a router routes anything
+ * Tugra's per-service domain cannot say the same way (a path other than `/`, a host with two ports, a rule that is not a plain host match): the
+ * service is then left out rather than served differently. A router without a host (a catch-all) is not a domain.
+ */
+export function routesOfLabels(l: CtrRouteLabels): CtrRoute[] | "unsupported" {
+  const services = Object.keys(l.ports);
+  const byHost = new Map<string, number>();
+  for (const [name, r] of Object.entries(l.routers)) {
+    if (!r.rule) continue;
+    const hosts = [...r.rule.matchAll(/Host\(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/`([^`]*)`/g)].map((x) => x[1].trim().toLowerCase()));
+    if (hosts.length === 0) continue;
+    const rest = r.rule
+      .replace(/Host\([^)]*\)/g, "")
+      .replace(/PathPrefix\(`\/`\)/g, "")
+      .replace(/&&|\|\||[()\s]/g, "");
+    if (rest !== "") return "unsupported";
+    const svc = r.service ?? (services.length === 1 ? services[0] : name);
+    const port = Number(l.ports[svc]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return "unsupported";
+    for (const h of hosts) {
+      if (!ROUTE_HOST_RE.test(h)) return "unsupported";
+      const prev = byHost.get(h);
+      if (prev !== undefined && prev !== port) return "unsupported";
+      byHost.set(h, port);
+    }
+  }
+  return [...byHost.entries()].map(([host, port]) => ({ host, port })).sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : 0));
+}
+
+/** What the host showed for one container of the Coolify service (no environment, no label but the compose service name and its proxy routes). */
 export interface ServiceCtrFacts {
   id: string;
   name: string;
@@ -126,6 +172,8 @@ export interface ServiceCtrFacts {
   networks: CtrNetwork[];
   /** How many ports the container publishes on the host. */
   published: number;
+  /** The hosts Coolify's proxy routes to it (from its labels), or `unsupported` when they cannot be served the same way. */
+  routes?: CtrRoute[] | "unsupported";
 }
 
 export interface VolumeAlias {
@@ -356,3 +404,41 @@ export const memberLevel = (m: Pick<ServiceMemberRecord, "engine">): TakeoverDbV
 
 /** After the switch: did the database-like member look the same through Tugra's container as Coolify's did before? */
 export const memberSame = (m: Pick<ServiceMemberRecord, "dbBefore">, after: DbFingerprint | null | undefined): boolean => sameDatabase(m.dbBefore, after);
+
+/** One per-service domain of the compose app: the compose service, the host and the container port it routes to. */
+export interface ServiceDomainRow {
+  service: string;
+  hostname: string;
+  port: number;
+}
+
+/**
+ * What Coolify's proxy routes to a service's containers next to what the Tugra compose app routes. Every host Coolify serves must be served by
+ * Tugra the same way (the same compose service, the same port): a host the record lacks is carried (`wanted` is the record's rows plus the missing
+ * ones), a host the record routes elsewhere is a difference, a route Tugra cannot say the same way leaves the service out. `hosts` are Coolify's,
+ * the domains the takeover checks.
+ */
+export function serviceRoutes(members: ReadonlyArray<{ service: string; routes?: CtrRoute[] | "unsupported" }>, have: readonly ServiceDomainRow[]): { issues: TakeoverIssueCode[]; hosts: string[]; wanted?: ServiceDomainRow[] } {
+  const issues = new Set<TakeoverIssueCode>();
+  const live = new Map<string, ServiceDomainRow>();
+  for (const m of members) {
+    if (m.routes === "unsupported") {
+      issues.add("service_route_unsupported");
+      continue;
+    }
+    for (const r of m.routes ?? []) {
+      const prev = live.get(r.host);
+      if (prev && (prev.service !== m.service || prev.port !== r.port)) issues.add("service_route_unsupported");
+      live.set(r.host, { service: m.service, hostname: r.host, port: r.port });
+    }
+  }
+  const byHost = new Map(have.map((h) => [h.hostname.trim().toLowerCase(), h]));
+  const missing: ServiceDomainRow[] = [];
+  for (const r of live.values()) {
+    const h = byHost.get(r.hostname);
+    if (!h) missing.push(r);
+    else if (h.service !== r.service || h.port !== r.port) issues.add("service_route_differs");
+  }
+  const hosts = [...live.keys()].sort();
+  return { issues: [...issues], hosts, ...(missing.length > 0 && issues.size === 0 ? { wanted: [...have.map((h) => ({ service: h.service, hostname: h.hostname, port: h.port })), ...missing] } : {}) };
+}

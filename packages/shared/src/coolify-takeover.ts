@@ -255,6 +255,11 @@ export const TAKEOVER_ISSUES = [
   // a service's containers must run with the credentials Coolify's run with (a master key, a password): not readable, or not alignable
   "service_env_unreadable",
   "service_env_differs",
+  // the hosts Coolify's proxy routes to a service's containers (from their labels) must be the ones Tugra routes: a route Tugra's per-service domain
+  // cannot say the same way (a path, two ports for one host), one the record routes differently, or one the record could not take
+  "service_route_unsupported",
+  "service_route_differs",
+  "service_route_refused",
 ] as const;
 export type TakeoverIssueCode = (typeof TAKEOVER_ISSUES)[number];
 

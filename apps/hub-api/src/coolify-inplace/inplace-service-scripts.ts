@@ -3,13 +3,13 @@
  * the server the service already lives on, through the agent's `deploy` capability, like every script of the takeover.
  *
  * The same source-safety rules as the rest of the lane: nothing here runs `docker rm`, `kill`, `prune` or `volume rm`; Coolify's containers,
- * images and volumes are only read; no environment is asked for; only the compose service name label of a container is read (never another
- * label value); every value that reaches a shell is validated first and then single-quoted.
+ * images and volumes are only read; no environment is asked for; of a container's labels only the compose service name and the proxy's router
+ * rules and service ports are read (never another label value); every value that reaches a shell is validated first and then single-quoted.
  */
 import { HOST_TEST_FN } from "../common/host-exec";
 import { shq } from "../deploy/deploy-script";
 import { EXACT_IMAGE_LINES, IP_MARK, isHex64, parseContainerDetail, type CtrDetail, type RecordedCtr } from "./inplace-scripts";
-import type { CtrNetwork, MemberProbe, ServiceCtrFacts } from "./inplace-service";
+import { routesOfLabels, type CtrNetwork, type CtrRouteLabels, type MemberProbe, type ServiceCtrFacts } from "./inplace-service";
 
 export const SVC_MARK = {
   ctr: "TUGRA_IP_SVCCTR",
@@ -18,6 +18,7 @@ export const SVC_MARK = {
   imgEnd: "TUGRA_IP_IMGID_END",
   member: "TUGRA_IP_SVC",
   memberEnd: "TUGRA_IP_SVC_END",
+  route: "TUGRA_IP_ROUTE",
 } as const;
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -45,7 +46,8 @@ function assertRecorded(cs: readonly RecordedCtr[]): void {
 
 /**
  * Per recorded container: what the app detail script reads (restart policy, image id, mounts) and, besides, its compose service name, the
- * networks it is on with its aliases there, and how many host ports it publishes. No environment, no other label, no command line.
+ * networks it is on with its aliases there, how many host ports it publishes and the hosts Coolify's proxy routes to it (its Traefik router rules
+ * and service ports, the only other labels read). No environment, no command line.
  */
 export function buildServiceDetailScript(containers: readonly RecordedCtr[]): string {
   assertRecorded(containers);
@@ -60,6 +62,7 @@ export function buildServiceDetailScript(containers: readonly RecordedCtr[]): st
     `  docker inspect -f '{{range .Mounts}}${IP_MARK.mount}|{{$.Id}}|{{with index . "Type"}}{{.}}{{end}}|{{with index . "Name"}}{{.}}{{end}}|{{with index . "Source"}}{{.}}{{end}}|{{.Destination}}|{{.RW}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
     `  printf '${SVC_MARK.ctr}|%s|%s|%s\\n' "$1" "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$1" 2>/dev/null)" "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$1" 2>/dev/null)"`,
     `  docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}${SVC_MARK.net}|{{$.Id}}|{{$k}}|{{range $v.Aliases}}{{.}},{{end}}{{"\\n"}}{{end}}' "$1" 2>/dev/null`,
+    `  docker inspect -f '{{range $k, $v := .Config.Labels}}{{if ge (len $k) 21}}{{if eq (slice $k 0 21) "traefik.http.routers."}}${SVC_MARK.route}|{{$.Id}}|r|{{$k}}|{{$v}}{{"\\n"}}{{end}}{{end}}{{if ge (len $k) 22}}{{if eq (slice $k 0 22) "traefik.http.services."}}${SVC_MARK.route}|{{$.Id}}|s|{{$k}}|{{$v}}{{"\\n"}}{{end}}{{end}}{{end}}' "$1" 2>/dev/null`,
     "}",
     ...containers.map((c) => `detail ${shq(c.id)} ${shq(c.name)} ${shq(c.image)}`),
     `echo ${IP_MARK.detailEnd}`,
@@ -76,8 +79,24 @@ export function parseServiceDetail(out: string, containers: readonly RecordedCtr
   const svc = new Map<string, string | null>();
   const published = new Map<string, number>();
   const nets = new Map<string, CtrNetwork[]>();
+  const labels = new Map<string, CtrRouteLabels>();
+  const lab = (id: string): CtrRouteLabels => {
+    const v = labels.get(id) ?? { routers: {}, ports: {} };
+    labels.set(id, v);
+    return v;
+  };
   for (const l of out.split(/\r?\n/)) {
     const f = l.split("|");
+    if (f[0] === SVC_MARK.route && f.length >= 5) {
+      const value = f.slice(4).join("|");
+      const r = f[2] === "r" ? /^traefik\.http\.routers\.([A-Za-z0-9_@-]{1,200})\.(rule|service)$/.exec(f[3]) : null;
+      const s = f[2] === "s" ? /^traefik\.http\.services\.([A-Za-z0-9_@-]{1,200})\.loadbalancer\.server\.port$/.exec(f[3]) : null;
+      if (r) {
+        const x = lab(f[1]);
+        x.routers[r[1]] = { ...x.routers[r[1]], [r[2]]: value.slice(0, 2000) };
+      } else if (s) lab(f[1]).ports[s[1]] = value.slice(0, 8);
+      continue;
+    }
     if (f[0] === SVC_MARK.ctr && f.length === 4) {
       svc.set(f[1], SERVICE_RE.test(f[2]) ? f[2] : null);
       published.set(f[1], /^\d{1,4}$/.test(f[3]) ? Number(f[3]) : 0);
@@ -90,7 +109,7 @@ export function parseServiceDetail(out: string, containers: readonly RecordedCtr
   for (const c of containers) {
     const d: CtrDetail | undefined = base.get(c.id);
     if (!d || !svc.has(c.id)) continue; // a container whose service line is missing is unreadable, not "has no service"
-    res.set(c.id, { id: c.id, name: c.name, image: c.image, imageId: d.imageId, ...(d.repoDigests ? { repoDigests: d.repoDigests } : {}), ...(d.imageVersion ? { imageVersion: d.imageVersion } : {}), restart: d.restart, service: svc.get(c.id) ?? null, mounts: d.mounts, networks: nets.get(c.id) ?? [], published: published.get(c.id) ?? 0 });
+    res.set(c.id, { id: c.id, name: c.name, image: c.image, imageId: d.imageId, ...(d.repoDigests ? { repoDigests: d.repoDigests } : {}), ...(d.imageVersion ? { imageVersion: d.imageVersion } : {}), restart: d.restart, service: svc.get(c.id) ?? null, mounts: d.mounts, networks: nets.get(c.id) ?? [], published: published.get(c.id) ?? 0, routes: routesOfLabels(labels.get(c.id) ?? { routers: {}, ports: {} }) });
   }
   return res;
 }

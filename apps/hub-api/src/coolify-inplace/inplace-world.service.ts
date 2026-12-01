@@ -115,6 +115,7 @@ export class InPlaceWorldService implements InPlaceWorld {
     const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true, composeFile: true, composePath: true, gitUrl: true, composeAdopt: true, clusterId: true, composeNetworks: true } });
     if (!a) return null;
     const row = { id: appId, composeFile: a.composeFile, composeAdopt: a.composeAdopt };
+    const serviceDomains = await this.prisma.appServiceDomain.findMany({ where: { applicationId: appId }, select: { service: true, hostname: true, port: true }, orderBy: { hostname: "asc" } });
     return {
       ...base,
       project: composeProject(row),
@@ -122,11 +123,16 @@ export class InPlaceWorldService implements InPlaceWorld {
       composeVolumes: composeVolumes(row).map((v) => ({ key: v.key, dockerName: v.dockerName, external: v.external })),
       networks: asList(a.composeNetworks, (x) => (typeof x.network === "string" && typeof x.service === "string" && Array.isArray(x.aliases) ? { network: x.network, service: x.service, aliases: x.aliases.filter((y): y is string => typeof y === "string") } : null)),
       usable: a.source === "COMPOSE" && !!a.composeFile && !a.composePath && !a.gitUrl && !a.composeAdopt && !a.clusterId,
+      serviceDomains,
     };
   }
 
   async setComposeNetworks(userId: string, appId: string, rows: ComposeNetworkRow[]): Promise<void> {
     await this.apps.setComposeNetworks(userId, appId, rows);
+  }
+
+  async setServiceDomains(userId: string, appId: string, rows: Array<{ service: string; hostname: string; port: number }>): Promise<void> {
+    await this.apps.setServiceDomains(userId, appId, rows);
   }
 
   async appNetworks(appId: string): Promise<{ networks: string[]; settable: boolean } | null> {

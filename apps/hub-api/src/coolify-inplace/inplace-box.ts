@@ -105,6 +105,8 @@ export interface BoxSvcMember {
   run?: { env?: string[]; host?: Record<string, unknown> };
   repoDigests?: string[];
   version?: string;
+  /** Coolify's proxy labels on the container: `rule` per router, `service` per router, port per Traefik service. */
+  routeLabels?: { routers: Record<string, { rule?: string; service?: string }>; ports: Record<string, string> };
 }
 
 export interface BoxService {
@@ -121,6 +123,8 @@ export interface BoxService {
   networks?: ComposeNetworkRow[];
   /** The environment the Tugra compose app's record holds (name -> value); none by default. */
   env?: Record<string, string>;
+  /** The per-service domains the Tugra compose app's record has. */
+  serviceDomains?: Array<{ service: string; hostname: string; port: number }>;
   members: BoxSvcMember[];
   usable?: boolean;
 }
@@ -140,7 +144,7 @@ interface Ctr {
   repoDigests?: string[];
   version?: string;
   imageId?: string;
-  svc?: { itemRef: string; service: string; imageId: string; networks: Array<{ name: string; aliases: string[] }>; published: number; appId: string; noLabel: boolean };
+  svc?: { itemRef: string; service: string; imageId: string; networks: Array<{ name: string; aliases: string[] }>; published: number; appId: string; noLabel: boolean; routeLabels?: BoxSvcMember["routeLabels"] };
 }
 
 export class Box implements InPlaceWorld {
@@ -159,6 +163,7 @@ export class Box implements InPlaceWorld {
   tugraSvcRunning = new Map<string, ComposeNetworkRow[]>();
   /** The network attachments the Tugra compose apps have now (by app id). */
   netRows = new Map<string, ComposeNetworkRow[]>();
+  svcDomains = new Map<string, Array<{ service: string; hostname: string; port: number }>>();
   /** compose services of Tugra's stack that do not come up (container exits), that keep restarting, or whose health says unhealthy */
   svcExits = new Set<string>();
   svcUnhealthy = new Set<string>();
@@ -170,6 +175,7 @@ export class Box implements InPlaceWorld {
   svcAliases = new Map<string, { kind: string; from: string; project: string; key: string }>();
   hostDirs = new Set<string>();
   failComposeNetworks = false;
+  failServiceDomains = false;
   readyRestarts = new Map<string, number>();
   tugraDbRunning = new Set<string>();
   /** databases whose Tugra container will not start, and whose rows differ once Tugra runs them */
@@ -312,7 +318,7 @@ export class Box implements InPlaceWorld {
         mounts,
         repoDigests: m.repoDigests,
         version: m.version,
-        svc: { itemRef: v.itemRef, service: m.service, imageId: m.imageId ?? `sha256:${H("e")}`, networks: m.networks ?? [], published: m.published ?? 0, appId: v.appId, noLabel: !!m.noLabel },
+        svc: { itemRef: v.itemRef, service: m.service, imageId: m.imageId ?? `sha256:${H("e")}`, networks: m.networks ?? [], published: m.published ?? 0, appId: v.appId, noLabel: !!m.noLabel, ...(m.routeLabels ? { routeLabels: m.routeLabels } : {}) },
         ctype: "service",
         routed: v.hosts.length > 0,
       });
@@ -641,6 +647,11 @@ export class Box implements InPlaceWorld {
         for (const m of c.mounts) out.push(`TUGRA_IP_MOUNT|${id}|${m.type}|${m.type === "volume" ? m.source : ""}|${m.type === "volume" ? `/var/lib/docker/volumes/${m.source}/_data` : m.source}|${m.dest}|${m.rw}`);
         out.push(`TUGRA_IP_SVCCTR|${id}|${c.svc.noLabel ? "" : c.svc.service}|${c.svc.published}`);
         for (const n of c.svc.networks) out.push(`TUGRA_IP_NET|${id}|${n.name}|${n.aliases.map((a) => `${a},`).join("")}`);
+        for (const [r, v] of Object.entries(c.svc.routeLabels?.routers ?? {})) {
+          if (v.rule !== undefined) out.push(`TUGRA_IP_ROUTE|${id}|r|traefik.http.routers.${r}.rule|${v.rule}`);
+          if (v.service !== undefined) out.push(`TUGRA_IP_ROUTE|${id}|r|traefik.http.routers.${r}.service|${v.service}`);
+        }
+        for (const [k, port] of Object.entries(c.svc.routeLabels?.ports ?? {})) out.push(`TUGRA_IP_ROUTE|${id}|s|traefik.http.services.${k}.loadbalancer.server.port|${port}`);
       }
       out.push("TUGRA_IP_DETAIL_END");
       return out.join("\n");
@@ -1139,7 +1150,7 @@ export class Box implements InPlaceWorld {
       teamId: this.teamId,
       serverId: this.serverId,
       name: v.name,
-      hosts: v.hosts,
+      hosts: [...new Set([...v.hosts, ...(this.svcDomains.get(appId) ?? v.serviceDomains ?? []).map((d) => d.hostname)])],
       volumes: [],
       hostMounts: [],
       project: v.project,
@@ -1147,6 +1158,7 @@ export class Box implements InPlaceWorld {
       composeVolumes: v.composeVolumes ?? [],
       networks: this.netRows.get(appId) ?? [],
       usable: v.usable ?? true,
+      serviceDomains: this.svcDomains.get(appId) ?? (v.serviceDomains ?? []),
     };
   }
   /** The stored compose of the Tugra app, as YAML. */
@@ -1162,6 +1174,11 @@ export class Box implements InPlaceWorld {
     const keys = [...new Set((v.composeVolumes ?? []).map((x) => x.key))];
     if (keys.length) lines.push("volumes:", ...keys.map((k) => `  ${k}: {}`));
     return lines.join("\n");
+  }
+  async setServiceDomains(_u: string, appId: string, rows: Array<{ service: string; hostname: string; port: number }>): Promise<void> {
+    if (this.failServiceDomains) throw new Error("service domains refused");
+    this.svcDomains.set(appId, rows.map((r) => ({ ...r })));
+    this.events.push(`service-domains:${appId}:${rows.length}`);
   }
   async setComposeNetworks(_u: string, appId: string, rows: ComposeNetworkRow[]): Promise<void> {
     if (this.failComposeNetworks) throw new Error("compose networks refused");

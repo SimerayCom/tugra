@@ -92,6 +92,8 @@ export interface WorldService extends WorldApp {
   networks: ComposeNetworkRow[];
   /** A stored-compose app the takeover can drive: no git compose, no adopted project, no swarm cluster. */
   usable: boolean;
+  /** The per-service domains the compose app routes (service, host, container port). */
+  serviceDomains: Array<{ service: string; hostname: string; port: number }>;
 }
 
 /** One service the import op created on the server, with the source item it came from. */
@@ -161,6 +163,8 @@ export interface InPlaceWorld {
   service(appId: string): Promise<WorldService | null>;
   /** Replace the network attachments of the compose app's services (the whole list; empty clears). */
   setComposeNetworks(userId: string, appId: string, rows: ComposeNetworkRow[]): Promise<void>;
+  /** Replace the per-service domains of the compose app (the whole list, validated like the app's own setting). Config only. */
+  setServiceDomains(userId: string, appId: string, rows: Array<{ service: string; hostname: string; port: number }>): Promise<void>;
   /**
    * The extra user networks a Tugra app joins, and whether its record can take more: a classic docker-run app can; a compose app, a swarm app, a
    * preview, or one whose Docker options set a raw `--network` cannot. `null` when the app is gone.

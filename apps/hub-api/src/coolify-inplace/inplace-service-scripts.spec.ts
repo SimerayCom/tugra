@@ -27,11 +27,13 @@ describe("source safety", () => {
       expect(s).not.toMatch(/rm\s+-[a-z]*r/);
     }
   });
-  it("the detail script reads two labels only: the compose service name and the image's own version", () => {
+  it("the detail script reads the compose service name, the image's own version and the proxy's router and service labels, no other label", () => {
     const s = buildServiceDetailScript([ctr]);
     expect(s).toContain("com.docker.compose.service");
     expect(s).toContain("org.opencontainers.image.version");
-    expect(s.match(/\.Config\.Labels/g)).toHaveLength(2);
+    expect(s.match(/\.Config\.Labels/g)).toHaveLength(3);
+    // the third read prints a label only when its key starts with the proxy's router or service prefix
+    expect(s).toMatch(/\{\{range \$k, \$v := \.Config\.Labels\}\}\{\{if ge \(len \$k\) 21\}\}\{\{if eq \(slice \$k 0 21\) "traefik\.http\.routers\."\}\}/);
     expect(s).not.toMatch(/\.Config\.Cmd|\.Config\.Entrypoint/);
   });
 });
@@ -72,7 +74,33 @@ describe("parsers fail closed", () => {
       mounts: [{ type: "volume", source: "u_data", destination: "/data", rw: true }],
       networks: [{ name: "abc", aliases: ["ghost", "0123456789ab"] }, { name: "coolify", aliases: [] }],
       published: 2,
+      routes: [],
     });
+  });
+  it("the detail parser reads the proxy's router rules and service ports into the hosts routed to the container (a value may hold a '|')", () => {
+    const out = [
+      ...base(ID),
+      `TUGRA_IP_SVCCTR|${ID}|minio|0`,
+      `TUGRA_IP_ROUTE|${ID}|r|traefik.http.routers.https-0-u-minio.rule|Host(\`s3-console.example.com\`) && PathPrefix(\`/\`)`,
+      `TUGRA_IP_ROUTE|${ID}|r|traefik.http.routers.https-0-u-minio.service|https-0-u-minio`,
+      `TUGRA_IP_ROUTE|${ID}|r|traefik.http.routers.https-1-u-minio.rule|Host(\`s3.example.com\`) || Host(\`b.example.com\`)`,
+      `TUGRA_IP_ROUTE|${ID}|r|traefik.http.routers.https-1-u-minio.service|https-1-u-minio`,
+      `TUGRA_IP_ROUTE|${ID}|s|traefik.http.services.https-0-u-minio.loadbalancer.server.port|9001`,
+      `TUGRA_IP_ROUTE|${ID}|s|traefik.http.services.https-1-u-minio.loadbalancer.server.port|9000`,
+      `TUGRA_IP_ROUTE|${ID}|r|traefik.http.routers.https-1-u-minio.middlewares|gzip`,
+      "TUGRA_IP_DETAIL_END",
+    ].join("\n");
+    expect(parseServiceDetail(out, [ctr])!.get(ID)!.routes).toEqual([
+      { host: "b.example.com", port: 9000 },
+      { host: "s3-console.example.com", port: 9001 },
+      { host: "s3.example.com", port: 9000 },
+    ]);
+  });
+  it("the detail script reads only the proxy's router and service labels besides the compose service name", () => {
+    const sc = buildServiceDetailScript([ctr]);
+    expect(sc).toContain('"traefik.http.routers."');
+    expect(sc).toContain('"traefik.http.services."');
+    expect(sc).toContain("TUGRA_IP_ROUTE");
   });
   it("an empty label is a container with no compose service; a missing service line makes the container unreadable (absent), never 'no service'", () => {
     const out = [...base(ID), `TUGRA_IP_SVCCTR|${ID}||0`, ...base(ID2), "TUGRA_IP_DETAIL_END"].join("\n");

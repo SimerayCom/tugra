@@ -1228,3 +1228,76 @@ describe("the images of a service's containers are pinned", () => {
     expect(v.items[0]).toMatchObject({ skipped: true, issues: ["image_pin_failed"] });
   });
 });
+
+describe("the domains Coolify's proxy routes to a service (its labels; the service's own row can be empty)", () => {
+  /** A MinIO-like service: one container on a host folder, its API and console on two hosts and two ports, routed only by its labels. */
+  const s3 = (over: Partial<BoxService> = {}): BoxService => {
+    const s = stateless();
+    return {
+      ...s,
+      hosts: [],
+      compose: [{ service: "web", image: "nginx:1.27" }],
+      members: [
+        {
+          ...s.members[0],
+          routeLabels: {
+            routers: {
+              "http-0-stluuid-web": { rule: "Host(`s3-console.example.com`) && PathPrefix(`/`)" },
+              "https-0-stluuid-web": { rule: "Host(`s3-console.example.com`) && PathPrefix(`/`)", service: "https-0-stluuid-web" },
+              "http-1-stluuid-web": { rule: "Host(`s3.example.com`) && PathPrefix(`/`)", service: "http-1-stluuid-web" },
+              "https-1-stluuid-web": { rule: "Host(`s3.example.com`) && PathPrefix(`/`)", service: "https-1-stluuid-web" },
+            },
+            ports: { "http-0-stluuid-web": "9001", "https-0-stluuid-web": "9001", "http-1-stluuid-web": "9000", "https-1-stluuid-web": "9000" },
+          },
+        },
+      ],
+      ...over,
+    };
+  };
+  it("plans the hosts the labels route (each on its own port) and checks them; the record gets them at the test, before the switch", async () => {
+    const t = build({ services: [s3()] });
+    const p = await plan(t);
+    expect(itemsOf(t)[0]).toMatchObject({ state: "planned", routesWanted: [
+      { service: "web", hostname: "s3-console.example.com", port: 9001 },
+      { service: "web", hostname: "s3.example.com", port: 9000 },
+    ] });
+    expect((itemsOf(t)[0].domains as Array<{ host: string }>).map((d) => d.host).sort()).toEqual(["s3-console.example.com", "s3.example.com"]);
+    await t.svc.test(ACTOR, p.id);
+    expect(t.box.svcDomains.get("appstl")).toEqual([
+      { service: "web", hostname: "s3-console.example.com", port: 9001 },
+      { service: "web", hostname: "s3.example.com", port: 9000 },
+    ]);
+    expect(itemsOf(t)[0]).toMatchObject({ routesBefore: [] });
+  });
+  it("a record that already routes the same hosts the same way changes nothing", async () => {
+    const t = build({ services: [s3({ serviceDomains: [{ service: "web", hostname: "s3.example.com", port: 9000 }, { service: "web", hostname: "s3-console.example.com", port: 9001 }] })] });
+    await plan(t);
+    expect(itemsOf(t)[0].routesWanted).toBeUndefined();
+    expect(itemsOf(t)[0].state).toBe("planned");
+  });
+  it("a record that routes a host to another port keeps the service out (never served differently)", async () => {
+    const t = build({ services: [s3({ serviceDomains: [{ service: "web", hostname: "s3.example.com", port: 9001 }] })] });
+    await plan(t);
+    expect(itemsOf(t)[0]).toMatchObject({ state: "skipped", issues: ["service_route_differs"] });
+  });
+  it("a route Tugra cannot say the same way (a path) keeps the service out", async () => {
+    const s = s3();
+    s.members[0].routeLabels = { routers: { r: { rule: "Host(`s3.example.com`) && PathPrefix(`/api`)" } }, ports: { r: "9000" } };
+    const t = build({ services: [s] });
+    await plan(t);
+    expect(itemsOf(t)[0]).toMatchObject({ state: "skipped", issues: ["service_route_unsupported"] });
+  });
+  it("a refused write keeps the service out at the test, and a give-back puts the record's domains back", async () => {
+    const t = build({ services: [s3()] });
+    t.box.failServiceDomains = true;
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect(itemsOf(t)[0]).toMatchObject({ state: "skipped", issues: ["service_route_refused"] });
+    const t2 = build({ services: [s3({ serviceDomains: [{ service: "web", hostname: "old.example.com", port: 80 }] })] });
+    const p2 = await plan(t2);
+    await t2.svc.test(ACTOR, p2.id);
+    expect(t2.box.svcDomains.get("appstl")?.map((d) => d.hostname).sort()).toEqual(["old.example.com", "s3-console.example.com", "s3.example.com"]);
+    await t2.svc.giveBack(ACTOR, p2.id, { confirm: "edge-box" });
+    expect(t2.box.svcDomains.get("appstl")).toEqual([{ service: "web", hostname: "old.example.com", port: 80 }]);
+  });
+});
