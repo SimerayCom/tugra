@@ -667,7 +667,7 @@ describe("ApplicationsService", () => {
     expect(sentCmd).toContain("set +e"); // it IS health-gated (unlike a plain hard cutover)
   });
 
-  it("an app with network aliases deploys via recreate, not rolling (a rollout would share the alias)", async () => {
+  it("an app with network aliases rolls with zero downtime: the copy starts without the aliases and takes them only once healthy", async () => {
     const na = { ...app, domain: "app.example.com", networkAliases: ["api"], deployStrategy: "ROLLING", rollbackOnFailure: true };
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(na), update: jest.fn().mockResolvedValue({}) },
@@ -689,8 +689,14 @@ describe("ApplicationsService", () => {
       }),
     } as unknown as AgentWsServer;
     await make(prisma, access, agentWs).deploy("u1", "app1");
-    expect(sentCmd).not.toContain("__rollout"); // alias would collide during overlap → recreate
-    expect(sentCmd).toContain("--network-alias 'api'"); // alias still applied on the recreated container
+    expect(sentCmd).toContain("__rollout"); // rolling, no recreate
+    const runLine = sentCmd.split("\n").find((l) => l.includes("docker run") && l.includes("__rollout"))!;
+    expect(runLine).not.toContain("--network-alias"); // the not-yet-healthy copy answers to no shared name
+    const healthyAt = sentCmd.indexOf(`if [ "$healthy" = 1 ]; then`);
+    const attachAt = sentCmd.indexOf("docker network connect --alias 'api'");
+    const oldGoneAt = sentCmd.indexOf("docker rm -f tugra_app1 ", healthyAt);
+    expect(attachAt).toBeGreaterThan(healthyAt); // the names come only after the health gate...
+    expect(oldGoneAt === -1 || attachAt < oldGoneAt).toBe(true); // ...and before the old container goes
   });
 
   it("a recreate app (host-port) auto-rolls-back on exit 3: FAILED/AUTO_ROLLBACK but app stays RUNNING", async () => {
@@ -7015,10 +7021,11 @@ describe("ApplicationsService — container ops + networking", () => {
 
   describe("rollingEligible / timeouts / toSpec", () => {
     const rolling = { ...classic, domain: "a.com", deployStrategy: "ROLLING", rollbackOnFailure: true, volumes: null, extraPorts: null };
-    it("rollingEligible is false with a containerAlias (the rollout copy would share it)", () => {
+    it("rollingEligible stays true with a containerAlias or network aliases (the rollout copy takes them only once healthy)", () => {
       const svc = priv(mk({}).svc);
       expect(svc.rollingEligible(rolling)).toBe(true);
-      expect(svc.rollingEligible({ ...rolling, containerAlias: "stable" })).toBe(false);
+      expect(svc.rollingEligible({ ...rolling, containerAlias: "stable" })).toBe(true);
+      expect(svc.rollingEligible({ ...rolling, networkAliases: ["m4coc0wgg404owwg8c00swko"] })).toBe(true);
     });
 
     it("opsBudgetMs: unset is 0; drain counts only for rolling; soak doubles the stop budget", () => {

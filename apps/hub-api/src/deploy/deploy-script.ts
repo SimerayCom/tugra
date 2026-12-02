@@ -1578,7 +1578,28 @@ export function classicAliasLabelLine(app: TraefikLabelInput): string | null {
   return appNetworkPlan(app).primary !== null && app.containerAlias ? `tugra.alias=${app.containerAlias}` : null;
 }
 
-function runContainerArgs(app: AppSpec, version: string, name: string): string {
+/** The extra DNS names the app's container answers to on its networks: the carried network aliases and the stable container alias. */
+export function appAliasNames(app: Pick<AppSpec, "networkAliases" | "containerAlias">): string[] {
+  return [...(app.networkAliases ?? []), ...(app.containerAlias ? [app.containerAlias] : [])];
+}
+
+/**
+ * Give a running container the app's aliases on every network it is on (an alias can only be set when a container joins a network): leave the
+ * network and join it again with the names. Used for a rolling copy AFTER it passed the health gate and BEFORE the old container stops: for that
+ * moment both answer to the names, and both are healthy, so peers never reach a copy that is not ready and never find no copy at all. A step that
+ * fails runs `onFail` (the copy is dropped, the old container keeps serving).
+ */
+export function aliasAttachLines(app: AppSpec, name: string, onFail: string): string[] {
+  const names = appAliasNames(app);
+  if (names.length === 0) return [];
+  const args = names.map((a) => `--alias ${shq(a)}`).join(" ");
+  return appNetworkPlan(app).all.map((n) => {
+    const net = n === DB_NET ? n : shq(n);
+    return `  if ! { docker network disconnect ${net} ${name} && docker network connect ${args} ${net} ${name}; }; then ${onFail}; fi`;
+  });
+}
+
+function runContainerArgs(app: AppSpec, version: string, name: string, opts: { noAliases?: boolean } = {}): string {
   const ref = runTag(app, version);
   const { flags: envArg, prefix: envPrefix } = envRunFlags(app);
 
@@ -1651,7 +1672,9 @@ function runContainerArgs(app: AppSpec, version: string, name: string): string {
   // app is on a user-defined network (a domain → tugra-proxy, or a db link → tugra-net): `--network-alias`
   // requires a `--network` on the same `docker run`, and on the default bridge aliases are meaningless.
   // Names are DTO-validated DNS labels; shell-quoted as defence-in-depth.
-  const aliasNames = [...(app.networkAliases ?? []), ...(app.containerAlias ? [app.containerAlias] : [])];
+  // `noAliases`: a rolling copy starts WITHOUT the shared names, so peers never resolve a not-yet-healthy copy; it takes them once healthy
+  // (see aliasAttachLines). The alias label stays: it only records the name.
+  const aliasNames = opts.noAliases ? [] : appAliasNames(app);
   const onUserNetwork = plan.primary !== null; // domain→proxy, db→tugra-net, else tugra-apps; null only for an operator-owned --network
   const aliasArgs = onUserNetwork ? aliasNames.map((a) => `--network-alias ${shq(a)}`).join(" ") : "";
   // The stable alias is also stamped as a label so it is discoverable from `docker inspect`. NOT in traefikLabels
@@ -2096,7 +2119,7 @@ export function buildRollingDeployScript(
     ...certPreludeFor(app),
     ...(build ? preDeploySteps(app, version) : []),
     `docker rm -f ${rollout} 2>/dev/null || true`, // clear any stale rollout
-    runContainerArgs(rApp, version, rollout),
+    runContainerArgs(rApp, version, rollout, { noAliases: true }),
     // A configured soak that can never trip was dropped (resolveSoak): say so instead of silently not soaking.
     ...(opts.soak?.skippedSec
       ? [`echo "TUGRA: post-cutover soak skipped: ${opts.soak.skippedSec}s is shorter than ${SOAK_FAIL_THRESHOLD} health intervals of ${opts.soak.intervalSec}s, so it could never revert; widen the soak window or shorten the health interval"`]
@@ -2131,6 +2154,7 @@ export function buildRollingDeployScript(
     return fitIfFlagged(app, [
       ...head,
       `if [ "$healthy" = 1 ]; then`,
+      ...aliasAttachLines(app, rollout, `docker rm -f ${rollout} 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`),
       ...drainLines("  "),
       ...(graceN ? [`  docker stop -t ${graceN} ${canonical} 2>/dev/null || true`] : []),
       `  docker rm -f ${canonical} 2>/dev/null || true`,
@@ -2161,6 +2185,7 @@ export function buildRollingDeployScript(
   return fitIfFlagged(app, [
     ...head,
     `if [ "$healthy" = 1 ]; then`,
+    ...aliasAttachLines(app, rollout, `docker rm -f ${rollout} 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`),
     ...drainLines("  "),
     // RETENTION: keep the OLD container (renamed __prev, stopped) through the soak window instead of
     // destroying it, so an instant auto-revert is possible if the new version breaks after cutover.

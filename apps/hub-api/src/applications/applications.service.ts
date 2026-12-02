@@ -1773,8 +1773,7 @@ export class ApplicationsService {
       app.rollbackOnFailure &&
       !app.hostPort &&
       !(Array.isArray(app.extraPorts) && app.extraPorts.length > 0) && // extra published ports can't overlap → recreate
-      !(Array.isArray(app.networkAliases) && app.networkAliases.length > 0) && // a rollout container would share the alias with the old one and round-robin to the not-yet-healthy copy → recreate
-      !app.containerAlias && // same reason: the rollout copy would carry the live copy's alias and DNS-round-robin to the not-yet-healthy one → recreate
+      // network aliases no longer force a recreate: the rollout copy starts without them and takes them only once it is healthy (aliasAttachLines)
       !(app.dockerOptions && RISKY_DOCKER_OPTS.test(app.dockerOptions)) &&
       !app.gpus &&
       this.appVolumes(app).length === 0

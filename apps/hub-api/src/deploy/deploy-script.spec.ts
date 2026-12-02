@@ -3520,3 +3520,29 @@ describe("per-host DNS-01 (dnsPerHost) labels", () => {
     expect(buildProxySetupScript({ acmeEmail: "me@x.com" })).toBe(buildProxySetupScript({ acmeEmail: "me@x.com" }));
   });
 });
+
+describe("rolling deploy of an app that answers to network aliases (zero downtime)", () => {
+  const gate = { retries: 3, intervalSec: 1, startPeriodSec: 0 };
+  const aliased: AppSpec = { ...base, domain: "api.example.com", networkAliases: ["m4coc0wgg404owwg8c00swko"], networks: ["t4kkwgcwwc840g0ocskgo00c"], dbNetwork: true };
+  for (const soak of [undefined, { windowSec: 30, intervalSec: 3 }]) {
+    it(`the copy starts without the aliases and takes them on every network after the health gate, before the old container goes (soak ${soak ? "on" : "off"})`, () => {
+      const s = buildRollingDeployScript(aliased, "v2", { probe: { kind: "httpExternal", port: 3333, path: "/v1/health" }, ...gate, ...(soak ? { soak } : {}) });
+      const lines = s.split("\n");
+      const run = lines.find((l) => l.includes("docker run") && l.includes("__rollout"))!;
+      expect(run).not.toContain("--network-alias");
+      expect(lines.filter((l) => l.includes("docker network connect") && l.includes("__rollout") && !l.includes("network disconnect")).join("\n")).not.toContain("--alias");
+      const healthy = s.indexOf(`if [ "$healthy" = 1 ]; then`);
+      for (const net of ["'tugra-proxy'", "tugra-net", "'t4kkwgcwwc840g0ocskgo00c'"]) {
+        const at = s.indexOf(`docker network connect --alias 'm4coc0wgg404owwg8c00swko' ${net} tugra_abc__rollout`);
+        expect(at).toBeGreaterThan(healthy);
+        expect(at).toBeLessThan(s.indexOf("docker rm -f tugra_abc ", healthy) === -1 ? s.indexOf("docker stop", healthy) : s.indexOf("docker rm -f tugra_abc ", healthy));
+      }
+      // a failed attach drops the copy and keeps the old container serving
+      expect(s).toContain(`docker rm -f tugra_abc__rollout 2>/dev/null || true; echo "TUGRA_ROLLOUT: alias_failed"; exit 3`);
+    });
+  }
+  it("an app without aliases is unchanged: no re-join step", () => {
+    const s = buildRollingDeployScript({ ...base, domain: "api.example.com" }, "v2", { probe: { kind: "stableWait" }, ...gate });
+    expect(s).not.toContain("network disconnect");
+  });
+});
