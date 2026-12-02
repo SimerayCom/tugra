@@ -667,7 +667,7 @@ describe("ApplicationsService", () => {
     expect(sentCmd).toContain("set +e"); // it IS health-gated (unlike a plain hard cutover)
   });
 
-  it("an app with network aliases rolls with zero downtime: the copy starts without the aliases and takes them only once healthy", async () => {
+  it("an app with network aliases rolls with zero downtime, and its address on the primary network never changes", async () => {
     const na = { ...app, domain: "app.example.com", networkAliases: ["api"], deployStrategy: "ROLLING", rollbackOnFailure: true };
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(na), update: jest.fn().mockResolvedValue({}) },
@@ -691,12 +691,10 @@ describe("ApplicationsService", () => {
     await make(prisma, access, agentWs).deploy("u1", "app1");
     expect(sentCmd).toContain("__rollout"); // rolling, no recreate
     const runLine = sentCmd.split("\n").find((l) => l.includes("docker run") && l.includes("__rollout"))!;
-    expect(runLine).not.toContain("--network-alias"); // the not-yet-healthy copy answers to no shared name
-    const healthyAt = sentCmd.indexOf(`if [ "$healthy" = 1 ]; then`);
-    const attachAt = sentCmd.indexOf("docker network connect --alias 'api'");
-    const oldGoneAt = sentCmd.indexOf("docker rm -f tugra_app1 ", healthyAt);
-    expect(attachAt).toBeGreaterThan(healthyAt); // the names come only after the health gate...
-    expect(oldGoneAt === -1 || attachAt < oldGoneAt).toBe(true); // ...and before the old container goes
+    // the primary network (the domain's proxy network) carries the names from `docker run`: no leave/re-join, so an app bound to
+    // the address its hostname resolves to (Next.js with HOSTNAME=<container id>) keeps answering after the swap
+    expect(runLine).toContain("--network-alias 'api'");
+    expect(sentCmd).not.toContain("docker network disconnect");
   });
 
   it("a recreate app (host-port) auto-rolls-back on exit 3: FAILED/AUTO_ROLLBACK but app stays RUNNING", async () => {

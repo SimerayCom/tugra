@@ -1621,8 +1621,8 @@ export function appAliasNames(app: Pick<AppSpec, "networkAliases" | "containerAl
 }
 
 /**
- * Give a running container the app's aliases on every network it is on (an alias can only be set when a container joins a network): leave the
- * network and join it again with the names. Used for a rolling copy AFTER it passed the health gate and BEFORE the old container stops: for that
+ * Give a running container the app's aliases on the extra networks it was connected to (an alias can only be set when a container joins a
+ * network): leave the network and join it again with the names. The primary network is never touched (its aliases come with `docker run`). Used for a rolling copy AFTER it passed the health gate and BEFORE the old container stops: for that
  * moment both answer to the names, and both are healthy, so peers never reach a copy that is not ready and never find no copy at all. A step that
  * fails runs `onFail` (the copy is dropped, the old container keeps serving).
  */
@@ -1630,7 +1630,10 @@ export function aliasAttachLines(app: AppSpec, name: string, onFail: string): st
   const names = appAliasNames(app);
   if (names.length === 0) return [];
   const args = names.map((a) => `--alias ${shq(a)}`).join(" ");
-  return appNetworkPlan(app).all.map((n) => {
+  // Only the networks connected AFTER create: the primary network gets its aliases at `docker run` (see runContainerArgs). A
+  // disconnect/reconnect gives the container a new address on that network, and the primary address is what the container's
+  // own hostname resolves to; an app bound to it (Next.js standalone with HOSTNAME=<container id>) would stop answering.
+  return appNetworkPlan(app).connect.map((n) => {
     const net = n === DB_NET ? n : shq(n);
     return `  if ! { docker network disconnect ${net} ${name} && docker network connect ${args} ${net} ${name}; }; then ${onFail}; fi`;
   });
@@ -1711,9 +1714,12 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
   // Names are DTO-validated DNS labels; shell-quoted as defence-in-depth.
   // `noAliases`: a rolling copy starts WITHOUT the shared names, so peers never resolve a not-yet-healthy copy; it takes them once healthy
   // (see aliasAttachLines). The alias label stays: it only records the name.
+  // The PRIMARY network keeps its aliases from the start even on a rolling copy: adding them later means a disconnect/reconnect,
+  // which changes the address the container's hostname resolves to (an app bound to it stops answering). Peers on the primary
+  // network may reach the copy while its gate runs; the extra networks take the names only once it is healthy.
   const aliasNames = opts.noAliases ? [] : appAliasNames(app);
   const onUserNetwork = plan.primary !== null; // domain→proxy, db→tugra-net, else tugra-apps; null only for an operator-owned --network
-  const aliasArgs = onUserNetwork ? aliasNames.map((a) => `--network-alias ${shq(a)}`).join(" ") : "";
+  const aliasArgs = onUserNetwork ? appAliasNames(app).map((a) => `--network-alias ${shq(a)}`).join(" ") : "";
   // The stable alias is also stamped as a label so it is discoverable from `docker inspect`. NOT in traefikLabels
   // (swarm/compose share that and it returns nothing without a domain).
   const aliasLabelLine = classicAliasLabelLine(app);

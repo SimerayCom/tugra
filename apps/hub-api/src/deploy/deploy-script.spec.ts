@@ -3528,14 +3528,16 @@ describe("rolling deploy of an app that answers to network aliases (zero downtim
   const gate = { retries: 3, intervalSec: 1, startPeriodSec: 0 };
   const aliased: AppSpec = { ...base, domain: "api.example.com", networkAliases: ["m4coc0wgg404owwg8c00swko"], networks: ["t4kkwgcwwc840g0ocskgo00c"], dbNetwork: true };
   for (const soak of [undefined, { windowSec: 30, intervalSec: 3 }]) {
-    it(`the copy starts without the aliases and takes them on every network after the health gate, before the old container goes (soak ${soak ? "on" : "off"})`, () => {
+    it(`the copy keeps its primary-network aliases from the start (its address never changes) and takes them on the extra networks after the health gate, before the old container goes (soak ${soak ? "on" : "off"})`, () => {
       const s = buildRollingDeployScript(aliased, "v2", { probe: { kind: "httpExternal", port: 3333, path: "/v1/health" }, ...gate, ...(soak ? { soak } : {}) });
       const lines = s.split("\n");
       const run = lines.find((l) => l.includes("docker run") && l.includes("__rollout"))!;
-      expect(run).not.toContain("--network-alias");
+      expect(run).toContain("--network-alias 'm4coc0wgg404owwg8c00swko'"); // the primary network (tugra-proxy) has the names from the start
       expect(lines.filter((l) => l.includes("docker network connect") && l.includes("__rollout") && !l.includes("network disconnect")).join("\n")).not.toContain("--alias");
+      // the primary network is never left and re-joined: that would give the copy a new address its own hostname no longer matches
+      expect(s).not.toContain("docker network disconnect 'tugra-proxy' tugra_abc__rollout");
       const healthy = s.indexOf(`if [ "$healthy" = 1 ]; then`);
-      for (const net of ["'tugra-proxy'", "tugra-net", "'t4kkwgcwwc840g0ocskgo00c'"]) {
+      for (const net of ["tugra-net", "'t4kkwgcwwc840g0ocskgo00c'"]) {
         const at = s.indexOf(`docker network connect --alias 'm4coc0wgg404owwg8c00swko' ${net} tugra_abc__rollout`);
         expect(at).toBeGreaterThan(healthy);
         expect(at).toBeLessThan(s.indexOf("docker rm -f tugra_abc ", healthy) === -1 ? s.indexOf("docker stop", healthy) : s.indexOf("docker rm -f tugra_abc ", healthy));
