@@ -15383,6 +15383,15 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "readOnlyRootfs": {
+                        "type": "boolean"
+                      },
+                      "writablePaths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "gpus": {
                         "nullable": true,
                         "type": "string"
@@ -16217,6 +16226,8 @@
                       "shmSizeMb",
                       "cpuShares",
                       "cpusetCpus",
+                      "readOnlyRootfs",
+                      "writablePaths",
                       "gpus",
                       "deployTimeoutSec",
                       "dockerOptions",
@@ -16892,6 +16903,15 @@
                     "cpusetCpus": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "readOnlyRootfs": {
+                      "type": "boolean"
+                    },
+                    "writablePaths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "gpus": {
                       "nullable": true,
@@ -17727,6 +17747,8 @@
                     "shmSizeMb",
                     "cpuShares",
                     "cpusetCpus",
+                    "readOnlyRootfs",
+                    "writablePaths",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -18449,6 +18471,15 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "readOnlyRootfs": {
+                      "type": "boolean"
+                    },
+                    "writablePaths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "gpus": {
                       "nullable": true,
                       "type": "string"
@@ -19283,6 +19314,8 @@
                     "shmSizeMb",
                     "cpuShares",
                     "cpusetCpus",
+                    "readOnlyRootfs",
+                    "writablePaths",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -20010,6 +20043,15 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "readOnlyRootfs": {
+                      "type": "boolean"
+                    },
+                    "writablePaths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "gpus": {
                       "nullable": true,
                       "type": "string"
@@ -20844,6 +20886,8 @@
                     "shmSizeMb",
                     "cpuShares",
                     "cpusetCpus",
+                    "readOnlyRootfs",
+                    "writablePaths",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -26529,6 +26573,123 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/read-only-rootfs": {
+      "put": {
+        "operationId": "ApplicationsController_setReadOnlyRootfs",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "writablePaths": {
+                    "default": [],
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^(?!.*(?:^|\\/)\\.\\.(?:\\/|$))\\/[A-Za-z0-9._/-]{1,200}$"
+                    }
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{id}/auto-deploy": {
       "put": {
         "operationId": "ApplicationsController_setAutoDeploy",
@@ -31657,6 +31818,15 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "readOnlyRootfs": {
+                          "type": "boolean"
+                        },
+                        "writablePaths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "gpus": {
                           "nullable": true,
                           "type": "string"
@@ -32491,6 +32661,8 @@
                         "shmSizeMb",
                         "cpuShares",
                         "cpusetCpus",
+                        "readOnlyRootfs",
+                        "writablePaths",
                         "gpus",
                         "deployTimeoutSec",
                         "dockerOptions",
@@ -33075,6 +33247,15 @@
                     "cpusetCpus": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "readOnlyRootfs": {
+                      "type": "boolean"
+                    },
+                    "writablePaths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "gpus": {
                       "nullable": true,
@@ -33910,6 +34091,8 @@
                     "shmSizeMb",
                     "cpuShares",
                     "cpusetCpus",
+                    "readOnlyRootfs",
+                    "writablePaths",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -34564,6 +34747,15 @@
                       "cpusetCpus": {
                         "nullable": true,
                         "type": "string"
+                      },
+                      "readOnlyRootfs": {
+                        "type": "boolean"
+                      },
+                      "writablePaths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       },
                       "gpus": {
                         "nullable": true,
@@ -35399,6 +35591,8 @@
                       "shmSizeMb",
                       "cpuShares",
                       "cpusetCpus",
+                      "readOnlyRootfs",
+                      "writablePaths",
                       "gpus",
                       "deployTimeoutSec",
                       "dockerOptions",
@@ -36138,6 +36332,15 @@
                     "cpusetCpus": {
                       "nullable": true,
                       "type": "string"
+                    },
+                    "readOnlyRootfs": {
+                      "type": "boolean"
+                    },
+                    "writablePaths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "gpus": {
                       "nullable": true,
@@ -36973,6 +37176,8 @@
                     "shmSizeMb",
                     "cpuShares",
                     "cpusetCpus",
+                    "readOnlyRootfs",
+                    "writablePaths",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",
@@ -40681,6 +40886,15 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "readOnlyRootfs": {
+                      "type": "boolean"
+                    },
+                    "writablePaths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "gpus": {
                       "nullable": true,
                       "type": "string"
@@ -41515,6 +41729,8 @@
                     "shmSizeMb",
                     "cpuShares",
                     "cpusetCpus",
+                    "readOnlyRootfs",
+                    "writablePaths",
                     "gpus",
                     "deployTimeoutSec",
                     "dockerOptions",

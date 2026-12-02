@@ -1427,5 +1427,20 @@
     }
   },
   "taskZone": "{timezone} time",
-  "taskService": "in {service}"
+  "taskService": "in {service}",
+  "rofsTitle": "Read-only file system",
+  "rofsDesc": "Run the container with a read-only root file system. It can still write to /tmp, its volumes and the paths below. Applies at the next deploy.",
+  "rofsEnable": "Make the root file system read-only",
+  "rofsPaths": "Writable paths",
+  "rofsPathsHint": "Absolute paths the app writes to while it runs, one per line. Each is an empty in-memory folder on every start; /tmp is always included.",
+  "rofsPathBad": "\"{path}\" is not an absolute path of letters, digits, . _ - and /",
+  "rofsTooMany": "At most 16 paths.",
+  "rofsSuggest": "Add common paths:",
+  "rofsSuggest_next": "Next.js cache",
+  "rofsSuggest_nginx": "nginx",
+  "rofsNote": "If the app fails its health check after this change, turn on rollback on failure so the deploy goes back by itself, then add the path it needs.",
+  "rofsNotCompose": "Set read_only in the compose file for a compose app.",
+  "rofsNotSwarm": "Not available for swarm apps yet.",
+  "readOnlyRootfs": "Read-only file system",
+  "writablePaths": "Writable paths"
 }

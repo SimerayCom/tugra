@@ -46,6 +46,8 @@ export interface ConfigSnapshot {
   shmSizeMb?: number | null;
   cpuShares?: number | null;
   cpusetCpus?: string | null;
+  readOnlyRootfs?: boolean | null;
+  writablePaths?: string | null;
   replicas?: number | null;
   hostPort?: number | null;
   containerPort?: number | null;
@@ -128,6 +130,8 @@ const SCALAR_FIELDS = [
   "shmSizeMb",
   "cpuShares",
   "cpusetCpus",
+  "readOnlyRootfs",
+  "writablePaths",
   "replicas",
   "hostPort",
   "containerPort",
@@ -218,6 +222,8 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.shmSizeMb != null ? { shmSizeMb: spec.shmSizeMb } : {}),
     ...(spec.cpuShares != null ? { cpuShares: spec.cpuShares } : {}),
     ...(spec.cpusetCpus ? { cpusetCpus: spec.cpusetCpus } : {}),
+    ...(spec.readOnlyRootfs ? { readOnlyRootfs: true } : {}),
+    ...(spec.readOnlyRootfs && spec.writablePaths?.length ? { writablePaths: [...spec.writablePaths].sort().join(", ") } : {}),
     replicas: spec.replicas ?? null,
     hostPort: spec.hostPort ?? null,
     containerPort: spec.containerPort ?? null,

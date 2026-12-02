@@ -2288,6 +2288,18 @@ describe("ApplicationsService", () => {
     );
   });
 
+  it("a read-only root file system is stored with its writable paths (trailing slashes dropped, duplicates removed) and refused for compose", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, {} as AgentWsServer).setReadOnlyRootfs("u1", "app1", true, ["/app/.next/cache/", "/app/.next/cache"]);
+    expect(update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { readOnlyRootfs: true, writablePaths: ["/app/.next/cache"] } });
+    const composePrisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE" }), update: jest.fn() } } as unknown as PrismaService;
+    await expect(make(composePrisma, access, {} as AgentWsServer).setReadOnlyRootfs("u1", "app1", true, [])).rejects.toThrow(/compose file/);
+    // turning it off is always allowed
+    await make(composePrisma, access, {} as AgentWsServer).setReadOnlyRootfs("u1", "app1", false, []);
+  });
+
   it("setLimits accepts gpus on a server whose inventory says no GPU, with no server lookup (advisory UI only)", async () => {
     const update = jest.fn().mockResolvedValue({});
     const serverFind = jest.fn();

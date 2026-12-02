@@ -75,6 +75,8 @@ import {
   SetWatchPathsSchema,
   SetAutoDeployInput,
   SetAutoDeploySchema,
+  SetReadOnlyRootfsSchema,
+  type SetReadOnlyRootfsInput,
   SetImageUpdateCheckInput,
   SetImageUpdateCheckSchema,
   SetContainerPortInput,
@@ -685,6 +687,19 @@ export class ApplicationsController {
     @Body(new ZodValidationPipe(SetWatchPathsSchema)) body: SetWatchPathsInput,
   ) {
     await this.apps.setWatchPaths(user.userId, id, body.watchPaths);
+    return { ok: true };
+  }
+
+  @Put(":id/read-only-rootfs")
+  @HttpCode(200)
+  @RequireScopes("deploy") // changes how the container runs at the next deploy
+  @ApiZodBody(SetReadOnlyRootfsSchema)
+  async setReadOnlyRootfs(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetReadOnlyRootfsSchema)) body: SetReadOnlyRootfsInput,
+  ) {
+    await this.apps.setReadOnlyRootfs(user.userId, id, body.enabled, body.writablePaths);
     return { ok: true };
   }
 

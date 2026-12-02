@@ -2217,6 +2217,9 @@ export interface Application {
   shmSizeMb: number | null;
   cpuShares: number | null;
   cpusetCpus: string | null;
+  /** Read-only root filesystem with a tmpfs /tmp and these writable paths (classic apps). Absent from an older hub. */
+  readOnlyRootfs?: boolean;
+  writablePaths?: string[];
   gpus: string | null;
   deployTimeoutSec: number | null;
   dockerOptions: string | null;

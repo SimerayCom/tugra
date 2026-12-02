@@ -129,6 +129,9 @@ export interface AppSpec {
   shmSizeMb?: number | null;
   cpuShares?: number | null;
   cpusetCpus?: string | null;
+  /** Read-only root filesystem (`--read-only`) with a tmpfs `/tmp`, plus a tmpfs on each of `writablePaths`. Classic apps only. */
+  readOnlyRootfs?: boolean | null;
+  writablePaths?: string[] | null;
   /** docker `--gpus` value (e.g. "all", "1", "device=0,1"); requires the NVIDIA container runtime on the host. */
   gpus?: string | null;
   /** Swarm service replica count (only meaningful when deployed to a cluster). null = classic single container. */
@@ -343,6 +346,19 @@ export function dockerfileArgSteps(src: string, out: string, keys: string[]): st
     `( umask 077; awk ${shq(prog)} ${shq(src)} > ${shq(out)} )`,
     `echo ${shq(`TUGRA: declared ${safe.length} build argument(s) in every stage of the Dockerfile: ${safe.join(", ")}`)}`,
   ];
+}
+
+/** A writable path under a read-only root: absolute, plain characters, no `..`, not the root itself (DTO-checked too). */
+export const WRITABLE_PATH_RE = /^(?!.*(?:^|\/)\.\.(?:\/|$))\/[A-Za-z0-9._/-]{1,200}$/;
+
+/**
+ * `--read-only` and the tmpfs mounts that keep a hardened container working: `/tmp` always, and each of the app's writable paths
+ * (`mode=1777`, so a non-root user can write; `nosuid,nodev`). Empty when the option is off. Named volumes and binds stay writable.
+ */
+export function readOnlyRootfsArgs(app: Pick<AppSpec, "readOnlyRootfs" | "writablePaths">): string[] {
+  if (!app.readOnlyRootfs) return [];
+  const paths = ["/tmp", ...(app.writablePaths ?? []).filter((p) => WRITABLE_PATH_RE.test(p) && p !== "/tmp")];
+  return ["--read-only", ...[...new Set(paths)].map((p) => `--tmpfs ${shq(`${p}:rw,nosuid,nodev,mode=1777`)}`)];
 }
 
 /** Render one placement constraint to a docker swarm constraint expression (e.g. `node.hostname==web-1`). */
@@ -1675,6 +1691,7 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
   if (shm != null) limitArgs.push(`--shm-size ${shm}m`);
   // GPU passthrough — the value is validated at the DTO (all | count | device=…) and shell-quoted here.
   if (app.gpus) limitArgs.push(`--gpus ${shq(app.gpus)}`);
+  limitArgs.push(...readOnlyRootfsArgs(app));
   // Graceful-stop window baked into the container so a plain stop/restart/remove honours it. Bounded int.
   const stopT = boundedInt(app.stopGracePeriodSec, 1, 3600);
   if (stopT) limitArgs.push(`--stop-timeout ${stopT}`);

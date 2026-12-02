@@ -750,6 +750,18 @@ export type SetWatchPathsInput = z.infer<typeof SetWatchPathsSchema>;
 
 // Per-app push-to-deploy switch.
 export const SetAutoDeploySchema = z.object({ enabled: z.boolean() }).strict();
+
+/** A read-only root filesystem: the container writes only to /tmp, its volumes and these paths (each a tmpfs). */
+export const SetReadOnlyRootfsSchema = z
+  .object({
+    enabled: z.boolean(),
+    writablePaths: z
+      .array(z.string().max(200).regex(/^(?!.*(?:^|\/)\.\.(?:\/|$))\/[A-Za-z0-9._/-]{1,200}$/, "an absolute path of letters, digits, . _ - and /"))
+      .max(16)
+      .default([]),
+  })
+  .strict();
+export type SetReadOnlyRootfsInput = z.infer<typeof SetReadOnlyRootfsSchema>;
 export type SetAutoDeployInput = z.infer<typeof SetAutoDeploySchema>;
 
 // Per-app "image update available" check switch (IMAGE apps): off stops the scheduled probes for this app.

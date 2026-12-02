@@ -1907,6 +1907,9 @@ export const api = {
   checkImageUpdate(id: string) {
     return apiFetch<{ imageUpdate: ImageUpdate }>(`/apps/${id}/image-update-check`, { method: "POST" });
   },
+  setAppReadOnlyRootfs(id: string, enabled: boolean, writablePaths: string[]) {
+    return apiFetch<{ ok: true }>(`/apps/${id}/read-only-rootfs`, { method: "PUT", body: JSON.stringify({ enabled, writablePaths }) });
+  },
   setAppAutoDeploy(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/auto-deploy`, { method: "PUT", body: JSON.stringify({ enabled }) });
   },
