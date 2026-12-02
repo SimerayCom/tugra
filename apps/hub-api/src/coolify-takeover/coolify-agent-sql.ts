@@ -79,7 +79,7 @@ const GIT_APP = (name: string, table: string): SectionSpec => ({
  * per-event toggles: `<event>_<channel>_notifications` in Coolify 4.x, `<channel>_notifications_<event>` before) are read as they are; its token, webhook URL, key and password become `<column>_present` and travel only through
  * the sealed pipeline (class `notification`, opt-in).
  */
-const NOTIFY_AGENT = (name: string, table: string, plain: string[], prefix: string): SectionSpec => ({ name, table, plain: ["id", "team_id", ...plain], toggles: true, prefixes: [prefix], limit: 1000 });
+const NOTIFY_AGENT = (name: string, table: string, plain: string[], prefix: string, present: string[] = []): SectionSpec => ({ name, table, plain: ["id", "team_id", ...plain], toggles: true, prefixes: [prefix], ...(present.length ? { present } : {}), limit: 1000 });
 
 /** How many of Coolify's past deployments the read keeps (the newest): a history, so a cut is no gap in the plan. */
 export const DEPLOYMENT_HISTORY_CAP = 20_000;
@@ -89,9 +89,10 @@ export const HISTORY_SECTIONS: ReadonlySet<string> = new Set(["deployments"]);
 /** Sections the agent read adds to or replaces from the v1 list. Anything not replaced keeps its v1 definition. */
 const REPLACED: SectionSpec[] = [
   { name: "team_members", table: "team_user", plain: ["team_id", "user_id", "role"], limit: 5000 },
-  NOTIFY_AGENT("notify_email", "email_notification_settings", ["smtp_enabled", "resend_enabled", "use_instance_email_settings", "smtp_from_address", "smtp_from_name", "smtp_recipients", "smtp_host", "smtp_port", "smtp_encryption", "smtp_username"], "smtp_notifications_"),
+  // Coolify 4.x encrypts the addresses, host, user and recipients: only whether they hold something is read here, the values come sealed
+  NOTIFY_AGENT("notify_email", "email_notification_settings", ["smtp_enabled", "resend_enabled", "use_instance_email_settings", "smtp_port", "smtp_encryption"], "smtp_notifications_", ["smtp_from_address", "smtp_from_name", "smtp_recipients", "smtp_host", "smtp_username"]),
   NOTIFY_AGENT("notify_discord", "discord_notification_settings", ["discord_enabled"], "discord_notifications_"),
-  NOTIFY_AGENT("notify_telegram", "telegram_notification_settings", ["telegram_enabled", "telegram_chat_id"], "telegram_notifications_"),
+  NOTIFY_AGENT("notify_telegram", "telegram_notification_settings", ["telegram_enabled"], "telegram_notifications_", ["telegram_chat_id"]),
   NOTIFY_AGENT("notify_slack", "slack_notification_settings", ["slack_enabled"], "slack_notifications_"),
   NOTIFY_AGENT("notify_pushover", "pushover_notification_settings", ["pushover_enabled"], "pushover_notifications_"),
   NOTIFY_AGENT("notify_webhook", "webhook_notification_settings", ["webhook_enabled"], "webhook_notifications_"),

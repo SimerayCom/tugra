@@ -90,7 +90,14 @@ function withText(row: Record<string, unknown>, overlay: SecretOverlay, ref: str
 
 /** The notification channels of Coolify and the secret columns of each (the sealed class `notification`). */
 const NOTIFY_KINDS = { email: "notify_email", discord: "notify_discord", telegram: "notify_telegram", slack: "notify_slack", pushover: "notify_pushover", webhook: "notify_webhook" } as const;
-const NOTIFY_SECRET_FIELDS = ["smtp_password", "resend_api_key", "discord_webhook_url", "slack_webhook_url", "telegram_token", "pushover_user_key", "pushover_api_token", "webhook_url"] as const;
+const TELEGRAM_TOPIC_EVENTS = ["deployment_success", "deployment_failure", "status_change", "restart_limit_reached", "backup_success", "backup_failure", "scheduled_task_success", "scheduled_task_failure", "docker_cleanup_success", "docker_cleanup_failure", "server_disk_usage", "server_reachable", "server_unreachable", "server_patch", "traefik_outdated", "image_vulnerabilities"] as const;
+// Coolify 4.x encrypts the Telegram chat id and topic ids and the mail addresses, host, user and recipients as well as the tokens: all of them come
+// through the sealed read, never as the stored (encrypted) text
+const NOTIFY_SECRET_FIELDS: readonly string[] = [
+  "smtp_password", "resend_api_key", "discord_webhook_url", "slack_webhook_url", "telegram_token", "pushover_user_key", "pushover_api_token", "webhook_url",
+  "telegram_chat_id", ...TELEGRAM_TOPIC_EVENTS.map((e) => `telegram_notifications_${e}_thread_id`),
+  "smtp_from_address", "smtp_from_name", "smtp_recipients", "smtp_host", "smtp_username", "resend_from_address", "resend_from_name",
+];
 // `server` is matched so a server-level reference is never copied as text: it has no scope here, so the value stays unresolved
 const SHARED_REF_RE = /\{\{\s*(team|project|environment|server)\.([A-Za-z0-9_.-]{1,128})\s*\}\}/g;
 const REF_RE = /^[a-z0-9_]{1,20}:[A-Za-z0-9_-]{1,64}$/;
