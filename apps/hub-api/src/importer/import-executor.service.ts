@@ -173,6 +173,12 @@ const keyList = (keys: string[], cap: number): string => (keys.length > cap ? `$
  * Volume items are still recorded as skipped (they are declared on / restored with their owner). No secret
  * VALUES are ever stored on a task or returned.
  */
+/** Does the Tugra database answer to the source's own name (its network aliases hold it, case-insensitively)? */
+export function keepsSourceName(aliases: readonly string[] | null | undefined, oldHost: string): boolean {
+  const want = oldHost.trim().toLowerCase();
+  return want.length > 0 && (aliases ?? []).some((a) => a.trim().toLowerCase() === want);
+}
+
 @Injectable()
 export class ImportExecutorService {
   private readonly logger = new Logger(ImportExecutorService.name);
@@ -2073,7 +2079,7 @@ export class ImportExecutorService {
       : [];
     const appRowById = new Map(appRows.map((r) => [r.id, r]));
     const dbRowIds = op.tasks.filter((t) => t.status === "DONE" && t.resourceType === "database" && !!t.resourceId).map((t) => t.resourceId as string);
-    const dbRows = dbRowIds.length ? await this.prisma.database.findMany({ where: { id: { in: dbRowIds } }, select: { id: true, serverId: true, status: true, ssl: true } }) : [];
+    const dbRows = dbRowIds.length ? await this.prisma.database.findMany({ where: { id: { in: dbRowIds } }, select: { id: true, serverId: true, status: true, ssl: true, networkAliases: true } }) : [];
     const dbRowById = new Map(dbRows.map((r) => [r.id, r]));
 
     // DONE database destinations → their Tugra connection facts (writer view decrypts the creds). A DB we
@@ -2143,7 +2149,10 @@ export class ImportExecutorService {
         engine: dv.engine,
         mode: carriedLogin || preserve ? "preserve" : "rotate",
         oldHost,
-        newHost: dv.internalHost!,
+        // In place the database container keeps the name the source gave it (a Coolify uuid) as an alias on the same network, so the app's own
+        // value already reaches it: it is left exactly as it was. A `tugra_db_<id>` name has underscores, which a strict host check (AdonisJS
+        // env validation, a JDBC URL) refuses, so rewriting a value that already works could only break the app.
+        newHost: meta.inPlace === true && keepsSourceName(dbRowById.get(dv.id)?.networkAliases, oldHost) ? oldHost : dv.internalHost!,
         newPort: dv.port,
         newUser: dv.username ?? "",
         newPassword: dv.password ?? "",

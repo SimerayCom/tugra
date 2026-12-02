@@ -667,9 +667,13 @@ export function remapEnv(env: Record<string, string>, ctx: RemapContext): RemapR
     }
   }
 
+  // a database that keeps the source's host (in place, it still answers to that name) changes nothing a variable already holds: no change at all
+  const keptHost = new Set(ctx.dbs.filter((d) => d.newHost === d.oldHost).map((d) => d.itemRef));
+  const noop = (c: RemapChange): boolean => c.target.kind === "database" && keptHost.has(c.target.itemRef) && env[c.key] === c.newValue;
+  const same = changes.filter(noop).map((c) => c.key);
   return {
-    changes,
-    unchanged,
+    changes: changes.filter((c) => !noop(c)),
+    unchanged: [...unchanged, ...same.filter((k) => !unchanged.includes(k))],
     needsManual,
     ...(serviceLinks.length ? { serviceLinks } : {}),
     ...(tlsNeeded.size ? { tlsNeeded: [...tlsNeeded].sort() } : {}),

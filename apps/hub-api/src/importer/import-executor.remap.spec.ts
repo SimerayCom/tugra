@@ -18,6 +18,7 @@ function harness(opts: {
   serverDbEngines?: string[]; // engines of the DBs on the server (exposure disclosure); default one POSTGRES
   setDbNetworkFailIds?: string[]; // appIds whose setDbNetwork rejects (link-failure path)
   dbTaskResult?: Record<string, unknown>; // the database task's result flags (credentialsCarried, ...)
+  dbAliases?: string[]; // the Tugra database row's network aliases
 } = {}) {
   const appList = opts.apps ?? [{ id: "app-1", itemRef: `app:_:${APPUUID}`, name: "web", env: opts.env ?? { DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb` } }];
   const op = {
@@ -89,7 +90,9 @@ function harness(opts: {
       ),
     },
     database: {
-      findMany: jest.fn().mockResolvedValue((opts.serverDbEngines ?? ["POSTGRES"]).map((engine) => ({ engine }))),
+      findMany: jest.fn().mockImplementation((args?: { where?: { id?: unknown } }) =>
+        Promise.resolve(args?.where?.id ? [{ id: "db-1", serverId: "srv-1", status: "RUNNING", ssl: false, networkAliases: opts.dbAliases ?? [] }] : (opts.serverDbEngines ?? ["POSTGRES"]).map((engine) => ({ engine }))),
+      ),
     },
   };
   const access = {
@@ -536,6 +539,18 @@ describe("a database created with the login it HAS at the source is only ever mo
     // the database's own login is not a second role
     const own = await harness({ env: { DATABASE_URL: `postgres://tugra:NEWpw@${UUID}:5432/appdb` }, dbTaskResult: { credentialsCarried: true } }).svc.remapEnvPlan("user-1", "op-1");
     expect(own.apps[0].needsManual).toEqual([]);
+  });
+
+  it("in place, a database that still answers to the source's name keeps the app's host as it is (a tugra_db_ name would fail a strict host check)", async () => {
+    const env = { DB_HOST: UUID, DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb` };
+    const inPlace = await harness({ env, dbAliases: [UUID], dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(inPlace.apps[0].changes).toEqual([]);
+    // without the alias the host moves to the Tugra container as before
+    const moved = await harness({ env, dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(moved.apps[0].changes.length).toBeGreaterThan(0);
+    // and a copy (not in place) always moves it
+    const copy = await harness({ env, dbAliases: [UUID], dbTaskResult: { credentialsCarried: true } }).svc.remapEnvPlan("user-1", "op-1");
+    expect(copy.apps[0].changes.length).toBeGreaterThan(0);
   });
 
   it("repairs a run that is already past REMAP_ENV: the record gets the data's login, the remap is taken back and applied again host-only, the apps hold their own credentials", async () => {
