@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.59] - 2026-12-02
+
+- **Coolify's notification events come across.** Coolify 4.x names each alert switch `<event>_<channel>_notifications`; the import now reads them, so a Telegram (or Discord, Slack, email, webhook, Pushover) channel arrives with the same events and topics instead of none.
+- **A large Postgres database is counted during a takeover.** The row count before and after a takeover no longer stops at the database's own statement timeout.
+
 ## [0.1.0-beta.58] - 2026-12-02
 
 - **A Coolify service is taken over with the domains its proxy serves.** A service such as MinIO keeps its domains in its containers' proxy labels while its own Coolify row is empty; the takeover now reads them (each host with its port) and gives Tugra's copy the same, or leaves the service out when a route cannot be served the same way. A give-back puts the copy's domains back.
