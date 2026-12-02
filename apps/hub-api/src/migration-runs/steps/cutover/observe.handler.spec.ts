@@ -1,6 +1,6 @@
 import { H, makeRig, zoneRec, type Rig, type RigOpts } from "./testing/cutover-rig";
 import { Logger } from "@nestjs/common";
-import { OBSERVE_CHECK_EVERY_MS, hostHealthy } from "./observe.handler";
+import { OBSERVE_CHECK_EVERY_MS, erroringHosts, hostHealthy } from "./observe.handler";
 
 beforeEach(() => jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined));
 afterEach(() => {
@@ -80,6 +80,28 @@ describe("OBSERVE", () => {
     rig.driver.advance(OBSERVE_CHECK_EVERY_MS);
     const r = await rig.driver.tick(rig.handlers.obs, "timer");
     expect(r.fail).toEqual({ code: "observe.crash-detected", params: { events: 1 }, retryable: true });
+  });
+
+  it("a host whose users get server errors through the window fails the step by name, although its health probe passes (an app that lost its database)", async () => {
+    const rig = await afterCutover();
+    await rig.driver.tick(rig.handlers.obs);
+    const at = new Date(rig.driver.now.getTime() + 1000);
+    rig.world.answers.push({ host: H(1), requests: 100, s5xx: 3, ts: at }); // a few errors: normal
+    rig.world.answers.push({ host: "other.example.com", requests: 100, s5xx: 100, ts: at }); // not this run's host
+    rig.driver.advance(OBSERVE_CHECK_EVERY_MS);
+    expect((await rig.driver.tick(rig.handlers.obs, "timer")).status).toBe("WAITING_TIMER");
+    rig.world.answers.push({ host: H(2), requests: 40, s5xx: 30, ts: new Date(rig.driver.now.getTime() + 1000) });
+    rig.driver.advance(OBSERVE_CHECK_EVERY_MS);
+    const r = await rig.driver.tick(rig.handlers.obs, "timer");
+    expect(r.fail).toMatchObject({ code: "observe.app-errors", retryable: true });
+    expect(JSON.stringify(r.fail!.params)).toContain(H(2));
+    expect(JSON.stringify(r.fail!.params)).not.toContain(H(1));
+  });
+
+  it("errors before the window opened do not count", async () => {
+    const rig = await afterCutover();
+    rig.world.answers.push({ host: H(1), requests: 100, s5xx: 100, ts: new Date(rig.driver.now.getTime() - 60_000) });
+    expect((await observe(rig)).status).toBe("PASSED");
   });
 
   it("a crash of a compose app's service container (tugra_<appId>-<service>-<n>) counts like the app's own", async () => {
@@ -173,5 +195,19 @@ describe("hostHealthy", () => {
     expect(hostHealthy({ ...(base as object), dnsObserved: "source" } as never)).toBe(false);
     expect(hostHealthy({ ...(base as object), dnsObserved: "proxied" } as never)).toBe(true);
     expect(hostHealthy({ ...(base as object), state: "SWITCHED" } as never)).toBe(false);
+  });
+});
+
+describe("erroringHosts", () => {
+  it("needs enough answers and a quarter or more of them server errors; an excused host is left out", () => {
+    const rows = [
+      { host: "a", requests: 19, s5xx: 19 }, // too few to say anything
+      { host: "b", requests: 20, s5xx: 5 }, // exactly a quarter
+      { host: "c", requests: 100, s5xx: 24 },
+      { host: "d", requests: 50, s5xx: 50 },
+    ];
+    expect(erroringHosts(rows)).toEqual(["b", "d"]);
+    expect(erroringHosts(rows, ["d"])).toEqual(["b"]);
+    expect(erroringHosts([])).toEqual([]);
   });
 });

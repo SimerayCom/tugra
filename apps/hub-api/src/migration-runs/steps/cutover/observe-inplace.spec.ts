@@ -55,6 +55,27 @@ describe("OBSERVE of an in-place run", () => {
     expect(t.h.postGate(ctx, obs).checks.find((c) => c.id === "observe.hosts")?.status).toBe("fail");
   });
 
+  it("the DeclareAll case: every probe answers, but the API's users get 5xx because it cannot reach its database: fails with the host named", async () => {
+    const t = build({});
+    (t.world as Record<string, unknown>).proxyAnswersSince = jest.fn(async (_s: string, hosts: readonly string[]) => (hosts.includes("api.example.com") ? [{ host: "api.example.com", requests: 300, s5xx: 290 }, { host: "app.example.com", requests: 300, s5xx: 2 }] : []));
+    const { ctx } = t.harness();
+    const obs = await t.h.observe(ctx);
+    expect(obs.erroring).toEqual(["api.example.com"]);
+    await expect(t.h.act(ctx, obs)).rejects.toMatchObject({ code: "observe.app-errors", retryable: true, params: { hosts: ["api.example.com"] } });
+    expect(t.h.postGate(ctx, obs).checks.find((c) => c.id === "observe.app-errors")?.status).toBe("fail");
+  });
+
+  it("answers that cannot be read are no verdict: the window goes on", async () => {
+    const t = build({});
+    (t.world as Record<string, unknown>).proxyAnswersSince = jest.fn(async () => {
+      throw new Error("db down");
+    });
+    const { ctx } = t.harness();
+    const obs = await t.h.observe(ctx);
+    expect(obs.erroring).toBeNull();
+    await expect(t.h.act(ctx, obs)).resolves.toMatchObject({ outcome: "wait" });
+  });
+
   it("a Traefik 404 (no router for the host) fails, an app's own 404 passes", async () => {
     const t = build({ "web.example.com": { status: 404, traefik404: true }, "api.example.com": { status: 404, traefik404: false } });
     const { ctx } = t.harness();

@@ -295,6 +295,19 @@ export class FakeWorld {
       return true;
     });
   }
+  /** Per-host proxy answers since a time (requests, 5xx), as the traffic metrics would report them. */
+  answers: Array<{ host: string; requests: number; s5xx: number; ts: Date }> = [];
+  async proxyAnswersSince(_serverId: string, hosts: readonly string[], since: Date): Promise<Array<{ host: string; requests: number; s5xx: number }>> {
+    const by = new Map<string, { host: string; requests: number; s5xx: number }>();
+    for (const a of this.answers) {
+      if (!hosts.includes(a.host) || a.ts < since) continue;
+      const cur = by.get(a.host) ?? { host: a.host, requests: 0, s5xx: 0 };
+      cur.requests += a.requests;
+      cur.s5xx += a.s5xx;
+      by.set(a.host, cur);
+    }
+    return [...by.values()];
+  }
   async crashEventsSince(_serverId: string, names: readonly string[], since: Date): Promise<number> {
     return this.crashes.filter((c) => names.some((n) => c.name === n || c.name.startsWith(`${n}-`)) && c.ts >= since).length;
   }

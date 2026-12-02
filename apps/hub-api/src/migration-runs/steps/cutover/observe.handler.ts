@@ -45,6 +45,31 @@ export interface ObserveObs extends Observation {
   workers: WorkerVerify | null;
   /** Hosts that do not answer healthily but whose app was already unhealthy at the source (R52): reported, never failed. */
   excused: string[];
+  /** Hosts whose users got server errors through the window (see {@link erroringHosts}); null before the window opens or when the answers could not be read. */
+  erroring: string[] | null;
+}
+
+/** At least this many answers in the window before a host's error share says anything (a handful of requests is noise). */
+export const OBSERVE_ERRORS_MIN_REQUESTS = 20;
+/** A host whose proxy answered at least this share of its requests with a server error (5xx) in the window is failing for its users. */
+export const OBSERVE_ERRORS_MAX_SHARE = 0.25;
+
+/**
+ * The hosts whose users get server errors: through the window, at least {@link OBSERVE_ERRORS_MIN_REQUESTS} answers and at least
+ * {@link OBSERVE_ERRORS_MAX_SHARE} of them 5xx. A host excused because its app was already unhealthy at the source is left out. This is what a
+ * probe of `/` does not see: an app whose health page answers while every request that needs its database fails.
+ */
+export function erroringHosts(rows: ReadonlyArray<{ host: string; requests: number; s5xx: number }>, excused: readonly string[] = []): string[] {
+  const skip = new Set(excused);
+  return rows
+    .filter((r) => !skip.has(r.host) && r.requests >= OBSERVE_ERRORS_MIN_REQUESTS && r.s5xx >= r.requests * OBSERVE_ERRORS_MAX_SHARE)
+    .map((r) => r.host)
+    .sort();
+}
+
+/** The hosts the window watches: the run's cutover rows (a move to another box), or the hosts the swap probe checks (a same-host switch). */
+function watchedHosts(topology: RunSnapshot["topology"], entries: readonly Entry[], swapVerify: SwapVerify | null): string[] {
+  return topology === "two-box" ? entries.filter((e) => e.state === "VERIFIED").map((e) => e.hostname) : Object.keys(swapVerify ?? {});
 }
 
 /** A VERIFIED host that still answers through the target with a valid certificate and a router (`needsDeploy` is the cutover probe's "router gone / unreachable" flag). */
@@ -108,6 +133,15 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     return excuseSwapVerify(verify, run.sourceBaseline, owner, owner.map((o) => ({ appId: o.applicationId, itemRef: o.applicationId })));
   }
 
+  /** The watched hosts whose users get server errors since the window opened; null when the answers could not be read (never a pass or a fail). */
+  private async erroring(serverId: string, hosts: readonly string[], since: Date, excused: readonly string[]): Promise<string[] | null> {
+    try {
+      return erroringHosts(await this.world.proxyAnswersSince(serverId, hosts, since), excused);
+    } catch {
+      return null;
+    }
+  }
+
   applicable(run: RunSnapshot): boolean {
     return run.options.observeMinutes > 0;
   }
@@ -120,7 +154,7 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     const run = ctx.run;
     const opId = run.opId;
     const startedAt = compDate(ctx.step.compensation, "observeStartedAt");
-    const base: ObserveObs = { opId, topology: run.topology, entries: [], startedAt, crashes: 0, baselineExcluded: 0, swap: null, swapVerify: null, workers: null, excused: [] };
+    const base: ObserveObs = { opId, topology: run.topology, entries: [], startedAt, crashes: 0, baselineExcluded: 0, swap: null, swapVerify: null, workers: null, excused: [], erroring: null };
     if (!opId) return base;
     const view = await this.cutover.view(ctx.actor.userId, opId);
     const obs: ObserveObs = { ...base, entries: view.entries };
@@ -136,6 +170,7 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
       if (startedAt && facts && obs.swap?.state === "LIVE") obs.swapVerify = await this.probeSwap(ctx, facts, view.entries, () => this.world.opApps(opId));
     }
     obs.excused = run.topology === "two-box" ? [...excusedBoxHosts(view.entries)] : excusedSwapHosts(obs.swapVerify);
+    if (startedAt) obs.erroring = await this.erroring(run.targetServerId, watchedHosts(run.topology, view.entries, obs.swapVerify), startedAt, obs.excused);
     return obs;
   }
 
@@ -196,6 +231,9 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
     if (crashes > 0) throw new StepFailure("observe.crash-detected", { events: crashes }, true);
     const bad = run.topology === "two-box" ? entries.filter((e) => e.state !== "BLOCKED" && e.state !== "EXCLUDED" && e.state !== "ROLLED_BACK" && !hostHealthy(e)).map((e) => e.hostname) : Object.entries(swapVerify ?? {}).filter(([, v]) => !v.ok).map(([h]) => h);
     if (bad.length > 0) throw new StepFailure("observe.host-unhealthy", { hosts: capHosts(bad) }, true);
+    // an app can answer its health page and still fail every request that needs its database: its users' errors are watched too
+    const errs = await this.erroring(run.targetServerId, watchedHosts(run.topology, entries, swapVerify), startedAt, run.topology === "two-box" ? [...excusedBoxHosts(entries)] : excusedSwapHosts(swapVerify));
+    if (errs && errs.length > 0) throw new StepFailure("observe.app-errors", { hosts: capHosts(errs) }, true);
 
     if (now >= windowEnd) {
       if (workers && workers.starting.length === 0) return { outcome: "done" };
@@ -221,6 +259,7 @@ export class ObserveHandler extends CutoverStepBase implements StepHandler<Obser
       const unknown = obs.swap?.state === "LIVE" && obs.swapVerify === null;
       checks.push(chk("observe.hosts", unknown ? "unknown" : bad.length === 0 ? "pass" : "fail", "observe.host-unhealthy", { params: { hosts: capHosts(bad.map(([h]) => h)) }, evidence: "hub-verified" }));
     }
+    if (obs.erroring && obs.erroring.length > 0) checks.push(chk("observe.app-errors", "fail", "observe.app-errors", { params: { hosts: capHosts(obs.erroring) }, evidence: "hub-verified" }));
     if (obs.excused.length) checks.push(chk("observe.hosts-pre-existing", "warn", "observe.host-pre-existing", { params: { hosts: capHosts(obs.excused) }, evidence: "source-api-reported" }));
     if (obs.workers) {
       const w = obs.workers;

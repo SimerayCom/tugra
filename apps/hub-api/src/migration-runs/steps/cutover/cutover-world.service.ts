@@ -331,6 +331,16 @@ export class CutoverWorld {
   }
 
   /**
+   * The answers the target's proxy counted per host since `since` (the traffic metrics the agent reports by the minute): requests and server
+   * errors (5xx). A host with no traffic, or a server whose traffic is not reported, is simply absent.
+   */
+  async proxyAnswersSince(serverId: string, hosts: readonly string[], since: Date): Promise<Array<{ host: string; requests: number; s5xx: number }>> {
+    if (hosts.length === 0) return [];
+    const rows = await this.prisma.trafficMetric.groupBy({ by: ["domain"], where: { serverId, domain: { in: [...hosts] }, bucket: { gte: since } }, _sum: { requests: true, s5xx: true } });
+    return rows.map((r) => ({ host: r.domain, requests: r._sum.requests ?? 0, s5xx: r._sum.s5xx ?? 0 }));
+  }
+
+  /**
    * The OTHER real runs of the same source, for the "Coolify host goes last" rule (R67/R70): `live` still move production or can
    * (anything not settled, a FAILED run included, since a retry resumes it); `undecommissioned` finished as takeovers whose own
    * source hosts have not been stopped yet. Counts only: another team's run is never named.
