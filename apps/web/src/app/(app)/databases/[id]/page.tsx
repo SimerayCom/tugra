@@ -1,5 +1,6 @@
 "use client";
 
+import { usableDestinations } from "../../../../lib/destinations";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Trash2, LayoutDashboard, ScrollText, Activity, DatabaseBackup, Settings2, Rocket, RotateCw, Play, Square, Terminal, Pencil, Copy, X, Database as DatabaseIcon, CloudUpload } from "lucide-react";
@@ -469,7 +470,7 @@ export default function DatabaseDetailPage() {
             onRetention={setRetention}
             destinationId={destinationId}
             onDestination={setDestinationId}
-            destinations={destinations}
+            destinations={usableDestinations(destinations, db.teamId)}
             usage={usage ? [usage] : undefined}
             onSave={() => saveSchedule.mutate()}
             saving={saveSchedule.isPending}

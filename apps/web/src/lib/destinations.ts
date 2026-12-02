@@ -10,3 +10,8 @@ export function destSummary(d: BackupDestination): string {
   const path = [d.s3Bucket, d.s3Prefix].filter(Boolean).join("/");
   return `${path}${d.encryptionEnabled ? " · encrypted" : ""}`;
 }
+
+/** The destinations a resource of `teamId` may back up to: its own team's, and those of a team the user manages (canWrite). */
+export function usableDestinations(all: readonly BackupDestination[], teamId: string | undefined): BackupDestination[] {
+  return all.filter((d) => d.teamId === teamId || d.canWrite);
+}

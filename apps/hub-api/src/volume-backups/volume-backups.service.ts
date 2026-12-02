@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { Application, VolumeBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { assertDestinationUsable } from "../destinations/destination-use";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { loadProjectCtx } from "../common/resource-project";
@@ -283,12 +284,9 @@ export class VolumeBackupsService {
 
   async setSchedule(userId: string, appId: string, cfg: VolumeBackupConfigInput): Promise<Application> {
     const cur = await this.requireWrite(userId, appId);
-    // The destination must belong to the app's team (a foreign destination id would store this team's data in
-    // another team's bucket).
-    if (cfg.destinationId) {
-      const dest = await this.prisma.backupDestination.findFirst({ where: { id: cfg.destinationId, teamId: cur.teamId }, select: { id: true } });
-      if (!dest) throw new BadRequestException("backup destination not found in this team");
-    }
+    // The destination must be the app's team's, or one of a team the caller manages (a foreign destination id alone would store
+    // this team's data in another team's bucket).
+    if (cfg.destinationId) await assertDestinationUsable(this.prisma, this.access, userId, cfg.destinationId, cur.teamId);
     // cron / retentionDays / maxSizeGb: absent leaves the stored value, null clears it. intervalHours keeps its
     // historical "absent = cleared" semantics. A cron wins over the interval.
     const cron = cfg.cron !== undefined ? cfg.cron : cur.volumeBackupCron;

@@ -23,6 +23,7 @@ import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import { BackupAlertsService } from "./backup-alerts.service";
 import { planTargets } from "../bulk/bulk.service";
+import { assertDestinationUsable } from "../destinations/destination-use";
 import { GIB, planRetention } from "./retention";
 import type { BackupConfigInput, BaseBackupConfigInput, ImportFromUrlInput, VerifyConfigInput } from "./dto";
 
@@ -339,6 +340,8 @@ export class BackupsService {
     if (cfg.enabled && !supportsBackup(existing.engine as DbEngine)) {
       throw new BadRequestException(`scheduled backups are not supported for ${existing.engine} yet`);
     }
+    // The destination must be the database's team's, or one of a team the caller manages (never another team's bucket by id alone).
+    if (cfg.destinationId) await assertDestinationUsable(this.prisma, this.access, userId, cfg.destinationId, existing.teamId);
     const db = await this.apply(dbId, cfg);
     await this.audit.log({ actor: userId, action: "database.backup.schedule", target: dbId });
     return db;

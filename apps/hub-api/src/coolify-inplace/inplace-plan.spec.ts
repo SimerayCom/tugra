@@ -24,6 +24,14 @@ describe("judgeProbe", () => {
     expect(judgeProbe(probe(200), probe(404))).toEqual({ ok: false, reason: "status_differs" });
     expect(judgeProbe(probe(301), probe(200))).toEqual({ ok: false, reason: "status_differs" });
   });
+  it("a redirect to the same place passes whatever its code; another target or a missing target does not", () => {
+    const r = (status: number, location: string | null): ProbeResult => ({ ...probe(status), location });
+    expect(judgeProbe(r(302, "https://example.com/"), r(301, "https://example.com/"))).toEqual({ ok: true, reason: "same_redirect" });
+    expect(judgeProbe(r(302, "https://example.com/"), r(308, "https://example.com/"))).toEqual({ ok: true, reason: "same_redirect" });
+    expect(judgeProbe(r(302, "https://example.com/"), r(301, "https://www.example.com/"))).toEqual({ ok: false, reason: "status_differs" });
+    expect(judgeProbe(r(302, null), r(301, null))).toEqual({ ok: false, reason: "status_differs" });
+    expect(judgeProbe(r(302, "https://example.com/"), r(200, null))).toEqual({ ok: false, reason: "status_differs" });
+  });
   it("a redirect that Coolify also served passes", () => {
     expect(judgeProbe(probe(301, H("a")), probe(301, H("a")))).toEqual({ ok: true, reason: "ok" });
   });

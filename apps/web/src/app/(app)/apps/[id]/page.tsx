@@ -340,7 +340,7 @@ export default function AppDetailPage() {
     volumes: () => <VolumesCard id={id} volumes={appData.volumes} />,
     hostMounts: () => <HostMountsCard id={id} hostMounts={appData.hostMounts} />,
     volumeBackups: () => (
-      <VolumeBackupsCard id={id} volumes={appData.volumes} />
+      <VolumeBackupsCard id={id} volumes={appData.volumes} teamId={appData.teamId} />
     ),
     configMounts: () => <ConfigMountsCard id={id} onDeploy={() => onDeploy()} />,
     healthCheck: () => (

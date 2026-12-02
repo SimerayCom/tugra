@@ -14,7 +14,7 @@ import { BaseBackupRunnerService } from "./base-backup-runner.service";
 function make(row: { pitrEnabled: boolean; backupDestinationId: string | null }) {
   const db = { id: "db1", teamId: "t1", engine: "POSTGRES", ...row };
   const update = jest.fn().mockResolvedValue({ ...db, backupEnabled: true, backupCron: null, backupIntervalHours: 24 });
-  const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update } } as unknown as PrismaService;
+  const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db), update }, backupDestination: { findUnique: jest.fn().mockResolvedValue({ teamId: "t1" }) } } as unknown as PrismaService;
   const svc = new BackupsService(
     prisma,
     { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService,

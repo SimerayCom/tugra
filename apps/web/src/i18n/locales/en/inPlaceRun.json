@@ -64,6 +64,7 @@
   "reason": {
     "ok": "The two answer the same.",
     "status_only": "The two answer the same status; the page content was not compared.",
+    "same_redirect": "Both send visitors to the same address; only the redirect code differs.",
     "preexisting": "Coolify's copy already answered like this before the move.",
     "unreachable": "Tugra's copy could not be reached.",
     "server_error": "Tugra's copy answers with an error.",

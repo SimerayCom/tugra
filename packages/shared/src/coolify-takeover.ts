@@ -406,7 +406,7 @@ export interface TakeoverMemberView {
 }
 
 /** Why a domain's test through Tugra's dark proxy did not pass (or passed with a note). `not_ready`: the app's container never came up. */
-export const TAKEOVER_CHECK_REASONS = ["ok", "status_only", "preexisting", "unreachable", "server_error", "status_differs", "content_differs", "no_answer", "not_ready"] as const;
+export const TAKEOVER_CHECK_REASONS = ["ok", "status_only", "same_redirect", "preexisting", "unreachable", "server_error", "status_differs", "content_differs", "no_answer", "not_ready"] as const;
 export type TakeoverCheckReason = (typeof TAKEOVER_CHECK_REASONS)[number];
 
 /** What one side answered for a domain: the status (null = no answer), the size of the body in bytes and, for a redirect, where to (no query string, no secrets). */

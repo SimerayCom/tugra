@@ -38,6 +38,7 @@ function make(opts: { app?: Partial<typeof app0>; dest?: unknown; policies?: unk
     requirePermission: opts.permThrows ? jest.fn().mockRejectedValue(new ForbiddenException("nope")) : jest.fn().mockResolvedValue(undefined),
     teamRole: jest.fn().mockResolvedValue("OWNER"),
     requireResourceAccess: jest.fn().mockResolvedValue(undefined),
+    membershipPermissions: jest.fn().mockResolvedValue(null),
   } as unknown as TeamAccessService;
   const scheduler = {
     schedule: jest.fn().mockResolvedValue(undefined),
@@ -100,10 +101,10 @@ describe("VolumeBackupsService.setSchedule — cron + retention", () => {
   });
 
   it("rejects a destination that is not in the app's team", async () => {
-    const t = make({ dest: null });
+    const t = make({ dest: { teamId: "other" } });
     await expect(t.service.setSchedule("u1", "a1", { enabled: false, destinationId: "foreign" })).rejects.toBeInstanceOf(BadRequestException);
-    expect((t.prisma.backupDestination.findFirst as jest.Mock).mock.calls[0][0].where).toEqual({ id: "foreign", teamId: "t1" });
-    const ok = make({ dest: { id: "d1" } });
+    expect((t.prisma.backupDestination.findUnique as jest.Mock).mock.calls[0][0].where).toEqual({ id: "foreign" });
+    const ok = make({ dest: { teamId: "t1" } });
     await ok.service.setSchedule("u1", "a1", { enabled: false, destinationId: "d1" });
     expect(ok.update.mock.calls[0][0].data.volumeBackupDestinationId).toBe("d1");
   });

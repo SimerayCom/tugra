@@ -243,6 +243,9 @@ export const checkOf = (reason: CheckReason, coolify: ProbeResult | undefined, t
  * (`status_only`). When the host could not hash, only the status is compared as well. An app that was already failing at Coolify passes
  * when it fails the same way (`preexisting`): the takeover does not make it worse, and it does not hide that it was broken.
  */
+const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+const isRedirect = (status: number | null): boolean => status !== null && REDIRECT_CODES.has(status);
+
 export function judgeProbe(baseline: ProbeResult | undefined, candidate: ProbeResult | undefined): CheckVerdict {
   if (!candidate) return { ok: false, reason: "no_answer" };
   if (candidate.status === null) return { ok: false, reason: "unreachable" };
@@ -253,7 +256,11 @@ export function judgeProbe(baseline: ProbeResult | undefined, candidate: ProbeRe
     return candidate.status >= 500 ? { ok: false, reason: "server_error" } : { ok: true, reason: "ok" };
   }
   if (candidate.status >= 500) return { ok: false, reason: "server_error" };
-  if (candidate.status !== b.status) return { ok: false, reason: "status_differs" };
+  if (candidate.status !== b.status) {
+    // A redirect to the same place is the same answer whatever its code: Coolify's www/bare redirect is a 302, Tugra's a 301/308.
+    if (isRedirect(b.status) && isRedirect(candidate.status) && !!b.location && b.location === candidate.location) return { ok: true, reason: "same_redirect" };
+    return { ok: false, reason: "status_differs" };
+  }
   const stable = b.hash !== null && b.hash === b.hash2;
   if (!stable || candidate.hash === null) return { ok: true, reason: "status_only" };
   return candidate.hash === b.hash ? { ok: true, reason: "ok" } : { ok: false, reason: "content_differs" };

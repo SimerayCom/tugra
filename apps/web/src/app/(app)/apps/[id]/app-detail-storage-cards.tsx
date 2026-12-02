@@ -1,5 +1,6 @@
 "use client";
 
+import { usableDestinations } from "../../../../lib/destinations";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
@@ -111,7 +112,7 @@ export function HostMountsCard({ id, hostMounts }: { id: string; hostMounts: Hos
   );
 }
 
-export function VolumeBackupsCard({ id, volumes }: { id: string; volumes: AppVolume[] }) {
+export function VolumeBackupsCard({ id, volumes, teamId }: { id: string; volumes: AppVolume[]; teamId?: string }) {
   const t = useT();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -263,7 +264,7 @@ export function VolumeBackupsCard({ id, volumes }: { id: string; volumes: AppVol
         onRetention={setRetention}
         destinationId={dest}
         onDestination={setDest}
-        destinations={destinations}
+        destinations={usableDestinations(destinations, teamId)}
         usage={cfg?.usage}
         minGapHours={1}
         onSave={() => save.mutate()}

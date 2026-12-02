@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { destSummary, destTypeLabel } from "./destinations";
+import { destSummary, destTypeLabel, usableDestinations } from "./destinations";
 import type { BackupDestination } from "./types";
 
 const base: BackupDestination = {
@@ -19,5 +19,13 @@ describe("destination helpers", () => {
     expect(destSummary(base)).toBe("my-bucket/tugra");
     expect(destSummary({ ...base, encryptionEnabled: true })).toBe("my-bucket/tugra · encrypted");
     expect(destSummary({ ...base, type: "LOCAL" })).toBe("Local disk");
+  });
+});
+
+describe("usableDestinations", () => {
+  const d = (id: string, teamId: string, canWrite: boolean) => ({ id, teamId, canWrite }) as unknown as BackupDestination;
+  it("keeps the resource's team and the teams the user manages, drops the rest", () => {
+    const all = [d("own", "A", false), d("managed", "B", true), d("other", "C", false)];
+    expect(usableDestinations(all, "A").map((x) => x.id)).toEqual(["own", "managed"]);
   });
 });
