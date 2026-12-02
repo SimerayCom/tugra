@@ -40,9 +40,9 @@ describe("AuditService.list filters", () => {
     } as unknown as PrismaService);
     await svc.list("u1", undefined, undefined, { action: "app.deploy", to: new Date("2026-10-10") });
     const where = find.mock.calls[0][0].where;
-    expect(where.actor).toEqual({ in: ["u1"] });
-    expect(where.action).toBe("app.deploy");
-    expect(where.createdAt).toMatchObject({ lte: expect.any(Date) });
+    expect(where.AND[0]).toEqual({ actor: "u1" });
+    expect(where.AND[1].action).toBe("app.deploy");
+    expect(where.AND[1].createdAt).toMatchObject({ lte: expect.any(Date) });
   });
 });
 
@@ -64,6 +64,17 @@ describe("AuditService.listForTarget", () => {
   });
 });
 
+/** The team's resources the admin's view is narrowed to (one server, one app). */
+function teamModels() {
+  const none = { findMany: jest.fn().mockResolvedValue([]) };
+  return {
+    server: { findMany: jest.fn().mockResolvedValue([{ id: "srv1" }]) },
+    application: { findMany: jest.fn().mockResolvedValue([{ id: "app1" }]) },
+    database: none, project: none, monitor: none, notificationChannel: none, backupDestination: none, gitSource: none,
+    dnsCredential: none, registry: none, cloudCredential: none, statusPage: none, cluster: none, environment: none,
+  };
+}
+
 describe("AuditService.list", () => {
   it("non-admins only see their own actions", async () => {
     const auditFind = jest.fn().mockResolvedValue([
@@ -76,7 +87,7 @@ describe("AuditService.list", () => {
     } as unknown as PrismaService);
 
     const { entries } = await svc.list("u1", "t1");
-    expect(auditFind.mock.calls[0][0].where).toEqual({ actor: { in: ["u1"] } });
+    expect(auditFind.mock.calls[0][0].where).toEqual({ AND: [{ actor: "u1" }, {}] });
     expect(entries[0].actor).toBe("me@x.io"); // resolved to email
   });
 
@@ -94,7 +105,7 @@ describe("AuditService.list", () => {
     expect(JSON.stringify(entries[0])).not.toContain("SECRET");
   });
 
-  it("team admins see every member's actions", async () => {
+  it("team admins see the other members' actions on this team only (never what a shared member did in another team), and all of their own", async () => {
     const membershipFind = jest
       .fn()
       .mockResolvedValueOnce([{ teamId: "t1", userId: "u1", role: Role.OWNER }]) // caller's memberships
@@ -104,12 +115,13 @@ describe("AuditService.list", () => {
     ]);
     const svc = make({
       membership: { findMany: membershipFind },
+      ...teamModels(),
       auditLog: { findMany: auditFind },
       user: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService);
 
     const { entries } = await svc.list("u1", "t1");
-    expect(auditFind.mock.calls[0][0].where).toEqual({ actor: { in: ["u1", "u2"] } });
+    expect(auditFind.mock.calls[0][0].where).toEqual({ AND: [{ OR: [{ actor: "u1" }, { actor: { in: ["u2"] }, target: { in: ["t1", "srv1", "app1"] } }] }, {}] });
     expect(entries[0].actor).toBe("system"); // non-user actor stays raw
   });
 
@@ -122,7 +134,7 @@ describe("AuditService.list", () => {
     } as unknown as PrismaService);
 
     await svc.list("u1", "t1");
-    expect(auditFind.mock.calls[0][0].where).toEqual({ actor: { in: ["u1"] } });
+    expect(auditFind.mock.calls[0][0].where).toEqual({ AND: [{ actor: "u1" }, {}] });
   });
 
   it("returns nextCursor=null for a partial page (no more)", async () => {
@@ -166,7 +178,7 @@ describe("AuditService.exportEntries", () => {
     } as unknown as PrismaService);
     const { entries, truncated } = await svc.exportEntries("u1", "t1", { action: "instance.license" });
     const arg = auditFind.mock.calls[0][0];
-    expect(arg.where).toEqual({ actor: { in: ["u1"] }, action: "instance.license" }); // non-admin → self only
+    expect(arg.where).toEqual({ AND: [{ actor: "u1" }, { action: "instance.license" }] }); // non-admin → self only
     expect(arg.take).toBe(1_000); // EXPORT_BATCH
     expect(arg.cursor).toBeUndefined(); // first batch has no cursor
     expect(truncated).toBe(false); // a partial batch means the table is exhausted
@@ -182,11 +194,12 @@ describe("AuditService.exportEntries", () => {
     const auditFind = jest.fn().mockResolvedValue([]);
     const svc = make({
       membership: { findMany: membershipFind },
+      ...teamModels(),
       auditLog: { findMany: auditFind },
       user: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService);
     await svc.exportEntries("u1", "t1");
-    expect(auditFind.mock.calls[0][0].where).toEqual({ actor: { in: ["u1", "u2"] } });
+    expect(auditFind.mock.calls[0][0].where).toEqual({ AND: [{ OR: [{ actor: "u1" }, { actor: { in: ["u2"] }, target: { in: ["t1", "srv1", "app1"] } }] }, {}] });
   });
 
   it("advances the keyset cursor across full batches until the table is exhausted", async () => {

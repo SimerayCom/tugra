@@ -11,7 +11,7 @@ function make(visible: { id: string }[]) {
     countries: jest.fn().mockResolvedValue({}),
     breakdown: jest.fn().mockResolvedValue({}),
   } as any;
-  const access = { requireResourceAccess: jest.fn().mockResolvedValue(undefined) } as any;
+  const access = { requireResourceAccess: jest.fn().mockResolvedValue(undefined), accessByTeam: jest.fn().mockResolvedValue(new Map()) } as any;
   const prisma = { application: { findUnique: jest.fn().mockResolvedValue(null) } } as any;
   const resolver = { forServer: jest.fn().mockResolvedValue(new Map()) } as any;
   return { ctrl: new TrafficController(servers, traffic, access, prisma, resolver), servers, traffic, access, prisma, resolver };
@@ -170,5 +170,37 @@ describe("traffic query DTOs", () => {
     expect(TrafficBreakdownQuerySchema.safeParse({ dim: "os", limit: "0" }).success).toBe(false);
     expect(TrafficBreakdownQuerySchema.safeParse({ dim: "os", limit: "101" }).success).toBe(false);
     expect(TrafficBreakdownQuerySchema.safeParse({ dim: "os", range: "90d" }).success).toBe(false);
+  });
+});
+
+describe("a member restricted to some projects reads only the traffic of the apps they may open", () => {
+  const restricted = { role: "MEMBER", teamRoleId: null, restrictedAccess: true, accessedProjects: ["p1"], accessedResources: [] };
+  function scoped() {
+    const m = make([{ id: "s1" }]);
+    m.access.accessByTeam.mockResolvedValue(new Map([["t1", restricted]]));
+    m.prisma.server = { findMany: jest.fn().mockResolvedValue([{ id: "s1", teamId: "t1" }]) };
+    m.prisma.application.findMany = jest.fn().mockResolvedValue([
+      { id: "a1", environment: { projectId: "p1" } },
+      { id: "a2", environment: { projectId: "p2" } },
+    ]);
+    m.resolver.forServer.mockResolvedValue(new Map([["shop.example", { appId: "a1" }], ["secret.example", { appId: "a2" }], ["unknown.example", { appId: null }]]));
+    m.traffic.domains.mockResolvedValue([
+      { domain: "shop.example", appId: "a1", appName: "shop", requests: 1 },
+      { domain: "secret.example", appId: "a2", appName: "secret", requests: 9 },
+      { domain: "unknown.example", appId: null, appName: null, requests: 4 },
+    ]);
+    return m;
+  }
+  it("the domain list holds only their apps' hosts", async () => {
+    const m = scoped();
+    expect((await m.ctrl.domains(user, {} as never)).map((r: { domain: string }) => r.domain)).toEqual(["shop.example"]);
+  });
+  it("a team-wide summary is narrowed to their apps' hosts; another host asked for by name is an empty answer", async () => {
+    const m = scoped();
+    await m.ctrl.summary(user, TrafficQuerySchema.parse({}));
+    expect(m.traffic.summary).toHaveBeenCalledWith(["s1"], undefined, ["shop.example"]);
+    m.traffic.summary.mockClear();
+    await m.ctrl.summary(user, TrafficQuerySchema.parse({ domain: "secret.example" }));
+    expect(m.traffic.summary).toHaveBeenCalledWith([], undefined, undefined);
   });
 });

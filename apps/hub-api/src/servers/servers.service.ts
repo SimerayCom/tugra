@@ -720,6 +720,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     let fromCredential = false;
     if (cfg.dnsFromCredentialId && cfg.dnsCreds) throw new BadRequestException("dnsFromCredentialId and dnsCreds are mutually exclusive");
     if (cfg.dnsFromCredentialId) {
+      // the credential's token goes onto the server's proxy: the same permission as managing the credential itself
+      await this.access.requirePermission(userId, server.teamId, "integrations");
       const cred = await this.prisma.dnsCredential.findUnique({ where: { id: cfg.dnsFromCredentialId } });
       if (!cred || cred.teamId !== server.teamId) throw new BadRequestException("that DNS credential does not belong to this server's team");
       if (cred.provider !== "cloudflare") throw new BadRequestException("only a cloudflare DNS credential can be used for DNS-01");

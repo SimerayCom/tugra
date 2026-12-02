@@ -289,12 +289,22 @@ export class NotificationsService {
     await this.audit.log({ actor: userId, action: "channel.remove", target: id });
   }
 
+  private pushRecipientOf(configEnc: string): unknown {
+    try {
+      return (JSON.parse(this.crypto.decrypt(configEnc)) as { userId?: unknown }).userId;
+    } catch {
+      return undefined;
+    }
+  }
+
   async test(userId: string, id: string, category?: NotificationCategory): Promise<void> {
     const c = await this.prisma.notificationChannel.findUnique({ where: { id } });
     if (!c) throw new NotFoundException("channel not found");
     if (!(await this.access.teamRole(userId, c.teamId))) {
       throw new ForbiddenException("not a member of this team");
     }
+    // A test sends a real message to the team's chat/webhook: the same permission as editing the channel (a push channel is its recipient's own, below).
+    if (c.type !== "push") await this.access.requirePermission(userId, c.teamId, "integrations");
     // A push channel buzzes its recipient's own devices, so only that person may fire its test.
     if (c.type === "push") {
       let recipient: unknown;
@@ -313,13 +323,17 @@ export class NotificationsService {
     await this.queue.deliverNow(c.id, { type: "test", teamId: c.teamId, locale: c.locale, ctx: category ? { category } : {} });
   }
 
-  /** A channel's recent delivery history — any team member may read it (mirrors test()/list()). */
+  /**
+   * A channel's recent delivery history. The rows carry the titles and errors of every event of the team (apps a project-scoped member cannot
+   * open included), so it needs the channel permission; a push channel's own recipient may read theirs.
+   */
   async listDeliveries(userId: string, channelId: string) {
     const c = await this.prisma.notificationChannel.findUnique({ where: { id: channelId } });
     if (!c) throw new NotFoundException("channel not found");
     if (!(await this.access.teamRole(userId, c.teamId))) {
       throw new ForbiddenException("not a member of this team");
     }
+    if (!(c.type === "push" && this.pushRecipientOf(c.configEnc) === userId)) await this.access.requirePermission(userId, c.teamId, "integrations");
     return this.prisma.notificationDelivery.findMany({
       where: { channelId },
       orderBy: { createdAt: "desc" },

@@ -231,9 +231,10 @@ export class TerminalGateway
 
   // ── TerminalDelegate (called by AgentWsServer) ──
 
-  handleAgentTerminal(_serverId: string, msg: TermOutputMsg | TermExitMsg): void {
+  handleAgentTerminal(serverId: string, msg: TermOutputMsg | TermExitMsg): void {
     const sess = this.sessions.get(msg.sessionId);
-    if (!sess) return;
+    // only the server the session was opened on may write into it
+    if (!sess || sess.serverId !== serverId) return;
     if (sess.ws.readyState === WebSocket.OPEN) sess.ws.send(JSON.stringify(msg));
     if (msg.type === "term_exit") {
       if (sess.ws.readyState === WebSocket.OPEN) sess.ws.close(1000, "exited");

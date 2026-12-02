@@ -95,8 +95,42 @@ export class AuditService {
    * their own actions. No write-side teamId needed. Optional action/date filters.
    */
   async list(userId: string, teamId?: string, cursor?: string, filters?: Omit<AuditFilters, "cursor">): Promise<AuditPage> {
-    const actors = await this.actorsFor(userId, teamId);
-    return this.query({ actor: { in: actors }, ...this.filterWhere(filters) }, cursor);
+    return this.query({ AND: [await this.scopeWhere(userId, teamId), this.filterWhere(filters)] }, cursor);
+  }
+
+  /**
+   * Which rows the caller may see: always their own; for a team they OWN/ADMIN, also the other members' rows whose target is that team or
+   * one of its resources. A member of several teams does things in all of them, and the admin of one team must never read what that
+   * member did in another (target ids, names, commands in meta).
+   */
+  private async scopeWhere(userId: string, teamId?: string): Promise<Prisma.AuditLogWhereInput> {
+    const actors = (await this.actorsFor(userId, teamId)).filter((a) => a !== userId);
+    if (!teamId || actors.length === 0) return { actor: userId };
+    const targets = await this.teamTargetIds(teamId);
+    return { OR: [{ actor: userId }, { actor: { in: actors }, target: { in: targets } }] };
+  }
+
+  /** The team and everything that belongs to it: the ids its audit rows name as their target. */
+  private async teamTargetIds(teamId: string): Promise<string[]> {
+    const where = { where: { teamId }, select: { id: true } } as const;
+    const p = this.prisma;
+    const lists = await Promise.all([
+      p.server.findMany(where),
+      p.application.findMany(where),
+      p.database.findMany(where),
+      p.project.findMany(where),
+      p.monitor.findMany(where),
+      p.notificationChannel.findMany(where),
+      p.backupDestination.findMany(where),
+      p.gitSource.findMany(where),
+      p.dnsCredential.findMany(where),
+      p.registry.findMany(where),
+      p.cloudCredential.findMany(where),
+      p.statusPage.findMany(where),
+      p.cluster.findMany(where),
+    ]);
+    const envs = await p.environment.findMany({ where: { project: { teamId } }, select: { id: true } });
+    return [teamId, ...lists.flat().map((r) => r.id), ...envs.map((e) => e.id)];
   }
 
   /**
@@ -109,8 +143,7 @@ export class AuditService {
     teamId?: string,
     filters?: Omit<AuditFilters, "cursor">,
   ): Promise<{ entries: AuditView[]; truncated: boolean }> {
-    const actors = await this.actorsFor(userId, teamId);
-    const where: Prisma.AuditLogWhereInput = { actor: { in: actors }, ...this.filterWhere(filters) };
+    const where: Prisma.AuditLogWhereInput = { AND: [await this.scopeWhere(userId, teamId), this.filterWhere(filters)] };
     const entries: AuditView[] = [];
     let bytes = 0;
     let cursor: string | undefined;

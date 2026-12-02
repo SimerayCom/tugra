@@ -508,12 +508,13 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
           }
           return;
         }
+        // a stream answers only from the server it was started on (another agent that learnt the id cannot write into it)
         case "log_chunk": {
-          if (st.authed && st.serverId) this.logListeners.get(msg.streamId)?.onChunk(msg.chunk);
+          if (st.authed && st.serverId && this.logStreamsByServer.get(st.serverId)?.has(msg.streamId)) this.logListeners.get(msg.streamId)?.onChunk(msg.chunk);
           return;
         }
         case "log_exit": {
-          if (st.authed && st.serverId) this.logListeners.get(msg.streamId)?.onExit(msg.exitCode);
+          if (st.authed && st.serverId && this.logStreamsByServer.get(st.serverId)?.has(msg.streamId)) this.logListeners.get(msg.streamId)?.onExit(msg.exitCode);
           return;
         }
         case "command_result": {

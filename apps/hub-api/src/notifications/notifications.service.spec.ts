@@ -45,6 +45,30 @@ beforeEach(() => {
   mockSend.mockResolvedValue(undefined);
 });
 
+describe("a channel's test and delivery history need the channel permission", () => {
+  const tg = { id: "cT", name: "Ops", type: "telegram", teamId: "t1", enabled: true, locale: "en", configEnc: "enc({})" };
+  it("a member without the integrations permission can neither fire a real test message nor read the deliveries", async () => {
+    const deny = jest.fn().mockRejectedValue(new Error("forbidden"));
+    const svc = make({ notificationChannel: { findUnique: jest.fn().mockResolvedValue(tg) }, notificationDelivery: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService, {
+      teamRole: jest.fn().mockResolvedValue("VIEWER"),
+      requirePermission: deny,
+    });
+    await expect(svc.test("u9", "cT")).rejects.toThrow("forbidden");
+    await expect(svc.listDeliveries("u9", "cT")).rejects.toThrow("forbidden");
+    expect(deny).toHaveBeenCalledWith("u9", "t1", "integrations");
+  });
+  it("a push channel's own recipient reads its deliveries without the team permission", async () => {
+    const push = { ...tg, id: "cP", type: "push", configEnc: `enc(${JSON.stringify({ userId: "u1", teamId: "t1" })})` };
+    const deny = jest.fn().mockRejectedValue(new Error("forbidden"));
+    const svc = make({ notificationChannel: { findUnique: jest.fn().mockResolvedValue(push) }, notificationDelivery: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService, {
+      teamRole: jest.fn().mockResolvedValue("VIEWER"),
+      requirePermission: deny,
+    });
+    await expect(svc.listDeliveries("u1", "cP")).resolves.toEqual([]);
+    await expect(svc.listDeliveries("u2", "cP")).rejects.toThrow("forbidden");
+  });
+});
+
 describe("NotificationsService push channels", () => {
   const row = { id: "c1", name: "Phone", type: "push", teamId: "t1", enabled: true, eventTypes: [], categories: ["server"] };
 
@@ -380,7 +404,7 @@ describe("NotificationsService", () => {
           notificationChannel: { findUnique: jest.fn().mockResolvedValue(tg) },
           notificationDelivery: deliveryStub(),
         } as unknown as PrismaService,
-        { teamRole: jest.fn().mockResolvedValue("OWNER") },
+        { teamRole: jest.fn().mockResolvedValue("OWNER"), requirePermission: jest.fn().mockResolvedValue(undefined) },
       );
       await svc.test("u1", "cTg", "backup");
       const [url, rawBody] = mockSend.mock.calls[0];

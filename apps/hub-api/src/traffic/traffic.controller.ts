@@ -7,7 +7,7 @@ import { ApiAuthGuard } from "../api-tokens/api-auth.guard";
 import { ScopesGuard } from "../api-tokens/scopes.guard";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ServersService } from "../servers/servers.service";
-import { TeamAccessService } from "../common/team-access.service";
+import { TeamAccessService, canAccessResource, isScoped } from "../common/team-access.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { PrismaService } from "../prisma/prisma.service";
 import { HostResolverService, normalizeHost } from "./host-resolver.service";
@@ -63,10 +63,43 @@ export class TrafficController {
    *    filtered to this app, so a host another app owns, even a shared alias, is never included;
    *  - `domain` narrows within those hosts; an empty host set returns NO servers, never an unfiltered query.
    */
+  /**
+   * For a member restricted to some projects: the hosts of the apps they may open, on the given servers (a server of a team where they
+   * are not restricted contributes all its routed hosts). `null` = restricted nowhere, so no host filter applies. A host no app owns is
+   * never shown to a restricted member.
+   */
+  private async allowedHosts(userId: string, serverIds: string[]): Promise<Set<string> | null> {
+    const byTeam = await this.access.accessByTeam(userId);
+    if (![...byTeam.values()].some((m) => isScoped(m))) return null;
+    const servers = await this.prisma.server.findMany({ where: { id: { in: serverIds } }, select: { id: true, teamId: true } });
+    const allowed = new Set<string>();
+    for (const s of servers) {
+      const m = byTeam.get(s.teamId);
+      const map = await this.resolver.forServer(s.id);
+      if (!isScoped(m)) {
+        for (const [h, v] of map) if (v.appId) allowed.add(h);
+        continue;
+      }
+      const appIds = [...new Set([...map.values()].map((v) => v.appId).filter((x): x is string => !!x))];
+      const apps = appIds.length
+        ? await this.prisma.application.findMany({ where: { id: { in: appIds }, teamId: s.teamId }, select: { id: true, environment: { select: { projectId: true } } } })
+        : [];
+      const ok = new Set(apps.filter((a) => canAccessResource(m, a.id, a.environment?.projectId ?? null)).map((a) => a.id));
+      for (const [h, v] of map) if (v.appId && ok.has(v.appId)) allowed.add(h);
+    }
+    return allowed;
+  }
+
   private async resolveScope(userId: string, q: { teamId?: string; domain?: string; appId?: string }): Promise<{ serverIds: string[]; domain: string | string[] | undefined }> {
     const serverIds = await this.visibleServerIds(userId, q.teamId);
-    if (!q.appId) return { serverIds, domain: q.domain };
     const none = { serverIds: [] as string[], domain: undefined };
+    if (!q.appId) {
+      // a project-restricted member reads only the hosts of the apps they may open, never the team-wide traffic
+      const allowed = await this.allowedHosts(userId, serverIds);
+      if (!allowed) return { serverIds, domain: q.domain };
+      const hosts = q.domain ? [...allowed].filter((h) => h === normalizeHost(q.domain!)) : [...allowed];
+      return hosts.length ? { serverIds, domain: hosts.slice(0, 500) } : none;
+    }
     const app = await this.prisma.application.findUnique({
       where: { id: q.appId },
       select: { id: true, teamId: true, serverId: true, environmentId: true },
@@ -92,7 +125,10 @@ export class TrafficController {
     @CurrentUser() user: AuthUser,
     @Query(new ZodValidationPipe(TrafficDomainsQuerySchema)) q: TrafficDomainsQuery,
   ) {
-    return this.traffic.domains(await this.visibleServerIds(user.userId, q.teamId), q.range);
+    const serverIds = await this.visibleServerIds(user.userId, q.teamId);
+    const rows = await this.traffic.domains(serverIds, q.range);
+    const allowed = await this.allowedHosts(user.userId, serverIds);
+    return allowed ? rows.filter((r) => allowed.has(r.domain)) : rows;
   }
 
   // Aligned time series (requests, status classes, bytes) + totals; long ranges are rolled up at query time.
