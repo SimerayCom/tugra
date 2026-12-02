@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.60] - 2026-12-02
+
+- **An app whose image already sets a variable is no longer held back from a takeover.** A value such as `HOST=0.0.0.0` or `PORT=3000` that the image Coolify built carries itself was taken for another app's leftover, because every app on the server holds it. The app's own image is now read too, and a variable it bakes with the same value counts as the app's own.
+
 ## [0.1.0-beta.59] - 2026-12-02
 
 - **Coolify's notification events come across.** Coolify 4.x names each alert switch `<event>_<channel>_notifications`; the import now reads them, so a Telegram (or Discord, Slack, email, webhook, Pushover) channel arrives with the same events and topics instead of none.
