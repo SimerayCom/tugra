@@ -155,6 +155,22 @@ describe("parsers fail closed", () => {
     expect(parseNewCertCheck("TUGRA_IP_CERT|a.example.com|noopenssl|-|-", "a.example.com")).toEqual({ state: "noopenssl" });
     expect(parseNewCertCheck("TUGRA_IP_CERT|other.example.com|served|01|x", "a.example.com")).toBeNull();
   });
+  it("taking a fallback away also nudges the proxy (an empty dynamic file written and removed), so a host whose earlier order failed is asked for again", () => {
+    const script = buildFallbackRemoveScript(["a.example.com"]);
+    expect(script).toContain("tugra-acme-retry.yml");
+    expect(script).toMatch(/printf 'http: \{\}\\n' > "\$N"/);
+    expect(script).toMatch(/rm -f "\$N"/);
+    expect(script.indexOf("tugra-acme-retry.yml")).toBeLessThan(script.indexOf("TUGRA_IP_FALLBACK_REMOVED"));
+  });
+  it("recognises the issuer as the check script really prints it (spaces around '=', apostrophe filtered to a space, YR/YE intermediates)", () => {
+    const as = (issuer: string) => ({ state: "served" as const, serial: "0ABC", issuer });
+    for (const issuer of ["C = US, O = Let s Encrypt, CN = YR1", "C = US, O = Let s Encrypt, CN = YR2", "C = US, O = Let s Encrypt, CN = E7", "C=US, O=Let's Encrypt, CN=R11", "C = US, O = ISRG, CN = YE1"]) {
+      expect(isNewLetsEncryptCert(as(issuer), null)).toBe(true);
+    }
+    for (const issuer of ["CN = TRAEFIK DEFAULT CERT", "C = US, O = Google Trust Services, CN = WE1", "C = US, O = DigiCert Inc, CN = RapidSSL TLS RSA CA G1"]) {
+      expect(isNewLetsEncryptCert(as(issuer), null)).toBe(false);
+    }
+  });
 });
 
 // ───────────────────────────── real execution on fixtures ─────────────────────────────

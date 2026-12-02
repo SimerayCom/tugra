@@ -491,6 +491,11 @@ export function buildFallbackRemoveScript(hosts: readonly string[]): string {
       const b = certFileBase(h);
       return [`rm -f ${shq(`${PROXY_DYNAMIC_DIR}/tls-${b}.yml`)} ${shq(`${FALLBACK_CERT_DIR}/${b}.crt`)} ${shq(`${FALLBACK_CERT_DIR}/${b}.key`)}`];
     }),
+    // A change in the dynamic directory is what makes the proxy look again at hosts it has no certificate for. When there was no fallback
+    // to take away (Coolify had none), nothing above changed, and a proxy whose earlier order failed would never ask again: write and
+    // remove an empty file so it does. The file holds no route and no certificate.
+    `N=${shq(`${PROXY_DYNAMIC_DIR}/tugra-acme-retry.yml`)}`,
+    `printf 'http: {}\\n' > "$N" 2>/dev/null && sleep 2 && rm -f "$N"`,
     "echo TUGRA_IP_FALLBACK_REMOVED",
     "",
   ].join("\n");
@@ -529,8 +534,11 @@ export function parseNewCertCheck(out: string, host: string): ServedCert | null 
 }
 
 /** Is a served certificate a NEW Let's Encrypt one (a different serial than the fallback's, issued by Let's Encrypt)? */
+export const LE_ISSUER_RE = /let'?\s?s\s+encrypt|\bO\s*=\s*ISRG\b|\bCN\s*=\s*Y?[RE]\d{1,2}\b/i;
 export function isNewLetsEncryptCert(served: ServedCert, fallbackSerial: string | null): boolean {
-  return served.state === "served" && /let'?s encrypt|\bO=ISRG\b|\bCN=(R|E)\d{1,2}\b/i.test(served.issuer) && (fallbackSerial === null || served.serial !== fallbackSerial.toUpperCase());
+  // The issuer arrives as openssl prints it ("C = US, O = Let's Encrypt, CN = YR1", spaces around "=") and with the apostrophe turned into
+  // a space by the check script's charset filter ("Let s Encrypt"). Let's Encrypt's intermediates are R10-R14, E5-E9 and, since 2025, YR*/YE*.
+  return served.state === "served" && LE_ISSUER_RE.test(served.issuer) && (fallbackSerial === null || served.serial !== fallbackSerial.toUpperCase());
 }
 
 // ───────────────────────────── is the database the same? (read-only, by the container's own environment) ─────────────────────────────
