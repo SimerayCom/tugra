@@ -73,6 +73,19 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const runs: number[] = [];
     const run = async () => void runs.push(Date.now());
     const pending = async () => ({ schedulers: await admin.zcard(`bull:${SCHEDULER_QUEUE}:repeat`), delayed: await admin.zcard(`bull:${SCHEDULER_QUEUE}:delayed`) });
+    // BullMQ moves a due job delayed -> active in one call and adds the scheduler's next delayed job in a SECOND call (worker
+    // upsertJobScheduler after the fetch). Between the two the delayed set is briefly empty, so a read that lands there sees
+    // `delayed: 0` although nothing was lost. Read once that hand-over is done (it takes one round trip); a second copy of the
+    // schedule would still show as 2 schedulers or 2 delayed jobs here.
+    const pendingSettled = async () => {
+      const until = Date.now() + 2000;
+      let p = await pending();
+      while (p.delayed === 0 && Date.now() < until) {
+        await sleep(20);
+        p = await pending();
+      }
+      return p;
+    };
 
     let h = await bootHub();
     await h.ticks.register({ name: "probe", every: EVERY, run });
@@ -91,7 +104,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     h = await bootHub();
     await h.ticks.register({ name: "probe", every: EVERY, run });
     const restartAt = Date.now();
-    expect(await pending()).toEqual({ schedulers: 1, delayed: 1 }); // not a second copy
+    expect(await pendingSettled()).toEqual({ schedulers: 1, delayed: 1 }); // not a second copy
     await sleep(500);
     expect(runs.filter((t) => t >= restartAt).length).toBeGreaterThanOrEqual(1); // caught up (once), not lost
     expect(runs.filter((t) => t >= restartAt && t < restartAt + 500).length).toBeLessThanOrEqual(2); // ...not a burst for every missed slot (3+ were missed)
@@ -101,7 +114,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
       await h.stop();
       h = await bootHub();
       await h.ticks.register({ name: "probe", every: EVERY, run });
-      expect(await pending()).toEqual({ schedulers: 1, delayed: 1 });
+      expect(await pendingSettled()).toEqual({ schedulers: 1, delayed: 1 });
     }
 
     // steady state after all that: cadence is the configured one (no doubled schedule)

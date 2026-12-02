@@ -62,6 +62,9 @@ export class TickSchedulerService implements OnApplicationBootstrap, OnModuleDes
   private readonly aborts = new Set<() => void>();
   private readonly skips = new Map<string, number>();
   private settled = false;
+  /** Set when the hub starts shutting down: a job fetched after that, for a name with no handler, is refused at once (it would
+   *  otherwise wait for a registration that never comes and hold the worker's close for minutes). */
+  private closing = false;
   private orphanTimer?: NodeJS.Timeout;
   private legacyCleanup?: Promise<LegacyCleanupResult | undefined>;
 
@@ -104,6 +107,7 @@ export class TickSchedulerService implements OnApplicationBootstrap, OnModuleDes
   }
 
   onModuleDestroy(): void {
+    this.closing = true;
     if (this.orphanTimer) clearTimeout(this.orphanTimer);
     for (const abort of [...this.aborts]) abort();
   }
@@ -192,6 +196,8 @@ export class TickSchedulerService implements OnApplicationBootstrap, OnModuleDes
   private waitFor(name: string): Promise<Entry> {
     const have = this.entries.get(name);
     if (have) return Promise.resolve(have);
+    // the worker can still hand over a job between the abort sweep above and its own close: never start a wait then
+    if (this.closing) return Promise.reject(new Error(`hub is shutting down, scheduler job "${name}" not started`));
     return new Promise<Entry>((resolve, reject) => {
       const forget = () => {
         clearTimeout(timer);

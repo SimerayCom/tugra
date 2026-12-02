@@ -232,6 +232,14 @@ describe("TickSchedulerService", () => {
     await jest.advanceTimersByTimeAsync(121_000); // its timer was cancelled: nothing fires later
   });
 
+  it("a job the worker hands over AFTER shutdown began is refused at once, not parked for a handler (the close race)", async () => {
+    jest.useFakeTimers();
+    const { svc, dispatch } = make();
+    svc.onModuleDestroy();
+    const late = dispatch("fetched-after-abort");
+    await expect(late).rejects.toThrow(/shutting down/);
+  });
+
   it("disable() drops the scheduler (kill switch) and its handler; unknown names are harmless", async () => {
     const { svc, queue } = make();
     await svc.register({ name: "telemetry", every: 1000, run: jest.fn() });
