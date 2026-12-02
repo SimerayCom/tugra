@@ -66,6 +66,10 @@ function featureSet(raw: unknown): Set<string> {
 // last tick — so a half-open TCP (a crashed/partitioned box that never sent a close) is detected within
 // ~one interval and the server flips OFFLINE, instead of sitting ONLINE forever.
 const PING_INTERVAL_MS = 30_000;
+/** Consecutive sweeps without a pong before a socket is closed. One missed pong is not a dead peer: an agent far from the hub
+ *  (another continent, through a CDN) can lose one in a short path blip, and closing it then drops its commands, terminals and
+ *  log streams for nothing. Two in a row still finds a half-open TCP within 60-90 s. */
+export const KEEPALIVE_MAX_MISSED = 2;
 
 // Close a connection that has not authenticated within this window, so an unauthenticated peer can't camp on
 // a socket (default 10s — a real agent signs the challenge in well under a second). Env-overridable.
@@ -80,7 +84,8 @@ interface ConnState {
   serverId?: string;
   authed: boolean;
   remoteIp?: string | null;
-  isAlive: boolean; // ws keepalive: pong flips it true; the ping sweep terminates a socket that missed one
+  isAlive: boolean; // ws keepalive: pong flips it true; the ping sweep counts a missed one (see KEEPALIVE_MAX_MISSED)
+  missedPongs?: number; // consecutive sweeps without a pong
   authTimer?: ReturnType<typeof setTimeout>; // pre-auth deadline; cleared on auth/enroll/close
   /** Per-feature flags the agent advertised in enroll/auth (e.g. cmd_journal_v1). Empty for older agents. */
   features: Set<string>;
@@ -271,9 +276,20 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   keepaliveSweep(): void {
     for (const socket of this.wss?.clients ?? []) {
       const st = this.state.get(socket);
-      if (!st || st.isAlive === false) {
+      if (!st) {
         socket.terminate();
         continue;
+      }
+      if (st.isAlive === false) {
+        const missed = (st.missedPongs ?? 0) + 1;
+        st.missedPongs = missed;
+        if (missed >= KEEPALIVE_MAX_MISSED) {
+          this.logger.warn(`agent ${st.serverId ?? st.remoteIp ?? "?"}: no pong for ${missed} keepalive sweeps (${(missed * PING_INTERVAL_MS) / 1000} s), closing the socket`);
+          socket.terminate();
+          continue;
+        }
+      } else {
+        st.missedPongs = 0;
       }
       st.isAlive = false;
       try {
@@ -319,7 +335,10 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     // ws keepalive: a pong marks the socket alive again for the next sweep (see startKeepalive).
     socket.on("pong", () => {
       const s = this.state.get(socket);
-      if (s) s.isAlive = true;
+      if (s) {
+        s.isAlive = true;
+        s.missedPongs = 0;
+      }
     });
     socket.on("message", (raw) => void this.onMessage(socket, raw.toString()));
     socket.on("close", () => {

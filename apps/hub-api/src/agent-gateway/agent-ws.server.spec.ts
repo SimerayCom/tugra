@@ -502,11 +502,38 @@ describe("AgentWsServer keepalive sweep (half-open detection)", () => {
   const makeServer = () =>
     new AgentWsServer({} as any, { markOffline: jest.fn(), healOnline: jest.fn(), grantedCapabilities: jest.fn(), touch: jest.fn() } as any, {} as any, {} as any, hubSign, {} as any);
 
-  it("terminates a socket that missed its pong (dead/half-open) and pings a live one", () => {
+  it("one missed pong is tolerated (a path blip), the second in a row closes the socket", () => {
     const server = makeServer();
+    (server as any).logger = { warn: jest.fn(), log: jest.fn(), error: jest.fn() };
+    const s = { terminate: jest.fn(), ping: jest.fn() } as any;
+    (server as any).state.set(s, { nonce: "n", authed: true, serverId: "far", isAlive: false });
+    (server as any).wss = { clients: new Set([s]) };
+    (server as any).keepaliveSweep(); // first miss: ping again, keep it
+    expect(s.terminate).not.toHaveBeenCalled();
+    expect(s.ping).toHaveBeenCalledTimes(1);
+    (server as any).keepaliveSweep(); // second miss in a row: dead or half-open
+    expect(s.terminate).toHaveBeenCalled();
+    expect((server as any).logger.warn).toHaveBeenCalledWith(expect.stringContaining("far"));
+  });
+
+  it("a pong between misses resets the count", () => {
+    const server = makeServer();
+    const s = { terminate: jest.fn(), ping: jest.fn() } as any;
+    (server as any).state.set(s, { nonce: "n", authed: true, serverId: "x", isAlive: false, missedPongs: 1 });
+    (server as any).wss = { clients: new Set([s]) };
+    (server as any).state.get(s).isAlive = true; // the pong handler
+    (server as any).state.get(s).missedPongs = 0;
+    (server as any).keepaliveSweep();
+    (server as any).keepaliveSweep(); // one miss only
+    expect(s.terminate).not.toHaveBeenCalled();
+  });
+
+  it("terminates a socket that missed its pongs (dead/half-open) and pings a live one", () => {
+    const server = makeServer();
+    (server as any).logger = { warn: jest.fn(), log: jest.fn(), error: jest.fn() };
     const dead = { terminate: jest.fn(), ping: jest.fn() } as any;
     const live = { terminate: jest.fn(), ping: jest.fn() } as any;
-    (server as any).state.set(dead, { nonce: "n", authed: true, serverId: "d", isAlive: false });
+    (server as any).state.set(dead, { nonce: "n", authed: true, serverId: "d", isAlive: false, missedPongs: 1 });
     (server as any).state.set(live, { nonce: "n", authed: true, serverId: "l", isAlive: true });
     (server as any).wss = { clients: new Set([dead, live]) };
     (server as any).keepaliveSweep();

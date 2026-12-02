@@ -304,6 +304,8 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// Closed when the reader exits (socket gone), so the session returns and reconnects immediately instead of
 	// waiting for the next 5s heartbeat write to fail — a hub restart is noticed within milliseconds.
 	readerDone := make(chan struct{})
+	// Why the reader stopped (a close frame with its code, a reset, a timeout); written before readerDone closes, read after.
+	var readerErr error
 	go func() {
 		defer close(readerDone)
 		// On disconnect, tear down every live terminal + log stream (no zombie shells / `docker logs -f`).
@@ -320,6 +322,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		for {
 			var m protocol.ServerMsg
 			if err := wsjson.Read(ctx, conn, &m); err != nil {
+				readerErr = err
 				return
 			}
 			switch m.Type {
@@ -663,6 +666,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				return errPrimaryBack
 			}
 		case <-readerDone:
+			// The reason (close code / reset / timeout) tells a hub that closed the socket from a proxy or network path that dropped it.
+			if readerErr != nil {
+				return fmt.Errorf("connection closed by hub: %w", readerErr)
+			}
 			return errors.New("connection closed by hub")
 		case <-hostTicker.C:
 			sendHostInfo()
