@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.63] - 2026-12-02
+
+- **Backups can use a destination of another team you manage.** A database or volume backup may now store in a destination owned by another team when you hold that team's integrations permission; the destination pickers list exactly those. A destination id of a team you do not manage is refused (it was accepted before for database backups).
+- **In-place takeover: a redirect to the same place counts as the same answer.** Coolify redirects www to the bare host with a 302, Tugra with a 301/308; the post-switch check now passes when both send visitors to the same address, instead of failing the cutover.
+- **Server offline alert waits a minute.** A server whose agent reconnects within 60 seconds (an agent update, a network blip) no longer sends "offline" and "back online" pairs to every channel.
+
 ## [0.1.0-beta.62] - 2026-12-02
 
 - **Push deploys for a GitHub App connected by hand.** A GitHub App added with its key only (no webhook) now has a "Turn on push deploys" button on Git Sources: the hub points the App's webhook at itself with a fresh secret through the GitHub API, so a push to a tracked branch deploys. An App that does not send push events is told how to tick it on GitHub.
