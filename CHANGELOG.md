@@ -7,6 +7,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.67] - 2026-12-02
+
+- **In-place takeover: an app that uses a database by name is put on the database network before the switch.** If the env remap did not link it (for example a run whose remap was applied by an older version), the takeover links it itself before the app's copy is made, and the give-back takes that back. If the app cannot join (a compose or swarm app, or one that sets its own `--network`), the switch is refused with the app named, before anything is stopped.
+- **The watch after the switch also counts server errors.** While the observation window is open, a moved host whose proxy answers a quarter or more of at least 20 requests with a 5xx fails the window with the host named. A health page can still answer while every request that needs the database fails, and now that is caught too.
+- **Zero-downtime deploys for apps that came from Coolify.** An app that answers to network aliases (every app taken over from Coolify does) used to be replaced in place: stop the old container, start the new one, a short outage on every deploy. Now the new copy starts without the aliases, passes the health gate, takes the aliases while the old copy still serves, and only then the old copy goes.
+- **Project moves keep apps connected to their databases.** The copy of a database on the target server now keeps the source's login and answers to the source's names, and the app keeps the database network during the move. An app imported from Coolify (a plain DATABASE_URL, not a link) works on the target without a variable changing.
+- **Rollback survives an outside cleanup.** When another tool's cleanup (Coolify's nightly docker cleanup on a server it still lists) took the name of the image the live container runs, a rollback or a re-run names it again from that container instead of failing.
+- **Coolify cleanup checklist:** variables a compose file derives (`MINIO_ROOT_USER=$SERVICE_USER_MINIO`) count as present.
+- **Access hardening:**
+  - Sending a test message on a notification channel and reading its delivery history need the channel permission.
+  - Copying a DNS credential onto a server needs the integrations permission.
+  - The team audit view shows other members' actions on this team only.
+  - Traffic analytics show a project-restricted member only the apps they may open.
+  - Agent terminal and log streams answer only from the server they were opened on.
+- **API token tiers:**
+  - The host root shell (bulk) needs admin, and its output needs read:secrets.
+  - Moves, server provisioning, and the settings that run code at the next deploy (docker options, deploy hooks, container command, compose file, source, host mounts) need deploy.
+  - Deleting a move's archived data needs admin.
+  - Adding servers needs read:secrets, since the answer carries the enroll token.
+- **Project move pre-check reads the apps' variables.** A database that an app outside the move reaches by name or address blocks the move with that app named. A database an app inside the move reaches by a plain address, and variables that cannot be read, are shown as warnings before anything starts.
+- **Client portal members see only their own projects.** A member with a client (portal) role is always project-restricted. Turning someone into a client starts them with no projects or resources until access is granted. An accepted client invitation starts restricted, and the team page shows the access editor for client members. Changing an app's settings checks resource access as well.
+- **Coolify inventory:** a notification channel counts as in use only when the channel itself is turned on, not just one of its event switches.
+- **Safer file and download paths:**
+  - A static site build removes any leftover generated Dockerfile and nginx config before writing new ones.
+  - Backup and volume-backup restores from a URL accept only http(s), cap redirects, and refuse internal and private addresses.
+
 ## [0.1.0-beta.66] - 2026-12-02
 
 - **A move never changes the code an app runs.** Moving an app (or a whole project) to another server now builds the exact commit the app runs today, not the newest commit on its branch. The build happens on the target before the old copy is stopped, so the downtime is only the data sync and the switch; if that build fails, the move stops before anything is touched.
