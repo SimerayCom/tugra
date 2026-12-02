@@ -482,6 +482,17 @@ describe("ImportExecutorService — DB-network link (S4d-4 part B)", () => {
     expect(res.apps[0].linked).toBe(false);
   });
 
+  it("in place, an app whose database keeps the source's name joins the database network although no value is rewritten", async () => {
+    const env = { DB_HOST: UUID, DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb` };
+    const h = harness({ env, dbAliases: [UUID], dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } });
+    const plan = await h.svc.remapEnvPlan("user-1", "op-1");
+    const res = await h.svc.remapEnvApply("user-1", "op-1", plan.planHash);
+    expect(h.apps.setDbNetwork).toHaveBeenCalledWith("user-1", "app-1", true);
+    expect(h.apps.setEnv).not.toHaveBeenCalled(); // nothing to rewrite: the env is not touched
+    expect(res.apps[0]).toMatchObject({ linked: true, written: 0 });
+    expect(h.envById.get("app-1")).toEqual(env);
+  });
+
   it("apply then undo reverses the link (restores the prior dbNetwork flag)", async () => {
     const { svc, apps } = harness(); // prior dbNetwork=false
     const { planHash } = await svc.remapEnvPlan("user-1", "op-1");
@@ -545,6 +556,8 @@ describe("a database created with the login it HAS at the source is only ever mo
     const env = { DB_HOST: UUID, DATABASE_URL: `postgres://appuser:S3cr3t@${UUID}:5432/appdb` };
     const inPlace = await harness({ env, dbAliases: [UUID], dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } }).svc.remapEnvPlan("user-1", "op-1");
     expect(inPlace.apps[0].changes).toEqual([]);
+    // the app still reaches the database by that name, which only resolves on the database network: it joins it
+    expect(inPlace.apps[0].dbNetwork).toMatchObject({ willLink: true });
     // without the alias the host moves to the Tugra container as before
     const moved = await harness({ env, dbTaskResult: { credentialsCarried: true }, op: { meta: { sourceKind: "coolify", serverId: "srv-1", inPlace: true } } }).svc.remapEnvPlan("user-1", "op-1");
     expect(moved.apps[0].changes.length).toBeGreaterThan(0);

@@ -2218,7 +2218,9 @@ export class ImportExecutorService {
         }
       }
       // The migrated DBs this app's automatic rewrites point at — the apps that may need the DB network.
-      const refDbs = [...new Set(res.changes.filter((c) => c.target.kind === "database").map((c) => c.target.itemRef))].sort();
+      // In place a database that keeps the source's name needs no rewrite, but the app still connects to it by that name, which
+      // only resolves on the database network: such an app must join it exactly like one whose value was rewritten.
+      const refDbs = [...new Set([...res.changes.filter((c) => c.target.kind === "database").map((c) => c.target.itemRef), ...(res.keptDbRefs ?? [])])].sort();
       return {
         itemRef: a.itemRef,
         appId: a.appId,
@@ -2371,12 +2373,14 @@ export class ImportExecutorService {
     if (hasPendingRemap(op.meta)) {
       throw new ConflictException("an env-remap has already been applied for this import — undo it first to re-apply");
     }
-    const toWrite = writes.filter((w) => w.entries.length > 0);
+    // Apps the preview judged eligible to ALSO join the DB network → appId -> its prior dbNetwork flag (for undo).
+    const linkPrior = new Map(links.filter((l) => l.eligible).map((l) => [l.appId, l.dbNetworkPrior]));
+    // An app with nothing to rewrite still has work when it must join the DB network: in place, a database that keeps the
+    // source's name is reached by the very value the app already holds, but only on that network.
+    const toWrite = writes.filter((w) => w.entries.length > 0 || linkPrior.get(w.appId) === false);
     if (toWrite.length === 0) {
       throw new ConflictException("nothing to apply — the preview proposed no automatic rewrites");
     }
-    // Apps the preview judged eligible to ALSO join the DB network → appId -> its prior dbNetwork flag (for undo).
-    const linkPrior = new Map(links.filter((l) => l.eligible).map((l) => [l.appId, l.dbNetworkPrior]));
 
     // 1) Snapshot each target's CURRENT env first (fresh, writer-gated). An app we cannot read now (deleted or
     //    no longer writable since the plan) is skipped+reported — never written, never half-snapshotted.
@@ -2443,10 +2447,12 @@ export class ImportExecutorService {
     if (tlsFailed.length) failed.push(...tlsFailed);
     for (const t of tlsFailed.length ? [] : targets) {
       try {
-        const current = await this.apps.getEnv(userId, t.appId); // fresh — unrelated edits since the snapshot kept
-        const next = { ...current };
-        for (const e of t.entries) next[e.key] = e.newValue;
-        await this.apps.setEnv(userId, t.appId, next); // writer-gated + audited + encrypted at rest
+        if (t.entries.length) {
+          const current = await this.apps.getEnv(userId, t.appId); // fresh — unrelated edits since the snapshot kept
+          const next = { ...current };
+          for (const e of t.entries) next[e.key] = e.newValue;
+          await this.apps.setEnv(userId, t.appId, next); // writer-gated + audited + encrypted at rest
+        }
         let linked = false;
         if (linkPrior.has(t.appId)) {
           try {

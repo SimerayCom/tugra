@@ -146,6 +146,9 @@ export interface RemapResult {
   serviceLinks?: Array<{ key: string; target: string; via: "internal" | "public" }>;
   /** PostgreSQL databases (itemRefs, sorted) a rewritten URL needs TLS on and that do not serve it yet. Omitted when none. */
   tlsNeeded?: string[];
+  /** Databases (itemRefs, sorted) that keep the source's host in place and that a variable already reaches by it: nothing is
+   *  rewritten, but the app still connects to them, so it must still join their network. Omitted when none. */
+  keptDbRefs?: string[];
 }
 
 // needsManual reasons (stable):
@@ -671,11 +674,13 @@ export function remapEnv(env: Record<string, string>, ctx: RemapContext): RemapR
   const keptHost = new Set(ctx.dbs.filter((d) => d.newHost === d.oldHost).map((d) => d.itemRef));
   const noop = (c: RemapChange): boolean => c.target.kind === "database" && keptHost.has(c.target.itemRef) && env[c.key] === c.newValue;
   const same = changes.filter(noop).map((c) => c.key);
+  const keptDbRefs = [...new Set(changes.filter(noop).map((c) => c.target.itemRef))].sort();
   return {
     changes: changes.filter((c) => !noop(c)),
     unchanged: [...unchanged, ...same.filter((k) => !unchanged.includes(k))],
     needsManual,
     ...(serviceLinks.length ? { serviceLinks } : {}),
     ...(tlsNeeded.size ? { tlsNeeded: [...tlsNeeded].sort() } : {}),
+    ...(keptDbRefs.length ? { keptDbRefs } : {}),
   };
 }
