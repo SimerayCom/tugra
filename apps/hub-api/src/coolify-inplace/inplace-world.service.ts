@@ -146,6 +146,17 @@ export class InPlaceWorldService implements InPlaceWorld {
     await this.apps.setNetworks(userId, appId, { networks });
   }
 
+  async appDbNetwork(appId: string): Promise<{ on: boolean; settable: boolean } | null> {
+    const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { dbNetwork: true, source: true, clusterId: true, isPreview: true, dockerOptions: true } });
+    if (!a) return null;
+    // the same cases `ApplicationsService.setDbNetwork` refuses (and a preview, which the takeover never moves)
+    return { on: a.dbNetwork === true, settable: a.source !== "COMPOSE" && !a.clusterId && !a.isPreview && !hasNetworkOpt(a.dockerOptions) };
+  }
+
+  async setAppDbNetwork(userId: string, appId: string, on: boolean): Promise<void> {
+    await this.apps.setDbNetwork(userId, appId, on);
+  }
+
   async carryAppHostMounts(appId: string, mounts: Array<{ hostPath: string; containerPath: string; readOnly: boolean }>, dropVolumePaths: string[]): Promise<void> {
     const a = await this.prisma.application.findUnique({ where: { id: appId }, select: { volumes: true } });
     if (!a) return;

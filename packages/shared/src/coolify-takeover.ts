@@ -311,9 +311,10 @@ export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
  *  - `port_not_carried`: Coolify's container of a database publishes a host port itself that Tugra's copy would not publish (its clients would lose it),
  *  - `db_backup_missing`: Coolify backs this database up and Tugra has no backup for it yet (after the move Coolify cannot back it up),
  *  - `service_unreachable`: an app talks to a service that is switched, but Tugra cannot put the app on the service's network (a compose or swarm app, or one with its own `--network`): it would lose the service,
+ *  - `db_unreachable`: an app reaches a database taken over in place by name, but Tugra cannot put the app on the database network (a compose or swarm app, or one with its own `--network`): it would lose the database,
  *  - `unreadable`: what runs on the server could not be read, so nothing can be said to be safe; its `name` says which part failed and the first line of the error (English, no secrets).
  */
-export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "service_unreachable", "unreadable"] as const;
+export const TAKEOVER_BOX_REASONS = ["not_moved", "preview", "deploying", "uses_moved_db", "db_left_out", "port_held", "port_not_carried", "db_backup_missing", "service_unreachable", "db_unreachable", "unreadable"] as const;
 export type TakeoverBoxReason = (typeof TAKEOVER_BOX_REASONS)[number];
 /**
  * What the owner should know before the switch but that does not block it:

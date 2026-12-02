@@ -879,6 +879,57 @@ describe("databases in the takeover", () => {
     expect(v.items.find((i) => i.itemRef === web.itemRef)).toMatchObject({ afterSwitch: true });
     expect(v.items.find((i) => i.itemRef === "app:s1:otheruuid")?.afterSwitch).toBeUndefined();
   });
+  describe("an app that reaches the database by name is on the database network", () => {
+    const webState = (t: ReturnType<typeof withDb>) => (JSON.parse(JSON.stringify([...t.rows.values()].pop()!.items)) as Array<{ itemRef: string; dbNetworkPrior?: boolean }>).find((i) => i.itemRef === web.itemRef)!;
+    it("joins it through its own record before its copy is made, and leaves it again at the give-back", async () => {
+      const t = withDb();
+      t.box.mentions.add("appweb");
+      t.box.appDbNetOff.add("appweb"); // a run whose env remap did not link it (the live failure: the name it uses resolved nowhere)
+      const v = await swapOk(t);
+      expect(v.status).toBe("SWAPPED");
+      expect(t.box.appStartedDbNet.get("appweb")).toBe(true);
+      expect(webState(t).dbNetworkPrior).toBe(false);
+      await t.svc.giveBack(ACTOR, v.id, { confirm: "edge-box" });
+      expect(t.box.appDbNetOff.has("appweb")).toBe(true);
+      expect(webState(t).dbNetworkPrior).toBeUndefined();
+    });
+    it("an app already on it is left as it is, and nothing is taken back at the give-back", async () => {
+      const t = withDb();
+      t.box.mentions.add("appweb");
+      const v = await swapOk(t);
+      expect(t.box.events.some((e) => e.startsWith("app-dbnet:"))).toBe(false);
+      await t.svc.giveBack(ACTOR, v.id, { confirm: "edge-box" });
+      expect(t.box.appDbNetOff.has("appweb")).toBe(false);
+    });
+    it("an app that does not name the database is not put on it", async () => {
+      const t = withDb();
+      t.box.appDbNetOff.add("appweb");
+      await swapOk(t);
+      expect(t.box.appDbNetOff.has("appweb")).toBe(true);
+    });
+    it("an app that cannot take it (compose, swarm, its own --network) refuses the switch by name, before anything is stopped", async () => {
+      const t = withDb();
+      t.box.mentions.add("appweb");
+      t.box.appDbNetOff.add("appweb");
+      t.box.appNetsUnsettable.add("appweb");
+      const p = await plan(t);
+      const tested = await t.svc.test(ACTOR, p.id);
+      expect(tested.coolifySide?.blockers).toContainEqual({ name: web.name, reason: "db_unreachable" });
+      t.box.events.length = 0;
+      await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_box_blocked", reason: "db_unreachable" } });
+      expect(t.box.events.some((e) => e.startsWith("coolify-ctr:stop"))).toBe(false);
+    });
+    it("a write that is refused leaves nothing to take back and the switch is refused by name", async () => {
+      const t = withDb();
+      t.box.mentions.add("appweb");
+      t.box.appDbNetOff.add("appweb");
+      t.box.appDbNetRefused.add("appweb");
+      const p = await plan(t);
+      const tested = await t.svc.test(ACTOR, p.id);
+      expect(webState(t).dbNetworkPrior).toBeUndefined();
+      expect(tested.coolifySide?.blockers).toContainEqual({ name: web.name, reason: "db_unreachable" });
+    });
+  });
   it("an environment that cannot be read counts as talking to the database (never silently tested alongside)", async () => {
     const t = withDb();
     t.box.mentionsUnreadable.add("appweb");

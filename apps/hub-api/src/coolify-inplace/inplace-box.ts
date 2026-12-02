@@ -231,6 +231,11 @@ export class Box implements InPlaceWorld {
   appNets = new Map<string, string[]>();
   appNetsUnsettable = new Set<string>();
   appNetsRefused = new Set<string>();
+  /** Apps whose record is NOT on the database network (the default is on: the env remap links an app that reaches a database by name). */
+  appDbNetOff = new Set<string>();
+  appDbNetRefused = new Set<string>();
+  /** Whether each Tugra app's container was made on the database network. */
+  appStartedDbNet = new Map<string, boolean>();
   /** The networks an app's record had at the moment Tugra's container for it was created. */
   appStartedNets = new Map<string, string[]>();
   /** Coolify containers (by name) that report `starting` for the next N readiness polls once started, and ones that stay unhealthy. */
@@ -1301,6 +1306,16 @@ export class Box implements InPlaceWorld {
     this.appNets.set(appId, [...networks]);
     this.events.push(`app-networks:${appId}:${networks.join(",")}`);
   }
+  async appDbNetwork(appId: string): Promise<{ on: boolean; settable: boolean } | null> {
+    if (!this.apps.some((a) => a.appId === appId)) return null;
+    return { on: !this.appDbNetOff.has(appId), settable: !this.appNetsUnsettable.has(appId) };
+  }
+  async setAppDbNetwork(_u: string, appId: string, on: boolean): Promise<void> {
+    if (this.appDbNetRefused.has(appId) || this.appNetsUnsettable.has(appId)) throw new Error("db network refused");
+    if (on) this.appDbNetOff.delete(appId);
+    else this.appDbNetOff.add(appId);
+    this.events.push(`app-dbnet:${appId}:${on ? "on" : "off"}`);
+  }
   async app(appId: string): Promise<WorldApp | null> {
     const a = this.apps.find((x) => x.appId === appId);
     return a ? { id: a.appId, teamId: this.teamId, serverId: this.serverId, name: a.name, hosts: [a.host], volumes: a.volumes ?? [], hostMounts: a.hostMounts ?? [], ...(a.source ? { source: a.source } : {}) } : null;
@@ -1375,6 +1390,7 @@ export class Box implements InPlaceWorld {
     if (c.running && c.mounts.some((m) => m.rw)) throw new Error("two containers would share writable data");
     this.tugraRunning.add(appId);
     this.appStartedNets.set(appId, [...(this.appNets.get(appId) ?? [])]);
+    this.appStartedDbNet.set(appId, !this.appDbNetOff.has(appId));
     this.events.push(`tugra-app:start:${appId}`);
     return { ok: true };
   }

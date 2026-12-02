@@ -72,6 +72,11 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
    * carried, so the app would not reach the service's containers). Recorded BEFORE the change; absent until the takeover changed them; put back at the give-back.
    */
   networksPrior?: string[];
+  /**
+   * Apps only: the app was not on the database network and the takeover put it there, because it reaches a database taken over in place by a name
+   * that only resolves on that network. Recorded BEFORE the change; absent until the takeover changed it; taken back at the give-back.
+   */
+  dbNetworkPrior?: false;
   /** Databases only: the engine, and what Coolify's container showed before anything changed (the yardstick of the check after the switch). */
   engine?: string;
   dbBefore?: DbFingerprint | null;

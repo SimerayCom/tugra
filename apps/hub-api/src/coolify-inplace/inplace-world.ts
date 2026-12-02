@@ -173,6 +173,14 @@ export interface InPlaceWorld {
   /** Replace the extra networks of a classic docker-run app (the whole list). Config only: a container made from the record afterwards joins them. */
   setAppNetworks(userId: string, appId: string, networks: string[]): Promise<void>;
   /**
+   * Is the app on the server's database network (tugra-net, where a database taken over in place answers to the names Coolify gave it), and can its
+   * record join it (a classic docker-run app can; a compose or swarm app, a preview, or one whose Docker options set a raw `--network` cannot)?
+   * `null` when the app is gone.
+   */
+  appDbNetwork(appId: string): Promise<{ on: boolean; settable: boolean } | null>;
+  /** Put the app on the database network, or take it off. Config only: a container made from the record afterwards joins it. */
+  setAppDbNetwork(userId: string, appId: string, on: boolean): Promise<void>;
+  /**
    * Give the app the host folders Coolify's container mounts on this same box (the whole list, validated like the app's own setting) and drop the
    * empty named volumes the import declared at those container paths. Config only: the container made at the switch mounts them.
    */

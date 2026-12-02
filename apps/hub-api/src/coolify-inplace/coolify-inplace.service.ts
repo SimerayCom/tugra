@@ -786,6 +786,47 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   }
 
   /**
+   * The apps (kept in the takeover, classic or not) that reach a database taken over in place by a NAME (Tugra's container name, Coolify's uuid, the
+   * other names Coolify's container answered to). In place such a database keeps those names only on the server's database network, so the app must be
+   * on it. An app that reaches it by the server's address and the public port does not need it; an environment that cannot be read is judged elsewhere.
+   */
+  private async dbNameUsers(items: TakeoverItem[], census: BoxCensus | null): Promise<TakeoverItem[]> {
+    const dbs = items.filter((i) => i.kind === "database" && i.state !== "skipped");
+    if (dbs.length === 0) return [];
+    const names = this.dbNeedles(dbs, census).filter((n) => !n.startsWith(":"));
+    const out: TakeoverItem[] = [];
+    for (const app of items.filter((i) => (i.kind === undefined || i.kind === "app") && i.state !== "skipped")) {
+      if ((await this.world.appMentions(app.appId, names)) === true) out.push(app);
+    }
+    return out;
+  }
+
+  /**
+   * An app that reaches a database by name joins the database network through its own record, before its copy is made (the env remap links it; this
+   * also covers a run whose remap was applied before that, or an app the remap could not link). What it had is recorded BEFORE the change and taken
+   * back by the give-back. An app that cannot take the network is left alone: the box judgement names it.
+   */
+  private async joinDbNet(userId: string, row: Row, items: TakeoverItem[], census: BoxCensus | null): Promise<void> {
+    for (const app of await this.dbNameUsers(items, census)) {
+      const cur = await this.world.appDbNetwork(app.appId).catch(() => null);
+      if (!cur || cur.on || !cur.settable) continue;
+      if (app.dbNetworkPrior === undefined) {
+        app.dbNetworkPrior = false;
+        await this.saveItems(row.id, items);
+      }
+      try {
+        await this.world.setAppDbNetwork(userId, app.appId, true);
+      } catch {
+        // a refusal that changed nothing leaves nothing to take back; the box judgement names the app
+        if ((await this.world.appDbNetwork(app.appId).catch(() => null))?.on !== true) {
+          delete app.dbNetworkPrior;
+          await this.saveItems(row.id, items);
+        }
+      }
+    }
+  }
+
+  /**
    * An app that talks to a database that is taken over cannot be tested alongside: the database is not there for Tugra's copy until the
    * switch. Judged from the app's environment (names only, never values kept); an environment that cannot be read counts as talking to it.
    */
@@ -899,6 +940,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       await this.realignPrepared(userId, row, items);
       // an app that talks to a service is put on the service's network before its copy is made (see joinServiceNets)
       await this.joinServiceNets(userId, row, items, look.census);
+      // and an app that reaches a database by name is put on the database network (see joinDbNet)
+      await this.joinDbNet(userId, row, items, look.census);
       let failure: TakeoverFailureCode | null;
       try {
         for (const item of items) {
@@ -2145,6 +2188,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const cur = await this.world.appNetworks(app.appId).catch(() => null);
       if (!cur || !want.every((n) => cur.networks.includes(n))) blockers.push({ name: app.name, reason: "service_unreachable" });
     }
+    // an app that reaches a database by name must be on the database network: in place the database keeps that name only there, so without it the app
+    // loses its database at the switch (its own health check may still pass)
+    for (const app of await this.dbNameUsers(items, look.census)) {
+      if ((await this.world.appDbNetwork(app.appId).catch(() => null))?.on !== true) blockers.push({ name: app.name, reason: "db_unreachable" });
+    }
     // an app that is switched and talks to a service left under Coolify (its keys or data could not be carried) would lose it: the shared network is not carried
     const leftSvcs = items.filter((i) => i.kind === "service" && i.state === "skipped" && !i.issues.includes("container_absent"));
     if (leftSvcs.length > 0) {
@@ -2547,6 +2595,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const api = await this.settingsApi(row);
     const look = await this.look(server.id, items);
     await this.joinServiceNets(userId, row, items, look.census);
+    await this.joinDbNet(userId, row, items, look.census);
     for (const i of items.filter((x) => x.kind === "database" && x.state === "prepared")) {
       const p = look.census ? dbProxyOf(look.census, i.uuid) : null;
       if (p) i.dbProxy = { id: p.id, name: p.name, image: p.image, restart: p.restart, running: p.running };
@@ -3328,6 +3377,17 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         try {
           await this.world.setServiceDomains(userId, i.appId, i.routesBefore);
           delete i.routesBefore;
+        } catch {
+          networksLeft += 1;
+        }
+        await this.saveItems(rowId, items);
+      }
+      // the apps the takeover put on the database network leave it again
+      for (const i of items) {
+        if (i.dbNetworkPrior === undefined) continue;
+        try {
+          if ((await this.world.appDbNetwork(i.appId).catch(() => null))?.on === true) await this.world.setAppDbNetwork(userId, i.appId, false);
+          delete i.dbNetworkPrior;
         } catch {
           networksLeft += 1;
         }

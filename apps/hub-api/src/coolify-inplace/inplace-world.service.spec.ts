@@ -161,6 +161,26 @@ describe("InPlaceWorldService", () => {
       expect((apps as unknown as { setNetworks: jest.Mock }).setNetworks).toHaveBeenCalledWith("u1", "a1", { networks: ["mine", "svcnet"] });
     });
   });
+  describe("appDbNetwork / setAppDbNetwork: an app that reaches a database by name joins the database network", () => {
+    const row = (over: Record<string, unknown> = {}) => ({ dbNetwork: false, source: "GIT", clusterId: null, isPreview: false, dockerOptions: null, ...over });
+    it("reads the flag; a compose app, a swarm app, a preview and one with a raw --network cannot take it", async () => {
+      const { w, prisma } = make();
+      prisma.application.findUnique.mockResolvedValue(row({ dbNetwork: true }));
+      expect(await w.appDbNetwork("a1")).toEqual({ on: true, settable: true });
+      for (const over of [{ source: "COMPOSE" }, { clusterId: "c1" }, { isPreview: true }, { dockerOptions: "--network=other" }]) {
+        prisma.application.findUnique.mockResolvedValue(row(over));
+        expect(await w.appDbNetwork("a1")).toMatchObject({ on: false, settable: false });
+      }
+      prisma.application.findUnique.mockResolvedValue(null as never);
+      expect(await w.appDbNetwork("gone")).toBeNull();
+    });
+    it("the write goes through the app's own setter (its checks and its audit)", async () => {
+      const { w, apps } = make();
+      (apps as unknown as { setDbNetwork: jest.Mock }).setDbNetwork = jest.fn(async () => undefined);
+      await w.setAppDbNetwork("u1", "a1", true);
+      expect((apps as unknown as { setDbNetwork: jest.Mock }).setDbNetwork).toHaveBeenCalledWith("u1", "a1", true);
+    });
+  });
   it("runs scripts through the agent's deploy capability and nothing else", async () => {
     const { w, agentWs } = make();
     await w.exec("srv1", "echo hi", 5000);

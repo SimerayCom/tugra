@@ -342,6 +342,7 @@ export const BOX_WHY_KEY: Record<string, string> = {
   port_not_carried: "migrationRun.boxWhy.port_not_carried",
   db_backup_missing: "migrationRun.boxWhy.db_backup_missing",
   service_unreachable: "migrationRun.boxWhy.service_unreachable",
+  db_unreachable: "migrationRun.boxWhy.db_unreachable",
   unreadable: "migrationRun.boxWhy.unreadable",
   external_client: "migrationRun.boxWhy.external_client",
   no_tugra_backup: "migrationRun.boxWhy.no_tugra_backup",
