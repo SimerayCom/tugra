@@ -295,7 +295,7 @@ describe("backup-script", () => {
   describe("buildImportScript", () => {
     it("curls the URL and pipes through gunzip into the engine restore", () => {
       const s = buildImportScript(spec("POSTGRES"), "https://x/d.sql.gz", { encrypted: false, key: "", gzip: true });
-      expect(s).toContain("curl -fsSL 'https://x/d.sql.gz'");
+      expect(s).toContain("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x/d.sql.gz'");
       expect(s).toContain("gunzip");
       // external dump → fail-loud psql (ON_ERROR_STOP) but NOT --single-transaction:
       // the dump may carry its own BEGIN/COMMIT or a CREATE DATABASE.
@@ -309,7 +309,7 @@ describe("backup-script", () => {
       expect(enc).toContain("--decrypt");
       const plain = buildImportScript(spec("POSTGRES"), "https://x/d.sql", { encrypted: false, key: "", gzip: false });
       expect(plain).not.toContain("gunzip");
-      expect(plain).toContain("curl -fsSL 'https://x/d.sql'");
+      expect(plain).toContain("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x/d.sql'");
     });
 
     it("Postgres: a plain-SQL URL uses psql (sql-loose, non-atomic)", () => {

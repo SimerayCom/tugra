@@ -6,7 +6,7 @@
  */
 import { BACKUP_HELPER_IMAGE, safeWipeExtract } from "../../volume-backups/volume-backup-script";
 import { MOVE_STAGING_ROOT, assertDockerName, assertMoveId, assertPart, partName, shq } from "../../app-moves/app-move-scripts";
-import { buildImportScript } from "../../backups/backup-script";
+import { buildImportScript, urlFetchCommand } from "../../backups/backup-script";
 import type { DbSpec } from "../../databases/database-script";
 import { VX_VOL_IDX, isStreamDumpEngine } from "./vx-constants";
 
@@ -221,7 +221,7 @@ export function buildDumpApplyScript(i: DumpApplyInput): string {
   assertPosInt(i.rawBytes, "raw bytes");
   const root = rootOf(i.transferId);
   const pipeline = buildImportScript(i.db, DUMP_SOURCE_PLACEHOLDER, { encrypted: false, key: "", gzip: false, ...(i.db.engine === "POSTGRES" ? { pgFormat: "custom" as const } : {}) });
-  const fetch = `curl -fsSL ${shq(DUMP_SOURCE_PLACEHOLDER)}`;
+  const fetch = urlFetchCommand(DUMP_SOURCE_PLACEHOLDER);
   if (pipeline.split(fetch).length !== 2) throw new Error("the restore pipeline no longer has a single URL source to replace");
   const lines = [
     "set -e",

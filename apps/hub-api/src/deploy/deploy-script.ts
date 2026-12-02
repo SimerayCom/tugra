@@ -1221,6 +1221,9 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(...secretsIgnoredNote);
       if (commitBuild) steps.push(`echo "TUGRA: sourceCommitMode BUILD has no effect on Static builds (no ARG in the generated Dockerfile); SOURCE_COMMIT is set at runtime only"`);
       steps.push(
+        // the clone is untrusted: a committed symlink under either name would make the redirect below write through it into the agent's
+        // own files (/etc/tugra, /root/.tugra). Remove whatever is there first so the files are always created fresh inside the clone.
+        `rm -f ${base}/Dockerfile.tugra ${base}/tugra-nginx.conf`,
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
         `docker build ${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}`,

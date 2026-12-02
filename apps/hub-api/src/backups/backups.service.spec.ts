@@ -249,7 +249,7 @@ describe("BackupsService", () => {
     } as unknown as BackupRunnerService;
     await make(prisma, access, runner).importFromUrl("u1", "db1", { url: "https://x/d.sql.gz", gzip: true, encrypted: false });
     expect(runRestore).toHaveBeenCalledWith(expect.objectContaining({
-      command: expect.stringContaining("curl -fsSL 'https://x/d.sql.gz'"),
+      command: expect.stringContaining("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x/d.sql.gz'"),
       kind: "IMPORT_URL",
       auditAction: "database.import",
     }));

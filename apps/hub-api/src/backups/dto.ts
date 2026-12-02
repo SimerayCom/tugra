@@ -1,3 +1,4 @@
+import { isInternalHost } from "../common/internal-host";
 import { z } from "zod";
 import { isValidCron, minCronGapMs } from "../common/cron";
 
@@ -104,7 +105,13 @@ export type BackupConfigBulkInput = z.infer<typeof BackupConfigBulkSchema>;
 
 export const ImportFromUrlSchema = z
   .object({
-    url: z.string().url(),
+    // http(s) only: a file:// URL would make the server read its own files (the agent sees /etc/tugra and its identity)
+    url: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), "the address must start with http:// or https://")
+      // the download runs on the server: never its own loopback, the cloud metadata service or a private address
+      .refine((u) => !isInternalHost(new URL(u).hostname), "the address must be a public host"),
     gzip: z.boolean().default(true),
     encrypted: z.boolean().default(false),
     encryptionKey: z.string().optional(),

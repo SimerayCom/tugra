@@ -322,7 +322,13 @@ export function buildImportScript(
       /* not a parseable URL — leave sql-loose (psql fail-loud) */
     }
   }
-  return restorePipeline(db, `curl -fsSL ${shq(url)}`, dest, opts.gzip, pgMode, { importMode: true });
+  return restorePipeline(db, urlFetchCommand(url), dest, opts.gzip, pgMode, { importMode: true });
+}
+
+/** The fetch an import from a URL starts with: http(s) only, never file:// or gopher://, nor a redirect to them, and a bounded
+ *  redirect chain. Callers that swap the source of an import pipeline match on this exact command. */
+export function urlFetchCommand(url: string): string {
+  return `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 ${shq(url)}`;
 }
 
 // custom = pg_restore of a custom-format archive; sql-atomic = our own plain

@@ -136,7 +136,7 @@ describe("volume-backup-script", () => {
         gzip: true,
       });
       expect(s).toContain("TMP=$(mktemp)");
-      expect(s).toContain("curl -fsSL 'https://x.example/dump.tar.gz'");
+      expect(s).toContain("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/dump.tar.gz'");
       expect(s).toContain("| gunzip");
       expect(s).toContain('> "$TMP"'); // decode staged to temp BEFORE the volume is touched
       expect(s).toContain("set -o pipefail"); // a failed url/key/gzip aborts (set -e) before the wipe
@@ -255,7 +255,7 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         "set -o pipefail",
         "TMP=$(mktemp)",
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
-        `curl -fsSL 'https://x.example/d.tgz' | gunzip > "$TMP"`,
+        `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/d.tgz' | gunzip > "$TMP"`,
         ...wipeTail("rid2", "tugra_appv_app1_data", "--no-same-owner "),
       ].join("\n"),
     );
@@ -268,7 +268,7 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
         "set -o pipefail",
         "TMP=$(mktemp)",
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
-        `curl -fsSL 'https://x.example/d.tgz' | gpg --batch --yes --passphrase 'k3y' --decrypt | head -c 1001 > "$TMP"`,
+        `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/d.tgz' | gpg --batch --yes --passphrase 'k3y' --decrypt | head -c 1001 > "$TMP"`,
         `if [ "$(wc -c < "$TMP")" -gt 1000 ]; then echo "decoded volume exceeds the 1000-byte cap" >&2; exit 1; fi`,
         ...wipeTail("rid3", "tugra_appv_app1_data", "--no-same-owner "),
       ].join("\n"),

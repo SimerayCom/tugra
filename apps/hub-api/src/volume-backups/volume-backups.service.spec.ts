@@ -67,7 +67,7 @@ describe("VolumeBackupsService.importFromUrl", () => {
     expect(serverId).toBe("s1");
     expect(cap).toBe("backup");
     expect(cmd).toContain("tugra_appv_a1_data"); // appVolumeName(app, "data")
-    expect(cmd).toContain("curl -fsSL 'https://x.example/dump.tar.gz'");
+    expect(cmd).toContain("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/dump.tar.gz'");
     expect(t.audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: "app.volume_import", meta: { volumeName: "data" } }),
     );

@@ -225,7 +225,7 @@ export function buildVolumeImportScript(
   opts: { encrypted: boolean; key: string; gzip: boolean; maxDecodedBytes?: number },
 ): string {
   const dest: DestinationSpec = { type: "LOCAL", encryption: { enabled: opts.encrypted, key: opts.key } };
-  const decode = [`curl -fsSL ${shq(url)}`];
+  const decode = [`curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 ${shq(url)}`]; // http(s) only: never file://, gopher:// or a redirect to them
   if (opts.encrypted) decode.push(gpgDecrypt(dest));
   if (opts.gzip) decode.push("gunzip");
   // Bound the DECODED size when the tarball is UNTRUSTED (migration ingest passes maxDecodedBytes): a gzip
