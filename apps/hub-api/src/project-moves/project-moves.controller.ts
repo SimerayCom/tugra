@@ -32,7 +32,7 @@ export class ProjectMovesController {
   /** Start the move (202): the preview is re-run server-side and any blocker refuses it. */
   @Post()
   @HttpCode(202)
-  @RequireScopes("write")
+  @RequireScopes("deploy")
   @ApiZodBody(StartProjectMoveSchema)
   start(@CurrentUser() user: AuthUser, @Body(new ZodValidationPipe(StartProjectMoveSchema)) body: StartProjectMoveInput) {
     return this.moves.start(user.userId, body);
@@ -51,7 +51,7 @@ export class ProjectMovesController {
   /** Before any app has moved; the move then rolls back by itself. */
   @Post(":id/cancel")
   @HttpCode(200)
-  @RequireScopes("write")
+  @RequireScopes("deploy")
   async cancel(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     await this.moves.cancel(user.userId, id);
     return { ok: true as const };
@@ -63,7 +63,7 @@ export class ProjectMovesController {
    */
   @Post(":id/rollback")
   @HttpCode(202)
-  @RequireScopes("write")
+  @RequireScopes("deploy")
   @ApiZodBody(RollbackProjectMoveSchema)
   rollback(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(RollbackProjectMoveSchema)) body: RollbackProjectMoveInput) {
     return this.moves.rollback(user.userId, id, body);
@@ -72,7 +72,7 @@ export class ProjectMovesController {
   /** Remove the safety copy now (the old databases and the apps' archived volumes). */
   @Post(":id/purge-safety-copy")
   @HttpCode(200)
-  @RequireScopes("write")
+  @RequireScopes("admin")
   purge(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.moves.purgeSafetyCopy(user.userId, id);
   }

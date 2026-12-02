@@ -47,7 +47,7 @@ export class AppMovesController {
   /** Start the move (202): the preflight is re-run server-side. Wrapped by the Idempotency-Key interceptor like any POST. */
   @Post(":id/move")
   @HttpCode(202)
-  @RequireScopes("write")
+  @RequireScopes("deploy")
   @ApiZodBody(StartAppMoveSchema)
   @ApiZodResponse(StartAppMoveResultSchema, { status: 202 })
   start(
@@ -74,7 +74,7 @@ export class AppMovesController {
   /** Cancel before the cutover (409 move_past_cutover afterwards). */
   @Post(":id/moves/:moveId/cancel")
   @HttpCode(200)
-  @RequireScopes("write")
+  @RequireScopes("deploy")
   @ApiZodResponse(OkSchema)
   async cancel(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("moveId") moveId: string) {
     await this.moves.cancel(user.userId, id, moveId);
@@ -84,7 +84,7 @@ export class AppMovesController {
   /** Remove the move's archived source volumes (or a rolled-back/failed move's target leftovers) now. */
   @Post(":id/moves/:moveId/purge-source")
   @HttpCode(200)
-  @RequireScopes("write")
+  @RequireScopes("admin")
   @ApiZodResponse(OkSchema)
   async purgeSource(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("moveId") moveId: string) {
     await this.moves.purgeSource(user.userId, id, moveId);

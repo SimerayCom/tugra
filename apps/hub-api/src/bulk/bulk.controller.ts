@@ -31,7 +31,7 @@ export class BulkController {
   constructor(private readonly bulk: BulkService) {}
 
   @Post()
-  @RequireScopes("deploy")
+  @RequireScopes("admin") // a root shell on every chosen host: the same tier as the web terminal
   @ApiZodBody(RunSchema)
   run(
     @CurrentUser() user: AuthUser,
@@ -41,6 +41,7 @@ export class BulkController {
   }
 
   @Get(":id")
+  @RequireScopes("read", "read:secrets") // root command output can carry secrets
   get(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.bulk.get(user.userId, id);
   }

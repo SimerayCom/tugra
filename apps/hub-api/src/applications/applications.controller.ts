@@ -580,6 +580,7 @@ export class ApplicationsController {
   }
 
   @Put(":id/docker-options")
+  @RequireScopes("deploy") // runs on the host at the next deploy: the same tier as running a deploy (or a scheduled task)
   @HttpCode(200)
   @ApiZodBody(SetDockerOptionsSchema)
   async setDockerOptions(
@@ -613,6 +614,7 @@ export class ApplicationsController {
   }
 
   @Put(":id/deploy-hooks")
+  @RequireScopes("deploy") // runs on the host at the next deploy: the same tier as running a deploy (or a scheduled task)
   @HttpCode(200)
   @ApiZodBody(SetDeployHooksSchema)
   async setDeployHooks(
@@ -625,6 +627,7 @@ export class ApplicationsController {
   }
 
   @Put(":id/container-command")
+  @RequireScopes("deploy") // runs on the host at the next deploy: the same tier as running a deploy (or a scheduled task)
   @HttpCode(200)
   @ApiZodBody(SetContainerCommandSchema)
   async setContainerCommand(
@@ -637,6 +640,7 @@ export class ApplicationsController {
   }
 
   @Put(":id/compose-file")
+  @RequireScopes("deploy") // runs on the host at the next deploy: the same tier as running a deploy (or a scheduled task)
   @HttpCode(200)
   @ApiZodBody(SetComposeFileSchema)
   async setComposeFile(
@@ -649,6 +653,7 @@ export class ApplicationsController {
   }
 
   @Put(":id/source")
+  @RequireScopes("deploy") // runs on the host at the next deploy: the same tier as running a deploy (or a scheduled task)
   @HttpCode(200)
   @ApiZodBody(SetSourceSchema)
   setSource(
@@ -891,6 +896,7 @@ export class ApplicationsController {
   }
 
   @Put(":id/host-mounts")
+  @RequireScopes("deploy") // runs on the host at the next deploy: the same tier as running a deploy (or a scheduled task)
   @HttpCode(200)
   @ApiZodBody(SetHostMountsSchema)
   async setHostMounts(

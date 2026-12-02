@@ -154,6 +154,7 @@ export class ServersController {
   }
 
   @Post()
+  @RequireScopes("write", "read:secrets") // the answer carries the enroll token
   @ApiZodBody(CreateServerSchema)
   create(
     @CurrentUser() user: AuthUser,
@@ -165,6 +166,7 @@ export class ServersController {
 
   // Fleet onboarding fan-out: add many servers to a team at once, each with its own install command.
   @Post("bulk")
+  @RequireScopes("write", "read:secrets") // the answer carries the enroll token
   @ApiZodBody(CreateServersBulkSchema)
   createBulk(
     @CurrentUser() user: AuthUser,
