@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Role } from "@prisma/client";
-import { CoolifyInPlaceService, phaseOf } from "./coolify-inplace.service";
+import { CoolifyInPlaceService, DB_FINGERPRINT_T, phaseOf } from "./coolify-inplace.service";
 import { ownRemovals } from "./inplace-guard.testing";
 import { Box, FakeCoolifyApi, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
@@ -912,6 +912,19 @@ describe("databases in the takeover", () => {
     expect(t.rows.get(p.id)!.items as unknown[]).toBeDefined();
     const stored = (t.rows.get(p.id)!.items as Array<{ itemRef: string; state: string; dbBefore?: { rows: number } }>).find((i) => i.itemRef === pg.itemRef)!;
     expect(stored).toMatchObject({ state: "prepared", dbBefore: { rows: 42 } });
+  });
+  it("the yardstick of a database gets its own time budget (an exact count of a 30 GB table outlasts a 60 s host read)", async () => {
+    const t = withDb();
+    const seen: number[] = [];
+    const exec = t.box.exec.bind(t.box);
+    t.box.exec = (async (srv: string, script: string, ms?: number, opts?: unknown) => {
+      if (script.includes("TUGRA_IP_DBFP")) seen.push(ms ?? 0);
+      return exec(srv, script, ms, opts as never);
+    }) as typeof t.box.exec;
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const ms of seen) expect(ms).toBeGreaterThanOrEqual(DB_FINGERPRINT_T);
   });
   it("a database whose rows cannot be read the way its engine is checked stays out: a switch nobody could verify would be a guess", async () => {
     const t = withDb();

@@ -160,6 +160,8 @@ import type { InPlaceRunPort, RunTakeoverState } from "./inplace-run";
 
 const OWNER_ONLY: Role[] = [Role.OWNER];
 const HOST_T = 60_000;
+/** A database fingerprint counts every table exactly (read-only): a 30 GB table takes minutes, so it gets its own budget, not the 60 s of a host read. */
+export const DB_FINGERPRINT_T = 300_000;
 /** Time for one batch of probes: each host is fetched up to twice at 10 s, plus slack. */
 const probeTimeout = (n: number): number => Math.min(600_000, 15_000 + n * 2 * 10_000);
 const PROBE_CHUNK = 10;
@@ -1458,7 +1460,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   private async fingerprint(serverId: string, targets: readonly DbTarget[], waitSecs = 0): Promise<Map<string, DbFingerprint> | null> {
     const refs = targets.map((t) => (t.ref.kind === "recorded" ? t.ref.ctr.id : t.ref.name));
     // the script waits up to `waitSecs` per database for the engine to open: the call outlives the sum of the waits
-    return this.run(serverId, buildDbFingerprintScript(targets, { waitSecs }), (o) => parseDbFingerprint(o, refs), undefined, Math.min(600_000, HOST_T + waitSecs * 1000 * targets.length));
+    return this.run(serverId, buildDbFingerprintScript(targets, { waitSecs }), (o) => parseDbFingerprint(o, refs), undefined, Math.min(600_000, DB_FINGERPRINT_T + waitSecs * 1000 * targets.length));
   }
 
   /**
