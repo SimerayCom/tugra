@@ -310,3 +310,47 @@ describe("GitSourcesService: several installations of one GitHub App", () => {
     });
   });
 });
+
+describe("GitSourcesService.enableGithubWebhook", () => {
+  const src = { id: "g1", name: "tugra-mrcandev", teamId: "t1", provider: "github", appId: "123", appSlug: null, installationId: "2", htmlUrl: null, createdAt: new Date(), sharedAllTeams: false, privateKeyEnc: `enc(${PEM})`, webhookSecretEnc: null };
+  const json = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
+
+  it("points the App's webhook at this hub with a fresh secret and keeps the secret encrypted", async () => {
+    const update = jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...src, ...data }));
+    const prisma = { gitSource: { findUnique: jest.fn().mockResolvedValue(src), update } } as unknown as PrismaService;
+    const fetchMock = jest.fn().mockResolvedValueOnce(json({ events: ["push", "pull_request"] })).mockResolvedValueOnce(json({}));
+    (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+    const requirePermission = jest.fn().mockResolvedValue(undefined);
+    const v = await make(prisma, { requirePermission }).enableGithubWebhook("u1", "g1");
+    expect(requirePermission).toHaveBeenCalledWith("u1", "t1", "integrations");
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/app$/);
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toMatch(/\/app\/hook\/config$/);
+    expect(init.method).toBe("PATCH");
+    const body = JSON.parse(init.body as string);
+    expect(body.url).toMatch(/\/webhooks\/github\/g1$/);
+    expect(body.secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(update).toHaveBeenCalledWith({ where: { id: "g1" }, data: { webhookSecretEnc: `enc(${body.secret})` } });
+    expect(v.hasWebhook).toBe(true);
+    expect(JSON.stringify(v)).not.toContain(body.secret);
+  });
+
+  it("an App that does not subscribe to push is refused before anything changes", async () => {
+    const update = jest.fn();
+    const prisma = { gitSource: { findUnique: jest.fn().mockResolvedValue(src), update } } as unknown as PrismaService;
+    const fetchMock = jest.fn().mockResolvedValueOnce(json({ events: ["pull_request"] }));
+    (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+    await expect(make(prisma, { requirePermission: jest.fn() }).enableGithubWebhook("u1", "g1")).rejects.toBeInstanceOf(ConflictException);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("a GitHub refusal to set the hook keeps the old state", async () => {
+    const update = jest.fn();
+    const prisma = { gitSource: { findUnique: jest.fn().mockResolvedValue(src), update } } as unknown as PrismaService;
+    const fetchMock = jest.fn().mockResolvedValueOnce(json({ events: ["push"] })).mockResolvedValueOnce(json({}, false, 403));
+    (global as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+    await expect(make(prisma, { requirePermission: jest.fn() }).enableGithubWebhook("u1", "g1")).rejects.toThrow(/HTTP 403/);
+    expect(update).not.toHaveBeenCalled();
+  });
+});

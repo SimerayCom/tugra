@@ -75,6 +75,13 @@ export class GitSourcesController {
     return this.svc.removeInstallation(user.userId, id, installationId);
   }
 
+  /** Point the GitHub App's webhook at this hub with a fresh secret, so a push deploys the apps that track the repository. */
+  @Post(":id/github/webhook")
+  @HttpCode(200)
+  enableWebhook(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.svc.enableGithubWebhook(user.userId, id);
+  }
+
   @Patch(":id/sharing")
   @RequireScopes("admin")
   @ApiZodBody(GitSourceSharingSchema)

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronUp, Copy, Lock, Plus, Trash2, Globe, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, Lock, Plus, Trash2, Globe, Webhook, X } from "lucide-react";
 import { api } from "../../lib/api";
 import type { GitSource } from "../../lib/types";
 import { useT } from "../../i18n/provider";
@@ -46,6 +46,11 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
       toast(t("sources.accountRemoved"), "success");
     },
     onError: (e) => toast((e as Error).message, "error"),
+  });
+  const pushOn = useMutation({
+    mutationFn: () => api.enableGitSourceWebhook(id),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["gitSources"] }); toast(t("sources.pushOnDone"), "success"); },
+    onError: (e) => toast((e as { code?: string }).code === "github_app_no_push_event" ? t("sources.pushNoEvent") : (e as Error).message, "error"),
   });
   const install = useMutation({
     mutationFn: () => api.startGithubInstall(id),
@@ -97,6 +102,10 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
         </ul>
       )}
 
+      {isGithub && installed && !source.hasWebhook && (
+        <div role="status" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("sources.pushOff")}</div>
+      )}
+
       {isGithub && source.webhookUrl && !isPubliclyReachable(source.webhookUrl) && (
         <div role="status" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("sources.webhookOff")}</div>
       )}
@@ -110,6 +119,11 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
         {isGithub && canWrite && (
           <Btn variant="ghost" icon={Plus} loading={install.isPending} onClick={() => install.mutate()} title={installed ? t("sources.addAccountHint") : undefined}>
             {installed ? t("sources.addAccount") : t("sources.install")}
+          </Btn>
+        )}
+        {isGithub && installed && canWrite && !source.hasWebhook && (
+          <Btn variant="primary" icon={Webhook} title={t("sources.pushOnHint")} loading={pushOn.isPending} onClick={() => pushOn.mutate()}>
+            {t("sources.pushOn")}
           </Btn>
         )}
         {canWrite && isOwner && (

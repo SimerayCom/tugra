@@ -1800,6 +1800,9 @@ export const api = {
   listSourceBranches(id: string, repo: string) {
     return apiFetch<SourceBranch[]>(`/git-sources/${id}/branches?repo=${encodeURIComponent(repo)}`);
   },
+  enableGitSourceWebhook(id: string) {
+    return apiFetch<GitSource>(`/git-sources/${id}/github/webhook`, { method: "POST" });
+  },
   setGitSourceSharing(id: string, sharedAllTeams: boolean) {
     return apiFetch<GitSource>(`/git-sources/${id}/sharing`, { method: "PATCH", body: JSON.stringify({ sharedAllTeams }) });
   },

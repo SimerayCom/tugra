@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { createPrivateKey, createSign } from "node:crypto";
+import { createPrivateKey, createSign, randomBytes } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { CryptoService } from "../crypto/crypto.service";
@@ -163,6 +163,39 @@ export class GitSourcesService {
     await this.access.requirePermission(userId, s.teamId, "integrations");
     const row = await this.prisma.gitSource.update({ where: { id }, data: { sharedAllTeams: shared } });
     await this.audit.log({ actor: userId, action: shared ? "git_source.share" : "git_source.unshare", target: id });
+    return this.view(row, true);
+  }
+
+  /**
+   * Turn on push deploys for a GitHub App this hub only holds the key of (connected by hand or carried by an import, so no webhook was ever
+   * set up): the App's own webhook is pointed at this hub with a fresh secret, through the GitHub API with the App's JWT, and the secret is
+   * kept (encrypted). The App must already subscribe to the push event (an App's events are set in its settings on GitHub, not by the API):
+   * one that does not is refused with a code the panel explains. Idempotent: a second call sets a new secret on both sides.
+   */
+  async enableGithubWebhook(userId: string, id: string): Promise<GitSourceView> {
+    const s = await this.prisma.gitSource.findUnique({ where: { id } });
+    if (!s) throw new NotFoundException("git source not found");
+    await this.access.requirePermission(userId, s.teamId, "integrations");
+    if (isTokenKind(s.provider) || !s.appId || !s.privateKeyEnc) throw new BadRequestException("git source is not a GitHub App");
+    const jwt = this.appJwt(s.appId, this.crypto.decrypt(s.privateKeyEnc));
+    const headers = { ...GH_HEADERS, Authorization: `Bearer ${jwt}` };
+    const app = await fetch(`${GH_API}/app`, { headers });
+    if (!app.ok) throw new BadRequestException(`github: reading the App failed (HTTP ${app.status})`);
+    const info = (await app.json()) as { events?: unknown };
+    const events = Array.isArray(info.events) ? info.events.filter((e): e is string => typeof e === "string") : [];
+    if (!events.includes("push")) {
+      throw new ConflictException({ statusCode: 409, code: "github_app_no_push_event", message: "the GitHub App does not subscribe to the push event: tick Push under Subscribe to events in the App's settings on GitHub, then try again" });
+    }
+    const secret = randomBytes(32).toString("hex");
+    const url = `${this.hubBase()}/webhooks/github/${s.id}`;
+    const res = await fetch(`${GH_API}/app/hook/config`, {
+      method: "PATCH",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ url, content_type: "json", secret, insecure_ssl: "0" }),
+    });
+    if (!res.ok) throw new BadRequestException(`github: setting the App's webhook failed (HTTP ${res.status})`);
+    const row = await this.prisma.gitSource.update({ where: { id }, data: { webhookSecretEnc: this.crypto.encrypt(secret) } });
+    await this.audit.log({ actor: userId, action: "git_source.webhook_enabled", target: id });
     return this.view(row, true);
   }
 

@@ -123,6 +123,18 @@ describe("GitSourceCard", () => {
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
+  it("an App with no webhook says a push does not deploy yet and a writer can turn push deploys on", async () => {
+    vi.spyOn(api, "getSourceRepoCount").mockResolvedValue({ count: 1 });
+    const on = vi.spyOn(api, "enableGitSourceWebhook").mockResolvedValue(src());
+    wrap(<GitSourceCard source={src({ hasWebhook: false, webhookUrl: null })} teamName="Acme" isOwner={false} onDelete={() => {}} />);
+    expect(screen.getByText(/A push does not deploy yet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on push deploys" }));
+    await waitFor(() => expect(on).toHaveBeenCalledWith("g1"));
+    cleanup();
+    wrap(<GitSourceCard source={src({ hasWebhook: false, webhookUrl: null, canWrite: false })} teamName="Acme" isOwner={false} onDelete={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Turn on push deploys" })).toBeNull();
+  });
+
   it("warns when the webhook URL is not reachable from the internet", () => {
     vi.spyOn(api, "getSourceRepoCount").mockResolvedValue({ count: 0 });
     wrap(<GitSourceCard source={src({ webhookUrl: "http://localhost:3000/webhooks/github/g1" })} teamName="Acme" isOwner={false} onDelete={() => {}} />);

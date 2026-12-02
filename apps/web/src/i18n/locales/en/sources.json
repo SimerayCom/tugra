@@ -108,5 +108,10 @@
   "accountRemoved": "Account removed",
   "repoListCapped": "Showing {shown} of {count} repositories.",
   "webhookOffBefore": "This hub is not reachable from the internet, so GitHub cannot send push events and push-to-deploy stays off. You can still connect now.",
-  "continueAnyway": "Continue to GitHub"
+  "continueAnyway": "Continue to GitHub",
+  "pushOff": "A push does not deploy yet: this App has no webhook pointing at this hub.",
+  "pushOn": "Turn on push deploys",
+  "pushOnHint": "Points the App's webhook at this hub with a new secret, so a push deploys the apps that track the repository.",
+  "pushOnDone": "Push deploys are on: a push to a tracked branch now deploys here.",
+  "pushNoEvent": "The App does not send push events. In the App's settings on GitHub, tick Push under Subscribe to events, then try again."
 }
