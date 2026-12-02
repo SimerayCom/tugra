@@ -122,6 +122,48 @@ describe("FINALIZE", () => {
   });
 });
 
+describe("FINALIZE: the importer's source tags", () => {
+  it("takes imported / coolify / coolify-service off the run's apps, keeps the owner's tags and says how many apps changed", async () => {
+    const rig = await afterObserve();
+    rig.world.appTags.set("a1", ["imported", "coolify", "prod", "team-blue"]);
+    rig.world.appTags.set("a2", ["imported", "coolify-service"]);
+    const r = await rig.driver.drive(rig.handlers.fin);
+    expect(r.status).toBe("PASSED");
+    expect(rig.world.appTags.get("a1")).toEqual(["prod", "team-blue"]);
+    expect(rig.world.appTags.get("a2")).toEqual([]);
+    const ev = rig.driver.events.find((e) => e.code === "finalize.source-tags-cleared");
+    expect(ev).toMatchObject({ level: "info", params: { count: 2 } });
+  });
+
+  it("a second pass changes nothing and says nothing", async () => {
+    const rig = await afterObserve();
+    rig.world.appTags.set("a1", ["imported", "dokploy", "keep"]);
+    await rig.driver.drive(rig.handlers.fin);
+    await rig.driver.tick(rig.handlers.fin);
+    expect(rig.world.appTags.get("a1")).toEqual(["keep"]);
+    expect(rig.driver.eventCodes().filter((c) => c === "finalize.source-tags-cleared")).toHaveLength(1);
+  });
+
+  it("a failure is reported but never fails the step", async () => {
+    const rig = await afterObserve();
+    rig.world.clearTagsFails = true;
+    rig.world.appTags.set("a1", ["imported", "coolify"]);
+    const r = await rig.driver.drive(rig.handlers.fin);
+    expect(r.status).toBe("PASSED");
+    expect(rig.world.tokenActive).toBe(false);
+    expect(rig.driver.events.find((e) => e.code === "finalize.source-tags-failed")).toMatchObject({ level: "warn" });
+    expect(rig.driver.eventCodes()).not.toContain("finalize.source-tags-cleared");
+  });
+
+  it("covers the ops an IMPORT retry left behind as well as the current one", async () => {
+    const rig = await afterObserve();
+    rig.driver.run.opHistory = ["op0"];
+    const spy = jest.spyOn(rig.world, "clearSourceTags");
+    await rig.driver.drive(rig.handlers.fin);
+    expect(spy).toHaveBeenCalledWith(["op1", "op0"]);
+  });
+});
+
 describe("FINALIZE: a lowered TTL that never flipped", () => {
   const withBlockedHost = async (): Promise<Rig> => {
     const rig = makeRig({ apps: apps(3), zone: zoneFor(3), options: { ttlPolicy: "skip-ack" } });

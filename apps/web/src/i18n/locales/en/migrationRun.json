@@ -1426,6 +1426,8 @@
     "finalize_ttl-restored-unflipped": "Restored the TTL on {records} records of hosts that never flipped.",
     "finalize_token-revoked": "The migration token was revoked.",
     "finalize_token-already-revoked": "The migration token was already revoked.",
+    "finalize_source-tags-cleared": "Removed the automatic import tags from {count} apps. Your own tags were kept.",
+    "finalize_source-tags-failed": "The automatic import tags could not be removed from the moved apps. They are informational only and the move is not affected.",
     "decommission_dry_stop-only": "Decommission only stops the source containers. It never removes them or their volumes.",
     "decommission_dry_min-age": "Decommission is allowed {hours} hours after the run was created.",
     "decommission_not-finalized": "The migration has not been finalized.",

@@ -13,6 +13,10 @@ import { isObjectStoreResult } from "../../../importer/volume-stream/vx-targets"
 import { objectStoreKeys, type ObjectsVerification } from "./cutover-holds";
 import type { CoolifyProxySnapshot, SwapState } from "./proxy-swap";
 
+/** The tags the importer puts on what it creates (apply-map: `imported` + the source kind; the compose services carry `coolify-service`). */
+export const SOURCE_TAGS: readonly string[] = ["imported", "coolify", "dokploy", "coolify-service"];
+export const withoutSourceTags = (tags: readonly string[]): string[] => tags.filter((t) => !SOURCE_TAGS.includes(t));
+
 /** An app the run's import op created, with the one fact the PONR rule needs: does it carry data to the target at all? */
 export interface OpApp {
   appId: string;
@@ -251,6 +255,27 @@ export class CutoverWorld {
     const res = await this.prisma.bulkOperation.updateMany({ where: { id: opId, migrationTokenHash: { not: null } }, data: { migrationTokenHash: null, migrationTokenExpiresAt: null } });
     if (res.count > 0) await this.audit.log({ actor, action: "import.migration_token.revoke", target: opId, meta: { by: "migration-run" } }).catch(() => undefined);
     return res.count > 0;
+  }
+
+  /**
+   * Take the importer's automatic source tags (`imported`, `coolify`, `dokploy`, `coolify-service`) off every application the
+   * given import ops created, and nothing else: any other tag the owner set stays, in its order. Idempotent. Returns how many apps changed.
+   * The apps are found through the ops' DONE application tasks (the same link `opApps` reads).
+   */
+  async clearSourceTags(opIds: readonly string[]): Promise<number> {
+    if (opIds.length === 0) return 0;
+    const tasks = await this.prisma.bulkTask.findMany({ where: { opId: { in: [...opIds] }, status: "DONE", resourceType: "application", resourceId: { not: null } }, select: { resourceId: true } });
+    const ids = [...new Set(tasks.map((t) => t.resourceId).filter((x): x is string => !!x))];
+    if (ids.length === 0) return 0;
+    const apps = await this.prisma.application.findMany({ where: { id: { in: ids }, tags: { hasSome: [...SOURCE_TAGS] } }, select: { id: true, tags: true } });
+    let changed = 0;
+    for (const a of apps) {
+      const kept = withoutSourceTags(a.tags);
+      if (kept.length === a.tags.length) continue;
+      await this.prisma.application.update({ where: { id: a.id }, data: { tags: kept } });
+      changed++;
+    }
+    return changed;
   }
 
   // ── the swap row ───────────────────────────────────────────────────────────────────────────

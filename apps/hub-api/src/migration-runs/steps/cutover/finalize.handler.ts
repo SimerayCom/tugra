@@ -1,7 +1,8 @@
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { CutoverService } from "../../../cutover/cutover.service";
 import type { ApprovalBinding, DryRunItem, GateCheck, GateResult } from "../../core/dto";
 import {
+  RunLeaseLostError,
   STEP_HANDLERS,
   StepFailure,
   makeGate,
@@ -40,6 +41,7 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
   readonly key = "FINALIZE" as const;
   readonly kind = "auto" as const;
   readonly rollback = "IRREVERSIBLE" as const;
+  private readonly logger = new Logger(FinalizeHandler.name);
 
   constructor(
     @Inject(STEP_HANDLERS) registry: StepHandlerRegistry,
@@ -123,12 +125,26 @@ export class FinalizeHandler extends CutoverStepBase implements StepHandler<Fina
     }
     const revoked = await this.world.revokeMigrationToken(opId, ctx.actor.userId);
     await ctx.emit({ stepKey: "FINALIZE", level: "info", code: revoked ? "finalize.token-revoked" : "finalize.token-already-revoked" });
+    // The importer's automatic source tags (imported / coolify / dokploy / coolify-service) say nothing once the move is closed: off every app
+    // this run's import ops created, the owner's own tags kept. Informational only, so best-effort: a failure is reported, never fails the step.
+    await this.clearSourceTags(ctx, [opId, ...run.opHistory]);
     // What the run held back until after the point of no return is released here at the latest (OBSERVE does it when its window
     // opens; with the window skipped this is the first chance). Idempotent: a second release changes nothing and says nothing.
     await this.release?.run(ctx, { retry: ctx.trigger === "retry" });
     // the carried tasks and backups run here from the end of the move at the latest (also for a run that marked no point of no return)
     await this.release?.releaseSettings(ctx);
     return { outcome: "done" };
+  }
+
+  private async clearSourceTags(ctx: StepContext, opIds: string[]): Promise<void> {
+    try {
+      const cleared = await this.world.clearSourceTags(opIds);
+      if (cleared > 0) await ctx.emit({ stepKey: "FINALIZE", level: "info", code: "finalize.source-tags-cleared", params: { count: cleared } });
+    } catch (e) {
+      if (e instanceof RunLeaseLostError) throw e;
+      this.logger.warn(`finalize: source tags of run ${ctx.run.id} not cleared: ${e instanceof Error ? e.message : String(e)}`);
+      await ctx.emit({ stepKey: "FINALIZE", level: "warn", code: "finalize.source-tags-failed" }).catch(() => undefined);
+    }
   }
 
   postGate(_ctx: StepContext, obs: FinalizeObs): GateResult {

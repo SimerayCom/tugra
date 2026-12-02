@@ -6,7 +6,7 @@ import type { StepKey } from "../../../core/run-contract";
 import { RunOptionsSchema, type RunOptions } from "../../../core/dto";
 import { CutoverHandler } from "../cutover.handler";
 import { CutoverPlanService } from "../cutover-plan.service";
-import type { CutoverWorld, GitWebhookApp, OpApp, ServerFacts, SwapRow } from "../cutover-world.service";
+import { withoutSourceTags, type CutoverWorld, type GitWebhookApp, type OpApp, type ServerFacts, type SwapRow } from "../cutover-world.service";
 import type { ObjectsVerification } from "../cutover-holds";
 import { DecommissionHandler } from "../decommission.handler";
 import { DnsPrepareHandler } from "../dns-prepare.handler";
@@ -254,6 +254,23 @@ export class FakeWorld {
       this.tokenActive = false;
       return was;
     });
+  }
+  /** appId -> tags, for the apps a spec wants the source-tag clean-up to see. */
+  appTags = new Map<string, string[]>();
+  clearTagsFails = false;
+  async clearSourceTags(opIds: readonly string[]): Promise<number> {
+    this.calls.push("clearSourceTags");
+    if (this.clearTagsFails) throw new Error("db down");
+    if (opIds.length === 0) return 0;
+    let n = 0;
+    for (const [id, tags] of this.appTags) {
+      const kept = withoutSourceTags(tags);
+      if (kept.length !== tags.length) {
+        this.appTags.set(id, kept);
+        n++;
+      }
+    }
+    return n;
   }
   async getSwap(runId: string, serverId: string): Promise<SwapRow | null> {
     const r = this.swaps.get(`${runId}|${serverId}`);
