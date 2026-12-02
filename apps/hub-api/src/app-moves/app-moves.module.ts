@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { ImageCarryService } from "../image-carry/image-carry.service";
 import { AgentGatewayModule } from "../agent-gateway/agent-gateway.module";
 import { ApplicationsModule } from "../applications/applications.module";
 import { CryptoModule } from "../crypto/crypto.module";
@@ -22,7 +23,7 @@ import { VolumeRelayService } from "./volume-relay.service";
 @Module({
   imports: [AgentGatewayModule, ApplicationsModule, CryptoModule, DnsModule, NotificationsModule],
   controllers: [AppMovesController, VolumeRelayController],
-  providers: [AppMovesService, AppMoveRunnerService, AppMoveRecoveryService, AppMoveArchiveSweeper, MovePreflightService, PartTransferService, VolumeRelayService],
-  exports: [AppMovesService, AppMoveRunnerService, MovePreflightService, PartTransferService, VolumeRelayService],
+  providers: [AppMovesService, AppMoveRunnerService, AppMoveRecoveryService, AppMoveArchiveSweeper, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],
+  exports: [AppMovesService, AppMoveRunnerService, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],
 })
 export class AppMovesModule {}

@@ -843,7 +843,8 @@ describe("AppMoveRunnerService — a Git app is built at the commit it runs, on 
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     const order = kinds(w);
-    expect(order.slice(0, 4)).toEqual(["prepare@s2", "prebuild@s2", "stop@s1", "verify@s1"]);
+    // the target is asked first whether a project move already built this commit (it did not), then it builds
+    expect(order.slice(0, 5)).toEqual(["prepare@s2", "prebuild-staged@s2", "prebuild@s2", "stop@s1", "verify@s1"]);
     expect(order.indexOf("prebuild@s2")).toBeLessThan(order.indexOf("stop@s1"));
     // exactly one build for the whole move, and none after the freeze
     expect(w.onHost("prebuild")).toHaveLength(1);
@@ -963,5 +964,60 @@ describe("AppMoveRunnerService — a Git app is built at the commit it runs, on 
     expect(w.onHost("prebuild-rm").map((c) => c.server)).toEqual(["s2"]);
     expect(w.deployPins[`move:${MOVE_ID}`]).toEqual({ sha: SHA, message: "subject" });
     expect(w.deployPins[`move:${MOVE_ID}:rb`]).toEqual({ sha: SHA, message: "subject" });
+  });
+});
+
+
+describe("AppMoveRunnerService — an image a project move built before anything stopped is used as built", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  it("names the staged image as the move's and builds nothing", async () => {
+    const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
+    w.handlers["prebuild-staged"] = [() => ({ exitCode: 0, output: "TUGRA_STAGED_OK\n" })];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("prebuild")).toHaveLength(0);
+    expect(w.commands.filter((c) => /docker build/.test(c.script))).toHaveLength(0);
+    expect(w.commands.some((c) => c.kind === "prebuild-staged" && c.script.includes(":pre0123456789ab'"))).toBe(true);
+  });
+});
+
+
+describe("AppMoveRunnerService — a small target: the source builds, the image travels", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  const GB = 1024 ** 3;
+  it("builds on the source, carries the exact-tagged image, names it on the target, and the source is stopped only after", async () => {
+    const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
+    w.servers.s1.memTotalBytes = BigInt(16 * GB);
+    w.servers.s1.name = "big";
+    w.servers.s2.memTotalBytes = BigInt(Math.round(3.8 * GB));
+    w.servers.s2.name = "small";
+    const carried: Array<{ ref: string; srcServerId: string; dstServerId: string }> = [];
+    w.images = { ensureOnTarget: jest.fn(async (i: { ref: string; srcServerId: string; dstServerId: string }) => { carried.push(i); return { transferred: true, imageId: "x", sizeBytes: 1 }; }) };
+    w.handlers.other = [(_n, _s, script) => (script.includes("TUGRA_BUILT_ID") ? { exitCode: 0, output: `TUGRA_BUILT_ID sha256:${"ab12cd34ef56".padEnd(64, "0")}\n` } : undefined)];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    const build = w.commands.find((c) => c.kind === "prebuild")!;
+    expect(build.server).toBe("s1"); // the source built
+    expect(carried).toEqual([expect.objectContaining({ srcServerId: "s1", dstServerId: "s2", ref: expect.stringMatching(/^localhost\/tugra-exact\/app-[a-z0-9]+:ab12cd34ef56$/) })]);
+    const adopt = w.commands.findIndex((c) => c.server === "s2" && c.script.includes("docker tag 'localhost/tugra-exact/"));
+    const stop = w.commands.findIndex((c) => c.kind === "stop");
+    expect(adopt).toBeGreaterThan(-1);
+    expect(adopt).toBeLessThan(stop);
+    expect(w.move.logTail).toContain("on the source (the target has 3.8 GB of memory, the source 16.0 GB)");
+  });
+
+  it("an out-of-memory build says so in the move record, and the source was never stopped", async () => {
+    const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
+    w.servers.s2.name = "small";
+    w.servers.s2.memTotalBytes = BigInt(Math.round(3.8 * GB));
+    w.handlers.prebuild = [() => ({ exitCode: 1, output: 'nest build\nCommand failed with signal "SIGKILL"\n' })];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("prebuild_failed");
+    expect(w.move.logTail).toContain("the build ran out of memory on small (3.8 GB RAM)");
+    expect(w.commands.some((c) => c.kind === "stop")).toBe(false);
   });
 });

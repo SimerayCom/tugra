@@ -45,6 +45,12 @@ export function movePrebuildVersion(moveId: string): string {
   return `mv${moveId}`;
 }
 
+/** The tag version of an image a project move builds for a commit BEFORE any of its apps stops (`tugra_<appId>:pre<12 hex>`). Keyed by the
+ *  commit, not by a move, so the app's own move finds it without any extra state and only uses it for that exact commit. */
+export function stagedPrebuildVersion(sha: string): string | null {
+  return MOVE_SHA_RE.test(sha) && sha.length >= 12 ? `pre${sha.slice(0, 12).toLowerCase()}` : null;
+}
+
 /** `move:<id>` -> the move id (the forward deploy). `move:<id>:rb` (the rollback's deploy) and anything else -> null. */
 export function moveForwardKeyId(key: string | null | undefined): string | null {
   const m = /^move:([A-Za-z0-9]+)$/.exec(key ?? "");

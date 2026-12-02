@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
 import { Prisma, type AppMove, type AppMovePhase, type AppStatus, type Application } from "@prisma/client";
 import { APP_MOVE_TERMINAL_PHASES, type AppMoveFailureReason, type AppMoveWarningCode } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -32,6 +32,10 @@ import {
   scrubMoveOutput,
 } from "./app-move-scripts";
 import { MovePreflightService } from "./move-preflight.service";
+import { describeBuildFailure } from "./build-failure";
+import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript } from "./move-build-carry";
+import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
+import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
 import { CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverColumn } from "./move-cutover";
@@ -52,7 +56,7 @@ export class MoveAbort extends Error {
   constructor(
     public readonly reason: AppMoveFailureReason,
     public readonly phase: AppMovePhase,
-    detail?: string,
+    public readonly detail?: string,
   ) {
     super(detail ? `${reason}: ${detail}` : reason);
   }
@@ -109,6 +113,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly lease: DeployLeaseService,
+    @Optional() private readonly images?: ImageCarryService,
   ) {}
 
   onModuleDestroy(): void {
@@ -274,7 +279,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       let abort = this.asAbort(e, cheap ? "PRECHECK" : (await this.load(id)).phase);
       // a cancel kills the in-flight command, which then looks like a failure: report what actually happened
       if (abort.reason !== "cancelled" && (run.cancelled || (await this.load(id)).cancelRequested)) abort = new MoveAbort("cancelled", abort.phase);
-      await this.rollback(run, id, abort.reason, abort.phase);
+      await this.rollback(run, id, abort.reason, abort.phase, abort.detail);
       return;
     }
     if (cheap) return; // the cheap cutover completed the move in its transaction
@@ -356,27 +361,120 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (bp.git && !bp.pin) await this.warn(id, "move_build_unpinned");
     if (!bp.prebuild || !bp.pin) return;
     const pin = bp.pin;
-    this.note(run, `building ${pin.sha.slice(0, 12)} on the target before the app is stopped`);
+    // a project move may have built this exact commit already, before any of its apps stopped: name that image as this move's and build nothing
+    const staged = stagedPrebuildVersion(pin.sha);
+    if (staged) {
+      const adopt = await this.cmd(run, move.targetServerId, adoptStagedScript(app, staged, movePrebuildVersion(id)), "deploy", MOVE_TIMEOUTS.stat).catch(() => null);
+      if (adopt && adopt.exitCode === 0 && adopt.output.includes("TUGRA_STAGED_OK")) {
+        this.note(run, `using the image of ${pin.sha.slice(0, 12)} built before the project's apps stopped`);
+        await this.flushLog(run);
+        return;
+      }
+    }
+    await this.buildFor(run, app, id, move.sourceServerId, move.targetServerId, pin, movePrebuildVersion(id), { stagingId: id, idx: 0 });
+  }
+
+  /**
+   * A project move's first step, before anything stops: build this app's image for the commit it runs, on the target (or on the source and
+   * carry it, for a small target), under the commit-keyed tag its own move then takes over. Nothing is built for an app that is not built
+   * from Git on its deploy server, or whose running commit is unknown. Throws {@link MoveAbort} (reason, detail) when the build fails.
+   */
+  async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number): Promise<"built" | "skipped"> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    if (!app) return "skipped";
+    const bp = await this.apps.moveBuildPlan(app, stagingId);
+    if (!bp.prebuild || !bp.pin) return "skipped";
+    const version = stagedPrebuildVersion(bp.pin.sha);
+    if (!version) return "skipped";
+    const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
+    await this.buildFor(run, app, stagingId, srcServerId, dstServerId, bp.pin, version, { stagingId, idx });
+    return "built";
+  }
+
+  /** Build `tugra_<app>:<version>` at `pin` where the memory is (see moveBuildHost) and make sure the target ends up holding it. */
+  private async buildFor(
+    run: MoveRun,
+    app: Application,
+    moveId: string,
+    srcServerId: string,
+    dstServerId: string,
+    pin: MovePin,
+    version: string,
+    carry: { stagingId: string; idx: number },
+  ): Promise<void> {
+    const [src, dst] = await Promise.all([
+      this.prisma.server.findUnique({ where: { id: srcServerId }, select: { name: true, memTotalBytes: true } }),
+      this.prisma.server.findUnique({ where: { id: dstServerId }, select: { name: true, memTotalBytes: true } }),
+    ]);
+    // A small target (chosen to run the app, not to compile it) builds nothing: the source builds and the image travels.
+    const host = this.images && app.source === "GIT" ? moveBuildHost(src?.memTotalBytes, dst?.memTotalBytes) : "target";
+    const buildServerId = host === "source" ? srcServerId : dstServerId;
+    const buildServer = host === "source" ? src : dst;
+    this.note(
+      run,
+      host === "source"
+        ? `building ${pin.sha.slice(0, 12)} on the source (the target has ${gib(dst?.memTotalBytes)} GB of memory, the source ${gib(src?.memTotalBytes)} GB), then carrying the image to the target`
+        : `building ${pin.sha.slice(0, 12)} on the target before the app is stopped`,
+    );
     await this.flushLog(run);
     let build: { script: string; timeoutMs: number };
     try {
-      build = await this.apps.moveBuildScript(app, id, pin);
+      build = await this.apps.moveBuildScript(app, moveId, pin, version);
     } catch (e) {
       throw new MoveAbort("prebuild_failed", "PRECHECK", e instanceof Error ? scrubMoveOutput(e.message) : undefined);
     }
     let r: { exitCode: number; output: string };
     try {
-      r = await this.cmd(run, move.targetServerId, build.script, "deploy", build.timeoutMs);
+      r = await this.cmd(run, buildServerId, build.script, "deploy", build.timeoutMs);
     } catch (e) {
       throw new MoveAbort(this.offline(e) ? "agent_offline" : "prebuild_failed", "PRECHECK");
     }
-    if (r.exitCode !== 0) throw new MoveAbort("prebuild_failed", "PRECHECK", scrubMoveOutput(r.output).slice(-300));
+    if (r.exitCode !== 0) throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure(r.output, { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }));
     const built = parseCommit(r.output);
     if (!built || !(built.sha.toLowerCase().startsWith(pin.sha.toLowerCase()) || pin.sha.toLowerCase().startsWith(built.sha.toLowerCase()))) {
       throw new MoveAbort("prebuild_failed", "PRECHECK", "the build used a different commit than the one the app runs");
     }
-    this.note(run, "image built on the target");
+    if (host === "source") await this.carryPrebuilt(run, app, version, srcServerId, dstServerId, carry);
+    this.note(run, host === "source" ? "image built on the source and carried to the target" : "image built on the target");
     await this.flushLog(run);
+  }
+
+  /** The source built the image: give it the travel tag, carry it to the target, name it there under `version`, tidy the source. */
+  private async carryPrebuilt(
+    run: MoveRun,
+    app: Application,
+    version: string,
+    srcServerId: string,
+    dstServerId: string,
+    carry: { stagingId: string; idx: number },
+  ): Promise<void> {
+    const images = this.images;
+    if (!images) throw new MoveAbort("prebuild_failed", "PRECHECK", "no image carrier in this hub");
+    let ref: string | null = null;
+    try {
+      const idOut = await this.cmd(run, srcServerId, builtImageIdScript(app, version), "deploy", MOVE_TIMEOUTS.stat);
+      const imageId = idOut.exitCode === 0 ? parseBuiltImageId(idOut.output) : null;
+      ref = imageId ? carryRefFor(app, imageId) : null;
+      if (!ref) throw new MoveAbort("prebuild_failed", "PRECHECK", "the image built on the source could not be found to carry");
+      const tagged = await this.cmd(run, srcServerId, tagForCarryScript(app, version, ref), "deploy", MOVE_TIMEOUTS.stat);
+      if (tagged.exitCode !== 0) throw new MoveAbort("prebuild_failed", "PRECHECK", scrubMoveOutput(tagged.output).slice(-200));
+      this.note(run, "carrying the built image to the target");
+      await this.flushLog(run);
+      try {
+        await images.ensureOnTarget({ moveId: carry.stagingId, idx: imageIdx(carry.idx), srcServerId, dstServerId, ref });
+      } catch (e) {
+        if (e instanceof ImageCarryError) throw new MoveAbort(e.reason === "agent_offline" ? "agent_offline" : "prebuild_failed", "PRECHECK", `carrying the built image failed: ${e.message}`);
+        throw e;
+      }
+      const adopted = await this.cmd(run, dstServerId, adoptCarriedScript(app, version, ref), "deploy", MOVE_TIMEOUTS.stat);
+      if (adopted.exitCode !== 0) throw new MoveAbort("prebuild_failed", "PRECHECK", scrubMoveOutput(adopted.output).slice(-200));
+    } catch (e) {
+      if (e instanceof MoveAbort) throw e;
+      throw new MoveAbort(this.offline(e) ? "agent_offline" : "prebuild_failed", "PRECHECK");
+    } finally {
+      // the source keeps serving from its own image; the build's tags there are only clutter
+      await this.agentWs.sendCommand(srcServerId, dropSourceBuildScript(app, version, ref), "deploy", MOVE_TIMEOUTS.stat).catch(() => undefined);
+    }
   }
 
   /** The commit a move deploys for this app (the one it runs now), or null: see ApplicationsService.moveBuildPlan. */
@@ -813,11 +911,12 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * before COMPLETED, so a failure before the cutover is always recoverable; after the cutover the app row is restored
    * from `snapshotBefore` with a compare-and-set on the server id.
    */
-  private async rollback(run: MoveRun, id: string, reason: AppMoveFailureReason, failurePhase: AppMovePhase): Promise<void> {
+  private async rollback(run: MoveRun, id: string, reason: AppMoveFailureReason, failurePhase: AppMovePhase, detail?: string): Promise<void> {
     let move = await this.load(id);
     if (move.phase !== "ROLLING_BACK") {
       await this.setPhase(id, "ROLLING_BACK", { failureReason: reason, failurePhase, ownerId: this.lease.bootId });
-      this.note(run, `rolling back: ${reason}`);
+      // the why travels with the record (the last lines of the failed step, scrubbed): "prebuild_failed" alone says nothing
+      this.note(run, `rolling back: ${reason}${detail ? ` - ${detail.replace(/\s+/g, " ").trim().slice(-400)}` : ""}`);
       move = await this.load(id);
     }
     const afterCutover = move.cutoverAt != null;

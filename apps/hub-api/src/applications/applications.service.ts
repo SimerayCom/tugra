@@ -1968,7 +1968,7 @@ export class ApplicationsService {
   /** The command that builds the app's image on the TARGET without starting it (run before the source is stopped; the
    *  app row still names the source). Same spec as a real deploy's build (env, build args and secrets, git credentials) at
    *  the pinned commit, tagged `tugra_<id>:mv<moveId>`, never pushed. The later move deploy retags it. */
-  async moveBuildScript(app: Application, moveId: string, pin: MovePin): Promise<{ script: string; timeoutMs: number }> {
+  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId)): Promise<{ script: string; timeoutMs: number }> {
     if (!movePrebuildEligible(app)) throw new BadRequestException("this app is not built on its deploy server");
     const spec = this.toSpec(app);
     spec.gitCommit = pin.sha;
@@ -1976,7 +1976,7 @@ export class ApplicationsService {
     spec.buildSecrets = this.appBuildSecrets(app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
-    return { script: buildBuildOnlyScript(spec, movePrebuildVersion(moveId), app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app) };
+    return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app) };
   }
 
   /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a

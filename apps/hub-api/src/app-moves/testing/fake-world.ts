@@ -135,6 +135,7 @@ export const APP_ID = "ckappabcdefghijklmnopqrstu";
 
 /** Classify an agent command by its content. */
 export function kindOf(script: string): string {
+  if (script.includes("TUGRA_STAGED_OK")) return "prebuild-staged";
   if (script.includes("TUGRA_PREBUILD")) return "prebuild";
   if (script.startsWith("docker rmi")) return "prebuild-rm";
   if (script.includes("TUGRA_VX_CREATED")) return "prepare";
@@ -177,6 +178,8 @@ export class FakeWorld {
   volumesOnHost: Record<string, Set<string>> = { s1: new Set(), s2: new Set() };
 
   /** scripted behaviour: kind -> handler(call#, server, script) -> result | throws; first match wins */
+  /** The image carrier (an app move carries an image the source built to a small target). Undefined = no carrier, the target builds. */
+  images: unknown = undefined;
   handlers: Record<string, ((n: number, server: string, script: string) => { exitCode: number; output: string } | undefined)[]> = {};
   counts: Record<string, number> = {};
   /** transfer results consumed in order; empty = success */
@@ -433,6 +436,7 @@ export class FakeWorld {
       }
       case "prebuild": return { exitCode: 0, output: `TUGRA_COMMIT=${/TUGRA_PREBUILD (\S+)/.exec(script)?.[1] ?? ""}\nTUGRA_COMMIT_MSG_B64=\n` };
       case "prebuild-rm": return { exitCode: 0, output: "" };
+      case "prebuild-staged": return { exitCode: 0, output: "" }; // no project move built this commit before
       case "pack": return { exitCode: 0, output: "TUGRA_VX_PACKED parts=3 entries=5\n" };
       case "stat": return { exitCode: 0, output: `TUGRA_VX_PART 1024 ${"a".repeat(64)}\n` };
       case "apply": return { exitCode: 0, output: "TUGRA_RESTORE_OK\nTUGRA_VX_APPLY_OK entries=5\n" };
@@ -456,7 +460,7 @@ export class FakeWorld {
   build(): AppMoveRunnerService {
     this.runner = new AppMoveRunnerService(
       this.prisma as never, this.agentWs as never, this.apps as never, this.preflights as never, this.transfers as never,
-      this.portAlloc as never, this.dns as never, this.notifications as never, this.audit as never, this.lease as never,
+      this.portAlloc as never, this.dns as never, this.notifications as never, this.audit as never, this.lease as never, this.images as never,
     );
     this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, userDeployWaitMs: 60 };
     return this.runner;
