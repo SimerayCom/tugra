@@ -86,6 +86,8 @@ export interface ForeignLimits {
   cpuShares?: number;
   /** CPU pinning (docker `--cpuset-cpus`, `0-3` / `0,2`). */
   cpusetCpus?: string;
+  /** How long a build + deploy may take, seconds (the source's own window). */
+  deployTimeoutSec?: number;
 }
 
 /** A connected git provider (today: a GitHub App) the source PaaS clones private repos through.

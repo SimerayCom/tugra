@@ -52,6 +52,8 @@ export function coolifyAppLimits(app: {
   limits_memory_swappiness?: unknown;
   limits_cpuset?: unknown;
   limits_cpu_shares?: unknown;
+  /** Coolify's deploy timeout of the app's server (seconds; set by the agent read from `server_settings.dynamic_timeout`). */
+  deploy_timeout?: unknown;
 }): CarriedLimits {
   const limits: ForeignLimits = {};
   const leftover: string[] = [];
@@ -74,6 +76,10 @@ export function coolifyAppLimits(app: {
     if (shares >= 2 && shares <= 262144) limits.cpuShares = shares;
     else leftover.push("cpu shares");
   }
+  // Coolify gives every build and deploy on a server the same window (3600 s by default); Tugra's own default is shorter, so the app keeps
+  // Coolify's (within Tugra's 30..3600 s range) and a build that took 10 minutes there does not time out here.
+  const timeout = typeof app.deploy_timeout === "number" ? Math.trunc(app.deploy_timeout) : 0;
+  if (timeout > 0) limits.deployTimeoutSec = Math.min(3600, Math.max(30, timeout));
   if (hasValue(app.limits_memory_reservation)) leftover.push("memory reservation");
   // Coolify's own default swappiness is 60.
   if (hasValue(app.limits_memory_swappiness) && String(app.limits_memory_swappiness).trim() !== "60") leftover.push("memory swappiness");

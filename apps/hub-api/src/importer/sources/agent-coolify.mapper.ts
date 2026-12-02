@@ -224,8 +224,17 @@ export function buildAgentView(read: AgentRead, agentServerId: string, opts: Age
   for (const p of rows("app_previews")) previewsOf.set(key(p.application_id), [...(previewsOf.get(key(p.application_id)) ?? []), typeof p.pull_request_id === "number" && Number.isFinite(p.pull_request_id) ? Math.trunc(p.pull_request_id) : 0]);
 
   // ── applications ─────────────────────────────────────────────────────────────────────────────────
+  /** Coolify's deploy timeout of a server (`server_settings.dynamic_timeout`, seconds), by server uuid: every build and deploy there gets it. */
+  const deployTimeoutOf = new Map<string, number>();
+  for (const x of rows("server_settings")) {
+    const uuid = serverUuid.get(key(x.server_id));
+    const t = typeof x.dynamic_timeout === "number" ? x.dynamic_timeout : typeof x.dynamic_timeout === "string" && /^\d+$/.test(x.dynamic_timeout) ? Number(x.dynamic_timeout) : NaN;
+    if (uuid && Number.isFinite(t) && t > 0) deployTimeoutOf.set(uuid, t);
+  }
   const apps = rows("applications").map((a) => {
     const out = withPresence(a, APP_PRESENT);
+    const timeout = deployTimeoutOf.get(serverOfDestination(a.destination_type, a.destination_id) ?? "");
+    if (timeout !== undefined) out.deploy_timeout = timeout;
     const st = settingsOf.get(key(a.id));
     if (st) {
       const settings: Record<string, unknown> = {};

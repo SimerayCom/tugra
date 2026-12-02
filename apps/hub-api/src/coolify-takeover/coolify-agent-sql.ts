@@ -111,6 +111,8 @@ const REPLACED: SectionSpec[] = [
       "docker_cleanup_frequency", "docker_cleanup_threshold", "delete_unused_volumes", "delete_unused_networks", "force_docker_cleanup",
       // The zone Coolify reads the server's scheduled tasks and backups in (a move keeps it).
       "server_timezone",
+      // Coolify's deploy timeout for the server (seconds): a move gives the apps the same build/deploy window.
+      "dynamic_timeout",
     ],
     limit: 2000,
   },

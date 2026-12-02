@@ -20,6 +20,12 @@ describe("coolifyMemoryMb", () => {
 });
 
 describe("coolifyAppLimits", () => {
+  it("keeps Coolify's deploy timeout of the server, within Tugra's 30..3600 s", () => {
+    expect(coolifyAppLimits({ deploy_timeout: 3600 }).limits).toEqual({ deployTimeoutSec: 3600 });
+    expect(coolifyAppLimits({ deploy_timeout: 7200 }).limits).toEqual({ deployTimeoutSec: 3600 });
+    expect(coolifyAppLimits({ deploy_timeout: 10 }).limits).toEqual({ deployTimeoutSec: 30 });
+    expect(coolifyAppLimits({}).limits).toBeUndefined();
+  });
   it("carries memory, cpus, swap, cpu weight and cpu pinning, and names what has no Tugra equivalent", () => {
     const r = coolifyAppLimits({ limits_memory: "512m", limits_cpus: "1.5", limits_memory_swap: "1g", limits_cpu_shares: 512, limits_cpuset: "0-1", limits_memory_reservation: "256m", limits_memory_swappiness: 10 });
     expect(r.limits).toEqual({ memoryMb: 512, cpus: 1.5, memorySwapMb: 1024, cpuShares: 512, cpusetCpus: "0-1" });
