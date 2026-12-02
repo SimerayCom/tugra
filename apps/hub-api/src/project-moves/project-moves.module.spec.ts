@@ -9,6 +9,7 @@ import { AuditService } from "../audit/audit.service";
 import { BackupsService } from "../backups/backups.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { DatabasesService } from "../databases/databases.service";
+import { ImageCarryService } from "../image-carry/image-carry.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectMovesController } from "./project-moves.controller";
 import { ProjectMovesModule } from "./project-moves.module";
@@ -20,7 +21,7 @@ import { ProjectMovesService } from "./project-moves.service";
 describe("ProjectMovesModule dependency graph", () => {
   const providers = [
     ...(Reflect.getMetadata("providers", ProjectMovesModule) as unknown[]),
-    ...[PrismaService, TeamAccessService, AuditService, AgentWsServer, ApplicationsService, AppDatabaseLinksService, AppMovesService, DatabasesService, BackupsService, PartTransferService].map((p) => ({ provide: p, useValue: {} })),
+    ...[PrismaService, TeamAccessService, AuditService, AgentWsServer, ApplicationsService, AppDatabaseLinksService, AppMovesService, DatabasesService, BackupsService, PartTransferService, ImageCarryService].map((p) => ({ provide: p, useValue: {} })),
     { provide: DeployLeaseService, useValue: { bootId: "boot-test" } },
   ];
 

@@ -94,3 +94,25 @@ describe("planProjectMove", () => {
     expect(planProjectMove(input({ apps: [app({ linkedDbIds: ["d1"] })] })).warnings).toContainEqual({ code: "app_redeploy_after_relink", ref: "web" });
   });
 });
+
+describe("planProjectMove: Tugra-owned local images", () => {
+  it("an image that travels is a non-blocking warning with the size; the same item is named once however many images it has", () => {
+    const p = planProjectMove(input({ images: [{ itemName: "main", state: "carry", sizeBytes: 100 }, { itemName: "main", state: "carry", sizeBytes: 50 }, { itemName: "web", state: "present", sizeBytes: 9 }] }));
+    expect(p.blockers).toEqual([]);
+    expect(p.warnings).toEqual([{ code: "image_carried", ref: "main", bytes: 150 }]);
+  });
+
+  it("a size that is not known is left out rather than guessed", () => {
+    expect(planProjectMove(input({ images: [{ itemName: "main", state: "carry", sizeBytes: null }] })).warnings).toEqual([{ code: "image_carried", ref: "main" }]);
+  });
+
+  it("an image the source cannot give blocks the move before the copy is made, and takes the item's warning with it", () => {
+    const p = planProjectMove(input({ images: [{ itemName: "main", state: "unavailable", sizeBytes: null }, { itemName: "main", state: "carry", sizeBytes: 5 }] }));
+    expect(p.blockers).toEqual([{ code: "image_unavailable", ref: "main" }]);
+    expect(p.warnings.some((w) => w.code === "image_carried")).toBe(false);
+  });
+
+  it("no images, no change", () => {
+    expect(planProjectMove(input({ images: [] })).warnings).toEqual([]);
+  });
+});

@@ -18,6 +18,8 @@ interface Opts {
   linkCounts?: Record<string, number>;
   due?: Row[];
   childActive?: boolean;
+  /** What the image assessment answers (default: nothing local, never asked). */
+  assess?: Array<{ ref: string; state: "present" | "carry" | "unavailable"; sizeBytes: number | null; reason?: string }>;
 }
 
 function make(o: Opts = {}) {
@@ -78,12 +80,60 @@ function make(o: Opts = {}) {
   };
   const databases = { remove: jest.fn(async () => undefined) };
   const runner = { run: jest.fn(async () => undefined) };
-  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never);
-  return { svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, created, move };
+  const images = { assess: jest.fn(async () => o.assess ?? []) };
+  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never);
+  return { svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move };
 }
 
 const PREVIEW = { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never;
 const START = { ...(PREVIEW as object), repointDns: false, retainDays: 7, confirmName: "proj" } as never;
+
+const LOCAL = "localhost/tugra-exact/database-ckx1abc:0123456789ab";
+const LOCAL_SVC = "localhost/tugra-exact/service-ckx2abc:aaaaaaaaaaaa";
+const localDb = { id: "d1", name: "main", engine: "POSTGRES", serverId: "s1", status: "RUNNING", backupDestinationId: "dest", volumes: null, pitrEnabled: false, image: LOCAL };
+
+describe("ProjectMovesService.preview: local images", () => {
+  it("a database on a local image the target lacks is a warning with its size, and the agents were asked read-only", async () => {
+    const t = make({ dbs: [localDb], assess: [{ ref: LOCAL, state: "carry", sizeBytes: 3 * 1024 ** 3 }] });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(p.blockers).toEqual([]);
+    expect(p.warnings).toContainEqual({ code: "image_carried", ref: "main", bytes: 3 * 1024 ** 3 });
+    expect(t.images.assess).toHaveBeenCalledWith("s1", "s2", [LOCAL]);
+  });
+
+  it("a compose app's members with local tags are looked at too, an image the source cannot read blocks with image_unavailable", async () => {
+    const apps = [{ id: "a1", name: "stack", serverId: "s1", status: "RUNNING", image: null, composeFile: `services:\n  x:\n    image: ${LOCAL_SVC}\n` }];
+    const t = make({ apps, dbs: [], assess: [{ ref: LOCAL_SVC, state: "unavailable", sizeBytes: null, reason: "source_missing" }] });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(t.images.assess).toHaveBeenCalledWith("s1", "s2", [LOCAL_SVC]);
+    expect(p.blockers).toEqual([{ code: "image_unavailable", ref: "stack" }]);
+  });
+
+  it("start refuses a move whose image is unavailable, before anything is created", async () => {
+    const t = make({ dbs: [localDb], assess: [{ ref: LOCAL, state: "unavailable", sizeBytes: null, reason: "source_missing" }] });
+    await expect(t.svc.start("u1", START)).rejects.toBeInstanceOf(ConflictException);
+    expect(t.created).toEqual([]);
+    expect(t.runner.run).not.toHaveBeenCalled();
+  });
+
+  it("a registry image, a database never deployed and an offline agent never ask the agents for an image", async () => {
+    const reg = make({ dbs: [{ ...localDb, image: "postgres:16" }] });
+    await reg.svc.preview("u1", PREVIEW);
+    expect(reg.images.assess).not.toHaveBeenCalled();
+    const fresh = make({ dbs: [{ ...localDb, status: "NEW" }] });
+    await fresh.svc.preview("u1", PREVIEW);
+    expect(fresh.images.assess).not.toHaveBeenCalled();
+    const off = make({ dbs: [localDb], online: { s2: false } });
+    expect((await off.svc.preview("u1", PREVIEW)).blockers.map((b) => b.code)).toEqual(["agent_offline_target"]);
+    expect(off.images.assess).not.toHaveBeenCalled();
+  });
+
+  it("the stored plan keeps the warning as a code and a name, never a ref's bytes or an id", async () => {
+    const t = make({ dbs: [localDb], assess: [{ ref: LOCAL, state: "carry", sizeBytes: 5 }] });
+    await t.svc.start("u1", START);
+    expect((t.created[0].plan as StoredPlan).warnings).toContain("image_carried:main");
+  });
+});
 
 describe("ProjectMovesService.preview", () => {
   it("only a team owner may preview: an admin, a member or a stranger is refused before anything is read", async () => {

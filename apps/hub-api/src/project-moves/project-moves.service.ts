@@ -8,7 +8,8 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AppMovesService } from "../app-moves/app-moves.service";
 import { DatabasesService } from "../databases/databases.service";
 import { supportsBackup, type DbEngine } from "../databases/database-script";
-import { planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb } from "./project-move-plan";
+import { planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanImage } from "./project-move-plan";
+import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
@@ -41,6 +42,7 @@ export class ProjectMovesService {
     private readonly appMoves: AppMovesService,
     private readonly databases: DatabasesService,
     private readonly runner: ProjectMoveRunnerService,
+    private readonly images: ImageCarryService,
   ) {}
 
   // ───────────────────────────── authorization ─────────────────────────────
@@ -78,10 +80,10 @@ export class ProjectMovesService {
     const envs = await this.prisma.environment.findMany({ where: { projectId: project.id }, select: { id: true } });
     const envIds = envs.map((e) => e.id);
     const [appRows, dbRows] = await Promise.all([
-      this.prisma.application.findMany({ where: { environmentId: { in: envIds }, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, serverId: true, status: true } }),
+      this.prisma.application.findMany({ where: { environmentId: { in: envIds }, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, serverId: true, status: true, image: true, composeFile: true } }),
       this.prisma.database.findMany({
         where: { environmentId: { in: envIds }, teamId: project.teamId },
-        select: { id: true, name: true, engine: true, serverId: true, status: true, backupDestinationId: true, volumes: true, pitrEnabled: true },
+        select: { id: true, name: true, engine: true, serverId: true, status: true, backupDestinationId: true, volumes: true, pitrEnabled: true, image: true },
       }),
     ]);
     const appIds = appRows.map((a) => a.id);
@@ -125,6 +127,23 @@ export class ProjectMovesService {
       );
     }
 
+    // The Tugra-owned local images the moving items run: asked of the agents (read-only) when both are reachable; the plan says what each needs.
+    const images: PlanImage[] = [];
+    const bothOnline = !!source.serverId && source.serverId !== target.id && this.agentWs.isOnline(source.serverId) && this.agentWs.isOnline(target.id);
+    if (bothOnline) {
+      const wanted: Array<{ itemName: string; refs: string[] }> = [
+        ...dbRows.filter((d) => d.serverId === source.serverId && d.status !== "NEW").map((d) => ({ itemName: d.name, refs: localImageRefsIn(d.image) })),
+        ...appRows.filter((a) => a.serverId === source.serverId).map((a) => ({ itemName: a.name, refs: localImageRefsIn(a.image, a.composeFile) })),
+      ].filter((w) => w.refs.length > 0);
+      const found = wanted.length ? new Map((await this.images.assess(source.serverId!, target.id, wanted.flatMap((w) => w.refs))).map((a) => [a.ref, a])) : new Map<string, ImageAssessment>();
+      for (const w of wanted) {
+        for (const ref of w.refs) {
+          const a = found.get(ref);
+          images.push({ itemName: w.itemName, state: a?.state ?? "unavailable", sizeBytes: a?.sizeBytes ?? null });
+        }
+      }
+    }
+
     const plan = planProjectMove({
       sourceServerId: source.serverId,
       targetServerId: target.id,
@@ -136,6 +155,7 @@ export class ProjectMovesService {
       activeProjectMove: !!active,
       appPreflight,
       appsWithActiveMove: new Set(activeMoves.map((m) => m.appId)),
+      images,
     });
     if (source.several && !plan.blockers.some((b) => b.code === "items_on_several_servers")) plan.blockers.push({ code: "items_on_several_servers" });
     return { ...plan, projectName: project.name, targetServerId: target.id };

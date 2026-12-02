@@ -40,6 +40,19 @@ export interface PlanDb {
   outsideLinkedApps: string[];
 }
 
+/**
+ * What the preview found about ONE Tugra-owned local image (`localhost/tugra-exact/...`, kept only on the source server) an item runs:
+ * `carry` = the target lacks it and it travels with the move, `present` = the target already has the identical image, `unavailable` =
+ * the source cannot give it (so the target could never run the identical image).
+ */
+export interface PlanImage {
+  /** The name of the application or database that runs it. */
+  itemName: string;
+  state: "present" | "carry" | "unavailable";
+  /** The image's size as the source's docker reports it; null when not known. */
+  sizeBytes: number | null;
+}
+
 export interface PlanInput {
   sourceServerId: string | null;
   targetServerId: string;
@@ -53,6 +66,8 @@ export interface PlanInput {
   /** Per app id: the app move preflight's blockers (codes only), already filtered of the ones the project move resolves itself. */
   appPreflight: Record<string, string[]>;
   appsWithActiveMove: ReadonlySet<string>;
+  /** The local images of the items that move (see {@link PlanImage}); absent or empty = none. */
+  images?: PlanImage[];
 }
 
 export interface PlannedItem {
@@ -69,7 +84,7 @@ export interface Plan {
   sourceServerId: string | null;
   items: PlannedItem[];
   blockers: PlanBlocker[];
-  warnings: Array<{ code: ProjectMoveWarningCode; ref?: string }>;
+  warnings: Array<{ code: ProjectMoveWarningCode; ref?: string; /** `image_carried`: the bytes that travel, when the source reported them. */ bytes?: number }>;
 }
 
 /** The preflight blockers the project move clears itself (it unlinks the app's databases and switches the database network off first). */
@@ -123,6 +138,19 @@ export function planProjectMove(input: PlanInput): Plan {
     const codes = (input.appPreflight[a.id] ?? []).filter((c) => !SELF_RESOLVED_APP_BLOCKERS.includes(c));
     if (codes.length) block({ code: "app_preflight_failed", ref: a.name, codes });
     if (a.linkedDbIds.length) warnings.push({ code: "app_redeploy_after_relink", ref: a.name });
+  }
+
+  // A local image the source alone holds: it travels with the move (a warning, with its size) or, when the source cannot give it, the move
+  // must not start (it would fail after the copy was made). One line per item however many images it has.
+  const byItem = new Map<string, PlanImage[]>();
+  for (const img of input.images ?? []) byItem.set(img.itemName, [...(byItem.get(img.itemName) ?? []), img]);
+  for (const [name, imgs] of byItem) {
+    if (imgs.some((i) => i.state === "unavailable")) block({ code: "image_unavailable", ref: name });
+    else if (imgs.some((i) => i.state === "carry")) {
+      const carried = imgs.filter((i) => i.state === "carry");
+      const known = carried.every((i) => i.sizeBytes !== null);
+      warnings.push({ code: "image_carried", ref: name, ...(known ? { bytes: carried.reduce((n, i) => n + (i.sizeBytes ?? 0), 0) } : {}) });
+    }
   }
 
   const items: PlannedItem[] = [

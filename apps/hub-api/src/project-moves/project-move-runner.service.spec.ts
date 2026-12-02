@@ -1,5 +1,6 @@
 import { ProjectMoveRunnerService, StepError } from "./project-move-runner.service";
 import { VolumeCarryError } from "./project-move-volume-carry.service";
+import { ImageCarryError } from "../image-carry/image-carry.service";
 import { parsePlan, type StoredPlan } from "./project-move-state";
 
 const CANARY = "pw-canary-7c1e";
@@ -33,14 +34,20 @@ interface Opts {
   plan?: Partial<StoredPlan>;
   ownerId?: string | null;
   moveRow?: Row;
+  /** The (local) image of the source database d1, of app a1, and of a compose member of app a2. */
+  dbImage?: string;
+  appImage?: string;
+  a2Compose?: string;
+  /** What the image carry does: ok (default), or a failure with this reason. */
+  imageFail?: "id_mismatch" | "source_missing" | "agent_offline";
 }
 
 function make(o: Opts = {}) {
   const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], audits: [] };
   const kind = o.items ?? "linked";
-  w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [] });
-  w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [] });
-  w.dbs.set("d1", { id: "d1", name: "main", status: kind === "config-only" ? "NEW" : "RUNNING", serverId: "s1", volumes: o.extraVolumes ?? [] });
+  w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [], image: o.appImage });
+  w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [], composeFile: o.a2Compose });
+  w.dbs.set("d1", { id: "d1", name: "main", status: kind === "config-only" ? "NEW" : "RUNNING", serverId: "s1", volumes: o.extraVolumes ?? [], image: o.dbImage });
   if (kind === "linked") w.links.push({ id: "l1", appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" });
 
   const items = [
@@ -123,7 +130,7 @@ function make(o: Opts = {}) {
     clone: jest.fn(async (_u: string, id: string, i: { name: string }) => {
       w.calls.push(`db.clone:${id}`);
       const nid = "d1copy";
-      w.dbs.set(nid, { id: nid, name: i.name, status: "NEW", serverId: w.dbs.get(id)!.serverId });
+      w.dbs.set(nid, { id: nid, name: i.name, status: "NEW", serverId: w.dbs.get(id)!.serverId, image: w.dbs.get(id)!.image });
       return { id: nid };
     }),
     moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; }),
@@ -141,10 +148,18 @@ function make(o: Opts = {}) {
     }),
   };
   const carry = { carry: jest.fn(async (i: { dstVolume: string }) => { w.calls.push(`carry:${i.dstVolume}`); if (o.failCarry) throw new VolumeCarryError("pack_failed"); }) };
+  const images = {
+    ensureOnTarget: jest.fn(async (i: { ref: string; srcServerId: string; dstServerId: string; onProgress?: (d: number, t: number) => void }) => {
+      w.calls.push(`image.carry:${i.ref}:${i.srcServerId}->${i.dstServerId}`);
+      i.onProgress?.(1, 1);
+      if (o.imageFail) throw new ImageCarryError(o.imageFail, `worded reason for ${i.ref}`);
+      return { transferred: true, imageId: "sha256:x", sizeBytes: 1 };
+    }),
+  };
   const lease = { bootId: "boot1" };
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never);
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never);
   svc.pollMs = 0;
-  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs };
+  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images };
 }
 
 const planOf = (w: World) => parsePlan(w.move.plan);
@@ -678,5 +693,61 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
     await t.svc.run("pm1");
     expect(t.w.move.phase).toBe("FAILED");
     expect(t.w.move.failureReason).toBe("rollback_incomplete");
+  });
+});
+
+
+describe("ProjectMoveRunnerService: Tugra-owned local images travel before anything starts on the target", () => {
+  const DBREF = "localhost/tugra-exact/database-ckx1abc:0123456789ab";
+  const APPREF = "localhost/tugra-exact/app-ckx3abc:bbbbbbbbbbbb";
+  const SVCREF = "localhost/tugra-exact/service-ckx2abc:aaaaaaaaaaaa";
+
+  it("the database's image is carried after the copy is pointed at the target and BEFORE it is provisioned there", async () => {
+    const { svc, w } = make({ dbImage: DBREF });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "db.clone:d1", "db.moveToServer:d1copy:s2", `image.carry:${DBREF}:s1->s2`, "db.provision:d1copy")).toBe(true);
+    expect(w.calls.filter((c) => c.startsWith("image.carry"))).toEqual([`image.carry:${DBREF}:s1->s2`]);
+  });
+
+  it("an app's image and a compose member's image are carried before that app's move starts", async () => {
+    const { svc, w } = make({ items: "plain", plan: { dbs: {} }, appImage: APPREF, a2Compose: `services:\n  m:\n    image: ${SVCREF}\n    # not this: redis:7\n` });
+    (w.move.items as unknown[]).splice(0, 1);
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.calls).toEqual([`image.carry:${APPREF}:s1->s2`, "appmove.start:a1", `image.carry:${SVCREF}:s1->s2`, "appmove.start:a2"]);
+  });
+
+  it("a registry image is never carried", async () => {
+    const { svc, w } = make({ dbImage: "postgres:16", appImage: "ghcr.io/x/y:1" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.calls.some((c) => c.startsWith("image.carry"))).toBe(false);
+  });
+
+  it("an image that cannot be carried ends the move ROLLED_BACK with image_carry_failed, the reason audited, the database copy removed and the source untouched", async () => {
+    const { svc, w } = make({ dbImage: DBREF, imageFail: "id_mismatch" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("image_carry_failed");
+    expect(w.calls.some((c) => c.startsWith("db.provision:d1copy"))).toBe(false);
+    expect(w.dbs.has("d1copy")).toBe(false);
+    expect(w.calls.some((c) => c === "db.stop:d1" || c === "db.rename:d1" || c === "db.remove:d1" || c.startsWith("appmove"))).toBe(false);
+    expect(w.audits.find((a) => a.action === "project.move.image-carry-failed")?.meta).toMatchObject({ reason: "id_mismatch", image: DBREF });
+  });
+
+  it("an agent that goes offline during the carry is reported as agent_offline", async () => {
+    const { svc, w } = make({ dbImage: DBREF, imageFail: "agent_offline" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("agent_offline");
+  });
+
+  it("an app's image that cannot be carried stops that app before its move starts (the links are put back)", async () => {
+    const { svc, w } = make({ appImage: APPREF, imageFail: "source_missing" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("image_carry_failed");
+    expect(w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
+    expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" })]);
   });
 });

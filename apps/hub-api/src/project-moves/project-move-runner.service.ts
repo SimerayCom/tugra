@@ -17,6 +17,7 @@ import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-volume-carry.service";
 import { dbExtraVolumeName } from "../databases/database-script";
+import { ImageCarryError, ImageCarryService, imageIdx, localImageRefsIn } from "../image-carry/image-carry.service";
 
 /** A step that failed for a reason the owner can read: the code is one of PROJECT_MOVE_FAILURE_CODES, never a message. */
 export class StepError extends Error {
@@ -58,6 +59,7 @@ export class ProjectMoveRunnerService {
     private readonly backups: BackupsService,
     private readonly lease: DeployLeaseService,
     private readonly carry: ProjectMoveVolumeCarryService,
+    private readonly images: ImageCarryService,
   ) {}
 
   private sleep(ms: number): Promise<void> {
@@ -135,6 +137,28 @@ export class ProjectMoveRunnerService {
     const cancelled = async () => (await this.load(row.id))?.cancelRequested === true && (await this.sourceAuthoritative(row, plan));
     const dbItems = items.filter((i) => i.kind === "database");
     const appItems = items.filter((i) => i.kind === "application");
+    let imgSeq = 0;
+    /** A Tugra-owned local image (an adopted item keeps its exact image only on its own server) goes to the target BEFORE anything is started there. */
+    const carryImages = async (refs: string[]): Promise<void> => {
+      for (const ref of refs) {
+        if (await cancelled()) throw new StepError("cancelled");
+        try {
+          await this.images.ensureOnTarget({
+            moveId: row.id,
+            idx: imageIdx(imgSeq++),
+            srcServerId: row.sourceServerId,
+            dstServerId: row.targetServerId,
+            ref,
+            onProgress: () => void this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined),
+          });
+        } catch (e) {
+          if (!(e instanceof ImageCarryError)) throw e;
+          this.log.warn(`project move image carry failed (${e.reason})`);
+          await this.audit.log({ actor: "system", action: "project.move.image-carry-failed", target: row.id, meta: { reason: e.reason, image: ref, detail: e.message } }).catch(() => undefined);
+          throw new StepError(e.reason === "agent_offline" ? "agent_offline" : "image_carry_failed");
+        }
+      }
+    };
 
     // 1. Databases: a copy on the target (config only for a database never deployed). Resumable: a copy made before a restart is reused.
     for (const it of dbItems) {
@@ -154,9 +178,11 @@ export class ProjectMoveRunnerService {
             await save();
           }
           const copyId = st.targetDbId!;
-          const cur = await this.prisma.database.findUnique({ where: { id: copyId }, select: { status: true } });
+          const cur = await this.prisma.database.findUnique({ where: { id: copyId }, select: { status: true, image: true } });
           if (cur?.status === "NEW") {
             await this.databases.moveToServer(row.actorId, copyId, row.targetServerId);
+            // the copy runs the image of the source, never a re-resolved tag: a local one has to be on the target first
+            await carryImages(localImageRefsIn(cur.image));
             const view = await this.databases.provision(row.actorId, copyId);
             if (view.status !== "RUNNING") throw new StepError("db_copy_failed");
           } else if (cur?.status !== "RUNNING") {
@@ -274,7 +300,10 @@ export class ProjectMoveRunnerService {
         await save();
       }
       if (st.stage === "unlinked") {
-        const name = (await this.prisma.application.findUnique({ where: { id: it.refId }, select: { name: true } }))?.name ?? it.name;
+        const appRow = await this.prisma.application.findUnique({ where: { id: it.refId }, select: { name: true, image: true, composeFile: true } });
+        // an app (or a compose member) that runs a Tugra-owned local image gets that image on the target before the app move deploys it there
+        await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile));
+        const name = appRow?.name ?? it.name;
         const started = await this.appMoves
           .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name })
           .catch((e: unknown) => {
