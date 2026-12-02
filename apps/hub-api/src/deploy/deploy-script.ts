@@ -807,10 +807,12 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
     mw.push(`${r}-sec`);
   }
   if (app.gzip) {
-    // Traefik compress middleware: gzip/brotli the response. No options needed; it skips already-small
-    // or already-compressed responses by default. A response-phase middleware, so chain position is
-    // immaterial — pushed with the other response middlewares.
+    // Traefik compress middleware: gzip/brotli the response. It skips already-small or already-compressed
+    // responses by default. A server-sent event stream is never compressed: the encoder holds each event
+    // until it has enough bytes, so a live stream would arrive late or not at all. A response-phase
+    // middleware, so chain position is immaterial — pushed with the other response middlewares.
     labels.push(`traefik.http.middlewares.${r}-compress.compress=true`);
+    labels.push(`traefik.http.middlewares.${r}-compress.compress.excludedcontenttypes=text/event-stream`);
     mw.push(`${r}-compress`);
   }
   if (app.forwardAuth) {

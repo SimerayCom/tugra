@@ -1546,6 +1546,7 @@ describe("deploy-script", () => {
   it("gzip adds a compress middleware to the router (and is absent when off)", () => {
     const on = traefikLabels({ ...base, domain: "x.com", gzip: true }).join("\n");
     expect(on).toContain(`middlewares.tugra_${base.id}-compress.compress=true`);
+    expect(on).toContain(`middlewares.tugra_${base.id}-compress.compress.excludedcontenttypes=text/event-stream`);
     const chain = traefikLabels({ ...base, domain: "x.com", gzip: true }).find((l) => l.includes(`routers.tugra_${base.id}.middlewares=`))!;
     expect(chain).toContain(`tugra_${base.id}-compress`);
     const off = traefikLabels({ ...base, domain: "x.com" }).join("\n");
