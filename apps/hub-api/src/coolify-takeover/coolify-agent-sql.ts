@@ -76,10 +76,10 @@ const GIT_APP = (name: string, table: string): SectionSpec => ({
 
 /**
  * One notification channel's settings row (one per Coolify team). The channel's own non-secret columns (switches, recipients, host, the
- * per-event toggles) are read as they are; its token, webhook URL, key and password become `<column>_present` and travel only through
+ * per-event toggles: `<event>_<channel>_notifications` in Coolify 4.x, `<channel>_notifications_<event>` before) are read as they are; its token, webhook URL, key and password become `<column>_present` and travel only through
  * the sealed pipeline (class `notification`, opt-in).
  */
-const NOTIFY_AGENT = (name: string, table: string, plain: string[], prefix: string): SectionSpec => ({ name, table, plain: ["id", "team_id", ...plain], prefixes: [prefix], limit: 1000 });
+const NOTIFY_AGENT = (name: string, table: string, plain: string[], prefix: string): SectionSpec => ({ name, table, plain: ["id", "team_id", ...plain], toggles: true, prefixes: [prefix], limit: 1000 });
 
 /** How many of Coolify's past deployments the read keeps (the newest): a history, so a cut is no gap in the plan. */
 export const DEPLOYMENT_HISTORY_CAP = 20_000;

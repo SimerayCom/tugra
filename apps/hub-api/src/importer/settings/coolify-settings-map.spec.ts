@@ -42,6 +42,28 @@ describe("parseCoolifyChannel", () => {
     ]);
   });
 
+  it("reads Coolify 4.x toggles named <event>_<channel>_notifications, with their Telegram topic", () => {
+    const ch = parseCoolifyChannel("telegram", {
+      telegram_enabled: true,
+      telegram_token: "bot-token-1",
+      telegram_chat_id: "-100123",
+      deployment_success_telegram_notifications: true,
+      deployment_failure_telegram_notifications: true,
+      telegram_notifications_deployment_failure_thread_id: "7",
+      status_change_telegram_notifications: true,
+      backup_success_telegram_notifications: false,
+      restart_limit_reached_telegram_notifications: true,
+    })!;
+    expect(ch.events).toEqual([
+      { event: "deployment_failure", threadId: "7" },
+      { event: "deployment_success" },
+      { event: "restart_limit_reached" },
+      { event: "status_change" },
+    ]);
+    const email = parseCoolifyChannel("email", { smtp_enabled: true, backup_failure_email_notifications: true, deployment_commit_details_email_notifications: true })!;
+    expect(email.events).toEqual([{ event: "backup_failure" }]);
+  });
+
   it("accepts the row wrapped in data", () => {
     expect(parseCoolifyChannel("discord", { data: { discord_enabled: 1, discord_webhook_url: "https://discord.example.com/api/webhooks/1/x" } })).toMatchObject({ enabled: true, secretsReadable: true });
   });

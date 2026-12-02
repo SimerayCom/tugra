@@ -30,7 +30,13 @@ export const COOLIFY_EVENT_MAP: Readonly<Record<string, readonly EventType[]>> =
   server_validation_failed: [],
   server_restart_limit: [],
   image_vulnerability: [],
+  // Coolify 4.x names of the same two events.
+  restart_limit_reached: ["container_crashed"],
+  image_vulnerabilities: [],
 };
+
+/** Columns that end like an event toggle but only change how an event is written (not an event of their own). */
+const NOT_EVENTS: ReadonlySet<string> = new Set(["deployment_commit_details"]);
 
 /** Column prefix of each Coolify channel's settings row (email's event columns live under `smtp_`). */
 const PREFIX: Record<ChannelKind, string> = { telegram: "telegram", discord: "discord", slack: "slack", pushover: "pushover", webhook: "webhook", email: "smtp" };
@@ -55,19 +61,24 @@ const threadOf = (v: unknown): string | undefined => {
   return s && /^\d{1,12}$/.test(s) ? s : undefined;
 };
 
-/** The enabled events of a settings row, with their per-event topic. Sorted so the result is stable. */
+/**
+ * The enabled events of a settings row, with their per-event topic. Sorted so the result is stable. Coolify 4.x names a toggle
+ * `<event>_<channel>_notifications` (email: `<event>_email_notifications`) and its Telegram topic `telegram_notifications_<event>_thread_id`;
+ * older versions named the toggle `<channel>_notifications_<event>`. Both are read.
+ */
 function readEvents(r: Record<string, unknown>, prefix: string): RawChannelEvent[] {
   const head = `${prefix}_notifications_`;
-  const out: RawChannelEvent[] = [];
+  const tails = prefix === "smtp" ? ["_smtp_notifications", "_email_notifications"] : [`_${prefix}_notifications`];
+  const found = new Map<string, RawChannelEvent>();
   for (const [k, v] of Object.entries(r)) {
-    if (!k.startsWith(head) || k.endsWith("_thread_id")) continue;
-    if (!bool(v)) continue;
-    const event = k.slice(head.length);
-    if (!/^[a-z0-9_]{1,64}$/.test(event)) continue;
-    const thread = prefix === "telegram" ? threadOf(r[`${k}_thread_id`]) : undefined;
-    out.push(thread ? { event, threadId: thread } : { event });
+    if (k.endsWith("_thread_id") || !bool(v)) continue;
+    const tail = tails.find((t) => k.endsWith(t));
+    const event = k.startsWith(head) ? k.slice(head.length) : tail ? k.slice(0, -tail.length) : undefined;
+    if (!event || !/^[a-z0-9_]{1,64}$/.test(event) || NOT_EVENTS.has(event) || found.has(event)) continue;
+    const thread = prefix === "telegram" ? (threadOf(r[`${head}${event}_thread_id`]) ?? threadOf(r[`${k}_thread_id`])) : undefined;
+    found.set(event, thread ? { event, threadId: thread } : { event });
   }
-  return out.sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0));
+  return [...found.values()].sort((a, b) => (a.event < b.event ? -1 : a.event > b.event ? 1 : 0));
 }
 
 /**
