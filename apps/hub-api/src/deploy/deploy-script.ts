@@ -320,6 +320,31 @@ export type PlacementConstraint =
   | { type: "role"; op: "eq" | "ne"; value: "manager" | "worker" }
   | { type: "label"; op: "eq" | "ne"; key: string; value: string };
 
+/** The keys of a `--build-arg 'K=V' ...` flag string (as emitted by this module: each flag shq-quoted, key first). */
+export function argKeysOf(flags: string): string[] {
+  const out: string[] = [];
+  for (const m of flags.matchAll(/--build-arg '([A-Za-z_][A-Za-z0-9_]*)=/g)) out.push(m[1]);
+  return out;
+}
+
+/**
+ * Steps that write `out`: the Dockerfile `src` with `ARG <key>` after every FROM line, so each build arg is visible in
+ * every stage. A symlinked Dockerfile in the clone is refused (it could point at a host file). Keys are build-arg names
+ * (validated identifiers), so they need no quoting inside the awk program; the program itself is shq-quoted.
+ */
+export function dockerfileArgSteps(src: string, out: string, keys: string[]): string[] {
+  const safe = keys.filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
+  const args = safe.map((k) => `ARG ${k}`).join("\\n");
+  const prog = `{ print } toupper($1) == "FROM" { printf "${args}\\n" }`;
+  return [
+    `if [ -L ${shq(src)} ]; then echo "TUGRA: the Dockerfile is a symlink - refusing to read it"; exit 1; fi`,
+    `if [ ! -f ${shq(src)} ]; then echo "TUGRA: Dockerfile not found"; exit 1; fi`,
+    `rm -f ${shq(out)}`,
+    `( umask 077; awk ${shq(prog)} ${shq(src)} > ${shq(out)} )`,
+    `echo ${shq(`TUGRA: declared ${safe.length} build argument(s) in every stage of the Dockerfile: ${safe.join(", ")}`)}`,
+  ];
+}
+
 /** Render one placement constraint to a docker swarm constraint expression (e.g. `node.hostname==web-1`). */
 export function constraintExpr(c: PlacementConstraint): string {
   const op = c.op === "ne" ? "!=" : "==";
@@ -1203,16 +1228,25 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       // untrusted clone, so a symlink planted in the repo can never redirect the write, and the `rm -rf` of the clone
       // never touches it. The path is built only from the hub cuid. The repo is still the build context (`${base}`).
       const ip = app.inlineDockerfile ? `/etc/tugra/builds/${app.id}.Dockerfile` : null;
-      const dfFlag = ip ? shq(ip) : shq(`${base}/${df}`);
+      const srcDf = ip ?? `${base}/${df}`;
+      // Build args reach a Dockerfile only through an `ARG` it declares. Coolify (and other PaaS) add `ARG <key>` after
+      // every FROM, so a project built there never declared them, and its NEXT_PUBLIC_ / VITE_ values silently fell back to
+      // defaults here. Do the same: a copy of the Dockerfile, written beside the clone (never into it), with the ARG lines.
+      const argKeys = [...new Set([...argKeysOf(dfArgFlags), ...(commitArg ? ["SOURCE_COMMIT"] : [])])];
+      const ap = argKeys.length ? `/etc/tugra/builds/${app.id}.args.Dockerfile` : null;
+      const dfFlag = shq(ap ?? srcDf);
       const inlineWrite = ip ? [`rm -f ${shq(ip)}`, `( umask 077; printf %s ${shq(b64(app.inlineDockerfile as string))} | base64 -d > ${shq(ip)} )`] : [];
-      const inlineFail = ip ? ` || { rc=$?; rm -f ${shq(ip)}; exit $rc; }` : "";
+      const argWrite = ap ? dockerfileArgSteps(srcDf, ap, argKeys) : [];
+      const tidy = [ip, ap].filter((x): x is string => !!x).map((x) => shq(x)).join(" ");
+      const inlineFail = tidy ? ` || { rc=$?; rm -f ${tidy}; exit $rc; }` : "";
       steps.push(
         ...secretSteps,
         ...injNote,
         ...inlineWrite,
+        ...argWrite,
         `${buildKit}docker build ${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
-      if (ip) steps.push(`rm -f ${shq(ip)}`);
+      if (tidy) steps.push(`rm -f ${tidy}`);
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');

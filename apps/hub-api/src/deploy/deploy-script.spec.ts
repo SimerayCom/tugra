@@ -3352,9 +3352,12 @@ describe("inline Dockerfile (D4 feature D)", () => {
     const w = lines.findIndex((l) => l === `rm -f '${IP}'`);
     expect(w).toBeGreaterThan(-1);
     expect(lines[w + 1]).toBe(`( umask 077; printf %s '${Buffer.from(text).toString("base64")}' | base64 -d > '${IP}' )`);
-    const build = lines[w + 2];
-    expect(build).toBe(`docker build --target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${IP}' ${BD} || { rc=$?; rm -f '${IP}'; exit $rc; }`);
-    expect(lines[w + 3]).toBe(`rm -f '${IP}'`); // after a successful build
+    // build args are declared in a second sibling copy (ARG after every FROM), read from the inline text
+    const AP = IP.replace(/\.Dockerfile$/, ".args.Dockerfile");
+    expect(s).toContain(`awk '{ print } toupper($1) == "FROM" { printf "ARG A\\n" }' '${IP}' > '${AP}'`);
+    const build = lines.find((l) => l.startsWith("docker build "));
+    expect(build).toBe(`docker build --target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; rm -f '${IP}' '${AP}'; exit $rc; }`);
+    expect(lines[lines.indexOf(build as string) + 1]).toBe(`rm -f '${IP}' '${AP}'`); // after a successful build
     expect(s).not.toContain("docker/Dockerfile"); // the repo path is not used while inline is active
     expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD}\n`)); // the sibling is not the clone dir
     expect(IP.startsWith(`${BD}/`)).toBe(false);
