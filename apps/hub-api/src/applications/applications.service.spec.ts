@@ -6808,6 +6808,66 @@ describe("ApplicationsService — git/build settings", () => {
     await make(prisma, accessWith({}), agentWs).rollback("u1", "app1", "target");
     expect(sentCmd).toContain(`-e SOURCE_COMMIT=${sha}`);
   });
+
+  describe("app move: pinned commit + pre-built image", () => {
+    const SHA = "0123456789abcdef0123456789abcdef01234567";
+    const MOVE = "ckmoveabcdefghijklmnopqrs";
+    const run = async (row: Record<string, unknown>, dep: Record<string, unknown>) => {
+      const d = deployDeps(row);
+      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...dep }, row, "u1", false);
+      return d;
+    };
+    const fwd = { trigger: "move", idempotencyKey: `move:${MOVE}`, commitSha: SHA, commitMessage: "fix: the thing" };
+
+    it("the move's deploy builds the pinned commit (a per-deploy override) and retags the image built before the freeze, falling back to a pinned build", async () => {
+      const d = await run({ ...gitApp, buildType: "DOCKERFILE", gitCommit: null }, fwd);
+      const cmd = d.calls[0].cmd;
+      expect(cmd).toContain(`if docker image inspect tugra_app1:mv${MOVE} >/dev/null 2>&1; then`);
+      expect(cmd).toContain(`docker tag tugra_app1:mv${MOVE} tugra_app1:d1`);
+      expect(cmd).toContain(`TUGRA_C='${SHA}'`);
+      expect(cmd).toContain(`TUGRA_COMMIT_MSG_B64=${Buffer.from("fix: the thing").toString("base64")}`);
+      // the else branch is the ordinary build of the SAME pinned commit (full-history clone + checkout)
+      expect(cmd).toContain("else");
+      expect(cmd).toContain(`checkout '${SHA}'`);
+      expect(cmd.indexOf("docker image inspect")).toBeLessThan(cmd.indexOf("docker build"));
+      // the app row keeps tracking its branch: the pin never reaches the row
+      const appUpdates = (d.svc as unknown as { prisma: PrismaService }).prisma.application.update as jest.Mock;
+      expect(appUpdates.mock.calls.every((c) => !("gitCommit" in c[0].data))).toBe(true);
+    });
+
+    it("the rollback's deploy (move:<id>:rb) is pinned too but builds: there is no pre-built image on the source", async () => {
+      const d = await run({ ...gitApp, buildType: "DOCKERFILE" }, { ...fwd, idempotencyKey: `move:${MOVE}:rb` });
+      const cmd = d.calls[0].cmd;
+      expect(cmd).toContain(`checkout '${SHA}'`);
+      expect(cmd).not.toContain("docker image inspect tugra_app1:mv");
+    });
+
+    it("an ordinary deploy is untouched: no pin, no pre-built branch", async () => {
+      const d = await run({ ...gitApp, buildType: "DOCKERFILE" }, { trigger: "manual", idempotencyKey: null, commitSha: null });
+      expect(d.calls[0].cmd).not.toContain("checkout");
+      expect(d.calls[0].cmd).not.toContain(":mv");
+    });
+
+    it("a move deploy row with no pin (unknown running commit) builds the branch head exactly as before", async () => {
+      const d = await run({ ...gitApp, buildType: "DOCKERFILE" }, { trigger: "move", idempotencyKey: `move:${MOVE}`, commitSha: null });
+      expect(d.calls[0].cmd).not.toContain("checkout");
+      expect(d.calls[0].cmd).not.toContain(":mv");
+    });
+
+    it("a pinned move deploy of an app with a build server still builds there (no pre-built branch), at the pinned commit", async () => {
+      const d = deployDeps({ ...gitApp, buildType: "DOCKERFILE", registryId: "reg1", pushToRegistry: true, buildServerId: "bs1" }, `TUGRA_COMMIT=${SHA}\nok`);
+      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...fwd }, { ...gitApp, buildType: "DOCKERFILE", registryId: "reg1", pushToRegistry: true, buildServerId: "bs1" }, "u1", false);
+      expect(d.calls[0].server).toBe("bs1");
+      expect(d.calls[0].cmd).toContain(`checkout '${SHA}'`);
+      expect(d.calls.every((c) => !c.cmd.includes(":mv"))).toBe(true);
+    });
+
+    it("a pushing app uploads the retagged image from the deploy (the push tag is the deployment's)", async () => {
+      const d = await run({ ...gitApp, buildType: "DOCKERFILE", registryId: "reg1", pushToRegistry: true }, fwd);
+      const cmd = d.calls[0].cmd;
+      expect(cmd.indexOf("docker tag tugra_app1:mv")).toBeLessThan(cmd.indexOf("docker push"));
+    });
+  });
 });
 
 describe("ApplicationsService — container ops + networking", () => {
@@ -9026,6 +9086,96 @@ describe("ApplicationsService — app move guards", () => {
       const none = mk(null);
       (none.prisma.application.findUnique as jest.Mock).mockResolvedValue(null);
       await expect(none.svc.submitMoveDeploy("nope", "u1", "move:x")).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    describe("moveBuildPlan / moveBuildScript (pinned build + pre-build)", () => {
+      const SHA = "0123456789abcdef0123456789abcdef01234567";
+      const gitMoving = { ...movingApp, source: "GIT", gitUrl: "https://github.com/acme/app.git", gitBranch: "main", gitCommit: null, buildType: "DOCKERFILE", buildServerId: null, clusterId: null, gitSourceId: null, disableBuildCache: false, injectEnvAsBuildArgs: false };
+      const withDeployments = (rows: unknown) => mk(null, { deployment: { findFirst: jest.fn().mockResolvedValue(rows), findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), count: jest.fn().mockResolvedValue(0) } });
+
+      it("the running commit is the commitSha of the newest SUCCESS deployment of kind DEPLOY or ROLLBACK, without the move's own rows", async () => {
+        const t = withDeployments({ commitSha: SHA, commitMessage: "msg" });
+        await expect(t.svc.moveBuildPlan(gitMoving as never, "mv9")).resolves.toEqual({ git: true, pin: { sha: SHA, message: "msg" }, prebuild: true });
+        expect((t.prisma.deployment.findFirst as jest.Mock).mock.calls[0][0]).toEqual({
+          where: { appId: "app1", status: "SUCCESS", kind: { in: ["DEPLOY", "ROLLBACK"] }, OR: [{ idempotencyKey: null }, { idempotencyKey: { notIn: ["move:mv9", "move:mv9:rb"] } }] },
+          orderBy: { createdAt: "desc" },
+          select: { commitSha: true, commitMessage: true },
+        });
+      });
+
+      it.each([
+        ["never deployed by Tugra", null],
+        ["a legacy deployment without a commit", { commitSha: null, commitMessage: null }],
+        ["a commit that is not a hex SHA", { commitSha: "main; rm -rf /", commitMessage: null }],
+      ])("%s: no pin (the move builds the branch head and says so), nothing is pre-built", async (_n, row) => {
+        const t = withDeployments(row);
+        await expect(t.svc.moveBuildPlan(gitMoving as never, "mv9")).resolves.toEqual({ git: true, pin: null, prebuild: false });
+      });
+
+      it("only a plain GIT build is pre-built: a build server, a swarm app and a compose-from-git stack are pinned but built where they always were", async () => {
+        const row = { commitSha: SHA, commitMessage: null };
+        await expect(withDeployments(row).svc.moveBuildPlan({ ...gitMoving, buildServerId: "bs1" } as never, "m")).resolves.toMatchObject({ git: true, prebuild: false, pin: { sha: SHA } });
+        await expect(withDeployments(row).svc.moveBuildPlan({ ...gitMoving, clusterId: "c1" } as never, "m")).resolves.toMatchObject({ prebuild: false });
+        await expect(withDeployments(row).svc.moveBuildPlan({ ...gitMoving, source: "COMPOSE", composePath: "docker-compose.yml" } as never, "m")).resolves.toMatchObject({ git: true, prebuild: false, pin: { sha: SHA } });
+      });
+
+      it("an IMAGE app (and a pasted-compose app) is not a Git app: no query, no pin", async () => {
+        const t = withDeployments({ commitSha: SHA });
+        await expect(t.svc.moveBuildPlan(movingApp as never, "m")).resolves.toEqual({ git: false, pin: null, prebuild: false });
+        await expect(t.svc.moveBuildPlan({ ...movingApp, source: "COMPOSE", composePath: null, gitUrl: null } as never, "m")).resolves.toMatchObject({ git: false });
+        expect(t.prisma.deployment.findFirst as jest.Mock).not.toHaveBeenCalled();
+      });
+
+      it("submitMoveDeploy carries the pin to the queue for a Git app and ignores it for any other", async () => {
+        const t = mk(null);
+        const spy = jest.spyOn(t.svc as unknown as { submitDeploy: (...a: unknown[]) => Promise<unknown> }, "submitDeploy").mockResolvedValue({ id: "dep1" });
+        (t.prisma.application.findUnique as jest.Mock).mockResolvedValue(gitMoving);
+        await t.svc.submitMoveDeploy("app1", "u1", "move:mv9", { sha: SHA, message: "msg" });
+        expect(spy).toHaveBeenLastCalledWith(expect.anything(), "u1", false, "move:mv9", { detach: true, trigger: "move", pin: { sha: SHA, message: "msg" } });
+        (t.prisma.application.findUnique as jest.Mock).mockResolvedValue(movingApp);
+        await t.svc.submitMoveDeploy("app1", "u1", "move:mv9", { sha: SHA, message: "msg" });
+        expect(spy).toHaveBeenLastCalledWith(expect.anything(), "u1", false, "move:mv9", { detach: true, trigger: "move" });
+      });
+
+      it("submitDeploy stores the pin on the queued row (it must survive the queue)", async () => {
+        const created = { id: "mv1", status: "QUEUED", appId: "app1" };
+        const prisma = {
+          application: { findUnique: jest.fn().mockResolvedValue(gitMoving) },
+          deployment: {
+            count: jest.fn().mockResolvedValue(0),
+            create: jest.fn().mockResolvedValue(created),
+            updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+            findFirst: jest.fn().mockResolvedValue(null),
+            findUnique: jest.fn().mockResolvedValueOnce(null).mockResolvedValue(created),
+          },
+        } as unknown as PrismaService;
+        await make(prisma, okAccess(), {} as AgentWsServer).submitMoveDeploy("app1", "u1", "move:mv9", { sha: SHA, message: "msg" });
+        expect(prisma.deployment.create as jest.Mock).toHaveBeenCalledWith({ data: expect.objectContaining({ trigger: "move", idempotencyKey: "move:mv9", commitSha: SHA, commitMessage: "msg" }) });
+      });
+
+      it("moveBuildScript builds (never runs, never pushes) the pinned commit under the move's tag, with the app's build settings", async () => {
+        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const { script, timeoutMs } = await t.svc.moveBuildScript({ ...gitMoving, registryId: "reg1", pushToRegistry: true } as never, "mv9", { sha: SHA, message: null });
+        expect(script).toContain(`checkout '${SHA}'`);
+        expect(script).toContain("docker build ");
+        expect(script).toContain("-t tugra_app1:mvmv9 ");
+        expect(script).not.toMatch(/docker run|docker push|docker rm -f/);
+        expect(script).toContain("TUGRA_COMMIT=");
+        expect(timeoutMs).toBeGreaterThan(0);
+      });
+
+      it("moveBuildScript refuses an app that is not built on its deploy server", async () => {
+        const t = mk(null);
+        await expect(t.svc.moveBuildScript({ ...gitMoving, buildServerId: "bs1" } as never, "mv9", { sha: SHA, message: null })).rejects.toBeInstanceOf(BadRequestException);
+        await expect(t.svc.moveBuildScript(movingApp as never, "mv9", { sha: SHA, message: null })).rejects.toBeInstanceOf(BadRequestException);
+      });
+
+      it("movePrebuildRemoveScript untags only the move's tag, and only for a pre-built app", () => {
+        const { svc } = mk(null);
+        expect(svc.movePrebuildRemoveScript(gitMoving as never, "mv9")).toBe("docker rmi tugra_app1:mvmv9 2>/dev/null || true");
+        expect(svc.movePrebuildRemoveScript(movingApp as never, "mv9")).toBeNull();
+        expect(svc.movePrebuildRemoveScript({ ...gitMoving, buildServerId: "bs1" } as never, "mv9")).toBeNull();
+      });
     });
 
     it("syncAfterMove re-pushes log drains to BOTH servers, resyncs the tunnel only when exposed, and reports failed steps", async () => {

@@ -54,6 +54,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
+import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { SetPlacementInput } from "./dto";
 import { PlacementConstraintSchema } from "./dto";
@@ -71,6 +72,7 @@ import {
   buildRestartScript,
   buildRunScript,
   buildBuildOnlyScript,
+  buildImageRemoveScript,
   buildRollingDeployScript,
   buildRecreateDeployScript,
   buildPostDeployScript,
@@ -1814,7 +1816,9 @@ export class ApplicationsService {
     idempotencyKey: string | null = null,
     // detach: when our row is claimed, run it in the background and return the RUNNING row at once (fleet
     // rollouts never await a build). trigger: override the derived origin label (e.g. "rollout").
-    opts: { detach?: boolean; trigger?: string } = {},
+    // pin: an app move deploys the commit the app runs now - carried on the row (commitSha/commitMessage) so a deploy
+    // that waits in the queue keeps it; executeDeploy overrides the spec's commit with it for THIS deploy only.
+    opts: { detach?: boolean; trigger?: string; pin?: MovePin | null } = {},
   ) {
     const QUEUE_CAP = 10; // max QUEUED deploys per app (Coolify caps per server at 25)
     const trigger = opts.trigger ?? this.triggerOf(actor);
@@ -1848,7 +1852,15 @@ export class ApplicationsService {
     for (let attempt = 0; ; attempt++) {
       try {
         dep = await this.prisma.deployment.create({
-          data: { appId: app.id, status: "QUEUED", trigger, requestedBy: actor, noCache, idempotencyKey: key },
+          data: {
+            appId: app.id,
+            status: "QUEUED",
+            trigger,
+            requestedBy: actor,
+            noCache,
+            idempotencyKey: key,
+            ...(opts.pin ? { commitSha: opts.pin.sha, commitMessage: opts.pin.message } : {}),
+          },
         });
         break;
       } catch (e) {
@@ -1930,12 +1942,56 @@ export class ApplicationsService {
 
   /** Enqueue the deploy a move runs (on the target after the cutover; `move:<id>:rb` on the source after a rollback).
    *  The key is the move's own: claimNext admits ONLY move deploys while the move is live. Returns the QUEUED/RUNNING row. */
-  async submitMoveDeploy(appId: string, actor: string, key: string): Promise<Deployment> {
+  async submitMoveDeploy(appId: string, actor: string, key: string, pin: MovePin | null = null): Promise<Deployment> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) throw new NotFoundException("application not found");
-    const dep = await this.submitDeploy(app, actor, false, key, { detach: true, trigger: "move" });
+    const dep = await this.submitDeploy(app, actor, false, key, { detach: true, trigger: "move", ...(pin && isGitSourced(app) ? { pin } : {}) });
     if (!dep) throw new NotFoundException("deployment not found");
     return dep;
+  }
+
+  /** What a move builds for a Git app: the commit the app runs NOW (the commitSha of its newest SUCCESS deployment of
+   *  kind DEPLOY or ROLLBACK - the same "current deployment" the Deployments page marks, minus the move's own rows) and
+   *  whether its image can be built on the target before the freeze. `pin` is null when no running commit is known
+   *  (never deployed by Tugra, or a legacy row): the move then builds the branch head, as before, and says so. */
+  async moveBuildPlan(app: Application, moveId: string): Promise<MoveBuildPlan> {
+    if (!isGitSourced(app)) return { git: false, pin: null, prebuild: false };
+    const own = [`move:${moveId}`, `move:${moveId}:rb`];
+    const cur = await this.prisma.deployment.findFirst({
+      where: { appId: app.id, status: "SUCCESS", kind: { in: ["DEPLOY", "ROLLBACK"] }, OR: [{ idempotencyKey: null }, { idempotencyKey: { notIn: own } }] },
+      orderBy: { createdAt: "desc" },
+      select: { commitSha: true, commitMessage: true },
+    });
+    const pin = cur?.commitSha && MOVE_SHA_RE.test(cur.commitSha) ? { sha: cur.commitSha, message: cur.commitMessage ?? null } : null;
+    return { git: true, pin, prebuild: !!pin && movePrebuildEligible(app) };
+  }
+
+  /** The command that builds the app's image on the TARGET without starting it (run before the source is stopped; the
+   *  app row still names the source). Same spec as a real deploy's build (env, build args and secrets, git credentials) at
+   *  the pinned commit, tagged `tugra_<id>:mv<moveId>`, never pushed. The later move deploy retags it. */
+  async moveBuildScript(app: Application, moveId: string, pin: MovePin): Promise<{ script: string; timeoutMs: number }> {
+    if (!movePrebuildEligible(app)) throw new BadRequestException("this app is not built on its deploy server");
+    const spec = this.toSpec(app);
+    spec.gitCommit = pin.sha;
+    this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
+    spec.buildSecrets = this.appBuildSecrets(app);
+    if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
+    if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
+    return { script: buildBuildOnlyScript(spec, movePrebuildVersion(moveId), app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app) };
+  }
+
+  /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a
+   *  container uses keeps its other tag. */
+  movePrebuildRemoveScript(app: Application, moveId: string): string | null {
+    return movePrebuildEligible(app) ? buildImageRemoveScript(app, movePrebuildVersion(moveId)) : null;
+  }
+
+  /** The per-deploy build override of an app move's deploy (pinned commit + the pre-built image of the FORWARD deploy
+   *  `move:<id>`; the rollback's `move:<id>:rb` deploy is pinned but builds). Null for every other deploy. */
+  private moveBuildOverride(dep: Deployment, app: Application): { sha: string; message: string | null; prebuiltVersion: string | null } | null {
+    if (dep.trigger !== "move" || !dep.commitSha || !MOVE_SHA_RE.test(dep.commitSha) || !isGitSourced(app)) return null;
+    const moveId = moveForwardKeyId(dep.idempotencyKey);
+    return { sha: dep.commitSha, message: dep.commitMessage ?? null, prebuiltVersion: moveId && movePrebuildEligible(app) ? movePrebuildVersion(moveId) : null };
   }
 
   /** After a move ends, run whatever deploys queued up while the app was locked. Fire-and-forget safe. */
@@ -2234,6 +2290,12 @@ export class ApplicationsService {
       // Swarm apps route through the cluster's swarm-mode Traefik (Phase B), not the per-server classic proxy.
       if ((app.domain || serviceDomains.length > 0) && !app.clusterId && (!isCompose || composeRoutable)) await this.proxy.ensureProxy(app.serverId);
       const spec = this.toSpec(app);
+      // App move: build the commit the app ran before the move, never the branch head (per-deploy; the app row is untouched).
+      const moveBuild = this.moveBuildOverride(dep, app);
+      if (moveBuild) {
+        spec.gitCommit = moveBuild.sha;
+        if (moveBuild.prebuiltVersion) spec.prebuilt = { version: moveBuild.prebuiltVersion, sha: moveBuild.sha, message: moveBuild.message };
+      }
       if (isCompose && serviceDomains.length > 0) spec.serviceDomains = serviceDomains;
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline); // shared vars + app env (app wins) + flags; build-time vars
       spec.buildSecrets = this.appBuildSecrets(app); // BuildKit secret mounts (DOCKERFILE builds)

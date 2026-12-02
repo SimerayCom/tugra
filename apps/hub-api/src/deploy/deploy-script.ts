@@ -73,6 +73,10 @@ export interface AppSpec {
    *  HEAD (shallow clone, byte-identical). When set, the clone drops `--depth 1` (full branch history) and
    *  checks out this SHA. DTO-validated as 7–40 hex, and shell-quoted here, so it can't inject. */
   gitCommit?: string | null;
+  /** App move only: an image of this GIT app was already built on THIS host before the move froze the source (tag
+   *  `tugra_<id>:<version>`, from commit `sha`). The deploy retags it as its own version instead of cloning and
+   *  building again; when that tag is gone it builds the pinned commit as usual. Never persisted on the app row. */
+  prebuilt?: { version: string; sha: string; message?: string | null } | null;
   /** Init + update git submodules after clone/pin. undefined/false -> none (byte-identical). */
   gitSubmodules?: boolean;
   /** true -> install-check + `git lfs pull`; false -> GIT_LFS_SKIP_SMUDGE=1 (deterministic); undefined -> untouched. */
@@ -1078,6 +1082,26 @@ esac
 /** Build the prep steps (clone+build, or pull) that produce `tugra_<appId>:<version>`. */
 function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
   const tag = runTag(app, version);
+  // App move: the image was built on this host before the freeze. Retag it (no clone, no build in the downtime window);
+  // if it is gone, fall back to the normal build of the same pinned commit. Hex-validated sha, base64 subject.
+  if (app.prebuilt && app.source === "GIT" && !app.registryPull && /^[0-9a-fA-F]{7,64}$/.test(app.prebuilt.sha)) {
+    const { prebuilt, ...plain } = app;
+    const pre = runTag(app, prebuilt.version);
+    return [
+      `if docker image inspect ${pre} >/dev/null 2>&1; then`,
+      `echo "TUGRA: using the image that was built before the move"`,
+      `TUGRA_C=${shq(prebuilt.sha)}`,
+      `echo "TUGRA_COMMIT=$TUGRA_C"`,
+      `echo "TUGRA_COMMIT_MSG_B64=${Buffer.from(prebuilt.message ?? "", "utf8").toString("base64")}"`,
+      `docker tag ${pre} ${tag}`,
+      `docker rmi ${pre} >/dev/null 2>&1 || true`,
+      ...(app.registryPush ? buildRegistryPushSteps(tag, app.registryPush.tag, app.registryPush.auth, app.registryPush.alias) : []),
+      "else",
+      `echo "TUGRA: the image built before the move is gone; building the pinned commit now"`,
+      ...prepSteps(plain, version, noCache),
+      "fi",
+    ];
+  }
   // registryPull: materialise the local tag by PULLING a specific registry ref instead of
   // building — the image was already built+pushed elsewhere (a build server, or a previous
   // deploy for a registry-backed rollback). Mutually exclusive with a build/push in one

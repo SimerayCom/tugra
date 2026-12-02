@@ -11,6 +11,8 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { buildCustomCertRemoveScript } from "../deploy/deploy-script";
 import { composeProject } from "../deploy/compose-script";
+import { parseCommit } from "../deploy/deploy-script";
+import type { MovePin } from "../applications/move-build";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import {
   MOVE_TIMEOUTS,
@@ -261,6 +263,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     try {
       await this.precheck(run, id);
       if (!cheap) {
+        // A Git app's image is built on the target BEFORE the source is stopped: a failed build rolls back with the app
+        // never having stopped, and the downtime window holds only the data sync + start + switch.
+        await this.prebuild(run, id);
         await this.stopSource(run, id);
         await this.transfer(run, id);
       }
@@ -333,6 +338,51 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       vols.map((v) => (v.state === "PENDING" ? { ...v, createdOnTarget: created[v.dockerName] === true, archiveOverwritten: created[v.dockerName] === false } : v)),
     );
     await this.flushLog(run);
+  }
+
+  /**
+   * Build the app's image on the target at the commit it runs now (no container is started, nothing is routed, the source
+   * keeps serving). Runs in PRECHECK, before STOPPING_SOURCE: a failure here aborts the move with the source untouched.
+   * The image is tagged `tugra_<id>:mv<moveId>`; the move's deploy after the cutover retags it instead of building again.
+   * An app with no known running commit is not built here (today's behaviour: the deploy builds the branch head) and the
+   * move says so.
+   */
+  private async prebuild(run: MoveRun, id: string): Promise<void> {
+    await this.checkpoint(run, id, "PRECHECK");
+    const move = await this.load(id);
+    const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
+    if (!app || app.serverId !== move.sourceServerId) throw new MoveAbort("changed_under_us", "PRECHECK");
+    const bp = await this.apps.moveBuildPlan(app, id);
+    if (bp.git && !bp.pin) await this.warn(id, "move_build_unpinned");
+    if (!bp.prebuild || !bp.pin) return;
+    const pin = bp.pin;
+    this.note(run, `building ${pin.sha.slice(0, 12)} on the target before the app is stopped`);
+    await this.flushLog(run);
+    let build: { script: string; timeoutMs: number };
+    try {
+      build = await this.apps.moveBuildScript(app, id, pin);
+    } catch (e) {
+      throw new MoveAbort("prebuild_failed", "PRECHECK", e instanceof Error ? scrubMoveOutput(e.message) : undefined);
+    }
+    let r: { exitCode: number; output: string };
+    try {
+      r = await this.cmd(run, move.targetServerId, build.script, "deploy", build.timeoutMs);
+    } catch (e) {
+      throw new MoveAbort(this.offline(e) ? "agent_offline" : "prebuild_failed", "PRECHECK");
+    }
+    if (r.exitCode !== 0) throw new MoveAbort("prebuild_failed", "PRECHECK", scrubMoveOutput(r.output).slice(-300));
+    const built = parseCommit(r.output);
+    if (!built || !(built.sha.toLowerCase().startsWith(pin.sha.toLowerCase()) || pin.sha.toLowerCase().startsWith(built.sha.toLowerCase()))) {
+      throw new MoveAbort("prebuild_failed", "PRECHECK", "the build used a different commit than the one the app runs");
+    }
+    this.note(run, "image built on the target");
+    await this.flushLog(run);
+  }
+
+  /** The commit a move deploys for this app (the one it runs now), or null: see ApplicationsService.moveBuildPlan. */
+  private async runningCommit(id: string, appId: string): Promise<MovePin | null> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    return app ? (await this.apps.moveBuildPlan(app, id)).pin : null;
   }
 
   private async waitForRunningDeploy(run: MoveRun, id: string, appId: string): Promise<void> {
@@ -606,7 +656,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (failedSyncs.length) await this.warn(id, "post_cutover_sync_failed", { steps: failedSyncs });
     let depId = move.deploymentId;
     if (!depId) {
-      const dep = await this.apps.submitMoveDeploy(move.appId, move.requestedBy, `move:${id}`);
+      const dep = await this.apps.submitMoveDeploy(move.appId, move.requestedBy, `move:${id}`, await this.runningCommit(id, move.appId));
       depId = dep.id;
       await this.prisma.appMove.update({ where: { id }, data: { deploymentId: depId } });
     }
@@ -618,7 +668,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     let dep = await this.prisma.deployment.findUnique({ where: { appId_idempotencyKey: { appId: move.appId, idempotencyKey: `move:${id}` } } });
     if (!dep) {
-      dep = await this.apps.submitMoveDeploy(move.appId, move.requestedBy, `move:${id}`);
+      dep = await this.apps.submitMoveDeploy(move.appId, move.requestedBy, `move:${id}`, await this.runningCommit(id, move.appId));
     }
     if (move.deploymentId !== dep.id) await this.prisma.appMove.update({ where: { id }, data: { deploymentId: dep.id } });
     await this.finishDeploying(run, id, dep.id);
@@ -877,6 +927,10 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         const r = await this.cmd(run, move.targetServerId, buildMoveCleanupScript(move.id, lo), "backup", MOVE_TIMEOUTS.prepare);
         const parsed = parseMoveVolResults(r.output, [...lo.removeVolumes, ...lo.removeRollbackFor.map((x) => `tugra_restore_rb_${x}`)]);
         targetDone = r.exitCode === 0 && parsed.complete && parsed.leftover.length === 0;
+        // the image a Git app's pre-build left behind (best effort: only an untag of an image nothing runs)
+        const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
+        const rm = app ? this.apps.movePrebuildRemoveScript(app, move.id) : null;
+        if (rm) await this.cmd(run, move.targetServerId, rm, "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
       } catch {
         targetDone = false;
       }
@@ -901,7 +955,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       if (this.offline(e)) throw new MoveDefer();
     }
     try {
-      const dep = await this.apps.submitMoveDeploy(app.id, move.requestedBy, `move:${move.id}:rb`);
+      const dep = await this.apps.submitMoveDeploy(app.id, move.requestedBy, `move:${move.id}:rb`, await this.runningCommit(move.id, app.id));
       const outcome = await this.awaitDeployment(move.id, dep.id, Date.now() + this.timing.rollbackDeployWaitMs);
       return outcome === "SUCCESS";
     } catch {

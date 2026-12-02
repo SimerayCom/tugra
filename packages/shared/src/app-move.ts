@@ -107,6 +107,8 @@ export const APP_MOVE_WARNING_CODES = [
   "post_cutover_sync_failed",
   "target_stop_failed",
   "apply_snapshot_kept",
+  // The app is built from Git but no commit it currently runs is known: the move builds the branch HEAD.
+  "move_build_unpinned",
 ] as const;
 export type AppMoveWarningCode = (typeof APP_MOVE_WARNING_CODES)[number];
 
@@ -118,6 +120,7 @@ export const APP_MOVE_FAILURE_REASONS = [
   "stop_failed",
   "stop_unverified",
   "prepare_failed",
+  "prebuild_failed",
   "pack_failed",
   "part_stat_failed",
   "transfer_failed",

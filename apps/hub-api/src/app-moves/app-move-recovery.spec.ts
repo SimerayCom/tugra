@@ -36,6 +36,8 @@ describe("crash-injection matrix: a hub restart at ANY command boundary ends COM
   const scenarios: [string, WorldOptions, (w: FakeWorld) => void][] = [
     ["RUNNING classic app, target deploy succeeds", {}, () => undefined],
     ["RUNNING classic app, target deploy fails", {}, (w) => (w.deployOutcomes.move = "FAILED")],
+    ["RUNNING Git app (pre-built on the target), target deploy succeeds", { app: { source: "GIT", gitBranch: "main" }, commit: "0123456789abcdef0123456789abcdef01234567" }, () => undefined],
+    ["RUNNING Git app (pre-built on the target), target deploy fails", { app: { source: "GIT", gitBranch: "main" }, commit: "0123456789abcdef0123456789abcdef01234567" }, (w) => (w.deployOutcomes.move = "FAILED")],
     ["STOPPED app", { status: "STOPPED" }, () => undefined],
     ["RUNNING app with a busy port + magic domain", { app: { hostPort: 8080, domain: "blog-ab12cd.1-2-3-4.sslip.io", domainKind: "magic" }, acks: { hostPortChanged: true, domainChanges: true }, plan: { hostPort: { from: 8080, to: 20001 }, domain: { kind: "magic", from: "blog-ab12cd.1-2-3-4.sslip.io", to: "blog-ab12cd.5-6-7-8.sslip.io" } } }, (w) => w.otherApps.push({ id: "other", serverId: "s2", hostPort: 8080, portMappings: null, extraPorts: null })],
   ];
@@ -134,6 +136,13 @@ describe("AppMoveRecoveryService.recover — per-phase behaviour", () => {
     expect(w.deployments.map((d) => d.idempotencyKey)).toEqual([`move:${MOVE_ID}`]);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.app.serverId).toBe("s2");
+  });
+
+  it("DEPLOYING with NO deployment row on a Git app: the re-enqueued move deploy carries the commit the app runs", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const w = await recoverFrom(new FakeWorld({ app: { source: "GIT", gitBranch: "main" }, commit: sha }), "DEPLOYING", postCutover);
+    expect(w.deployPins[`move:${MOVE_ID}`]).toEqual({ sha, message: "subject" });
+    expect(w.move.phase).toBe("COMPLETED");
   });
 
   it.each(["QUEUED", "RUNNING"])("DEPLOYING with a %s deployment: adopted and awaited (nothing re-enqueued)", async (status) => {

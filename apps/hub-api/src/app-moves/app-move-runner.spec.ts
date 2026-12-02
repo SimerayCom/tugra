@@ -830,3 +830,138 @@ describe("AppMoveRunnerService — unexpected errors", () => {
     expect(w.events).toHaveLength(events);
   });
 });
+
+// ───────────────────────────── pinned build + pre-build on the target ─────────────────────────────
+
+describe("AppMoveRunnerService — a Git app is built at the commit it runs, on the target, BEFORE the source is stopped", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  const git = (extra: WorldOptions = {}): FakeWorld => new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA, ...extra });
+
+  it("the build runs on the target after the preflight and before the stop; the post-freeze deploy gets the pin and no second build is issued", async () => {
+    const w = git();
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    const order = kinds(w);
+    expect(order.slice(0, 4)).toEqual(["prepare@s2", "prebuild@s2", "stop@s1", "verify@s1"]);
+    expect(order.indexOf("prebuild@s2")).toBeLessThan(order.indexOf("stop@s1"));
+    // exactly one build for the whole move, and none after the freeze
+    expect(w.onHost("prebuild")).toHaveLength(1);
+    expect(w.commands.filter((c) => /docker build/.test(c.script))).toHaveLength(1);
+    expect(w.onHost("prebuild")[0].phase).toBe("PRECHECK");
+    expect(w.onHost("prebuild")[0].appServerId).toBe("s1"); // still the source's app row
+    expect(w.onHost("prebuild")[0].script).toContain(`tugra_${APP_ID}:mv${MOVE_ID}`);
+    // the deploy that starts it carries the commit; the app row keeps tracking its branch
+    expect(w.deployPins[`move:${MOVE_ID}`]).toEqual({ sha: SHA, message: "subject" });
+    expect(w.app.gitCommit).toBeNull();
+    expect(w.move.warnings).toEqual([]);
+  });
+
+  it("a failed pre-build rolls back without the source ever being stopped, and the target's image is removed", async () => {
+    const w = git();
+    const g = guard(w);
+    w.handlers.prebuild = [() => fail(1, "npm ERR! build failed\n")];
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "prebuild_failed", failurePhase: "PRECHECK" });
+    expect(w.onHost("stop")).toEqual([]);
+    expect(w.onHost("start")).toEqual([]);
+    expect(w.onHost("verify")).toEqual([]);
+    expect(w.running).toEqual({ s1: true, s2: false });
+    expect(w.app).toMatchObject({ serverId: "s1", status: "RUNNING" });
+    expect(w.deployments).toEqual([]);
+    expect(w.onHost("prebuild-rm").map((c) => c.server)).toEqual(["s2"]);
+    expect(w.onHost("prebuild-rm")[0].script).toContain(`tugra_${APP_ID}:mv${MOVE_ID}`);
+    expect(w.move.targetPurgedAt).toBeTruthy();
+    expect(g.violations).toEqual([]);
+    expect(w.events.map((e) => e.type)).toEqual(["app_move_rolled_back"]);
+  });
+
+  it("a build of a different commit than the one the app runs aborts the move before the stop", async () => {
+    const w = git();
+    w.handlers.prebuild = [() => ({ exitCode: 0, output: `TUGRA_COMMIT=${"f".repeat(40)}\nTUGRA_COMMIT_MSG_B64=\n` })];
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "prebuild_failed", failurePhase: "PRECHECK" });
+    expect(w.onHost("stop")).toEqual([]);
+  });
+
+  it("a build that reports no commit marker aborts the move before the stop", async () => {
+    const w = git();
+    w.handlers.prebuild = [() => ({ exitCode: 0, output: "built\n" })];
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "prebuild_failed" });
+    expect(w.onHost("stop")).toEqual([]);
+  });
+
+  it("an offline target during the build is agent_offline, with the source untouched", async () => {
+    const w = git();
+    w.handlers.prebuild = [() => { w.online.s2 = false; throw new Error("agent offline"); }];
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "agent_offline", failurePhase: "PRECHECK" });
+    expect(w.onHost("stop")).toEqual([]);
+    expect(w.running.s1).toBe(true);
+  });
+
+  it("a cancel during the build rolls back as cancelled with the source never stopped", async () => {
+    const w = git();
+    const base = w.beforeCommand;
+    w.beforeCommand = async (rec) => {
+      await base?.(rec);
+      if (rec.kind === "prebuild") {
+        w.move.cancelRequested = true;
+        w.runner.requestCancel(MOVE_ID);
+      }
+    };
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "cancelled" });
+    expect(w.onHost("stop")).toEqual([]);
+    expect(w.running).toEqual({ s1: true, s2: false });
+    expect(w.deployments).toEqual([]);
+  });
+
+  it("a build that cannot even be scripted (e.g. unreadable env flags) aborts with prebuild_failed", async () => {
+    const w = git();
+    w.apps.moveBuildScript = async () => {
+      throw new Error("TUGRA: env flags unreadable for app x");
+    };
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "prebuild_failed" });
+    expect(w.onHost("stop")).toEqual([]);
+  });
+
+  it("no known running commit: today's behaviour (no pre-build, the deploy builds the branch head) and the move says so", async () => {
+    const w = git({ commit: null });
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("prebuild")).toEqual([]);
+    expect(kinds(w).slice(0, 3)).toEqual(["prepare@s2", "stop@s1", "verify@s1"]);
+    expect(w.deployPins[`move:${MOVE_ID}`]).toBeNull();
+    expect(w.move.warnings).toEqual([{ code: "move_build_unpinned" }]);
+  });
+
+  it("an IMAGE app is unchanged: no pre-build, no pin, no warning", async () => {
+    const w = new FakeWorld();
+    await go(w);
+    expect(w.onHost("prebuild")).toEqual([]);
+    expect(w.deployPins[`move:${MOVE_ID}`]).toBeNull();
+    expect(w.move.warnings).toEqual([]);
+    expect(w.onHost("prebuild-rm")).toEqual([]);
+  });
+
+  it("a NEW (cheap) Git app has nothing to build: no command at all", async () => {
+    const w = git({ status: "NEW" });
+    await go(w);
+    expect(w.commands).toEqual([]);
+    expect(w.move.warnings).toEqual([]);
+  });
+
+  it("a deploy failure after the cutover rolls back, removes the pre-built image on the target, and the rollback's own deploy is pinned too", async () => {
+    const w = git();
+    w.deployOutcomes.move = "FAILED";
+    w.handlers.start = [only("s1", fail(1))]; // docker start fails -> the source is redeployed through the queue
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "deploy_failed", failurePhase: "DEPLOYING" });
+    expect(w.onHost("prebuild-rm").map((c) => c.server)).toEqual(["s2"]);
+    expect(w.deployPins[`move:${MOVE_ID}`]).toEqual({ sha: SHA, message: "subject" });
+    expect(w.deployPins[`move:${MOVE_ID}:rb`]).toEqual({ sha: SHA, message: "subject" });
+  });
+});

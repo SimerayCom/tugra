@@ -126,6 +126,8 @@ export interface WorldOptions {
   acks?: Row;
   plan?: Row;
   moveRow?: Row;
+  /** The commit a GIT app currently runs (its newest SUCCESS deployment); null/absent = not known. */
+  commit?: string | null;
 }
 
 export const MOVE_ID = "ckmoveabcdefghijklmnopqrs";
@@ -133,6 +135,8 @@ export const APP_ID = "ckappabcdefghijklmnopqrstu";
 
 /** Classify an agent command by its content. */
 export function kindOf(script: string): string {
+  if (script.includes("TUGRA_PREBUILD")) return "prebuild";
+  if (script.startsWith("docker rmi")) return "prebuild-rm";
   if (script.includes("TUGRA_VX_CREATED")) return "prepare";
   if (script.includes("TUGRA_VX_PACKED")) return "pack";
   if (script.includes("TUGRA_VX_PART ") && script.includes("stat -c")) return script.includes("head -c") ? "linkfile" : "stat";
@@ -163,6 +167,10 @@ export class FakeWorld {
   audits: Row[] = [];
   events: { teamId: string; type: string; ctx: Row }[] = [];
   drains: string[] = [];
+  /** the commit the fake app runs now (what ApplicationsService.moveBuildPlan would find); only GIT apps use it */
+  runningCommit: string | null = null;
+  /** the pin every submitMoveDeploy call received, by key */
+  deployPins: Record<string, { sha: string; message: string | null } | null> = {};
   /** which hosts currently run the app's container */
   running: Record<string, boolean> = { s1: true, s2: false };
   online: Record<string, boolean> = { s1: true, s2: true };
@@ -213,6 +221,7 @@ export class FakeWorld {
     };
     for (const v of vols) if (v.state !== "SKIPPED") this.volumesOnHost.s1.add(v.dockerName);
     this.running = { s1: this.app.status === "RUNNING", s2: false };
+    this.runningCommit = o.commit ?? null;
     const cheap = o.cheap ?? this.app.status === "NEW";
     this.move = {
       id: MOVE_ID, appId: APP_ID, appName: "blog", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", phase: "QUEUED", prevStatus: this.app.status,
@@ -282,7 +291,18 @@ export class FakeWorld {
         removeContainer: `docker rm -f tugra_${a.id} 2>/dev/null || true`,
         timeoutMs: 1000,
       }),
-      submitMoveDeploy: async (appId: string, actor: string, key: string) => {
+      moveBuildPlan: async (a: Row) => {
+        const git = a.source === "GIT";
+        const pin = git && this.runningCommit ? { sha: this.runningCommit, message: "subject" } : null;
+        return { git, pin, prebuild: !!pin };
+      },
+      moveBuildScript: async (a: Row, moveId: string, pin: { sha: string }) => ({
+        script: `# TUGRA_PREBUILD ${pin.sha}\ndocker build -t tugra_${a.id}:mv${moveId} .`,
+        timeoutMs: 1000,
+      }),
+      movePrebuildRemoveScript: (a: Row, moveId: string) => (a.source === "GIT" ? `docker rmi tugra_${a.id}:mv${moveId} 2>/dev/null || true` : null),
+      submitMoveDeploy: async (appId: string, actor: string, key: string, pin: { sha: string; message: string | null } | null = null) => {
+        this.deployPins[key] = pin;
         // crash points around the enqueue: DEPLOYING with no row yet, and with the row but no deploymentId stored
         if (this.recordCrashPoints) this.crashPoints.push({ snap: this.snapshot(), running: { ...this.running }, kind: "before-deploy" });
         const d = this.submitDeploy(appId, actor, key);
@@ -411,6 +431,8 @@ export class FakeWorld {
         const existing = [...this.volumesOnHost[server]];
         return { exitCode: 0, output: names.map((n) => `TUGRA_VX_CREATED ${n} ${existing.includes(n) ? 0 : 1}`).join("\n") + "\n" };
       }
+      case "prebuild": return { exitCode: 0, output: `TUGRA_COMMIT=${/TUGRA_PREBUILD (\S+)/.exec(script)?.[1] ?? ""}\nTUGRA_COMMIT_MSG_B64=\n` };
+      case "prebuild-rm": return { exitCode: 0, output: "" };
       case "pack": return { exitCode: 0, output: "TUGRA_VX_PACKED parts=3 entries=5\n" };
       case "stat": return { exitCode: 0, output: `TUGRA_VX_PART 1024 ${"a".repeat(64)}\n` };
       case "apply": return { exitCode: 0, output: "TUGRA_RESTORE_OK\nTUGRA_VX_APPLY_OK entries=5\n" };

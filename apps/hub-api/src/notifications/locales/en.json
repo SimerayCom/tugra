@@ -43,6 +43,7 @@
       "stop_failed": "the app could not be stopped on the old server",
       "stop_unverified": "the app was still running on the old server after the stop",
       "prepare_failed": "the new server could not be prepared",
+      "prebuild_failed": "the app could not be built on the new server (it kept running on the old one)",
       "pack_failed": "the volume could not be packed on the old server",
       "part_stat_failed": "a transfer part could not be measured",
       "transfer_failed": "a part of the data could not be transferred",
