@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.68] - 2026-12-02
+
+- **Build-time variables reach Dockerfiles that never declared them.** A Dockerfile build with build-time variables now builds from a copy of the Dockerfile with `ARG <name>` after every `FROM`, as Coolify did. A project built on Coolify no longer loses its `NEXT_PUBLIC_` / `VITE_` values (an API address falling back to `localhost`) on its first Tugra build. The copy is written beside the clone, never into it; a symlinked Dockerfile is refused.
+
 ## [0.1.0-beta.67] - 2026-12-02
 
 - **In-place takeover: an app that uses a database by name is put on the database network before the switch.** If the env remap did not link it (for example a run whose remap was applied by an older version), the takeover links it itself before the app's copy is made, and the give-back takes that back. If the app cannot join (a compose or swarm app, or one that sets its own `--network`), the switch is refused with the app named, before anything is stopped.
