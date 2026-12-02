@@ -75,6 +75,12 @@ export function classifyEnv(i: ClassifyInput): EnvIntegrityKey[] {
       else add(k, "other");
     } else add(k, "other");
   }
-  for (const k of Object.keys(i.tugra)) if (!seen.has(k) && judged(k, skip) && equalsOther(k, i.tugra[k], i.salt, i.others)) add(k, "foreign");
+  // a name only the record holds is a clone's leftover when another app's container holds that very value; one the image Coolify runs bakes with the
+  // same value is the app's own (the spec leaves out what the container holds unchanged from its image: `HOST=0.0.0.0` built in, shared by every app)
+  const baked = new Set(i.coolify.baked ?? []);
+  for (const k of Object.keys(i.tugra)) {
+    if (seen.has(k) || !judged(k, skip) || baked.has(`${k}=h:${envEntryHash(i.salt, k, i.tugra[k])}`)) continue;
+    if (equalsOther(k, i.tugra[k], i.salt, i.others)) add(k, "foreign");
+  }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }

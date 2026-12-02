@@ -90,6 +90,11 @@ export interface AppRuntime {
   aliases: string[];
   /** The id of the image the container runs (`sha256:<64 hex>`). */
   imageId: string;
+  /**
+   * The variables the image itself sets (`NAME=h:<hash>`, same salt): the spec leaves out every one the container holds unchanged, so a name the
+   * Tugra record holds with the very value the image bakes is the app's own, not a neighbour's.
+   */
+  baked?: string[];
 }
 export type AppRuntimeRead = { ok: true; rt: AppRuntime } | { ok: false; reason: "absent" | "changed" | "invalid" };
 
@@ -148,7 +153,7 @@ export function parseAppRunRead(out: string, refs: readonly string[]): Map<strin
       res.set(ref, { ok: false, reason: s.reason });
       continue;
     }
-    res.set(ref, { ok: true, rt: { spec: s.spec, aliases: aliasesOf(r.host), imageId: r.iid } });
+    res.set(ref, { ok: true, rt: { spec: s.spec, aliases: aliasesOf(r.host), imageId: r.iid, baked: [...r.ienv] } });
   }
   return res;
 }

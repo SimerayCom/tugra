@@ -27,6 +27,15 @@ describe("classifyEnv", () => {
     // a value with no host to name, equal to another app's: foreign by equality
     expect(run({ ...YENI, JWT: "sec" })).toEqual([{ name: "JWT", class: "foreign" }]);
   });
+  it("a variable the image bakes with the same value is the app's own, even when every app on the box holds it (HOST=0.0.0.0 built in)", () => {
+    const own = { ...rt(YENI), baked: [h("HOST", "0.0.0.0"), h("PORT", "3001")] } as AppRuntime;
+    const neighbour = rt({ ...SECTION, HOST: "0.0.0.0", PORT: "3001" });
+    expect(run({ ...YENI, HOST: "0.0.0.0", PORT: "3001" }, { coolify: own, others: [neighbour] })).toEqual([]);
+    // without the image baking it, the same value only the record holds is a neighbour's leftover
+    expect(run({ ...YENI, HOST: "0.0.0.0" }, { others: [neighbour] })).toEqual([{ name: "HOST", class: "foreign" }]);
+    // a value the image bakes differently is not excused
+    expect(run({ ...YENI, PORT: "3001" }, { coolify: { ...rt(YENI), baked: [h("PORT", "3002")] } as AppRuntime, others: [neighbour] })).toEqual([{ name: "PORT", class: "foreign" }]);
+  });
   it("a key remapped to its own Tugra resource is expected", () => {
     const own = "postgres://u:p@tugra_db_cmx080vl90scmmp019pecfhfe:5432/yeni";
     expect(run({ ...YENI, DATABASE_URL: own }, { exact: new Map([["DATABASE_URL", YENI.DATABASE_URL]]) })).toEqual([{ name: "DATABASE_URL", class: "expected" }]);
