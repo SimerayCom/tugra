@@ -7,6 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.66] - 2026-12-02
+
+- **A move never changes the code an app runs.** Moving an app (or a whole project) to another server now builds the exact commit the app runs today, not the newest commit on its branch. The build happens on the target before the old copy is stopped, so the downtime is only the data sync and the switch; if that build fails, the move stops before anything is touched.
+- **Images that exist only on one server move with the app.** A database or app that runs an image kept only on its current server (for example after an in-place takeover from Coolify) now has that image copied to the new server and checked by its image id before it starts there. The move preview says so up front; an image that cannot be read blocks the move before anything is copied.
+- **Project move: acknowledge warnings.** Warnings that need your OK (for example "your custom domain must point at the new server") are now checkboxes on the project move page instead of blocking the Start button.
+- **Push deploys for a GitHub App added by hand: a guide instead of an error.** When the App's webhook or push event is not on, the Git Sources card shows the steps with links to the App's settings and the webhook address to copy, then checks again.
+- **In-place takeover: apps keep reaching their databases.** When a database keeps the name Coolify gave it, the app's connection values stay as they are, but the app still has to join the database network to resolve that name. A takeover now links such an app to the database network even when there is nothing to rewrite. Before, the app could lose its database after the switch.
+- **In-place takeover: an app that uses a database by name is put on the database network before the switch.** If the env remap did not link it (for example a run whose remap was applied by an older version), the takeover links it itself before the app's copy is made, and the give-back takes that back. If the app cannot join (a compose or swarm app, or one that sets its own `--network`), the switch is refused with the app named, before anything is stopped.
+- **The watch after the switch also counts server errors.** While the observation window is open, a moved host whose proxy answers a quarter or more of at least 20 requests with a 5xx fails the window with the host named. A health page can still answer while every request that needs the database fails, and now that is caught too.
+
 ## [0.1.0-beta.65] - 2026-12-02
 
 - **In-place takeover: new certificates are recognised.** The check that confirms a moved domain got its new Let's Encrypt certificate now reads the issuer the way openssl prints it (spaces around "=", and Let's Encrypt's newer intermediates such as YR1/YR2). Before, a real new certificate could go unrecognised and the cutover would wait for it until it gave up.
