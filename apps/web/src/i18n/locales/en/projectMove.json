@@ -39,6 +39,8 @@
   "from": "From {server}",
   "noBlockers": "Nothing stops this move.",
   "blockersTitle": "This cannot start yet",
+  "ackTitle": "Needs your OK before it can start",
+  "ackApps": "Concerns: {apps}",
   "warningsTitle": "Good to know",
   "itemPhase": {
     "pending": "Waiting",
@@ -61,14 +63,16 @@
     "db_not_ready": "A database is not running.",
     "app_preflight_failed": "An app cannot move yet: {codes}",
     "app_move_active": "An app already has a move running.",
-    "project_move_active": "This project already has a move running."
+    "project_move_active": "This project already has a move running.",
+    "image_unavailable": "{ref}: its image exists only on the old server and cannot be read there, so the new server could not run the identical image."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
     "pitr_not_carried": "{ref}: point-in-time recovery is not carried to the new database.",
     "db_config_only": "{ref} was never deployed: only its settings move.",
     "items_left_behind": "Some items of this project are on other servers and stay where they are.",
-    "db_extra_volumes_carried": "{ref}: its extra volumes are copied with it while it is stopped for a short time."
+    "db_extra_volumes_carried": "{ref}: its extra volumes are copied with it while it is stopped for a short time.",
+    "image_carried": "{ref}: its image exists only on the old server, so it is copied to the new server first (exactly the same image, never a new download). A large image takes a while."
   },
   "failure": {
     "db_copy_failed": "A database copy did not come up.",
@@ -84,6 +88,7 @@
     "cancelled": "The move was cancelled.",
     "unexpected": "Something unexpected stopped the move.",
     "db_volume_failed": "An extra volume of a database could not be copied.",
+    "image_carry_failed": "An image that exists only on the old server could not be copied to the new one. Nothing was changed there.",
     "rolled_back_by_owner": "You undid this move. The apps are back on the old server."
   },
   "check": {

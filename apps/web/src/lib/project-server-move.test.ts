@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ApiError } from "./api";
-import { blockersOf, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, soleServerName, targetServers } from "./project-server-move";
+import { ackBody, blockersOf, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, soleServerName, targetServers } from "./project-server-move";
 
 describe("phases", () => {
   it("a move is active until it ends; cancel only before an app is cut over", () => {
@@ -49,5 +49,34 @@ describe("helpers", () => {
   it("names the one server a project sits on, or none when it is spread", () => {
     expect(soleServerName([{ serverName: "a" }, { serverName: "a" }, { serverName: null }])).toEqual(["a"]);
     expect(soleServerName([{ serverName: "a" }, { serverName: "b" }])).toEqual([]);
+  });
+});
+
+describe("splitAckBlockers / ackBody", () => {
+  const b = (ref: string, codes: string[]) => ({ code: "app_preflight_failed", ref, codes });
+
+  it("moves every acknowledgeable app code out of the blockers, keyed by the acknowledgement the hub takes, with the apps it concerns", () => {
+    const r = splitAckBlockers([b("web", ["domain_changes", "host_mounts"]), b("api", ["domain_changes", "external_volume", "privileged_options", "gpus_unavailable", "cpuset_exceeds", "host_port_changed"])]);
+    expect(r.hard).toEqual([]);
+    expect(Object.fromEntries(r.acks.map((a) => [a.ack, a.apps]))).toEqual({
+      domainChanges: ["web", "api"],
+      hostMounts: ["web"],
+      externalVolumes: ["api"],
+      dropPrivilegedOptions: ["api"],
+      dropGpus: ["api"],
+      resetCpuset: ["api"],
+      hostPortChanged: ["api"],
+    });
+  });
+
+  it("keeps what really blocks: other codes stay (without the acknowledgeable ones), other blockers pass through untouched", () => {
+    const r = splitAckBlockers([b("web", ["host_mounts", "target_volume_exists"]), b("db", ["preflight_unavailable"]), { code: "db_not_ready", ref: "main-db" }, { code: "app_preflight_failed", ref: "x" }]);
+    expect(r.hard).toEqual([b("web", ["target_volume_exists"]), b("db", ["preflight_unavailable"]), { code: "db_not_ready", ref: "main-db" }, { code: "app_preflight_failed", ref: "x" }]);
+    expect(r.acks).toEqual([{ ack: "hostMounts", apps: ["web"] }]);
+  });
+
+  it("sends only what is ticked", () => {
+    expect(ackBody({})).toEqual({});
+    expect(ackBody({ domainChanges: true, hostMounts: false, dropGpus: true })).toEqual({ domainChanges: true, dropGpus: true });
   });
 });

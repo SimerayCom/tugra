@@ -147,7 +147,7 @@ describe("every shared move code has an i18n key", () => {
   });
   it("failure reasons", () => {
     const codes = list("APP_MOVE_FAILURE_REASONS");
-    expect(codes.length).toBe(24);
+    expect(codes.length).toBe(25);
     for (const c of codes) expect(typeof A[`moveErr_${c}`], `moveErr_${c}`).toBe("string");
   });
   it("phases, acknowledgements and the deployment-trigger / rollback labels", () => {

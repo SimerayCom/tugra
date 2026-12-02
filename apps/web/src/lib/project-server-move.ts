@@ -1,4 +1,4 @@
-import type { ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
+import { APP_MOVE_ACK_BLOCKERS, type AppMoveAck, type ProjectMovePhase, type ProjectMoveView } from "@tugra/shared";
 import { ApiError, type ProjectMovePreviewView } from "./api";
 
 const TERMINAL: readonly ProjectMovePhase[] = ["COMPLETED", "ROLLED_BACK", "FAILED"];
@@ -42,4 +42,52 @@ export function targetServers<T extends { name: string; teamId: string; status: 
 export function soleServerName(resources: ReadonlyArray<{ serverName: string | null }>): string[] {
   const names = new Set(resources.map((r) => r.serverName).filter((n): n is string => !!n));
   return names.size === 1 ? [...names] : [];
+}
+
+/** Every acknowledgement an app move can ask for, in the order the panel lists them: the locale line the checkbox says, and the line that explains the consequence. */
+export const MOVE_ACKS: ReadonlyArray<{ ack: AppMoveAck; label: string; text: string }> = [
+  { ack: "domainChanges", label: "apps.moveAckDomainChanges", text: "apps.moveBlocker_domain_changes" },
+  { ack: "hostPortChanged", label: "apps.moveAckHostPortChanged", text: "apps.moveBlocker_host_port_changed" },
+  { ack: "hostMounts", label: "apps.moveAckHostMounts", text: "apps.moveBlocker_host_mounts" },
+  { ack: "externalVolumes", label: "apps.moveAckExternalVolumes", text: "apps.moveBlocker_external_volume" },
+  { ack: "dropPrivilegedOptions", label: "apps.moveAckDropPrivileged", text: "apps.moveBlocker_privileged_options" },
+  { ack: "dropGpus", label: "apps.moveAckDropGpus", text: "apps.moveBlocker_gpus_unavailable" },
+  { ack: "resetCpuset", label: "apps.moveAckResetCpuset", text: "apps.moveBlocker_cpuset_exceeds" },
+];
+
+/** One acknowledgement the hub asked for, with the apps it concerns. */
+export interface AckItem {
+  ack: AppMoveAck;
+  apps: string[];
+}
+
+/**
+ * An app's own move preflight reports what the operator can simply accept (a changed domain, a new host port, host mounts that are not copied...)
+ * as blocker codes inside `app_preflight_failed`. Those are not dead ends: split them into acknowledgements the panel shows as checkboxes and the
+ * blockers that really stop the move (an `app_preflight_failed` that carried only acknowledgeable codes disappears from the latter).
+ */
+export function splitAckBlockers(blockers: ProjectMovePreviewView["blockers"]): { hard: ProjectMovePreviewView["blockers"]; acks: AckItem[] } {
+  const byAck = new Map<AppMoveAck, Set<string>>();
+  const hard: ProjectMovePreviewView["blockers"] = [];
+  for (const b of blockers) {
+    if (b.code !== "app_preflight_failed") {
+      hard.push(b);
+      continue;
+    }
+    const codes = b.codes ?? [];
+    const ackable = codes.filter((c) => c in APP_MOVE_ACK_BLOCKERS);
+    for (const c of ackable) {
+      const ack = APP_MOVE_ACK_BLOCKERS[c as keyof typeof APP_MOVE_ACK_BLOCKERS];
+      byAck.set(ack, (byAck.get(ack) ?? new Set()).add(b.ref ?? ""));
+    }
+    const rest = codes.filter((c) => !(c in APP_MOVE_ACK_BLOCKERS));
+    if (ackable.length === 0) hard.push(b);
+    else if (rest.length > 0) hard.push({ ...b, codes: rest });
+  }
+  return { hard, acks: [...byAck].map(([ack, apps]) => ({ ack, apps: [...apps].filter(Boolean) })) };
+}
+
+/** The ticked acknowledgements as the hub takes them (`{ domainChanges: true }`); nothing ticked is `{}`. */
+export function ackBody(ticked: Partial<Record<AppMoveAck, boolean>>): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(ticked).filter(([, v]) => v === true)) as Record<string, boolean>;
 }

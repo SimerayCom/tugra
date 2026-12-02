@@ -2,7 +2,9 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
-import type { ProjectMoveView } from "@tugra/shared";
+import { APP_MOVE_ACKS, APP_MOVE_ACK_BLOCKERS, type ProjectMoveView } from "@tugra/shared";
+import en from "../i18n/locales/en";
+import { MOVE_ACKS } from "../lib/project-server-move";
 import { I18nProvider } from "../i18n/provider";
 import { api, ApiError, type ProjectMovePreviewView } from "../lib/api";
 import type { ServerView } from "../lib/types";
@@ -128,6 +130,138 @@ describe("ProjectMovePanel: before a move", () => {
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Acme" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Start the move" }));
     await screen.findByText("The agent on the target server is offline.");
+  });
+});
+
+const needsAck = (ref: string, codes: string[]): ProjectMovePreviewView["blockers"][number] => ({ code: "app_preflight_failed", ref, codes });
+
+describe("ProjectMovePanel: acknowledgements", () => {
+  const preview = (over: Partial<ProjectMovePreviewView> = {}): ProjectMovePreviewView => ({ ...PREVIEW, ...over });
+  const check = async () => {
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+  };
+  const startBtn = () => screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement;
+
+  it("an app's acceptable consequence is a checkbox with its plain explanation and the apps it concerns, not a dead end; Start waits for it", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview({ blockers: [needsAck("web", ["domain_changes", "host_port_changed"]), needsAck("api", ["domain_changes"])] }));
+    show();
+    await check();
+    const box = await screen.findByRole("checkbox", { name: "I understand the app's domain(s) change or must be pointed at the new server." });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("checkbox", { name: "I accept that the host port changes to a free one on the new server." })).toBeTruthy();
+    expect(screen.getByText("The app's generated domain changes with the server address, or your custom domain must be pointed at the new server.")).toBeTruthy();
+    expect(screen.getByText("Concerns: web, api")).toBeTruthy();
+    expect(screen.getByText("Concerns: web")).toBeTruthy();
+    // nothing here is a hard blocker: no "cannot start" list, no raw code, but also no "nothing stops this move" yet
+    expect(screen.queryByText("This cannot start yet")).toBeNull();
+    expect(screen.queryByText(/An app cannot move yet/)).toBeNull();
+    expect(screen.queryByText("Nothing stops this move.")).toBeNull();
+    expect(startBtn().disabled).toBe(true);
+  });
+
+  it("ticking re-runs the preview with the ticked keys; once nothing else stops it Start is enabled and sends the same keys", async () => {
+    const previewApi = vi.spyOn(api, "projectMovePreview")
+      .mockResolvedValueOnce(preview({ blockers: [needsAck("web", ["domain_changes", "host_mounts"])] }))
+      .mockResolvedValueOnce(preview({ blockers: [needsAck("web", ["host_mounts"])] }))
+      .mockResolvedValueOnce(preview({ blockers: [] }));
+    const start = vi.spyOn(api, "projectMoveStart").mockResolvedValue({ moveId: "m1", phase: "QUEUED" });
+    show();
+    await check();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "I understand the app's domain(s) change or must be pointed at the new server." }));
+    await waitFor(() => expect(previewApi).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: { domainChanges: true } }));
+    // the hub no longer lists the ticked one: the box stays, ticked; the other still holds Start back
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "I understand the app's domain(s) change or must be pointed at the new server." }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "I understand that data in host bind mounts is NOT copied." }) as HTMLInputElement).disabled).toBe(false));
+    expect(startBtn().disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "I understand that data in host bind mounts is NOT copied." }));
+    await waitFor(() => expect(previewApi).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: { domainChanges: true, hostMounts: true } }));
+    await screen.findByText("Nothing stops this move.");
+    expect(startBtn().disabled).toBe(false);
+    fireEvent.click(startBtn());
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Acme" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start the move" }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: { domainChanges: true, hostMounts: true }, repointDns: false, retainDays: 7, confirmName: "Acme" }));
+  });
+
+  it("Start stays disabled while the re-check runs", async () => {
+    let finish: (v: ProjectMovePreviewView) => void = () => undefined;
+    vi.spyOn(api, "projectMovePreview")
+      .mockResolvedValueOnce(preview({ blockers: [needsAck("web", ["host_port_changed"])] }))
+      .mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    show();
+    await check();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "I accept that the host port changes to a free one on the new server." }));
+    await waitFor(() => expect(startBtn().disabled).toBe(true));
+    finish(preview());
+    await screen.findByText("Nothing stops this move.");
+    expect(startBtn().disabled).toBe(false);
+  });
+
+  it("a code that is not an acknowledgement still blocks, next to the checkbox for the one that is", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview({ blockers: [needsAck("web", ["host_mounts", "target_volume_exists"])] }));
+    show();
+    await check();
+    expect(await screen.findByRole("checkbox", { name: "I understand that data in host bind mounts is NOT copied." })).toBeTruthy();
+    expect(screen.getByText("An app cannot move yet: target_volume_exists")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "I understand that data in host bind mounts is NOT copied." }));
+    await waitFor(() => expect(startBtn().disabled).toBe(true));
+  });
+
+  it("unticking brings the consequence back: the hub lists it again and Start is disabled", async () => {
+    vi.spyOn(api, "projectMovePreview")
+      .mockResolvedValueOnce(preview({ blockers: [needsAck("web", ["cpuset_exceeds"])] }))
+      .mockResolvedValueOnce(preview())
+      .mockResolvedValueOnce(preview({ blockers: [needsAck("web", ["cpuset_exceeds"])] }));
+    show();
+    await check();
+    const name = "I allow resetting the CPU pinning (the new server has fewer cores).";
+    fireEvent.click(await screen.findByRole("checkbox", { name }));
+    await waitFor(() => expect(startBtn().disabled).toBe(false));
+    fireEvent.click(screen.getByRole("checkbox", { name }));
+    await waitFor(() => expect(startBtn().disabled).toBe(true));
+    expect((screen.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("choosing another server starts over: nothing stays ticked", async () => {
+    vi.spyOn(api, "listServers").mockResolvedValue([...servers, { id: "s4", name: "third-box", teamId: "t1", status: "ONLINE" } as unknown as ServerView]);
+    const previewApi = vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview({ blockers: [needsAck("web", ["gpus_unavailable"])] }));
+    show();
+    await check();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "I allow dropping the GPU request (the new server is not ready for it)." }));
+    await waitFor(() => expect(previewApi).toHaveBeenCalledTimes(2));
+    const select = screen.getByRole("combobox", { name: "Move to" });
+    await waitFor(() => expect(within(select).getAllByRole("option").map((o) => o.textContent)).toContain("third-box"));
+    fireEvent.change(select, { target: { value: "s4" } });
+    await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await waitFor(() => expect(previewApi).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s4", acknowledge: {} }));
+  });
+
+  it("a start the hub refuses for a consequence nobody ticked shows it as a checkbox to tick", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview());
+    vi.spyOn(api, "projectMoveStart").mockRejectedValue(new ApiError(409, "x", "preflight_failed", { blockers: [needsAck("web", ["external_volume"])] }));
+    show();
+    await check();
+    await screen.findByText("Nothing stops this move.");
+    fireEvent.click(startBtn());
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Acme" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start the move" }));
+    expect(await screen.findByRole("checkbox", { name: /external \/ named compose volumes are NOT copied/ })).toBeTruthy();
+    expect(startBtn().disabled).toBe(true);
+  });
+
+  it("every acknowledgement the hub can ask for has its checkbox line and its explanation in the English files", () => {
+    const lookup = (k: string): unknown => k.split(".").reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), en);
+    expect(MOVE_ACKS.map((a) => a.ack).sort()).toEqual([...APP_MOVE_ACKS].sort());
+    for (const a of MOVE_ACKS) {
+      expect(typeof lookup(a.label), a.label).toBe("string");
+      expect(typeof lookup(a.text), a.text).toBe("string");
+    }
+    // each acknowledgeable blocker code maps to exactly one of them
+    expect(Object.values(APP_MOVE_ACK_BLOCKERS).every((k) => MOVE_ACKS.some((a) => a.ack === k))).toBe(true);
   });
 });
 

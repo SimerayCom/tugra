@@ -3,10 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ProjectMoveView } from "@tugra/shared";
+import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
-import { blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, targetServers } from "../lib/project-server-move";
+import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
 import { formatDateTime } from "../lib/format-time";
 import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
@@ -28,6 +28,28 @@ function Blockers({ blockers }: { blockers: ProjectMovePreviewView["blockers"] }
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the operator can accept to go on, one checkbox each with the plain consequence under it. Ticking one re-checks the move. */
+function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[]; ticked: Partial<Record<AppMoveAck, boolean>>; busy: boolean; onToggle: (ack: AppMoveAck, on: boolean) => void }) {
+  const t = useT();
+  return (
+    <div data-testid="project-move-acks" style={{ marginTop: 10 }}>
+      <div style={{ ...note("var(--c-tx2)"), fontWeight: 600, margin: 0 }}>{t("projectMove.ackTitle")}</div>
+      <ul style={{ listStyle: "none", margin: "4px 0 0", padding: 0 }}>
+        {items.map((i) => {
+          const def = MOVE_ACKS.find((a) => a.ack === i.ack)!;
+          return (
+            <li key={i.ack} style={{ ...li, display: "block", padding: "10px 0" }}>
+              <Checkbox checked={ticked[i.ack] === true} disabled={busy} onChange={(on) => onToggle(i.ack, on)} label={t(def.label)} />
+              <div style={{ ...dim, margin: "2px 0 0 24px" }}>{t(def.text)}</div>
+              {i.apps.length > 0 && <div style={{ ...dim, margin: "2px 0 0 24px" }}>{t("projectMove.ackApps", { apps: i.apps.join(", ") })}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -102,6 +124,20 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   const [repointDns, setRepointDns] = useState(false);
   const [retainDays, setRetainDays] = useState(7);
   const [startBlockers, setStartBlockers] = useState<ProjectMovePreviewView["blockers"] | null>(null);
+  // the acknowledgements the operator ticked, and every one the hub has asked for on this target (the hub stops listing a ticked one, the box must stay)
+  const [ticked, setTicked] = useState<Partial<Record<AppMoveAck, boolean>>>({});
+  const [asked, setAsked] = useState<AckItem[]>([]);
+  // the last answer stays on screen while the next check runs (a tick re-checks; the list must not flicker away)
+  const [shown, setShown] = useState<ProjectMovePreviewView | null>(null);
+  const remember = (blockers: ProjectMovePreviewView["blockers"]) => {
+    const { acks } = splitAckBlockers(blockers);
+    if (acks.length === 0) return;
+    setAsked((prev) => {
+      const merged = new Map(prev.map((a) => [a.ack, a.apps]));
+      for (const a of acks) merged.set(a.ack, [...new Set([...(merged.get(a.ack) ?? []), ...a.apps])]);
+      return [...merged].map(([ack, apps]) => ({ ack, apps }));
+    });
+  };
 
   const servers = useQuery({ queryKey: ["servers", "team", teamId], queryFn: () => api.listServers({ teamId }), enabled: open });
   const moves = useQuery({
@@ -110,23 +146,41 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     refetchInterval: (q) => (moveIsActive(q.state.data?.[0]) ? 3000 : false),
   });
   const last = moves.data?.[0] ?? null;
-  const body = { projectId, targetServerId: target, acknowledge: {} };
-  const preview = useMutation({ mutationFn: () => api.projectMovePreview(body), onSuccess: () => setStartBlockers(null) });
+  const body = { projectId, targetServerId: target, acknowledge: ackBody(ticked) };
+  const preview = useMutation({
+    mutationFn: (acknowledge: Record<string, boolean>) => api.projectMovePreview({ projectId, targetServerId: target, acknowledge }),
+    onSuccess: (r) => {
+      setStartBlockers(null);
+      setShown(r);
+      remember(r.blockers);
+    },
+  });
   const start = useMutation({
     mutationFn: () => api.projectMoveStart({ ...body, repointDns, retainDays, confirmName: projectName }),
     onSuccess: () => {
       setStartBlockers(null);
       qc.invalidateQueries({ queryKey: ["project-moves", projectId] });
     },
-    onError: (e) => setStartBlockers(blockersOf(e)),
+    onError: (e) => {
+      const b = blockersOf(e);
+      setStartBlockers(b);
+      if (b) remember(b);
+    },
   });
   const cancel = useMutation({ mutationFn: (id: string) => api.projectMoveCancel(id), onSuccess: () => qc.invalidateQueries({ queryKey: ["project-moves", projectId] }), meta: { successMessage: t("projectMove.cancelled") } });
   const rollback = useMutation({ mutationFn: (id: string) => api.projectMoveRollback(id, projectName), onSuccess: () => qc.invalidateQueries({ queryKey: ["project-moves", projectId] }) });
   const purge = useMutation({ mutationFn: (id: string) => api.projectMovePurge(id), onSuccess: () => qc.invalidateQueries({ queryKey: ["project-moves", projectId] }) });
 
   const options = targetServers(servers.data ?? [], teamId, excludeServerNames);
-  const p = preview.data;
-  const blockers = startBlockers ?? p?.blockers ?? [];
+  const p = shown;
+  const { hard: blockers } = splitAckBlockers(startBlockers ?? p?.blockers ?? []);
+  const askedAcks = MOVE_ACKS.map((d) => asked.find((a) => a.ack === d.ack)).filter((a): a is AckItem => !!a);
+  const unticked = askedAcks.some((a) => ticked[a.ack] !== true);
+  const toggleAck = (ack: AppMoveAck, on: boolean) => {
+    const next = { ...ticked, [ack]: on };
+    setTicked(next);
+    preview.mutate(ackBody(next));
+  };
   const running = moveIsActive(last);
   const err = preview.error ?? (startBlockers ? null : start.error) ?? cancel.error ?? rollback.error ?? purge.error;
 
@@ -181,10 +235,10 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
         <div style={{ marginTop: last ? 14 : 0, display: "grid", gap: 10 }}>
           <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
             <span>{t("projectMove.target")}</span>
-            <Select value={target} onChange={(v) => { setTarget(v); preview.reset(); setStartBlockers(null); }} ariaLabel={t("projectMove.target")} placeholder={t("projectMove.pickTarget")} options={options.map((s) => ({ value: s.id, label: s.name }))} />
+            <Select value={target} onChange={(v) => { setTarget(v); preview.reset(); setStartBlockers(null); setTicked({}); setAsked([]); setShown(null); }} ariaLabel={t("projectMove.target")} placeholder={t("projectMove.pickTarget")} options={options.map((s) => ({ value: s.id, label: s.name }))} />
           </label>
           {servers.isFetching && !servers.data && <Working text={t("projectMove.loadingServers")} />}
-          <Btn variant="ghost" disabled={!target} loading={preview.isPending} onClick={() => preview.mutate()} style={{ minHeight: 44 }}>
+          <Btn variant="ghost" disabled={!target} loading={preview.isPending} onClick={() => preview.mutate(ackBody(ticked))} style={{ minHeight: 44 }}>
             {preview.isPending ? t("projectMove.previewing") : t("projectMove.preview")}
           </Btn>
 
@@ -199,14 +253,14 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
                   </li>
                 ))}
               </ul>
-              {blockers.length > 0 ? (
+              {blockers.length > 0 && (
                 <>
                   <div style={{ ...note("var(--c-r)"), fontWeight: 600 }}>{t("projectMove.blockersTitle")}</div>
                   <Blockers blockers={blockers} />
                 </>
-              ) : (
-                <p style={note("var(--c-g)")}>{t("projectMove.noBlockers")}</p>
               )}
+              {askedAcks.length > 0 && <Acknowledgements items={askedAcks} ticked={ticked} busy={preview.isPending || start.isPending} onToggle={toggleAck} />}
+              {blockers.length === 0 && !unticked && <p style={note("var(--c-g)")}>{t("projectMove.noBlockers")}</p>}
               {p.warnings.length > 0 && (
                 <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
                   {p.warnings.map((w, i) => <li key={`${w.code}:${w.ref ?? ""}:${i}`} style={dim}>{t(`projectMove.warning.${w.code}`, { ref: w.ref ?? "" })}</li>)}
@@ -218,7 +272,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
                   <span>{t("projectMove.retain.label")}</span>
                   <input type="number" min={0} max={90} value={retainDays} onChange={(e) => setRetainDays(Math.min(90, Math.max(0, Math.trunc(Number(e.target.value) || 0))))} style={{ width: 80, minHeight: 44, boxSizing: "border-box" }} />
                 </label>
-                <Btn variant="danger" disabled={blockers.length > 0} loading={start.isPending} onClick={() => void onStart()} style={{ minHeight: 44 }}>
+                <Btn variant="danger" disabled={blockers.length > 0 || unticked || preview.isPending} loading={start.isPending} onClick={() => void onStart()} style={{ minHeight: 44 }}>
                   {start.isPending ? t("projectMove.starting") : t("projectMove.start")}
                 </Btn>
               </div>
