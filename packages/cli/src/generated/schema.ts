@@ -26676,7 +26676,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string|null} */
-                    domainRedirect?: "www" | "root" | null;
+                    domainRedirect?: "www" | "root" | "both" | null;
                     securityHeaders?: boolean;
                     gzip?: boolean;
                     /** Format: uri */

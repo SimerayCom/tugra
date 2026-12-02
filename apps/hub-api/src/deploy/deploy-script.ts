@@ -224,7 +224,7 @@ export interface AppSpec {
    *  tugra_db_<id> by name. Co-located classic apps only (masked off for swarm in toSpec). */
   dbNetwork?: boolean | null;
   domain?: string | null;
-  domainRedirect?: "www" | "root" | null;
+  domainRedirect?: "www" | "root" | "both" | null;
   extraDomains?: string[] | null; // additional hostnames (aliases) that serve the same container as `domain`
   securityHeaders?: boolean;
   gzip?: boolean; // enable a Traefik `compress` middleware on the routed app
@@ -696,7 +696,8 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
   const redirect = app.domainRedirect ?? null;
   const base = app.domain.replace(/^www\./i, "");
   const www = `www.${base}`;
-  // When a canonical redirect is set, answer for both bare + www hosts.
+  // When a canonical redirect (or `both`) is set, answer for both bare + www hosts. `both` serves the two hosts
+  // with NO redirect middleware: the same two-host rule (so Traefik orders a cert covering both) minus the 301.
   const hostRuleBare = redirect ? `Host(\`${base}\`) || Host(\`${www}\`)` : `Host(\`${app.domain}\`)`;
   // Path-prefix routing: add `&& PathPrefix(...)`. Parens wrap a www-canonical OR only when a prefix is
   // present, so an app WITHOUT a prefix emits the byte-identical old rule (existing snapshots unchanged).
@@ -770,7 +771,7 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
   }
 
   const mw: string[] = [];
-  if (redirect) {
+  if (redirect === "www" || redirect === "root") {
     const esc = (s: string) => s.replace(/\./g, "\\.");
     const from = redirect === "root" ? www : base; // non-canonical host
     const to = redirect === "root" ? base : www; // canonical host

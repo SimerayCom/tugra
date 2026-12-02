@@ -46,6 +46,8 @@ export const IMPORT_REASON_CODES = [
   "domain_dup_route",
   "domain_host_invalid",
   "domain_alias",
+  "domain_alias_unserved",
+  "domain_both_mode",
   "domain_service_no_port",
   "domain_service_path",
   "domain_service_name_invalid",

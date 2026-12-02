@@ -328,6 +328,28 @@ describe("foreignAppToIngressPlan", () => {
     expect(foreignAppToIngressPlan(base({ domains: [d("example.com", { primary: true })] })).domainOptions).toBeUndefined();
   });
 
+  it("`both` is carried as the domain redirect, and the www/bare counterpart is then skipped as a served alias", () => {
+    const plan = foreignAppToIngressPlan(base({ domainRedirect: "both", domains: [d("pixrapp.com", { primary: true }), d("www.pixrapp.com")] }));
+    expect(plan.domainOptions).toEqual({ domainRedirect: "both" });
+    expect(plan.extraDomains).toEqual([]);
+    expect(plan.unmapped).toContainEqual(expect.objectContaining({ field: "domain:www.pixrapp.com alias", reasonCode: "domain_alias" }));
+    const labels = traefikLabels({ id: "abc", containerPort: 80, domain: "pixrapp.com", ...plan.domainOptions }).join("\n");
+    expect(labels).toContain("Host(`pixrapp.com`) || Host(`www.pixrapp.com`)");
+    expect(labels).not.toContain("-canon");
+  });
+
+  it("a counterpart host with no domain redirect carried is NOT reported as served", () => {
+    const plan = foreignAppToIngressPlan(base({ domains: [d("pixrapp.com", { primary: true }), d("www.pixrapp.com")] }));
+    expect(plan.domainOptions).toBeUndefined();
+    expect(plan.extraDomains).toEqual([]);
+    expect(plan.unmapped).toContainEqual(expect.objectContaining({ field: "domain:www.pixrapp.com alias", reasonCode: "domain_alias_unserved" }));
+    expect(plan.unmapped.map((u) => u.reasonCode)).not.toContain("domain_alias");
+    // a redirect that could not be carried (generated primary host) leaves the counterpart unserved too, and a `both` that
+    // could not be carried says so
+    const gen = foreignAppToIngressPlan(base({ domainRedirect: "both", domains: [d("app-abcdefghijklmnopqrstuvwx.example.com", { primary: true })] }));
+    expect(gen.unmapped).toContainEqual(expect.objectContaining({ field: "redirectMode", reasonCode: "domain_both_mode" }));
+  });
+
   it("a Coolify sub-domain on `non-www` with gzip on routes as one Host() with a compress middleware, as Coolify's own labels do", () => {
     const row = { uuid: "a", name: "api", build_pack: "dockerimage", docker_registry_image_name: "nginx", fqdn: "https://api.example.com", redirect: "non-www", settings: { is_gzip_enabled: true } };
     const mapped = mapApplication(row as never, { envs: [], volumes: [] });

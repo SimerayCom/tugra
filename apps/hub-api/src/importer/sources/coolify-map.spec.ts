@@ -520,14 +520,19 @@ describe("static site, redirect mode and redis conf (R18 / R19 / R48)", () => {
     expect("staticSpa" in mapApplication({ ...git, build_pack: "nixpacks", is_spa: false }, ctx)).toBe(false);
   });
 
-  it("the www / non-www redirect mode becomes a canonical-host redirect when the app's own domain list names both hosts; `both` and an unset mode say nothing", () => {
+  it("the www / non-www redirect mode becomes a canonical-host redirect when the app's own domain list names both hosts; `both` serves both hosts with no redirect; an unset mode says nothing", () => {
     const www = mapApplication({ ...git, build_pack: "nixpacks", redirect: "www", fqdn: "https://example.com,https://www.example.com" }, ctx);
     expect(www.domainRedirect).toBe("www");
     expect(www.notCarried).toBeUndefined();
     const bare = mapApplication({ ...git, build_pack: "nixpacks", redirect: "non-www", fqdn: "https://example.com,https://www.example.com" }, ctx);
     expect(bare.domainRedirect).toBe("root");
     expect(bare.notCarried).toBeUndefined();
-    for (const redirect of ["both", undefined, null]) {
+    const both = mapApplication({ ...git, build_pack: "nixpacks", redirect: "both", fqdn: "https://example.com,https://www.example.com" }, ctx);
+    expect(both.domainRedirect).toBe("both");
+    expect(both.notCarried).toBeUndefined();
+    // `both` with only one host in the list: Coolify routed no other host, so nothing to carry
+    expect("domainRedirect" in mapApplication({ ...git, build_pack: "nixpacks", redirect: "both", fqdn: "https://example.com" }, ctx)).toBe(false);
+    for (const redirect of [undefined, null]) {
       const m = mapApplication({ ...git, build_pack: "nixpacks", redirect, fqdn: "https://example.com,https://www.example.com" }, ctx);
       expect("domainRedirect" in m).toBe(false);
       expect(m.notCarried).toBeUndefined();

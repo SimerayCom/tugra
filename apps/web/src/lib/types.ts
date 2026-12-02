@@ -2051,7 +2051,7 @@ export interface DomainView {
   domain: string;
   https: boolean;
   url: string | null;
-  domainRedirect: "www" | "root" | null;
+  domainRedirect: "www" | "root" | "both" | null;
   securityHeaders: boolean;
   ssl: {
     state: "ok" | "expiring" | "error" | "none";
@@ -2274,7 +2274,7 @@ export interface Application {
   extraDomains: string[];
   /** Every openable address, primary first (aliases, per-service domains, published compose ports follow). */
   links: AppLink[];
-  domainRedirect: "www" | "root" | null;
+  domainRedirect: "www" | "root" | "both" | null;
   securityHeaders: boolean;
   gzip: boolean;
   /** Custom-domain certificate issued with DNS-01 per host (needs DNS-01 credentials on the server). */

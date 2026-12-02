@@ -62,6 +62,8 @@ export const REASON_EN: Record<ImportReasonCode, string> = {
   domain_dup_route: "same host with a different path/port/service — Tugra serves one route per host",
   domain_host_invalid: "not a hostname Tugra can serve",
   domain_alias: "is the www/bare counterpart of the primary domain — Tugra already serves it there",
+  domain_alias_unserved: "is the www/bare counterpart of the primary domain, but Tugra serves the primary host only — set the app's domain redirect to \"Serve both, no redirect\" in its domain options to serve it",
+  domain_both_mode: "the source served the bare and the www host without a redirect; Tugra could not set that — choose \"Serve both, no redirect\" in the app's domain options",
   domain_service_no_port: "no routing port on the source — add this service domain in Tugra",
   domain_service_path: "per-service domains have no path routing in Tugra — add it manually",
   domain_service_name_invalid: "not a valid compose service name",

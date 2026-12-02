@@ -163,6 +163,8 @@
   "reason_domain_dup_route": "same host with a different path/port/service — Tugra serves one route per host",
   "reason_domain_host_invalid": "not a hostname Tugra can serve",
   "reason_domain_alias": "is the www/bare counterpart of the primary domain — Tugra already serves it there",
+  "reason_domain_alias_unserved": "is the www/bare counterpart of the primary domain, but Tugra serves the primary host only — set the app's domain redirect to \"Serve both, no redirect\" in its domain options to serve it",
+  "reason_domain_both_mode": "the source served the bare and the www host without a redirect; Tugra could not set that — choose \"Serve both, no redirect\" in the app's domain options",
   "reason_domain_service_no_port": "no routing port on the source — add this service domain in Tugra",
   "reason_domain_service_path": "per-service domains have no path routing in Tugra — add it manually",
   "reason_domain_service_name_invalid": "not a valid compose service name",

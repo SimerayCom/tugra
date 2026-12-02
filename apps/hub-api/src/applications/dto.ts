@@ -528,7 +528,7 @@ const IP_OR_CIDR = z.string().min(1).max(49).refine((s) => {
 
 export const SetDomainOptionsSchema = z
   .object({
-    domainRedirect: z.enum(["www", "root"]).nullable().optional(),
+    domainRedirect: z.enum(["www", "root", "both"]).nullable().optional(),
     securityHeaders: z.boolean().optional(),
     gzip: z.boolean().optional(),
     forwardAuth: z.string().url().nullable().optional(),

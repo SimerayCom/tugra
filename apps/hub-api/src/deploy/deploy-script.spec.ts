@@ -1490,6 +1490,22 @@ describe("deploy-script", () => {
     expect(s).toContain("redirectregex.replacement=https://www.x.com/${1}");
   });
 
+  it("both serves bare+www on one router with NO canonical redirect middleware; the cert covers both hosts", () => {
+    for (const domain of ["x.com", "www.x.com"]) {
+      const labels = traefikLabels({ ...base, domain, domainRedirect: "both" });
+      const s = labels.join("\n");
+      expect(s).toContain(`routers.tugra_${base.id}.rule=Host(\`x.com\`) || Host(\`www.x.com\`)`);
+      expect(s).toContain(`routers.tugra_${base.id}-web.rule=Host(\`x.com\`) || Host(\`www.x.com\`)`);
+      // Let's Encrypt HTTP-01 orders one cert for every Host() in the rule: both names, same as www/root.
+      expect(s).toContain(`routers.tugra_${base.id}.tls.certresolver=le`);
+      expect(s).not.toContain("-canon");
+      expect(s).not.toContain("redirectregex");
+      expect(s).not.toContain(`middlewares=tugra_${base.id}-canon`);
+    }
+    const prefixed = traefikLabels({ ...base, domain: "x.com", domainRedirect: "both", pathPrefix: "/api" }).join("\n");
+    expect(prefixed).toContain("(Host(`x.com`) || Host(`www.x.com`)) && PathPrefix(`/api`)");
+  });
+
   it("path prefix adds a PathPrefix rule + a stripprefix middleware (stripped by default)", () => {
     const s = traefikLabels({ ...base, domain: "x.com", pathPrefix: "/api" }).join("\n");
     expect(s).toContain("Host(`x.com`) && PathPrefix(`/api`)");

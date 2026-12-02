@@ -343,7 +343,8 @@ export class CoolifyCleanupService {
       name: a.name,
       sourceRef: sourceRefs.get(a.id) ?? null,
       envKeys: this.envKeyCount(a.envEnc),
-      domains: [a.domain, a.domainRedirect, ...a.extraDomains, ...a.domains.map((d) => d.hostname)].filter((h): h is string => !!h),
+      // A set domainRedirect (www / root / both) means Tugra's router answers for the primary's bare AND www host.
+      domains: [a.domain, ...(a.domain && a.domainRedirect ? [a.domain.replace(/^www\./i, ""), `www.${a.domain.replace(/^www\./i, "")}`] : []), ...a.extraDomains, ...a.domains.map((d) => d.hostname)].filter((h): h is string => !!h),
       volumes: [...namedVolumes(a.volumes), ...composeVolumes({ id: a.id, composeFile: a.composeFile }).map((v) => v.key)],
       tasks: taskNames.get(a.id) ?? [],
       running: a.status === "RUNNING",

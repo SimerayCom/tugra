@@ -432,7 +432,7 @@ export interface IngressPlan {
   /** `setServiceDomains` — COMPOSE per-service hostnames. */
   serviceDomains: Array<{ service: string; hostname: string; port: number }>;
   /** `setDomainOptions` — the primary domain's path routing and its canonical www / bare host. */
-  domainOptions?: { pathPrefix?: string; stripPrefix?: boolean; domainRedirect?: "www" | "root" | null; gzip?: boolean };
+  domainOptions?: { pathPrefix?: string; stripPrefix?: boolean; domainRedirect?: "www" | "root" | "both" | null; gzip?: boolean };
   /** `setContainerPort` — only when the primary domain's routing port differs from the create-time guess. */
   containerPort?: number;
   /** `setExtraPorts` — raw host-published ports (classic only), minus the HTTP ingress port. */
@@ -500,7 +500,7 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
   // ── Compression: the source compressed the responses (Coolify's gzip middleware), so the Tugra app does too.
   if (app.gzip === true && primary && !isCompose) out.domainOptions = { ...(out.domainOptions ?? {}), gzip: true };
 
-  // ── Canonical host: the source's www / bare redirect becomes Tugra's own canonical-host redirect on the primary domain
+  // ── Canonical host: the source's www / bare redirect (or serve-both mode) becomes Tugra's own canonical-host redirect on the primary domain
   //    (it answers for both names and sends the other one to the chosen one). No primary host = nothing to redirect, no note.
   if (app.domainRedirect && primaryHost) {
     const carriable =
@@ -509,6 +509,7 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
       !(isCompose && primary?.serviceRef) &&
       SetDomainOptionsSchema.safeParse({ domainRedirect: app.domainRedirect }).success;
     if (carriable) out.domainOptions = { ...(out.domainOptions ?? {}), domainRedirect: app.domainRedirect };
+    else if (app.domainRedirect === "both") skip("redirectMode", why("domain_both_mode"));
     else skip("redirectMode", why("domain_redirect_mode", { target: app.domainRedirect === "www" ? "www" : "bare" }));
   }
 
@@ -534,9 +535,12 @@ export function foreignAppToIngressPlan(app: ForeignApp, opts?: { noPrimary?: bo
       continue;
     }
     const host = hostParsed.data.domains[0];
-    // Tugra already serves the primary's www/bare counterpart, and rejects it as an extra/service domain.
+    // The primary's www/bare counterpart is never an extra/service domain (Tugra rejects it there). It is served only
+    // when the app carries a domainRedirect (www / root / both: the router answers for both hosts); otherwise Tugra serves
+    // the primary host alone, so say so instead of claiming the counterpart is served.
     if (host === primaryBase || host === `www.${primaryBase}`) {
-      skip(`domain:${cl(d.host)} alias`, why("domain_alias"));
+      if (out.domainOptions?.domainRedirect) skip(`domain:${cl(d.host)} alias`, why("domain_alias"));
+      else skip(`domain:${cl(d.host)} alias`, why("domain_alias_unserved"));
       continue;
     }
     if (isCompose && d.serviceRef) {

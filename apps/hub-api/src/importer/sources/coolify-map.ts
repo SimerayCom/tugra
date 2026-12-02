@@ -831,12 +831,12 @@ function mapAppDomainsRaw(app: CoolifyApp, kind: ForeignApp["kind"]): ForeignDom
 }
 
 /**
- * The www / non-www redirect, carried only when the app's own domain list names both hosts. Coolify emits a rule for the other host only then
+ * The www / non-www redirect (or `both`: serve the bare and the www host with no redirect), carried only when the app's own domain list names both hosts. Coolify emits a rule for the other host only then
  * (a sub-domain on `non-www` is routed as `Host(sub)` alone); Tugra's redirect answers for both names, and a name with no DNS would fail the
  * certificate order of the whole router.
  */
 function coolifyDomainRedirect(app: CoolifyApp, kind: ForeignApp["kind"]): ForeignApp["domainRedirect"] {
-  const mode = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : undefined;
+  const mode = app.redirect === "www" ? "www" : app.redirect === "non-www" ? "root" : app.redirect === "both" ? "both" : undefined;
   if (!mode) return undefined;
   const domains = mapAppDomainsRaw(app, kind);
   const hosts = new Set(domains.map((d) => d.host.trim().replace(/\.+$/, "").toLowerCase()));

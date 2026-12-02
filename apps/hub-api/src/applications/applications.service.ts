@@ -4040,7 +4040,7 @@ export class ApplicationsService {
         id: app.id,
         source: app.source,
         domain: app.domain,
-        domainRedirect: (app.domainRedirect as "www" | "root" | null) ?? null,
+        domainRedirect: (app.domainRedirect as "www" | "root" | "both" | null) ?? null,
         pathPrefix: app.pathPrefix ?? null,
         stripPrefix: app.stripPrefix ?? true,
         certType: dnsCfg.certType ?? app.certType,
@@ -5436,7 +5436,7 @@ export class ApplicationsService {
   async setDomainOptions(
     userId: string,
     id: string,
-    opts: { domainRedirect?: "www" | "root" | null; securityHeaders?: boolean; gzip?: boolean; forwardAuth?: string | null; ipAllowlist?: string[]; pathPrefix?: string | null; stripPrefix?: boolean; dnsChallenge?: boolean; rateLimit?: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null },
+    opts: { domainRedirect?: "www" | "root" | "both" | null; securityHeaders?: boolean; gzip?: boolean; forwardAuth?: string | null; ipAllowlist?: string[]; pathPrefix?: string | null; stripPrefix?: boolean; dnsChallenge?: boolean; rateLimit?: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null },
   ): Promise<void> {
     const app = await this.requireMutate(userId, id);
     this.assertNotAdopted(app, "domain options");
@@ -6123,7 +6123,7 @@ export class ApplicationsService {
       networkAliases: app.source === "COMPOSE" || app.clusterId ? [] : (app.networkAliases ?? []),
       domain: app.domain,
       extraDomains: app.extraDomains ?? [],
-      domainRedirect: (app.domainRedirect as "www" | "root" | null) ?? null,
+      domainRedirect: (app.domainRedirect as "www" | "root" | "both" | null) ?? null,
       securityHeaders: app.securityHeaders,
       gzip: app.gzip,
       forwardAuth: app.forwardAuth,

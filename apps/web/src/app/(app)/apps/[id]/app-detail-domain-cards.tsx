@@ -317,7 +317,7 @@ export function DomainOptionsCard({
   /** The server the app runs on (its DNS-01 credentials decide whether the DNS-01 toggle is available). */
   serverId?: string;
   dnsChallenge?: boolean;
-  domainRedirect: "www" | "root" | null;
+  domainRedirect: "www" | "root" | "both" | null;
   securityHeaders: boolean;
   gzip: boolean;
   forwardAuth: string | null;
@@ -342,7 +342,7 @@ export function DomainOptionsCard({
   const save = useMutation({
     mutationFn: () =>
       api.setAppDomainOptions(id, {
-        domainRedirect: redirect ? (redirect as "www" | "root") : null,
+        domainRedirect: redirect ? (redirect as "www" | "root" | "both") : null,
         securityHeaders: sec,
         gzip: gz,
         forwardAuth: fa.trim() || null,
@@ -365,6 +365,7 @@ export function DomainOptionsCard({
           <option value="">{t("apps.redirectNone")}</option>
           <option value="root">{t("apps.redirectRoot")}</option>
           <option value="www">{t("apps.redirectWww")}</option>
+          <option value="both">{t("apps.redirectBoth")}</option>
         </select>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
           <input type="checkbox" checked={sec} onChange={(e) => setSec(e.target.checked)} />

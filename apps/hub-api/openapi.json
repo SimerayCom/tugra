@@ -30372,7 +30372,8 @@
                     "type": "string",
                     "enum": [
                       "www",
-                      "root"
+                      "root",
+                      "both"
                     ]
                   },
                   "securityHeaders": {

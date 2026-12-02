@@ -50,7 +50,7 @@ export interface ConfigSnapshot {
   hostPort?: number | null;
   containerPort?: number | null;
   domain?: string | null;
-  domainRedirect?: "www" | "root" | null;
+  domainRedirect?: "www" | "root" | "both" | null;
   securityHeaders?: boolean;
   gzip?: boolean;
   // Container ops/networking. Each is emitted only when set (non-default), so a deploy from before the field
