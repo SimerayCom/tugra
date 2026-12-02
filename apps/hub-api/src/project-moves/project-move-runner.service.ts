@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { Prisma, type ProjectMove } from "@prisma/client";
 import type { ProjectMoveFailureCode, ProjectMoveItemView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -9,6 +9,7 @@ import { ApplicationsService } from "../applications/applications.service";
 import { AppDatabaseLinksService } from "../applications/app-database-links.service";
 import { DeployLeaseService } from "../applications/deploy-lease.service";
 import { AppMovesService } from "../app-moves/app-moves.service";
+import { AppMoveRunnerService, MoveAbort } from "../app-moves/app-move-runner.service";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupsService } from "../backups/backups.service";
@@ -30,6 +31,8 @@ const POLL_MS = 3000;
 const APP_MOVE_DEADLINE_MS = 12 * 3600_000;
 /** The undo's volume carries stage under their own indexes, apart from the forward carries of the same move (0..). */
 const UNDO_VOLUME_IDX_BASE = 500;
+/** The image indexes of the apps built before anything stops (apart from the carried local images, which count up from 0). */
+const PREBUILD_IMAGE_IDX = 150;
 
 /**
  * Drives one project move through its phases (lane H). It composes what the platform already does: a database's data travels by a
@@ -60,6 +63,7 @@ export class ProjectMoveRunnerService {
     private readonly lease: DeployLeaseService,
     private readonly carry: ProjectMoveVolumeCarryService,
     private readonly images: ImageCarryService,
+    @Optional() private readonly appMoveRunner?: AppMoveRunnerService,
   ) {}
 
   private sleep(ms: number): Promise<void> {
@@ -159,6 +163,31 @@ export class ProjectMoveRunnerService {
         }
       }
     };
+
+    // 0. Every app's image, built for the commit it runs, BEFORE anything stops or is copied: an app whose build fails (a small target, a
+    //    broken commit) ends the move here with every app still serving on the source. Each app's own move then takes the image as built.
+    if (!plan.prebuilt) {
+      if (this.appMoveRunner) {
+        let n = 0;
+        for (const it of appItems) {
+          const st = plan.apps[it.refId];
+          if (!st || st.stage !== "pending") continue;
+          if (await cancelled()) throw new StepError("cancelled");
+          try {
+            await this.appMoveRunner.stagePrebuild(it.refId, row.sourceServerId, row.targetServerId, row.id, PREBUILD_IMAGE_IDX + n++);
+          } catch (e) {
+            if (!(e instanceof MoveAbort)) throw this.wrap(e, "prebuild_failed");
+            plan.prebuildFailure = { app: it.name, detail: (e.detail ?? e.reason).replace(/\s+/g, " ").trim().slice(-400) };
+            await save();
+            await this.audit.log({ actor: "system", action: "project.move.prebuild-failed", target: row.id, meta: { app: it.name, reason: e.reason, detail: plan.prebuildFailure.detail } }).catch(() => undefined);
+            throw new StepError(e.reason === "agent_offline" ? "agent_offline" : "prebuild_failed");
+          }
+          await this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined);
+        }
+      }
+      plan.prebuilt = true;
+      await save();
+    }
 
     // 1. Databases: a copy on the target (config only for a database never deployed). Resumable: a copy made before a restart is reused.
     for (const it of dbItems) {

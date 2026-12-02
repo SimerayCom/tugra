@@ -61,6 +61,11 @@ function Progress({ move }: { move: ProjectMoveView }) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Badge tone={PHASE_TONE[move.phase]}>{t(`projectMove.phase.${move.phase}`)}</Badge>
         {move.failureCode && <span role="alert" style={{ color: "var(--c-r)", fontSize: 12.5 }}>{t(`projectMove.failure.${move.failureCode}`)}</span>}
+        {move.failureDetail && (
+          <span style={{ color: "var(--c-tx2)", fontSize: 12, fontFamily: "var(--font-mono)", wordBreak: "break-word" }}>
+            {t("projectMove.failureDetail", { app: move.failureDetail.app, detail: move.failureDetail.detail })}
+          </span>
+        )}
       </div>
       <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
         {move.items.map((i) => (

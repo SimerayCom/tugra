@@ -683,6 +683,7 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_restore_failed",
   "db_volume_failed",
   "image_carry_failed",
+  "prebuild_failed",
   "app_move_failed",
   "app_move_rolled_back",
   "verify_failed",
@@ -753,6 +754,8 @@ export interface ProjectMoveView {
   archiveUntil: string | null;
   /** Fixed failure code (the web maps it to text) when the move failed or was rolled back. */
   failureCode: string | null;
+  /** For a build that failed before anything stopped: which app and the last lines of its build (scrubbed). */
+  failureDetail?: { app: string; detail: string } | null;
   report: ProjectMoveReport | null;
   /**
    * The owner can undo a move that ended FAILED (some apps moved, some did not, or the automatic undo did not finish): the apps that moved

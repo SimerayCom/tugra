@@ -63,6 +63,10 @@ export interface StoredPlan {
   ownerRollback?: boolean;
   undo?: UndoState;
   warnings: string[];
+  /** Every app's image was built (or found built) for the commit it runs, before anything was stopped. */
+  prebuilt?: boolean;
+  /** Why that build failed: the app and the last lines of its build (scrubbed), so the failure says more than its code. */
+  prebuildFailure?: { app: string; detail: string };
 }
 
 /** Something happened that an undo would have to put back: an app left its first step, or a database copy exists. */
@@ -84,6 +88,10 @@ export function parsePlan(v: unknown): StoredPlan {
     ownerRollback: o.ownerRollback === true,
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),
     warnings: Array.isArray(o.warnings) ? o.warnings.filter((x): x is string => typeof x === "string") : [],
+    ...(o.prebuilt === true ? { prebuilt: true } : {}),
+    ...(o.prebuildFailure && typeof o.prebuildFailure === "object" && typeof o.prebuildFailure.app === "string" && typeof o.prebuildFailure.detail === "string"
+      ? { prebuildFailure: { app: o.prebuildFailure.app, detail: o.prebuildFailure.detail } }
+      : {}),
   };
 }
 

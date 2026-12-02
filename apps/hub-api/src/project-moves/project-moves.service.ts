@@ -383,6 +383,7 @@ export class ProjectMovesService {
       retainDays: row.retainDays,
       archiveUntil: row.archiveUntil?.toISOString() ?? null,
       failureCode: row.failureReason,
+      failureDetail: plan.prebuildFailure ?? null,
       report: plan.report ?? null,
       rollbackAvailable: row.phase === "FAILED" && !plan.safetyPurged && hasUndoable(plan),
       createdAt: row.createdAt.toISOString(),

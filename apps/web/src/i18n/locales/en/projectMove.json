@@ -77,6 +77,7 @@
     "db_reached_by_address": "{ref} reaches a database by the old server's address. That address changes with the move: switch it to the database's name first.",
     "env_unreadable": "{ref}: its variables could not be read, so it could not be checked for the databases it uses."
   },
+  "failureDetail": "{{app}}: {{detail}}",
   "failure": {
     "db_copy_failed": "A database copy did not come up.",
     "db_backup_failed": "A database backup failed.",
@@ -92,6 +93,7 @@
     "unexpected": "Something unexpected stopped the move.",
     "db_volume_failed": "An extra volume of a database could not be copied.",
     "image_carry_failed": "An image that exists only on the old server could not be copied to the new one. Nothing was changed there.",
+    "prebuild_failed": "An app's image could not be built for the commit it runs. Nothing was stopped: every app still runs on the old server. The move's details say which app and why (for example, the build ran out of memory).",
     "rolled_back_by_owner": "You undid this move. The apps are back on the old server."
   },
   "check": {

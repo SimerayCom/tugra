@@ -1,6 +1,7 @@
 import { ProjectMoveRunnerService, StepError } from "./project-move-runner.service";
 import { VolumeCarryError } from "./project-move-volume-carry.service";
 import { ImageCarryError } from "../image-carry/image-carry.service";
+import { MoveAbort } from "../app-moves/app-move-runner.service";
 import { parsePlan, type StoredPlan } from "./project-move-state";
 
 const CANARY = "pw-canary-7c1e";
@@ -40,6 +41,8 @@ interface Opts {
   a2Compose?: string;
   /** What the image carry does: ok (default), or a failure with this reason. */
   imageFail?: "id_mismatch" | "source_missing" | "agent_offline";
+  /** Give the runner the app-move runner's pre-build step; this app id's build fails (out of memory). */
+  prebuild?: { failApp?: string };
 }
 
 function make(o: Opts = {}) {
@@ -157,7 +160,16 @@ function make(o: Opts = {}) {
     }),
   };
   const lease = { bootId: "boot1" };
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never);
+  const appMoveRunner = o.prebuild
+    ? {
+        stagePrebuild: jest.fn(async (appId: string) => {
+          w.calls.push(`prebuild:${appId}`);
+          if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
+          return "built" as const;
+        }),
+      }
+    : undefined;
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never);
   svc.pollMs = 0;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images };
 }
@@ -758,5 +770,27 @@ describe("ProjectMoveRunnerService: Tugra-owned local images travel before anyth
     expect(w.move.failureReason).toBe("image_carry_failed");
     expect(w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
     expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" })]);
+  });
+});
+
+
+describe("ProjectMoveRunnerService: every app's image is built before anything stops", () => {
+  it("builds each app first, then copies and moves (the good path)", async () => {
+    const { svc, w } = make({ prebuild: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "prebuild:a1", "prebuild:a2", "db.clone:d1", "app.stop:a1", "appmove.start:a1", "appmove.start:a2")).toBe(true);
+    expect(planOf(w).prebuilt).toBe(true);
+  });
+
+  it("a build that fails ends the move before any copy or stop, with the app and the reason on the move", async () => {
+    const { svc, w } = make({ prebuild: { failApp: "a2" } });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("prebuild_failed");
+    // nothing was stopped, copied or moved: every app keeps serving on the source
+    expect(w.calls.filter((c) => /^(app\.stop|db\.clone|appmove\.start|backup)/.test(c))).toEqual([]);
+    expect([...w.apps.values()].every((a) => a.status === "RUNNING" && a.serverId === "s1")).toBe(true);
+    expect(planOf(w).prebuildFailure).toEqual({ app: "worker", detail: expect.stringContaining("ran out of memory") });
+    expect(w.audits.some((a) => a.action === "project.move.prebuild-failed")).toBe(true);
   });
 });
