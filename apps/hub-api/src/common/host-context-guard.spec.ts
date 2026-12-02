@@ -51,6 +51,7 @@ const REVIEWED: Record<string, Reviewed> = {
     via: ["cutover/cutover.service.ts", "migration-runs/steps/cutover/swap-runtime.ts"],
     why: "the loopback probe dials the box's :443: both callers send it on the host network",
   },
+  "image-carry/image-carry.service.ts": { how: "daemon", why: "`localhost/tugra-exact/...` is the name of Tugra's local image tags, not an address; the image is read and written with docker save / docker load through the daemon, its parts through the hub relay" },
   "object-migrations/obj-scripts.ts": { how: "helper", why: "mc runs in helper containers; the docker root is measured with a --mount bind" },
   "applications/panel-domain.service.ts": { how: "operator", why: "hub-side hostname check" },
   "applications/port-allocator.service.ts": { how: "host-network", why: "the listening-port probe reads the HOST's /proc/net/tcp on the host network" },
