@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.61] - 2026-12-02
+
+- **A site that answers on both its bare and www name keeps doing so.** Coolify's "redirect: both" (serve example.com and www.example.com, no redirect) becomes Tugra's new "Serve both, no redirect" option; before, the www name was dropped and answered 503. The option is also in the app's domain settings.
+- **A takeover leaves a database host as the app had it when that name still reaches the database.** In place, the database keeps the name Coolify gave it, so the app's variables are no longer rewritten to a `tugra_db_…` name, which a strict host check (AdonisJS, JDBC) refuses.
+- **Coolify's Telegram and email channels come across with their real chat, topics and addresses.** Coolify 4.x stores the chat id, topic ids and the mail host, user, sender and recipients encrypted; they are now read like the tokens, through the sealed read (needs the agent on the Coolify server to be updated).
+- **A server-sent event stream is never compressed by the proxy.** Live streams arrive as they are sent.
+
 ## [0.1.0-beta.60] - 2026-12-02
 
 - **An app whose image already sets a variable is no longer held back from a takeover.** A value such as `HOST=0.0.0.0` or `PORT=3000` that the image Coolify built carries itself was taken for another app's leftover, because every app on the server holds it. The app's own image is now read too, and a variable it bakes with the same value counts as the app's own.
