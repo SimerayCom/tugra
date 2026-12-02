@@ -1128,7 +1128,7 @@ describe("deploy-script", () => {
   it("rollback (build=false): no prep, just runs the existing versioned tag", () => {
     const s = buildRunScript(base, "old1", false);
     expect(s).not.toContain("docker pull");
-    expect(s).not.toContain("docker tag");
+    expect(s).not.toMatch(/^docker tag /m); // only the guarded re-naming of a lost tag, never a build tag
     expect(s).not.toContain("git clone");
     expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-apps 'tugra_abc:old1'");
   });

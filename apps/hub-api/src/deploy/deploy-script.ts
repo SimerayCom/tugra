@@ -1817,6 +1817,10 @@ export function buildRunScript(app: AppSpec, version: string, build = true, noCa
     // `docker run` below would fail AFTER `docker rm -f` had already removed the live container — turning a
     // rollback into an outage. Refuse up front (exit 7) when the image is gone, WITHOUT touching the running
     // container, so the current version keeps serving and the caller reports a clean failure instead.
+    // An outside cleanup (Coolify's nightly docker cleanup on a server it still lists) can take the NAME away from an image the
+    // live container still runs: the image is on disk, only its tag is gone. Name it again from that container first (same image
+    // by id, nothing pulled or built), so re-running the version that is live never fails for a lost name.
+    ...(build ? [] : retagFromContainerLines(ref, [name, `${name}__prev`], "TUGRA_ROLLBACK")),
     ...(build
       ? []
       : [`if ! docker image inspect ${ref} >/dev/null 2>&1; then echo "TUGRA_ROLLBACK: image ${ref} not found locally; keeping the running container"; exit 7; fi`]),
@@ -1825,6 +1829,16 @@ export function buildRunScript(app: AppSpec, version: string, build = true, noCa
     runContainerArgs(app, version, name),
     `docker ps --filter name=${name} --format '{{.Status}}'`,
   ].join("\n"));
+}
+
+/**
+ * When `ref` is missing but one of `containers` was made from it (its `.Config.Image` is `ref`), give that container's image (by id)
+ * the name again. Nothing is pulled, built or removed; a container that does not exist or runs another image is left alone.
+ */
+export function retagFromContainerLines(ref: string, containers: readonly string[], marker: string): string[] {
+  return [
+    `if ! docker image inspect ${ref} >/dev/null 2>&1; then for c in ${containers.join(" ")}; do if [ "$(docker inspect -f '{{.Config.Image}}' "$c" 2>/dev/null)" = "${ref}" ]; then docker tag "$(docker inspect -f '{{.Image}}' "$c")" ${ref} && echo "${marker}: image ${ref} had lost its name; named it again from container $c (same image)" && break; fi; done; fi`,
+  ];
 }
 
 /** Graceful stop before the hard `rm -f` of a container about to be replaced, honouring the app's grace window.
