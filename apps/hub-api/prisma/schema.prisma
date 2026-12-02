@@ -256,6 +256,7 @@ model Team {
   statusPage         StatusPage?
   clusters           Cluster[]
   objectMigrations   ObjectMigration[]
+  objBackupPolicies  ObjectBackupPolicy[]
   importMappings     ImportMapping[]
   coolifyInventories CoolifyInventory[]
   coolifyHostGrants  CoolifyHostGrant[]
@@ -1776,6 +1777,7 @@ model Application {
   volumeBackupMaxSizeGb        Int?
   volumeBackups                VolumeBackup[]
   volumeBackupPolicies         VolumeBackupPolicy[]
+  objectBackupPolicies         ObjectBackupPolicy[]
   parent                       Application?         @relation("AppPreviews", fields: [parentAppId], references: [id], onDelete: Cascade)
   previews                     Application[]        @relation("AppPreviews")
   deployments                  Deployment[]
@@ -3350,4 +3352,57 @@ model ArchivedDeployment {
 
   @@unique([appId, source, sourceRef])
   @@index([appId, startedAt])
+}
+
+/// Permanent, nightly, incremental backup of the buckets of an app-backed MinIO into a SEPARATE bucket on an S3 backup
+/// destination (Hetzner Object Storage, ...), encrypted client-side with the destination's own key. The copy runs DETACHED
+/// on the SOURCE server's agent (mc + gpg in a hardened helper container). No credential and no object key is stored here:
+/// the MinIO credentials are read from the app's encrypted env at run time, the S3 credentials and the gpg key from the destination.
+model ObjectBackupPolicy {
+  id               String            @id @default(cuid())
+  team             Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  teamId           String
+  createdById      String
+  name             String
+  serverId         String // the SOURCE server (where the MinIO app runs and the helper executes)
+  app              Application?      @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId            String? // the MinIO app (v1: always set)
+  sourceService    String? // compose service of the MinIO container (null = detect by image)
+  sourcePort       Int               @default(9000) // MinIO S3 API port inside its network
+  buckets          String[]          @default([]) // empty = every bucket
+  destinationId    String // BackupDestination (S3, encrypted); loose FK: a missing destination fails closed at run time
+  targetBucket     String // separate bucket on the destination's endpoint
+  targetPrefix     String // key prefix inside targetBucket ("" or "a/b/")
+  cron             String            @default("0 1 * * *") // 5-field, UTC
+  enabled          Boolean           @default(true)
+  uploadLimitMiBps Int               @default(20) // mc --limit-upload / --limit-download, MiB per second
+  lastRunAt        DateTime?
+  lastStatus       String? // RUNNING|SUCCESS|PARTIAL|FAILED
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  runs             ObjectBackupRun[]
+
+  @@index([teamId, createdAt])
+  @@index([serverId])
+  @@index([appId])
+}
+
+/// One execution of a policy: a BACKUP (incremental sync + verification) or a RESTORE of one bucket/prefix. `stats` holds
+/// per-bucket counts only (objects, bytes, verification), never an object key or a credential.
+model ObjectBackupRun {
+  id          String             @id @default(cuid())
+  policy      ObjectBackupPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  policyId    String
+  kind        String             @default("BACKUP") // BACKUP|RESTORE
+  trigger     String             @default("schedule") // schedule|manual
+  status      String             @default("RUNNING") // RUNNING|SUCCESS|PARTIAL|FAILED
+  startedAt   DateTime           @default(now())
+  finishedAt  DateTime?
+  stats       Json?
+  params      Json? // RESTORE: { bucket, targetBucket, prefixB64, overwrite }
+  error       String? // fixed code / short scrubbed tail
+  createdById String?
+
+  @@index([policyId, startedAt])
+  @@index([status])
 }

@@ -48,6 +48,7 @@ import { DatabasesModule } from "./databases/databases.module";
 import { BackupsModule } from "./backups/backups.module";
 import { HubBackupModule } from "./hub-backup/hub-backup.module";
 import { VolumeBackupsModule } from "./volume-backups/volume-backups.module";
+import { ObjectBackupsModule } from "./object-backups/object-backups.module";
 import { DestinationsModule } from "./destinations/destinations.module";
 import { ServerOpsModule } from "./server-ops/server-ops.module";
 import { MigratorModule } from "./migrator/migrator.module";
@@ -140,6 +141,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     BackupsModule,
     HubBackupModule,
     VolumeBackupsModule,
+    ObjectBackupsModule, // nightly encrypted incremental backup of app-backed MinIO buckets to S3
     DestinationsModule,
     ServerOpsModule,
     MigratorModule,

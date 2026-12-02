@@ -1,0 +1,79 @@
+import { composeProject } from "../deploy/compose-script";
+import { containerName } from "../deploy/deploy-script";
+
+/**
+ * How a Tugra app that runs MinIO is recognised, where its root credentials live and how the helper reaches it. Pure.
+ *
+ * The credentials are the MinIO ROOT pair in the app's own (encrypted) env. The names vary with where the stack came from:
+ * the MinIO image itself uses MINIO_ROOT_USER / MINIO_ROOT_PASSWORD (older: MINIO_ACCESS_KEY / MINIO_SECRET_KEY), a Coolify
+ * service template generates SERVICE_USER_MINIO / SERVICE_PASSWORD_MINIO and points MINIO_ROOT_* at them. A value that is still
+ * an unresolved reference (`${SERVICE_USER_MINIO}`, `$SERVICE_...`) is skipped, so the next pair is tried.
+ */
+export const MINIO_CRED_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"],
+  ["MINIO_ACCESS_KEY", "MINIO_SECRET_KEY"],
+  ["SERVICE_USER_MINIO", "SERVICE_PASSWORD_MINIO"],
+  ["MINIO_SERVER_ACCESS_KEY", "MINIO_SERVER_SECRET_KEY"],
+];
+
+const usable = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 256 && !/[\r\n\0]/.test(v) && !/\$\{|^\$[A-Za-z_]/.test(v);
+
+/** The MinIO root credentials from an app env, or null when none of the known name pairs holds a usable value. */
+export function minioCredentials(env: Record<string, unknown> | null | undefined): { accessKey: string; secretKey: string } | null {
+  if (!env || typeof env !== "object") return null;
+  for (const [u, p] of MINIO_CRED_PAIRS) if (usable(env[u]) && usable(env[p])) return { accessKey: env[u] as string, secretKey: env[p] as string };
+  // Prefixed variants (a stack that namespaces its variables): NAME_MINIO_ROOT_USER + NAME_MINIO_ROOT_PASSWORD.
+  for (const k of Object.keys(env)) {
+    const m = /^(.*)MINIO_ROOT_USER$/.exec(k);
+    if (m && m[1] && usable(env[k]) && usable(env[`${m[1]}MINIO_ROOT_PASSWORD`])) return { accessKey: env[k] as string, secretKey: env[`${m[1]}MINIO_ROOT_PASSWORD`] as string };
+  }
+  return null;
+}
+
+/** The env of an app row: decrypted `envEnc` when present, else the legacy plain `env` column. Throws when it is unreadable. */
+export function readAppEnv(row: { env: unknown; envEnc: string | null }, decrypt: (v: string) => string): Record<string, unknown> {
+  const env = row.envEnc ? (JSON.parse(decrypt(row.envEnc)) as unknown) : row.env;
+  if (!env || typeof env !== "object" || Array.isArray(env)) throw new Error("env is not an object");
+  return env as Record<string, unknown>;
+}
+
+const MINIO_IMAGE = /minio/i;
+/** An image that is the MinIO server (not the `mc` client image, not a console-only image). */
+export function isMinioServerImage(image: string): boolean {
+  const i = image.toLowerCase();
+  return MINIO_IMAGE.test(i) && !/(^|\/)mc([:@]|$)/.test(i) && !/console/.test(i);
+}
+
+/** Services of the app's compose that run a MinIO server image, from the adopted registration or the stored compose text. */
+export function minioServices(app: { source: string; image: string | null; composeFile: string | null; composeAdopt: unknown }): string[] {
+  const out = new Set<string>();
+  const adopt = app.composeAdopt as { services?: Array<{ name?: unknown; image?: unknown }> } | null;
+  if (adopt && Array.isArray(adopt.services)) {
+    for (const s of adopt.services) if (typeof s?.name === "string" && typeof s?.image === "string" && isMinioServerImage(s.image)) out.add(s.name);
+  }
+  if (app.composeFile) {
+    // Cheap structural scan (no YAML parser): a service is a 2-space-indented key under `services:`; its `image:` follows.
+    let svc: string | null = null;
+    for (const line of app.composeFile.split(/\r?\n/)) {
+      const k = /^ {2}([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$/.exec(line);
+      if (k) svc = k[1];
+      const im = /^\s+image:\s*["']?([^\s"']+)/.exec(line);
+      if (im && svc && isMinioServerImage(im[1])) out.add(svc);
+    }
+  }
+  return [...out];
+}
+
+/** Does this app run MinIO (an IMAGE app on a MinIO image, or a compose stack with a MinIO service)? */
+export function runsMinio(app: { source: string; image: string | null; composeFile: string | null; composeAdopt: unknown }): boolean {
+  if (app.source !== "COMPOSE") return !!app.image && isMinioServerImage(app.image);
+  return minioServices(app).length > 0;
+}
+
+/** Where the helper's host script finds the MinIO container: a compose project (+ optional service) or a plain container name. */
+export type MinioTarget = { kind: "compose"; project: string; service: string | null } | { kind: "container"; name: string };
+
+export function minioTargetOf(app: { id: string; source: string; composeAdopt?: unknown }, service: string | null): MinioTarget {
+  if (app.source === "COMPOSE") return { kind: "compose", project: composeProject(app), service };
+  return { kind: "container", name: containerName(app) };
+}

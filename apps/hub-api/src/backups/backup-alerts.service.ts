@@ -9,7 +9,7 @@ import { hasOwnSchedule, isCarvedOut, policyAlertId } from "../volume-backups/po
 /** Which backup family an alert is about. Database backups, app-volume backups, the restore-verify drill and
  *  the physical base backup all share one state machine (the Redis keys namespace on the kind, so one kind's
  *  failure/throttle state can never collide with another's). */
-export type BackupKind = "database" | "volume" | "verify" | "basebackup" | "walship";
+export type BackupKind = "database" | "volume" | "verify" | "basebackup" | "walship" | "object";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -222,6 +222,48 @@ export class BackupAlertsService {
       })
       .catch(() => undefined);
     return true;
+  }
+
+  /**
+   * Watchdog for object-storage backups: every enabled policy whose last SUCCESS BACKUP run is older than its window (2x the longest
+   * gap of its cron) fires `backup_missing` ONCE (re-armed by a success), catching a schedule that silently stopped. Returns the
+   * fired count.
+   */
+  async checkObjectBackups(now: Date = new Date()): Promise<number> {
+    const policies = await this.prisma.objectBackupPolicy.findMany({ where: { enabled: true }, select: { id: true, name: true, teamId: true, cron: true } });
+    let fired = 0;
+    for (const p of policies) {
+      const window = missingWindowMs({ cron: p.cron }, now);
+      if (window == null) continue;
+      const lastOk = await this.prisma.objectBackupRun.findFirst({
+        where: { policyId: p.id, kind: "BACKUP", status: "SUCCESS" },
+        orderBy: { startedAt: "desc" },
+        select: { startedAt: true, finishedAt: true },
+      });
+      const first = lastOk ? null : await this.prisma.objectBackupRun.findFirst({ where: { policyId: p.id, kind: "BACKUP" }, orderBy: { startedAt: "asc" }, select: { startedAt: true } });
+      const ref = await this.referenceTime(
+        "object",
+        p.id,
+        lastOk ? { createdAt: lastOk.startedAt, completedAt: lastOk.finishedAt } : null,
+        first ? { createdAt: first.startedAt } : null,
+        now,
+      );
+      if (ref == null || now.getTime() - ref.getTime() <= window) continue;
+      if (!(await this.claimMissing("object", p.id))) continue;
+      await this.notifications
+        .fireForEvent(p.teamId, "backup_missing", {
+          kind: "object",
+          dbName: `Object storage: ${p.name}`,
+          engine: "Object storage",
+          version: "",
+          lastSuccessAt: lastOk ? (lastOk.finishedAt ?? lastOk.startedAt).toISOString() : "",
+          windowHours: String(Math.round(window / HOUR_MS)),
+        })
+        .catch(() => undefined);
+      fired++;
+    }
+    if (fired) this.logger.warn(`backup watchdog: ${fired} object backup polic(ies) with no recent successful run`);
+    return fired;
   }
 
   /**

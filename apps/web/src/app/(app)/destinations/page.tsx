@@ -9,7 +9,7 @@ import { api } from "../../../lib/api";
 import type { BackupDestination } from "../../../lib/types";
 import { destSummary, destTypeLabel } from "../../../lib/destinations";
 import { useT } from "../../../i18n/provider";
-import { Btn, Card, EmptyState, Spinner } from "../../../components/ui";
+import { Btn, Card, EmptyState, LinkBtn, Spinner } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { Modal } from "../../../components/modal";
 import { RecoveryKeyDialog } from "./recovery-key-dialog";
@@ -167,6 +167,14 @@ export default function DestinationsPage() {
     <div style={{ padding: "var(--page-pad)" }}>
       <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 4px" }}>{t("destinations.title")}</h1>
       <p style={{ color: "var(--c-tx3)", fontSize: 14, margin: "0 0 22px" }}>{t("destinations.subtitle")}</p>
+
+      <Card style={{ padding: 14, marginBottom: 20, display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+        <div style={{ flex: 1, minWidth: 220 }}>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>{t("objectBackups.linkTitle")}</div>
+          <div style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>{t("objectBackups.linkBody")}</div>
+        </div>
+        <LinkBtn href="/destinations/object-backups" variant="ghost">{t("objectBackups.linkOpen")}</LinkBtn>
+      </Card>
 
       {recovery && <RecoveryKeyDialog name={recovery.name} recoveryKey={recovery.key} onClose={() => setRecovery(null)} />}
       {deleting && (

@@ -1,0 +1,60 @@
+import { isMinioServerImage, minioCredentials, minioServices, minioTargetOf, readAppEnv, runsMinio } from "./minio-source";
+
+describe("minioCredentials", () => {
+  it("prefers MINIO_ROOT_USER / MINIO_ROOT_PASSWORD, then the legacy and Coolify-generated names", () => {
+    expect(minioCredentials({ MINIO_ROOT_USER: "root", MINIO_ROOT_PASSWORD: "pw" })).toEqual({ accessKey: "root", secretKey: "pw" });
+    expect(minioCredentials({ MINIO_ACCESS_KEY: "a", MINIO_SECRET_KEY: "s" })).toEqual({ accessKey: "a", secretKey: "s" });
+    expect(minioCredentials({ SERVICE_USER_MINIO: "u", SERVICE_PASSWORD_MINIO: "p" })).toEqual({ accessKey: "u", secretKey: "p" });
+    expect(minioCredentials({ X_MINIO_ROOT_USER: "xu", X_MINIO_ROOT_PASSWORD: "xp" })).toEqual({ accessKey: "xu", secretKey: "xp" });
+  });
+
+  it("skips a pair whose value is still an unresolved reference and falls through to the next", () => {
+    expect(minioCredentials({ MINIO_ROOT_USER: "${SERVICE_USER_MINIO}", MINIO_ROOT_PASSWORD: "$SERVICE_PASSWORD_MINIO", SERVICE_USER_MINIO: "u", SERVICE_PASSWORD_MINIO: "p" })).toEqual({ accessKey: "u", secretKey: "p" });
+  });
+
+  it("null when nothing usable (never a half pair, an empty value, a multi-line value or a non-object)", () => {
+    expect(minioCredentials({ MINIO_ROOT_USER: "root" })).toBeNull();
+    expect(minioCredentials({ MINIO_ROOT_USER: "", MINIO_ROOT_PASSWORD: "pw" })).toBeNull();
+    expect(minioCredentials({ MINIO_ROOT_USER: "a\nb", MINIO_ROOT_PASSWORD: "pw" })).toBeNull();
+    expect(minioCredentials({ OTHER: "x" })).toBeNull();
+    expect(minioCredentials(null)).toBeNull();
+  });
+});
+
+describe("readAppEnv", () => {
+  it("decrypts envEnc, else uses the plain column, and refuses a non-object", () => {
+    expect(readAppEnv({ env: {}, envEnc: "enc" }, () => '{"A":"1"}')).toEqual({ A: "1" });
+    expect(readAppEnv({ env: { B: "2" }, envEnc: null }, () => "")).toEqual({ B: "2" });
+    expect(() => readAppEnv({ env: [], envEnc: null }, () => "")).toThrow();
+    expect(() => readAppEnv({ env: {}, envEnc: "x" }, () => "[1]")).toThrow();
+    expect(() => readAppEnv({ env: {}, envEnc: "x" }, () => "not json")).toThrow();
+  });
+});
+
+describe("MinIO app detection", () => {
+  it("server images only: not mc, not a console-only image", () => {
+    expect(isMinioServerImage("minio/minio:RELEASE.2024")).toBe(true);
+    expect(isMinioServerImage("quay.io/minio/minio")).toBe(true);
+    expect(isMinioServerImage("ghcr.io/coollabsio/minio:latest")).toBe(true);
+    expect(isMinioServerImage("minio/mc")).toBe(false);
+    expect(isMinioServerImage("minio/mc:latest")).toBe(false);
+    expect(isMinioServerImage("some/minio-console")).toBe(false);
+    expect(isMinioServerImage("postgres:16")).toBe(false);
+  });
+
+  it("an IMAGE app, an adopted compose project, and a stored compose file", () => {
+    expect(runsMinio({ source: "IMAGE", image: "minio/minio", composeFile: null, composeAdopt: null })).toBe(true);
+    expect(runsMinio({ source: "IMAGE", image: "nginx", composeFile: null, composeAdopt: null })).toBe(false);
+    const adopt = { services: [{ name: "minio-xcinex", image: "ghcr.io/coollabsio/minio" }, { name: "createbuckets", image: "minio/mc" }] };
+    expect(minioServices({ source: "COMPOSE", image: null, composeFile: null, composeAdopt: adopt })).toEqual(["minio-xcinex"]);
+    const file = ["services:", "  storage:", "    image: minio/minio:latest", "    command: server /data", "  mc:", "    image: minio/mc", "  web:", "    image: nginx"].join("\n");
+    expect(minioServices({ source: "COMPOSE", image: null, composeFile: file, composeAdopt: null })).toEqual(["storage"]);
+    expect(runsMinio({ source: "COMPOSE", image: null, composeFile: file, composeAdopt: null })).toBe(true);
+    expect(runsMinio({ source: "COMPOSE", image: null, composeFile: "services:\n  web:\n    image: nginx", composeAdopt: null })).toBe(false);
+  });
+
+  it("targets: a compose app by project label (adopted projects keep their name), others by container name", () => {
+    expect(minioTargetOf({ id: "ckapp1", source: "COMPOSE", composeAdopt: null }, "storage")).toEqual({ kind: "compose", project: "tugra_ckapp1", service: "storage" });
+    expect(minioTargetOf({ id: "ckapp1", source: "IMAGE" }, null)).toEqual({ kind: "container", name: "tugra_ckapp1" });
+  });
+});

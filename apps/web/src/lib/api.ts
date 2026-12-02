@@ -160,6 +160,12 @@ import type {
   ObjectMigrationView,
   CreateObjectMigrationInput,
   StartObjectMigrationInput,
+  ObkPolicyView,
+  ObkPolicyInput,
+  ObkRestoreInput,
+  ObkRunView,
+  ObkSourceBuckets,
+  ObkSourceCandidate,
   ImportGitLinksView,
   ImportRelinkResult,
   ImportPlan,
@@ -2950,6 +2956,38 @@ export const api = {
   },
   deleteObjectMigration(id: string) {
     return apiFetch<{ ok: true }>(`/object-migrations/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+
+  // ── object-storage backups: nightly encrypted incremental copy of app-backed MinIO buckets (no response carries a credential) ──
+  listObjectBackups(teamId?: string) {
+    return apiFetch<ObkPolicyView[]>(`/object-backups${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  getObjectBackup(id: string) {
+    return apiFetch<ObkPolicyView>(`/object-backups/${encodeURIComponent(id)}`);
+  },
+  listObjectBackupSources(teamId?: string) {
+    return apiFetch<ObkSourceCandidate[]>(`/object-backups/sources${teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""}`);
+  },
+  listObjectBackupSourceBuckets(input: { appId: string; sourcePort: number; sourceService?: string | null }) {
+    return apiFetch<ObkSourceBuckets>("/object-backups/sources/buckets", { method: "POST", body: JSON.stringify(input) });
+  },
+  createObjectBackup(input: ObkPolicyInput & { appId: string }) {
+    return apiFetch<ObkPolicyView>("/object-backups", { method: "POST", body: JSON.stringify(input) });
+  },
+  updateObjectBackup(id: string, input: Partial<ObkPolicyInput>) {
+    return apiFetch<ObkPolicyView>(`/object-backups/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
+  },
+  deleteObjectBackup(id: string) {
+    return apiFetch<{ ok: true }>(`/object-backups/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+  runObjectBackup(id: string) {
+    return apiFetch<ObkRunView>(`/object-backups/${encodeURIComponent(id)}/run`, { method: "POST" });
+  },
+  listObjectBackupRuns(id: string) {
+    return apiFetch<ObkRunView[]>(`/object-backups/${encodeURIComponent(id)}/runs`);
+  },
+  restoreObjectBackup(id: string, input: ObkRestoreInput) {
+    return apiFetch<ObkRunView>(`/object-backups/${encodeURIComponent(id)}/restore`, { method: "POST", body: JSON.stringify(input) });
   },
 
   // ── P7 guided migration runs (Coolify -> Tugra orchestrator; secret-free views, codes + params only) ──

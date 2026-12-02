@@ -3273,6 +3273,106 @@ export interface StartObjectMigrationInput {
   mergeIntoExisting?: boolean;
 }
 
+// ── Object-storage backups (mirrors hub-api object-backups/dto.ts; no credential or object key ever) ──
+export type ObkRunStatus = "RUNNING" | "SUCCESS" | "PARTIAL" | "FAILED";
+export interface ObkBucketStat {
+  bucket: string;
+  status: "ok" | "partial" | "failed";
+  srcObjects: number;
+  srcBytes: number;
+  uploaded: number;
+  uploadedBytes: number;
+  deleted: number;
+  skipped: number;
+  failed: number;
+  kept: number;
+  dstObjects: number;
+  dstBytes: number;
+  manifestObjects: number;
+  manifestBytes: number;
+  manifestState: "ok" | "missing" | "corrupt" | null;
+  verified: { sampled: number; ok: number; md5Checked: number };
+  errorCode: string | null;
+  issues: string[];
+}
+export interface ObkRunStats {
+  buckets: ObkBucketStat[];
+  restore?: { bucket: string; total: number; restored: number; skipped: number; failed: number; bytes: number } | null;
+  lifecycle: "ok" | "fail" | null;
+  progress: { bucket: string; done: number; total: number; bytes: number } | null;
+  issues: string[];
+}
+export interface ObkRunView {
+  id: string;
+  policyId: string;
+  kind: "BACKUP" | "RESTORE";
+  trigger: "schedule" | "manual";
+  status: ObkRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  stats: ObkRunStats | null;
+  error: string | null;
+}
+export interface ObkPolicyView {
+  id: string;
+  name: string;
+  teamId: string;
+  serverId: string;
+  serverName: string | null;
+  appId: string | null;
+  appName: string | null;
+  sourceService: string | null;
+  sourcePort: number;
+  buckets: string[];
+  destinationId: string;
+  destinationName: string | null;
+  targetBucket: string;
+  targetPrefix: string;
+  cron: string;
+  nextRun: string | null;
+  enabled: boolean;
+  uploadLimitMiBps: number;
+  lastRunAt: string | null;
+  lastStatus: ObkRunStatus | null;
+  latestRun: ObkRunView | null;
+  canWrite: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface ObkSourceCandidate {
+  appId: string;
+  teamId: string;
+  appName: string;
+  serverId: string;
+  serverName: string | null;
+  source: string;
+  services: string[];
+}
+export interface ObkSourceBuckets {
+  buckets: string[];
+  reachable: boolean;
+  error: string | null;
+}
+export interface ObkPolicyInput {
+  name: string;
+  sourceService?: string | null;
+  sourcePort: number;
+  buckets: string[];
+  destinationId: string;
+  targetBucket: string;
+  targetPrefix?: string;
+  cron: string;
+  enabled: boolean;
+  uploadLimitMiBps: number;
+}
+export interface ObkRestoreInput {
+  bucket: string;
+  targetBucket: string;
+  prefix?: string;
+  overwrite: boolean;
+  confirm: string;
+}
+
 // ── P7 guided migration runs (mirrors hub-api migration-runs/core/dto.ts; secret-free, codes + params only) ──
 export type MigrationRunStatus =
   | "QUEUED" | "RUNNING" | "WAITING" | "PAUSED" | "ABORTING" | "ABORTED" | "ROLLING_BACK" | "ROLLED_BACK" | "REVERSING" | "REVERSED" | "COMPLETED" | "FAILED" | "DRY_RUN_DONE";

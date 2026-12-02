@@ -1,0 +1,59 @@
+"use client";
+
+import { useT } from "../../i18n/provider";
+import { relativeTime } from "../../lib/fleet";
+import { errorKey, issueKey, progressPct, statusKey, statusTone } from "../../lib/object-backup";
+import type { ObkRunView } from "../../lib/types";
+import { BucketResults } from "./bucket-results";
+
+/** One run: status, who started it, live progress while it runs, the fixed-code reason when it failed, and its per-bucket results. */
+export function RunPanel({ run }: { run: ObkRunView }) {
+  const t = useT();
+  const pct = progressPct(run.stats);
+  const prog = run.stats?.progress ?? null;
+  const err = run.error ? errorKey(run.error) : null;
+  const restore = run.stats?.restore ?? null;
+  return (
+    <div data-testid={`obk-run-${run.id}`} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "baseline" }}>
+        <span style={{ fontSize: 13, fontWeight: 700, color: statusTone(run.status) }}>{t(statusKey(run.status))}</span>
+        <span style={{ fontSize: 12, color: "var(--c-tx2)" }}>
+          {run.kind === "RESTORE" ? t("objectBackups.detail.kind.RESTORE") : t("objectBackups.detail.kind.BACKUP")} · {run.trigger === "manual" ? t("objectBackups.detail.trigger.manual") : t("objectBackups.detail.trigger.schedule")}
+        </span>
+        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>
+          {t("objectBackups.detail.started")} {relativeTime(run.startedAt, t)}
+          {run.finishedAt ? ` · ${t("objectBackups.detail.finished")} ${relativeTime(run.finishedAt, t)}` : ""}
+        </span>
+      </div>
+      {run.status === "RUNNING" && (
+        <div role="status" aria-live="polite">
+          {prog ? (
+            <>
+              <div style={{ fontSize: 12, color: "var(--c-tx2)", marginBottom: 4 }}>{t("objectBackups.detail.progress", { bucket: prog.bucket, done: prog.done.toLocaleString(), total: prog.total.toLocaleString() })}</div>
+              <div style={{ height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden" }}>
+                <div data-testid="obk-progress-bar" style={{ width: `${pct ?? 0}%`, height: "100%", background: "var(--c-a)" }} />
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("objectBackups.detail.progressWaiting")}</div>
+          )}
+        </div>
+      )}
+      {err && (
+        <div role="alert" style={{ fontSize: 12, color: "var(--c-r)" }}>
+          {t(err.key, err.vars)}
+        </div>
+      )}
+      {run.stats?.issues.map((code) => {
+        const k = issueKey(code);
+        return k ? (
+          <div key={code} role="alert" style={{ fontSize: 12, color: "var(--c-am)" }}>
+            {t(k)}
+          </div>
+        ) : null;
+      })}
+      {restore && <div style={{ fontSize: 12, color: restore.failed > 0 ? "var(--c-am)" : "var(--c-g)" }}>{t("objectBackups.restore.result", { restored: restore.restored.toLocaleString(), skipped: restore.skipped.toLocaleString(), failed: restore.failed.toLocaleString(), total: restore.total.toLocaleString() })}</div>}
+      <BucketResults buckets={run.stats?.buckets ?? []} />
+    </div>
+  );
+}
