@@ -245,10 +245,20 @@ export function buildInventory(raw: RawRead): { data: CoolifyInventoryData; coun
     const t = idOf(m.team_id);
     if (t) members.set(t, (members.get(t) ?? 0) + 1);
   }
+  const CHANNEL_SWITCHES: Record<string, string[]> = {
+    email: ["smtp_enabled", "resend_enabled"],
+    discord: ["discord_enabled"],
+    telegram: ["telegram_enabled"],
+    slack: ["slack_enabled"],
+    pushover: ["pushover_enabled"],
+    webhook: ["webhook_enabled"],
+  };
   const notifications = new Map<string, Array<{ channel: string; enabled: boolean; configured: boolean }>>();
   const addNotification = (teamId: string | null, channel: string, row: Row) => {
     if (!teamId) return;
-    const enabled = Object.entries(row).some(([k, v]) => /_enabled$/.test(k) && v === true);
+    // only the channel's own switch counts: Coolify also stores side switches that are on by default (discord_ping_enabled), which say
+    // nothing about whether the channel is in use
+    const enabled = CHANNEL_SWITCHES[channel].some((k) => row[k] === true);
     const configured = Object.entries(row).some(([k, v]) => /_present$/.test(k) && v === true);
     if (!enabled && !configured) return;
     const list = notifications.get(teamId) ?? [];

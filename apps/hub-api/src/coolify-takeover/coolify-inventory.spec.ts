@@ -59,6 +59,9 @@ describe("buildInventory", () => {
     const { data } = inv();
     expect(data.teams.find((t) => t.id === "0")!.notifications).toEqual([{ channel: "email", enabled: true, configured: true }]);
     expect(data.teams.find((t) => t.id === "1")!.notifications).toEqual([{ channel: "discord", enabled: true, configured: true }]);
+    // a side switch that Coolify keeps on by default (the ping) is not a channel in use
+    const off = buildInventory(parseRead(fixtureOutput({ sections: { ...SECTION_ROWS, teams: [...(SECTION_ROWS.teams as object[]), { id: 3, name: "Quiet", personal_team: false }], notify_discord: [{ id: 9, team_id: 3, discord_enabled: false, discord_ping_enabled: true }] } })));
+    expect(off.data.teams.find((t) => t.id === "3")?.notifications ?? []).toEqual([]);
   });
 
   it("keeps shared variable names only, scoped to their team or environment", () => {
