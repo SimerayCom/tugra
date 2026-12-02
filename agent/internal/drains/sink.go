@@ -261,6 +261,8 @@ func newSender(cfg protocol.DrainCfg, serverID string) (Sender, error) {
 		return newGelfSender(cfg)
 	case "fluentd":
 		return newFluentSender(cfg)
+	case "file":
+		return newFileSender(cfg)
 	default:
 		return nil, fmt.Errorf("unknown drain type")
 	}

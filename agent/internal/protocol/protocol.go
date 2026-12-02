@@ -98,6 +98,8 @@ const (
 	FeatureDrainSyslog  = "log_drain_syslog_v1"
 	FeatureDrainGelf    = "log_drain_gelf_v1"
 	FeatureDrainFluentd = "log_drain_fluentd_v1"
+	// FeatureLogStore: the agent keeps every Tugra app container's logs on disk (a "file" drain), so they outlive the container.
+	FeatureLogStore = "log_store_v1"
 )
 
 // FeatureFs2: this agent understands the signed fs2_req file protocol (write-capable volume ops, container
@@ -135,7 +137,7 @@ const (
 var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCoolifyTakeover, CapCoolifyCleanup}
 
 // Features is the list this agent advertises in enroll/auth.
-var Features = []string{FeatureCmdJournal, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
+var Features = []string{FeatureCmdJournal, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"
 // frame. It tells the hub which list revision the agent holds and which endpoint this very session is on, so the hub
@@ -540,6 +542,8 @@ type DrainOptions struct {
 	ServerName string `json:"serverName,omitempty"` // TLS SNI/verification name (tls only)
 	Facility   *int   `json:"facility,omitempty"`   // syslog facility 0..23 (default 16)
 	RequireAck *bool  `json:"requireAck,omitempty"` // fluentd: wait for the {"ack":chunk} reply (default true)
+	RetainDays *int   `json:"retainDays,omitempty"` // file (local log store): days kept (default 7)
+	MaxMB      *int   `json:"maxMb,omitempty"`      // file (local log store): MB kept per app (default 200)
 }
 
 // DrainStatus is one sink's delivery status (Agent -> Hub). No error text: only the enum class.
