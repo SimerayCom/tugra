@@ -342,7 +342,7 @@ export class CoolifyCleanupService {
       id: a.id,
       name: a.name,
       sourceRef: sourceRefs.get(a.id) ?? null,
-      envKeys: this.envKeyCount(a.envEnc),
+      envKeys: this.envKeyCount(a.envEnc, a.composeFile),
       // A set domainRedirect (www / root / both) means Tugra's router answers for the primary's bare AND www host.
       domains: [a.domain, ...(a.domain && a.domainRedirect ? [a.domain.replace(/^www\./i, ""), `www.${a.domain.replace(/^www\./i, "")}`] : []), ...a.extraDomains, ...a.domains.map((d) => d.hostname)].filter((h): h is string => !!h),
       volumes: [...namedVolumes(a.volumes), ...composeVolumes({ id: a.id, composeFile: a.composeFile }).map((v) => v.key)],
@@ -366,15 +366,22 @@ export class CoolifyCleanupService {
     return out;
   }
 
-  /** How many variable names the app holds. Names only: the values are decrypted to be counted and dropped at once. */
-  private envKeyCount(envEnc: string | null): number {
-    if (!envEnc) return 0;
-    try {
-      const v: unknown = JSON.parse(this.crypto.decrypt(envEnc));
-      return v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).length : 0;
-    } catch {
-      return 0;
+  /**
+   * How many variable names the app holds. Names only: the values are decrypted to be counted and dropped at once. A compose app also
+   * holds the names its compose file derives from another variable (`MINIO_ROOT_USER=$SERVICE_USER_MINIO`): Coolify stores those as rows of
+   * their own, Tugra computes them from the file at deploy, so they are there even though no row of the app's variables carries them.
+   */
+  private envKeyCount(envEnc: string | null, composeFile: string | null = null): number {
+    const names = new Set<string>(composeDerivedEnvNames(composeFile));
+    if (envEnc) {
+      try {
+        const v: unknown = JSON.parse(this.crypto.decrypt(envEnc));
+        if (v && typeof v === "object" && !Array.isArray(v)) for (const k of Object.keys(v)) names.add(k);
+      } catch {
+        // unreadable: only what the compose file derives counts
+      }
     }
+    return names.size;
   }
 
   private async finish(id: string, status: CleanupStatus, patch: { completeness?: CompletenessRow[]; remnants?: CleanupRemnant[]; failureCode?: string }): Promise<CleanupView> {
@@ -418,4 +425,15 @@ export class CoolifyCleanupService {
 
 function namedVolumes(v: unknown): string[] {
   return Array.isArray(v) ? v.map((x) => (x && typeof x === "object" ? (x as { name?: unknown }).name : null)).filter((n): n is string => typeof n === "string") : [];
+}
+
+/** The variable names a compose file sets from another variable (`- KEY=$OTHER`, `- KEY=${OTHER}`, `KEY: ${OTHER}`). A literal value is not counted. */
+export function composeDerivedEnvNames(composeFile: string | null): string[] {
+  if (!composeFile) return [];
+  const out = new Set<string>();
+  for (const line of composeFile.split(/\r?\n/)) {
+    const m = /^\s*-\s*["']?([A-Za-z_][A-Za-z0-9_]*)=\$\{?[A-Za-z_]/.exec(line) ?? /^\s*([A-Za-z_][A-Za-z0-9_]*):\s*["']?\$\{?[A-Za-z_]/.exec(line);
+    if (m) out.add(m[1]);
+  }
+  return [...out];
 }

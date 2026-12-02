@@ -575,3 +575,24 @@ describe("reads", () => {
     expect(await make().svc.latest("u1", "s1")).toBeNull();
   });
 });
+
+describe("composeDerivedEnvNames", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { composeDerivedEnvNames } = require("./coolify-cleanup.service") as typeof import("./coolify-cleanup.service");
+  it("counts the names a compose file sets from another variable, in list and map form, never a literal", () => {
+    const file = [
+      "services:",
+      "  minio:",
+      "    environment:",
+      "      - MINIO_ROOT_USER=$SERVICE_USER_MINIO",
+      "      - 'MINIO_ROOT_PASSWORD=${SERVICE_PASSWORD_MINIO}'",
+      "      - MINIO_REGION=eu-central-1",
+      "  app:",
+      "    environment:",
+      "      DATABASE_URL: ${SERVICE_URL_DB}",
+      "      LOG_LEVEL: info",
+    ].join("\n");
+    expect(composeDerivedEnvNames(file).sort()).toEqual(["DATABASE_URL", "MINIO_ROOT_PASSWORD", "MINIO_ROOT_USER"]);
+    expect(composeDerivedEnvNames(null)).toEqual([]);
+  });
+});
