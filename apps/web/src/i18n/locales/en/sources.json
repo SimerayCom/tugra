@@ -113,5 +113,16 @@
   "pushOn": "Turn on push deploys",
   "pushOnHint": "Points the App's webhook at this hub with a new secret, so a push deploys the apps that track the repository.",
   "pushOnDone": "Push deploys are on: a push to a tracked branch now deploys here.",
-  "pushNoEvent": "The App does not send push events. In the App's settings on GitHub, tick Push under Subscribe to events, then try again."
+  "guideTitle": "Let this App send push events",
+  "guideLead": "GitHub only lets the App's owner switch this on, so it takes four short steps on GitHub.",
+  "guideStep1": "Open the App's settings on GitHub.",
+  "guideOpenSettings": "Open the App's settings",
+  "guideStep2": "Under Webhook, tick Active and paste this URL:",
+  "guideSecretNote": "Leave Secret empty. Tugra sets it for you.",
+  "guideStep3": "Under Permissions & events, tick Push under Subscribe to events. If Push is missing, set Repository permissions, Contents, to Read-only first.",
+  "guideOpenPermissions": "Open Permissions & events",
+  "guideStep4": "If GitHub asks, accept the new permissions on the installation.",
+  "guideCheck": "Check again",
+  "guideClose": "Close the guide",
+  "guideStillMissing": "GitHub still reports no Push event for this App. Check that Active is ticked and Push is under Subscribe to events, then check again."
 }

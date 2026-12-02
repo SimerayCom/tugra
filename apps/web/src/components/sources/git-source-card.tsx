@@ -13,6 +13,7 @@ import { Badge, Btn, Card } from "../ui";
 import { IconBtn } from "../icon-btn";
 import { TextInput } from "../form";
 import { AccountAvatar, ProviderIcon } from "./provider-icon";
+import { PushGuide, pushGuideFromError, type PushGuideInfo } from "./push-guide";
 
 /** One connected Git host: provider icon, who it is installed for, status, repository count and a searchable
  *  repository list. Actions (install, add account, share, delete) only appear for people who may use them. */
@@ -47,10 +48,18 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
     },
     onError: (e) => toast((e as Error).message, "error"),
   });
+  // GitHub only lets the App's owner subscribe it to push events, so a refusal opens an inline guide (no modal).
+  const [guide, setGuide] = useState<PushGuideInfo | null>(null);
+  const [stillMissing, setStillMissing] = useState(false);
   const pushOn = useMutation({
     mutationFn: () => api.enableGitSourceWebhook(id),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["gitSources"] }); toast(t("sources.pushOnDone"), "success"); },
-    onError: (e) => toast((e as { code?: string }).code === "github_app_no_push_event" ? t("sources.pushNoEvent") : (e as Error).message, "error"),
+    onSuccess: () => { setGuide(null); setStillMissing(false); qc.invalidateQueries({ queryKey: ["gitSources"] }); toast(t("sources.pushOnDone"), "success"); },
+    onError: (e) => {
+      const info = pushGuideFromError(e);
+      if (!info) { toast((e as Error).message, "error"); return; }
+      setStillMissing(guide !== null);
+      setGuide(info);
+    },
   });
   const install = useMutation({
     mutationFn: () => api.startGithubInstall(id),
@@ -110,6 +119,10 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
         <div role="status" style={{ fontSize: 12, color: "var(--c-am)" }}>{t("sources.webhookOff")}</div>
       )}
 
+      {isGithub && installed && canWrite && !source.hasWebhook && guide && (
+        <PushGuide info={guide} checking={pushOn.isPending} stillMissing={stillMissing} onCheck={() => pushOn.mutate()} onClose={() => { setGuide(null); setStillMissing(false); }} />
+      )}
+
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         {installed && (
           <Btn variant="ghost" aria-expanded={open} onClick={() => setOpen((o) => !o)} icon={open ? ChevronUp : ChevronDown}>
@@ -121,7 +134,7 @@ export function GitSourceCard({ source, teamName, isOwner, onDelete, deleting }:
             {installed ? t("sources.addAccount") : t("sources.install")}
           </Btn>
         )}
-        {isGithub && installed && canWrite && !source.hasWebhook && (
+        {isGithub && installed && canWrite && !source.hasWebhook && !guide && (
           <Btn variant="primary" icon={Webhook} title={t("sources.pushOnHint")} loading={pushOn.isPending} onClick={() => pushOn.mutate()}>
             {t("sources.pushOn")}
           </Btn>

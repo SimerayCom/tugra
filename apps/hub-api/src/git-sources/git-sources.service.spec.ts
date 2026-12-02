@@ -345,6 +345,38 @@ describe("GitSourcesService.enableGithubWebhook", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  const refused = async (info: unknown) => {
+    const prisma = { gitSource: { findUnique: jest.fn().mockResolvedValue(src), update: jest.fn() } } as unknown as PrismaService;
+    (global as unknown as { fetch: typeof fetch }).fetch = jest.fn().mockResolvedValueOnce(json(info)) as unknown as typeof fetch;
+    try {
+      await make(prisma, { requirePermission: jest.fn() }).enableGithubWebhook("u1", "g1");
+    } catch (e) {
+      return (e as ConflictException).getResponse() as Record<string, unknown>;
+    }
+    throw new Error("expected a refusal");
+  };
+
+  it("the refusal for a user-owned App carries the settings page, the permissions page and the exact webhook URL", async () => {
+    const body = await refused({ events: [], slug: "tugra-mrcandev", owner: { login: "mrcandev", type: "User" } });
+    expect(body.code).toBe("github_app_no_push_event");
+    expect(body.settingsUrl).toBe("https://github.com/settings/apps/tugra-mrcandev");
+    expect(body.permissionsUrl).toBe("https://github.com/settings/apps/tugra-mrcandev/permissions");
+    expect(body.webhookUrl).toMatch(/\/webhooks\/github\/g1$/);
+  });
+
+  it("the refusal for an organization-owned App points at the organization's settings", async () => {
+    const body = await refused({ events: ["pull_request"], slug: "tugra-acme", owner: { login: "acme-inc", type: "Organization" } });
+    expect(body.settingsUrl).toBe("https://github.com/organizations/acme-inc/settings/apps/tugra-acme");
+    expect(body.permissionsUrl).toBe("https://github.com/organizations/acme-inc/settings/apps/tugra-acme/permissions");
+  });
+
+  it("an unreadable slug leaves the links out instead of guessing", async () => {
+    const body = await refused({ events: [], owner: { login: "x", type: "User" } });
+    expect(body.settingsUrl).toBeNull();
+    expect(body.permissionsUrl).toBeNull();
+    expect(body.webhookUrl).toMatch(/\/webhooks\/github\/g1$/);
+  });
+
   it("a GitHub refusal to set the hook keeps the old state", async () => {
     const update = jest.fn();
     const prisma = { gitSource: { findUnique: jest.fn().mockResolvedValue(src), update } } as unknown as PrismaService;

@@ -94,6 +94,14 @@ export interface SourceRow {
     installations?: { installationId: string; accountLogin: string | null; accountType: string | null; avatarUrl: string | null }[];
 }
 
+/** Where the App's owner changes its webhook and events on GitHub (the API cannot): the user or organization settings page of the App. */
+export function githubAppSettingsUrl(slug: unknown, owner: { login?: unknown; type?: unknown } | null | undefined): string | null {
+  if (typeof slug !== "string" || !/^[A-Za-z0-9._-]+$/.test(slug)) return null;
+  const login = typeof owner?.login === "string" && /^[A-Za-z0-9._-]+$/.test(owner.login) ? owner.login : null;
+  if (owner?.type === "Organization" && login) return `https://github.com/organizations/${login}/settings/apps/${slug}`;
+  return `https://github.com/settings/apps/${slug}`;
+}
+
 @Injectable()
 export class GitSourcesService {
   /** `sourceId:installationId` → short-lived installation token cache. */
@@ -181,10 +189,18 @@ export class GitSourcesService {
     const headers = { ...GH_HEADERS, Authorization: `Bearer ${jwt}` };
     const app = await fetch(`${GH_API}/app`, { headers });
     if (!app.ok) throw new BadRequestException(`github: reading the App failed (HTTP ${app.status})`);
-    const info = (await app.json()) as { events?: unknown };
+    const info = (await app.json()) as { events?: unknown; slug?: unknown; owner?: { login?: unknown; type?: unknown } | null };
     const events = Array.isArray(info.events) ? info.events.filter((e): e is string => typeof e === "string") : [];
     if (!events.includes("push")) {
-      throw new ConflictException({ statusCode: 409, code: "github_app_no_push_event", message: "the GitHub App does not subscribe to the push event: tick Push under Subscribe to events in the App's settings on GitHub, then try again" });
+      const settingsUrl = githubAppSettingsUrl(info.slug, info.owner);
+      throw new ConflictException({
+        statusCode: 409,
+        code: "github_app_no_push_event",
+        message: "the GitHub App does not subscribe to the push event: tick Push under Subscribe to events in the App's settings on GitHub, then try again",
+        settingsUrl,
+        permissionsUrl: settingsUrl ? `${settingsUrl}/permissions` : null,
+        webhookUrl: `${this.hubBase()}/webhooks/github/${s.id}`,
+      });
     }
     const secret = randomBytes(32).toString("hex");
     const url = `${this.hubBase()}/webhooks/github/${s.id}`;

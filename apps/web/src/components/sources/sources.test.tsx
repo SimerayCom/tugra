@@ -3,7 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { I18nProvider } from "../../i18n/provider";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import type { GitSource } from "../../lib/types";
 import { ToastProvider } from "../toast";
 
@@ -133,6 +133,69 @@ describe("GitSourceCard", () => {
     cleanup();
     wrap(<GitSourceCard source={src({ hasWebhook: false, webhookUrl: null, canWrite: false })} teamName="Acme" isOwner={false} onDelete={() => {}} />);
     expect(screen.queryByRole("button", { name: "Turn on push deploys" })).toBeNull();
+  });
+
+  describe("push guide", () => {
+    const noPush = () => Object.assign(new ApiError(409, "no push", "github_app_no_push_event", {
+      code: "github_app_no_push_event",
+      settingsUrl: "https://github.com/settings/apps/acme-deploy",
+      permissionsUrl: "https://github.com/settings/apps/acme-deploy/permissions",
+      webhookUrl: "https://hub.example.com/webhooks/github/g1",
+    }));
+    const open = async () => {
+      vi.spyOn(api, "getSourceRepoCount").mockResolvedValue({ count: 1 });
+      wrap(<GitSourceCard source={src({ hasWebhook: false, webhookUrl: null })} teamName="Acme" isOwner={false} onDelete={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: "Turn on push deploys" }));
+      await screen.findByRole("region", { name: "Let this App send push events" });
+    };
+
+    it("opens a step-by-step guide in the card instead of an error, with the links and the exact webhook URL", async () => {
+      const on = vi.spyOn(api, "enableGitSourceWebhook").mockRejectedValue(noPush());
+      await open();
+      expect(on).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByRole("listitem").length).toBeGreaterThanOrEqual(4);
+      const settings = screen.getByRole("link", { name: /Open the App's settings/ });
+      expect(settings.getAttribute("href")).toBe("https://github.com/settings/apps/acme-deploy");
+      expect(settings.getAttribute("target")).toBe("_blank");
+      expect(screen.getByRole("link", { name: /Open Permissions & events/ }).getAttribute("href")).toBe("https://github.com/settings/apps/acme-deploy/permissions");
+      const field = screen.getByLabelText("Webhook URL") as HTMLInputElement;
+      expect(field.value).toBe("https://hub.example.com/webhooks/github/g1");
+      expect(field.readOnly).toBe(true);
+      expect(screen.getByText(/Leave Secret empty/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Turn on push deploys" })).toBeNull();
+    });
+
+    it("the copy button puts the webhook URL on the clipboard", async () => {
+      vi.spyOn(api, "enableGitSourceWebhook").mockRejectedValue(noPush());
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://hub.example.com/webhooks/github/g1"));
+    });
+
+    it("Check again: still missing keeps the guide and says so; success closes it and shows the success state", async () => {
+      const on = vi.spyOn(api, "enableGitSourceWebhook").mockRejectedValueOnce(noPush()).mockRejectedValueOnce(noPush()).mockResolvedValueOnce(src());
+      await open();
+      expect(screen.queryByText(/still reports no Push event/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await screen.findByText(/still reports no Push event/);
+      expect(screen.getByRole("region", { name: "Let this App send push events" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Let this App send push events" })).toBeNull());
+      expect(on).toHaveBeenCalledTimes(3);
+      expect(screen.getByText(/Push deploys are on/)).toBeTruthy();
+    });
+
+    it("any other error keeps the toast and opens no guide", async () => {
+      vi.spyOn(api, "enableGitSourceWebhook").mockRejectedValue(new ApiError(400, "github: reading the App failed (HTTP 500)"));
+      vi.spyOn(api, "getSourceRepoCount").mockResolvedValue({ count: 1 });
+      wrap(<GitSourceCard source={src({ hasWebhook: false, webhookUrl: null })} teamName="Acme" isOwner={false} onDelete={() => {}} />);
+      fireEvent.click(screen.getByRole("button", { name: "Turn on push deploys" }));
+      await screen.findByText(/reading the App failed/);
+      expect(screen.queryByRole("region", { name: "Let this App send push events" })).toBeNull();
+    });
   });
 
   it("warns when the webhook URL is not reachable from the internet", () => {
