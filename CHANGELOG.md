@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.69] - 2026-12-02
+
+- **A rolling deploy keeps the container's address.** An app that answers to network aliases now gets them on its primary network when the new copy starts, and only its extra networks are re-joined after the health gate. Re-joining the primary network gave the copy a new address; an app bound to the address its own hostname resolves to (Next.js standalone without `HOSTNAME=0.0.0.0`) then stopped answering after the swap.
+- **Moves to a small server build on the old one.** When the target has less than 6 GB of memory and the source has more, an app move builds the image on the source and carries it to the target, then deploys it there. A server picked to run apps cheaply no longer has to compile them (a Nest or Next build can want 4 GB of heap).
+- **A project move builds every app's image before anything stops.** Nothing is copied or stopped until each app's image exists on the target for the commit it runs. If a build fails, the move ends with every app still running on the old server.
+- **A failed build says why.** The move record keeps the end of the build output and calls out an out-of-memory kill with the server's name and memory, for both app and project moves (shown in the project move panel).
+
 ## [0.1.0-beta.68] - 2026-12-02
 
 - **Build-time variables reach Dockerfiles that never declared them.** A Dockerfile build with build-time variables now builds from a copy of the Dockerfile with `ARG <name>` after every `FROM`, as Coolify did. A project built on Coolify no longer loses its `NEXT_PUBLIC_` / `VITE_` values (an API address falling back to `localhost`) on its first Tugra build. The copy is written beside the clone, never into it; a symlinked Dockerfile is refused.
