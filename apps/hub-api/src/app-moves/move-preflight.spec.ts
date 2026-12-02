@@ -132,6 +132,13 @@ describe("assemblePreflight — the happy path", () => {
   });
 });
 
+describe("assemblePreflight — a project move carries the database network", () => {
+  it("an app on the database network is refused alone, but not when a project move copied its databases to the target first", () => {
+    expect(assemblePreflight(facts({ app: { dbNetwork: true } })).blockers.map((b) => b.code)).toContain("db_network");
+    expect(assemblePreflight({ ...facts({ app: { dbNetwork: true } }), dbNetworkCarried: true }).blockers.map((b) => b.code)).not.toContain("db_network");
+  });
+});
+
 describe("assemblePreflight — one case per hard blocker", () => {
   const cases: [string, Parameters<typeof facts>[0], string][] = [
     ["same_server", { target: { id: "s1" } }, "same_server"],

@@ -265,6 +265,11 @@ export interface DbSpec {
 }
 
 /** A name docker accepts as a network alias and that cannot break out of the run line: a valid DNS name, never a reserved `tugra-` / `tugra_` one. */
+/** A managed database container's own name (`tugra_db_<id>`): the name a project move's copy keeps answering to on the target. Never user-set. */
+export function isFormerDbContainerName(a: string): boolean {
+  return /^tugra_db_[a-z0-9]{20,32}$/.test(a);
+}
+
 export function isDbNetworkAlias(a: string): boolean {
   return a.length >= 1 && a.length <= 253 && !/^tugra[-_]/i.test(a) && a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
 }
@@ -619,7 +624,7 @@ export function buildDatabaseRunScript(db: DbSpec): string {
   }
 
   // The names the source answered to (a Coolify resource uuid, say) stay valid for this container: published as aliases, each validated and quoted.
-  const aliasFlags = (db.networkAliases ?? []).filter(isDbNetworkAlias).map((a) => `--network-alias ${shq(a)}`).join(" ");
+  const aliasFlags = (db.networkAliases ?? []).filter((a) => isDbNetworkAlias(a) || isFormerDbContainerName(a)).map((a) => `--network-alias ${shq(a)}`).join(" ");
 
   const runArgs = [
     "docker run -d",

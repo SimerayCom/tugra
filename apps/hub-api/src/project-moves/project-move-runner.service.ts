@@ -172,7 +172,8 @@ export class ProjectMoveRunnerService {
           st.stage = "source_stopped";
         } else {
           if (st.stage === "pending") {
-            const copy = await this.databases.clone(row.actorId, it.refId, { name: st.oldName });
+            // the copy keeps the source's login and answers to its names: an app's own connection string (not a link) reaches it unchanged
+            const copy = await this.databases.clone(row.actorId, it.refId, { name: st.oldName, sameLogin: true, keepNames: true });
             st.targetDbId = copy.id;
             st.stage = "created";
             await save();
@@ -295,7 +296,8 @@ export class ProjectMoveRunnerService {
         const left = await this.prisma.appDatabaseLink.findMany({ where: { appId: it.refId }, select: { id: true, envVar: true } });
         const mine = new Set(st.links.map((l) => l.envVar));
         for (const l of left) if (mine.has(l.envVar)) await this.links.remove(row.actorId, it.refId, l.id);
-        if (st.hadDbNetwork) await this.prisma.application.update({ where: { id: it.refId }, data: { dbNetwork: false } });
+        // the database network stays on: every database the app uses is already copied to the target under the same names (see clone above),
+        // so the app joins the target's database network when the app move deploys it there
         st.stage = "unlinked";
         await save();
       }
@@ -305,7 +307,7 @@ export class ProjectMoveRunnerService {
         await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile));
         const name = appRow?.name ?? it.name;
         const started = await this.appMoves
-          .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name })
+          .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: { ...plan.acks, ...(st.hadDbNetwork ? { dbNetworkCarried: true } : {}) } as typeof plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name })
           .catch((e: unknown) => {
             throw this.wrap(e, "app_move_failed");
           });

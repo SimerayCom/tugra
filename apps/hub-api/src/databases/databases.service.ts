@@ -864,7 +864,12 @@ export class DatabasesService {
    * starts with backups OFF (a copied schedule would have no registered job). engine/version/image/limits/
    * healthcheck/tags are carried. A cross-server clone and a data copy are separate, later slices.
    */
-  async clone(userId: string, id: string, opts: { name?: string; environmentId?: string }): Promise<DatabaseView & { warnings: string[] }> {
+  /**
+   * `sameLogin` + `keepNames` (a project move's copy): the copy starts with the source's own login and answers to the source's container name
+   * and its other names on the target's database network, so an app whose connection string holds them (an app imported from Coolify keeps
+   * a plain DATABASE_URL, not a link) reaches the copy without a single variable changing.
+   */
+  async clone(userId: string, id: string, opts: { name?: string; environmentId?: string; sameLogin?: boolean; keepNames?: boolean }): Promise<DatabaseView & { warnings: string[] }> {
     const src = await this.requireWrite(userId, id);
     let environmentId = src.environmentId;
     if (opts.environmentId && opts.environmentId !== src.environmentId) {
@@ -884,7 +889,8 @@ export class DatabasesService {
         environmentId,
         serverId: src.serverId,
         teamId: src.teamId,
-        credentials: this.crypto.encrypt(JSON.stringify(creds)),
+        credentials: opts.sameLogin ? src.credentials : this.crypto.encrypt(JSON.stringify(creds)),
+        ...(opts.keepNames ? { networkAliases: [...new Set([dbContainerName({ id: src.id }), ...(src.networkAliases ?? [])])] } : {}),
         status: DbStatus.NEW,
         ...(src.engine === "POSTGRES" && pgWantsParentMount(src.version, src.image) ? { pgParentMount: true } : {}), // an empty volume: always the persistent layout
         healthCmd: src.healthCmd,

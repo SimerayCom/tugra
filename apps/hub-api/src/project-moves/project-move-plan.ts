@@ -162,3 +162,38 @@ export function planProjectMove(input: PlanInput): Plan {
 
 /** Pure ordering helper: apps that use no database first would shorten nothing here; keep input order, databases before apps. */
 export const isTerminalPhase = (p: string): boolean => p === "COMPLETED" || p === "ROLLED_BACK" || p === "FAILED";
+
+/** Does a variable value name this host as a host (a URL host, a bare value, `host:port`)? A longer word that merely contains it does not count. */
+export function valueNamesHost(value: string, host: string): boolean {
+  const esc = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[@/=,;\\s])${esc}($|[:/?,;\\s])`, "i").test(value);
+}
+
+/**
+ * The connection strings the move must keep working. A project move's copy of a database keeps its login and answers to the names the
+ * source answered to (its container name and the names Coolify gave it), so an app whose own variables name the database (no link) keeps
+ * reaching it unchanged. What would break: an app OUTSIDE the project that names a moving database (the source is set aside: it loses it,
+ * a blocker), and a moving app that reaches a database by the old server's address (that address changes, a warning). An app whose
+ * variables could not be read is said, never taken as "uses nothing".
+ */
+export function envDbReferences(input: {
+  dbs: Array<{ name: string; names: string[] }>;
+  apps: Array<{ name: string; moving: boolean; values: string[] | null }>;
+  sourceAddresses: string[];
+}): { blockers: PlanBlocker[]; warnings: Plan["warnings"] } {
+  const blockers: PlanBlocker[] = [];
+  const warnings: Plan["warnings"] = [];
+  for (const a of input.apps) {
+    if (a.values === null) {
+      warnings.push({ code: "env_unreadable", ref: a.name });
+      continue;
+    }
+    if (!a.moving) {
+      const used = input.dbs.find((d) => d.names.some((n) => a.values!.some((v) => valueNamesHost(v, n))));
+      if (used) blockers.push({ code: "db_used_outside", ref: a.name });
+      continue;
+    }
+    if (input.sourceAddresses.some((ip) => a.values!.some((v) => valueNamesHost(v, ip)))) warnings.push({ code: "db_reached_by_address", ref: a.name });
+  }
+  return { blockers, warnings };
+}

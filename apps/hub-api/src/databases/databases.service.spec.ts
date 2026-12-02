@@ -584,6 +584,19 @@ describe("DatabasesService - custom icon", () => {
       return { svc, create, grantResourceAccess };
     }
 
+    it("a project move's copy keeps the source's login and answers to the source's names; a plain clone gets a fresh login and no names", async () => {
+      const moved = cloneSetup({ ...src, networkAliases: ["kzq3x1m9a0c8v7b6n5l4p2o1"] });
+      await moved.svc.clone("u1", "db1", { sameLogin: true, keepNames: true });
+      const d = moved.create.mock.calls[0][0].data;
+      expect(d.credentials).toBe(src.credentials);
+      expect(d.networkAliases).toEqual(["tugra_db_db1", "kzq3x1m9a0c8v7b6n5l4p2o1"]);
+      const plain = cloneSetup(src);
+      await plain.svc.clone("u1", "db1", {});
+      const p = plain.create.mock.calls[0][0].data;
+      expect(p.credentials).not.toBe(src.credentials);
+      expect(p.networkAliases).toBeUndefined();
+    });
+
     it("copies config (never data): engine/version/image/port/limits/health/tags carried, host port and status reset", async () => {
       const { svc, create, grantResourceAccess } = cloneSetup(src);
       (audit.log as jest.Mock).mockClear();

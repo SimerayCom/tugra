@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { Prisma, Role, type ProjectMove } from "@prisma/client";
 import type { ProjectMoveItemView, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -7,8 +7,9 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AppMovesService } from "../app-moves/app-moves.service";
 import { DatabasesService } from "../databases/databases.service";
-import { supportsBackup, type DbEngine } from "../databases/database-script";
-import { planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanImage } from "./project-move-plan";
+import { dbContainerName, supportsBackup, type DbEngine } from "../databases/database-script";
+import { CryptoService } from "../crypto/crypto.service";
+import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanImage } from "./project-move-plan";
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
@@ -43,7 +44,20 @@ export class ProjectMovesService {
     private readonly databases: DatabasesService,
     private readonly runner: ProjectMoveRunnerService,
     private readonly images: ImageCarryService,
+    @Optional() private readonly crypto?: CryptoService,
   ) {}
+
+  /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
+  private envValues(envEnc: string | null): string[] | null {
+    if (!envEnc) return [];
+    if (!this.crypto) return null;
+    try {
+      const v: unknown = JSON.parse(this.crypto.decrypt(envEnc));
+      return v && typeof v === "object" && !Array.isArray(v) ? Object.values(v).filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return null;
+    }
+  }
 
   // ───────────────────────────── authorization ─────────────────────────────
 
@@ -158,6 +172,23 @@ export class ProjectMovesService {
       images,
     });
     if (source.several && !plan.blockers.some((b) => b.code === "items_on_several_servers")) plan.blockers.push({ code: "items_on_several_servers" });
+    // the apps' own connection strings (not links): every app of the team on the source server, the moving ones and the others
+    if (source.serverId && source.serverId !== target.id) {
+      const movingDbs = dbRows.filter((d) => d.serverId === source.serverId && d.status !== "NEW");
+      if (movingDbs.length) {
+        const aliases = await this.prisma.database.findMany({ where: { id: { in: movingDbs.map((d) => d.id) } }, select: { id: true, networkAliases: true } });
+        const names = new Map(aliases.map((d) => [d.id, d.networkAliases ?? []]));
+        const onServer = await this.prisma.application.findMany({ where: { serverId: source.serverId, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, envEnc: true } });
+        const srv = await this.prisma.server.findUnique({ where: { id: source.serverId }, select: { publicIp: true, publicIpv6: true } });
+        const refs = envDbReferences({
+          dbs: movingDbs.map((d) => ({ name: d.name, names: [dbContainerName({ id: d.id }), ...(names.get(d.id) ?? [])] })),
+          apps: onServer.map((a) => ({ name: a.name, moving: appIds.includes(a.id), values: this.envValues(a.envEnc) })),
+          sourceAddresses: [srv?.publicIp, srv?.publicIpv6].filter((x): x is string => !!x),
+        });
+        plan.blockers.push(...refs.blockers);
+        plan.warnings.push(...refs.warnings);
+      }
+    }
     return { ...plan, projectName: project.name, targetServerId: target.id };
   }
 

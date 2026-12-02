@@ -123,6 +123,11 @@ export interface PreflightFacts {
   db: MoveDbFacts;
   callerIsOwner: boolean;
   acks: Partial<Record<AppMoveAck, boolean>>;
+  /**
+   * Set only by a project move, which copies the app's databases to the target first: there the database network has the same
+   * databases (under the same names), so the app keeps it instead of being refused. Never settable through the HTTP API.
+   */
+  dbNetworkCarried?: boolean;
   /** Parsed probe per side; null = that agent was offline or its probe output was unusable. */
   sourceProbe: MoveProbe | null;
   targetProbe: MoveProbe | null;
@@ -299,7 +304,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
   if (target.swarmRole) hard("target_in_cluster", "The target server is a node of a cluster's swarm.");
   if (db.previewPrs.length) hard("previews_exist", "Delete the app's preview deployments first.", { prs: db.previewPrs });
   if (db.dbLinkCount > 0) hard("db_links_exist", "Unlink the app's managed databases first (their network routes are per-server).", { count: db.dbLinkCount });
-  if (app.dbNetwork) hard("db_network", "Disable the database network first (it is node-local).");
+  if (app.dbNetwork && !f.dbNetworkCarried) hard("db_network", "Disable the database network first (it is node-local).");
   if (db.rolloutActive) hard("rollout_active", "A fleet rollout is touching this app.");
   if (db.deployActive) hard("deploy_active", "A deployment is queued or running; wait for it to finish.");
   if (db.moveActive) hard("move_active", "This app already has a move in progress.");

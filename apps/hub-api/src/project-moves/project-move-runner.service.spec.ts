@@ -201,7 +201,16 @@ describe("ProjectMoveRunnerService: the good path", () => {
   it("the app move is asked with the project's own options: target, acknowledgements, DNS flag, retention and the app's exact name", async () => {
     const { svc, appMoves } = make({ plan: { acks: { hostMounts: true } as never, repointDns: true } });
     await svc.run("pm1");
-    expect(appMoves.start).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true }, repointDns: false, archiveRetainDays: 7, confirmName: "web" });
+    // a1 is on the database network: the project move copied its databases first, so the app move keeps the network (an internal ack)
+    expect(appMoves.start).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true, dbNetworkCarried: true }, repointDns: false, archiveRetainDays: 7, confirmName: "web" });
+    expect(appMoves.start).toHaveBeenCalledWith("u1", "a2", { targetServerId: "s2", acknowledge: { hostMounts: true }, repointDns: false, archiveRetainDays: 7, confirmName: "worker" });
+  });
+
+  it("an app keeps reaching its database by the connection string it already has: the copy keeps the source's login and names, the app keeps the database network", async () => {
+    const { svc, w, databases } = make({});
+    await svc.run("pm1");
+    expect(databases.clone).toHaveBeenCalledWith("u1", "d1", expect.objectContaining({ sameLogin: true, keepNames: true }));
+    expect(w.apps.get("a1")!.dbNetwork).toBe(true); // never switched off on the way
   });
 
   it("a project with a database never deployed moves its configuration only: no copy, backup or restore", async () => {

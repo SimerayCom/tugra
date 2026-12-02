@@ -92,6 +92,11 @@ describe("database-script — extra engines (Dilim 17)", () => {
     expect(s).toContain("--network tugra-net --network-alias 'kzq3x1m9a0c8v7b6n5l4p2o1' --network-alias 'db.internal' -v ");
     expect(s).not.toContain("tugra-evil");
     expect(s).not.toContain("rm -rf");
+    // a project move's copy keeps answering to the source container's own name; any other tugra_ name stays refused
+    const moved = buildDatabaseRunScript(spec("POSTGRES", { networkAliases: ["tugra_db_cmx0mgu720bn3q70194hmfxuw", "tugra_db_x", "tugra_evil_cmx0mgu720bn3q70194hmfxuw"] }));
+    expect(moved).toContain("--network-alias 'tugra_db_cmx0mgu720bn3q70194hmfxuw'");
+    expect(moved).not.toContain("'tugra_db_x'");
+    expect(moved).not.toContain("tugra_evil");
     // no alias: the script is exactly what it was
     expect(buildDatabaseRunScript(spec("POSTGRES", { networkAliases: [] }))).toBe(buildDatabaseRunScript(spec("POSTGRES")));
   });

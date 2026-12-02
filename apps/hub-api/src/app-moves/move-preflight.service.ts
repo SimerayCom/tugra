@@ -261,6 +261,7 @@ export class MovePreflightService {
       } satisfies MoveDbFacts,
       callerIsOwner,
       acks,
+      ...((acks as { dbNetworkCarried?: unknown }).dbNetworkCarried === true ? { dbNetworkCarried: true } : {}),
       sourceProbe: null,
       targetProbe: null,
       probeFailed: { source: false, target: false },
