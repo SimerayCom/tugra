@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.64] - 2026-12-02
+
+- **Object storage backups.** A new nightly job copies the buckets of a MinIO app into a separate bucket on an S3 backup destination: incremental (only new and changed objects), encrypted client-side with the destination's key, rate-limited (default 20 MiB/s) so the source server keeps serving, with versioning and lifecycle rules on the target (old versions kept 30 days, unfinished multipart uploads cleaned after 7). Each run checks object counts and sizes per bucket and decrypts a sample; a mismatch or failure raises the backup alert. Restore puts a bucket back from the backup. Find it under Backup Storage → Object storage backups.
+- **Steadier agent connections.** The hub now closes an agent's connection only after two missed keepalive answers in a row (a dead link is still found within 60-90 s), so a short network blip between continents no longer drops running commands and terminals. Both sides log why a session ended.
+- **In-place takeover of large databases.** The row-count check before a takeover now has time to count a table of tens of millions of rows instead of giving up after a minute.
+- **Moved apps keep Coolify's deploy timeout.** An app moved from Coolify gets the same build and deploy window it had there (up to an hour) instead of Tugra's 5-minute default.
+- **Cleaner projects after a move.** When a guided migration finishes, the automatic "imported" / "coolify" source tags come off the moved apps; apps of migrations that already finished are cleaned once.
+- **Scheduler.** A hub shutting down no longer waits up to two minutes for a job nobody handles.
+
 ## [0.1.0-beta.63] - 2026-12-02
 
 - **Backups can use a destination of another team you manage.** A database or volume backup may now store in a destination owned by another team when you hold that team's integrations permission; the destination pickers list exactly those. A destination id of a team you do not manage is refused (it was accepted before for database backups).
