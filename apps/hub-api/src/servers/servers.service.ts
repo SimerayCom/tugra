@@ -180,6 +180,9 @@ export const LAST_SEEN_FLUSH_MS = 30_000;
 /** A server confirmed ONLINE by this process is not re-checked by healOnline for this long. Only this process
  *  writes the status (and markOffline clears the confirmation), so the re-check is defence in depth. */
 export const HEAL_RECHECK_MS = 5 * 60_000;
+/** A dropped agent socket marks the server OFFLINE at once, but the "server offline" alert waits this long: an agent
+ *  that reconnects within it (a network blip, a proxy idle reset) sends neither the offline nor the online alert. */
+export const OFFLINE_ALERT_GRACE_MS = 60_000;
 
 @Injectable()
 export class ServersService implements OnModuleInit, OnModuleDestroy {
@@ -190,6 +193,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   private lastSeenClosed = false;
   // serverId -> when this process last saw/wrote status ONLINE for it (see HEAL_RECHECK_MS).
   private readonly confirmedOnline = new Map<string, number>();
+  // serverId -> the offline alert waiting out OFFLINE_ALERT_GRACE_MS (cancelled when the agent comes back first).
+  private readonly offlineAlerts = new Map<string, ReturnType<typeof setTimeout>>();
   /** Identity facts each connected agent last reported (hashed machine id, Docker engine id). In memory on purpose: an agent re-sends
    *  them on every (re)connect, so there is nothing to migrate, and a stale fact can never outlive the process. */
   private readonly hostIdentity = new Map<string, HostIdentityFacts>();
@@ -842,6 +847,13 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     });
     this.noteSeen(serverId, s.lastSeenAt?.getTime() ?? Date.now(), false);
     this.confirmedOnline.set(serverId, Date.now());
+    // Back within the grace: the offline alert was never sent, so neither is the recovery.
+    const pending = this.offlineAlerts.get(serverId);
+    if (pending) {
+      clearTimeout(pending);
+      this.offlineAlerts.delete(serverId);
+      return;
+    }
     if (prev?.status === ServerStatus.OFFLINE) {
       this.notifications
         .fireForEvent(s.teamId, "server_online", {
@@ -870,17 +882,33 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       })
       .catch(() => undefined)
       .finally(() => this.confirmedOnline.delete(serverId));
-    if (s) {
-      this.notifications
-        .fireForEvent(s.teamId, "server_offline", {
-          serverId: s.id,
-          serverName: s.name,
-          hostname: s.hostname ?? "",
-          lastSeenAt: s.lastSeenAt?.toISOString() ?? "",
-          publicIp: s.publicIp ?? "",
-        })
-        .catch(() => {});
-    }
+    if (s) this.scheduleOfflineAlert(serverId);
+  }
+
+  /** Sends "server offline" only when the server is still OFFLINE after OFFLINE_ALERT_GRACE_MS. */
+  private scheduleOfflineAlert(serverId: string): void {
+    const prior = this.offlineAlerts.get(serverId);
+    if (prior) clearTimeout(prior);
+    const timer = setTimeout(() => {
+      this.offlineAlerts.delete(serverId);
+      void this.sendOfflineAlert(serverId);
+    }, OFFLINE_ALERT_GRACE_MS);
+    timer.unref?.();
+    this.offlineAlerts.set(serverId, timer);
+  }
+
+  private async sendOfflineAlert(serverId: string): Promise<void> {
+    const s = await this.prisma.server.findUnique({ where: { id: serverId } }).catch(() => null);
+    if (!s || s.status !== ServerStatus.OFFLINE) return;
+    await this.notifications
+      .fireForEvent(s.teamId, "server_offline", {
+        serverId: s.id,
+        serverName: s.name,
+        hostname: s.hostname ?? "",
+        lastSeenAt: s.lastSeenAt?.toISOString() ?? "",
+        publicIp: s.publicIp ?? "",
+      })
+      .catch(() => {});
   }
 
   /**
@@ -919,6 +947,8 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async shutdownLastSeen(): Promise<void> {
+    for (const t of this.offlineAlerts.values()) clearTimeout(t);
+    this.offlineAlerts.clear();
     if (this.lastSeenTimer) clearInterval(this.lastSeenTimer);
     this.lastSeenTimer = undefined;
     if (this.lastSeenClosed) return;

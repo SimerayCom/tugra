@@ -2,7 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { Role, ServerStatus } from "@prisma/client";
 // Signature verification is exercised elsewhere; here we drive the auth branch deterministically.
 jest.mock("./agent-auth", () => ({ ...jest.requireActual("./agent-auth"), verifyEd25519: jest.fn(() => true) }));
-import { DEFAULT_CAPABILITIES, ServersService, plainWsNeedsOptIn } from "./servers.service";
+import { DEFAULT_CAPABILITIES, OFFLINE_ALERT_GRACE_MS, ServersService, plainWsNeedsOptIn } from "./servers.service";
 import { AGENT_ENDPOINTS_SERVICE } from "../applications/applications.tokens";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -502,6 +502,56 @@ describe("ServersService.markOnline (server_online recovery edge)", () => {
   it("does NOT fire when the server was PENDING (first enroll is not a recovery)", async () => {
     const { prisma } = withPrev(ServerStatus.PENDING);
     await svcWith(prisma).markOnline("s1");
+    expect(notifications.fireForEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("ServersService.markOffline (offline alert after a grace)", () => {
+  const row = { id: "s1", name: "node-1", teamId: "teamA", hostname: "h1", publicIp: "1.2.3.4", lastSeenAt: null };
+  let status: ServerStatus;
+  const prismaFor = () =>
+    ({
+      server: {
+        findUnique: jest.fn().mockImplementation(async () => ({ ...row, status })),
+        update: jest.fn().mockImplementation(async ({ data }: { data: { status: ServerStatus } }) => {
+          status = data.status;
+          return { ...row, status };
+        }),
+      },
+    }) as unknown as PrismaService;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    (notifications.fireForEvent as jest.Mock).mockClear();
+    status = ServerStatus.ONLINE;
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("a reconnect within the grace sends neither the offline nor the online alert", async () => {
+    const svc = svcWith(prismaFor());
+    await svc.markOffline("s1");
+    expect(status).toBe(ServerStatus.OFFLINE);
+    await svc.markOnline("s1");
+    await jest.advanceTimersByTimeAsync(OFFLINE_ALERT_GRACE_MS + 1_000);
+    expect(notifications.fireForEvent).not.toHaveBeenCalled();
+  });
+
+  it("still offline after the grace: the offline alert is sent, and the later recovery is sent too", async () => {
+    const svc = svcWith(prismaFor());
+    await svc.markOffline("s1");
+    await jest.advanceTimersByTimeAsync(OFFLINE_ALERT_GRACE_MS - 1_000);
+    expect(notifications.fireForEvent).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(notifications.fireForEvent).toHaveBeenCalledWith("teamA", "server_offline", expect.objectContaining({ serverId: "s1", serverName: "node-1" }));
+    await svc.markOnline("s1");
+    expect(notifications.fireForEvent).toHaveBeenLastCalledWith("teamA", "server_online", expect.objectContaining({ serverId: "s1" }));
+  });
+
+  it("does not send the offline alert when the server is no longer OFFLINE when the grace ends", async () => {
+    const svc = svcWith(prismaFor());
+    await svc.markOffline("s1");
+    status = ServerStatus.ONLINE; // written by another path (heal) without markOnline
+    await jest.advanceTimersByTimeAsync(OFFLINE_ALERT_GRACE_MS + 1_000);
     expect(notifications.fireForEvent).not.toHaveBeenCalled();
   });
 });
