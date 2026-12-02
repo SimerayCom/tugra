@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.62] - 2026-12-02
+
+- **Push deploys for a GitHub App connected by hand.** A GitHub App added with its key only (no webhook) now has a "Turn on push deploys" button on Git Sources: the hub points the App's webhook at itself with a fresh secret through the GitHub API, so a push to a tracked branch deploys. An App that does not send push events is told how to tick it on GitHub.
+
 ## [0.1.0-beta.61] - 2026-12-02
 
 - **A site that answers on both its bare and www name keeps doing so.** Coolify's "redirect: both" (serve example.com and www.example.com, no redirect) becomes Tugra's new "Serve both, no redirect" option; before, the www name was dropped and answered 503. The option is also in the app's domain settings.
