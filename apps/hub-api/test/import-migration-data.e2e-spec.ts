@@ -174,7 +174,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
     // The restore command curls the hub-minted dl URL; fetch it WHILE the restore is in flight → 200 + bytes.
     const restoreCmd = commands.find((c) => c.includes("pg_restore"))!;
     expect(restoreCmd).toMatch(/pg_restore (-f - )?--no-owner --clean --if-exists --single-transaction/);
-    const url = /curl -fsSL '([^']+)'/.exec(restoreCmd)![1];
+    const url = /--max-redirs 5 '([^']+)'/.exec(restoreCmd)![1];
     const u = new URL(url);
     const dl = await request(api()).get(u.pathname + u.search).expect(200);
     expect(Buffer.from(dl.body).length || dl.text.length).toBeGreaterThan(0);
@@ -210,7 +210,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
       .expect(202);
     for (let i = 0; i < 100 && !held; i++) await sleep(20);
     expect(held).not.toBeNull();
-    const url = /curl -fsSL '([^']+)'/.exec(commands.find((c) => c.includes("pg_restore"))!)![1];
+    const url = /--max-redirs 5 '([^']+)'/.exec(commands.find((c) => c.includes("pg_restore"))!)![1];
     expect(new URL(url).host).toBe(`127.0.0.1:${port}`); // the trusted mint-captured base — NOT evil.example
     agent.send(JSON.stringify({ type: "command_result", reqId: held!.reqId, exitCode: 0, output: "" }));
     held = null;
@@ -359,7 +359,7 @@ describe("Importer migration DATA ingest (e2e)", () => {
       expect(cmd).toMatch(new RegExp(`tugra_appv_${appId}_data`)); // the exact docker volume name
       expect(cmd).toMatch(/gunzip/);
       expect(cmd).toMatch(/find \. -mindepth 1 -delete/);
-      const url = /curl -fsSL '([^']+)'/.exec(cmd)![1];
+      const url = /--max-redirs 5 '([^']+)'/.exec(cmd)![1];
       const u = new URL(url);
       expect(u.host).toBe(`127.0.0.1:${port}`); // trusted mint-captured base
       const dl = await request(api()).get(u.pathname + u.search).expect(200);

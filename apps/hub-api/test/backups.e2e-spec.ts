@@ -134,7 +134,7 @@ describe("Database backups (e2e)", () => {
       .expect(200);
     await sleep(50);
     const sent = commands.join("\n");
-    expect(sent).toContain("curl -fsSL 'https://example.com/dump.sql.gz'");
+    expect(sent).toContain("curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://example.com/dump.sql.gz'");
     expect(sent).toContain("psql");
   });
 
