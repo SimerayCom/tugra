@@ -1,4 +1,5 @@
-import { APP_MOVE_ACK_BLOCKERS, type AppMoveAck, type ProjectMovePhase, type ProjectMoveView } from "@tugra/shared";
+import type { AppMoveAck, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
+import { APP_MOVE_ACK_BLOCKERS } from "@tugra/shared/dist/app-move";
 import { ApiError, type ProjectMovePreviewView } from "./api";
 
 const TERMINAL: readonly ProjectMovePhase[] = ["COMPLETED", "ROLLED_BACK", "FAILED"];
