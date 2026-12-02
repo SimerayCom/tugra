@@ -6310,6 +6310,8 @@ export class ApplicationsService {
     const app = await this.prisma.application.findUnique({ where: { id } });
     if (!app) throw new NotFoundException("application not found");
     await this.access.requirePermission(userId, app.teamId, permission);
+    // a project-scoped member (a Client of one customer) writes only to the apps of their projects; free for everyone else
+    await this.access.requireResourceAccess(userId, app.teamId, { resourceId: app.id, resolveProjectId: () => loadProjectCtx(this.prisma, app.environmentId).then((c) => c.projectId) });
     return app;
   }
 

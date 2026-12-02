@@ -56,6 +56,17 @@ describe("team-access scoping (pure)", () => {
     // A custom-role member is permission-based and team-wide — scoping never constrains them
     // (their writes are permission-gated, so a "restriction" would silently not apply to writes).
     expect(isScoped(m({ role: Role.VIEWER, teamRoleId: "role1", restrictedAccess: true }))).toBe(false);
+    // ...except a customer-portal (Client) role: one team can host several customers, a Client reaches only the projects granted to it
+    expect(isScoped(m({ role: Role.VIEWER, teamRoleId: "client", teamRole: { portal: true }, restrictedAccess: true }))).toBe(true);
+  });
+
+  it("a Client of customer A reaches customer A's projects only (the matrix: own project yes, another customer's project no)", () => {
+    const clientA = m({ role: Role.VIEWER, teamRoleId: "client", teamRole: { portal: true }, restrictedAccess: true, accessedProjects: ["proj-a"] });
+    expect(canAccessProject(clientA, "proj-a")).toBe(true);
+    expect(canAccessResource(clientA, "app-a", "proj-a")).toBe(true);
+    expect(canAccessProject(clientA, "proj-b")).toBe(false);
+    expect(canAccessResource(clientA, "app-b", "proj-b")).toBe(false);
+    expect(canAccessResource(clientA, "app-x", null)).toBe(false);
   });
 
   it("OWNER/ADMIN and unrestricted members access every project/resource", () => {

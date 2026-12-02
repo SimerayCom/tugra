@@ -39,7 +39,9 @@ export interface MembershipAccess {
  *  member is permission-based and team-wide (scoping is only for a plain restricted VIEWER, whose
  *  reads AND writes it gates); unrestricted members aren't constrained. Pure — safe anywhere. */
 export function isScoped(m: MembershipAccess | null | undefined): boolean {
-  return !!m && !BYPASS_ROLES.includes(m.role) && !m.teamRoleId && m.restrictedAccess;
+  // a customer-portal (Client) role is scoped too: one team can host several customers, and a Client sees and deploys only the projects
+  // granted to them
+  return !!m && !BYPASS_ROLES.includes(m.role) && m.restrictedAccess && (!m.teamRoleId || !!m.teamRole?.portal);
 }
 
 /** Whether the member may access a project. OWNER/ADMIN and unrestricted members: always. Pure. */

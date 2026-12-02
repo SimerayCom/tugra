@@ -74,6 +74,9 @@ export interface InvitationPreviewView {
   expired: boolean;
 }
 
+/** Where a new Client (customer-portal) member starts: restricted to the projects granted to it, none yet. */
+const CLIENT_START = { restrictedAccess: true, accessedProjects: [] as string[], accessedResources: [] as string[] };
+
 @Injectable()
 export class TeamsService {
   constructor(
@@ -241,7 +244,11 @@ export class TeamsService {
     if (!target) throw new NotFoundException("member not found");
     // Project scoping is only meaningful for a plain VIEWER — a custom role is permission-based and
     // team-wide, so refuse to set an (unenforceable) scope on one rather than imply false confinement.
-    if (target.teamRoleId) throw new ConflictException("project scoping doesn't apply to a member with a custom role");
+    // A customer-portal (Client) role is the exception: it is scoped to the projects of its customer.
+    if (target.teamRoleId) {
+      const role = await this.prisma.teamRole.findUnique({ where: { id: target.teamRoleId }, select: { portal: true } });
+      if (!role?.portal) throw new ConflictException("project scoping doesn't apply to a member with a custom role");
+    }
     // Only keep project ids that actually belong to this team (drop cross-team / stale ids).
     const owned = await this.prisma.project.findMany({
       where: { id: { in: input.accessedProjects }, teamId: id },
@@ -288,7 +295,8 @@ export class TeamsService {
       }
       await this.prisma.membership.update({
         where: { userId_teamId: { userId: targetUserId, teamId: id } },
-        data: { role: Role.VIEWER, teamRoleId: input.teamRoleId },
+        // a Client (portal) role starts confined to no project: the owner grants the customer's projects; it never inherits the whole team
+        data: { role: Role.VIEWER, teamRoleId: input.teamRoleId, ...(customRole.portal && target.teamRoleId !== input.teamRoleId ? { restrictedAccess: true, accessedProjects: [], accessedResources: [] } : {}) },
       });
       await this.audit.log({ actor: userId, action: "team.member.role", target: id, meta: { targetUserId, teamRoleId: input.teamRoleId } });
       return;
@@ -498,9 +506,10 @@ export class TeamsService {
     await this.prisma.$transaction([
       this.prisma.membership.upsert({
         where: { userId_teamId: { userId, teamId: inv.teamId } },
-        create: { userId, teamId: inv.teamId, role: inv.role, teamRoleId: inv.teamRoleId },
+        // A Client (portal) invite starts confined to no project: the owner grants the customer's projects, it never sees the whole team.
+        create: { userId, teamId: inv.teamId, role: inv.role, teamRoleId: inv.teamRoleId, ...(inv.teamRoleId ? CLIENT_START : {}) },
         // A plain invite leaves an existing member's custom role alone; only a Client invite sets one.
-        update: { role: inv.role, ...(inv.teamRoleId ? { teamRoleId: inv.teamRoleId } : {}) },
+        update: { role: inv.role, ...(inv.teamRoleId ? { teamRoleId: inv.teamRoleId, ...CLIENT_START } : {}) },
       }),
       this.prisma.teamInvitation.delete({ where: { id: inv.id } }),
     ]);

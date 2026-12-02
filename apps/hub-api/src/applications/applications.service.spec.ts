@@ -4110,6 +4110,17 @@ describe("ApplicationsService", () => {
     expect(out.map((a) => a.id)).toEqual(["a-ok"]); // the p-secret app is filtered out
   });
 
+  it("a project-scoped member (a Client of another customer) holding apps:deploy still cannot deploy or change an app outside their projects", async () => {
+    const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) } } as unknown as PrismaService;
+    const access = {
+      requirePermission: jest.fn().mockResolvedValue(undefined), // the role holds apps:deploy team-wide
+      requireResourceAccess: jest.fn().mockRejectedValue(new ForbiddenException("no access to this resource")),
+    } as unknown as TeamAccessService;
+    const svc = make(prisma, access, {} as AgentWsServer);
+    await expect(svc.deploy("u1", "app1")).rejects.toThrow(/no access/);
+    await expect(svc.restart("u1", "app1")).rejects.toThrow(/no access/);
+  });
+
   it("get() propagates a per-resource scoping denial", async () => {
     const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) } } as unknown as PrismaService;
     const access = {

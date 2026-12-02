@@ -223,7 +223,7 @@ export default function TeamDetailPage() {
                     <IconBtn label={t("common.remove")} danger loading={removeMember.isPending && removeMember.variables === m.userId} onClick={async () => { if (await confirm({ body: t("common.deleteConfirm"), danger: true })) removeMember.mutate(m.userId); }}>×</IconBtn>
                   )}
                 </div>
-                {canManage && m.role === "VIEWER" && !m.teamRoleId && (
+                {canManage && m.role === "VIEWER" && (!m.teamRoleId || !!m.clientAccess) && (
                   <MemberAccessEditor teamId={id} member={m} projects={teamProjects} onSaved={refetch} />
                 )}
               </div>
