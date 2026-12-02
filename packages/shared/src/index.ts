@@ -208,6 +208,13 @@ export const AGENT_FEATURE_LOG_DRAINS_V2 = "log_drains_v2";
 export const AGENT_FEATURE_DRAIN_SYSLOG = "log_drain_syslog_v1";
 export const AGENT_FEATURE_DRAIN_GELF = "log_drain_gelf_v1";
 export const AGENT_FEATURE_DRAIN_FLUENTD = "log_drain_fluentd_v1";
+/** The agent keeps every Tugra app container's logs on disk (a built-in "file" drain), so an app's logs outlive its containers. */
+export const AGENT_FEATURE_LOG_STORE = "log_store_v1";
+/** The built-in local log store: its drain id, retention and the root it writes under on the server. */
+export const LOG_STORE_DRAIN_ID = "tugra-local-store";
+export const LOG_STORE_RETAIN_DAYS = 7;
+export const LOG_STORE_MAX_MB = 200;
+export const LOG_STORE_ROOT = "/etc/tugra/app-logs";
 /** Signed payload of a `log_drains_v2` frame. Byte-identical to the Go agent's CanonicalLogDrains. */
 export function canonicalLogDrains(serverId: string, rev: number, drainsJson: string, capability: string): string {
   return `ldrn\n${serverId}\n${rev}\n${drainsJson}\n${capability}`;

@@ -54,6 +54,7 @@ import { DnsAutomationService } from "../dns/dns-automation.service";
 import type { PlacementConstraint } from "../deploy/deploy-script";
 import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
+import { buildLogHistoryScript, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { SetPlacementInput } from "./dto";
@@ -3577,6 +3578,20 @@ export class ApplicationsService {
       60_000,
     );
     return { output: r.output.slice(0, 65536) };
+  }
+
+  /**
+   * The app's stored logs (the agent's local log store, kept 7 days across deploys, restarts and moves): the lines of a window that
+   * contain a text, newest last. Read-only, on the app's server. `stored: false` when the server has nothing for this app yet (an agent
+   * from before the store, or an app with no output since).
+   */
+  async appLogHistory(userId: string, id: string, query: LogHistoryQuery): Promise<{ output: string; stored: boolean }> {
+    const app = await this.requireWrite(userId, id);
+    if (app.clusterId) throw new BadRequestException("stored logs are kept per server; a swarm app's replicas are not collected yet");
+    const r = await this.agentWs.sendCommand(app.serverId, buildLogHistoryScript(app.id, query), "deploy", 60_000);
+    if (r.exitCode !== 0) throw new BadRequestException("the server could not read the stored logs");
+    if (r.output.includes("TUGRA_LOGSTORE_EMPTY")) return { output: "", stored: false };
+    return { output: r.output.slice(-262144), stored: true };
   }
 
   /**

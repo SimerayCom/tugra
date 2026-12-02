@@ -386,3 +386,19 @@ describe("LogDrainPushService: per-server push serialization", () => {
     expect(sendToAgent).toHaveBeenCalledTimes(2);
   });
 });
+
+
+describe("LogDrainPushService: the built-in local log store", () => {
+  it("an agent that knows the store gets it, after the configured drains, even with none configured; nothing leaves the server", async () => {
+    const { svc, sendToAgent } = make([], { v2: ["log_drains_v2", "log_store_v1"] });
+    await svc.pushToAgent("s1");
+    expect(v2Frame(sendToAgent).drains).toEqual([
+      { id: "tugra-local-store", type: "file", endpoint: "", token: "", scope: "app", match: { names: [], prefixes: ["tugra_"], svcPrefixes: [], globs: [] }, host: expect.any(String), options: { retainDays: 7, maxMb: 200 } },
+    ]);
+  });
+  it("an older agent never gets it", async () => {
+    const { svc, sendToAgent } = make([], { v2: ["log_drains_v2"] });
+    await svc.pushToAgent("s1");
+    expect(v2Frame(sendToAgent).drains).toEqual([]);
+  });
+});

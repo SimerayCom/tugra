@@ -9,6 +9,7 @@ import { AppFilesCard } from "../../../../components/app-files-card";
 import { AppMetricsCard } from "../../../../components/app-metrics-card";
 import { type ChartEvent } from "../../../../components/charts";
 import { LiveLogsCard } from "../../../../components/live-logs-card";
+import { LogHistoryCard } from "../../../../components/log-history-card";
 import { ActivitySpinner, Btn, Card, EmptyState, SectionCard, Spinner } from "../../../../components/ui";
 import { useT } from "../../../../i18n/provider";
 import { api } from "../../../../lib/api";
@@ -178,6 +179,7 @@ export function LogsTab({ id, canWrite, isCompose, clustered = false, neverDeplo
       {/* During a deploy the BUILD log belongs up top; runtime container logs sit below it. */}
       {streamActive && <LiveLogCard lines={liveLines} />}
       {canWrite && <LiveContainerLogsCard id={id} isCompose={isCompose} neverDeployed={neverDeployed} clustered={clustered} appName={appName} services={services} />}
+      {canWrite && !clustered && <LogHistoryCard id={id} />}
       {canWrite && <LogDrainCard scope={{ kind: "app", id, isCompose, clustered }} />}
       {!streamActive &&
         (lastDeployLog ? (

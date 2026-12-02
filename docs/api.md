@@ -229,7 +229,7 @@ Tugra also runs an [MCP](https://modelcontextprotocol.io) (Model Context Protoco
 plain HTTP (Streamable-HTTP transport, protocol version `2025-06-18`) — no SSE or stdio; `GET /api/v1/mcp`
 returns `405` with `Allow: POST`.
 
-- **Status:** read **and** write. 83 tools total — 46 read + 37 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
+- **Status:** read **and** write. 84 tools total — 47 read + 37 PAT-scoped mutate/ops tools (14 of them are the `migration_run_*`
   guided-migration tools: dry-run by default, and a human approves the point of no return, see
   [guided migration](runbooks/guided-migration.md)). The server also
   exposes **guided prompts** (`prompts/list` + `prompts/get`: diagnose a failing deploy, fleet rollout, fleet
@@ -273,12 +273,12 @@ returns `405` with `Allow: POST`.
   `tools/call`, `prompts/list`, `prompts/get`. Requests may be batched (a JSON array, capped at 20 messages; each message is charged against
   the burst limit); notifications (no `id`) return no body (`202`).
 - **Read tools (25):** across applications, servers, clusters/swarm, databases, monitors, fleet rollups and files — e.g.
-  `list_applications`, `get_application`, `list_deployments`, `get_app_logs`, `list_containers`,
+  `list_applications`, `get_application`, `list_deployments`, `get_app_logs`, `search_app_logs`, `list_containers`,
   `get_app_env_keys`, `list_servers`, `get_server`, `get_server_capabilities`, `list_clusters`,
   `get_cluster`, `get_cluster_status`, `list_databases`, `get_database`, `list_backups`, `list_monitors`,
   `get_monitor`, `fleet_status`, `fleet_list_apps`, `fleet_health_rollup`, `list_files`, `get_license_status`,
   plus `verify_app_domain` (live public-DNS check for an app's custom domain). Most need only `read`;
-  `get_app_logs` and `list_files` need `read:secrets` (listings/logs can expose sensitive data).
+  `get_app_logs`, `search_app_logs` and `list_files` need `read:secrets` (listings/logs can expose sensitive data).
 - **Mutate/ops tools (21):** each is a thin wrapper over the same service method + team-permission check +
   domain audit the REST API uses, so no new authorization path is introduced. **`deploy` scope:** app
   lifecycle (`deploy_application`, `restart_application`, `stop_application`, `start_application`,

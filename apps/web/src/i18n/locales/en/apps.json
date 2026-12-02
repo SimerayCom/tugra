@@ -1442,5 +1442,19 @@
   "rofsNotCompose": "Set read_only in the compose file for a compose app.",
   "rofsNotSwarm": "Not available for swarm apps yet.",
   "readOnlyRootfs": "Read-only file system",
-  "writablePaths": "Writable paths"
+  "writablePaths": "Writable paths",
+  "logHistory": "Stored logs (7 days)",
+  "logHistoryDesc": "Every line this app wrote in the last 7 days, kept on its server across deploys, restarts and moves. Search a window for a text.",
+  "logHistoryText": "Contains",
+  "logHistoryTextPlaceholder": "e.g. ERROR or a request id",
+  "logHistoryWindow": "Window",
+  "logHistoryWindow_1": "Last hour",
+  "logHistoryWindow_6": "Last 6 hours",
+  "logHistoryWindow_24": "Last 24 hours",
+  "logHistoryWindow_72": "Last 3 days",
+  "logHistoryWindow_168": "Last 7 days",
+  "logHistorySearch": "Search",
+  "logHistoryNone": "Nothing is stored for this app yet. The server keeps logs once its agent is updated; lines from before that are not kept.",
+  "logHistoryNoMatch": "No line in this window matches.",
+  "logHistoryCount": "Lines found: {n} (newest last)"
 }

@@ -32,6 +32,7 @@ const MATRIX: Array<[string, object, string, Scope[]]> = [
   ["build source", ApplicationsController, "setSource", ["deploy"]],
   ["host bind mounts", ApplicationsController, "setHostMounts", ["deploy"]],
   ["read-only root file system (how the container runs)", ApplicationsController, "setReadOnlyRootfs", ["deploy"]],
+  ["stored logs (may hold secrets)", ApplicationsController, "appLogHistory", ["read:secrets"]],
 ];
 
 const required = (ctrl: object, method: string): Scope[] | undefined =>

@@ -2083,6 +2083,11 @@ export const api = {
   analyzeDeployment(id: string, deploymentId: string) {
     return apiFetch<{ analysis: string }>(`/apps/${id}/deployments/${deploymentId}/analyze`, { method: "POST" });
   },
+  getAppLogHistory(id: string, q: { since?: string; until?: string; q?: string; limit?: number }) {
+    const qs = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+    const query = qs.toString();
+    return apiFetch<{ output: string; stored: boolean }>(`/apps/${id}/logs/history${query ? `?${query}` : ""}`);
+  },
   getAppLogs(id: string, tail?: number) {
     return apiFetch<{ output: string }>(`/apps/${id}/logs${tail ? `?tail=${tail}` : ""}`);
   },

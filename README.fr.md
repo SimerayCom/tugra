@@ -52,7 +52,7 @@ curl -s https://your-tugra-host/api/v1/mcp \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_applications","arguments":{}}}'
 ```
 
-C'est le même endpoint `POST /api/v1/mcp`, la même authentification par jeton d'accès personnel, les mêmes scopes et la même liste d'IP autorisées que l'API REST sous-jacente : aucun identifiant distinct à gérer, et aucune valeur de secret déchiffrée n'est jamais renvoyée au modèle. Le catalogue compte **83 outils** : 46 en lecture seule (dont des synthèses d'état, de santé et de liste d'applications de toute la flotte en un seul appel, et un explorateur de fichiers de volumes en bac à sable), plus 37 outils de mutation/exploitation limités par scope PAT (deploy · annuler un deploy en file d'attente · redémarrer · mise à l'échelle à chaud · rollback · définir une variable d'env · redémarrer un serveur (confirmation saisie, vérifié ensuite) · allumer ou éteindre un serveur cloud chez le fournisseur, même agent hors ligne (confirmation saisie) · former/étendre un swarm · actions à l'échelle de la flotte sur un cluster · configuration DNS d'un domaine en un clic · l'exécution de migration guidée, en dry-run par défaut). Chaque outil de mutation réutilise exactement les mêmes contrôles de permissions d'équipe et le même audit trail que l'API REST, et les outils irréversibles (dissoudre un swarm, supprimer une application) exigent une confirmation explicite par le nom. OAuth pour les clients tiers reste sur la feuille de route.
+C'est le même endpoint `POST /api/v1/mcp`, la même authentification par jeton d'accès personnel, les mêmes scopes et la même liste d'IP autorisées que l'API REST sous-jacente : aucun identifiant distinct à gérer, et aucune valeur de secret déchiffrée n'est jamais renvoyée au modèle. Le catalogue compte **84 outils** : 47 en lecture seule (dont des synthèses d'état, de santé et de liste d'applications de toute la flotte en un seul appel, et un explorateur de fichiers de volumes en bac à sable), plus 37 outils de mutation/exploitation limités par scope PAT (deploy · annuler un deploy en file d'attente · redémarrer · mise à l'échelle à chaud · rollback · définir une variable d'env · redémarrer un serveur (confirmation saisie, vérifié ensuite) · allumer ou éteindre un serveur cloud chez le fournisseur, même agent hors ligne (confirmation saisie) · former/étendre un swarm · actions à l'échelle de la flotte sur un cluster · configuration DNS d'un domaine en un clic · l'exécution de migration guidée, en dry-run par défaut). Chaque outil de mutation réutilise exactement les mêmes contrôles de permissions d'équipe et le même audit trail que l'API REST, et les outils irréversibles (dissoudre un swarm, supprimer une application) exigent une confirmation explicite par le nom. OAuth pour les clients tiers reste sur la feuille de route.
 
 ## Qu'est-ce que Tugra ?
 
@@ -61,7 +61,7 @@ Tugra est un plan de contrôle open-core et auto-hébergeable pour déployer, su
 ## Pourquoi Tugra
 
 - **Pensé pour la flotte, pas pour une machine isolée** — regroupez vos serveurs en clusters, formez un véritable Docker Swarm entre eux et exécutez une commande sur toute votre flotte en un seul appel d'opérations en masse, au lieu de vous connecter en SSH à chaque machine.
-- **Natif pour les agents, aussi** — un serveur MCP intégré expose 83 outils (lecture + écriture/opérations de flotte soumises aux scopes du PAT) via `POST /api/v1/mcp`, avec les mêmes personal access tokens et les mêmes scopes que l'API REST.
+- **Natif pour les agents, aussi** — un serveur MCP intégré expose 84 outils (lecture + écriture/opérations de flotte soumises aux scopes du PAT) via `POST /api/v1/mcp`, avec les mêmes personal access tokens et les mêmes scopes que l'API REST.
 - **9 moteurs de bases de données, un seul workflow** — PostgreSQL, MySQL, MariaDB, MongoDB, Redis, KeyDB, Dragonfly, ClickHouse et LibSQL, tous provisionnés de la même manière ; huit disposent de sauvegardes logiques (dump et restauration) intégrées (LibSQL, qui n'a pas d'outil de dump, n'est couvert que par les sauvegardes de volumes au niveau fichier — arrêtez d'abord l'application pour obtenir une copie cohérente).
 - **Du vrai TLS, de vrais certificats wildcard** — Let's Encrypt automatique pour chaque application via Traefik, plus des certificats wildcard DNS-01 (`*.yourdomain.com`) pour l'ingress en cluster/Swarm — et pas seulement du HTTP-01 pour un domaine unique.
 - **Des sauvegardes hors site** — des dumps planifiés vers le disque local ou un stockage compatible S3 (S3/R2/MinIO), éventuellement chiffrés (gpg AES-256), avec restauration en un clic ; des **exercices de restore-verify** planifiés prouvent qu'une sauvegarde se restaure réellement, et PostgreSQL bénéficie de la **restauration à un instant donné** (envoi des WAL + sauvegardes de base, restauration à la seconde près depuis le panneau).
@@ -106,7 +106,7 @@ Une comparaison côte à côte avec les outils PaaS auto-hébergeables que l'on 
 | Équipes / RBAC | ✅ | ✅ | ✅ | ~⁷ | — | — |
 | SSO / OIDC | ✅ (Pro)⁸ | ✅ | ✅ | ~⁷ | — | — |
 | Journal d'audit | ✅ | ✅ | ✅ | ~⁷ | — | — |
-| MCP / pilotage par agent | ✅ 83 tools⁵ | ✅ | ✅ | ~⁷ | — | ~² |
+| MCP / pilotage par agent | ✅ 84 tools⁵ | ✅ | ✅ | ~⁷ | — | ~² |
 | **Confiance et licence** | | | | | | |
 | Télémétrie | Anonyme, opt-out (compteurs uniquement) | n/a | n/a | n/a | n/a | n/a |
 | Migration vers Tugra (import depuis Coolify) | ✅⁹ | — | — | — | — | — |
@@ -200,7 +200,7 @@ Les logs en direct, les métriques et le terminal sont diffusés en streaming vi
 - [x] Métriques en direct, logs de build et terminal web (flux WebSocket ; le terminal est protégé par capability et désactivé par défaut)
 - [x] Bases de données (9 moteurs) avec sauvegardes et restauration (local + hors site S3/R2)
 - [x] Clusters multi-serveurs + création de Docker Swarm, opérations en masse sur toute la flotte
-- [x] Serveur MCP natif — 83 outils (lecture + écriture/opérations de flotte soumises aux scopes du PAT) + prompts guidés
+- [x] Serveur MCP natif — 84 outils (lecture + écriture/opérations de flotte soumises aux scopes du PAT) + prompts guidés
 - [x] App Store — plus de 280 modèles en un clic + lanceur en mode Home
 - [x] Gestionnaire de fichiers pour les volumes d'applications — parcourir, télécharger, téléverser, modifier, renommer, changer les permissions et supprimer (l'écriture est une capability serveur optionnelle ; interface web, plus MCP `list_files` en lecture)
 - [x] Déploiements de preview (une app par pull request)

@@ -266,6 +266,19 @@ export const MCP_TOOLS: McpTool[] = [
     execute: (d, userId, a) => d.apps.appLogs(userId, reqStr(a, "id"), clampInt(a.tail, 1, 1000, 200)),
   },
   {
+    name: "search_app_logs",
+    description:
+      "Search an application's stored logs across deploys, restarts and moves (kept 7 days on its server): lines between `since` and `until` (ISO 8601 UTC, e.g. 2026-12-02T18:00:00Z; default the last 7 days) that contain the literal text `q`, newest last (`limit`, default 500, max 5000). `stored: false` means the server keeps nothing for this app yet. Requires write access + read:secrets.",
+    scope: "read:secrets",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, since: { type: "string" }, until: { type: "string" }, q: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 5000 } },
+      required: ["id"],
+    },
+    execute: (d, userId, a) =>
+      d.apps.appLogHistory(userId, reqStr(a, "id"), { since: optStr(a, "since"), until: optStr(a, "until"), q: optStr(a, "q"), limit: clampInt(a.limit, 1, 5000, 500) }),
+  },
+  {
     name: "list_containers",
     description: "List an application's running containers/tasks (name, state). Requires write access to the app.",
     scope: "read",

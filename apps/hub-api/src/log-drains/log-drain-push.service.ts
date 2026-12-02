@@ -2,6 +2,10 @@ import { Injectable, Logger } from "@nestjs/common";
 import { Prisma, type LogDrain } from "@prisma/client";
 import {
   AGENT_FEATURE_DRAIN_FLUENTD,
+  AGENT_FEATURE_LOG_STORE,
+  LOG_STORE_DRAIN_ID,
+  LOG_STORE_MAX_MB,
+  LOG_STORE_RETAIN_DAYS,
   AGENT_FEATURE_DRAIN_GELF,
   AGENT_FEATURE_DRAIN_SYSLOG,
   AGENT_FEATURE_LOG_DRAINS_V2,
@@ -84,6 +88,20 @@ interface WireDrain {
 }
 
 type AppRef = { id: string; serverId: string; clusterId: string | null };
+
+/** The built-in local log store drain (fixed key order like toWire): every `tugra_` container, kept on disk by the agent. */
+export function localStoreWire(host: string): WireDrain {
+  return {
+    id: LOG_STORE_DRAIN_ID,
+    type: "file",
+    endpoint: "",
+    token: "",
+    scope: "app",
+    match: { names: [], prefixes: ["tugra_"], svcPrefixes: [], globs: [] },
+    host,
+    options: { retainDays: LOG_STORE_RETAIN_DAYS, maxMb: LOG_STORE_MAX_MB },
+  };
+}
 
 /** The server name as a syslog/GELF host label: [A-Za-z0-9._-]{1,64}, falling back to the server id. */
 export function sanitizeHost(name: string | null | undefined, fallback: string): string {
@@ -238,6 +256,9 @@ export class LogDrainPushService {
     }
     const host = sanitizeHost(server.name, serverId);
     const wire = eligible.map((d) => this.toWire(d, decrypted.get(d.id) ?? "", host));
+    // The built-in local log store: every Tugra app container's lines kept on the server's disk for a week, so an app's logs outlive
+    // its containers (a deploy, a restart, a move replace them). Nothing leaves the server. Only an agent that knows the "file" sink.
+    if (this.agentWs.agentSupports(serverId, AGENT_FEATURE_LOG_STORE)) wire.push(localStoreWire(host));
     for (const d of eligible) outcomes.set(d.id, "sent");
     this.pushedIds.set(serverId, new Set(wire.map((w) => w.id)));
     const drainsJson = JSON.stringify(wire);

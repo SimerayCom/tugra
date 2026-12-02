@@ -285,6 +285,20 @@ export class ApplicationsController {
     return this.apps.appLogs(user.userId, id, tail ? Number(tail) : undefined);
   }
 
+  /** The app's stored logs across deploys and restarts (kept 7 days on its server): a time window, a literal text, the newest N lines. */
+  @Get(":id/logs/history")
+  @RequireScopes("read:secrets") // container logs may contain secrets
+  appLogHistory(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Query("since") since?: string,
+    @Query("until") until?: string,
+    @Query("q") q?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return this.apps.appLogHistory(user.userId, id, { since, until, q, limit: limit ? Number(limit) : undefined });
+  }
+
   /** List files in one of the app's declared volumes (read-only metadata). */
   @Get(":id/files")
   @RequireScopes("read:secrets") // file listings may expose sensitive application data
