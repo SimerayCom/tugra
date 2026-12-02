@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.65] - 2026-12-02
+
+- **In-place takeover: new certificates are recognised.** The check that confirms a moved domain got its new Let's Encrypt certificate now reads the issuer the way openssl prints it (spaces around "=", and Let's Encrypt's newer intermediates such as YR1/YR2). Before, a real new certificate could go unrecognised and the cutover would wait for it until it gave up.
+- **The proxy asks again for a certificate.** When a domain had no certificate to fall back on, a retried takeover now makes the proxy look at it again, so a certificate that failed earlier (for example while port 80 was closed) is ordered without restarting the proxy.
+
 ## [0.1.0-beta.64] - 2026-12-02
 
 - **Object storage backups.** A new nightly job copies the buckets of a MinIO app into a separate bucket on an S3 backup destination: incremental (only new and changed objects), encrypted client-side with the destination's key, rate-limited (default 20 MiB/s) so the source server keeps serving, with versioning and lifecycle rules on the target (old versions kept 30 days, unfinished multipart uploads cleaned after 7). Each run checks object counts and sizes per bucket and decrypts a sample; a mismatch or failure raises the backup alert. Restore puts a bucket back from the backup. Find it under Backup Storage → Object storage backups.
