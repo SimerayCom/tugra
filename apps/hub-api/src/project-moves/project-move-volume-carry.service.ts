@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { DEFAULT_PART_BYTES } from "../app-moves/part-size";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { PartTransferService } from "../app-moves/part-transfer.service";
 import {
@@ -14,7 +15,7 @@ import {
 } from "../app-moves/app-move-scripts";
 
 const GIB = 1024 ** 3;
-const PART_BYTES = 256 * 1024 * 1024;
+const PART_BYTES = DEFAULT_PART_BYTES; // under Cloudflare's 100 MB request limit (part-size.ts)
 const PART_ATTEMPTS = 3;
 const BUSY_WAIT_MS = 2000;
 /** The size the timeouts are budgeted for when the volume's own size is not known (a database's extra volumes are small next to its data). */

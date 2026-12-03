@@ -480,13 +480,15 @@ describe("pure helpers", () => {
     expect(pickFreePort(new Set([1, 2]), 1, 2)).toBeNull();
   });
 
-  it("partBytesFromEnv: default 256 MiB, clamped to 32..1024, junk falls back", () => {
-    expect(partBytesFromEnv(undefined)).toBe(256 * MiB);
-    expect(partBytesFromEnv("")).toBe(256 * MiB);
-    expect(partBytesFromEnv("64")).toBe(64 * MiB);
-    expect(partBytesFromEnv("1")).toBe(32 * MiB);
-    expect(partBytesFromEnv("99999")).toBe(1024 * MiB);
-    expect(partBytesFromEnv("abc")).toBe(256 * MiB);
+  it("partBytesFromEnv: default 64 MiB, clamped to 16..90 so a part always passes Cloudflare's 100 MB request limit, junk falls back", () => {
+    expect(partBytesFromEnv(undefined)).toBe(64 * MiB);
+    expect(partBytesFromEnv("")).toBe(64 * MiB);
+    expect(partBytesFromEnv("32")).toBe(32 * MiB);
+    expect(partBytesFromEnv("1")).toBe(16 * MiB);
+    expect(partBytesFromEnv("256")).toBe(90 * MiB); // the old default, now refused: Cloudflare answers 413 above 100 MB
+    expect(partBytesFromEnv("99999")).toBe(90 * MiB);
+    expect(partBytesFromEnv("abc")).toBe(64 * MiB);
+    expect(90 * MiB).toBeLessThan(100_000_000);
   });
 
   it("estimateDowntimeSec: range is 0.6x..1.8x; a measured link shortens the transfer; deploy time uses the median of recent deploys", () => {

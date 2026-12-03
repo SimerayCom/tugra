@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from "@nestjs/common";
+import { DEFAULT_PART_BYTES, MAX_PART_MIB } from "./part-size";
 import { Prisma, type AppMove, type AppMovePhase, type AppStatus, type Application } from "@prisma/client";
 import { APP_MOVE_TERMINAL_PHASES, type AppMoveFailureReason, type AppMoveWarningCode } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -547,7 +548,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const vols = asArray<StoredVolume>(move.volumes);
     const src = move.sourceServerId;
     const dst = move.targetServerId;
-    const partBytes = this.plan(move).partBytes ?? 256 * 1024 * 1024;
+    const partBytes = Math.min(this.plan(move).partBytes ?? DEFAULT_PART_BYTES, MAX_PART_MIB * 1024 * 1024); // a plan made before the cap is cut down too
 
     for (let i = 0; i < vols.length; i++) {
       const vol = vols[i];

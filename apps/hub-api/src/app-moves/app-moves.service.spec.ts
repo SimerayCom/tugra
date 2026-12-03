@@ -87,7 +87,7 @@ function make(opts: { transfer?: jest.Mock; app?: Record<string, unknown> | null
     sendCommand: send,
   };
   const crypto = { decrypt: (s: string) => s };
-  const config = { get: (k: string) => ({ MOVE_PART_MIB: 256, TUGRA_HOSTPORT_MIN: 20000, TUGRA_HOSTPORT_MAX: 45000, MAGIC_DOMAIN_SUFFIX: "sslip.io" } as Record<string, unknown>)[k] };
+  const config = { get: (k: string) => ({ MOVE_PART_MIB: 64, TUGRA_HOSTPORT_MIN: 20000, TUGRA_HOSTPORT_MAX: 45000, MAGIC_DOMAIN_SUFFIX: "sslip.io" } as Record<string, unknown>)[k] };
   const pre = new MovePreflightService(prisma as never, agentWs as never, crypto as never, config as never, transfers as never);
   const runner = { run: jest.fn().mockResolvedValue(undefined), requestCancel: jest.fn() };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
@@ -384,7 +384,7 @@ describe("AppMovesService.start", () => {
     expect(t.send).toHaveBeenCalledTimes(2); // both hosts probed again server-side
     const data = (t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data;
     expect(data).toMatchObject({ appId: "capp", appName: "blog", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", prevStatus: "RUNNING", repointDns: false, retainDays: 7 });
-    expect(data.plan).toMatchObject({ cheap: false, totalBytes: 2048 * 1024, partBytes: 256 * 1024 * 1024 });
+    expect(data.plan).toMatchObject({ cheap: false, totalBytes: 2048 * 1024, partBytes: 64 * 1024 * 1024 });
     expect(data.volumes).toEqual([expect.objectContaining({ name: "data", dockerName: "tugra_appv_capp_data", state: "PENDING", parts: 0, partsDone: 0, bytesDone: 0, entries: null, createdOnTarget: false })]);
     expect(data.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: "history_splits" })]));
     expect(t.runner.run).toHaveBeenCalledWith("mvNEW");

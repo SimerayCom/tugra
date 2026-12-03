@@ -28,7 +28,7 @@ const GiB = 1024 * MiB;
 
 export { DEFAULT_PART_MIB, MIN_PART_MIB, MAX_PART_MIB };
 
-/** `MOVE_PART_MIB` clamped to 32..1024 (default 256), as bytes. */
+/** `MOVE_PART_MIB` clamped to 16..90 (default 64), as bytes: under Cloudflare's 100 MB request limit (part-size.ts). */
 export function partBytesFromEnv(raw: string | undefined): number {
   const n = raw === undefined || raw === "" ? DEFAULT_PART_MIB : Number(raw);
   return clampPartMib(n) * MiB;
