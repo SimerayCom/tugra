@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RETIRE_FAILURE_CODES, type RetireFailureCode, type RetireView } from "@tugra/shared";
+import type { RetireFailureCode, RetireView } from "@tugra/shared";
+import { RETIRE_FAILURE_CODES } from "@tugra/shared/dist/coolify-takeover";
 import { api, ApiError } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { sizeText } from "../lib/coolify-cleanup";
