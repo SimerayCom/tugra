@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { asBuildWait } from "./build-slots";
 import type { Deployment } from "@prisma/client";
 import { diffSnapshots, type ConfigSnapshot } from "../deploy/config-snapshot";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
@@ -85,7 +86,7 @@ export function predatesMove(
 }
 
 /** Internal bookkeeping that never leaves the hub (lease / recovery columns + the raw snapshot). */
-const STRIP = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan"] as const;
+const STRIP = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan", "waitReason"] as const;
 
 export interface DeploymentRowOpts {
   isCompose: boolean;
@@ -108,6 +109,10 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     rollbackPredatesMove: !opts.isCompose && d.status === "SUCCESS" && predatesMove(d, opts.currentServerId),
     rollout: parseRolloutState(d.logs),
     hasLogs: !!d.logs,
+    // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued
+    buildPeakBytes: d.buildPeakBytes ?? null,
+    imageBytes: d.imageBytes ?? null,
+    waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
   };
   if (opts.slim) row.logs = null;
   return row;
@@ -151,6 +156,14 @@ export const DeploymentRowSchema = z.object({
   runServerId: z.string().nullable(),
   rollout: z.string().nullable(),
   hasLogs: z.boolean(),
+  /** Peak memory of this deploy's image build, bytes (null = not measured). */
+  buildPeakBytes: z.number().nullable(),
+  /** Size of the image this deploy built, bytes (null = not measured). */
+  imageBytes: z.number().nullable(),
+  /** QUEUED only: why the build waits (`ram` not enough free memory, `cap` the server's limit, `unknown` no fresh memory reading). */
+  waitReason: z
+    .object({ code: z.enum(["ram", "cap", "unknown"]), needBytes: z.number(), freeBytes: z.number().nullable(), running: z.number(), limit: z.number().nullable() })
+    .nullable(),
 });
 
 export const DeploymentDetailSchema = DeploymentRowSchema.extend({

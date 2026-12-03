@@ -89,4 +89,21 @@ describe("DeployLogHub", () => {
     const sub = hub.subscribe("a")!;
     expect(sub.replay).toEqual([]);
   });
+
+  it("reads the build guard's markers from the live stream, even split across chunks and past the replay cap", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "x".repeat(70 * 1024) + "\n"); // past the 64 KB replay buffer
+    hub.push("a", "TUGRA_BUILD_PEAK=1\nTUGRA_BUILD_PE");
+    hub.push("a", "AK=2147483648\nTUGRA_IMAGE_BYTES=734003200\r\n");
+    expect(hub.marks("a")).toEqual({ buildPeakBytes: 2147483648, imageBytes: 734003200 });
+    expect(hub.marks("nope")).toEqual({ buildPeakBytes: null, imageBytes: null });
+  });
+
+  it("ignores a marker that is only part of a longer line", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "echo TUGRA_BUILD_PEAK=5\n");
+    expect(hub.marks("a").buildPeakBytes).toBeNull();
+  });
 });

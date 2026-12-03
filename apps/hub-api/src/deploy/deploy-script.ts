@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { buildGuardSteps, buildMeasureSteps } from "./build-cap";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
@@ -77,6 +78,8 @@ export interface AppSpec {
    *  `tugra_<id>:<version>`, from commit `sha`). The deploy retags it as its own version instead of cloning and
    *  building again; when that tag is gone it builds the pinned commit as usual. Never persisted on the app row. */
   prebuilt?: { version: string; sha: string; message?: string | null } | null;
+  /** The disk a build of this app needs (twice its last image, at least 5 GiB; build-cap.ts). Unset → the default. Never persisted. */
+  buildDiskNeedBytes?: number | null;
   /** Init + update git submodules after clone/pin. undefined/false -> none (byte-identical). */
   gitSubmodules?: boolean;
   /** true -> install-check + `git lfs pull`; false -> GIT_LFS_SKIP_SMUDGE=1 (deterministic); undefined -> untouched. */
@@ -1260,9 +1263,11 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...injNote,
         ...inlineWrite,
         ...argWrite,
-        `${buildKit}docker build ${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
+        `${buildKit}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
+      steps.push(...buildMeasureSteps(version, tag));
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');
@@ -1276,7 +1281,9 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `rm -f ${base}/Dockerfile.tugra ${base}/tugra-nginx.conf`,
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
-        `docker build ${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}`,
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
+        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}`,
+        ...buildMeasureSteps(version, tag),
       );
     } else if (app.buildType === "RAILPACK") {
       // Railpack (Railway's modern builder) — builds an OCI image via BuildKit.

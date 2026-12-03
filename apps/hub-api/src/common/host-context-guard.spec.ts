@@ -40,6 +40,7 @@ const REVIEWED: Record<string, Reviewed> = {
   "migration-runs/steps/data/verify/db-stats.ts": { how: "inside", why: "`docker exec ... -h127.0.0.1` inside the database container" },
   "migration-runs/steps/data/source-control/host-loop-script.ts": { how: "operator", why: "the host loop is pasted by the operator / run over ssh; 127.0.0.1 only classifies a source address" },
   "migration-runs/steps/data/inventory/inventory-script.ts": { how: "operator", why: "`migrator.sh --inventory` over the host loop's ssh, never the agent's shell" },
+  "deploy/build-cap.ts": { how: "host-namespaces", why: "the build cap reads /proc/meminfo and the slice's cgroup and runs systemctl on the host through onHostNamespaces" },
   "deploy/compose-adopt.ts": { how: "helper", why: "the compose is read in a helper container of the agent image; /data/coolify is a path rule, not a read" },
   "deploy/deploy-script.ts": { how: "daemon", why: "deploy scripts talk to docker; the access-log rotation is the agent's (traffic/rotate.go), the http probe runs in a --network host container" },
   "agent-gateway/agent-ws.server.ts": { how: "operator", why: "hub-side URL parsing" },

@@ -529,7 +529,7 @@ export function BuildConfigCard({ id, teamId, registryId, pushToRegistry, buildS
       api.setAppBuildConfig(id, {
         registryId: reg || null,
         pushToRegistry: effectivePush,
-        buildServerId: (buildServer && reg) ? buildServer : null,
+        buildServerId: buildServer || null,
         // Only when changed, so a card that never touched them sends the byte-identical payload of before.
         ...(nameChanged ? { pushImageName: nameTrim || null } : {}),
         ...(tagChanged ? { pushImageTag: tagTrim || null } : {}),
@@ -554,19 +554,19 @@ export function BuildConfigCard({ id, teamId, registryId, pushToRegistry, buildS
           ))}
         </select>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: reg ? "var(--c-tx)" : "var(--c-tx3)" }}>
-          <input type="checkbox" checked={effectivePush} disabled={!reg || !!buildServer} onChange={(e) => setPush(e.target.checked)} />
+          <input type="checkbox" checked={effectivePush} disabled={!reg || (!!buildServer && !!reg)} onChange={(e) => setPush(e.target.checked)} />
           {t("apps.pushToRegistry")}
         </label>
         <Btn onClick={() => save.mutate()} disabled={save.isPending || nameInvalid || tagInvalid}>{t("apps.save")}</Btn>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginTop: 8 }}>
-        <select style={{ ...envField, width: 240 }} value={reg ? buildServer : ""} onChange={(e) => setBuildServer(e.target.value)} disabled={!reg} aria-label={t("apps.buildServer")}>
+        <select style={{ ...envField, width: 240 }} value={buildServer} onChange={(e) => setBuildServer(e.target.value)} aria-label={t("apps.buildServer")}>
           <option value="">{t("apps.buildServerNone")}</option>
           {buildServers.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
         </select>
-        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t("apps.buildServerHint")}</span>
+        <span style={{ fontSize: 12, color: "var(--c-tx3)" }}>{t(reg ? "apps.buildServerHint" : "apps.buildServerCarryHint")}</span>
       </div>
       {/* Custom pushed repository + mutable alias tag (next to the always-pushed immutable :<deploymentId> tag). */}
       {source !== "COMPOSE" && (

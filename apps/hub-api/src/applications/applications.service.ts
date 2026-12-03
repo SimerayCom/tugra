@@ -170,6 +170,11 @@ import { cpusetMax } from "./dto";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
+import { parseBuildPeak, parseImageBytes } from "../deploy/build-cap";
+import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
+import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
+import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
+import { MOVE_TIMEOUTS } from "../app-moves/app-move-scripts";
 import type { CreateAppInput, SetLimitsInput, SetSourceInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, AppLabelsView, AppRuntimeState } from "./dto";
 
 const DEPLOY_TIMEOUT_MS = 300_000; // builds can be slow
@@ -2090,16 +2095,171 @@ export class ApplicationsService {
           orderBy: { createdAt: "asc" },
         });
         if (!next) return null;
+        // Build slots: a deploy that builds an image waits QUEUED while its build host already runs as many builds as it has
+        // slots (build-slots.ts). The host's row lock serialises claims of DIFFERENT apps on one host, as the app's lock does
+        // for one app. Re-driven when a build on that host ends (drainAfter).
+        if (takesBuildSlot(next)) {
+          const wait = await this.buildWait(tx, appId);
+          if (wait) {
+            // say why on the queued row (the panel shows it); only when it changed, so a re-drive every 30 s writes nothing new
+            if (JSON.stringify(asBuildWait(next.waitReason)) !== JSON.stringify(wait)) {
+              await tx.deployment.updateMany({ where: { id: next.id, status: "QUEUED" }, data: { waitReason: wait as unknown as Prisma.InputJsonValue } });
+            }
+            return null;
+          }
+        }
         const { count } = await tx.deployment.updateMany({
           where: { id: next.id, status: "QUEUED" },
           // The lease stamp: THIS process owns the row from here (DeployLeaseService.bootId). A restarted hub has
           // a different bootId, so it can tell its own live rows from a dead process's orphans.
-          data: { status: "RUNNING", startedAt: new Date(), ownerId: this.lease.bootId, heartbeatAt: new Date(), phase: "CLAIMED" },
+          data: { status: "RUNNING", startedAt: new Date(), ownerId: this.lease.bootId, heartbeatAt: new Date(), phase: "CLAIMED", ...(next.waitReason != null ? { waitReason: Prisma.DbNull } : {}) },
         });
         if (count === 1) return tx.deployment.findUnique({ where: { id: next.id } });
         tried.push(next.id); // count 0 → a cancel won the race for this row; try the next-oldest QUEUED row
       }
     });
+  }
+
+  /**
+   * Build the app's image on its build server and carry it to its run server (no registry): build-only script on the build server, the
+   * image gets its Tugra-owned travel tag, ImageCarryService moves it (docker save → parts through the hub → docker load, identical image
+   * id checked), the run server names it `tugra_<id>:carry-<deploy>`, and `spec.prebuilt` makes the deploy script retag it instead of
+   * building. Throws (→ FAILED, the running app untouched: nothing on the run server changed) on any failure. Returns the build log.
+   */
+  private async buildAndCarry(app: Application, spec: AppSpec, dep: Deployment, noCache: boolean): Promise<string> {
+    const buildServerId = app.buildServerId as string;
+    const carryVersion = `carry-${dep.id}`;
+    const log = (line: string) => this.deployLogs.push(app.id, `TUGRA: ${line}\n`);
+    log("building on the build server; the image is carried to this server afterwards");
+    const br = await this.agentWs.sendCommand(buildServerId, buildBuildOnlyScript(spec, carryVersion, noCache), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk));
+    if (br.exitCode !== 0) throw new Error(`image build failed on the build server\n${br.output}`);
+    const commit = app.source === "GIT" ? parseCommit(br.output) : null;
+    let ref: string | null = null;
+    try {
+      const idOut = await this.agentWs.sendCommand(buildServerId, builtImageIdScript(app, carryVersion), "deploy", MOVE_TIMEOUTS.stat);
+      const imageId = idOut.exitCode === 0 ? parseBuiltImageId(idOut.output) : null;
+      ref = imageId ? carryRefFor(app, imageId) : null;
+      if (!ref) throw new Error("the image built on the build server could not be found to carry");
+      const tagged = await this.agentWs.sendCommand(buildServerId, tagForCarryScript(app, carryVersion, ref), "deploy", MOVE_TIMEOUTS.stat);
+      if (tagged.exitCode !== 0) throw new Error("the built image could not be tagged for the carry");
+      log("carrying the image to this server");
+      const images = this.moduleRef.get(ImageCarryService, { strict: false });
+      try {
+        const r = await images.ensureOnTarget({ moveId: dep.id, idx: imageIdx(0), srcServerId: buildServerId, dstServerId: app.serverId, ref });
+        log(r.transferred ? `image carried (${Math.ceil(r.sizeBytes / 1024 ** 2)} MiB)` : "this server already had the identical image");
+      } catch (e) {
+        throw new Error(`carrying the built image failed: ${e instanceof ImageCarryError ? e.message : "transfer error"}`);
+      }
+      const adopted = await this.agentWs.sendCommand(app.serverId, adoptCarriedScript(app, carryVersion, ref), "deploy", MOVE_TIMEOUTS.stat);
+      if (adopted.exitCode !== 0) throw new Error("the carried image could not be named on this server");
+    } finally {
+      await this.agentWs.sendCommand(buildServerId, dropSourceBuildScript(app, carryVersion, ref), "deploy", MOVE_TIMEOUTS.stat).catch(() => undefined);
+    }
+    if (commit) spec.sourceCommit = commit.sha;
+    // The deploy retags the carried image as its own version (prepSteps' pre-built branch); a GIT app needs the commit for that.
+    if (commit) spec.prebuilt = { version: carryVersion, sha: commit.sha, message: commit.message };
+    else throw new Error("the build server did not report the built commit, so the carried image cannot be deployed");
+    return br.output;
+  }
+
+  /** The disk the next build of an app needs (build-slots.ts buildDiskNeedBytes from its last measured image). */
+  private async buildDiskNeed(appId: string): Promise<number> {
+    const last = await this.prisma.deployment
+      .findFirst({ where: { appId, imageBytes: { not: null } }, orderBy: { createdAt: "desc" }, select: { imageBytes: true } })
+      .catch(() => null);
+    return buildDiskNeedBytes(last?.imageBytes ?? null);
+  }
+
+  /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
+  private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
+    const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
+    const peak = live.buildPeakBytes ?? parseBuildPeak(output);
+    const img = live.imageBytes ?? parseImageBytes(output);
+    return { ...(peak ? { buildPeakBytes: peak } : {}), ...(img ? { imageBytes: img } : {}) };
+  }
+
+  /**
+   * Why a build of `appId` must wait now, or null when it may start (build-slots.ts admitBuild). Runs inside claimNext's transaction and
+   * takes the build host's row lock, so two apps on one host can never both be admitted on the same free memory. An app that builds
+   * nothing never waits.
+   */
+  private async buildWait(tx: Prisma.TransactionClient, appId: string): Promise<BuildWait | null> {
+    const app = await tx.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
+    const host = app ? buildHostOf(app) : null;
+    if (!host) return null;
+    await tx.$queryRaw`SELECT id FROM "Server" WHERE id = ${host} FOR UPDATE`;
+    const server = await tx.server.findUnique({ where: { id: host }, select: { maxConcurrentBuilds: true } });
+    if (!server) return null; // a loose FK to a deleted server: the deploy fails on its own, never wait forever
+    const running = await tx.deployment.findMany({ where: runningBuildsWhere(host), select: { appId: true } });
+    const needOf = async (id: string): Promise<number> => {
+      const rows = await tx.deployment.findMany({
+        where: { appId: id, buildPeakBytes: { not: null } },
+        orderBy: { createdAt: "desc" },
+        take: BUILD_NEED_HISTORY,
+        select: { buildPeakBytes: true },
+      });
+      return buildNeedBytes(rows.map((r) => r.buildPeakBytes));
+    };
+    const runningNeeds: number[] = [];
+    for (const r of running) runningNeeds.push(await needOf(r.appId));
+    const sample = running.length ? await tx.metric.findFirst({ where: { serverId: host }, orderBy: { ts: "desc" }, select: { ts: true, memUsed: true, memTotal: true } }) : null;
+    return admitBuild({ needBytes: await needOf(appId), runningNeeds, freeBytes: freeMemoryOf(sample, Date.now()), limit: buildLimitOf(server) });
+  }
+
+  /**
+   * After a deploy of `appId` ends: start the app's own next queued deploy, then, when the app builds, the queued deploys of the
+   * OTHER apps that build on the same host (oldest first), since the slot this one held is free now. Each drain is a no-op when the
+   * host is still full, so this never starts more builds than the host has slots. Only called where a deploy reaches a terminal
+   * state (drain itself never calls it, so the chain cannot loop).
+   */
+  private async drainAfter(appId: string): Promise<void> {
+    await this.drain(appId).catch(() => undefined);
+    try {
+      const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } });
+      const host = app ? buildHostOf(app) : null;
+      if (host) await this.redriveBuildHost(host, appId);
+    } catch {
+      // best-effort: the next deploy end or agent reconnect drives the waiting builds
+    }
+  }
+
+  /**
+   * Re-drive every build host that has a deploy waiting for memory (or for its limit): free memory changes without any event the hub
+   * sees (an app's own usage, a cleanup), so the waiting builds are re-checked on a short tick. Each drain is a no-op while the build
+   * still does not fit. Returns how many hosts were looked at.
+   */
+  async redriveWaitingBuilds(): Promise<number> {
+    const rows = await this.prisma.deployment.findMany({
+      where: { status: "QUEUED", NOT: { waitReason: { equals: Prisma.DbNull } }, application: { clusterId: null } },
+      select: { application: { select: { source: true, gitUrl: true, serverId: true, buildServerId: true, clusterId: true } } },
+    });
+    const hosts = new Set<string>();
+    for (const r of rows) {
+      const h = buildHostOf(r.application);
+      if (h) hosts.add(h);
+    }
+    for (const h of hosts) await this.redriveBuildHost(h).catch(() => undefined);
+    return hosts.size;
+  }
+
+  /** Drain, oldest first, every app with a QUEUED deploy that builds on `host` (except `skipAppId`), under the same online gate
+   *  as {@link redriveQueuedForServer}. Its caller swallows errors: the next deploy end or agent reconnect tries again. */
+  private async redriveBuildHost(host: string, skipAppId?: string): Promise<void> {
+    const rows = await this.prisma.deployment.findMany({
+      where: { status: "QUEUED", application: { clusterId: null, OR: [{ buildServerId: host }, { buildServerId: null, serverId: host }] } },
+      orderBy: { createdAt: "asc" },
+      select: { appId: true, application: { select: { serverId: true, buildServerId: true } } },
+    });
+    const seen = new Set<string>(skipAppId ? [skipAppId] : []);
+    for (const row of rows) {
+      if (seen.has(row.appId)) continue;
+      seen.add(row.appId);
+      const runServerId = row.application.serverId;
+      const buildServerId = row.application.buildServerId;
+      if (!this.agentWs.isOnline(runServerId)) continue;
+      if (buildServerId && buildServerId !== runServerId && !this.agentWs.isOnline(buildServerId)) continue;
+      await this.drain(row.appId).catch(() => undefined);
+    }
   }
 
   /** Start the next queued deploy for an app, if one is queued and none is running. Reloads the app fresh so a
@@ -2204,6 +2364,8 @@ export class ApplicationsService {
       where: {
         status: "QUEUED",
         createdAt: { lt: cutoff },
+        // a build waiting for memory on a live server is not stranded: it is re-driven every 30 s (redriveWaitingBuilds)
+        waitReason: { equals: Prisma.DbNull },
         application: { deployments: { none: { status: "RUNNING" } } },
       },
       data: {
@@ -2296,6 +2458,8 @@ export class ApplicationsService {
       // Swarm apps route through the cluster's swarm-mode Traefik (Phase B), not the per-server classic proxy.
       if ((app.domain || serviceDomains.length > 0) && !app.clusterId && (!isCompose || composeRoutable)) await this.proxy.ensureProxy(app.serverId);
       const spec = this.toSpec(app);
+      // The disk the build guard asks for: twice this app's last image (build-cap.ts). Read here, not in toSpec (one query per deploy).
+      if (!isCompose && app.source === "GIT") spec.buildDiskNeedBytes = await this.buildDiskNeed(app.id);
       // App move: build the commit the app ran before the move, never the branch head (per-deploy; the app row is untouched).
       const moveBuild = this.moveBuildOverride(dep, app);
       if (moveBuild) {
@@ -2453,7 +2617,11 @@ export class ApplicationsService {
       // Separate build server: build + push the image on it, then have the deploy server PULL
       // + run it (via registryPull). Registry is mandatory (the deploy server never builds).
       let buildLog = "";
-      if (!isCompose && app.buildServerId) {
+      if (!isCompose && app.buildServerId && app.buildServerId !== app.serverId && !spec.registryPush) {
+        // A build server without a registry: build there, carry the image to the run server through the hub (as an app move
+        // does), and deploy it there as a pre-built image. The run server never builds.
+        buildLog = await this.buildAndCarry(app, spec, dep, noCache);
+      } else if (!isCompose && app.buildServerId) {
         if (!spec.registryPush) {
           throw new Error("a build server is set but no registry is configured — assign a registry to deploy");
         }
@@ -2649,6 +2817,8 @@ export class ApplicationsService {
           imageDigest: ok && !isCompose ? parseImageDigest(combinedOutput) : null,
           commitSha: cc?.sha ?? null,
           commitMessage: cc?.message ?? null,
+          // what the build guard measured (live stream: the agent's own result keeps only the head of a long build): sizes the next build
+          ...this.buildMarksData(app.id, combinedOutput),
           ...this.finishStamp(dep),
         },
       });
@@ -2762,8 +2932,9 @@ export class ApplicationsService {
       this.activeDeployCommands.delete(dep.id);
       this.cancelRequested.delete(dep.id);
       // Whatever happened (success, failure, or the early swarm return), start the next queued deploy for
-      // this app. The row is already terminal here, so claimNext's RUNNING-count check won't see this one.
-      void this.drain(app.id);
+      // this app. The row is already terminal here, so claimNext's RUNNING-count check won't see this one. Its build slot is
+      // free too: other apps waiting on the same build host are driven next.
+      void this.drainAfter(app.id);
     }
     await this.audit.log({ actor, action: "app.deploy", target: app.id });
     return this.prisma.deployment.findUnique({ where: { id: dep.id } });
@@ -2802,7 +2973,7 @@ export class ApplicationsService {
       this.deployLogs.finish(app.id, { status: "FAILED", exitCode: result.exitCode, deploymentId: dep.id });
       if (tagsToReap.length) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)), "cleanup").catch(() => undefined);
       await this.audit.log({ actor: dep.requestedBy ?? "system", action: "app.deploy.cancel", target: app.id });
-      void this.drain(app.id);
+      void this.drainAfter(app.id);
       return;
     }
     const { ok, rolledBack } = decideDeployOutcome(result.exitCode, plan);
@@ -2840,7 +3011,7 @@ export class ApplicationsService {
     if (ok && !plan.isCompose && !plan.swarm) void this.pruneImages(app).catch(() => undefined);
     else if (tagsToReap.length) await this.agentWs.sendCommand(app.serverId, buildImageRemoveScriptForTags(app.id, tagsToReap, await this.ownedVersionsFor(app, tagsToReap)), "cleanup").catch(() => undefined);
     await this.audit.log({ actor: dep.requestedBy ?? "system", action: "app.deploy", target: app.id });
-    void this.drain(app.id);
+    void this.drainAfter(app.id);
   }
 
   /**
@@ -2859,7 +3030,7 @@ export class ApplicationsService {
     this.cancelRequested.delete(dep.id);
     this.logger.warn(`deploy ${dep.id} (app ${dep.appId}) settled as interrupted: ${detail}`);
     this.deployLogs.finish(dep.appId, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
-    void this.drain(dep.appId);
+    void this.drainAfter(dep.appId);
     return true;
   }
 
@@ -5058,12 +5229,11 @@ export class ApplicationsService {
         if (!bs || bs.teamId !== app.teamId) {
           throw new BadRequestException("build server not found in this team");
         }
-        // A build server hands the image to the deploy server via a registry → it's mandatory.
+        // With a registry the build server pushes and the deploy server pulls (push is implied). Without one the hub carries the
+        // built image to the deploy server itself (buildAndCarry); a compose app has no single image to carry, so it still needs one.
         const effectiveRegistry = cfg.registryId !== undefined ? cfg.registryId : app.registryId;
-        if (!effectiveRegistry) {
-          throw new BadRequestException("a build server requires a registry to hand the built image to the deploy server");
-        }
-        data.pushToRegistry = true; // implied — the deploy server can only pull a pushed image
+        if (effectiveRegistry) data.pushToRegistry = true;
+        else if (app.source === "COMPOSE") throw new BadRequestException("a build server for a compose app requires a registry to hand the built images to the deploy server");
       }
       data.buildServerId = cfg.buildServerId;
     }
@@ -5071,7 +5241,7 @@ export class ApplicationsService {
     // :<deploymentId> tag is always pushed regardless). undefined = untouched, null = clear.
     const effRegistry = cfg.registryId !== undefined ? cfg.registryId : app.registryId;
     const effBuildServer = cfg.buildServerId !== undefined ? cfg.buildServerId : app.buildServerId;
-    const effPush = (cfg.pushToRegistry ?? app.pushToRegistry) || !!effBuildServer;
+    const effPush = (cfg.pushToRegistry ?? app.pushToRegistry) || (!!effBuildServer && !!effRegistry);
     const pushReady = !!effRegistry && effPush;
     const settingName = cfg.pushImageName != null;
     const settingTag = cfg.pushImageTag != null;

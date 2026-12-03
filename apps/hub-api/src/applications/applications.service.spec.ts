@@ -119,6 +119,10 @@ function make(
       findMany: jest.fn().mockResolvedValue([]),
       ...(prisma as { server?: object }).server,
     },
+    // claimNext's build-slot gate reads the app: a test that stubs no application.findUnique gets "no app" (never held back).
+    ...((prisma as { application?: object }).application
+      ? { application: { findUnique: jest.fn().mockResolvedValue(null), ...(prisma as { application?: object }).application } }
+      : {}),
     // App-move guards (assertNoActiveMove / claimNext / list): default to "no live move" so every existing test is unchanged.
     appMove: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -1093,6 +1097,200 @@ describe("ApplicationsService", () => {
     );
   });
 
+  describe("build server without a registry (build there, carry the image)", () => {
+    const ID = "sha256:" + "a".repeat(64);
+    function carryWorld(opts: { buildExit?: number; carryFails?: boolean; noCommit?: boolean } = {}) {
+      const sent: { server: string; script: string }[] = [];
+      const sendCommand = jest.fn(async (server: string, script: string) => {
+        sent.push({ server, script });
+        if (script.includes("TUGRA_BUILT_ID")) return { exitCode: 0, output: `TUGRA_BUILT_ID ${ID}\n` };
+        if (script.includes("docker build")) return { exitCode: opts.buildExit ?? 0, output: opts.noCommit ? "built\n" : "TUGRA_COMMIT=abcdef1234567\nTUGRA_COMMIT_MSG_B64=Zml4\n" };
+        return { exitCode: 0, output: "" };
+      });
+      const svc = make({} as PrismaService, {} as TeamAccessService, { sendCommand, isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer);
+      const ensureOnTarget = jest.fn(async () => {
+        if (opts.carryFails) throw new (jest.requireActual("../image-carry/image-carry.service").ImageCarryError)("no_space", "the target server has less free disk space");
+        return { transferred: true, imageId: ID, sizeBytes: 300 * 1024 ** 2 };
+      });
+      (svc as unknown as { moduleRef: { get: () => unknown } }).moduleRef = { get: () => ({ ensureOnTarget }) };
+      const app = { id: "app1", source: "GIT", serverId: "s1", buildServerId: "b1", timeoutSec: null } as unknown as import("@prisma/client").Application;
+      const spec = { id: "app1", name: "web", source: "GIT", gitUrl: "https://g/x.git", gitBranch: "main", buildType: "DOCKERFILE", env: {}, port: 3000 } as unknown as import("../deploy/deploy-script").AppSpec;
+      const dep = { id: "dep1" } as unknown as import("@prisma/client").Deployment;
+      const run = () => (svc as unknown as { buildAndCarry: (a: unknown, s: unknown, d: unknown, n: boolean) => Promise<string> }).buildAndCarry(app, spec, dep, false);
+      return { run, sent, ensureOnTarget, spec };
+    }
+
+    it("builds on the build server, carries the identical image and deploys it as a pre-built image", async () => {
+      const w = carryWorld();
+      await w.run();
+      expect(w.sent[0]).toMatchObject({ server: "b1" });
+      expect(w.sent[0].script).toContain("docker build");
+      expect(w.sent[0].script).toContain("tugra_app1:carry-dep1");
+      expect(w.ensureOnTarget).toHaveBeenCalledWith(expect.objectContaining({ moveId: "dep1", srcServerId: "b1", dstServerId: "s1", ref: expect.stringContaining("tugra-exact") }));
+      const adopt = w.sent.find((c) => c.server === "s1");
+      expect(adopt?.script).toContain("tugra_app1:carry-dep1");
+      expect(w.sent.filter((c) => c.server === "s1").every((c) => !c.script.includes("docker build"))).toBe(true); // the run server never builds
+      expect(w.spec.prebuilt).toEqual({ version: "carry-dep1", sha: "abcdef1234567", message: "fix" });
+      expect(w.sent[w.sent.length - 1]).toMatchObject({ server: "b1" }); // the build server's tags are dropped last
+    });
+
+    it("fails the deploy without touching the run server when the build fails", async () => {
+      const w = carryWorld({ buildExit: 1 });
+      await expect(w.run()).rejects.toThrow(/image build failed on the build server/);
+      expect(w.sent.some((c) => c.server === "s1")).toBe(false);
+      expect(w.ensureOnTarget).not.toHaveBeenCalled();
+    });
+
+    it("says why when the carry fails, and still tidies the build server", async () => {
+      const w = carryWorld({ carryFails: true });
+      await expect(w.run()).rejects.toThrow(/carrying the built image failed: the target server has less free disk space/);
+      expect(w.sent.some((c) => c.server === "s1")).toBe(false);
+      expect(w.sent[w.sent.length - 1].server).toBe("b1");
+    });
+
+    it("refuses to deploy a carried image whose commit the build did not report", async () => {
+      const w = carryWorld({ noCommit: true });
+      await expect(w.run()).rejects.toThrow(/did not report the built commit/);
+    });
+  });
+
+  describe("build admission (by free memory, one build at a time when unsure)", () => {
+    const GIB = 1024 ** 3;
+    const F24 = Math.round(2.4 * GIB);
+    // claimNext against one QUEUED row of app a1 (GIT, on s1). `busy` = the RUNNING builds already on s1, each with `peak` measured.
+    function slotWorld(opts: { busy: number; free?: number | null; peak?: number | null; max?: number | null; kind?: string; key?: string | null; app?: Record<string, unknown>; waitReason?: unknown }) {
+      const queued = { id: "d1", appId: "a1", status: "QUEUED", kind: opts.kind ?? "DEPLOY", idempotencyKey: opts.key ?? null, createdAt: new Date(), waitReason: opts.waitReason ?? null };
+      const findMany = jest.fn(async (args: { where: { status?: string; buildPeakBytes?: unknown } }) => {
+        if (args.where.status === "RUNNING") return Array.from({ length: opts.busy }, (_, n) => ({ appId: `r${n}` }));
+        if (args.where.buildPeakBytes) return opts.peak ? [{ buildPeakBytes: BigInt(opts.peak) }] : [];
+        return [];
+      });
+      const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      const queryRaw = jest.fn().mockResolvedValue([]);
+      const free = opts.free === undefined ? 1 * GIB : opts.free;
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ id: "a1", source: "GIT", gitUrl: "https://g/x.git", serverId: "s1", buildServerId: null, clusterId: null, ...opts.app }) },
+        server: { findUnique: jest.fn().mockResolvedValue({ maxConcurrentBuilds: opts.max ?? null }) },
+        metric: { findFirst: jest.fn().mockResolvedValue(free === null ? null : { ts: new Date(), memUsed: BigInt(16 * GIB - free), memTotal: BigInt(16 * GIB) }) },
+        deployment: { count: jest.fn().mockResolvedValue(0), findMany, updateMany, findFirst: jest.fn().mockResolvedValue(queued), findUnique: jest.fn().mockResolvedValue({ ...queued, status: "RUNNING" }) },
+        $queryRaw: queryRaw,
+      } as unknown as PrismaService;
+      const svc = make(prisma, {} as TeamAccessService, { isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer);
+      const claim = () => (svc as unknown as { claimNext: (id: string) => Promise<unknown> }).claimNext("a1");
+      const claimed = () => updateMany.mock.calls.some((c) => (c[0] as { data: { status?: string } }).data.status === "RUNNING");
+      const waitWritten = () => updateMany.mock.calls.map((c) => (c[0] as { data: { waitReason?: unknown } }).data.waitReason).find((w) => w && typeof w === "object" && "code" in (w as object));
+      return { claim, claimed, waitWritten, updateMany, findMany, queryRaw };
+    }
+
+    it("starts the first build on a server whatever its memory", async () => {
+      const w = slotWorld({ busy: 0, free: Math.round(0.5 * GIB) });
+      expect(await w.claim()).toMatchObject({ id: "d1", status: "RUNNING" });
+    });
+
+    it("holds a second Nuxt build on a 4 GB server and says why on the queued row", async () => {
+      const w = slotWorld({ busy: 1, free: F24 });
+      expect(await w.claim()).toBeNull();
+      expect(w.claimed()).toBe(false);
+      expect(w.waitWritten()).toEqual({ code: "ram", needBytes: 3 * GIB, freeBytes: F24, running: 1, limit: null });
+    });
+
+    it("admits a second build when both fit by their measured peaks", async () => {
+      const w = slotWorld({ busy: 1, free: 4 * GIB, peak: 1 * GIB }); // 2 × 1.25 GiB + 0.5 GiB headroom ≤ 4 GiB
+      expect(await w.claim()).not.toBeNull();
+    });
+
+    it("waits when the server's memory reading is missing or stale", async () => {
+      const w = slotWorld({ busy: 1, free: null });
+      expect(await w.claim()).toBeNull();
+      expect(w.waitWritten()).toMatchObject({ code: "unknown" });
+    });
+
+    it("never goes over the operator's limit", async () => {
+      const w = slotWorld({ busy: 1, free: 60 * GIB, peak: GIB, max: 1 });
+      expect(await w.claim()).toBeNull();
+      expect(w.waitWritten()).toMatchObject({ code: "cap", limit: 1 });
+    });
+
+    it("does not rewrite an unchanged wait reason on every re-drive", async () => {
+      const reason = { code: "ram", needBytes: 3 * GIB, freeBytes: F24, running: 1, limit: null };
+      const w = slotWorld({ busy: 1, free: F24, waitReason: reason });
+      expect(await w.claim()).toBeNull();
+      expect(w.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("clears the wait reason when the build finally starts", async () => {
+      const w = slotWorld({ busy: 0, waitReason: { code: "ram", needBytes: 1, freeBytes: 0, running: 1, limit: null } });
+      await w.claim();
+      const data = (w.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+      expect(data.status).toBe("RUNNING");
+      expect("waitReason" in data).toBe(true);
+    });
+
+    it("locks the build host's row so two apps can never be admitted on the same free memory", async () => {
+      const w = slotWorld({ busy: 0 });
+      await w.claim();
+      const sql = w.queryRaw.mock.calls.map((c) => (c[0] as string[]).join("?"));
+      expect(sql.some((q) => q.includes(`FROM "Server"`) && q.includes("FOR UPDATE"))).toBe(true);
+    });
+
+    it("never holds back a rollback, an app move's deploy or an image app", async () => {
+      expect(await slotWorld({ busy: 5, free: 0, kind: "ROLLBACK" }).claim()).not.toBeNull();
+      expect(await slotWorld({ busy: 5, free: 0, key: "move:m1" }).claim()).not.toBeNull();
+      expect(await slotWorld({ busy: 5, free: 0, app: { source: "IMAGE", gitUrl: null } }).claim()).not.toBeNull();
+    });
+
+    it("counts builds on the app's build server when it has one", async () => {
+      const w = slotWorld({ busy: 1, free: 1 * GIB, app: { buildServerId: "b1" } });
+      expect(await w.claim()).toBeNull();
+      const where = (w.findMany.mock.calls.find((c) => (c[0] as { where: { status?: string } }).where.status === "RUNNING")![0] as { where: { application: { AND: unknown[] } } }).where;
+      expect(where.application.AND).toContainEqual({ OR: [{ buildServerId: "b1" }, { buildServerId: null, serverId: "b1" }] });
+    });
+
+    it("re-checks every host that has a build waiting for memory", async () => {
+      const findMany = jest.fn().mockResolvedValue([
+        { application: { source: "GIT", gitUrl: "x", serverId: "s1", buildServerId: null, clusterId: null } },
+        { application: { source: "GIT", gitUrl: "x", serverId: "s2", buildServerId: "b1", clusterId: null } },
+        { application: { source: "GIT", gitUrl: "x", serverId: "s1", buildServerId: null, clusterId: null } },
+      ]);
+      const prisma = { deployment: { findMany } } as unknown as PrismaService;
+      const svc = make(prisma, {} as TeamAccessService, { isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer);
+      const redrive = jest.spyOn(svc as unknown as { redriveBuildHost: (h: string) => Promise<void> }, "redriveBuildHost").mockResolvedValue(undefined);
+      expect(await svc.redriveWaitingBuilds()).toBe(2);
+      expect(redrive.mock.calls.map((c) => c[0]).sort()).toEqual(["b1", "s1"]);
+      expect(findMany.mock.calls[0][0].where.status).toBe("QUEUED");
+    });
+
+    it("after a build ends, drives the apps waiting on the same host, oldest first", async () => {
+      const findMany = jest.fn().mockResolvedValue([
+        { appId: "a2", application: { serverId: "s1", buildServerId: null } },
+        { appId: "a1", application: { serverId: "s1", buildServerId: null } },
+        { appId: "a3", application: { serverId: "s1", buildServerId: null } },
+        { appId: "a2", application: { serverId: "s1", buildServerId: null } },
+      ]);
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ source: "GIT", gitUrl: "x", serverId: "s1", buildServerId: null, clusterId: null }) },
+        deployment: { findMany },
+      } as unknown as PrismaService;
+      const svc = make(prisma, {} as TeamAccessService, { isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer);
+      const drain = jest.spyOn(svc as unknown as { drain: (id: string) => Promise<void> }, "drain").mockResolvedValue(undefined);
+      await (svc as unknown as { drainAfter: (id: string) => Promise<void> }).drainAfter("a1");
+      expect(drain.mock.calls.map((c) => c[0])).toEqual(["a1", "a2", "a3"]);
+      expect(findMany.mock.calls[0][0]).toMatchObject({ where: { status: "QUEUED" }, orderBy: { createdAt: "asc" } });
+    });
+
+    it("drives nobody else after a deploy of an app that builds nothing", async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ source: "IMAGE", gitUrl: null, serverId: "s1", buildServerId: null, clusterId: null }) },
+        deployment: { findMany },
+      } as unknown as PrismaService;
+      const svc = make(prisma, {} as TeamAccessService, { isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer);
+      jest.spyOn(svc as unknown as { drain: (id: string) => Promise<void> }, "drain").mockResolvedValue(undefined);
+      await (svc as unknown as { drainAfter: (id: string) => Promise<void> }).drainAfter("a1");
+      expect(findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe("redriveQueuedForServer (re-drive QUEUED deploys on agent reconnect)", () => {
     it("drains once per DISTINCT app that has a QUEUED deploy on the reconnecting server (reuses claimNext)", async () => {
       const prisma = {
@@ -1192,6 +1390,8 @@ describe("ApplicationsService", () => {
       // leaves a QUEUED row legitimately waiting BEHIND a RUNNING deploy untouched
       expect(arg.where.application).toEqual({ deployments: { none: { status: "RUNNING" } } });
       expect(arg.data).toEqual({ status: "CANCELLED", exitCode: -1, logs: expect.stringMatching(/reconnect/i) });
+      // a build waiting for free memory is not stranded: it is re-driven every 30 s, never swept as "agent gone"
+      expect(arg.where.waitReason).toEqual({ equals: Prisma.DbNull });
     });
 
     it("never targets a RUNNING/SUCCESS/FAILED row (status filter is exactly QUEUED)", async () => {
@@ -2431,15 +2631,27 @@ describe("ApplicationsService", () => {
     expect("postCutoverSoakSec" in update.mock.calls[2][0].data).toBe(false);
   });
 
-  it("setBuildConfig rejects a build server with no registry configured", async () => {
-    const noRegApp = { ...app, registryId: null };
+  it("setBuildConfig takes a build server with no registry (the hub carries the image) and does not turn push on", async () => {
+    const noRegApp = { ...app, registryId: null, pushToRegistry: false };
+    const update = jest.fn().mockResolvedValue({});
     const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(noRegApp), update: jest.fn() },
+      application: { findUnique: jest.fn().mockResolvedValue(noRegApp), update },
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, {} as AgentWsServer).setBuildConfig("u1", "app1", { buildServerId: "s1" });
+    expect(update.mock.calls[0][0].data).toMatchObject({ buildServerId: "s1" });
+    expect(update.mock.calls[0][0].data.pushToRegistry).toBeUndefined();
+  });
+
+  it("setBuildConfig still asks a compose app with a build server for a registry", async () => {
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", registryId: null }), update: jest.fn() },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await expect(make(prisma, access, {} as AgentWsServer).setBuildConfig("u1", "app1", { buildServerId: "s1" })).rejects.toThrow(
-      /build server requires a registry/,
+      /compose app requires a registry/,
     );
   });
 
@@ -8874,6 +9086,8 @@ describe("ApplicationsService — app move guards", () => {
           findUnique: jest.fn(async ({ where }: { where: { id: string } }) => rows.find((r) => r.id === where.id) ?? null),
         },
         appMove: { findFirst: jest.fn().mockResolvedValue(move) },
+        // the build-slot gate reads the app; an image app builds nothing, so the move rules alone decide here
+        application: { findUnique: jest.fn().mockResolvedValue({ source: "IMAGE", gitUrl: null, serverId: "s1", buildServerId: null, clusterId: null }) },
       };
       const prisma = { ...tx, $transaction: (cb: (t: unknown) => unknown) => cb(tx) } as unknown as PrismaService;
       const svc = make(prisma, okAccess(), {} as AgentWsServer);

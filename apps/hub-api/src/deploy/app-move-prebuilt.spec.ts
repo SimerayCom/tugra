@@ -12,9 +12,10 @@ const gate = { retries: 1, intervalSec: 1, startPeriodSec: 0 };
 describe("AppSpec.prebuilt (an app move's image built before the freeze)", () => {
   it("without it nothing changes: no inspect, no retag, the usual clone + build", () => {
     const s = buildRunScript(base, "dep1");
-    expect(s).not.toContain("docker image inspect");
+    expect(s).not.toMatch(/docker image inspect tugra_abc:(?!dep1)/); // no pre-built image looked up (only the build's own size is read)
+    expect(s).not.toContain("using the image that was built before the move");
     expect(s).toContain("git clone --depth 1");
-    expect(s).toContain("docker build -t tugra_abc:dep1");
+    expect(s).toContain("docker build $TUGRA_CGP-t tugra_abc:dep1");
   });
 
   it("every strategy retags the pre-built image instead of cloning first, and keeps the pinned build as the fallback", () => {
@@ -34,7 +35,7 @@ describe("AppSpec.prebuilt (an app move's image built before the freeze)", () =>
       expect(iElse).toBeGreaterThan(iInspect);
       expect(iClone).toBeGreaterThan(iElse);
       expect(s).toContain(`checkout '${SHA}'`);
-      expect(s.slice(iClone).search(/\nfi(\n|$)/) + iClone).toBeGreaterThan(s.indexOf("docker build -t tugra_abc:dep1"));
+      expect(s.slice(iClone).search(/\nfi(\n|$)/) + iClone).toBeGreaterThan(s.indexOf("docker build $TUGRA_CGP-t tugra_abc:dep1"));
       expect(name).toBeTruthy();
     }
   });

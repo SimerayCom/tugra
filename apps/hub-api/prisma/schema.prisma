@@ -443,6 +443,7 @@ model Server {
   cleanupIntervalHours     Int?
   cleanupCron              String? // optional 5-field cron; when set, overrides cleanupIntervalHours
   cleanupThresholdPct      Int? // disk usage % at/above which a cleanup ALSO runs (extra trigger on top of the schedule, at most hourly)
+  maxConcurrentBuilds      Int? // image builds this server runs at once; null = automatic (one per 6 GiB of RAM, 1..4). Extra builds wait QUEUED
   cleanupExplicit          Boolean                   @default(false) // true once an operator saved a cleanup config (UI/API/bulk): the default-on backfill never overrides an explicit choice
   description              String? // free-text operator note shown on the server page
   timezone                 String? // IANA tz (e.g. Europe/Istanbul); applied to the cleanup cron schedule
@@ -1997,6 +1998,9 @@ model Deployment {
   ownerId        String? // hub process (bootId) currently driving this RUNNING row; NULL = released, awaiting adoption
   heartbeatAt    DateTime? // last owner heartbeat (10s) — multi-hub expiry signal (not used for decisions on a single hub)
   phase          String? // "CLAIMED" (pre-dispatch) | "PREPARING" (swarm only: build/inspect running, nothing live touched yet — a hub restart safely re-queues it) | "DISPATCHED" (main deploy command on the agent) | "RECOVERING" (owner lost; adopt on reconnect)
+  buildPeakBytes Float?  // peak memory of this deploy's image build (its own cgroup's memory.peak); sizes the next build of the app
+  imageBytes     Float?  // size of the image this deploy built; sizes the disk the next build needs
+  waitReason     Json? // QUEUED only: why it waits for a build (build-slots.ts BuildWait: ram | cap | unknown, needBytes, freeBytes); null once claimed
   agentReqId     String? // reqId of the durable main deploy command (= what the agent journaled); set only for cmd_journal_v1 agents
   agentServerId  String? // server the command was sent to (adoption is gated on THAT agent reconnecting)
   deadlineAt     DateTime? // dispatch + agent timeout + soak + slack: past it an unrecovered row settles as interrupted

@@ -22,7 +22,21 @@ interface DeployStream {
   done: boolean;
   doneEvent?: Extract<DeployLogEvent, { type: "done" }>;
   cleanupTimer?: NodeJS.Timeout;
+  /** The unfinished last line of the stream so far (markers can be split across chunks). */
+  tail: string;
+  /** The build guard's measurements (build-cap.ts), from the LAST marker line seen in the live stream: the agent's own result keeps
+   *  only the head of a long build's output, the stream has all of it. */
+  marks: DeployBuildMarks;
 }
+
+/** What the build guard measured during a deploy (null = not seen). */
+export interface DeployBuildMarks {
+  buildPeakBytes: number | null;
+  imageBytes: number | null;
+}
+
+const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
+const TAIL_MAX = 256;
 
 /**
  * In-memory pub/sub for live deployment logs, keyed by appId (one active deploy
@@ -44,13 +58,36 @@ export class DeployLogHub {
       capped: false,
       subject: new Subject<DeployLogEvent>(),
       done: false,
+      tail: "",
+      marks: { buildPeakBytes: null, imageBytes: null },
     });
+  }
+
+  /** The build guard's measurements seen so far in an app's live deploy stream. */
+  marks(appId: string): DeployBuildMarks {
+    const s = this.streams.get(appId);
+    return s ? { ...s.marks } : { buildPeakBytes: null, imageBytes: null };
+  }
+
+  private tap(s: DeployStream, chunk: string): void {
+    const lines = (s.tail + chunk).split("\n");
+    const rest = lines.pop() ?? "";
+    s.tail = rest.length > TAIL_MAX ? "" : rest; // a marker line is short; anything longer is build output
+    for (const line of lines) {
+      const m = MARK_RE.exec(line.replace(/\r$/, ""));
+      if (!m) continue;
+      const n = Number(m[2]);
+      if (!Number.isSafeInteger(n) || n <= 0) continue;
+      if (m[1] === "BUILD_PEAK") s.marks.buildPeakBytes = n;
+      else s.marks.imageBytes = n;
+    }
   }
 
   /** Append a live chunk: buffered (capped) for replay + emitted live (uncapped). */
   push(appId: string, chunk: string): void {
     const s = this.streams.get(appId);
     if (!s || s.done) return;
+    this.tap(s, chunk);
     if (s.bufferBytes < MAX_BUFFER) {
       const room = MAX_BUFFER - s.bufferBytes;
       if (chunk.length <= room) {

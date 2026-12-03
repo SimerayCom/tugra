@@ -347,6 +347,7 @@ export default function ServerDetailPage() {
           {server.canWrite && <CapabilitiesCard id={id} server={server} />}
           {server.canWrite && <ServerDetailsCard id={id} server={server} />}
           {server.canWrite && <ServerTeamCard id={id} server={server} />}
+          {server.canWrite && <BuildSlotsCard id={id} server={server} />}
           {server.canWrite && <CleanupCard id={id} server={server} />}
           {server.canWrite && <div id="server-discover" style={{ scrollMarginTop: 72 }}><DiscoverAdoptCard id={id} autoScan={adoptScan} teamId={server.teamId} server={server} /></div>}
           {server.canWrite && <DeleteServerCard id={id} server={server} />}
@@ -1046,6 +1047,36 @@ function ServerDetailsCard({ id, server }: { id: string; server: ServerView }) {
         <Btn onClick={() => save.mutate()} disabled={save.isPending}>{t("servers.save")}</Btn>
       </div>
       <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.timezoneHint")}</p>
+    </SectionCard>
+  );
+}
+
+function BuildSlotsCard({ id, server }: { id: string; server: ServerView }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const [value, setValue] = useState(server.maxConcurrentBuilds == null ? "auto" : String(server.maxConcurrentBuilds));
+  useEffect(() => {
+    setValue(server.maxConcurrentBuilds == null ? "auto" : String(server.maxConcurrentBuilds));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [server.id, server.maxConcurrentBuilds]);
+  const save = useMutation({
+    mutationFn: () => api.setServerBuildSlots(id, value === "auto" ? null : Number(value)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["server", id] }),
+    meta: { successMessage: t("servers.saved") },
+  });
+  const current = server.maxConcurrentBuilds == null ? "auto" : String(server.maxConcurrentBuilds);
+  return (
+    <SectionCard title={t("servers.buildsTitle")}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <select value={value} onChange={(e) => setValue(e.target.value)} aria-label={t("servers.buildsLabel")} style={{ ...cleanupField, minWidth: 160 }}>
+          <option value="auto">{t("servers.buildsAuto")}</option>
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <option key={n} value={String(n)}>{t("servers.buildsInForce", { n })}</option>
+          ))}
+        </select>
+        <Btn onClick={() => save.mutate()} disabled={save.isPending || value === current}>{t("servers.save")}</Btn>
+      </div>
+      <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "6px 0 0" }}>{t("servers.buildsHint")}</p>
     </SectionCard>
   );
 }

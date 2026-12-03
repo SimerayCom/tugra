@@ -31,6 +31,7 @@ const s = (id: string, canWrite: boolean): ServerView => ({
   cleanupIntervalHours: null,
   cleanupCron: null,
   cleanupThresholdPct: null,
+  maxConcurrentBuilds: null,
   cleanupVolumes: false,
   description: null,
   timezone: null,

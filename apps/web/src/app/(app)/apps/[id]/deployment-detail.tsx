@@ -1,5 +1,6 @@
 "use client";
 
+import { BuildWaitNote } from "../../../../components/build-wait-note";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowDown, ExternalLink, Lock } from "lucide-react";
 import { useToast } from "../../../../components/toast";
@@ -111,6 +112,7 @@ export function DeploymentDetailView({
       : []),
     ...(d.exitCode != null ? [{ label: t("apps.exitLabel"), node: <span className="mono">{d.exitCode}</span> }] : []),
     ...(d.noCache ? [{ label: t("apps.noCacheLabel"), node: t("apps.noCacheOff") }] : []),
+    ...(d.buildPeakBytes ? [{ label: t("apps.depBuildPeak"), node: <span className="mono">{t("apps.depBuildPeakValue", { gb: (d.buildPeakBytes / 1024 ** 3).toFixed(1) })}</span> }] : []),
   ];
 
   const stepLabel = (k: string) => t(`apps.dep${k.charAt(0).toUpperCase()}${k.slice(1)}`);
@@ -125,6 +127,7 @@ export function DeploymentDetailView({
         {d.kind && d.kind !== "DEPLOY" && <span style={{ fontSize: 11, fontWeight: 700, color: "var(--c-tx3)", textTransform: "uppercase", letterSpacing: "0.04em" }}>{t(`apps.kind_${d.kind}`)}</span>}
         {d.rollout && <span style={chip(rolloutColor(d.rollout))}>{ROLLOUT_KNOWN.has(d.rollout) ? t(`apps.rollout_${d.rollout}`) : d.rollout}</span>}
         {d.isCurrent && <span style={chip("var(--c-g)")}>{t("apps.depCurrentVersion")}</span>}
+        {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} />}
         <span style={{ flex: 1 }} />
         {d.cancellable && app.canWrite && (
           <Btn variant="ghost" onClick={onCancel} disabled={pending.cancel} style={{ color: "var(--c-r)" }}>{t("apps.depCancelRunning")}</Btn>

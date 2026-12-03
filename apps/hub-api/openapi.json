@@ -4709,6 +4709,10 @@
                       "cleanupVolumes": {
                         "type": "boolean"
                       },
+                      "maxConcurrentBuilds": {
+                        "nullable": true,
+                        "type": "integer"
+                      },
                       "description": {
                         "nullable": true,
                         "type": "string"
@@ -4813,6 +4817,7 @@
                       "cleanupCron",
                       "cleanupThresholdPct",
                       "cleanupVolumes",
+                      "maxConcurrentBuilds",
                       "description",
                       "timezone",
                       "lastCleanupAt",
@@ -5128,6 +5133,10 @@
                     "cleanupVolumes": {
                       "type": "boolean"
                     },
+                    "maxConcurrentBuilds": {
+                      "nullable": true,
+                      "type": "integer"
+                    },
                     "description": {
                       "nullable": true,
                       "type": "string"
@@ -5232,6 +5241,7 @@
                     "cleanupCron",
                     "cleanupThresholdPct",
                     "cleanupVolumes",
+                    "maxConcurrentBuilds",
                     "description",
                     "timezone",
                     "lastCleanupAt",
@@ -6664,6 +6674,116 @@
                     "maxLength": 64
                   }
                 },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/builds": {
+      "put": {
+        "operationId": "ServersController_setBuildSlots",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "maxConcurrentBuilds": {
+                    "nullable": true,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8
+                  }
+                },
+                "required": [
+                  "maxConcurrentBuilds"
+                ],
                 "additionalProperties": false
               }
             }
@@ -21327,6 +21447,50 @@
                       },
                       "hasLogs": {
                         "type": "boolean"
+                      },
+                      "buildPeakBytes": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "imageBytes": {
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "waitReason": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "ram",
+                              "cap",
+                              "unknown"
+                            ]
+                          },
+                          "needBytes": {
+                            "type": "number"
+                          },
+                          "freeBytes": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "running": {
+                            "type": "number"
+                          },
+                          "limit": {
+                            "nullable": true,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "needBytes",
+                          "freeBytes",
+                          "running",
+                          "limit"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -21353,7 +21517,10 @@
                       "rollbackPredatesMove",
                       "runServerId",
                       "rollout",
-                      "hasLogs"
+                      "hasLogs",
+                      "buildPeakBytes",
+                      "imageBytes",
+                      "waitReason"
                     ],
                     "additionalProperties": false
                   }
@@ -22867,6 +23034,50 @@
                     "hasLogs": {
                       "type": "boolean"
                     },
+                    "buildPeakBytes": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "imageBytes": {
+                      "nullable": true,
+                      "type": "number"
+                    },
+                    "waitReason": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ram",
+                            "cap",
+                            "unknown"
+                          ]
+                        },
+                        "needBytes": {
+                          "type": "number"
+                        },
+                        "freeBytes": {
+                          "nullable": true,
+                          "type": "number"
+                        },
+                        "running": {
+                          "type": "number"
+                        },
+                        "limit": {
+                          "nullable": true,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "needBytes",
+                        "freeBytes",
+                        "running",
+                        "limit"
+                      ],
+                      "additionalProperties": false
+                    },
                     "diffBase": {
                       "nullable": true,
                       "type": "object",
@@ -22957,6 +23168,9 @@
                     "runServerId",
                     "rollout",
                     "hasLogs",
+                    "buildPeakBytes",
+                    "imageBytes",
+                    "waitReason",
                     "diffBase",
                     "isCurrent",
                     "cancellable",

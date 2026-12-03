@@ -36,6 +36,7 @@ const s = (
   cleanupIntervalHours: null,
   cleanupCron: null,
   cleanupThresholdPct: null,
+  maxConcurrentBuilds: null,
   cleanupVolumes: false,
   description: null,
   timezone: null,

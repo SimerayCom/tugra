@@ -32,7 +32,7 @@ const server = (o: Partial<ServerView> = {}): ServerView =>
     publicIpv6: null, ipSource: "observed", wildcardDomain: null, magicSuffix: null, certMode: "http", dnsProvider: null,
     customCertResolver: null, hasDnsCreds: false, os: null, osVersion: null, arch: null, kernel: null, agentVersion: "0.1.0",
     cpuCores: null, memTotalBytes: null, uptimeSeconds: null, cleanupEnabled: false, cleanupIntervalHours: null, cleanupCron: null,
-    cleanupThresholdPct: null, cleanupVolumes: false, description: null, timezone: null, lastCleanupAt: null, lastSeenAt: null,
+    cleanupThresholdPct: null, maxConcurrentBuilds: null, cleanupVolumes: false, description: null, timezone: null, lastCleanupAt: null, lastSeenAt: null,
     createdAt: "", seal: null, tags: [], capabilities: [], isLocal: false, proxyBind: "public", trafficAnalytics: false, provider: null,
     providerServerId: null, providerManualLink: false, canWrite: true, canOps: true, ...o,
   }) as unknown as ServerView;
@@ -109,6 +109,27 @@ describe("server detail feedback", () => {
       return el;
     })) as HTMLElement;
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(toasts).toContainEqual({ message: "Saved", type: "success" }));
+  });
+
+  it("the Builds card shows the automatic count and saves a fixed number", async () => {
+    nav.tab = "maintenance";
+    const calls: unknown[][] = [];
+    stubs.fns.getServer = async () => server();
+    stubs.fns.setServerBuildSlots = async (...a: unknown[]) => {
+      calls.push(a);
+      return { ok: true };
+    };
+    mount();
+    const select = (await screen.findByLabelText("Builds at once")) as HTMLSelectElement;
+    expect(select.value).toBe("auto");
+    expect(within(select).getByRole("option", { name: "Automatic (by free memory)" })).toBeInTheDocument();
+    const card = select.closest("section") ?? select.parentElement!.parentElement!;
+    const save = within(card as HTMLElement).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled(); // nothing changed yet
+    fireEvent.change(select, { target: { value: "2" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(calls).toEqual([["s1", 2]]));
     await waitFor(() => expect(toasts).toContainEqual({ message: "Saved", type: "success" }));
   });
 

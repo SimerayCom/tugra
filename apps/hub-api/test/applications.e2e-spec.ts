@@ -286,11 +286,11 @@ describe("Applications / deploy (e2e)", () => {
     commands.length = 0;
     await request(app.getHttpServer()).post(`/apps/${appRes.body.id}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
     // Fire-and-forget deploy → poll for the build step rather than a fixed sleep (which raced on CI).
-    await waitForCommand(commands, "docker build -t");
+    await waitForCommand(commands, "docker build $TUGRA_CGP-t");
     const all = commands.join("\n");
     expect(all).toContain("git clone");
     expect(all).toContain("Dockerfile.tugra");
-    expect(all).toContain("docker build -t");
+    expect(all).toContain("docker build $TUGRA_CGP-t");
     expect(all).not.toContain("nixpacks");
   });
 

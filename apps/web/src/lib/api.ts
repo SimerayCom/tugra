@@ -2337,6 +2337,10 @@ export const api = {
   setServerDetails(id: string, body: { description?: string | null; timezone?: string | null }) {
     return apiFetch<{ ok: true }>(`/servers/${id}/details`, { method: "PUT", body: JSON.stringify(body) });
   },
+  /** How many image builds the server runs at once (null = automatic, by RAM). */
+  setServerBuildSlots(id: string, maxConcurrentBuilds: number | null) {
+    return apiFetch<{ ok: true }>(`/servers/${id}/builds`, { method: "PUT", body: JSON.stringify({ maxConcurrentBuilds }) });
+  },
   // Move a server to another team. The teams it may go to, a dry run (blockers + links that get dropped), the move
   // itself (409 `server_transfer_blocked` when resources of the old team are still on it) and the bulk form (one
   // result per server) that the Servers list calls.

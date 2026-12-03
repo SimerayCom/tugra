@@ -544,7 +544,7 @@ describe("pre/post-deploy hooks (feature C)", () => {
     // failure aborts with exit 1 (never 3, the auto-rollback code).
     expect(s).toContain('else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi');
     // ordering: pre-deploy comes before the container is removed/started.
-    expect(s.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(s.indexOf("docker rm -f"));
+    expect(s.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(s.indexOf("docker rm -f tugra_"));
   });
 
   it("shell-quotes a pre-deploy command so it cannot break out of the deploy sh -c", () => {
@@ -561,13 +561,13 @@ describe("pre/post-deploy hooks (feature C)", () => {
     const gate = { retries: 1, intervalSec: 1, startPeriodSec: 0 };
     const rolling = buildRollingDeployScript({ ...git, domain: "app.example.com", preDeployCommand: "migrate" }, "v1", { probe: { kind: "stableWait" }, ...gate });
     expect(rolling.indexOf("TUGRA_PREDEPLOY")).toBeGreaterThan(-1);
-    expect(rolling.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(rolling.indexOf("docker rm -f"));
+    expect(rolling.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(rolling.indexOf("docker rm -f tugra_"));
     expect(rolling.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(rolling.indexOf("set +e"));
     const recreate = buildRecreateDeployScript({ ...git, hostPort: 8080, preDeployCommand: "migrate" }, "v1", { probe: { kind: "stableWait" }, ...gate });
-    expect(recreate.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(recreate.indexOf("docker rm -f"));
+    expect(recreate.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(recreate.indexOf("docker rm -f tugra_"));
     expect(recreate.indexOf("TUGRA_PREDEPLOY")).toBeLessThan(recreate.indexOf("set +e"));
     // failure branch must exit 1 (never 3 — the hub reads 3 as auto-rollback).
-    const frag = rolling.slice(rolling.indexOf("TUGRA_PREDEPLOY: running"), rolling.indexOf("docker rm -f"));
+    const frag = rolling.slice(rolling.indexOf("TUGRA_PREDEPLOY: running"), rolling.indexOf("docker rm -f tugra_"));
     expect(frag).toContain("exit 1; fi");
     expect(frag).not.toContain("exit 3");
   });
@@ -1149,9 +1149,9 @@ describe("deploy-script", () => {
   it("force deploy (noCache) adds --no-cache to Dockerfile builds only when requested", () => {
     const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "DOCKERFILE" };
     const forced = buildRunScript(git, "v1", true, true);
-    expect(forced).toContain("docker build --no-cache -t tugra_abc:v1");
+    expect(forced).toContain("docker build $TUGRA_CGP--no-cache -t tugra_abc:v1");
     const normal = buildRunScript(git, "v1", true, false);
-    expect(normal).toContain("docker build -t tugra_abc:v1");
+    expect(normal).toContain("docker build $TUGRA_CGP-t tugra_abc:v1");
     expect(normal).not.toContain("--no-cache");
   });
 
@@ -2322,7 +2322,7 @@ describe("deploy-script", () => {
       buildType: "DOCKERFILE",
       dockerfilePath: "docker/Dockerfile",
     }, "v3");
-    expect(s).toContain("docker build -t tugra_abc:v3 -f '/etc/tugra/builds/abc/docker/Dockerfile'");
+    expect(s).toContain("docker build $TUGRA_CGP-t tugra_abc:v3 -f '/etc/tugra/builds/abc/docker/Dockerfile'");
     expect(s).not.toContain("nixpacks");
   });
 
@@ -2341,7 +2341,7 @@ describe("deploy-script", () => {
     expect(df).toContain("RUN npm run build");
     expect(df).toContain("FROM nginx:alpine");
     expect(df).toContain("COPY --from=build /app/dist /usr/share/nginx/html");
-    expect(s).toContain("docker build -t tugra_abc:v4 -f /etc/tugra/builds/abc/Dockerfile.tugra");
+    expect(s).toContain("docker build $TUGRA_CGP-t tugra_abc:v4 -f /etc/tugra/builds/abc/Dockerfile.tugra");
     expect(s).not.toContain("nixpacks");
   });
 
@@ -3342,7 +3342,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
   it("with the field null/unset the script is byte-identical to the repository-Dockerfile build", () => {
     const plain = buildRunScript(gitApp, "v1");
     expect(buildRunScript({ ...gitApp, inlineDockerfile: null }, "v1")).toBe(plain);
-    expect(plain).toContain(`docker build -t tugra_abc:v1 -f '${BD}/Dockerfile' ${BD}`);
+    expect(plain).toContain(`docker build $TUGRA_CGP-t tugra_abc:v1 -f '${BD}/Dockerfile' ${BD}`);
     expect(plain).not.toContain(".Dockerfile");
   });
 
@@ -3356,7 +3356,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
     const AP = IP.replace(/\.Dockerfile$/, ".args.Dockerfile");
     expect(s).toContain(`awk '{ print } toupper($1) == "FROM" { printf "ARG A\\n" }' '${IP}' > '${AP}'`);
     const build = lines.find((l) => l.startsWith("docker build "));
-    expect(build).toBe(`docker build --target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; rm -f '${IP}' '${AP}'; exit $rc; }`);
+    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; rm -f '${IP}' '${AP}'; exit $rc; }`);
     expect(lines[lines.indexOf(build as string) + 1]).toBe(`rm -f '${IP}' '${AP}'`); // after a successful build
     expect(s).not.toContain("docker/Dockerfile"); // the repo path is not used while inline is active
     expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD}\n`)); // the sibling is not the clone dir

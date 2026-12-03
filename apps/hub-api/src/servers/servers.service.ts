@@ -108,6 +108,7 @@ export const ServerViewSchema = z.object({
   cleanupCron: z.string().nullable(),
   cleanupThresholdPct: z.number().nullable(),
   cleanupVolumes: z.boolean(),
+  maxConcurrentBuilds: z.number().int().nullable(), // the operator's upper limit of builds at once (null = automatic, by free memory)
   description: z.string().nullable(),
   timezone: z.string().nullable(),
   lastCleanupAt: z.date().nullable(),
@@ -528,6 +529,15 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
     if (patch.timezone !== undefined) data.timezone = patch.timezone || null;
     await this.prisma.server.update({ where: { id }, data });
     await this.audit.log({ actor: userId, action: "server.details.update", target: id });
+  }
+
+  /** Set the upper limit of image builds the server runs at once (null = automatic: by free memory, build-slots.ts). Builds over it wait QUEUED. */
+  async setBuildSlots(userId: string, id: string, maxConcurrentBuilds: number | null): Promise<void> {
+    const server = await this.prisma.server.findUnique({ where: { id } });
+    if (!server) throw new NotFoundException("server not found");
+    await this.access.requirePermission(userId, server.teamId, "servers:manage");
+    await this.prisma.server.update({ where: { id }, data: { maxConcurrentBuilds } });
+    await this.audit.log({ actor: userId, action: "server.builds.update", target: id, meta: { maxConcurrentBuilds } });
   }
 
   /** The set of agent capabilities the hub is allowed to sign commands for on this server.
@@ -1105,6 +1115,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupCron?: string | null;
       cleanupThresholdPct?: number | null;
       cleanupVolumes?: boolean;
+      maxConcurrentBuilds?: number | null;
       description?: string | null;
       timezone?: string | null;
       lastCleanupAt?: Date | null;
@@ -1162,6 +1173,7 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       cleanupCron: s.cleanupCron ?? null,
       cleanupThresholdPct: s.cleanupThresholdPct ?? null,
       cleanupVolumes: s.cleanupVolumes ?? false,
+      maxConcurrentBuilds: s.maxConcurrentBuilds ?? null,
       description: s.description ?? null,
       timezone: s.timezone ?? null,
       lastCleanupAt: s.lastCleanupAt ?? null,

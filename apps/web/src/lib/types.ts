@@ -539,6 +539,7 @@ export interface ServerView {
   cleanupIntervalHours: number | null;
   cleanupCron: string | null;
   cleanupThresholdPct: number | null;
+  maxConcurrentBuilds: number | null;
   cleanupVolumes: boolean;
   description: string | null;
   timezone: string | null;
@@ -2392,6 +2393,15 @@ export interface ConfigChange {
   after?: string;
 }
 
+/** Why a queued deploy waits for its build (hub build admission): not enough free memory, the server's limit, or no fresh memory reading. */
+export interface BuildWait {
+  code: "ram" | "cap" | "unknown";
+  needBytes: number;
+  freeBytes: number | null;
+  running: number;
+  limit: number | null;
+}
+
 export interface Deployment {
   id: string;
   status: DeploymentStatus;
@@ -2414,6 +2424,10 @@ export interface Deployment {
   createdAt: string;
   startedAt?: string | null; // QUEUED → RUNNING moment; null while queued
   noCache?: boolean;
+  /** QUEUED only: why the build waits (null = it does not, or an older hub). */
+  waitReason?: BuildWait | null;
+  /** Peak memory of this deploy's image build, bytes (null = not measured). */
+  buildPeakBytes?: number | null;
   /** Rollout state the deploy script reported (healthy | converged | rolled_back | rollback_failed | failed), hub-parsed. */
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */

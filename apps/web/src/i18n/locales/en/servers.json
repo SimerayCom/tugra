@@ -818,5 +818,10 @@
   },
   "agentFleetHeld": "{n} held while work runs on the server. They are updated once it ends.",
   "agentFleetHeldBody": "{n} of the agents are held because work is running on their server.",
-  "agentFleetHeldToast": "{n} held while work runs on the server"
+  "agentFleetHeldToast": "{n} held while work runs on the server",
+  "buildsTitle": "Builds",
+  "buildsAuto": "Automatic (by free memory)",
+  "buildsHint": "Tugra starts another build only when the server's free memory holds it next to the builds already running, using each app's measured build memory. Others wait in the queue and the deploy says why. A limit here is an extra upper bound.",
+  "buildsInForce": "At most {n} at once",
+  "buildsLabel": "Builds at once"
 }

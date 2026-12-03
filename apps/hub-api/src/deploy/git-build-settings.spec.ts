@@ -200,7 +200,7 @@ describe("prepSteps: injectEnvAsBuildArgs", () => {
   it("explicit build args win; flag off keeps the build line untouched", () => {
     expect(buildRunScript({ ...inj, buildArgs: { API_URL: "explicit" } }, "v1")).toContain("--build-arg 'API_URL=explicit'");
     const off = buildRunScript({ ...inj, injectEnvAsBuildArgs: false, buildArgs: { Z: "1" } }, "v1");
-    expect(off).toContain("docker build --build-arg 'Z=1' -t tugra_abc:v1");
+    expect(off).toContain("docker build $TUGRA_CGP--build-arg 'Z=1' -t tugra_abc:v1");
     expect(off).not.toContain("API_URL");
   });
   it("build secrets are never injected", () => {

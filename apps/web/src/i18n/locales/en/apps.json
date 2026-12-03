@@ -824,7 +824,7 @@
   "pushToRegistry": "Push image on deploy",
   "buildServer": "Build server",
   "buildServerNone": "Build on the deploy server",
-  "buildServerHint": "Build on a separate server, then pull the image to deploy (needs a registry).",
+  "buildServerHint": "Build on a separate server, push the image to the registry and pull it here to deploy.",
   "buildNoRegistries": "No registries in this team yet — add one under Container Registries.",
   "healthCmd": "Health check command (e.g. curl -fsS http://localhost:80/ || exit 1)",
   "healthCheck": "Health check",
@@ -1456,5 +1456,11 @@
   "logHistorySearch": "Search",
   "logHistoryNone": "Nothing is stored for this app yet. The server keeps logs once its agent is updated; lines from before that are not kept.",
   "logHistoryNoMatch": "No line in this window matches.",
-  "logHistoryCount": "Lines found: {n} (newest last)"
+  "logHistoryCount": "Lines found: {n} (newest last)",
+  "buildServerCarryHint": "Build on a separate server and carry the image here through the hub, no registry needed. Keeps big builds off a small server.",
+  "buildWait_ram": "Not enough free memory, waiting in the queue (needs ~{need} GB, {free} GB free)",
+  "buildWait_cap": "Waiting in the queue: this server runs at most {n} build(s) at once",
+  "buildWait_unknown": "Waiting in the queue: another build is running and this server's free memory could not be read just now",
+  "depBuildPeak": "Build memory peak",
+  "depBuildPeakValue": "{gb} GB"
 }

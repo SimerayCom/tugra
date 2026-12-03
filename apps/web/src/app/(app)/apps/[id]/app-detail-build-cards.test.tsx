@@ -677,3 +677,23 @@ describe("CredentialsCard — deploy key feedback", () => {
     await waitFor(() => expect(rm).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("BuildConfigCard — build server without a registry", () => {
+  const srv = { id: "b1", name: "builder", teamId: "t1", status: "ONLINE" };
+  beforeEach(() => {
+    vi.spyOn(api, "listRegistries").mockResolvedValue([]);
+    vi.spyOn(api, "listServers").mockResolvedValue([srv] as never);
+  });
+
+  it("offers the build server with no registry, explains the carry and saves it", async () => {
+    const set = vi.spyOn(api, "setAppBuildConfig").mockResolvedValue({ ok: true } as never);
+    wrap(<BuildConfigCard id="a1" teamId="t1" registryId={null} pushToRegistry={false} buildServerId={null} source="GIT" />);
+    const select = (await screen.findByLabelText("Build server")) as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    await waitFor(() => expect(screen.getByRole("option", { name: "builder" })).toBeTruthy());
+    expect(screen.getByText(/carry the image here through the hub, no registry needed/)).toBeTruthy();
+    fireEvent.change(select, { target: { value: "b1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ registryId: null, pushToRegistry: false, buildServerId: "b1" })));
+  });
+});
