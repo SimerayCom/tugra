@@ -678,6 +678,12 @@ export const RETIRE_FAILURE_CODES = [
   "undo_failed",
   "agent_offline",
   "agent_error",
+  "not_retired",
+  "key_unreadable",
+  "key_last",
+  "key_mismatch",
+  "key_still_accepted",
+  "server_agent_offline",
 ] as const;
 export type RetireFailureCode = (typeof RETIRE_FAILURE_CODES)[number];
 
@@ -686,6 +692,24 @@ export interface RetireBackupFileView {
   bytes: number;
   sha256: string;
   verified: boolean;
+}
+
+/**
+ * Coolify's SSH key taken off the retired server: counts of authorized_keys lines, whether the owner's own key was added, whether password
+ * logins were turned off, and what Coolify's key gets from the server now (`denied` is the goal). Never a key or fingerprint.
+ */
+export interface RetireKeyView {
+  state: "REMOVING" | "REMOVED" | "FAILED";
+  before: number;
+  removed: number;
+  after: number;
+  added: boolean;
+  /** ok | none (Coolify's key was not there) | last_key | nofile | mismatch | unreadable */
+  result: string;
+  /** Password logins after the hardening: "no" = off; null = not asked. */
+  passwords: string | null;
+  probe: "denied" | "accepted" | "unreachable" | null;
+  backup: string | null;
 }
 
 export interface RetireView {
@@ -701,6 +725,8 @@ export interface RetireView {
   failureCode: RetireFailureCode | null;
   /** The archive can be undone (the row's state before it is kept). */
   undoable: boolean;
+  /** Coolify's SSH key on the server: null until it was asked for. */
+  key: RetireKeyView | null;
   retiredAt: string | null;
   undoneAt: string | null;
   createdAt: string;

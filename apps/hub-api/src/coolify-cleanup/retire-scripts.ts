@@ -65,7 +65,7 @@ export function buildRetireReadScript(uuid: string): string {
     [
       "begin transaction read only;",
       // Postgres wraps base64 every 76 characters: the newlines are taken out so the row is one marker line
-      `select '${RT.row}' || translate(encode(convert_to(json_build_object('id', s.id, 'uuid', s.uuid, 'name', s.name, 'ip', s.ip, 'deleted', s.deleted_at is not null,`,
+      `select '${RT.row}' || translate(encode(convert_to(json_build_object('id', s.id, 'uuid', s.uuid, 'name', s.name, 'ip', s.ip, 'port', s.port, 'user', s.user, 'deleted', s.deleted_at is not null,`,
       `  'metadata', s.server_metadata, 'proxy', s.proxy, 'keyUuid', k.uuid, 'settings', json_build_object(${settings}))::text, 'UTF8'), 'base64'), E'\\n', '')`,
       "from servers s left join private_keys k on k.id = s.private_key_id left join server_settings st on st.server_id = s.id",
       `where s.uuid = '${uuid}';`,
@@ -79,6 +79,8 @@ export interface RetireRow {
   uuid: string;
   name: string;
   ip: string;
+  port?: number | null;
+  user?: string | null;
   deleted: boolean;
   metadata: unknown;
   proxy: unknown;

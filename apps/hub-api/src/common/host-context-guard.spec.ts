@@ -77,6 +77,7 @@ const REVIEWED: Record<string, Reviewed> = {
   "coolify-inplace/inplace-service-scripts.ts": { how: "daemon", why: "host folders are tested through the daemon (tugra_host_test), volumes are created by it" },
   "coolify-cleanup/remnant-scan.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is read in the host namespaces" },
   "coolify-cleanup/remnant-remove.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-cleanup.service.ts"], why: "/data/coolify is removed in the host namespaces" },
+  "coolify-cleanup/retire-key-scripts.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-retire.service.ts"], why: "/root/.ssh/authorized_keys and sshd on the server, and Coolify's keys in /data/coolify on the Coolify host, are the hosts' own" },
   "coolify-cleanup/retire-scripts.ts": { how: "host-namespaces", via: ["coolify-cleanup/coolify-retire.service.ts"], why: "Coolify's database container and /data/coolify are read, backed up and archived in the host namespaces" },
   "backups/backup-script.ts": { how: "inside", why: "`docker exec` into the database container" },
   "migration-runs/steps/cutover/dark-probe.ts": {

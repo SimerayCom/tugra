@@ -1641,6 +1641,9 @@ export const api = {
   coolifyRetireUndo(id: string) {
     return apiFetch<RetireView>(`/coolify-retire/${id}/undo`, { method: "POST" });
   },
+  coolifyRetireRemoveKey(id: string, body: { confirm: string; harden: boolean; addPublicKey: string | null }) {
+    return apiFetch<RetireView>(`/coolify-retire/${id}/ssh-key`, { method: "POST", body: JSON.stringify(body) });
+  },
   // Move a project and everything under it to another server (owner only). Preview changes nothing.
   projectMovePreview(body: ProjectMoveBody) {
     return apiFetch<ProjectMovePreviewView>(`/project-moves/preview`, { method: "POST", body: JSON.stringify(body) });

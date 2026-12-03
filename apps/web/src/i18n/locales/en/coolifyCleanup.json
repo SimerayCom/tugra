@@ -139,7 +139,36 @@
       "archive_failed": "The backup is done, but the archive did not go through. Nothing in Coolify was changed.",
       "undo_failed": "Putting it back did not go through. The server stays retired; try again.",
       "agent_offline": "The Coolify host's agent is offline.",
-      "agent_error": "The Coolify host did not answer. Try again."
+      "agent_error": "The Coolify host did not answer. Try again.",
+      "not_retired": "Retire the server from Coolify first.",
+      "key_unreadable": "Coolify's key for this server could not be read on the Coolify host. Nothing was changed.",
+      "key_last": "Coolify's key is the only key on this server. Add your own public key below, then try again.",
+      "key_mismatch": "authorized_keys did not add up; it was left as it was.",
+      "key_still_accepted": "The server still takes Coolify's key. Check authorized_keys on the server.",
+      "server_agent_offline": "This server's agent is offline."
+    },
+    "key": {
+      "title": "Coolify's SSH key",
+      "intro": "Takes Coolify's key off this server through Tugra's own agent. authorized_keys is backed up first; the last key is never taken out.",
+      "harden": "Also turn password logins off",
+      "ownKey": "Your own public key (added before Coolify's is taken out)",
+      "button": "Remove Coolify's key",
+      "confirmTitle": "Remove Coolify's SSH key from {server}?",
+      "confirmBody": "Coolify will no longer reach {server} over SSH. Tugra keeps working through its agent. After this, the archive in Coolify can no longer be undone.",
+      "removed": "Removed: {removed} of {before} keys; {after} left.",
+      "added": "Your key was added.",
+      "passwordsOff": "Password logins are off.",
+      "probe": {
+        "denied": "The server now refuses Coolify's key.",
+        "accepted": "The server still takes Coolify's key.",
+        "unreachable": "Coolify could not reach the server to check."
+      },
+      "backup": "authorized_keys before: {path}",
+      "status": {
+        "REMOVING": "Removing",
+        "REMOVED": "Removed",
+        "FAILED": "Failed"
+      }
     }
   }
 }

@@ -3307,6 +3307,8 @@ model CoolifyRetire {
   backup            Json      @default("[]") // RetireBackupFileView[]
   before            Json? // RetireRow
   failureCode       String?
+  keyState          String? // null until asked; REMOVING | REMOVED | FAILED
+  keyResult         Json? // RetireKeyView (counts and states, never a key)
   retiredAt         DateTime?
   undoneAt          DateTime?
   createdAt         DateTime  @default(now())

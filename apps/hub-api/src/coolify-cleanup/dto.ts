@@ -17,3 +17,13 @@ export const RetireStartSchema = z
   })
   .strict();
 export type RetireStartBody = z.infer<typeof RetireStartSchema>;
+
+/** Take Coolify's SSH key off the retired server: the server's exact name, the owner's own public key (optional) and whether to turn passwords off. */
+export const RetireKeySchema = z
+  .object({
+    confirm: z.string().min(1).max(200),
+    addPublicKey: z.string().max(2000).nullable().optional(),
+    harden: z.boolean().default(true),
+  })
+  .strict();
+export type RetireKeyBody = z.infer<typeof RetireKeySchema>;

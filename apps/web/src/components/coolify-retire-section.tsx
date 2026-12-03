@@ -43,8 +43,14 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
       if (v.status === "UNDONE") toast(t("coolifyCleanup.retire.status.UNDONE"), "success");
     },
   });
+  const [harden, setHarden] = useState(true);
+  const [ownKey, setOwnKey] = useState("");
+  const removeKey = useMutation({
+    mutationFn: (id: string) => api.coolifyRetireRemoveKey(id, { confirm: serverName, harden, addPublicKey: ownKey.trim() || null }),
+    onSuccess: (v) => qc.setQueryData(key, v),
+  });
   const v = latest.data ?? null;
-  const err = start.error ?? undo.error;
+  const err = start.error ?? undo.error ?? removeKey.error;
   const errKey = err instanceof ApiError ? (err.code === "confirm_name_mismatch" ? "coolifyCleanup.error.confirm_name_mismatch" : err.status === 403 ? "coolifyCleanup.error.forbidden" : retireFailureKey(err.code)) : err ? "coolifyCleanup.error.generic" : null;
   const canStart = !v || v.status === "UNDONE" || v.status === "FAILED";
 
@@ -52,6 +58,12 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
     const ok = await confirm({ title: t("coolifyCleanup.retire.confirmTitle", { server: serverName }), body: t("coolifyCleanup.retire.confirmBody", { server: serverName }), confirmLabel: t("coolifyCleanup.retire.button"), confirmText: serverName, danger: true });
     if (ok) start.mutate();
   };
+  const onRemoveKey = async () => {
+    if (!v) return;
+    const ok = await confirm({ title: t("coolifyCleanup.retire.key.confirmTitle", { server: serverName }), body: t("coolifyCleanup.retire.key.confirmBody", { server: serverName }), confirmLabel: t("coolifyCleanup.retire.key.button"), confirmText: serverName, danger: true });
+    if (ok) removeKey.mutate(v.id);
+  };
+  const keyOffer = v?.status === "RETIRED" && (!v.key || v.key.state === "FAILED");
   const onUndo = async () => {
     if (!v) return;
     const ok = await confirm({ title: t("coolifyCleanup.retire.undoTitle", { server: serverName }), body: t("coolifyCleanup.retire.undoBody"), confirmLabel: t("coolifyCleanup.retire.undo") });
@@ -108,6 +120,42 @@ export function CoolifyRetireSection({ serverId, serverName, online }: { serverI
         </ul>
       )}
       {v?.hostCopy && <p style={{ ...dim, margin: 0, overflowWrap: "anywhere" }}>{t("coolifyCleanup.retire.hostCopy", { path: v.hostCopy })}</p>}
+
+      {v?.status === "RETIRED" && (
+        <div data-testid="coolify-retire-key" style={{ borderTop: "1px solid var(--c-bd)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <strong style={{ fontSize: 13, flex: "1 1 auto" }}>{t("coolifyCleanup.retire.key.title")}</strong>
+            {v.key && <Badge tone={v.key.state === "REMOVED" ? "ok" : v.key.state === "FAILED" ? "danger" : "lapis"}>{t(`coolifyCleanup.retire.key.status.${v.key.state}`)}</Badge>}
+          </div>
+          {keyOffer && (
+            <>
+              <p style={{ ...dim, margin: 0 }}>{t("coolifyCleanup.retire.key.intro")}</p>
+              <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, minHeight: 44 }}>
+                <input type="checkbox" checked={harden} onChange={(e) => setHarden(e.target.checked)} />
+                {t("coolifyCleanup.retire.key.harden")}
+              </label>
+              {v.failureCode === "key_last" && (
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, minWidth: 0 }}>
+                  <span>{t("coolifyCleanup.retire.key.ownKey")}</span>
+                  <textarea value={ownKey} onChange={(e) => setOwnKey(e.target.value)} rows={3} className="mono" style={{ fontSize: 12, width: "100%", boxSizing: "border-box" }} />
+                </label>
+              )}
+              <Btn variant="danger" disabled={!online || removeKey.isPending} loading={removeKey.isPending} onClick={onRemoveKey} style={{ minHeight: 44, alignSelf: "flex-start" }}>
+                {t("coolifyCleanup.retire.key.button")}
+              </Btn>
+            </>
+          )}
+          {v.key && v.key.state !== "REMOVING" && v.key.result !== "unreadable" && (
+            <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+              <li>{t("coolifyCleanup.retire.key.removed", { removed: v.key.removed, before: v.key.before, after: v.key.after })}</li>
+              {v.key.added && <li>{t("coolifyCleanup.retire.key.added")}</li>}
+              {v.key.passwords === "no" && <li>{t("coolifyCleanup.retire.key.passwordsOff")}</li>}
+              {v.key.probe && <li style={{ color: v.key.probe === "denied" ? "var(--c-g)" : "var(--c-am)" }}>{t(`coolifyCleanup.retire.key.probe.${v.key.probe}`)}</li>}
+              {v.key.backup && <li style={{ ...dim, overflowWrap: "anywhere" }}>{t("coolifyCleanup.retire.key.backup", { path: v.key.backup })}</li>}
+            </ul>
+          )}
+        </div>
+      )}
     </section>
   );
 }

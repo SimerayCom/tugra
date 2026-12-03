@@ -8,7 +8,7 @@ import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody } from "../openapi/openapi";
 import { CoolifyRetireService } from "./coolify-retire.service";
-import { RetireStartSchema, type RetireStartBody } from "./dto";
+import { RetireKeySchema, RetireStartSchema, type RetireKeyBody, type RetireStartBody } from "./dto";
 
 /**
  * "Retire from Coolify" for one server Tugra took over: a verified backup of Coolify, then the server archived in Coolify (never deleted).
@@ -47,5 +47,14 @@ export class CoolifyRetireController {
   @RequireScopes("write")
   undo(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.retire.undo(user.userId, id);
+  }
+
+  /** Take Coolify's SSH key off the retired server (authorized_keys backed up first; the last key is never taken out). */
+  @Post(":id/ssh-key")
+  @HttpCode(200)
+  @RequireScopes("write")
+  @ApiZodBody(RetireKeySchema)
+  removeKey(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body(new ZodValidationPipe(RetireKeySchema)) body: RetireKeyBody) {
+    return this.retire.removeKey(user.userId, id, body);
   }
 }

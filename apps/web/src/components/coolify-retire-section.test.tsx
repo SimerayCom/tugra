@@ -24,6 +24,7 @@ const view = (over: Partial<RetireView> = {}): RetireView => ({
   hostCopy: "/root/tugra-backups/coolify-retire/20261203T091000Z",
   failureCode: null,
   undoable: true,
+  key: null,
   retiredAt: "2026-12-03T09:12:00Z",
   undoneAt: null,
   createdAt: "2026-12-03T09:10:00Z",
@@ -102,5 +103,34 @@ describe("CoolifyRetireSection", () => {
     expect(await screen.findByText("The backup did not read back the same. Nothing in Coolify was changed.")).toBeTruthy();
     await typeAndRetire();
     expect(await screen.findByText("Check the server first: its checklist must be complete.")).toBeTruthy();
+  });
+
+  it("on a retired server it takes Coolify's key off after the name is typed, and shows what the server now does with it", async () => {
+    vi.spyOn(api, "coolifyRetireLatest").mockResolvedValue(view());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest({})]);
+    const rm = vi.spyOn(api, "coolifyRetireRemoveKey").mockResolvedValue(
+      view({ undoable: false, key: { state: "REMOVED", before: 2, removed: 1, after: 1, added: false, result: "ok", passwords: "no", probe: "denied", backup: "/root/tugra-backups/authorized_keys-20261203T091000Z" } }),
+    );
+    show();
+    // the own-key field is not offered until it is needed
+    expect(await screen.findByText("Also turn password logins off")).toBeTruthy();
+    expect(screen.queryByText(/Your own public key/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Coolify's key" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "edge-box" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Coolify's key" }));
+    await waitFor(() => expect(rm).toHaveBeenCalledWith("r1", { confirm: "edge-box", harden: true, addPublicKey: null }));
+    expect(await screen.findByText("The server now refuses Coolify's key.")).toBeTruthy();
+    expect(screen.getByText("Password logins are off.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Coolify's key" })).toBeNull();
+  });
+
+  it("when Coolify's key is the only one, it asks for the owner's own key", async () => {
+    vi.spyOn(api, "coolifyRetireLatest").mockResolvedValue(view({ failureCode: "key_last", key: { state: "FAILED", before: 1, removed: 0, after: 1, added: false, result: "last_key", passwords: null, probe: null, backup: null } }));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest({})]);
+    show();
+    expect(await screen.findByText(/Coolify's key is the only key on this server/)).toBeTruthy();
+    expect(screen.getByText(/Your own public key/)).toBeTruthy();
   });
 });

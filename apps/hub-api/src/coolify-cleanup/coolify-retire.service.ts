@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException, BadRequestException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma, Role, type CoolifyRetire, type Server } from "@prisma/client";
-import type { RetireBackupFileView, RetireFailureCode, RetireStatus, RetireView } from "@tugra/shared";
+import type { RetireBackupFileView, RetireFailureCode, RetireKeyView, RetireStatus, RetireView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -27,6 +27,7 @@ import {
   retireStamp,
   type RetireRow,
 } from "./retire-scripts";
+import { KEY_BACKUP_DIR, buildKeyFingerprintScript, buildKeyProbeScript, buildKeyRemoveScript, isPublicKeyLine, parseFingerprint, parseKeyRemove, parseProbe } from "./retire-key-scripts";
 
 /** The retire runs under the cleanup capability: it is the same lane (Coolify's side of a server Tugra took over), and the agent knows it. */
 const CAPABILITY = "coolify_cleanup" as const;
@@ -47,6 +48,14 @@ class StepFailed extends Error {
   constructor(readonly code: RetireFailureCode) {
     super(code);
   }
+}
+
+export interface RetireKeyInput {
+  confirm: string;
+  /** The owner's own public key, added before Coolify's goes (needed when Coolify's is the only key on the server). */
+  addPublicKey?: string | null;
+  /** Turn password logins off too (only while a key still lets root in). */
+  harden: boolean;
 }
 
 export interface RetireStartInput {
@@ -126,6 +135,7 @@ export class CoolifyRetireService {
     await this.requireOwner(userId, host.teamId);
     const before = this.beforeOf(row);
     if (row.status !== "RETIRED" || !before) throw conflict("retire_active", "only a retired server can be put back");
+    if (row.keyState === "REMOVED") throw conflict("retire_active", "Coolify's key is already off the server: putting it back in Coolify would leave Coolify a server it cannot reach");
     if (!this.agentWs.isOnline(row.coolifyHostId)) throw new AgentOfflineException();
     const claimed = await this.prisma.coolifyRetire.updateMany({ where: { id, status: "RETIRED" }, data: { status: "UNDOING" } });
     if (claimed.count !== 1) throw conflict("retire_active", "only a retired server can be put back");
@@ -142,6 +152,52 @@ export class CoolifyRetireService {
       data: ok ? { status: "UNDONE", undoneAt: new Date(), failureCode: null } : { status: "RETIRED", failureCode: "undo_failed" },
     });
     await this.audit.log({ actor: userId, action: "coolify.retire.undone", target: row.serverId, meta: { retireId: id, ok } });
+    return this.toView(done);
+  }
+
+  /**
+   * POST: take Coolify's SSH key off the retired server. The fingerprint comes from the Coolify host, the removal runs on the server through
+   * its own agent, and the Coolify host then checks that the server refuses the key. Synchronous: each step is short.
+   */
+  async removeKey(userId: string, id: string, input: RetireKeyInput): Promise<RetireView> {
+    const row = await this.loadRow(id);
+    await this.requireOwner(userId, row.teamId);
+    const server = await this.loadServer(row.serverId);
+    if (input.confirm !== server.name) throw new BadRequestException({ statusCode: 400, message: "type the server's exact name to confirm", code: "confirm_name_mismatch" });
+    const host = await this.loadServer(row.coolifyHostId);
+    await this.requireOwner(userId, host.teamId);
+    const before = this.beforeOf(row);
+    if (row.status !== "RETIRED" || !before || !before.keyUuid) throw conflict("not_retired", "retire the server from Coolify first");
+    if (row.keyState === "REMOVING" && Date.now() - row.updatedAt.getTime() < STALE_MS) throw conflict("retire_active", "the key is already being removed");
+    const add = input.addPublicKey?.trim() || null;
+    if (add && !isPublicKeyLine(add)) throw new BadRequestException({ statusCode: 400, message: "that is not a public key line", code: "invalid_public_key" });
+    if (!this.agentWs.isOnline(row.coolifyHostId)) throw new AgentOfflineException();
+    if (!this.agentWs.isOnline(row.serverId)) throw conflict("server_agent_offline", "the server's agent is offline");
+    const claimed = await this.prisma.coolifyRetire.updateMany({ where: { id, status: "RETIRED", OR: [{ keyState: null }, { keyState: { in: ["REMOVED", "FAILED"] } }] }, data: { keyState: "REMOVING" } });
+    if (claimed.count !== 1) throw conflict("retire_active", "the key is already being removed");
+    await this.audit.log({ actor: userId, action: "coolify.retire.key", target: row.serverId, meta: { retireId: id, addKey: !!add, harden: input.harden } });
+
+    const stamp = retireStamp(new Date());
+    let key: RetireKeyView = { state: "FAILED", before: 0, removed: 0, after: 0, added: false, result: "unreadable", passwords: null, probe: null, backup: null };
+    let code: RetireFailureCode | null = null;
+    try {
+      const fp = parseFingerprint(await this.withCapability(row.coolifyHostId, () => this.send(row.coolifyHostId, buildKeyFingerprintScript(before.keyUuid as string), READ_TIMEOUT_MS, 55)));
+      if (fp === "missing" || fp === "unreadable") throw new StepFailed("key_unreadable");
+      const removed = parseKeyRemove(await this.withCapability(row.serverId, () => this.send(row.serverId, buildKeyRemoveScript(fp, stamp, { addPublicKey: add, harden: input.harden }), READ_TIMEOUT_MS, 55)));
+      key = { ...key, before: removed.before, removed: removed.removed, after: removed.after, added: removed.added, result: removed.state, passwords: removed.harden, backup: `${KEY_BACKUP_DIR}/authorized_keys-${stamp}` };
+      if (removed.state === "last_key") throw new StepFailed("key_last");
+      if (removed.state === "mismatch" || removed.state === "unreadable") throw new StepFailed("key_mismatch");
+      // whatever the file held, the server must now refuse Coolify's key
+      const probe = parseProbe(await this.withCapability(row.coolifyHostId, () => this.send(row.coolifyHostId, buildKeyProbeScript(before.keyUuid as string, before.ip, before.port ?? 22, before.user ?? "root"), READ_TIMEOUT_MS, 55)));
+      key = { ...key, probe };
+      if (probe === "accepted") throw new StepFailed("key_still_accepted");
+      key = { ...key, state: "REMOVED" };
+    } catch (e) {
+      code = e instanceof StepFailed ? e.code : e instanceof AgentOfflineException ? "agent_offline" : "agent_error";
+      if (!(e instanceof StepFailed)) this.log.warn(`retire key step failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+    }
+    const done = await this.prisma.coolifyRetire.update({ where: { id }, data: { keyState: key.state, keyResult: key as unknown as Prisma.InputJsonValue, failureCode: code } });
+    await this.audit.log({ actor: userId, action: "coolify.retire.key.done", target: row.serverId, meta: { retireId: id, ok: !code, code, removed: key.removed, after: key.after, probe: key.probe, passwords: key.passwords } });
     return this.toView(done);
   }
 
@@ -283,7 +339,9 @@ export class CoolifyRetireService {
       backup: (Array.isArray(row.backup) ? row.backup : []) as unknown as RetireBackupFileView[],
       hostCopy: row.backupStamp ? `${RETIRE_ROOT}/${row.backupStamp}` : null,
       failureCode: (row.failureCode as RetireFailureCode | null) ?? null,
-      undoable: row.status === "RETIRED" && !!this.beforeOf(row),
+      // once Coolify's key is off the server, putting the row back would give Coolify a server it cannot reach: the undo goes away
+      undoable: row.status === "RETIRED" && !!this.beforeOf(row) && row.keyState !== "REMOVED",
+      key: row.keyState ? ((row.keyResult as unknown as RetireKeyView | null) ?? { state: row.keyState as RetireKeyView["state"], before: 0, removed: 0, after: 0, added: false, result: "unreadable", passwords: null, probe: null, backup: null }) : null,
       retiredAt: row.retiredAt?.toISOString() ?? null,
       undoneAt: row.undoneAt?.toISOString() ?? null,
       createdAt: row.createdAt.toISOString(),
