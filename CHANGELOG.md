@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.72] - 2026-12-03
+
+- **"Inject env as build args" no longer breaks Node builds.** `NODE_ENV` from the app's runtime environment is never passed as a build argument any more. Before, `NODE_ENV=production` reached every stage of the Dockerfile, so the install step skipped devDependencies and a Next.js or Nuxt build failed on a missing bundler plugin. A `NODE_ENV` set as an explicit build argument, or a variable marked build-time, still reaches the build.
+- **A force push deploys.** When a push rewrites history, or GitHub cuts its commit list at 20 commits, the listed files cannot show that a watched path is untouched, so the app now deploys instead of skipping the push. Every push that reaches an app and does not deploy it now shows in the app's activity with the reason (auto-deploy off, held by a migration, no branch in the push), and a GitHub push for a repository no app tracks is logged on the hub.
+- **A takeover says why it could not read a database.** When the check before the switch could not read a database, the takeover now records why (the login was refused, the database did not answer, or its rows could not be read) and shows it on the database and in the migration step, instead of only "verification failed".
+
 ## [0.1.0-beta.71] - 2026-12-02
 
 - **Moves through a hub behind Cloudflare carry large images and volumes again.** Every relayed part of an app move, a project move's volume carry and an image carried from a build server now stays under Cloudflare's 100 MB request limit (64 MiB by default, 90 MiB at most). Before, a part over 100 MB was refused with 413 before it reached the hub, so a move of an image or volume larger than that failed and rolled back.
