@@ -12,7 +12,7 @@ const SVC_REF = `service:src-a:${SVC}`;
 interface AppSpec { aliases?: Array<{ from: string; to: string }>; id: string; itemRef: string; serverId: string; env: Record<string, string>; networks?: string[]; source?: string; dockerOptions?: string | null; clusterId?: string | null }
 interface DbSpec { id: string; itemRef: string; internalHost: string; serverId: string; status?: string; ssl?: boolean; engine?: string }
 
-function harness(o: { apps: AppSpec[]; dbs: DbSpec[]; svc?: { serverId: string; privateNetwork?: { network: string; alias: string }; domains?: Array<{ service: string; host: string; port: number }>; choices?: Record<string, unknown> }; setSslFails?: boolean }) {
+function harness(o: { apps: AppSpec[]; dbs: DbSpec[]; svc?: { serverId: string; privateNetwork?: { network: string; alias: string }; liveAliases?: string[]; domains?: Array<{ service: string; host: string; port: number }>; choices?: Record<string, unknown> }; setSslFails?: boolean }) {
   const op: Record<string, any> = {
     id: "op-1",
     kind: "import",
@@ -33,6 +33,8 @@ function harness(o: { apps: AppSpec[]; dbs: DbSpec[]; svc?: { serverId: string; 
   };
   const env = new Map(o.apps.map((a) => [a.id, { ...a.env }]));
   const appRows = new Map(o.apps.map((a) => [a.id, { id: a.id, serverId: a.serverId, clusterId: a.clusterId ?? null, source: a.source ?? "IMAGE", dockerOptions: a.dockerOptions ?? null, dbNetwork: false, isPreview: false, networks: a.networks ?? [] }]));
+  // the service's compose app as it is NOW: what its member answers to on the private network
+  if (o.svc?.privateNetwork && o.svc.liveAliases) (appRows as Map<string, unknown>).set("app-svc", { id: "app-svc", serverId: o.svc.serverId, composeNetworks: [{ network: o.svc.privateNetwork.network, service: "meilisearch", aliases: o.svc.liveAliases }] });
   const dbRows = new Map(o.dbs.map((d) => [d.id, { id: d.id, serverId: d.serverId, status: d.status ?? "NEW", ssl: d.ssl === true, engine: d.engine ?? "POSTGRES" }]));
   const order: string[] = [];
   const prisma = {
@@ -139,6 +141,26 @@ describe("service endpoints", () => {
       { key: "MEILI_PUBLIC", targetItemRef: SVC_REF, via: "public" },
     ]);
     expect(JSON.stringify(plan)).not.toContain("newValue");
+  });
+
+  it("a service that still answers to its Coolify container name keeps the value as it is: nothing is rewritten, the app only joins the network", async () => {
+    const h = harness({ ...base(), svc: { ...base().svc, liveAliases: ["meilisearch", `meilisearch-${SVC}`] }, apps: [{ id: "app-1", itemRef: `app:src-a:${APP}`, serverId: "tgt-1", networks: ["keep-me"], env: { MEILI_URL: `http://meilisearch-${SVC}:7700` } }] });
+    const plan = await h.svc.remapEnvPlan("u1", "op-1");
+    expect(plan.apps[0].changes).toEqual([]);
+    expect(plan.apps[0].joinNetworks).toEqual(["svc-search"]);
+    const res = await h.svc.remapEnvApply("u1", "op-1", plan.planHash);
+    expect(res.applied).toBe(true);
+    expect(h.env.get("app-1")!.MEILI_URL).toBe(`http://meilisearch-${SVC}:7700`);
+    expect(h.apps.setEnv).not.toHaveBeenCalled();
+    expect(h.apps.setNetworks).toHaveBeenCalledWith("u1", "app-1", { networks: ["keep-me", "svc-search"] });
+    await h.svc.remapEnvUndo("u1", "op-1");
+    expect(h.apps.setNetworks).toHaveBeenLastCalledWith("u1", "app-1", { networks: ["keep-me"] });
+  });
+
+  it("a source name the service does not answer to (an alias of another service, none on its network) is still rewritten to the alias", async () => {
+    const h = harness({ ...base(), svc: { ...base().svc, liveAliases: ["meilisearch", "meilisearch-0000000000000000000000ab"] }, apps: [{ id: "app-1", itemRef: `app:src-a:${APP}`, serverId: "tgt-1", env: { MEILI_URL: `http://meilisearch-${SVC}:7700` } }] });
+    const plan = await h.svc.remapEnvPlan("u1", "op-1");
+    expect(plan.apps[0].changes).toEqual([expect.objectContaining({ key: "MEILI_URL", rule: "service-host", newMasked: "http://meilisearch:7700" })]);
   });
 
   it("apply joins the service network on top of the networks the app had; undo puts exactly those back", async () => {

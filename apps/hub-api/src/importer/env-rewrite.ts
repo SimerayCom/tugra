@@ -56,8 +56,10 @@ export interface ServiceRemapTarget {
   oldHost: string;
   /** The Tugra server the service app runs on. */
   serverId?: string;
-  /** The private network the import attached a single-member service to, and the DNS alias it answers to there. */
-  privateAlias?: { network: string; alias: string };
+  /** The private network the import attached a single-member service to, and the DNS alias it answers to there. `sourceNames` are the
+   *  names the member ALSO answers to on that network because they are the source's own container names (`<member>-<uuid>`): a value that
+   *  already holds one of them reaches the service as it is, so it is left exactly as it was and the app only joins the network. */
+  privateAlias?: { network: string; alias: string; sourceNames?: string[] };
   /** The service's public hostnames on Tugra. A reference to one follows the DNS flip (no rewrite) unless it carries a `rename`. */
   publicHosts?: Array<{ host: string; rename?: string }>;
 }
@@ -149,6 +151,9 @@ export interface RemapResult {
   /** Databases (itemRefs, sorted) that keep the source's host in place and that a variable already reaches by it: nothing is
    *  rewritten, but the app still connects to them, so it must still join their network. Omitted when none. */
   keptDbRefs?: string[];
+  /** Private service networks (sorted) the app must join although nothing is rewritten: a variable already names the service by a source
+   *  name the service keeps as an alias there. Omitted when none. */
+  keptServiceNetworks?: string[];
 }
 
 // needsManual reasons (stable):
@@ -391,10 +396,10 @@ export function remapEnv(env: Record<string, string>, ctx: RemapContext): RemapR
   // `-<uuid>` is the service (and the prefix names the member). The uuid itself must be uuid-shaped (the existing gate) before
   // it is ever matched.
   const services = (ctx.services ?? []).filter((sv) => shapeTest(hostShape, sv.oldHost));
-  const serviceHit = (host: string): { sv: ServiceRemapTarget; member: string | undefined } | undefined => {
+  const serviceHit = (host: string): { sv: ServiceRemapTarget; member: string | undefined; host: string } | undefined => {
     for (const sv of services) {
-      if (host === sv.oldHost) return { sv, member: undefined };
-      if (host.endsWith(`-${sv.oldHost}`)) return { sv, member: host.slice(0, host.length - sv.oldHost.length - 1) };
+      if (host === sv.oldHost) return { sv, member: undefined, host };
+      if (host.endsWith(`-${sv.oldHost}`)) return { sv, member: host.slice(0, host.length - sv.oldHost.length - 1), host };
     }
     return undefined;
   };
@@ -406,6 +411,7 @@ export function remapEnv(env: Record<string, string>, ctx: RemapContext): RemapR
   };
   const serviceLinks: NonNullable<RemapResult["serviceLinks"]> = [];
   const tlsNeeded = new Set<string>();
+  const keptServiceNetworks = new Set<string>();
 
   /**
    * A reference to an old source service by its internal host. It is rewritten ONLY to the private alias the import gave the
@@ -417,7 +423,11 @@ export function remapEnv(env: Record<string, string>, ctx: RemapContext): RemapR
     serviceLinks.push({ key, target: sv.itemRef, via: "internal" });
     const alias = sv.privateAlias;
     if (crossServer(ctx.appServerId, sv.serverId)) needsManual.push({ key, reason: RM_CROSS_SERVER, target: sv.itemRef });
-    else if (!alias || member !== alias.alias) needsManual.push({ key, reason: RM_SERVICE_LINK_REVIEW, target: sv.itemRef });
+    else if (alias && ctx.appCanJoinNetwork === true && (alias.sourceNames ?? []).some((n) => n.toLowerCase() === hit.host.toLowerCase())) {
+      // the service still answers to the name the value holds: the value stays exactly as it was, the app only joins the network
+      unchanged.push(key);
+      keptServiceNetworks.add(alias.network);
+    } else if (!alias || member !== alias.alias) needsManual.push({ key, reason: RM_SERVICE_LINK_REVIEW, target: sv.itemRef });
     else if (ctx.appCanJoinNetwork !== true) needsManual.push({ key, reason: RM_SERVICE_NET, target: sv.itemRef });
     else {
       const next = rebuild(alias.alias);
@@ -682,5 +692,6 @@ export function remapEnv(env: Record<string, string>, ctx: RemapContext): RemapR
     ...(serviceLinks.length ? { serviceLinks } : {}),
     ...(tlsNeeded.size ? { tlsNeeded: [...tlsNeeded].sort() } : {}),
     ...(keptDbRefs.length ? { keptDbRefs } : {}),
+    ...(keptServiceNetworks.size ? { keptServiceNetworks: [...keptServiceNetworks].sort() } : {}),
   };
 }

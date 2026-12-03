@@ -595,16 +595,20 @@ export class ImportExecutorService {
       }
       // D2 = B: an internal-only single-service stack stays PRIVATE: it joins a hub-owned network under a stable alias, so
       // dependents attach to it instead of a public Traefik domain. Never a public domain, never auto-wired to dependents.
-      let network: { network: string; alias: string } | undefined;
+      let network: { network: string; alias: string; sourceNames?: string[] } | undefined;
       const internalOnly = res.domains.length === 0 && !res.hold && res.membersKept.length === 1;
       if (internalOnly && choice?.privateNetwork !== false) {
         const member = res.membersKept[0];
         const net = privateNetworkName(name);
         const alias = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(member) && member.length <= 63 && !/^tugra[-_]/i.test(member) ? member : undefined;
+        // the member also answers to the source's own container name (Coolify: `<member>-<service uuid>`), so a dependent whose value
+        // already names it keeps that value exactly as it is (a move never has to rewrite a working variable)
+        const own = sourceKind === "coolify" ? `${member}-${svc.sourceRef}`.toLowerCase() : "";
+        const sourceNames = alias && own !== alias && own.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(own) ? [own] : [];
         try {
           if (!net || !alias) throw new Error("no usable network name");
-          await this.apps.setComposeNetworks(userId, created.id, [{ network: net, service: member, aliases: [alias] }]);
-          network = { network: net, alias };
+          await this.apps.setComposeNetworks(userId, created.id, [{ network: net, service: member, aliases: [alias, ...sourceNames] }]);
+          network = { network: net, alias, ...(sourceNames.length ? { sourceNames } : {}) };
         } catch {
           unmapped.push({ field: "composeNetworks", reason: "the private network could not be set up — attach it in the app's network settings" });
         }
@@ -2048,7 +2052,12 @@ export class ImportExecutorService {
     const baseServices = meta.sourceKind === "coolify" && Array.isArray(meta.services) ? meta.services.filter((sv) => sv && typeof sv.oldHost === "string" && typeof sv.itemRef === "string") : undefined;
     // Source service to Tugra resource map: a service this op imported (DONE) carries where it runs, its private alias and its
     // public hostnames (with the operator's renames), so an env value pointing at it can be rewritten instead of only reported.
-    const sourceServices: ServiceRemapTarget[] | undefined = baseServices?.map((sv) => this.serviceRemapTarget(sv, op.tasks, meta));
+    // what each imported service's compose app answers to on its private network NOW (an alias added after the import counts too)
+    const svcAppIds = (baseServices ?? []).flatMap((sv) => op.tasks.filter((t) => t.itemRef === sv.itemRef && t.status === "DONE" && t.resourceType === "application" && !!t.resourceId).map((t) => t.resourceId as string));
+    const liveNets = new Map<string, unknown>(
+      svcAppIds.length ? (await this.prisma.application.findMany({ where: { id: { in: svcAppIds } }, select: { id: true, composeNetworks: true } })).map((r) => [r.id, r.composeNetworks]) : [],
+    );
+    const sourceServices: ServiceRemapTarget[] | undefined = baseServices?.map((sv) => this.serviceRemapTarget(sv, op.tasks, meta, liveNets));
     const server = await this.prisma.server.findUnique({ where: { id: meta.serverId } });
     if (!server) throw new ConflictException("target server not found");
     await this.access.requirePermission(userId, server.teamId, "databases"); // reading DB credentials
@@ -2199,7 +2208,7 @@ export class ImportExecutorService {
         ...(sourceServices?.length ? { services: sourceServices } : {}),
         ...(row ? { appServerId: row.serverId, appCanJoinNetwork: canJoin } : {}),
       });
-      const joinNetworks = [...new Set(res.changes.map((c) => c.joinNetwork).filter((n): n is string => !!n))].sort();
+      const joinNetworks = [...new Set([...res.changes.map((c) => c.joinNetwork).filter((n): n is string => !!n), ...(res.keptServiceNetworks ?? [])])].sort();
       writes.push({ appId: a.appId, name: a.name, itemRef: a.itemRef, entries: res.changes.map((c) => ({ key: c.key, newValue: c.newValue })), joinNetworks });
       for (const t of res.tlsNeeded ?? []) tlsWanted.add(t);
       const needsManual = res.needsManual.map((n) => ({ key: n.key, reason: n.reason, targetItemRef: n.target }));
@@ -2335,13 +2344,22 @@ export class ImportExecutorService {
     sv: { itemRef: string; name: string; oldHost: string },
     tasks: Array<{ status: string; itemRef?: string | null; kind?: string; serverId?: string; resourceType: string | null; resourceId: string | null; result?: unknown }>,
     meta: { serviceChoices?: Record<string, ServiceChoice>; plan?: { items?: Array<{ itemRef?: unknown; proposed?: { serviceDomains?: unknown } }> } },
+    liveNets: ReadonlyMap<string, unknown> = new Map(),
   ): ServiceRemapTarget {
     const base: ServiceRemapTarget = { itemRef: sv.itemRef, name: sv.name, oldHost: sv.oldHost };
     const t = tasks.find((x) => x.itemRef === sv.itemRef && x.status === "DONE" && x.resourceType === "application" && !!x.resourceId);
     if (!t) return base;
-    const result = typeof t.result === "object" && t.result ? (t.result as { privateNetwork?: { network?: unknown; alias?: unknown } }) : {};
+    const result = typeof t.result === "object" && t.result ? (t.result as { privateNetwork?: { network?: unknown; alias?: unknown; sourceNames?: unknown } }) : {};
     const pn = result.privateNetwork;
-    const privateAlias = pn && typeof pn.network === "string" && typeof pn.alias === "string" ? { network: pn.network, alias: pn.alias } : undefined;
+    let privateAlias: ServiceRemapTarget["privateAlias"] = pn && typeof pn.network === "string" && typeof pn.alias === "string" ? { network: pn.network, alias: pn.alias } : undefined;
+    if (privateAlias) {
+      // a source name counts only while the service really answers to it on that network: the recorded one, or one on the live attachment
+      const own = (n: string): boolean => n === sv.oldHost.toLowerCase() || n.endsWith(`-${sv.oldHost.toLowerCase()}`);
+      const live = Array.isArray(liveNets.get(t.resourceId as string)) ? (liveNets.get(t.resourceId as string) as Array<{ network?: unknown; aliases?: unknown }>) : [];
+      const onNet = live.filter((x) => x?.network === privateAlias!.network).flatMap((x) => (Array.isArray(x.aliases) ? x.aliases.filter((a): a is string => typeof a === "string") : [])).map((a) => a.toLowerCase());
+      const sourceNames = [...new Set(onNet.filter((a) => a !== privateAlias!.alias && own(a)))].sort();
+      if (sourceNames.length) privateAlias = { ...privateAlias, sourceNames };
+    }
     const planItem = meta.plan?.items?.find((i) => i.itemRef === sv.itemRef);
     const rows = Array.isArray(planItem?.proposed?.serviceDomains) ? (planItem!.proposed!.serviceDomains as Array<{ host?: unknown }>) : [];
     const renames = meta.serviceChoices?.[sv.itemRef]?.hostnameMap ?? {};
@@ -2377,7 +2395,7 @@ export class ImportExecutorService {
     const linkPrior = new Map(links.filter((l) => l.eligible).map((l) => [l.appId, l.dbNetworkPrior]));
     // An app with nothing to rewrite still has work when it must join the DB network: in place, a database that keeps the
     // source's name is reached by the very value the app already holds, but only on that network.
-    const toWrite = writes.filter((w) => w.entries.length > 0 || linkPrior.get(w.appId) === false);
+    const toWrite = writes.filter((w) => w.entries.length > 0 || w.joinNetworks.length > 0 || linkPrior.get(w.appId) === false);
     if (toWrite.length === 0) {
       throw new ConflictException("nothing to apply — the preview proposed no automatic rewrites");
     }

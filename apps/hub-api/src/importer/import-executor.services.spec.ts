@@ -96,7 +96,9 @@ describe("ImportExecutorService — Coolify services as stopped compose apps (ru
     expect(ci.env.SERVICE_PASSWORD_MEILISEARCH).toBe(`${SECRET}-SERVICE_PASSWORD_MEILISEARCH`);
     expect(ci.composeFile).toContain("meilisearch-data:/meili_data");
     expect(ci.composeFile).not.toContain(SECRET);
-    expect(h.apps.setComposeNetworks).toHaveBeenCalledWith("u1", "app-alpha-meilisearch", [{ network: "svc-alpha-meilisearch", service: "meilisearch", aliases: ["meilisearch"] }]);
+    expect(h.apps.setComposeNetworks).toHaveBeenCalledWith("u1", "app-alpha-meilisearch", [{ network: "svc-alpha-meilisearch", service: "meilisearch", aliases: expect.arrayContaining(["meilisearch"]) }]);
+    // the member also answers to Coolify's own container name for it, so a dependent's value keeps working unchanged
+    expect(h.apps.setComposeNetworks.mock.calls[0][2][0].aliases).toEqual(["meilisearch", "meilisearch-svc00001abcdefgh"]);
     const done = finalUpdate(h, taskOf(h, "alpha-meilisearch").id).data;
     expect(done).toMatchObject({ status: "DONE", resourceType: "application", resourceId: "app-alpha-meilisearch" });
     expect(done.result).toMatchObject({ kind: "service", members: ["meilisearch"], privateNetwork: { network: "svc-alpha-meilisearch", alias: "meilisearch" }, volumes: [{ key: "meilisearch-data", dockerName: "tugra_app-alpha-meilisearch_meilisearch-data", state: "pending-data" }] });
@@ -209,7 +211,7 @@ describe("ImportExecutorService — Coolify services as stopped compose apps (ru
     expect(ci.composeFile).not.toContain("/mnt/HC_Volume");
     expect(ci.templateSlug).toBeUndefined(); // service_type null: never linked to the curated minio
     expect(h.apps.setServiceDomains).not.toHaveBeenCalled();
-    expect(h.apps.setComposeNetworks).toHaveBeenCalledWith("u1", expect.any(String), [{ network: "svc-delta-storage-minio", service: "minio", aliases: ["minio"] }]);
+    expect(h.apps.setComposeNetworks).toHaveBeenCalledWith("u1", expect.any(String), [{ network: "svc-delta-storage-minio", service: "minio", aliases: expect.arrayContaining(["minio"]) }]);
   });
 
   it("cloudflared: created stopped, held, no private network, tunnel item in the checklist", async () => {

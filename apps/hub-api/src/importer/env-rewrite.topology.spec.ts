@@ -104,6 +104,19 @@ describe("service endpoints (R23)", () => {
     expect(r.serviceLinks).toHaveLength(3);
   });
 
+  it("a source name the service keeps as an alias stays exactly as it is, in every form, and only names the network to join", () => {
+    const kept: Partial<RemapContext> = { ...ok, services: [meili({ privateAlias: { network: "svc-search", alias: "meilisearch", sourceNames: [`meilisearch-${SVC}`] } })] };
+    const r = run({ MEILI_URL: `http://meilisearch-${SVC}:7700`, MEILI_HOST: `meilisearch-${SVC}`, MEILI_ADDR: `meilisearch-${SVC}:7700` }, kept);
+    expect(r.changes).toEqual([]);
+    expect(r.needsManual).toEqual([]);
+    expect(r.unchanged).toEqual(expect.arrayContaining(["MEILI_URL", "MEILI_HOST", "MEILI_ADDR"]));
+    expect(r.keptServiceNetworks).toEqual(["svc-search"]);
+    expect(r.serviceLinks).toHaveLength(3);
+    // the same name on another server, or for an app that cannot join a network, is still reported
+    expect(run({ A: `http://meilisearch-${SVC}:80` }, { ...kept, appServerId: "tgt-2" }).needsManual[0].reason).toBe(RM_CROSS_SERVER);
+    expect(run({ A: `http://meilisearch-${SVC}:80` }, { ...kept, appCanJoinNetwork: false }).needsManual[0].reason).toBe(RM_SERVICE_NET);
+  });
+
   it("a URL keeps its userinfo, path and query; the masked diff never shows the password", () => {
     const r = run({ S3: `https://key:s3cr3t@meilisearch-${SVC}:7700/idx?x=1` }, ok);
     expect(r.changes[0].newValue).toBe("https://key:s3cr3t@meilisearch:7700/idx?x=1");
