@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.76] - 2026-12-04
+
 - **An app's custom network aliases come over from Coolify.** Coolify stores them as a JSON list (`["api.internal"]`), which the import read as no alias at all, so a takeover stopped at the cutover on an app other containers reach by such a name, and Coolify got its server back. They are read now and published on the Tugra container. An app imported before this release gets the names it lacks added the next time its server is taken over, and nothing else on its record changes; an app without custom aliases is not touched.
 
 ## [0.1.0-beta.75] - 2026-12-03
