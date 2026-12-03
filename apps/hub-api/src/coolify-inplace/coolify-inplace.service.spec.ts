@@ -1861,7 +1861,7 @@ describe("an app with no domain is part of the takeover", () => {
     expect(v.items.find((i) => i.itemRef === worker.itemRef)?.skipped).toBeUndefined();
     expect(t.box.tugraRunning.has("appwrk")).toBe(false);
   });
-  it.each([["container_changed"], ["container_absent"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
+  it.each([["container_changed"], ["container_absent"], ["db_image_differs"]])("an item an earlier plan left out as %s is read again: the takeover is put back and planned anew", async (issue) => {
     const t = build({ apps: [web, worker] });
     const ids = { runId: "run1", serverId: "srv1", opId: "op1" };
     await t.svc.runPrepare(ACTOR, ids);

@@ -3463,8 +3463,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // planned again, and the new plan carries them (a worker left under Coolify would lose its database the moment the databases switch)
     // (the same for a takeover whose recorded Coolify containers are gone: Coolify redeployed an app since the plan, so the test must run on what Coolify runs now)
     // (and for one that left an item out because its container could not be read or was not running then: a retry reads the box again rather
-    // than keep a verdict an older hub, or a moment, made)
-    if (row && (row.status === "PLANNED" || row.status === "TESTING") && !portsOwnedByTugra(row) && (this.itemsOf(row).some((i) => i.state === "skipped" && (i.issues.includes("no_domain") || i.issues.includes("container_changed") || i.issues.includes("container_absent"))) || (await this.sourceRedeployed(row.serverId, this.itemsOf(row))))) {
+    // than keep a verdict an older hub, or a moment, made; a database judged "another image" by an older hub is read again too)
+    if (row && (row.status === "PLANNED" || row.status === "TESTING") && !portsOwnedByTugra(row) && (this.itemsOf(row).some((i) => i.state === "skipped" && (i.issues.includes("no_domain") || i.issues.includes("container_changed") || i.issues.includes("container_absent") || i.issues.includes("db_image_differs"))) || (await this.sourceRedeployed(row.serverId, this.itemsOf(row))))) {
       await this.runGiveBack(userId, input.runId);
       row = await this.rowOfRun(input.runId);
       if (row && row.status !== "GIVEN_BACK") throw new ConflictException({ statusCode: 409, message: "takeover_plan_stale", code: "takeover_plan_stale" });
