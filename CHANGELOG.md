@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.71] - 2026-12-02
+
+- **Moves through a hub behind Cloudflare carry large images and volumes again.** Every relayed part of an app move, a project move's volume carry and an image carried from a build server now stays under Cloudflare's 100 MB request limit (64 MiB by default, 90 MiB at most). Before, a part over 100 MB was refused with 413 before it reached the hub, so a move of an image or volume larger than that failed and rolled back.
+
 ## [0.1.0-beta.70] - 2026-12-02
 
 - **Read-only file system, per app.** An Image or Git app can run with a read-only root file system: it writes only to a fresh `/tmp`, its volumes and the paths you list (each an empty in-memory folder on every start), with one-click suggestions for Next.js and nginx. Applies at the next deploy; compose apps keep `read_only` in their own file.
