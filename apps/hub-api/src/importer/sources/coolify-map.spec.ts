@@ -459,9 +459,18 @@ describe("parseNetworkAliases / mapApplication networkAliases (C17)", () => {
     expect(parseNetworkAliases("")).toEqual([]);
     expect(parseNetworkAliases(Array.from({ length: 30 }, (_, i) => `h${i}`))).toHaveLength(20);
   });
+  it("reads the column as Coolify stores it: a JSON array of names", () => {
+    expect(parseNetworkAliases('["sytrase-api.internal"]')).toEqual(["sytrase-api.internal"]);
+    expect(parseNetworkAliases(' ["Api.Internal", "app", "bad host", 7] ')).toEqual(["api.internal", "app"]);
+    expect(parseNetworkAliases("[]")).toEqual([]);
+    expect(parseNetworkAliases('{"a":1}')).toEqual([]);
+    expect(parseNetworkAliases("[broken")).toEqual([]);
+  });
   it("mapApplication carries them only when present", () => {
     const base = { uuid: "a1", name: "x", build_pack: "dockerfile", git_repository: "o/r" } as never;
     expect(mapApplication({ ...(base as object), custom_network_aliases: "api.internal" } as never, { envs: [], volumes: [] }).networkAliases).toEqual(["api.internal"]);
+    expect(mapApplication({ ...(base as object), custom_network_aliases: '["api.internal"]' } as never, { envs: [], volumes: [] }).networkAliases).toEqual(["api.internal"]);
+    expect(Object.prototype.hasOwnProperty.call(mapApplication({ ...(base as object), custom_network_aliases: "[]" } as never, { envs: [], volumes: [] }), "networkAliases")).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(mapApplication(base, { envs: [], volumes: [] }), "networkAliases")).toBe(false);
   });
 });

@@ -786,12 +786,12 @@ function mapVolume(v: CoolifyVolume, ownerRef: string): ForeignVolume {
 }
 
 /**
- * Pure: the host names of Coolify's `custom_network_aliases` (a comma / space / newline separated string, or a list): trimmed,
- * lower-cased, de-duplicated, at most 20, each a plain host name (labels of a-z 0-9 hyphen joined by dots, 253 chars at most).
- * Anything else is dropped.
+ * Pure: the host names of Coolify's `custom_network_aliases` (a list; the column as Coolify stores it, a JSON array of strings; or a comma /
+ * space / newline separated string): trimmed, lower-cased, de-duplicated, at most 20, each a plain host name (labels of a-z 0-9 hyphen joined
+ * by dots, 253 chars at most). Anything else is dropped.
  */
 export function parseNetworkAliases(raw: unknown): string[] {
-  const parts = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,]+/) : [];
+  const parts = Array.isArray(raw) ? raw : typeof raw === "string" ? (jsonList(raw) ?? raw.split(/[\s,]+/)) : [];
   const out: string[] = [];
   for (const p of parts) {
     if (typeof p !== "string") continue;
@@ -801,6 +801,18 @@ export function parseNetworkAliases(raw: unknown): string[] {
     if (out.length === 20) break;
   }
   return out;
+}
+
+/** A string that is a JSON array (how Coolify's model writes `custom_network_aliases`), as that array; anything else `undefined`. */
+function jsonList(raw: string): unknown[] | undefined {
+  const t = raw.trim();
+  if (!t.startsWith("[")) return undefined;
+  try {
+    const v: unknown = JSON.parse(t);
+    return Array.isArray(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

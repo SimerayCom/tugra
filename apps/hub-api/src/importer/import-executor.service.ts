@@ -62,9 +62,10 @@ const CONCURRENCY = 5;
 /**
  * What an import carries from the source, as a number. A task made by this release says so in its result (`carry`); a task made before it
  * has no mark, which means "created without the basic-auth gate, limits, ports, health check, run options, hooks, host-name aliases and the routing options (path, compression, canonical host)".
+ * 4: an app's custom network aliases as Coolify stores them (a JSON array), which carry 3 read as no alias at all.
  * {@link ImportExecutorService.backfillCarry} brings such a task up to this number.
  */
-export const IMPORT_CARRY_VERSION = 3;
+export const IMPORT_CARRY_VERSION = 4;
 
 const STALE_RUNNING_MS = 10 * 60_000; // a RUNNING task older than this is treated as a dead worker's leftover
 /** Source kinds that create FRESH Tugra resources (copy-mode): rollback REMOVES them, and only these may
@@ -150,10 +151,15 @@ interface CarryTask {
 }
 
 /** A finished app or database task that was made before the current carry. */
+const carryOf = (t: Pick<CarryTask, "result">): number | undefined => {
+  const carry = typeof t.result === "object" && t.result ? (t.result as { carry?: unknown }).carry : undefined;
+  return typeof carry === "number" ? carry : undefined;
+};
+
 const isStaleCarry = (t: CarryTask): boolean => {
   if (t.status !== "DONE" || !t.resourceId || (t.kind !== "app" && t.kind !== "database")) return false;
-  const carry = typeof t.result === "object" && t.result ? (t.result as { carry?: unknown }).carry : undefined;
-  return typeof carry !== "number" || carry < IMPORT_CARRY_VERSION;
+  const carry = carryOf(t);
+  return carry === undefined || carry < IMPORT_CARRY_VERSION;
 };
 
 const taskLabel = (t: { itemRef: string | null; result: unknown }): string => {
@@ -1952,14 +1958,22 @@ export class ImportExecutorService {
         const res = (typeof task.result === "object" && task.result ? task.result : {}) as Record<string, unknown>;
         const id = task.resourceId as string;
         try {
-          const done = task.kind === "app" ? await this.backfillApp(userId, id, appByRef.get(task.itemRef ?? ""), task.serverId ?? meta.serverId ?? "", source) : await this.backfillDb(userId, id, dbByRef.get(task.itemRef ?? ""));
+          // carry 3 had everything but an app's custom network aliases: only those are set again (a database has none to set)
+          const aliasOnly = carryOf(task) === 3;
+          const done =
+            task.kind === "app"
+              ? await this.backfillApp(userId, id, appByRef.get(task.itemRef ?? ""), task.serverId ?? meta.serverId ?? "", source, aliasOnly)
+              : aliasOnly
+                ? { applied: [], unmapped: [] }
+                : await this.backfillDb(userId, id, dbByRef.get(task.itemRef ?? ""));
           if (done.blocked) out.blocked.push({ name: label, field: done.blocked });
           else if (done.failed) out.failed.push(label);
           else {
             const note = [done.applied.length ? `carried from Coolify: ${done.applied.join(", ")}` : "", done.unmapped.length ? `not carried: ${done.unmapped.join(", ")}` : ""].filter(Boolean).join("; ");
             await this.prisma.bulkTask.update({
               where: { id: task.id },
-              data: { result: { ...res, carry: IMPORT_CARRY_VERSION, carriedLater: { applied: done.applied, unmapped: done.unmapped } } as Prisma.InputJsonValue, ...(note ? { output: [task.output, note].filter(Boolean).join("; ") } : {}) },
+              // the aliases set are recorded like an import records them: the env remap reads them from the task result
+              data: { result: { ...res, carry: IMPORT_CARRY_VERSION, carriedLater: { applied: done.applied, unmapped: done.unmapped }, ...("aliases" in done && done.aliases ? { networkAliases: done.aliases } : {}) } as Prisma.InputJsonValue, ...(note ? { output: [task.output, note].filter(Boolean).join("; ") } : {}) },
             });
             out.carried += 1;
           }
@@ -1978,9 +1992,20 @@ export class ImportExecutorService {
     return out;
   }
 
-  /** The fields a back-fill sets on an existing app: what this release newly carries. Never push-to-deploy, labels or the build. */
-  private async backfillApp(userId: string, appId: string, app: ForeignApp | undefined, serverId: string, source: ImportSource): Promise<{ applied: string[]; unmapped: string[]; blocked?: string; failed?: true }> {
+  /**
+   * The fields a back-fill sets on an existing app: what this release newly carries. Never push-to-deploy, labels or the build. `aliasOnly`
+   * (a carry-3 task): the network aliases alone, so nothing else the record has (set by hand since the import, too) is touched.
+   */
+  private async backfillApp(
+    userId: string,
+    appId: string,
+    app: ForeignApp | undefined,
+    serverId: string,
+    source: ImportSource,
+    aliasOnly = false,
+  ): Promise<{ applied: string[]; unmapped: string[]; blocked?: string; failed?: true; aliases?: Array<{ from: string; to: string }> }> {
     if (!app) return { applied: [], unmapped: [], failed: true };
+    if (aliasOnly) return this.backfillCustomAliases(userId, appId, app);
     // a gate that cannot be read stops the move of this app: it would arrive open to everyone
     if (app.basicAuth?.unreadable) return { applied: [], unmapped: [], blocked: "basicAuth" };
     const extras = await this.readExtras(source, app);
@@ -1988,7 +2013,29 @@ export class ImportExecutorService {
     const post = await this.applyPostCreateConfig(userId, appId, app, serverId, extras, BACKFILL_POST_FIELDS);
     const ingress = await this.applyIngress(userId, appId, app, source, BACKFILL_INGRESS_FIELDS);
     if (ingress.unmapped.some((u) => u.field === "basicAuth")) return { applied: [], unmapped: [], blocked: "basicAuth" };
-    return { applied: [...post.applied, ...ingress.applied], unmapped: [...post.unmapped, ...ingress.unmapped].map((u) => u.field) };
+    return { applied: [...post.applied, ...ingress.applied], unmapped: [...post.unmapped, ...ingress.unmapped].map((u) => u.field), ...(post.aliases ? { aliases: post.aliases } : {}) };
+  }
+
+  /**
+   * A carry-3 app's custom network aliases (`api.internal`), which that carry read as none. An app with none on the source is not written at all;
+   * otherwise the names it lacks are ADDED to what its record has (its Coolify uuid, a name set by hand since), never put in their place.
+   */
+  private async backfillCustomAliases(userId: string, appId: string, app: ForeignApp): Promise<{ applied: string[]; unmapped: string[]; aliases?: Array<{ from: string; to: string }> }> {
+    if (!app.networkAliases?.length) return { applied: [], unmapped: [] };
+    const cfg = foreignAppToPostCreateConfig(app);
+    const unmapped = cfg.unmapped.some((u) => u.field === "networkAliases") ? ["networkAliases"] : [];
+    const pairs = cfg.networkAliases ?? [];
+    if (pairs.length === 0) return { applied: [], unmapped };
+    try {
+      const row = await this.prisma.application.findUnique({ where: { id: appId }, select: { networkAliases: true } });
+      const have = row?.networkAliases ?? [];
+      const want = [...new Set([...have, ...pairs.map((p) => p.to)])];
+      if (want.length === have.length) return { applied: [], unmapped, aliases: pairs };
+      await this.apps.setNetworkAliases(userId, appId, want);
+      return { applied: ["networkAliases"], unmapped, aliases: pairs };
+    } catch {
+      return { applied: [], unmapped: ["networkAliases"] };
+    }
   }
 
   /** A database's carried settings: its limits and the host name Coolify's container answered to. */

@@ -25,7 +25,7 @@ const app = (over: Partial<ForeignApp> = {}): ForeignApp =>
 const db = (over: Partial<ForeignDb> = {}): ForeignDb =>
   ({ sourceRef: DB_UUID, name: "shop-db", engine: "POSTGRES", version: "17", serverRef: "srv-a", hostInternal: DB_UUID, limits: { memoryMb: 1024 }, ...over }) as ForeignDb;
 
-function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKind?: string; sessionFails?: boolean; beginFails?: boolean; creds?: Array<{ user: string; password: string }> | undefined; extras?: unknown; rolledBack?: boolean } = {}) {
+function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKind?: string; sessionFails?: boolean; beginFails?: boolean; creds?: Array<{ user: string; password: string }> | undefined; extras?: unknown; rolledBack?: boolean; recordAliases?: string[] } = {}) {
   const tasks: Task[] = over.tasks ?? [
     { id: "t-app", opId: "op-1", serverId: "tgt-1", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { name: "shop-web", appId: "app-1" }, output: null },
     { id: "t-db", opId: "op-1", serverId: "tgt-1", itemRef: DB_REF, kind: "database", status: "DONE", resourceType: "database", resourceId: "db-1", result: { name: "shop-db", databaseId: "db-1" }, output: null },
@@ -41,6 +41,7 @@ function harness(over: { fleet?: Partial<ForeignFleet>; tasks?: Task[]; sourceKi
       }),
     },
     bulkOperation: { findUnique: jest.fn(async () => op) },
+    application: { findUnique: jest.fn(async () => ({ networkAliases: over.recordAliases ?? [APP_UUID] })) },
   };
   const fleet = { servers: [], apps: [app()], databases: [db()], services: [], volumes: [], warnings: [], ...over.fleet } as unknown as ForeignFleet;
   const source = {
@@ -205,5 +206,55 @@ describe("ImportExecutorService.backfillCarry", () => {
     h.source.discover.mockRejectedValueOnce(new Error("503"));
     await expect(h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" })).resolves.toMatchObject({ state: "source" });
     expect(h.source.close).toHaveBeenCalled();
+  });
+});
+
+describe("ImportExecutorService.backfillCarry: a carry-3 import (custom network aliases read as none)", () => {
+  const carry3 = (): Task[] => [
+    { id: "t-app", opId: "op-1", serverId: "tgt-1", itemRef: APP_REF, kind: "app", status: "DONE", resourceType: "application", resourceId: "app-1", result: { name: "shop-web", carry: 3 }, output: null },
+    { id: "t-db", opId: "op-1", serverId: "tgt-1", itemRef: DB_REF, kind: "database", status: "DONE", resourceType: "database", resourceId: "db-1", result: { name: "shop-db", carry: 3 }, output: null },
+  ];
+  const untouched = (h: ReturnType<typeof harness>) => {
+    for (const f of ["setLimits", "setHealthCheck", "setDockerOptions", "setDeployHooks", "setExtraPorts", "setBasicAuth", "setDomainOptions", "setAutoDeploy", "setBuild"] as const) expect(h.apps[f]).not.toHaveBeenCalled();
+    expect(h.dbs.setLimits).not.toHaveBeenCalled();
+    expect(h.dbs.setNetworkAliases).not.toHaveBeenCalled();
+  };
+
+  it("adds the app's custom aliases to what its record has and sets nothing else, then records them for the env remap", async () => {
+    const h = harness({ tasks: carry3(), recordAliases: [APP_UUID, "by-hand"], fleet: { apps: [app({ networkAliases: ["api.internal"] })] } });
+    await expect(h.svc.carryPending("op-1")).resolves.toBe(2);
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r).toMatchObject({ state: "carried", carried: 2, blocked: [], failed: [] });
+    expect(h.apps.setNetworkAliases).toHaveBeenCalledTimes(1);
+    expect(h.apps.setNetworkAliases).toHaveBeenCalledWith("user-1", "app-1", [APP_UUID, "by-hand", "api.internal"]);
+    untouched(h);
+    expect(h.source.fetchAppExtras).not.toHaveBeenCalled();
+    expect(h.tasks[0].result).toMatchObject({ carry: IMPORT_CARRY_VERSION, networkAliases: [{ from: APP_UUID, to: APP_UUID }, { from: "api.internal", to: "api.internal" }] });
+    expect(h.tasks[1].result).toMatchObject({ carry: IMPORT_CARRY_VERSION });
+    await expect(h.svc.carryPending("op-1")).resolves.toBe(0);
+  });
+
+  it("an app with no custom alias on the source is not written at all", async () => {
+    const h = harness({ tasks: carry3() });
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r).toMatchObject({ state: "carried", carried: 2 });
+    expect(h.apps.setNetworkAliases).not.toHaveBeenCalled();
+    untouched(h);
+    expect(h.tasks[0].output).toBeNull();
+  });
+
+  it("an app whose record already has them is not written again", async () => {
+    const h = harness({ tasks: carry3(), recordAliases: [APP_UUID, "api.internal"], fleet: { apps: [app({ networkAliases: ["api.internal"] })] } });
+    await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(h.apps.setNetworkAliases).not.toHaveBeenCalled();
+    expect(h.tasks[0].result).toMatchObject({ carry: IMPORT_CARRY_VERSION });
+  });
+
+  it("an alias the app refuses is reported and the task still moves on", async () => {
+    const h = harness({ tasks: carry3(), fleet: { apps: [app({ networkAliases: ["api.internal"] })] } });
+    h.apps.setNetworkAliases.mockRejectedValueOnce(new Error("alias already in use on this server"));
+    const r = await h.svc.backfillCarry("user-1", { opId: "op-1", sessionId: "s-1" });
+    expect(r.state).toBe("carried");
+    expect(h.tasks[0].output).toContain("not carried: networkAliases");
   });
 });
