@@ -573,7 +573,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         skip("container_changed");
         continue;
       }
-      if (!sameImageRef(db.image, list[0].image)) {
+      // a record an earlier takeover of this box already pinned to Coolify's exact image (its own local tag, kept after a give-back) is that image
+      if (!sameImageRef(db.image, list[0].image) && db.image !== localExactRef("database", db.id, dt.imageId)) {
         skip("db_image_differs");
         continue;
       }

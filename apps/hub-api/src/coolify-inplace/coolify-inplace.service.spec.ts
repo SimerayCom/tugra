@@ -3019,6 +3019,18 @@ describe("the exact image id of Coolify's container is kept under a Tugra-owned 
     expect(t.box.ctrs.get(pg.ctrId)!.running).toBe(true);
   });
 
+  it("a database an earlier takeover already pinned to its local tag is taken over again; a local tag of another image id is not", async () => {
+    const dbRef = `localhost/tugra-exact/database-db1:${"5".repeat(12)}`;
+    const again = withDb({ db: { image: "postgres:18-alpine", imageId: OLD, repoDigests: [], tugraImage: dbRef } });
+    again.box.imageIds.set("postgres:18-alpine", NEW);
+    expect(dbItem(await plan(again)).skipped).toBeUndefined();
+    const v = await swapOk(again);
+    expect(v.status).toBe("SWAPPED");
+    expect(dbItem(v)).toMatchObject({ spec: { state: "same" }, verify: { state: "ok" } });
+    const other = withDb({ db: { image: "postgres:18-alpine", imageId: OLD, repoDigests: [], tugraImage: `localhost/tugra-exact/database-db1:${"6".repeat(12)}` } });
+    expect(dbItem(await plan(other))).toMatchObject({ skipped: true, issues: ["db_image_differs"] });
+  });
+
   it("a database that runs the same image id passes the check", async () => {
     const t = withDb({ db: { image: "postgres:18-alpine", imageId: OLD, repoDigests: [] } });
     t.box.imageIds.set("postgres:18-alpine", NEW);
