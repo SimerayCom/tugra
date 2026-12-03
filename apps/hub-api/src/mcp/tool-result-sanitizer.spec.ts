@@ -73,6 +73,19 @@ describe("sanitizeToolResult", () => {
     expect(() => sanitizeToolResult(deep)).not.toThrow();
   });
 
+  it("keeps timestamps as ISO text instead of an empty object", () => {
+    const at = new Date("2026-12-03T06:54:32.000Z");
+    const out = sanitizeToolResult({ createdAt: at, nested: [{ startedAt: at }], bad: new Date("x") });
+    expect(out).toEqual({ createdAt: "2026-12-03T06:54:32.000Z", nested: [{ startedAt: "2026-12-03T06:54:32.000Z" }], bad: null });
+    expect(JSON.parse(JSON.stringify(out))).toEqual(out);
+  });
+
+  it("turns a bigint into text so the result still serializes", () => {
+    const out = sanitizeToolResult({ memTotalBytes: 8127746048n });
+    expect(out).toEqual({ memTotalBytes: "8127746048" });
+    expect(() => JSON.stringify(out)).not.toThrow();
+  });
+
   it("passes null/undefined through unchanged", () => {
     expect(sanitizeToolResult(null)).toBeNull();
     expect(sanitizeToolResult(undefined)).toBeUndefined();

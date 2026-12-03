@@ -73,6 +73,10 @@ export function sanitizeToolResult(input: unknown, depth = 0): unknown {
   if (depth > MAX_DEPTH) return null;
   if (input === null || input === undefined) return input;
   if (typeof input === "string") return sanitizeString(input);
+  // A Date has no own enumerable keys: walked as an object it became `{}` and every timestamp of a tool result was lost.
+  if (input instanceof Date) return Number.isNaN(input.getTime()) ? null : input.toISOString();
+  // JSON.stringify throws on a bigint (a byte count from Prisma): the whole tool call would fail.
+  if (typeof input === "bigint") return input.toString();
   if (Array.isArray(input)) return input.map((i) => sanitizeToolResult(i, depth + 1));
   if (typeof input === "object") {
     const out: Record<string, unknown> = {};
@@ -85,5 +89,5 @@ export function sanitizeToolResult(input: unknown, depth = 0): unknown {
     }
     return out;
   }
-  return input; // number / boolean / bigint passthrough
+  return input; // number / boolean passthrough
 }
