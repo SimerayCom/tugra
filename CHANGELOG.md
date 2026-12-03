@@ -7,6 +7,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.70] - 2026-12-02
+
+- **Read-only file system, per app.** An Image or Git app can run with a read-only root file system: it writes only to a fresh `/tmp`, its volumes and the paths you list (each an empty in-memory folder on every start), with one-click suggestions for Next.js and nginx. Applies at the next deploy; compose apps keep `read_only` in their own file.
+- **Project move panel:** the line that says which app's build failed, and why, now shows its values.
+- **Stored logs, 7 days.** Every Tugra app's container logs are kept on its server for 7 days (up to 200 MB per app), across deploys, restarts and moves — the live view only ever had the current container. Search them from the app's Logs tab (a window and a text) or with the new `search_app_logs` MCP tool (84 tools now). Nothing leaves the server. Starts once a server's agent is updated; earlier lines are not kept.
+- **A project move hands over the backups.** The database copy on the new server takes the source's backup schedule and restore-verify drill (destination, time, retention), and the set-aside source stops being scheduled (its existing backups stay). Before, the copy had no schedule and the stopped source failed every night.
+- **Builds can no longer take a server down.** Every image build is now admitted, capped and measured:
+  - *Admitted by free memory.* A build starts when its server is idle; a second one only when the server's free memory holds both, sized from each app's measured build peaks (a high default before the first measurement). Otherwise it waits in the queue, and the deploy says why: "Not enough free memory, waiting in the queue (needs ~3.0 GB, 2.4 GB free)". Waiting builds are re-checked every 30 seconds. A server can also get a fixed upper limit (Server → Maintenance → Builds); the default is automatic. Rollbacks and app moves never wait.
+  - *Capped.* The build's steps run in their own cgroup with a memory ceiling set from what is free at that moment, no swap, and a low CPU and disk priority. A build that needs more fails in its own log; the running apps and the server stay up.
+  - *Disk checked first.* Before building, Tugra checks there is room (twice the app's last image, at least 5 GB). If not, it removes unused build cache and untagged images — never volumes, containers or tagged rollback images — and stops with a clear message if there is still not enough.
+  - *Measured.* The build's peak memory is shown on the deployment and sizes the app's next build.
+- **Build server without a registry.** An app can build on another server of its team and Tugra carries the image to the app's server through the hub (identical image id checked). Keeps big builds off a small server; no registry needed.
+- **Cancelling a zero-downtime deploy always leaves one container serving.** A cancel could land after the new copy had joined the proxy's rotation, leaving the old and the new build both routed (half the page's files 404). The cancel now settles it: the previous version keeps serving and the new copy is removed; if the switch was already under way, the new version is kept and the previous one parked. The deploy log says which.
+
 ## [0.1.0-beta.69] - 2026-12-02
 
 - **A rolling deploy keeps the container's address.** An app that answers to network aliases now gets them on its primary network when the new copy starts, and only its extra networks are re-joined after the health gate. Re-joining the primary network gave the copy a new address; an app bound to the address its own hostname resolves to (Next.js standalone without `HOSTNAME=0.0.0.0`) then stopped answering after the swap.
