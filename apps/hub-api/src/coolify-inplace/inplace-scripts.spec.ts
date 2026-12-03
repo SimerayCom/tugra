@@ -26,6 +26,7 @@ import {
   buildDbFingerprintScript,
   checkLevelOf,
   parseDbFingerprint,
+  dbBeforeReason,
   dbVerifyReason,
   sameDatabase,
   type DbFingerprint,
@@ -609,6 +610,17 @@ esac
     expect(dbVerifyReason(fp("login_failed"), fp("ok"))).toBe("login_failed");
     expect(dbVerifyReason(fp("ok"), fp("ok"))).toBe("differs");
     expect(dbVerifyReason(fp("ok"), fp("failed"))).toBe("differs");
+  });
+  it("dbBeforeReason says why the reading before the switch is not usable: a refused login, an engine that did not open, or rows that could not be read", () => {
+    const fp = (state: DbFingerprint["state"]): DbFingerprint => ({ level: "counts", state, tables: null, rows: null, hash: null });
+    expect(dbBeforeReason(fp("login_failed"))).toBe("login_failed");
+    expect(dbBeforeReason(fp("not_ready"))).toBe("not_ready");
+    expect(dbBeforeReason(fp("absent"))).toBe("not_ready");
+    expect(dbBeforeReason(fp("failed"))).toBe("unreadable");
+    expect(dbBeforeReason(fp("mismatch"))).toBe("unreadable");
+    // no answer at all (the read timed out or its output was cut): nothing could be compared
+    expect(dbBeforeReason(null)).toBe("unreadable");
+    expect(dbBeforeReason(undefined)).toBe("unreadable");
   });
   // a redis-cli that answers PONG for the password in REDISCLI_AUTH and tells INFO persistence / keyspace like a real server
   const fakeRedis = `case "$1" in

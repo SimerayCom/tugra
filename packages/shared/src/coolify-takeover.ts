@@ -296,6 +296,7 @@ export const TAKEOVER_FAILURE_CODES = [
   "give_back_unproven",
   // Tugra's container of a database or app does not run like Coolify's (settings, limits, variables, mounts)
   "database_runtime_differs",
+  "database_unreadable",
   "app_runtime_differs",
 ] as const;
 export type TakeoverFailureCode = (typeof TAKEOVER_FAILURE_CODES)[number];
@@ -377,9 +378,10 @@ export type TakeoverItemKind = "app" | "database" | "service";
 export type TakeoverDbVerifyLevel = "counts" | "alive";
 /**
  * Why a database did not look the same after the switch: it never became ready, its login was refused, it answered but its data differs (rows
- * or keys), or it does not persist the way Coolify's container did (a Redis without its append-only file would load older data).
+ * or keys), or it does not persist the way Coolify's container did (a Redis without its append-only file would load older data). `unreadable`: the
+ * reading BEFORE anything changed did not come back (the query failed, or no answer in time), so nothing could be compared.
  */
-export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs", "runtime_differs"] as const;
+export const TAKEOVER_DB_VERIFY_REASONS = ["login_failed", "not_ready", "differs", "persistence_differs", "runtime_differs", "unreadable"] as const;
 export type TakeoverDbVerifyReason = (typeof TAKEOVER_DB_VERIFY_REASONS)[number];
 /** The login Tugra's database container would start with, compared with Coolify's (hashes only, never a value): the same, not the same, or Coolify's could not be read. */
 export type TakeoverDbLoginState = "same" | "differs" | "unreadable";

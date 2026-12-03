@@ -143,6 +143,7 @@ import {
   parseNewCertCheck,
   parsePolicy,
   sameDatabase,
+  dbBeforeReason,
   dbVerifyReason,
   type CtrDetail,
   type DbFingerprint,
@@ -169,7 +170,7 @@ const PROBE_CHUNK = 10;
 const DB_READY_SECS = 120;
 const DB_READY_SECS_RUNNING = 15;
 /** The failure of a database that does not look the same after the switch, by what was read. */
-const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ", persistence_differs: "database_persistence_differs", runtime_differs: "database_runtime_differs" };
+const DB_FAILURE: Record<TakeoverDbVerifyReason, TakeoverFailureCode> = { login_failed: "database_login_failed", not_ready: "database_not_ready", differs: "database_rows_differ", persistence_differs: "database_persistence_differs", runtime_differs: "database_runtime_differs", unreadable: "database_unreadable" };
 const LOGIN_FIELD: Record<LoginField, TakeoverDbLoginField> = { user: "user", password: "password", database: "database", root_password: "root_password" };
 /** How long a service's containers are waited for to be ready (polls of 5 s, two minutes). */
 const READY_POLLS = 24;
@@ -1206,7 +1207,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (!item.dbBefore) {
       const fps = await this.fingerprint(row.serverId, [{ engine: item.engine as DbTarget["engine"], ref: { kind: "recorded", ctr: recorded(item) } }], DB_READY_SECS_RUNNING);
       const fp = fps?.get(ctr.id);
-      if (!fp || fp.state !== "ok") return skip("db_verify_failed");
+      if (!fp || fp.state !== "ok") {
+        item.verify = { level: checkLevelOf(item.engine as DbTarget["engine"]), state: "failed", reason: dbBeforeReason(fp) };
+        return skip("db_verify_failed");
+      }
       item.dbBefore = fp;
     }
     item.state = "prepared";
@@ -1281,7 +1285,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const fps = await this.fingerprint(serverId, dbm.map((m) => ({ engine: m.engine as DbTarget["engine"], ref: { kind: "recorded" as const, ctr: { id: m.container.id, name: m.container.name, image: m.container.image } } })));
       for (const m of dbm) {
         const fp = fps?.get(m.container.id);
-        if (!fp || fp.state !== "ok") return skip("db_verify_failed");
+        if (!fp || fp.state !== "ok") {
+          m.dbVerify = { level: memberLevel(m), state: "failed", reason: dbBeforeReason(fp) };
+          return skip("db_verify_failed");
+        }
         m.dbBefore = fp;
         m.dbVerify = { level: memberLevel(m), state: "pending" };
       }

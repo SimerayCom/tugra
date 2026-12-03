@@ -732,6 +732,12 @@ export function dbVerifyReason(before: DbFingerprint | null | undefined, after: 
   if (before?.state === "ok" && after.state === "ok" && before.level === "alive" && after.level === "alive" && before.hash !== null && after.hash !== null && before.hash !== after.hash) return "persistence_differs";
   return "differs";
 }
+/** Why the reading taken BEFORE anything changes is not usable: the takeover leaves the database (and what needs it) out, and says why. */
+export function dbBeforeReason(fp: DbFingerprint | null | undefined): "login_failed" | "not_ready" | "unreadable" {
+  if (fp?.state === "login_failed") return "login_failed";
+  if (fp?.state === "not_ready" || fp?.state === "absent") return "not_ready";
+  return "unreadable";
+}
 /**
  * What a database showed. `counts` (SQL): tables, rows and a hash of the per-table counts. `alive` (the redis family): `tables` = keys that never expire,
  * `rows` = all keys, `hash` = a hash of the persistence settings alone (is the append-only file on); the numbers are null where they could not be read.
