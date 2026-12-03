@@ -11,6 +11,7 @@ import { canOfferConfirm, cleanupErrorKey, cleanupNeedsRead, cleanupFailureKey, 
 import { Badge, Btn, SectionCard } from "./ui";
 import { useConfirm } from "./confirm";
 import { useToast } from "./toast";
+import { CoolifyRetireSection } from "./coolify-retire-section";
 
 const STATUS_TONE = { CHECKING: "muted", INCOMPLETE: "warn", READY: "ok", CLEANING: "lapis", CLEANED: "ok", FAILED: "danger" } as const;
 const RESULT_TONE = { ok: "ok", absent: "muted", in_use: "warn", running: "warn", mounted: "warn", refused: "muted", failed: "danger" } as const;
@@ -137,6 +138,8 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
           <p style={{ ...dim, margin: "8px 0 0", color: v.complete ? "var(--c-g)" : "var(--c-am)" }}>{v.complete ? t("coolifyCleanup.complete") : t("coolifyCleanup.incompleteNote")}</p>
         </>
       )}
+
+      {v && (v.complete || v.status === "CLEANED") && <CoolifyRetireSection serverId={serverId} serverName={serverName} online={online} />}
 
       {v && v.status !== "CHECKING" && v.completeness.length > 0 && (
         <>

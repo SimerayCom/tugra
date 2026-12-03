@@ -3292,6 +3292,29 @@ model CoolifyCleanup {
   @@index([teamId, status])
 }
 
+/// "Retire from Coolify" for one taken-over server (lane G): a verified backup of Coolify, then the server archived in Coolify (never deleted).
+/// `before` is the Coolify row as it was (names and flags, no secret), kept so the archive can be undone. Loose refs like CoolifyCleanup.
+model CoolifyRetire {
+  id                String    @id @default(cuid())
+  teamId            String
+  serverId          String // the Tugra server being retired (loose ref)
+  coolifyHostId     String // the Tugra server Coolify runs on (loose ref)
+  coolifyServerUuid String
+  actorId           String
+  status            String    @default("BACKING_UP") // see RETIRE_STATUSES
+  destinationId     String
+  backupStamp       String?
+  backup            Json      @default("[]") // RetireBackupFileView[]
+  before            Json? // RetireRow
+  failureCode       String?
+  retiredAt         DateTime?
+  undoneAt          DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([serverId, createdAt(sort: Desc)])
+}
+
 /// Move a whole project (apps + databases + services + volumes + domains) from one Tugra server to another (lane H). It composes the existing
 /// AppMove and database moves: `items` lists the children. Same safety copy as AppMove (retainDays). Loose refs like AppMove.
 model ProjectMove {

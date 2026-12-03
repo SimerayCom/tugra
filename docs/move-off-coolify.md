@@ -108,6 +108,14 @@ Cleanup is offered once the takeover is verified, and only when no guided run st
 
 Docker volumes are never removed. After the cleanup, **Give back to Coolify** no longer works on that server.
 
+**Retire from Coolify** (same card, once the checklist is complete) makes Coolify itself let go of the server, so a click in Coolify can no longer start its proxy or its sentinel there again. Do it before the cleanup: Coolify puts its sentinel back on a server it still manages.
+
+1. **Backup first.** Coolify's database, its SSH keys and its `.env` are copied next to Coolify (`/root/tugra-backups/coolify-retire/<time>`) and uploaded to a backup destination of the Coolify host's team. The destination must be S3 with encryption on: the copy holds Coolify's keys. Each file is read back from the destination and compared by sha256; nothing else happens until it matches.
+2. **Archive.** The server is marked in Coolify the way Coolify marks a server moved away: transferred (to Tugra, with the server's id), disabled, sentinel, metrics, traffic analytics, automatic updates and image scans off, its proxy stopped for good, and "[Tugra] " in front of its name. Nothing in Coolify is deleted: deleting a server in Coolify can reach its volumes.
+3. **Undo** puts the server's row in Coolify back exactly as it was. The backup stays.
+
+You need to be the owner of the server's team and of the Coolify host's team, and you type the server's name to confirm.
+
 ### C. Consolidate projects (optional)
 
 On a project's page, **Move to another server** moves the project and everything under it: apps, databases, services, volumes and domains.
@@ -131,7 +139,7 @@ If the agent cannot be installed on the Coolify server, choose **Connect with an
 The progress is read-only everywhere it is offered:
 
 - **CLI:** `tugra coolify status --team <id>` shows every server and the four steps. `tugra coolify takeover <serverId>`, `consent --team <id>`, `campaigns --team <id>`, `cleanup <serverId>`, `ssh <coolifyHostServerId>` and `move <projectId>` show the rest. None of them changes a server.
-- **MCP:** `coolify_move_status`, `coolify_takeover_status`, `migration_campaign_status`, `env_integrity`, `coolify_cleanup_status`, `coolify_ssh_install_status` and `project_move_status`. They need a token with the `read` scope, return names, counts and statuses only, and never a secret value, key or token. `env_integrity` compares every imported app's variables with its own Coolify container (by hash, in memory) and names each difference as expected, carried-missing, foreign or other; it never returns a value. Pressing the buttons, repairing an app's environment included, stays in the panel.
+- **MCP:** `coolify_move_status`, `coolify_takeover_status`, `migration_campaign_status`, `env_integrity`, `coolify_cleanup_status`, `coolify_retire_status`, `coolify_ssh_install_status` and `project_move_status`. They need a token with the `read` scope, return names, counts and statuses only, and never a secret value, key or token. `env_integrity` compares every imported app's variables with its own Coolify container (by hash, in memory) and names each difference as expected, carried-missing, foreign, other or empty (a variable that holds an empty value); it never returns a value. Pressing the buttons, repairing an app's environment included, stays in the panel.
 - **API:** `GET /api/v1/coolify-move/status?teamId=<id>` and `GET /api/v1/coolify-move/env-integrity?serverId=<id>` (or `campaignId=<id>`). Repairing one app's environment is `POST /api/v1/coolify-inplace/<takeoverId>/env-repair` with `{ "itemRef": "app:..." }` (team owner).
 
 ## Does it affect Coolify?

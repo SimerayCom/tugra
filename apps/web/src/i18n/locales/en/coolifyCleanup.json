@@ -101,5 +101,45 @@
   "guard": {
     "readAgain": "Read the Coolify again",
     "openMoveOff": "Open Move off Coolify"
+  },
+  "retire": {
+    "title": "Retire from Coolify",
+    "intro": "Coolify lets go of this server, so a click in Coolify can no longer start its proxy or sentinel here. Coolify is backed up first; nothing in Coolify is deleted, and it can be undone.",
+    "destination": "Backup destination",
+    "destinationHint": "S3 with encryption on, of the team the Coolify host belongs to. The backup holds Coolify's keys.",
+    "noDestination": "Add an S3 backup destination with encryption on first.",
+    "button": "Retire from Coolify",
+    "confirmTitle": "Retire {server} from Coolify?",
+    "confirmBody": "Coolify's database, SSH keys and .env are backed up and checked first. Then {server} is archived in Coolify: disabled, its proxy stopped, sentinel and metrics off. Nothing is deleted.",
+    "confirmLabel": "Type {server} to confirm",
+    "undo": "Undo",
+    "undoTitle": "Put {server} back in Coolify?",
+    "undoBody": "The server's settings in Coolify go back exactly as they were. The backup stays.",
+    "hostCopy": "A copy also stays on the Coolify host: {path}",
+    "verified": "Verified",
+    "unverified": "Not verified",
+    "status": {
+      "BACKING_UP": "Backing up",
+      "ARCHIVING": "Archiving",
+      "RETIRED": "Retired",
+      "UNDOING": "Undoing",
+      "UNDONE": "Put back",
+      "FAILED": "Failed"
+    },
+    "failure": {
+      "check_first": "Check the server first: its checklist must be complete.",
+      "control_plane": "This is the Coolify host itself; it is retired separately.",
+      "no_coolify_link": "No Coolify read knows this server. Read the Coolify first.",
+      "destination_not_s3": "Choose an S3 destination: the backup must leave the Coolify host.",
+      "destination_not_encrypted": "Choose a destination with encryption on: the backup holds Coolify's keys.",
+      "destination_other_team": "Choose a destination of the team the Coolify host belongs to.",
+      "retire_active": "This server is already retired, or a retire is running.",
+      "coolify_row_missing": "Coolify no longer has this server. Nothing was changed.",
+      "backup_unverified": "The backup did not read back the same. Nothing in Coolify was changed.",
+      "archive_failed": "The backup is done, but the archive did not go through. Nothing in Coolify was changed.",
+      "undo_failed": "Putting it back did not go through. The server stays retired; try again.",
+      "agent_offline": "The Coolify host's agent is offline.",
+      "agent_error": "The Coolify host did not answer. Try again."
+    }
   }
 }

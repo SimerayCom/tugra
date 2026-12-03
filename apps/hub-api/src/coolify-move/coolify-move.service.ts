@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import {
   moveOffPhaseIsActive,
@@ -7,6 +7,7 @@ import {
   COOLIFY_SSH_TERMINAL_STATES,
   type CampaignView,
   type CleanupView,
+  type RetireView,
   type CoolifyHostGrantView,
   type CoolifySshRunView,
   type EnvIntegrityCampaignReport,
@@ -31,6 +32,7 @@ import { CoolifySshInstallService } from "../coolify-takeover/coolify-ssh-instal
 import { CoolifyInPlaceService } from "../coolify-inplace/coolify-inplace.service";
 import { MigrationCampaignsService } from "../migration-campaigns/migration-campaigns.service";
 import { CoolifyCleanupService } from "../coolify-cleanup/coolify-cleanup.service";
+import { CoolifyRetireService } from "../coolify-cleanup/coolify-retire.service";
 import { ProjectMovesService } from "../project-moves/project-moves.service";
 
 const READ_ROLES: Role[] = [Role.OWNER, Role.ADMIN];
@@ -139,6 +141,7 @@ export class CoolifyMoveService {
     private readonly cleanup: CoolifyCleanupService,
     private readonly moves: ProjectMovesService,
     private readonly hostMatch: HostMatchService,
+    @Optional() private readonly retire?: CoolifyRetireService,
   ) {}
 
   /** Where every server of the team stands on the four steps. Stored data only; nothing is run on any server. */
@@ -374,6 +377,10 @@ export class CoolifyMoveService {
 
   async cleanupStatus(userId: string, serverId: string): Promise<{ serverId: string; cleanup: CleanupView | null }> {
     return { serverId, cleanup: await this.cleanup.latest(userId, serverId) };
+  }
+
+  async retireStatus(userId: string, serverId: string): Promise<{ serverId: string; retire: RetireView | null }> {
+    return { serverId, retire: this.retire ? await this.retire.latest(userId, serverId) : null };
   }
 
   async sshInstallStatus(userId: string, serverId: string, runId?: string): Promise<{ serverId: string; run: SshInstallStatus | null }> {

@@ -1,4 +1,4 @@
-import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView } from "@tugra/shared";
+import type { CleanupView, CoolifyHostGrantView, CoolifySecretClass, MoveOffStatusView, ProjectMoveView, RetireView } from "@tugra/shared";
 import type { SettingsApplyBody, SettingsApplyResult, SettingsPreview } from "./import-settings";
 import type { BulkTransferResponse, TransferPlan } from "./server-transfer";
 import type { BeszelApplyInput, BeszelApplyResult, BeszelConnectResult, BeszelPreview, BeszelSavedConnection } from "./beszel-import";
@@ -1630,6 +1630,16 @@ export const api = {
   },
   coolifyCleanupConfirm(id: string, body: { confirm: string; listHash: string }) {
     return apiFetch<CleanupView>(`/coolify-cleanup/${id}/confirm`, { method: "POST", body: JSON.stringify(body) });
+  },
+  // Retire a server from Coolify (owner of the server and of the Coolify host): verified backup first, then the archive; undo puts it back.
+  coolifyRetireLatest(serverId: string) {
+    return apiFetch<RetireView | null>(`/coolify-retire/servers/${serverId}`);
+  },
+  coolifyRetireStart(serverId: string, body: { confirm: string; destinationId: string }) {
+    return apiFetch<RetireView>(`/coolify-retire/servers/${serverId}`, { method: "POST", body: JSON.stringify(body) });
+  },
+  coolifyRetireUndo(id: string) {
+    return apiFetch<RetireView>(`/coolify-retire/${id}/undo`, { method: "POST" });
   },
   // Move a project and everything under it to another server (owner only). Preview changes nothing.
   projectMovePreview(body: ProjectMoveBody) {

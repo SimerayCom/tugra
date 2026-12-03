@@ -1273,6 +1273,14 @@ export const MCP_TOOLS: McpTool[] = [
     execute: async (d, userId, a) => d.coolifyMove.cleanupStatus(userId, reqId(a, "serverId")),
   },
   {
+    name: "coolify_retire_status",
+    description:
+      "The newest \"retire from Coolify\" of one server (null when none was made): its status (BACKING_UP, ARCHIVING, RETIRED, UNDOING, UNDONE, FAILED), the backup of Coolify it stands on (file names, sizes, sha256, each verified by reading it back from the destination; the stamp and the folder of the copy kept on the Coolify host), the fixed failure code and whether the archive can be undone. Never a value or key. Args: serverId. Team owner or admin. Read-only; to retire or undo use the panel.",
+    scope: "read",
+    inputSchema: { type: "object", properties: { serverId: { type: "string" } }, required: ["serverId"] },
+    execute: async (d, userId, a) => d.coolifyMove.retireStatus(userId, reqId(a, "serverId")),
+  },
+  {
     name: "coolify_ssh_install_status",
     description:
       "Status of installing the Tugra agent on the servers Coolify knows, over Coolify's own SSH keys: for the newest run (or runId) every server with its state (planned, probing, ready, installing, online, failed, skipped, verified, ...; a probe-only identity check ends in verified, nothing installed), the fixed failure code, whether a manual install command is offered and whether the agent can be removed again. No key, token, command or address. Args: serverId (the Coolify host's Tugra server), runId (optional; the newest INSTALL run when omitted, an identity check is read by its runId). Team owner or admin. Read-only.",

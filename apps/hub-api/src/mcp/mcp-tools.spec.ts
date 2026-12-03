@@ -30,7 +30,7 @@ describe("MCP_TOOLS catalog", () => {
   it("has the expected tool count — keep docs (README/api.md) in sync when this changes", () => {
     // A drift guard: the MCP tool count is referenced in prose in README.md + docs/api.md. When you add or
     // remove a tool, bump this number AND those docs in the same commit.
-    expect(MCP_TOOLS).toHaveLength(84);
+    expect(MCP_TOOLS).toHaveLength(85);
     // Names are unique.
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
   });
@@ -1277,13 +1277,14 @@ describe("guided migration run tools", () => {
 });
 
 describe("move-off-Coolify status tools", () => {
-  const NAMES = ["coolify_move_status", "coolify_takeover_status", "migration_campaign_status", "env_integrity", "coolify_cleanup_status", "coolify_ssh_install_status", "project_move_status"];
+  const NAMES = ["coolify_move_status", "coolify_takeover_status", "migration_campaign_status", "env_integrity", "coolify_cleanup_status", "coolify_retire_status", "coolify_ssh_install_status", "project_move_status"];
   const mk = () => {
     const coolifyMove = {
       status: jest.fn().mockResolvedValue({ steps: [] }),
       takeoverStatus: jest.fn().mockResolvedValue({ takeovers: [] }),
       campaignStatus: jest.fn().mockResolvedValue({ campaigns: [] }),
       cleanupStatus: jest.fn().mockResolvedValue({ cleanup: null }),
+      retireStatus: jest.fn().mockResolvedValue({ retire: null }),
       sshInstallStatus: jest.fn().mockResolvedValue({ run: null }),
       projectMoveStatus: jest.fn().mockResolvedValue({ moves: [] }),
       envIntegrity: jest.fn().mockResolvedValue({ apps: [] }),
@@ -1303,6 +1304,8 @@ describe("move-off-Coolify status tools", () => {
     expect(coolifyMove.takeoverStatus).toHaveBeenCalledWith("u1", "s1");
     await tool("coolify_cleanup_status").execute(deps, "u1", { serverId: "s1" });
     expect(coolifyMove.cleanupStatus).toHaveBeenCalledWith("u1", "s1");
+    await tool("coolify_retire_status").execute(deps, "u1", { serverId: "s1" });
+    expect(coolifyMove.retireStatus).toHaveBeenCalledWith("u1", "s1");
     await tool("migration_campaign_status").execute(deps, "u1", { teamId: "t1" });
     expect(coolifyMove.campaignStatus).toHaveBeenCalledWith("u1", "t1", undefined);
     await tool("migration_campaign_status").execute(deps, "u1", { teamId: "t1", id: "c1" });

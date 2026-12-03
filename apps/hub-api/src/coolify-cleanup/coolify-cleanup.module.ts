@@ -6,12 +6,14 @@ import { NetProbe } from "../cutover/net-probe";
 import { ServersModule } from "../servers/servers.module";
 import { CoolifyCleanupController } from "./coolify-cleanup.controller";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
+import { CoolifyRetireController } from "./coolify-retire.controller";
+import { CoolifyRetireService } from "./coolify-retire.service";
 
 // PrismaService, TeamAccessService and AuditService come from @Global modules.
 @Module({
   imports: [AgentGatewayModule, CryptoModule, ServersModule],
-  controllers: [CoolifyCleanupController],
-  providers: [CoolifyCleanupService, DnsLookupService, NetProbe],
-  exports: [CoolifyCleanupService],
+  controllers: [CoolifyCleanupController, CoolifyRetireController],
+  providers: [CoolifyCleanupService, CoolifyRetireService, DnsLookupService, NetProbe],
+  exports: [CoolifyCleanupService, CoolifyRetireService],
 })
 export class CoolifyCleanupModule {}

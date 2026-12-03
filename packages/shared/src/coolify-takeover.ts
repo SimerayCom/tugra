@@ -654,6 +654,58 @@ export interface CleanupView {
   createdAt: string;
 }
 
+// ── retire a server from Coolify (lane G) ─────────────────────────────────────────────────────────────
+
+/**
+ * "Retire from Coolify": back Coolify up (verified), then archive the server in Coolify the way Coolify marks a server moved away
+ * (transferred, force-disabled, sentinel and metrics off, proxy force-stopped). Nothing in Coolify is deleted; the archive can be undone.
+ */
+export const RETIRE_STATUSES = ["BACKING_UP", "ARCHIVING", "RETIRED", "UNDOING", "UNDONE", "FAILED"] as const;
+export type RetireStatus = (typeof RETIRE_STATUSES)[number];
+
+/** Why a retire could not start or stopped. Each code has a line in the web locale. */
+export const RETIRE_FAILURE_CODES = [
+  "check_first",
+  "control_plane",
+  "no_coolify_link",
+  "destination_not_s3",
+  "destination_not_encrypted",
+  "destination_other_team",
+  "retire_active",
+  "coolify_row_missing",
+  "backup_unverified",
+  "archive_failed",
+  "undo_failed",
+  "agent_offline",
+  "agent_error",
+] as const;
+export type RetireFailureCode = (typeof RETIRE_FAILURE_CODES)[number];
+
+export interface RetireBackupFileView {
+  file: string;
+  bytes: number;
+  sha256: string;
+  verified: boolean;
+}
+
+export interface RetireView {
+  id: string;
+  serverId: string;
+  status: RetireStatus;
+  /** Where the backup went (destination id and the object stamp) and what it holds, each file verified by reading it back. */
+  destinationId: string;
+  backupStamp: string | null;
+  backup: RetireBackupFileView[];
+  /** A copy also stays on the Coolify host, in this folder. */
+  hostCopy: string | null;
+  failureCode: RetireFailureCode | null;
+  /** The archive can be undone (the row's state before it is kept). */
+  undoable: boolean;
+  retiredAt: string | null;
+  undoneAt: string | null;
+  createdAt: string;
+}
+
 // ── project move inside Tugra (lane H) ─────────────────────────────────────────────────────────────
 
 export const PROJECT_MOVE_PHASES = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "COMPLETED", "ROLLING_BACK", "ROLLED_BACK", "FAILED"] as const;
