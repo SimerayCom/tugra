@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.73] - 2026-12-03
+
+- **Retire a server from Coolify.** On the cleanup card of a server Tugra took over, once its checklist is complete. Coolify's database, its SSH keys and its `.env` are backed up next to Coolify and to an encrypted S3 destination, and each file is read back and compared by sha256 before anything changes. Then the server is archived in Coolify the way Coolify marks a server moved away: transferred, disabled, sentinel and metrics off, its proxy stopped for good. Nothing in Coolify is deleted, and the archive can be undone.
+- **Take Coolify's SSH key off a retired server.** Through Tugra's own agent: `authorized_keys` is backed up first, only Coolify's line goes, and the last key on the server is never taken out (add your own key in the same step). Password logins can be turned off in the same step, checked with `sshd -t` first. Coolify then tries its key once more and the server must refuse it.
+- **Empty variables show up in the environment check.** A variable that holds an empty value is listed as "Empty value", even when Coolify's container holds it empty too.
+- **Build-time variables stay build-time.** When an app marks which variables are build-time, "inject env as build args" passes only those and leaves the rest of the environment out of the image.
+- **MCP results keep their timestamps.** Dates in tool results (deployments, servers, backups) came back as empty objects; they are ISO timestamps now, and byte counts are text.
+
 ## [0.1.0-beta.72] - 2026-12-03
 
 - **"Inject env as build args" no longer breaks Node builds.** `NODE_ENV` from the app's runtime environment is never passed as a build argument any more. Before, `NODE_ENV=production` reached every stage of the Dockerfile, so the install step skipped devDependencies and a Next.js or Nuxt build failed on a missing bundler plugin. A `NODE_ENV` set as an explicit build argument, or a variable marked build-time, still reaches the build.
