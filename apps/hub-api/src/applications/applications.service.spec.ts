@@ -1483,6 +1483,46 @@ describe("ApplicationsService", () => {
       expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
     });
 
+    it("a cancelled zero-downtime deploy is settled to ONE serving container and the log says how", async () => {
+      const depUpdate = jest.fn().mockResolvedValue({});
+      const appUpdate = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, domain: "web.example.com", deployStrategy: "ROLLING", rollbackOnFailure: true }), update: appUpdate },
+        deployment: {
+          create: jest.fn().mockResolvedValue({ id: "d1", createdAt: new Date() }),
+          update: depUpdate,
+          findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "CANCELLED" }),
+          findFirst: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const ref: { svc?: import("./applications.service").ApplicationsService } = {};
+      const agentWs = {
+        cancelCommand: jest.fn(),
+        // The deploy command is "cancelled" concurrently (via onStart) then returns a SIGKILL exit code.
+        sendCommand: jest.fn().mockImplementation(async (_s: string, _c: string, cap: string, _t: number, _onChunk: unknown, onStart?: (r: string) => void) => {
+          if (cap === "deploy" && onStart) {
+            onStart("req-x");
+            (ref.svc as unknown as { cancelRequested: Set<string> }).cancelRequested.add("d1");
+          }
+          return cap === "deploy" && _c.includes("TUGRA_CANCEL_SETTLE") ? { exitCode: 0, output: "TUGRA_CANCEL_SETTLE: kept_previous" } : { exitCode: 137, output: "killed" };
+        }),
+      } as unknown as AgentWsServer;
+      ref.svc = make(prisma, access, agentWs);
+      await ref.svc.deploy("u1", "app1");
+      await flushMicrotasks();
+      expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "CANCELLED" }) }));
+      expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
+      // a zero-downtime deploy killed mid-way is settled to ONE serving container (3 Dec: old and new were both routed)
+      const sent = (agentWs.sendCommand as jest.Mock).mock.calls.map((c) => c[1] as string);
+      expect(sent.some((x) => x.includes("__rollout"))).toBe(true); // the default app deploys zero-downtime
+      expect(sent.some((x) => x.includes("TUGRA_CANCEL_SETTLE"))).toBe(true);
+      expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ logs: expect.stringContaining("TUGRA: after the cancel the previous version keeps serving") }) }));
+    });
+
     it("409s when the deploy already finished", async () => {
       await expect(svcFor(0, { id: "d1", status: "SUCCESS" }).cancelDeployment("u1", "app1", "d1")).rejects.toBeInstanceOf(ConflictException);
     });

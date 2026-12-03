@@ -73,6 +73,7 @@ import {
   buildRestartScript,
   buildRunScript,
   buildBuildOnlyScript,
+  buildRollingCancelSettleScript,
   buildImageRemoveScript,
   buildRollingDeployScript,
   buildRecreateDeployScript,
@@ -514,6 +515,14 @@ export class AppBusyException extends ConflictException {
 export const DISPATCH_DEADLINE_SLACK_MS = 120_000;
 /** Build-server phase output kept in the dispatch plan (head: the commit marker is printed right after the clone). */
 const BUILD_LOG_HEAD_BYTES = 16 * 1024;
+
+/** What the cancel of a zero-downtime deploy left serving (buildRollingCancelSettleScript), for the deploy log. */
+const CANCEL_SETTLE_TEXT: Record<string, string> = {
+  kept_previous: "the previous version keeps serving; the new copy was removed",
+  kept_new: "the cutover was already under way, so the new version was kept serving (the previous one is kept stopped)",
+  restored_previous: "the previous version was put back and started",
+  nothing: "no container of the app was running",
+};
 
 @Injectable()
 export class ApplicationsService {
@@ -2170,6 +2179,15 @@ export class ApplicationsService {
     return buildDiskNeedBytes(last?.imageBytes ?? null);
   }
 
+  /** Settle a cancelled zero-downtime deploy to ONE serving container (buildRollingCancelSettleScript); returns the log line saying how. */
+  private async settleCancelledRolling(app: Application): Promise<string> {
+    const st = await this.agentWs.sendCommand(app.serverId, buildRollingCancelSettleScript(app), "deploy", 60_000).catch(() => null);
+    const m = st ? /TUGRA_CANCEL_SETTLE: ([a-z_]+)/.exec(st.output) : null;
+    const line = `\nTUGRA: after the cancel ${m ? (CANCEL_SETTLE_TEXT[m[1]] ?? m[1]) : "the app's containers could not be checked: look at the app and deploy again"}`;
+    this.deployLogs.push(app.id, `${line}\n`);
+    return line;
+  }
+
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
   private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
@@ -2755,11 +2773,14 @@ export class ApplicationsService {
       // FAILED — and skip auto-rollback + the failure notification. The previous container (if any) was
       // never swapped out, so the app's running state is untouched; leave its status as-is.
       if (this.cancelRequested.has(dep.id)) {
+        // A zero-downtime deploy can be killed after its new copy joined the proxy's rotation (or mid-cutover): settle it so exactly ONE
+        // container of the app serves (3 Dec 2026: a cancel left the old and the new build both routed, half the page's files 404).
+        const settled = rolling ? await this.settleCancelledRolling(app) : "";
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: "CANCELLED",
-            logs: `${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user`.slice(0, 65536),
+            logs: `${(buildLog ? `${buildLog}\n${r.output}` : r.output)}\nCancelled by user${settled}`.slice(0, 65536),
             exitCode: r.exitCode,
             ...this.finishStamp(dep),
           },
@@ -2964,10 +2985,12 @@ export class ApplicationsService {
     const tagsToReap = plan.isCompose || plan.swarm ? [] : [plan.runTag, plan.registryRef].filter((x): x is string => !!x);
     if (result.killed) {
       // A command_cancel killed it (requested before the hub died, or via the row's handle afterwards): CANCELLED,
-      // never FAILED, no auto-rollback bookkeeping, app status untouched — the live path's exact semantics.
+      // never FAILED, no auto-rollback bookkeeping, app status untouched — the live path's exact semantics. A killed
+      // zero-downtime deploy is settled to ONE serving container first, as on the live path.
+      const settled = plan.rolling ? await this.settleCancelledRolling(app) : "";
       const { count } = await this.prisma.deployment.updateMany({
         where: ownerGuard,
-        data: { status: "CANCELLED", logs: `${output}\nCancelled by user`.slice(0, 65536), exitCode: result.exitCode, ...this.finishStamp(dep), ...clear },
+        data: { status: "CANCELLED", logs: `${output}\nCancelled by user${settled}`.slice(0, 65536), exitCode: result.exitCode, ...this.finishStamp(dep), ...clear },
       });
       if (count !== 1) return;
       this.deployLogs.finish(app.id, { status: "FAILED", exitCode: result.exitCode, deploymentId: dep.id });

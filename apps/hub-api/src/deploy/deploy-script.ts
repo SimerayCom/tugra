@@ -2146,6 +2146,34 @@ export function buildSoakWatchFragment(target: string, probe: HealthProbe, soak:
 }
 
 /**
+ * After a RUNNING zero-downtime deploy is cancelled (its script SIGKILLed at any line), leave exactly ONE container of the app serving:
+ *  - the previous container still runs → the new copy (`__rollout`, possibly already in the proxy's rotation by its labels) is removed;
+ *  - the previous one was already stopped/removed mid-cutover and the new copy runs → the cutover is finished instead (the previous one,
+ *    when still there, is kept stopped as `__prev`), never leaving the app with nothing;
+ *  - neither runs but a soak's `__prev` is there → the previous container is put back and started.
+ * Prints `TUGRA_CANCEL_SETTLE: <kept_previous|kept_new|restored_previous|nothing>`. Touches only the app's own three names, never a volume.
+ */
+export function buildRollingCancelSettleScript(app: { id: string }): string {
+  const c = containerName(app);
+  const r = rolloutName(app);
+  const p = prevName(app);
+  const running = (n: string) => `[ "$(docker inspect -f '{{.State.Running}}' ${n} 2>/dev/null)" = true ]`;
+  return [
+    `if ${running(c)}; then`,
+    `  docker rm -f ${r} >/dev/null 2>&1 || true; echo "TUGRA_CANCEL_SETTLE: kept_previous"`,
+    `elif ${running(r)}; then`,
+    `  if docker inspect ${c} >/dev/null 2>&1; then docker rm -f ${p} >/dev/null 2>&1 || true; docker rename ${c} ${p} >/dev/null 2>&1 || docker rm -f ${c} >/dev/null 2>&1 || true; fi`,
+    `  docker rename ${r} ${c} && echo "TUGRA_CANCEL_SETTLE: kept_new"`,
+    `elif docker inspect ${p} >/dev/null 2>&1; then`,
+    `  docker rm -f ${r} >/dev/null 2>&1 || true`,
+    `  if docker inspect ${c} >/dev/null 2>&1; then docker start ${c} >/dev/null 2>&1 && echo "TUGRA_CANCEL_SETTLE: kept_previous"; else docker rename ${p} ${c} && docker start ${c} >/dev/null && echo "TUGRA_CANCEL_SETTLE: restored_previous"; fi`,
+    `else`,
+    `  docker rm -f ${r} >/dev/null 2>&1 || true; echo "TUGRA_CANCEL_SETTLE: nothing"`,
+    `fi`,
+  ].join("\n");
+}
+
+/**
  * Zero-downtime rolling deploy for a routed (domain) app. Builds the new image, starts
  * it under a temporary name carrying the SAME Traefik labels (so both versions serve
  * during the overlap), health-gates it, then on success removes the old container and
