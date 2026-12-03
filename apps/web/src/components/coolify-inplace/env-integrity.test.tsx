@@ -24,6 +24,7 @@ const report = (apps: EnvIntegrityApp[], o: Partial<EnvIntegrityReport> = {}): E
   apps,
   foreign: apps.reduce((n, a) => n + a.keys.filter((k) => k.class === "foreign").length, 0),
   other: apps.reduce((n, a) => n + a.keys.filter((k) => k.class === "other").length, 0),
+  empty: apps.reduce((n, a) => n + a.keys.filter((k) => k.class === "empty").length, 0),
   unreadable: apps.filter((a) => a.state === "unreadable").length,
   ...o,
 });
@@ -66,6 +67,17 @@ describe("EnvIntegrityPanel", () => {
     expect(screen.getByTestId("env-integrity-summary").textContent).toMatch(/0 belong to another project/);
   });
 
+  it("an empty value is listed with its own badge and counted in the summary, with no repair to offer", async () => {
+    vi.spyOn(api, "envIntegrityServer").mockResolvedValue(report([app({ keys: [{ name: "WEB_AUTH_SHARED_SECRET", class: "empty" }] })]));
+    render(wrap(<EnvIntegrityPanel serverId="srv1" />));
+    fireEvent.click(screen.getByRole("button", { name: "Check environment values" }));
+    const row = await screen.findByTestId("env-integrity-app");
+    expect(within(row).getByText("WEB_AUTH_SHARED_SECRET")).toBeTruthy();
+    expect(within(row).getByText("Empty value")).toBeTruthy();
+    expect(screen.getByTestId("env-integrity-summary").textContent).toMatch(/1 are empty/);
+    expect(within(row).queryByRole("button", { name: /Repair/ })).toBeNull();
+  });
+
   it("a repair the hub refuses says why in words, not a code", async () => {
     vi.spyOn(api, "envIntegrityServer").mockResolvedValue(report([BAD]));
     vi.spyOn(api, "repairEnvInPlace").mockRejectedValue(new ApiError(422, "takeover_env_repair_failed", "takeover_env_repair_failed"));
@@ -91,7 +103,7 @@ describe("EnvIntegrityPanel", () => {
 
 describe("EnvIntegrityFleet", () => {
   it("checks every in-place server of the campaign and keeps each server's name with its apps", async () => {
-    const r: EnvIntegrityCampaignReport = { campaignId: "c1", servers: [report([BAD]), report([], { serverId: "srv2", serverName: "second-box", takeoverId: "tk2" })], foreign: 2, other: 0, unreadable: 0 };
+    const r: EnvIntegrityCampaignReport = { campaignId: "c1", servers: [report([BAD]), report([], { serverId: "srv2", serverName: "second-box", takeoverId: "tk2" })], foreign: 2, other: 0, empty: 0, unreadable: 0 };
     const read = vi.spyOn(api, "envIntegrityCampaign").mockResolvedValue(r);
     render(wrap(<EnvIntegrityFleet campaignId="c1" />));
     fireEvent.click(screen.getByRole("button", { name: "Check every server of this campaign" }));

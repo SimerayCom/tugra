@@ -366,6 +366,7 @@ export class CoolifyMoveService {
       campaignId: campaign.id,
       servers,
       foreign: servers.reduce((n, s) => n + s.foreign, 0),
+      empty: servers.reduce((n, s) => n + s.empty, 0),
       other: servers.reduce((n, s) => n + s.other, 0),
       unreadable: servers.reduce((n, s) => n + s.unreadable, 0),
     };

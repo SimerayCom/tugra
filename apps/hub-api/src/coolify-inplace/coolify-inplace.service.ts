@@ -273,9 +273,9 @@ const blockingLine = (c: TakeoverProxyConfigView): string =>
   c.unread ? "" : blockingFiles(c as ProxyConfig).map((f) => (f.routers.length ? `${f.file} (${[...new Set(f.routers.flatMap((r) => r.hosts))].join(", ")})` : f.certs > 0 ? `${f.file} (${f.certs} certificate${f.certs === 1 ? "" : "s"})` : f.file)).join("; ").slice(0, 300);
 
 /** How many keys are foreign / other and how many apps could not be read, over the apps of a report. */
-function integrityCounts(apps: readonly EnvIntegrityApp[]): { foreign: number; other: number; unreadable: number } {
+function integrityCounts(apps: readonly EnvIntegrityApp[]): { foreign: number; other: number; empty: number; unreadable: number } {
   const count = (cls: string): number => apps.reduce((n, a) => n + a.keys.filter((k) => k.class === cls).length, 0);
-  return { foreign: count("foreign"), other: count("other"), unreadable: apps.filter((a) => a.state === "unreadable").length };
+  return { foreign: count("foreign"), other: count("other"), empty: count("empty"), unreadable: apps.filter((a) => a.state === "unreadable").length };
 }
 
 /** What has been done to the box, written BEFORE each effect so a crash still leaves the way back. */
@@ -1828,7 +1828,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     await this.requireMember(userId, server.teamId);
     const readAt = this.world.now().toISOString();
     const row = await this.latestRow(serverId);
-    if (!row) return { serverId, serverName: server.name, takeoverId: null, none: true, readAt, apps: [], foreign: 0, other: 0, unreadable: 0 };
+    if (!row) return { serverId, serverName: server.name, takeoverId: null, none: true, readAt, apps: [], foreign: 0, other: 0, empty: 0, unreadable: 0 };
     const apps = await this.integrityOf(row, this.itemsOf(row));
     return { serverId, serverName: server.name, takeoverId: row.id, readAt, apps, ...integrityCounts(apps) };
   }

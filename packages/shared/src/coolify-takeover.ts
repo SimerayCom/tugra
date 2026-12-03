@@ -537,9 +537,10 @@ export interface RunInPlaceView {
  *  - `expected`: Tugra's value names the app's own Tugra resource (the env remap rewrote a database or service host),
  *  - `carried_missing`: the Tugra record lacks it; the takeover carries it from Coolify's container,
  *  - `foreign`: it equals another app's value on the same server, or it names a resource of another project (another Coolify uuid, another Tugra resource),
- *  - `other`: it differs for no known reason.
+ *  - `other`: it differs for no known reason,
+ *  - `empty`: the Tugra record holds it with an empty value (even when Coolify's is empty too: an empty secret is a broken app waiting to happen).
  */
-export const ENV_INTEGRITY_CLASSES = ["expected", "carried_missing", "foreign", "other"] as const;
+export const ENV_INTEGRITY_CLASSES = ["expected", "carried_missing", "foreign", "other", "empty"] as const;
 export type EnvIntegrityClass = (typeof ENV_INTEGRITY_CLASSES)[number];
 
 export interface EnvIntegrityKey {
@@ -564,9 +565,10 @@ export interface EnvIntegrityReport {
   none?: boolean;
   readAt: string;
   apps: EnvIntegrityApp[];
-  /** Counts over the apps: how many keys are foreign / other, and how many apps could not be read. */
+  /** Counts over the apps: how many keys are foreign / other / empty, and how many apps could not be read. */
   foreign: number;
   other: number;
+  empty: number;
   unreadable: number;
 }
 
@@ -576,6 +578,7 @@ export interface EnvIntegrityCampaignReport {
   servers: EnvIntegrityReport[];
   foreign: number;
   other: number;
+  empty: number;
   unreadable: number;
 }
 

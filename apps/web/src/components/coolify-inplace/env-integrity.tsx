@@ -9,7 +9,7 @@ import { Badge, Btn, SectionCard } from "../ui";
 import { useToast } from "../toast";
 import { takeoverErrorText } from "./takeover-error";
 
-const CLASS_TONE: Record<EnvIntegrityClass, "ok" | "muted" | "danger" | "warn"> = { expected: "ok", carried_missing: "muted", foreign: "danger", other: "warn" };
+const CLASS_TONE: Record<EnvIntegrityClass, "ok" | "muted" | "danger" | "warn"> = { expected: "ok", carried_missing: "muted", foreign: "danger", other: "warn", empty: "warn" };
 /** An app that needs the owner: a variable that belongs to another project, or one that differs for no known reason. */
 const repairable = (a: EnvIntegrityApp): boolean => a.keys.some((k) => k.class === "foreign" || k.class === "other");
 
@@ -31,7 +31,7 @@ function ServerReport({ report, onChange }: { report: EnvIntegrityReport; onChan
       toast(t("coolifyInPlace.envIntegrity.repaired", { name: r.name, count: r.repaired.length }), "success");
       const apps = report.apps.map((x) => (x.itemRef === r.itemRef ? r.after : x));
       const count = (cls: EnvIntegrityClass): number => apps.reduce((n, x) => n + x.keys.filter((k) => k.class === cls).length, 0);
-      onChange({ ...report, apps, foreign: count("foreign"), other: count("other"), unreadable: apps.filter((x) => x.state === "unreadable").length });
+      onChange({ ...report, apps, foreign: count("foreign"), other: count("other"), empty: count("empty"), unreadable: apps.filter((x) => x.state === "unreadable").length });
       void qc.invalidateQueries({ queryKey: ["coolify-inplace"] });
       void qc.invalidateQueries({ queryKey: ["run-inplace"] });
     },
@@ -43,7 +43,7 @@ function ServerReport({ report, onChange }: { report: EnvIntegrityReport; onChan
     <div data-testid="env-integrity-server" style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
       <strong style={{ fontSize: 13, overflowWrap: "anywhere" }}>{report.serverName}</strong>
       <p data-testid="env-integrity-summary" role={report.foreign > 0 ? "alert" : "status"} style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: report.foreign > 0 ? "var(--c-r)" : "var(--c-tx2)" }}>
-        {report.apps.length === 0 ? t("coolifyInPlace.envIntegrity.noApps") : clean ? t("coolifyInPlace.envIntegrity.clean") : t("coolifyInPlace.envIntegrity.summary", { foreign: report.foreign, other: report.other, unreadable: report.unreadable })}
+        {report.apps.length === 0 ? t("coolifyInPlace.envIntegrity.noApps") : clean ? t("coolifyInPlace.envIntegrity.clean") : t("coolifyInPlace.envIntegrity.summary", { foreign: report.foreign, other: report.other, empty: report.empty ?? 0, unreadable: report.unreadable })}
       </p>
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
         {report.apps
@@ -100,7 +100,7 @@ export function EnvIntegrityFleet({ campaignId }: { campaignId: string }) {
   const replace = (r: EnvIntegrityReport) => {
     if (!report) return;
     const servers = report.servers.map((s) => (s.serverId === r.serverId ? r : s));
-    setReport({ ...report, servers, foreign: servers.reduce((n, s) => n + s.foreign, 0), other: servers.reduce((n, s) => n + s.other, 0), unreadable: servers.reduce((n, s) => n + s.unreadable, 0) });
+    setReport({ ...report, servers, foreign: servers.reduce((n, s) => n + s.foreign, 0), other: servers.reduce((n, s) => n + s.other, 0), empty: servers.reduce((n, s) => n + (s.empty ?? 0), 0), unreadable: servers.reduce((n, s) => n + s.unreadable, 0) });
   };
   return (
     <SectionCard title={t("coolifyInPlace.envIntegrity.title")} desc={t("coolifyInPlace.envIntegrity.desc")} style={{ marginBottom: 0 }}>

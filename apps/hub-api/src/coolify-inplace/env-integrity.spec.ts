@@ -46,6 +46,15 @@ describe("classifyEnv", () => {
     const neighbour = "postgres://u:p@tugra_db_cmx0sec00000000000000000a:5432/yeni";
     expect(run({ ...YENI, DATABASE_URL: neighbour }, { exact: new Map([["DATABASE_URL", YENI.DATABASE_URL]]) })).toEqual([{ name: "DATABASE_URL", class: "foreign" }]);
   });
+  it("an empty value is reported even when Coolify's own container holds it empty too; a differing one keeps its own class", () => {
+    const blank = { ...YENI, WEB_AUTH_SHARED_SECRET: "", RC_API_KEY: "  " };
+    expect(run(blank, { coolify: rt(blank) })).toEqual([
+      { name: "RC_API_KEY", class: "empty" },
+      { name: "WEB_AUTH_SHARED_SECRET", class: "empty" },
+    ]);
+    // emptied in Tugra while Coolify holds a value: the record differs for no known reason, listed once
+    expect(run({ ...YENI, JWT: "" })).toEqual([{ name: "JWT", class: "other" }]);
+  });
   it("a key the record lacks is carried-missing; a key that differs for no known reason is other", () => {
     const { REDIS_URL: _drop, ...rest } = YENI;
     void _drop;

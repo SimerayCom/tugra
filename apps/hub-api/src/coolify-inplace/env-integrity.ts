@@ -82,5 +82,8 @@ export function classifyEnv(i: ClassifyInput): EnvIntegrityKey[] {
     if (seen.has(k) || !judged(k, skip) || baked.has(`${k}=h:${envEntryHash(i.salt, k, i.tugra[k])}`)) continue;
     if (equalsOther(k, i.tugra[k], i.salt, i.others)) add(k, "foreign");
   }
+  // an empty value is reported even when it matches Coolify's: the app runs with a blank secret or URL that nobody noticed (DeclareAll, 3 Dec 2026)
+  const listed = new Set(out.map((o) => o.name));
+  for (const [k, v] of Object.entries(i.tugra)) if (!listed.has(k) && judged(k, skip) && v.trim() === "") add(k, "empty");
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }

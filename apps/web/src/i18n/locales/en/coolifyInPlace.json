@@ -269,13 +269,14 @@
     "noServers": "This campaign has no in-place server to check.",
     "noApps": "This server has no imported app to compare.",
     "clean": "Every variable matches the app's own Coolify container.",
-    "summary": "{foreign} belong to another project, {other} differ for no known reason, {unreadable} apps could not be read.",
+    "summary": "{foreign} belong to another project, {other} differ for no known reason, {empty} are empty, {unreadable} apps could not be read.",
     "unreadable": "Could not be read. Check that the app's container runs in Coolify, then check again.",
     "class": {
       "expected": "Points at the app's own Tugra resource",
       "carried_missing": "Missing here, carried from Coolify",
       "foreign": "Belongs to another project",
-      "other": "Differs"
+      "other": "Differs",
+      "empty": "Empty value"
     },
     "repair": "Repair {name}",
     "repairHint": "Sets the variables that belong to another project or differ back to the values of this app's own Coolify container, then rewrites the hosts of this import's own databases and services again. Nothing of Coolify's is changed.",
