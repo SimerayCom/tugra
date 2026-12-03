@@ -69,4 +69,13 @@ describe("parseChangedFiles", () => {
     expect(parseChangedFiles({ commits: [{ added: [], modified: [], removed: [] }] })).toBeNull();
     expect(parseChangedFiles("nope")).toBeNull();
   });
+  it("returns null (fail-open) for a forced push: the listed commits are not what changed since the last deploy", () => {
+    expect(parseChangedFiles({ forced: true, commits: [{ added: ["docs/x.md"], modified: [], removed: [] }] })).toBeNull();
+    expect(parseChangedFiles({ forced: false, commits: [{ added: ["docs/x.md"], modified: [], removed: [] }] })).toEqual(["docs/x.md"]);
+  });
+  it("returns null (fail-open) for a cut commit list (GitHub lists at most 20 commits)", () => {
+    const commit = { added: ["docs/x.md"], modified: [], removed: [] };
+    expect(parseChangedFiles({ commits: Array.from({ length: 20 }, () => commit) })).toBeNull();
+    expect(parseChangedFiles({ commits: Array.from({ length: 19 }, () => commit) })).toEqual(["docs/x.md"]);
+  });
 });

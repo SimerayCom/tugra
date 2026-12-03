@@ -106,6 +106,8 @@ describe("WebhooksService.handle — auto-deploy switch + Gitea", () => {
     expect(r.deployed).toBe(false);
     expect(r.reason).toMatch(/auto-deploy disabled/);
     expect(deployFromWebhook).not.toHaveBeenCalled();
+    // the skip leaves a trace on the app: a push that did nothing can be told apart from one that never arrived
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy.skipped", target: base.id, meta: expect.objectContaining({ reason: "auto-deploy disabled" }) }));
   });
 
   it("authenticates a Gitea signature (hex HMAC, no prefix) and deploys", async () => {
@@ -161,6 +163,13 @@ describe("WebhooksService.handle — watch paths", () => {
     expect(r.reason).toMatch(/watched path/);
     expect(deployFromWebhook).not.toHaveBeenCalled();
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy.skipped" }));
+  });
+
+  it("fail-open: a forced push deploys even when its listed commits touch no watched path", async () => {
+    const body = JSON.stringify({ ref: "refs/heads/main", forced: true, head_commit: { message: "feat: x" }, commits: [{ added: ["apps/web/src/x.ts"], modified: [], removed: [] }] });
+    const { deployFromWebhook, p } = run(body);
+    expect((await p).deployed).toBe(true);
+    expect(deployFromWebhook).toHaveBeenCalledWith("a1");
   });
 
   it("fail-open: a push with no changed-file list deploys anyway", async () => {

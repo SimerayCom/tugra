@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   UnauthorizedException,
+  Logger,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { LIVE_RUN_STATUSES } from "../migration-runs/core/run-contract";
@@ -31,6 +32,8 @@ export interface WebhookResult {
 
 @Injectable()
 export class WebhooksService {
+  private readonly logger = new Logger(WebhooksService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
@@ -83,7 +86,11 @@ export class WebhooksService {
     const apps = await this.prisma.application.findMany({ where: { gitSourceId: sourceId, isPreview: false } });
     // Exact owner/repo match — NOT a substring (a push to acme/app must not redeploy acme/app-2).
     const matched = apps.filter((a) => repoFullName(a.gitUrl) === fullName);
-    if (!matched.length) return { deployed: false, reason: "no matching app (ignored)" };
+    if (!matched.length) {
+      // repository names only (no payload, no secret): a push that reaches the hub and no app is visible in the log
+      this.logger.log(`github push for ${fullName} on source ${sourceId}: no app of this source tracks that repository (${apps.length} app(s) on the source)`);
+      return { deployed: false, reason: "no matching app (ignored)" };
+    }
 
     const isPr = header(headers, "x-github-event") === "pull_request";
     let deployed = false;
@@ -223,12 +230,14 @@ export class WebhooksService {
     // Per-app push-to-deploy switch: when off, the push is acknowledged (so the provider sees 2xx) but no
     // deploy runs — pause auto-deploy without deleting the webhook.
     if (app.autoDeploy === false) {
+      await this.auditSkip(app.id, ref, "auto-deploy disabled");
       return { deployed: false, reason: "auto-deploy disabled (ignored)" };
     }
     // An app a guided migration run imported is not deployed by a push until the run passed its point of no return: while the
     // source is authoritative a push would deploy it on both sides. The run switches the per-app flag off once its import settled;
     // this closes the gap while the import is still creating apps (the flag is not set yet then).
     if (await this.heldByMigrationRun(app.id)) {
+      await this.auditSkip(app.id, ref, "held by a guided migration run");
       return { deployed: false, reason: "held by a guided migration run (ignored)" };
     }
     // Only deploy when the pushed branch matches the app's tracked branch. This applies to a GIT build AND
@@ -236,7 +245,10 @@ export class WebhooksService {
     // acknowledged but ignored.
     const gitSourced = app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl);
     if (gitSourced && app.gitBranch) {
-      if (!ref) return { deployed: false, reason: "no ref (ignored)" };
+      if (!ref) {
+        await this.auditSkip(app.id, ref, "no ref");
+        return { deployed: false, reason: "no ref (ignored)" };
+      }
       if (!refMatchesBranch(ref, app.gitBranch)) {
         return { deployed: false, reason: "branch mismatch (ignored)" };
       }
@@ -280,6 +292,14 @@ export class WebhooksService {
     // Fire-and-forget: builds take minutes; the git provider must not wait.
     void this.apps.deployFromWebhook(app.id).catch(() => undefined);
     return { deployed: true };
+  }
+
+  /**
+   * Every push that reaches an app and does not deploy it leaves a trace on the app, with why (a push to another branch excepted: that is the
+   * normal case for every feature branch). A push that left nothing behind could not be told apart from one that never arrived.
+   */
+  private async auditSkip(appId: string, ref: string | null | undefined, reason: string): Promise<void> {
+    await this.audit.log({ actor: "webhook", action: "app.deploy.skipped", target: appId, meta: { trigger: "git-push", ref: ref ?? null, reason } });
   }
 
   private parseBody(rawBody: Buffer | string): unknown {

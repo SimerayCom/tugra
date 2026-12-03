@@ -73,15 +73,20 @@ export function pushMatchesWatchPaths(changedFiles: string[], patterns: string[]
   return changedFiles.some((f) => fileWatched(f.replace(/^\/+/, ""), positives, negatives));
 }
 
+/** GitHub lists at most this many commits in a push payload: a push of more is cut, and its file list is incomplete. */
+export const PUSH_COMMITS_CAP = 20;
+
 /**
  * Pull the changed-file list out of a GitHub / GitLab push payload (union of every commit's
- * added/modified/removed). Returns null when the payload carries no usable file list (no commits array, or
- * the union is empty — a truncated or fileless push), which the caller treats as fail-open (deploy anyway).
+ * added/modified/removed). Returns null when the payload carries no usable file list, which the caller treats as fail-open (deploy anyway):
+ * no commits array, an empty union (a fileless push), a cut list ({@link PUSH_COMMITS_CAP} commits or more), or a FORCED push (history was
+ * rewritten: the listed commits are not what changed since the last deploy, so they cannot say a watched path is untouched; DeclareAll 3 Dec 2026).
  */
 export function parseChangedFiles(payload: unknown): string[] | null {
   if (!payload || typeof payload !== "object") return null;
+  if ((payload as { forced?: unknown }).forced === true) return null;
   const commits = (payload as { commits?: unknown }).commits;
-  if (!Array.isArray(commits) || commits.length === 0) return null;
+  if (!Array.isArray(commits) || commits.length === 0 || commits.length >= PUSH_COMMITS_CAP) return null;
   const files = new Set<string>();
   for (const c of commits) {
     if (!c || typeof c !== "object") continue;
