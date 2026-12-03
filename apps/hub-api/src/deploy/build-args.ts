@@ -8,6 +8,13 @@ import { BUILD_SECRETS_MAX_TOTAL_BYTES } from "../applications/dto"; // 48 KiB; 
 
 export const BUILD_ARG_KEY = BUILD_KEY_RE;
 
+/**
+ * Runtime variables that are never injected as build args. `NODE_ENV=production` reaching every stage makes the install step skip
+ * devDependencies (a Next/Nuxt build then fails on a missing bundler plugin, DeclareAll 3 Dec 2026); a Dockerfile sets it itself where it wants it.
+ * An explicit build arg (or a variable flagged build-time) still passes it on purpose.
+ */
+export const NEVER_INJECTED = new Set(["NODE_ENV"]);
+
 export function looksSensitiveKey(key: string): boolean {
   return /(^|[_-])(secret|token|passw(or)?d|private[_-]?key|api[_-]?key|access[_-]?key|credential|auth[_-]?(key|token|secret))s?($|[_-])/i.test(key);
 }
@@ -22,7 +29,7 @@ export function injectableBuildArgs(app: { env?: Record<string, string>; buildAr
   const out: Record<string, string> = {};
   let skipped = 0;
   for (const [k, v] of Object.entries(app.env ?? {})) {
-    if (!BUILD_ARG_KEY.test(k) || secretKeys.has(k)) {
+    if (!BUILD_ARG_KEY.test(k) || secretKeys.has(k) || NEVER_INJECTED.has(k)) {
       skipped++;
       continue;
     }

@@ -13,6 +13,13 @@ describe("injectableBuildArgs", () => {
     expect(r.skipped).toBe(1);
   });
 
+  it("never injects NODE_ENV from the runtime env (it would make the install stage skip devDependencies), unless asked for explicitly", () => {
+    const r = injectableBuildArgs({ env: { NODE_ENV: "production", NEXT_PUBLIC_API_URL: "https://api" } });
+    expect(r.args).toEqual({ NEXT_PUBLIC_API_URL: "https://api" });
+    expect(r.skipped).toBe(1);
+    expect(injectableBuildArgs({ env: { NODE_ENV: "production" }, buildArgs: { NODE_ENV: "production" } }).args).toEqual({ NODE_ENV: "production" });
+  });
+
   it("explicit build args win over env", () => {
     const r = injectableBuildArgs({ env: { A: "env", B: "b" }, buildArgs: { A: "explicit" } });
     expect(r.args).toEqual({ A: "explicit", B: "b" });
