@@ -880,7 +880,7 @@ describe("Applications / deploy (e2e)", () => {
     await del(cmp).expect(200);
   });
 
-  it("configures a build server (registry required, push forced on) and rejects it without a registry", async () => {
+  it("configures a build server: without a registry the hub carries the image (push stays off); with one, push is forced on", async () => {
     const regRes = await request(app.getHttpServer())
       .post("/registries")
       .set("Authorization", `Bearer ${token}`)
@@ -893,12 +893,15 @@ describe("Applications / deploy (e2e)", () => {
       .expect(201);
     const rid = created.body.id;
 
-    // a build server without a registry is rejected
+    // a build server without a registry is accepted: the hub carries the built image to the deploy server itself (push stays off)
     await request(app.getHttpServer())
       .put(`/apps/${rid}/build-config`)
       .set("Authorization", `Bearer ${token}`)
       .send({ buildServerId: serverId })
-      .expect(400);
+      .expect(200);
+    const carry = await request(app.getHttpServer()).get(`/apps/${rid}`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(carry.body.buildServerId).toBe(serverId);
+    expect(carry.body.pushToRegistry).toBe(false);
 
     // with a registry it's accepted, and push is forced on (the deploy server pulls the image)
     await request(app.getHttpServer())
