@@ -43,6 +43,8 @@ interface Opts {
   imageFail?: "id_mismatch" | "source_missing" | "agent_offline";
   /** Give the runner the app-move runner's pre-build step; this app id's build fails (out of memory). */
   prebuild?: { failApp?: string };
+  /** The source database's backup settings. */
+  dbBackups?: Row;
 }
 
 function make(o: Opts = {}) {
@@ -50,7 +52,7 @@ function make(o: Opts = {}) {
   const kind = o.items ?? "linked";
   w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [], image: o.appImage });
   w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [], composeFile: o.a2Compose });
-  w.dbs.set("d1", { id: "d1", name: "main", status: kind === "config-only" ? "NEW" : "RUNNING", serverId: "s1", volumes: o.extraVolumes ?? [], image: o.dbImage });
+  w.dbs.set("d1", { id: "d1", name: "main", status: kind === "config-only" ? "NEW" : "RUNNING", serverId: "s1", volumes: o.extraVolumes ?? [], image: o.dbImage, ...(o.dbBackups ?? {}) });
   if (kind === "linked") w.links.push({ id: "l1", appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" });
 
   const items = [
@@ -143,6 +145,8 @@ function make(o: Opts = {}) {
     remove: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.remove:${id}`); w.dbs.delete(id); }),
   };
   const backups = {
+    setSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`schedule:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}:${cfg.retention}:${cfg.destinationId}` : "off"}`)),
+    setVerifySchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`verify:${id}:${cfg.enabled ? `on:${cfg.cron}` : "off"}`)),
     backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
     restoreTo: jest.fn(async (_u: string, src: string, _b: string, tgt: string) => {
       w.calls.push(`restore:${src}->${tgt}`);
@@ -792,5 +796,20 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     expect([...w.apps.values()].every((a) => a.status === "RUNNING" && a.serverId === "s1")).toBe(true);
     expect(planOf(w).prebuildFailure).toEqual({ app: "worker", detail: expect.stringContaining("ran out of memory") });
     expect(w.audits.some((a) => a.action === "project.move.prebuild-failed")).toBe(true);
+  });
+});
+
+
+describe("ProjectMoveRunnerService: the copy takes over the backups", () => {
+  it("gives the copy the source's schedule and drill, then turns the set-aside source's off (its backups stay)", async () => {
+    const { svc, w } = make({ dbBackups: { backupEnabled: true, backupCron: "0 3 * * *", backupRetention: 30, backupDestinationId: "dest1", verifyCron: "0 5 * * 0" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "schedule:d1copy:on:0 3 * * *:30:dest1", "verify:d1copy:on:0 5 * * 0", "schedule:d1:off", "verify:d1:off", "db.stop:d1")).toBe(true);
+  });
+  it("a source with no schedule leaves both alone", async () => {
+    const { svc, w } = make();
+    await svc.run("pm1");
+    expect(w.calls.filter((c) => c.startsWith("schedule:") || c.startsWith("verify:"))).toEqual([]);
   });
 });

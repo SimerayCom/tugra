@@ -379,6 +379,8 @@ export class ProjectMoveRunnerService {
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly || st.stage !== "restored") continue;
+      // the copy takes over the backup schedule (it is now the database the apps use); the set-aside source stops being backed up
+      if (st.targetDbId) await this.handOverBackups(row, it.refId, st.targetDbId);
       await this.databases.stop(row.actorId, it.refId);
       await this.databases.rename(row.actorId, it.refId, `${st.oldName} (before move ${row.id.slice(-6)})`.slice(0, 120));
       st.setAside = true;
@@ -386,6 +388,39 @@ export class ProjectMoveRunnerService {
       await save();
     }
     await save();
+  }
+
+  /**
+   * Give the copy the source database's backup schedule and restore-verify drill (destination, cron or interval, retention), then turn
+   * the source's off: once set aside it is stopped, and a schedule on it only fails every night. Its existing backups are kept. Best
+   * effort: a schedule that cannot be set is recorded (audit) and does not fail a move whose data is already on the target.
+   */
+  private async handOverBackups(row: ProjectMove, srcId: string, copyId: string): Promise<void> {
+    const src = await this.prisma.database.findUnique({ where: { id: srcId } });
+    if (!src) return;
+    try {
+      if (src.backupEnabled) {
+        await this.backups.setSchedule(row.actorId, copyId, {
+          enabled: true,
+          ...(src.backupCron ? { cron: src.backupCron } : src.backupIntervalHours ? { intervalHours: src.backupIntervalHours } : {}),
+          ...(src.backupRetention ? { retention: src.backupRetention } : {}),
+          ...(src.backupRetentionDays != null ? { retentionDays: src.backupRetentionDays } : {}),
+          ...(src.backupMaxSizeGb != null ? { maxSizeGb: src.backupMaxSizeGb } : {}),
+          destinationId: src.backupDestinationId ?? null,
+        });
+      }
+      if (src.verifyCron || src.verifyIntervalHours) {
+        await this.backups.setVerifySchedule(row.actorId, copyId, { enabled: true, ...(src.verifyCron ? { cron: src.verifyCron } : { intervalHours: src.verifyIntervalHours! }) });
+      }
+    } catch (e) {
+      await this.audit.log({ actor: "system", action: "project.move.backup-schedule-not-carried", target: row.id, meta: { database: copyId, error: e instanceof Error ? e.message.slice(0, 200) : "unknown" } }).catch(() => undefined);
+    }
+    try {
+      if (src.backupEnabled) await this.backups.setSchedule(row.actorId, srcId, { enabled: false });
+      if (src.verifyCron || src.verifyIntervalHours) await this.backups.setVerifySchedule(row.actorId, srcId, { enabled: false });
+    } catch {
+      /* the set-aside copy keeps a schedule that fails harmlessly; never block the move on it */
+    }
   }
 
   private async waitForAppMove(moveId: string, projectMoveId: string): Promise<string> {
