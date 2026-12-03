@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.74] - 2026-12-03
+
+- **A moved domain gets its certificate.** For a day after a project move completes, Tugra checks every 15 minutes which certificate each moved domain serves and asks the proxy again until a real one is served, so a first ACME attempt that failed during DNS propagation no longer leaves a domain on the default certificate.
+- **A Coolify server can be taken over again after a give-back.** A database whose record an earlier takeover pinned to the exact image Coolify's container runs (Tugra's own local tag, kept after the give-back) was refused as "another image" on the next attempt, and the apps that use it were left out. That pin now counts as the same image; a local tag of any other image is still refused.
+
 ## [0.1.0-beta.73] - 2026-12-03
 
 - **Retire a server from Coolify.** On the cleanup card of a server Tugra took over, once its checklist is complete. Coolify's database, its SSH keys and its `.env` are backed up next to Coolify and to an encrypted S3 destination, and each file is read back and compared by sha256 before anything changes. Then the server is archived in Coolify the way Coolify marks a server moved away: transferred, disabled, sentinel and metrics off, its proxy stopped for good. Nothing in Coolify is deleted, and the archive can be undone.
