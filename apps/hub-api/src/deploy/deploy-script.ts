@@ -1240,7 +1240,11 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ? [
             `echo ${shq(`TUGRA: injectEnvAsBuildArgs is on - ${inj.keys.length} variable(s) are baked into the image history (docker history): ${inj.keys.join(", ")}`)}`,
             ...(inj.sensitive.length ? [`echo ${shq(`TUGRA: WARNING - secret-looking variables are being baked into the image: ${inj.sensitive.join(", ")}`)}`] : []),
-            ...(inj.skipped ? [`echo ${shq(`TUGRA: injectEnvAsBuildArgs skipped ${inj.skipped} variable(s) (not valid build-arg names, build secrets, or NODE_ENV)`)}`] : []),
+            ...(inj.flaggedOnly
+              ? [`echo ${shq("TUGRA: the app marks its build-time variables, so only those are passed as build arguments; the rest of the environment stays out of the image")}`]
+              : inj.skipped
+                ? [`echo ${shq(`TUGRA: injectEnvAsBuildArgs skipped ${inj.skipped} variable(s) (not valid build-arg names, build secrets, or NODE_ENV)`)}`]
+                : []),
           ]
         : [];
       // Inline Dockerfile override: the text is written to a SIBLING of the clone dir (`<bd>.Dockerfile`) — outside the

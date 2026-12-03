@@ -19,17 +19,22 @@ export function looksSensitiveKey(key: string): boolean {
   return /(^|[_-])(secret|token|passw(or)?d|private[_-]?key|api[_-]?key|access[_-]?key|credential|auth[_-]?(key|token|secret))s?($|[_-])/i.test(key);
 }
 
-export function injectableBuildArgs(app: { env?: Record<string, string>; buildArgs?: Record<string, string>; buildSecrets?: Record<string, string> }): {
+export function injectableBuildArgs(app: { env?: Record<string, string>; buildArgs?: Record<string, string>; buildSecrets?: Record<string, string>; buildFlagKeys?: string[] }): {
   args: Record<string, string>;
   keys: string[];
   sensitive: string[];
   skipped: number;
+  /** The app marks its build-time variables: only those (and explicit build args) are passed, the rest of the runtime env is not. */
+  flaggedOnly: boolean;
 } {
   const secretKeys = new Set(Object.keys(app.buildSecrets ?? {})); // a secret must never become a build arg
+  // An app whose variables say which are build-time (Coolify's "build variable" flags carry over on import) already passes exactly those:
+  // injecting the whole runtime env on top bakes every other value into the image and can break the build (DeclareAll CRM, 3 Dec 2026).
+  const flaggedOnly = (app.buildFlagKeys?.length ?? 0) > 0;
   const out: Record<string, string> = {};
   let skipped = 0;
   for (const [k, v] of Object.entries(app.env ?? {})) {
-    if (!BUILD_ARG_KEY.test(k) || secretKeys.has(k) || NEVER_INJECTED.has(k)) {
+    if (flaggedOnly || !BUILD_ARG_KEY.test(k) || secretKeys.has(k) || NEVER_INJECTED.has(k)) {
       skipped++;
       continue;
     }
@@ -41,5 +46,5 @@ export function injectableBuildArgs(app: { env?: Record<string, string>; buildAr
     throw new Error(`TUGRA: injectEnvAsBuildArgs would pass ${bytes} bytes of environment as build arguments (limit ${BUILD_SECRETS_MAX_TOTAL_BYTES}) - trim the environment or use build secrets`);
   }
   const keys = Object.keys(args);
-  return { args, keys, sensitive: keys.filter(looksSensitiveKey), skipped };
+  return { args, keys, sensitive: keys.filter(looksSensitiveKey), skipped, flaggedOnly };
 }

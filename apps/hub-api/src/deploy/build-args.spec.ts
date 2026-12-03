@@ -36,7 +36,7 @@ describe("injectableBuildArgs", () => {
   });
 
   it("handles an empty / missing env", () => {
-    expect(injectableBuildArgs({})).toEqual({ args: {}, keys: [], sensitive: [], skipped: 0 });
+    expect(injectableBuildArgs({})).toEqual({ args: {}, keys: [], sensitive: [], skipped: 0, flaggedOnly: false });
   });
 });
 
@@ -50,5 +50,23 @@ describe("looksSensitiveKey", () => {
   it("BUILD_ARG_KEY is a plain identifier", () => {
     expect(BUILD_ARG_KEY.test("A_1")).toBe(true);
     expect(BUILD_ARG_KEY.test("a-b")).toBe(false);
+  });
+});
+
+describe("injectableBuildArgs with build-time flags", () => {
+  it("an app that marks its build-time variables passes only those, not the rest of its runtime env (NODE_ENV included)", () => {
+    const r = injectableBuildArgs({
+      env: { NODE_ENV: "production", DATABASE_URL: "postgres://x", NEXT_PUBLIC_API_URL: "https://api.example.com" },
+      buildArgs: { NEXT_PUBLIC_API_URL: "https://api.example.com" },
+      buildFlagKeys: ["NEXT_PUBLIC_API_URL"],
+    });
+    expect(r.args).toEqual({ NEXT_PUBLIC_API_URL: "https://api.example.com" });
+    expect(r.flaggedOnly).toBe(true);
+    expect(r.skipped).toBe(3);
+  });
+  it("without any flag the whole env is injected as before", () => {
+    const r = injectableBuildArgs({ env: { API_URL: "https://api.example.com", NODE_ENV: "production" } });
+    expect(r.args).toEqual({ API_URL: "https://api.example.com" });
+    expect(r.flaggedOnly).toBe(false);
   });
 });
