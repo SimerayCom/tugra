@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.75] - 2026-12-03
+
+- **A move leaves the environment of apps that use a Coolify service exactly as it was.** An imported single-member service (Meilisearch, MinIO and the like) now also answers to Coolify's own container name for it (`<member>-<service uuid>`) on its private network. An app whose variable already names that container keeps the value unchanged; the move only joins the app to the service's network. A service imported before this release gets the same when its alias is added to its network, and a variable is still rewritten to the service's alias whenever the service does not answer to the name it holds.
+- **A retried in-place run reads a database judged "another image" again.** A takeover whose database an older hub refused as a different image is put back and planned anew when the run is retried, instead of keeping that verdict.
+
 ## [0.1.0-beta.74] - 2026-12-03
 
 - **A moved domain gets its certificate.** For a day after a project move completes, Tugra checks every 15 minutes which certificate each moved domain serves and asks the proxy again until a real one is served, so a first ACME attempt that failed during DNS propagation no longer leaves a domain on the default certificate.
