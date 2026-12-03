@@ -6,6 +6,7 @@ import { CryptoModule } from "../crypto/crypto.module";
 import { DnsModule } from "../dns/dns.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { AppMovesController } from "./app-moves.controller";
+import { MoveCertFollowup } from "./move-cert-followup";
 import { AppMoveArchiveSweeper } from "./app-move-archive.sweeper";
 import { AppMoveRecoveryService } from "./app-move-recovery.service";
 import { AppMoveRunnerService } from "./app-move-runner.service";
@@ -23,7 +24,7 @@ import { VolumeRelayService } from "./volume-relay.service";
 @Module({
   imports: [AgentGatewayModule, ApplicationsModule, CryptoModule, DnsModule, NotificationsModule],
   controllers: [AppMovesController, VolumeRelayController],
-  providers: [AppMovesService, AppMoveRunnerService, AppMoveRecoveryService, AppMoveArchiveSweeper, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],
+  providers: [AppMovesService, AppMoveRunnerService, AppMoveRecoveryService, AppMoveArchiveSweeper, MoveCertFollowup, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],
   exports: [AppMovesService, AppMoveRunnerService, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],
 })
 export class AppMovesModule {}
