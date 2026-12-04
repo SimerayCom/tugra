@@ -47,7 +47,7 @@ describe("the server cleanup never removes an image a pin or a container uses", 
       writeFileSync(log, "");
       const r = spawnSync("bash", ["-s"], { input: buildCleanupScript({ volumes: false }), env: { PATH: `${dir}:${process.env.PATH}`, LOG: log }, encoding: "utf8" });
       expect(r.status).toBe(0);
-      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["image prune -f", "builder prune -af --filter until=168h"]);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["image prune -f", "builder prune -af --filter until=168h", "builder prune -af --keep-storage 10GB"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

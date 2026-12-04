@@ -202,7 +202,7 @@
   "cap_coolify_takeover": "Take over Coolify apps in place (granted by a takeover)",
   "cap_coolify_cleanup": "Remove Coolify leftovers (granted by a cleanup)",
   "cleanup": "Docker cleanup",
-  "cleanupDesc": "Reclaims disk space by removing dangling image layers and build cache older than 7 days.",
+  "cleanupDesc": "Reclaims disk space: removes dangling image layers and build cache older than 7 days, keeps the build cache to 10 GB (a server that builds every day never has old cache, so the size cap is what keeps it in check), and trims the system journal to 500 MB. App images kept for rollback are never touched.",
   "cleanupKeeps": "Never deleted: app images (including rollback versions), stopped containers, networks and volumes. Unused anonymous volumes are removed only if “Also unused volumes” is on.",
   "cleanupStateOn": "Automatic cleanup is on",
   "cleanupStateOff": "Automatic cleanup is off",

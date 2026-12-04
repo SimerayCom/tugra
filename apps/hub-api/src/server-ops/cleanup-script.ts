@@ -22,6 +22,19 @@
  */
 const DEFAULT_RETENTION_HOURS = 168; // keep BuildKit cache from the last 7 days (recent apps' build speed)
 const MAX_RETENTION_HOURS = 24 * 365;
+/** BuildKit cache kept by size after the age sweep (GB). */
+export const BUILD_CACHE_KEEP_GB = 10;
+/** systemd journal kept on the host (MB). */
+export const JOURNAL_KEEP_MB = 500;
+
+/**
+ * Host-side journal trim (runs in the host namespaces: the agent container has no journalctl). Rotating first matters: vacuum
+ * only drops archived files, so without it the active journal (often all of it) is never touched. Best effort.
+ */
+export function buildJournalVacuumScript(keepMb = JOURNAL_KEEP_MB): string {
+  const mb = Math.max(50, Math.floor(keepMb));
+  return `command -v journalctl >/dev/null 2>&1 || exit 0; journalctl --rotate >/dev/null 2>&1; journalctl --vacuum-size=${mb}M 2>&1 | tail -1`;
+}
 
 export function buildCleanupScript({
   volumes,
@@ -36,6 +49,9 @@ export function buildCleanupScript({
   const steps = [
     "docker image prune -f",
     `docker builder prune -af --filter until=${hours}h`,
+    // A size cap on top of the age filter: a server that builds every day never has cache older than the window, so the age
+    // filter alone let it grow to 40-70 GB (4 Dec 2026). The newest cache up to the cap stays (fast rebuilds), the rest goes.
+    `docker builder prune -af --keep-storage ${BUILD_CACHE_KEEP_GB}GB`,
   ];
   if (volumes) steps.push("docker volume prune -f");
   return `rc=0; ${steps.map((s) => `${s} || rc=1`).join("; ")}; exit $rc`;

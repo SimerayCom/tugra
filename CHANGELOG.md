@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Server cleanup keeps the build cache and the journal in check.** Besides cache older than 7 days, the build cache is now capped at 10 GB (a server that builds every day never had old cache, so it grew to 40-70 GB), and the system journal is rotated and trimmed to 500 MB on the host. The nightly cleanup and the fleet "Apply cleanup" both do it; app images kept for rollback are still never touched.
 - **A fleet update that includes the container engine never runs everywhere at once.** It goes in order: one canary server, then groups of three where no two servers of the same project go together, and the hub's own server last. After each step the servers must be back (agent connected, containers running again) before the next starts; the first problem stops the run and the rest are left untouched. The confirmation and the progress view show this order.
 ## [0.1.0-beta.84] - 2026-12-05
 

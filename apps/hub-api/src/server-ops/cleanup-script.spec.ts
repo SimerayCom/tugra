@@ -1,4 +1,4 @@
-import { buildCleanupScript, buildDiskUsageScript, parseDiskUsage } from "./cleanup-script";
+import { buildCleanupScript, buildDiskUsageScript, buildJournalVacuumScript, parseDiskUsage } from "./cleanup-script";
 
 describe("disk usage", () => {
   it("buildDiskUsageScript asks docker for one JSON object per line (no user input)", () => {
@@ -31,7 +31,7 @@ describe("disk usage", () => {
 describe("buildCleanupScript", () => {
   it("prunes dangling layers and old build cache, best-effort, without volumes by default", () => {
     expect(buildCleanupScript({ volumes: false })).toBe(
-      "rc=0; docker image prune -f || rc=1; docker builder prune -af --filter until=168h || rc=1; exit $rc",
+      "rc=0; docker image prune -f || rc=1; docker builder prune -af --filter until=168h || rc=1; docker builder prune -af --keep-storage 10GB || rc=1; exit $rc",
     );
   });
 
@@ -53,5 +53,15 @@ describe("buildCleanupScript", () => {
     expect(buildCleanupScript({ volumes: false, retentionHours: 1e9 })).toContain("--filter until=8760h"); // capped at 1y
     expect(buildCleanupScript({ volumes: false, retentionHours: Number.NaN })).toContain("--filter until=168h");
     expect(buildCleanupScript({ volumes: false, retentionHours: Infinity })).toContain("--filter until=168h");
+  });
+});
+
+describe("buildJournalVacuumScript", () => {
+  it("rotates before it vacuums (vacuum alone never touches the active journal) and keeps a floor", () => {
+    const s = buildJournalVacuumScript(500);
+    expect(s).toContain("journalctl --rotate");
+    expect(s.indexOf("--rotate")).toBeLessThan(s.indexOf("--vacuum-size=500M"));
+    expect(buildJournalVacuumScript(1)).toContain("--vacuum-size=50M");
+    expect(s.startsWith("command -v journalctl")).toBe(true);
   });
 });

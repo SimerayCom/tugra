@@ -4,7 +4,8 @@ import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { scrubRestoreOutput } from "../backups/backup-script";
-import { buildCleanupScript } from "./cleanup-script";
+import { buildCleanupScript, buildJournalVacuumScript } from "./cleanup-script";
+import { onHostNamespaces } from "../common/host-exec";
 
 const CLEANUP_TIMEOUT_MS = 300_000;
 
@@ -73,9 +74,17 @@ export class CleanupRunnerService {
         CLEANUP_TIMEOUT_MS,
       );
       ok = r.exitCode === 0;
+
       // Parse the FULL output first: each step prints its "Total reclaimed space:" / "Total:" at the END, so
       // a long "Deleted:" list could push the totals past the tail window below and under-report the sum.
       reclaimed = parseReclaimed(r.output);
+      // the journal lives on the host: trimmed there, best effort (a failure never fails the cleanup; its line is not docker's
+      // reclaimed figure, so it is counted after the parse)
+      try {
+        await this.agentWs.sendCommand(serverId, onHostNamespaces(buildJournalVacuumScript(), { deadlineSec: 55 }), "cleanup", 60_000);
+      } catch {
+        /* the journal waits for the next run */
+      }
       // Keep the TAIL (the totals live at the end); a huge deleted-objects list is the least useful part.
       output = r.output.length > 65536 ? `…(truncated)\n${r.output.slice(-65536)}` : r.output;
     } catch (e) {
