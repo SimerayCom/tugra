@@ -94,6 +94,40 @@ function engineBlockedMessage(names: string[]): string {
 // Fan-out caps for fleet ops: checks are cheap (parallel more), applies are heavy (fewer at once).
 const FLEET_CHECK_CONCURRENCY = 8;
 const FLEET_APPLY_CONCURRENCY = 3;
+/** Servers per stage of an engine update after the canary. */
+const ENGINE_STAGE_SIZE = 3;
+/** How long a stage may take to come back healthy (agent reconnected, containers running again) after its engine update. */
+const ENGINE_GATE_WAIT_MS = 5 * 60_000;
+const ENGINE_GATE_POLL_MS = 15_000;
+
+/**
+ * Stages for an engine update (pure, see PatchService.planEngineStages): canary (fewest projects, never the hub's own server)
+ * first and alone, then groups of `size` where no two servers share a project, then every hub server alone at the end.
+ */
+export function planEngineStages(ids: string[], local: Set<string>, projects: Map<string, Set<string>>, size: number): string[][] {
+  const rest = ids.filter((id) => !local.has(id));
+  const weight = (id: string) => projects.get(id)?.size ?? 0;
+  const ordered = [...rest].sort((a, b) => weight(a) - weight(b) || ids.indexOf(a) - ids.indexOf(b));
+  const stages: string[][] = [];
+  if (ordered.length > 0) stages.push([ordered.shift()!]);
+  const pending = [...ordered];
+  while (pending.length > 0) {
+    const group: string[] = [];
+    const used = new Set<string>();
+    for (let i = 0; i < pending.length && group.length < size; ) {
+      const p = projects.get(pending[i]) ?? new Set<string>();
+      if ([...p].some((x) => used.has(x))) {
+        i++;
+        continue;
+      }
+      p.forEach((x) => used.add(x));
+      group.push(pending.splice(i, 1)[0]);
+    }
+    stages.push(group);
+  }
+  for (const id of ids) if (local.has(id)) stages.push([id]);
+  return stages;
+}
 
 /** Per-server outcome of a fleet update check. `online=false` means the agent wasn't connected. */
 export interface FleetPatchCheck {
@@ -250,13 +284,79 @@ export class PatchService {
     return this.jobs.start({ kind: "patch-check", userId, targets, skipped, limit: FLEET_CHECK_CONCURRENCY, run: (id) => this.checkOne(id), failed: (r) => !r.online || !!r.error });
   }
 
-  /** The fleet apply as a background job (see startCheckJob). Reboots are never triggered. */
+  /**
+   * The fleet apply as a background job (see startCheckJob). Reboots are never triggered.
+   * With the container engine in scope ("all") Docker restarts on every server, so it never runs all at once: a staged run (see
+   * planEngineStages) with a health gate after every stage, and the first problem stops it.
+   */
   async startApplyJob(userId: string, serverIds: string[], scope: PatchScope = "all"): Promise<FleetJob> {
     const { targets, skipped } = await this.planFleet(userId, serverIds);
     if (targets.length > 0) {
       await this.audit.log({ actor: userId, action: "server.patch.apply.bulk", target: targets.join(","), meta: { count: targets.length, scope } });
     }
-    return this.jobs.start({ kind: "patch-apply", userId, targets, skipped, limit: FLEET_APPLY_CONCURRENCY, run: (id) => this.applyOne(id, scope), failed: (r) => !r.online || !!r.error || (r.exitCode ?? 0) !== 0 });
+    const failed = (r: FleetPatchApply) => !r.online || !!r.error || (r.exitCode ?? 0) !== 0;
+    if (scope !== "all") {
+      return this.jobs.start({ kind: "patch-apply", userId, targets, skipped, limit: FLEET_APPLY_CONCURRENCY, run: (id) => this.applyOne(id, scope), failed });
+    }
+    const stages = await this.planEngineStages(targets);
+    const before = new Map<string, number>();
+    await Promise.all(targets.map(async (id) => before.set(id, (await this.containerCount(id)) ?? 0)));
+    return this.jobs.startStaged({ kind: "patch-apply", userId, stages, skipped, run: (id) => this.applyOne(id, scope), failed, gate: (ids) => this.engineGate(ids, before) });
+  }
+
+  /**
+   * Order servers for an engine update: one canary first (the server with the fewest containers that is not the hub's own),
+   * then groups of up to ENGINE_STAGE_SIZE where no two servers share a project (an app and the database it uses never go down
+   * together), and the hub's own server last and alone (its engine restart takes the panel away for a moment).
+   */
+  async planEngineStages(serverIds: string[]): Promise<string[][]> {
+    const servers = await this.prisma.server.findMany({ where: { id: { in: serverIds } }, select: { id: true, isLocal: true } });
+    const local = new Set(servers.filter((s) => s.isLocal).map((s) => s.id));
+    const [apps, dbs] = await Promise.all([
+      this.prisma.application.findMany({ where: { serverId: { in: serverIds } }, select: { serverId: true, environment: { select: { projectId: true } } } }),
+      this.prisma.database.findMany({ where: { serverId: { in: serverIds } }, select: { serverId: true, environment: { select: { projectId: true } } } }),
+    ]);
+    const projects = new Map<string, Set<string>>();
+    for (const r of [...apps, ...dbs]) {
+      const set = projects.get(r.serverId) ?? new Set<string>();
+      if (r.environment?.projectId) set.add(r.environment.projectId);
+      projects.set(r.serverId, set);
+    }
+    return planEngineStages(serverIds, local, projects, ENGINE_STAGE_SIZE);
+  }
+
+  /** Running containers on a server right now, or null when it cannot be read. */
+  private async containerCount(serverId: string): Promise<number | null> {
+    if (!this.agentWs.isOnline(serverId)) return null;
+    try {
+      const r = await this.agentWs.sendCommand(serverId, "docker ps -q | wc -l", "patch", 30_000);
+      const n = parseInt((r.output ?? "").trim().split(/\s+/).pop() ?? "", 10);
+      return Number.isFinite(n) ? n : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * After a stage: every server's agent is back and it runs at least as many containers as before the update. The engine restart
+   * drops the agent and stops containers for a moment, so this waits up to ENGINE_GATE_WAIT_MS before it calls a stage unhealthy.
+   */
+  private async engineGate(serverIds: string[], before: Map<string, number>): Promise<string | null> {
+    const deadline = Date.now() + ENGINE_GATE_WAIT_MS;
+    let last = "";
+    while (Date.now() < deadline) {
+      const short: string[] = [];
+      for (const id of serverIds) {
+        const n = await this.containerCount(id);
+        const want = before.get(id) ?? 0;
+        if (n === null) short.push(`${id}: agent not back`);
+        else if (n < want) short.push(`${id}: ${n} of ${want} containers running`);
+      }
+      if (short.length === 0) return null;
+      last = short.join("; ");
+      await new Promise((r) => setTimeout(r, ENGINE_GATE_POLL_MS));
+    }
+    return `health check failed after the update: ${last}`;
   }
 
   /** Resolve which of the requested servers the caller may operate on (servers:ops per team). */

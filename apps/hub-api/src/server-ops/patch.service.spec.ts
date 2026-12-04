@@ -1,5 +1,6 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { FleetJobsService } from "./fleet-jobs.service";
+import { planEngineStages } from "./patch.service";
 
 /** In-memory stand-in for the Redis calls the fleet job store makes. */
 function memRedis() {
@@ -500,5 +501,23 @@ describe("PatchService apply (host-side unit)", () => {
     const { results } = await make(p, a, agentWs, logs).upgradeAllBulk("u1", ["s1"]);
     expect(results[0]).toMatchObject({ serverId: "s1", online: true, exitCode: 7 });
     expect(logs.begin).not.toHaveBeenCalled();
+  });
+});
+
+describe("planEngineStages", () => {
+  const proj = (m: Record<string, string[]>) => new Map(Object.entries(m).map(([k, v]) => [k, new Set(v)]));
+  it("starts with a lone canary, groups the rest so no two servers of one project go together, and keeps the hub alone at the end", () => {
+    const stages = planEngineStages(["hub", "fe", "be", "st", "x", "y"], new Set(["hub"]), proj({ fe: ["p1"], be: ["p1", "p2"], st: [], x: ["p2"], y: ["p3"] }), 3);
+    expect(stages[0]).toEqual(["st"]); // fewest projects first
+    expect(stages[stages.length - 1]).toEqual(["hub"]);
+    for (const g of stages) {
+      const seen = new Set<string>();
+      for (const id of g) for (const p of ({ fe: ["p1"], be: ["p1", "p2"], x: ["p2"], y: ["p3"] } as Record<string, string[]>)[id] ?? []) {
+        expect(seen.has(p)).toBe(false);
+        seen.add(p);
+      }
+      expect(g.length).toBeLessThanOrEqual(3);
+    }
+    expect(stages.flat().sort()).toEqual(["be", "fe", "hub", "st", "x", "y"]);
   });
 });

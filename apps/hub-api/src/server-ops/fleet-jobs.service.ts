@@ -5,7 +5,9 @@ import { RedisService } from "../redis/redis.service";
 /** One server's line in a fleet job. */
 export interface FleetJobItem {
   serverId: string;
-  state: "pending" | "running" | "done" | "failed";
+  state: "pending" | "running" | "done" | "failed" | "halted";
+  /** Staged runs: the stage this server belongs to (0 = the canary). */
+  stage?: number;
   startedAt?: string;
   finishedAt?: string;
   /** The per-server result of the operation (its own shape per job kind), set when the item ends. */
@@ -23,6 +25,9 @@ export interface FleetJob {
   failed: number;
   skipped: string[];
   items: FleetJobItem[];
+  /** Staged runs: the stages in order (server ids) and, when the run stopped early, why (later servers are "halted"). */
+  stages?: string[][];
+  haltedReason?: string;
 }
 
 const JOB_TTL_S = 24 * 3600;
@@ -68,6 +73,89 @@ export class FleetJobsService {
     const answer = structuredClone(job); // the state as started: the run below keeps changing `job`
     if (job.total > 0) void this.drive(job, opts);
     return answer;
+  }
+
+  /**
+   * A staged run: the stages go one after another (servers of a stage in parallel); after each stage `gate` checks the stage's
+   * servers and, when it answers a reason, the run stops there and every later server is marked "halted" with nothing done to it.
+   * A failed server also stops the run. Used for changes that can take apps down (the container engine): canary first, small
+   * groups, stop on the first problem.
+   */
+  async startStaged<R>(opts: {
+    kind: string;
+    userId: string;
+    stages: string[][];
+    skipped: string[];
+    run: (serverId: string) => Promise<R>;
+    failed?: (result: R) => boolean;
+    gate: (serverIds: string[]) => Promise<string | null>;
+  }): Promise<FleetJob> {
+    const stages = opts.stages.filter((g) => g.length > 0);
+    const job: FleetJob = {
+      id: randomUUID(),
+      kind: opts.kind,
+      userId: opts.userId,
+      createdAt: new Date().toISOString(),
+      total: stages.reduce((n, g) => n + g.length, 0),
+      done: 0,
+      failed: 0,
+      skipped: opts.skipped,
+      stages,
+      items: stages.flatMap((g, i) => g.map((serverId) => ({ serverId, state: "pending" as const, stage: i }))),
+    };
+    if (job.total === 0) job.finishedAt = job.createdAt;
+    await this.save(job);
+    const answer = structuredClone(job);
+    if (job.total > 0) void this.driveStaged(job, stages, opts);
+    return answer;
+  }
+
+  private async driveStaged<R>(job: FleetJob, stages: string[][], opts: { run: (serverId: string) => Promise<R>; failed?: (result: R) => boolean; gate: (serverIds: string[]) => Promise<string | null> }): Promise<void> {
+    let chain: Promise<void> = Promise.resolve();
+    const update = (fn: () => void) => (chain = chain.then(async () => { fn(); await this.save(job); }).catch((e) => this.log.warn(`fleet job ${job.id}: could not record progress: ${String(e)}`)));
+    const itemOf = (id: string) => job.items.find((i) => i.serverId === id)!;
+    let reason: string | null = null;
+    for (const stage of stages) {
+      await Promise.all(
+        stage.map(async (id) => {
+          const item = itemOf(id);
+          await update(() => { item.state = "running"; item.startedAt = new Date().toISOString(); });
+          let result: R | { error: string };
+          let bad: boolean;
+          try {
+            result = await opts.run(id);
+            bad = opts.failed ? opts.failed(result) : false;
+          } catch (e) {
+            result = { error: e instanceof Error ? e.message : String(e) };
+            bad = true;
+          }
+          await update(() => {
+            item.state = bad ? "failed" : "done";
+            item.finishedAt = new Date().toISOString();
+            item.result = result;
+            job.done += 1;
+            if (bad) job.failed += 1;
+          });
+        }),
+      );
+      const failedHere = stage.filter((id) => itemOf(id).state === "failed");
+      if (failedHere.length > 0) reason = `failed: ${failedHere.length} server(s) in this stage`;
+      else {
+        try {
+          reason = await opts.gate(stage);
+        } catch (e) {
+          reason = `health check could not run: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      if (reason) break;
+    }
+    await update(() => {
+      if (reason) {
+        job.haltedReason = reason;
+        for (const it of job.items) if (it.state === "pending") it.state = "halted";
+      }
+      job.finishedAt = new Date().toISOString();
+    });
   }
 
   async get(userId: string, id: string): Promise<FleetJob> {

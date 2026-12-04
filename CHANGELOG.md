@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A fleet update that includes the container engine never runs everywhere at once.** It goes in order: one canary server, then groups of three where no two servers of the same project go together, and the hub's own server last. After each step the servers must be back (agent connected, containers running again) before the next starts; the first problem stops the run and the rest are left untouched. The confirmation and the progress view show this order.
 ## [0.1.0-beta.84] - 2026-12-05
 
 - **A fleet update in "keep apps running" mode says what it left out.** When it ends, the window tells that the container engine was skipped on purpose and its updates are still pending, and how to install them (untick the option and apply again).

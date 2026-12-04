@@ -812,7 +812,9 @@ export type RebootRequest = { mode: "now"; confirmName: string } | { mode: "sche
 /** One server's line in a background fleet job (GET /fleet/jobs/:id). */
 export interface FleetJobItem<R = unknown> {
   serverId: string;
-  state: "pending" | "running" | "done" | "failed";
+  state: "pending" | "running" | "done" | "failed" | "halted";
+  /** Staged runs: 0 is the canary. */
+  stage?: number;
   startedAt?: string;
   finishedAt?: string;
   result?: R;
@@ -828,6 +830,9 @@ export interface FleetJob<R = unknown> {
   failed: number;
   skipped: string[];
   items: FleetJobItem<R>[];
+  /** Staged runs: the stages in order; why the run stopped early (later servers are "halted"). */
+  stages?: string[][];
+  haltedReason?: string;
 }
 export interface FleetPatchCheckRow {
   serverId: string;

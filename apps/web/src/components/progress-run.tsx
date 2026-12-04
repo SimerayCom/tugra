@@ -92,8 +92,11 @@ export function ProgressRun<R>({ job, nameOf, resultOf, footer }: {
   }, [job.finishedAt]);
   const pct = job.total ? Math.round((job.done / job.total) * 100) : 100;
   const running = job.items.filter((i) => i.state === "running").length;
-  const order = { running: 0, failed: 1, pending: 2, done: 3 } as const;
-  const items = [...job.items].sort((a, b) => order[a.state] - order[b.state]);
+  const order = { running: 0, failed: 1, pending: 2, halted: 3, done: 4 } as const;
+  const staged = !!job.stages && job.stages.length > 1;
+  // a staged run reads in its own order (canary, groups, hub last); a flat run puts what is moving on top
+  const items = staged ? [...job.items].sort((a, b) => (a.stage ?? 0) - (b.stage ?? 0)) : [...job.items].sort((a, b) => order[a.state] - order[b.state]);
+  const stageLabel = (n: number) => (n === 0 ? t("progressRun.canary") : t("progressRun.stage", { n }));
   return (
     <div data-testid="progress-run">
       <div role="status" aria-live="polite" style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 13, marginBottom: 6 }}>
@@ -106,18 +109,25 @@ export function ProgressRun<R>({ job, nameOf, resultOf, footer }: {
       <div role="progressbar" aria-valuemin={0} aria-valuemax={job.total} aria-valuenow={job.done} aria-label={t("progressRun.progress", { done: job.done, total: job.total })} style={{ height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden", marginBottom: 10 }}>
         <div style={{ width: `${pct}%`, height: "100%", background: job.failed > 0 ? "var(--c-am)" : "var(--c-g)", transition: "width 0.3s" }} />
       </div>
+      {job.haltedReason && (
+        <div role="alert" data-testid="progress-halted" style={{ fontSize: 12, color: "var(--c-r)", marginBottom: 8 }}>{t("progressRun.halted", { reason: job.haltedReason })}</div>
+      )}
       <div style={{ maxHeight: 280, overflowY: "auto" }}>
         {items.map((it) => {
           const r = it.state === "done" || it.state === "failed" ? resultOf(it) : null;
           const Icon = it.state === "running" ? Loader2 : it.state === "done" ? CheckCircle2 : it.state === "failed" ? XCircle : CircleDashed;
           const color = it.state === "done" ? "var(--c-g)" : it.state === "failed" ? "var(--c-r)" : it.state === "running" ? "var(--c-lapis)" : "var(--c-tx3)";
+          const first = staged && it.stage !== undefined && items.find((x) => x.stage === it.stage) === it;
           return (
-            <div key={it.serverId} data-state={it.state} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, padding: "6px 0", borderTop: "1px solid var(--c-bd)" }}>
+            <div key={it.serverId}>
+            {first && <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--c-tx3)", padding: "8px 0 2px" }}>{stageLabel(it.stage ?? 0)}</div>}
+            <div data-state={it.state} style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12, padding: "6px 0", borderTop: "1px solid var(--c-bd)" }}>
               <Icon size={14} aria-hidden style={{ color, flex: "none", animation: it.state === "running" ? "spin 1s linear infinite" : undefined }} />
               <span style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "45%" }}>{nameOf(it.serverId)}</span>
               <span style={{ color: r?.tone ? TONE[r.tone] : "var(--c-tx3)" }}>{r ? r.text : t(`progressRun.state_${it.state}`)}</span>
               <span style={{ marginLeft: "auto", color: "var(--c-tx3)", fontVariantNumeric: "tabular-nums" }}>{fmtDur(seconds(it.startedAt, it.finishedAt))}</span>
               {r?.detail && <span style={{ flexBasis: "100%", fontSize: 11, color: "var(--c-tx3)", overflowWrap: "anywhere" }}>{r.detail}</span>}
+            </div>
             </div>
           );
         })}

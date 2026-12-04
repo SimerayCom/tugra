@@ -60,7 +60,7 @@
   "patchKeepAppsHint": "Installs everything except Docker and containerd, so no app restarts. Untick to update those too.",
   "patchRestartWarn": "The container engine is updated too: Docker restarts on every selected server, and every app and database on them restarts and is briefly unavailable.",
   "patchRestartConfirmTitle": "Update the container engine too?",
-  "patchRestartConfirm": "Docker restarts on {n} server(s), so every app and database on them restarts and is briefly unavailable.",
+  "patchRestartConfirm": "Docker restarts on {n} server(s), so every app and database on each one restarts and is briefly unavailable. It runs in order, never all at once: one canary server first, then groups of 3 where no two servers of the same project go together, and the hub's own server last. After each step the servers must be back (agent connected, containers running again) before the next one starts; the first problem stops the rest.",
   "patchRestartConfirmButton": "Update and restart apps",
   "agentHeld": "Held: work is running",
   "agentForceNotPermitted": "Held: only a team owner or admin can update through running work",

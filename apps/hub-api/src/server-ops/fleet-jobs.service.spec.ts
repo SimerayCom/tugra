@@ -44,3 +44,33 @@ describe("FleetJobsService", () => {
     expect((await svc.get("u1", job.id)).finishedAt).toBeDefined();
   });
 });
+
+describe("FleetJobsService staged runs", () => {
+  it("runs stage by stage and, when a gate answers a reason, marks every later server halted and does nothing to it", async () => {
+    const svc = new FleetJobsService(memRedis() as never);
+    const ran: string[] = [];
+    const job = await svc.startStaged({
+      kind: "t", userId: "u1", stages: [["c"], ["a", "b"], ["d"]], skipped: [],
+      run: async (id) => { ran.push(id); return id; },
+      gate: async (ids) => (ids.includes("a") ? "a did not come back" : null),
+    });
+    expect(job.items.map((i) => [i.serverId, i.stage])).toEqual([["c", 0], ["a", 1], ["b", 1], ["d", 2]]);
+    await tick(); await tick();
+    const end = await svc.get("u1", job.id);
+    expect(ran.sort()).toEqual(["a", "b", "c"]);
+    expect(end.items.find((i) => i.serverId === "d")!.state).toBe("halted");
+    expect(end.haltedReason).toBe("a did not come back");
+    expect(end.finishedAt).toBeDefined();
+  });
+
+  it("stops after a stage with a failed server without asking the gate", async () => {
+    const svc = new FleetJobsService(memRedis() as never);
+    const gate = jest.fn().mockResolvedValue(null);
+    const job = await svc.startStaged({ kind: "t", userId: "u1", stages: [["c"], ["d"]], skipped: [], run: async () => ({ ok: false }), failed: (r) => !r.ok, gate });
+    await tick(); await tick();
+    const end = await svc.get("u1", job.id);
+    expect(gate).not.toHaveBeenCalled();
+    expect(end.items.map((i) => i.state)).toEqual(["failed", "halted"]);
+    expect(end.haltedReason).toMatch(/failed/);
+  });
+});

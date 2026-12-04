@@ -12,5 +12,9 @@
   "newRun": "Start a new run",
   "keepsRunning": "This keeps running in the hub if you close this window or leave the page; open it again to see where it is.",
   "hubBusy": "The panel could not reach the hub just now (it may be restarting or busy). Nothing was lost: try again in a moment.",
-  "patchSummary": "{updates} package updates pending in total; {reboot} server(s) need a reboot."
+  "patchSummary": "{updates} package updates pending in total; {reboot} server(s) need a reboot.",
+  "state_halted": "Not started (the run stopped)",
+  "canary": "Canary",
+  "stage": "Group {n}",
+  "halted": "Stopped before the remaining servers: {reason}. Nothing was done to them."
 }
