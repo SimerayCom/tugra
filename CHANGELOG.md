@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **App icons appear at once.** An app without an icon of its own shows its initials on a colour of its own straight away; a site favicon, fetched by the hub, takes its place only once it has loaded. Before, the row waited on the favicon request, and on a slow or missing one the fallback came seconds later.
+
 ## [0.1.0-beta.79] - 2026-12-04
 
 - **A finished backup is recorded as finished.** The stall watcher's timer no longer holds the run's output open after the script ends; the agent took that as an unfinished run and marked good backups and drills failed.

@@ -19,7 +19,11 @@ const show = (items: ProjectResource[]) =>
       <ResourceGroup title="Things" items={items} icon={Box} />
     </I18nProvider>,
   );
-const srcOf = (container: HTMLElement, href: string) => (container.querySelector(`a[href="${href}"]`) as HTMLElement).querySelector("img")?.getAttribute("src") ?? null;
+// the image that wins: one from the network (drawn over the local icon until it loads) when there is one, else the local icon
+const srcOf = (container: HTMLElement, href: string) => {
+  const row = container.querySelector(`a[href="${href}"]`) as HTMLElement;
+  return (row.querySelector("img[data-ready]") ?? row.querySelector("img"))?.getAttribute("src") ?? null;
+};
 
 describe("ResourceGroup icons", () => {
   it("shows the site favicon for an app with a domain, from the hub", () => {

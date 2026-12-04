@@ -1,13 +1,14 @@
 "use client";
 
 import { launcherIcon } from "../lib/launcher";
-import { ResourceIcon } from "./resource-icon";
+import { InitialsIcon, ResourceIcon } from "./resource-icon";
 import type { AppSource } from "../lib/types";
 
 /**
  * The single source of truth for an app's icon: an uploaded icon, the icon the user picked, the site's favicon
  * (when the app has a domain), the brand of its image, the catalog brand when installed from a template, else
- * its source icon (image/git/compose).
+ * its initials on a colour of its own (its source icon when it has no name). The local icon shows at once; a site favicon replaces it
+ * only once it has loaded.
  */
 export function AppLogo({
   iconUrl,
@@ -43,7 +44,8 @@ export function AppLogo({
       brand={templateSlug ? { logo: templateLogo ?? undefined, slug: templateSlug } : null}
       name={name}
       size={size}
-      fallback={<Icon size={size} color={color} />}
+      // drawn on the spot from the name, so an app without an icon never waits on the network for one
+      fallback={name ? <InitialsIcon name={name} size={size} /> : <Icon size={size} color={color} />}
     />
   );
 }
