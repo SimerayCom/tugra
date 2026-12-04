@@ -632,7 +632,7 @@ describe("deploy-script", () => {
 
     it("gate-accepted >=400 probe: live container is re-created WITHOUT the LB check label (no 503 after rename)", () => {
       const s = buildRollingDeployScript(domained, "v2", { probe: { kind: "httpExternal", port: 80, path: "/" }, ...gate });
-      expect(s).toContain('if [ "$code" -ge 400 ]; then');
+      expect(s).toContain('if [ "$lb_up" != 1 ]; then');
       const runs = s.split("\n").filter((l) => l.includes("docker run -d --name"));
       const rollout = runs.find((l) => l.includes("--name tugra_abc__rollout"))!;
       const live = runs.find((l) => l.includes("--name tugra_abc "))!;
@@ -644,9 +644,20 @@ describe("deploy-script", () => {
       expect(s).toContain("docker rename tugra_abc__rollout tugra_abc");
     });
 
+    it("the keep-the-LB-check decision comes from a fresh probe right before cutover, never the gate's first answer", () => {
+      const s = buildRollingDeployScript(domained, "v2", { probe: { kind: "httpExternal", port: 80, path: "/" }, ...gate });
+      const lines = s.split("\n");
+      const decide = lines.findIndex((l) => l.includes('if [ "$lb_up" != 1 ]; then'));
+      const fresh = lines.slice(0, decide).map((l, i) => [l, i] as const).filter(([l]) => l.includes("code=$(docker run --rm --network tugra-proxy")).pop();
+      const gateEnd = lines.findIndex((l) => l.includes('if [ "$healthy" = 1 ]; then'));
+      expect(fresh && fresh[1]).toBeGreaterThan(gateEnd); // re-probed after the gate, before the decision
+      expect(s).toContain('case "$code" in 2[0-9][0-9]|3[0-9][0-9]) lb_up=1;; esac');
+      expect(s).toContain("TUGRA: health path answered $code before cutover");
+    });
+
     it("non-httpExternal (stableWait) rolling probe emits no >=400 relabel branch (no $code available)", () => {
       const s = buildRollingDeployScript(domained, "v2", { probe: { kind: "stableWait" }, ...gate });
-      expect(s).not.toContain('"$code" -ge 400');
+      expect(s).not.toContain("lb_up");
     });
 
     it("a hard-cutover (non-rolling) deploy carries NO LB health check (no regression)", () => {
@@ -1010,7 +1021,7 @@ describe("deploy-script", () => {
       const s = buildRollingDeployScript(domained, "v2", { probe: httpProbe, soak: { windowSec: 60, intervalSec: 5 }, ...gate });
       // the relabel arm recreates canonical WITHOUT the LB-check label, then falls THROUGH to the soak (`:`),
       // never the no-soak arm's `echo "TUGRA_ROLLOUT: healthy"; exit 0`
-      expect(s).toContain('if [ "$code" -ge 400 ]; then');
+      expect(s).toContain('if [ "$lb_up" != 1 ]; then');
       const live = s.split("\n").find((l) => l.includes("docker run -d --name tugra_abc ") && !l.includes("__rollout"))!;
       expect(live).toBeDefined();
       expect(live).not.toContain("loadbalancer.healthcheck");
@@ -2642,10 +2653,10 @@ describe("container ops + networking", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
       expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("5be507e30b317b547e1ad336246fd618d8eabf903971511c778811b7b3db3f90");
       expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6ad066fd43211f38ad1e00497c430454efadd685bf49b4940ef436a3a2e6e9fc");
-      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("1b217b3f4366be7fe8b81fc9041e4f5b4509cfe689dc33bf763c7e6ed3558cc5");
+      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("2cae18f0fd6657672fbf648bfd3801384b7868f57e9e4916e53461f225bf038a");
       expect(
         sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
-      ).toBe("20e58797bd3eff63567850bd8542bb25cf340329d5826f9cd50647ac4319b0f8");
+      ).toBe("21014b77de17a030ef6ba56f741f43f62becf9778902813898ae1411ea36afdf");
       expect(
         sha(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
       ).toBe("1c257250893b5f6cbaaf65548984b65b093b062e59733ba97b862eeba2a10055");

@@ -2190,6 +2190,21 @@ export function buildRollingCancelSettleScript(app: { id: string }): string {
  * staying healthy, GC __prev and exit 0. The whole soak/revert branch is emitted ONLY when the window is on,
  * so a soak==0 (default) deploy is byte-identical to the pre-soak success block.
  */
+/**
+ * Whether the rollout may keep its Traefik LB-check label once it is live. Traefik counts only 2xx/3xx on the health path as
+ * up, so the label stays only when a FRESH probe right before cutover answers 2xx/3xx: the gate's own `$code` may come from an
+ * early answer during boot that the app no longer gives (a live app then sat behind a 503 with a "healthy" deploy). Sets
+ * `lb_up=1` to keep the label; anything else (4xx, 5xx, no answer) recreates the live container without it. The code is logged.
+ */
+function lbDecisionLines(rollout: string, probe: HealthProbe): string[] {
+  const step = buildProbeStep(rollout, probe);
+  return [
+    ...step.capture.map((c) => `  ${c}`),
+    `  lb_up=0; case "$code" in 2[0-9][0-9]|3[0-9][0-9]) lb_up=1;; esac`,
+    `  echo "TUGRA: health path answered $code before cutover$([ "$lb_up" = 1 ] || echo '; the live container runs without the load-balancer check')"`,
+  ];
+}
+
 export function buildRollingDeployScript(
   app: AppSpec,
   version: string,
@@ -2244,7 +2259,8 @@ export function buildRollingDeployScript(
     const relabel =
       opts.probe.kind === "httpExternal"
         ? [
-            `  if [ "$code" -ge 400 ]; then`,
+            ...lbDecisionLines(rollout, opts.probe),
+            `  if [ "$lb_up" != 1 ]; then`,
             `    docker rm -f ${rollout} 2>/dev/null || true`,
             `    if ${runContainerArgs(app, version, canonical)}; then echo "TUGRA_ROLLOUT: healthy"; exit 0; else echo "TUGRA_ROLLOUT: relabel_failed"; exit 1; fi`,
             "  fi",
@@ -2273,7 +2289,8 @@ export function buildRollingDeployScript(
   const cutover =
     opts.probe.kind === "httpExternal"
       ? [
-          `  if [ "$code" -ge 400 ]; then`, // gate passed on a >=400 code → recreate canonical WITHOUT the LB-check label
+          ...lbDecisionLines(rollout, opts.probe),
+          `  if [ "$lb_up" != 1 ]; then`, // Traefik's LB check would mark it down → recreate canonical WITHOUT the LB-check label
           `    docker rm -f ${rollout} 2>/dev/null || true`,
           `    if ${runContainerArgs(app, version, canonical)}; then :; else echo "TUGRA_ROLLOUT: relabel_failed"; exit 1; fi`,
           `  else`,
