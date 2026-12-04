@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Fleet OS updates run as a background job.** `POST /fleet/updates/check/start` and `/fleet/updates/apply/start` answer at once with a job; `GET /fleet/jobs/:id` shows each server's line (pending, running, done, failed) and its result. A proxy timeout or a closed tab no longer cuts a long fleet update off.
 - **Icon-only buttons say what they do on hover and on keyboard focus.** A small tooltip carries the same words as the button's accessible label.
 - **The raw env editor checks every line as you type.** Line numbers, keys, values and comments in their own colours, and each problem underlined on its line with a short message: no `=`, an empty or invalid key, a key set twice, a quote never closed, and (as a warning) spaces kept around a key or value. Errors are counted next to "parsed" and keep Apply off.
 - **A long image reference no longer spills over the app overview.** The source of an app is shortened in the middle (name and the end of its digest stay), the full value is in the tooltip, and a copy button sits beside it; the line under the app name does the same.

@@ -1,4 +1,11 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
+import { FleetJobsService } from "./fleet-jobs.service";
+
+/** In-memory stand-in for the Redis calls the fleet job store makes. */
+function memRedis() {
+  const m = new Map<string, string>();
+  return { set: async (k: string, v: string) => void m.set(k, v), get: async (k: string) => m.get(k) ?? null };
+}
 import { ConflictException, ForbiddenException, ServiceUnavailableException } from "@nestjs/common";
 import { AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { PatchService, patchTiming } from "./patch.service";
@@ -20,7 +27,7 @@ function make(
   agentWs: Partial<AgentWsServer>,
   logs: DeployLogHub = makeLogs(),
 ) {
-  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, agentWs as AgentWsServer, logs, new InFlightRegistry());
+  return new PatchService(prisma as PrismaService, access as TeamAccessService, audit, agentWs as AgentWsServer, logs, new InFlightRegistry(), new FleetJobsService(memRedis() as never));
 }
 
 const server = { id: "s1", teamId: "t1" };

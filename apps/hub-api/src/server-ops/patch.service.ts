@@ -1,4 +1,5 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
+import { FleetJobsService, type FleetJob } from "./fleet-jobs.service";
 import { randomBytes } from "node:crypto";
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
@@ -133,6 +134,7 @@ export class PatchService {
     private readonly agentWs: AgentWsServer,
     private readonly deployLogs: DeployLogHub,
     private readonly inFlight: InFlightRegistry,
+    private readonly jobs: FleetJobsService,
   ) {}
 
   async checkUpdates(userId: string, serverId: string): Promise<PatchInfo> {
@@ -190,17 +192,7 @@ export class PatchService {
    */
   async checkUpdatesBulk(userId: string, serverIds: string[]): Promise<{ results: FleetPatchCheck[]; skipped: string[] }> {
     const { targets, skipped } = await this.planFleet(userId, serverIds);
-    const results = await mapPool(targets, FLEET_CHECK_CONCURRENCY, async (serverId): Promise<FleetPatchCheck> => {
-      if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
-      try {
-        const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
-        const host = parseHostExec(r.output);
-        if (!host.entered) return { serverId, online: true, error: hostFailMessage(host) };
-        return { serverId, online: true, updates: parseUpgradable(r.output) };
-      } catch (e) {
-        return { serverId, online: true, error: e instanceof Error ? e.message : String(e) };
-      }
-    });
+    const results = await mapPool(targets, FLEET_CHECK_CONCURRENCY, (serverId) => this.checkOne(serverId));
     if (targets.length > 0) {
       await this.audit.log({ actor: userId, action: "server.patch.check.bulk", target: targets.join(","), meta: { count: targets.length } });
     }
@@ -218,16 +210,53 @@ export class PatchService {
       // Before the run, like the single-server apply: an engine upgrade can take the hub down with Docker.
       await this.audit.log({ actor: userId, action: "server.patch.apply.bulk", target: targets.join(","), meta: { count: targets.length, scope } });
     }
-    const results = await mapPool(targets, FLEET_APPLY_CONCURRENCY, async (serverId): Promise<FleetPatchApply> => {
-      if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
-      try {
-        const r = await this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, false);
-        return { serverId, online: true, exitCode: r.exitCode };
-      } catch (e) {
-        return { serverId, online: true, error: e instanceof Error ? e.message : String(e) };
-      }
-    });
+    const results = await mapPool(targets, FLEET_APPLY_CONCURRENCY, (serverId) => this.applyOne(serverId, scope));
     return { results, skipped };
+  }
+
+  /** One server of a fleet check (never throws: an error is the line's result). */
+  private async checkOne(serverId: string): Promise<FleetPatchCheck> {
+    if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
+    try {
+      const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildCheckScript(), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+      const host = parseHostExec(r.output);
+      if (!host.entered) return { serverId, online: true, error: hostFailMessage(host) };
+      return { serverId, online: true, updates: parseUpgradable(r.output) };
+    } catch (e) {
+      return { serverId, online: true, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** One server of a fleet apply (never throws: an error is the line's result). */
+  private async applyOne(serverId: string, scope: PatchScope): Promise<FleetPatchApply> {
+    if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
+    try {
+      const r = await this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, false);
+      return { serverId, online: true, exitCode: r.exitCode };
+    } catch (e) {
+      return { serverId, online: true, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /**
+   * The fleet check as a background job: returns at once with the job (every server pending) and runs in the hub, so a long
+   * fleet never hits a proxy timeout; the panel follows GET /fleet/jobs/:id.
+   */
+  async startCheckJob(userId: string, serverIds: string[]): Promise<FleetJob> {
+    const { targets, skipped } = await this.planFleet(userId, serverIds);
+    if (targets.length > 0) {
+      await this.audit.log({ actor: userId, action: "server.patch.check.bulk", target: targets.join(","), meta: { count: targets.length } });
+    }
+    return this.jobs.start({ kind: "patch-check", userId, targets, skipped, limit: FLEET_CHECK_CONCURRENCY, run: (id) => this.checkOne(id), failed: (r) => !r.online || !!r.error });
+  }
+
+  /** The fleet apply as a background job (see startCheckJob). Reboots are never triggered. */
+  async startApplyJob(userId: string, serverIds: string[], scope: PatchScope = "all"): Promise<FleetJob> {
+    const { targets, skipped } = await this.planFleet(userId, serverIds);
+    if (targets.length > 0) {
+      await this.audit.log({ actor: userId, action: "server.patch.apply.bulk", target: targets.join(","), meta: { count: targets.length, scope } });
+    }
+    return this.jobs.start({ kind: "patch-apply", userId, targets, skipped, limit: FLEET_APPLY_CONCURRENCY, run: (id) => this.applyOne(id, scope), failed: (r) => !r.online || !!r.error || (r.exitCode ?? 0) !== 0 });
   }
 
   /** Resolve which of the requested servers the caller may operate on (servers:ops per team). */

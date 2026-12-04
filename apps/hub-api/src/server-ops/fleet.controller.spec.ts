@@ -31,7 +31,7 @@ function make(visible: { id: string; name: string }[]) {
     containerLabel: { findMany: jest.fn().mockResolvedValue([]) },
   } as any;
   const servers = { listForUser: jest.fn().mockResolvedValue(visible) } as any;
-  const ctrl = new FleetController({} as any, {} as any, servers, {} as any, new ContainerMetricsService(prisma), new ReadCoalescer());
+  const ctrl = new FleetController({} as any, {} as any, servers, {} as any, new ContainerMetricsService(prisma), new ReadCoalescer(), {} as any);
   return { ctrl, servers, findMany };
 }
 

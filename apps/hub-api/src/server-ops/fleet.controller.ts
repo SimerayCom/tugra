@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
 import { ServerStatus } from "@prisma/client";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -14,6 +14,7 @@ import { ContainerMetricsService } from "../metrics/container-metrics.service";
 import { ReadCoalescer, setKey, ckey } from "../common/read-coalescer";
 import { CleanupService } from "./cleanup.service";
 import { PatchService } from "./patch.service";
+import { FleetJobsService } from "./fleet-jobs.service";
 import { CleanupConfigBulkInput, CleanupConfigBulkSchema, FleetLatestRowSchema, FleetTrendRowSchema, FleetHottestContainerSchema, FleetPatchInput, FleetPatchSchema, FleetPatchApplyInput, FleetPatchApplySchema } from "./dto";
 
 /** Fleet-wide bulk operations (cross-team, role-gated per server). */
@@ -29,6 +30,7 @@ export class FleetController {
     private readonly metrics: MetricsService,
     private readonly containerMetrics: ContainerMetricsService,
     private readonly coalescer: ReadCoalescer,
+    private readonly jobs: FleetJobsService,
   ) {}
 
   /** The caller's permitted server set for this filter, shared for ~1.5 s between concurrent pollers of the same user. */
@@ -113,6 +115,18 @@ export class FleetController {
     return this.patch.checkUpdatesBulk(user.userId, body.serverIds);
   }
 
+  // The same check as a background job: answers at once with the job id; follow it with GET /fleet/jobs/:id (no proxy timeout).
+  @Post("updates/check/start")
+  @RequireScopes("deploy")
+  @HttpCode(202)
+  @ApiZodBody(FleetPatchSchema)
+  startCheckUpdates(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(FleetPatchSchema)) body: FleetPatchInput,
+  ) {
+    return this.patch.startCheckJob(user.userId, body.serverIds);
+  }
+
   // Apply OS package updates across many servers at once (scope "except-engine" keeps Docker running). Reboots are never automatic.
   @Post("updates/apply")
   @RequireScopes("deploy")
@@ -123,5 +137,23 @@ export class FleetController {
     @Body(new ZodValidationPipe(FleetPatchApplySchema)) body: FleetPatchApplyInput,
   ) {
     return this.patch.upgradeAllBulk(user.userId, body.serverIds, body.scope);
+  }
+
+  // The same apply as a background job (see updates/check/start).
+  @Post("updates/apply/start")
+  @RequireScopes("deploy")
+  @HttpCode(202)
+  @ApiZodBody(FleetPatchApplySchema)
+  startUpgradeAll(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(FleetPatchApplySchema)) body: FleetPatchApplyInput,
+  ) {
+    return this.patch.startApplyJob(user.userId, body.serverIds, body.scope);
+  }
+
+  // A fleet job's live state: one line per server (pending / running / done / failed) and its result. Only its starter sees it.
+  @Get("jobs/:id")
+  getJob(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.jobs.get(user.userId, id);
   }
 }
