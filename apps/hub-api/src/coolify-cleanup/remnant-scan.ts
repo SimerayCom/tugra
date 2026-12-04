@@ -261,3 +261,26 @@ export function listHash(remnants: readonly CleanupRemnant[]): string {
 }
 
 export const removable = (remnants: readonly CleanupRemnant[]): CleanupRemnant[] => remnants.filter((r) => !r.keep);
+
+/**
+ * The docker volumes whose data a running Tugra container (`tugra_*`) uses: mounted directly (`<root>/volumes/<name>/_data`), or through a
+ * volume whose device is that data (an in-place takeover's alias). Read from the scan's mount lines only.
+ */
+export function volumesUsedByTugra(scan: Pick<ScanResult, "mounts">): string[] {
+  const device = new Map<string, string>(); // volume name -> the path it points at
+  for (const m of scan.mounts) if (m.container.startsWith("volume:") && m.sources[0]) device.set(m.container.slice("volume:".length), m.sources[0]);
+  const nameOf = (path: string): string | null => /\/volumes\/([^/]+)\/_data\/?$/.exec(path)?.[1] ?? null;
+  const out = new Set<string>();
+  for (const m of scan.mounts) {
+    if (!m.container.startsWith("tugra_")) continue;
+    for (const src of m.sources) {
+      const own = nameOf(src);
+      if (!own) continue;
+      out.add(own);
+      const to = device.get(own);
+      const target = to ? nameOf(to) : null;
+      if (target) out.add(target);
+    }
+  }
+  return [...out].sort();
+}

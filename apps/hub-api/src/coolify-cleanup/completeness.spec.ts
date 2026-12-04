@@ -80,6 +80,14 @@ describe("compareCompleteness", () => {
     expect(compareCompleteness(side(), tugra({ applications: [tapp({ envKeys: 9 })] })).complete).toBe(true);
   });
 
+  it("volumes: a Coolify volume a Tugra container already uses is carried, whatever Tugra names it", () => {
+    const vol = capp().volumes![0];
+    const miss = compareCompleteness(side(), tugra({ applications: [tapp({ volumes: ["app-data"] })] }));
+    expect(row(miss, "volume").missing.length).toBe(1);
+    const used = compareCompleteness(side(), tugra({ applications: [tapp({ volumes: ["app-data"] })], carriedVolumes: [vol] }));
+    expect(row(used, "volume").missing).toEqual([]);
+  });
+
   it("volumes: a missing one is named by its logical name; an unreadable list can never be complete", () => {
     const miss = compareCompleteness(side(), tugra({ applications: [tapp({ volumes: [] })] }));
     expect(row(miss, "volume").missing).toEqual(["blog/data"]);

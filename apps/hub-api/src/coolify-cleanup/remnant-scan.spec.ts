@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildScanScript, classifyScan, containerBelongsTo, listHash, parseHumanSize, parseScan, ScanError, type ScanResult } from "./remnant-scan";
+import { buildScanScript, classifyScan, containerBelongsTo, listHash, parseHumanSize, parseScan, ScanError, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
 
 const UUID = "abcd1234efgh5678ijkl9012";
 const scan = (over: Partial<ScanResult> = {}): ScanResult => ({ volumes: [], containers: [], networks: [], images: [], mounts: [], dirs: [], ...over });
@@ -313,5 +313,19 @@ describe("listHash", () => {
   });
   it("ignores kept entries, so a changing kept list does not invalidate a confirmation, but a new removable one does", () => {
     expect(listHash([a, { kind: "directory", name: "/data/coolify/backups", sizeBytes: 1, keep: true, reason: "user_data" }])).toBe(listHash([a]));
+  });
+});
+
+describe("volumesUsedByTugra", () => {
+  it("names the Coolify volumes a Tugra container uses, directly or through a Tugra alias volume; another container's are left out", () => {
+    const used = volumesUsedByTugra({
+      mounts: [
+        { container: "tugra_app1", sources: ["/var/lib/docker/volumes/tugra_appv_app1_app-data/_data", "/etc/tugra/x"] },
+        { container: "volume:tugra_appv_app1_app-data", sources: ["/var/lib/docker/volumes/jc04-dosekit-data/_data"] },
+        { container: "tugra_app2", sources: ["/var/lib/docker/volumes/abc_uploads/_data"] },
+        { container: "coolify-proxy", sources: ["/var/lib/docker/volumes/other/_data"] },
+      ],
+    });
+    expect(used).toEqual(["abc_uploads", "jc04-dosekit-data", "tugra_appv_app1_app-data"]);
   });
 });

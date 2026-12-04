@@ -84,6 +84,11 @@ export interface TugraSide {
    * check did not run: when Coolify served any domain the traffic row is then unreadable, never complete.
    */
   cutover?: Record<string, boolean>;
+  /**
+   * Coolify docker volumes a running Tugra container already uses (mounted directly, or through a Tugra volume that points at its data): an
+   * in-place takeover keeps the data where it is under Tugra's own volume name, so such a volume is carried whatever its name.
+   */
+  carriedVolumes?: string[];
 }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
@@ -246,6 +251,7 @@ export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide): Com
     ...dbs.map(({ d, t }) => ({ name: d.name, uuid: d.uuid, db: true, volumes: d.volumes, t })),
   ];
   const unreadableVolumes = volItems.some((v) => v.volumes === null);
+  const carriedVols = new Set(tugra.carriedVolumes ?? []);
   const volMissing: string[] = [];
   let volTotal = 0;
   for (const v of volItems) {
@@ -254,7 +260,7 @@ export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide): Com
     for (const dockerName of v.volumes ?? []) {
       volTotal++;
       const logical = logicalVolumeName(dockerName, v.uuid, v.db);
-      if (!have.has(norm(logical))) {
+      if (!have.has(norm(logical)) && !carriedVols.has(dockerName)) {
         volMissing.push(`${v.name}/${logical}`);
         bad.add(v.uuid);
       }
