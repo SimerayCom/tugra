@@ -29,6 +29,15 @@ describe("a dump runs while data moves and stops on a stall", () => {
     expect(existsSync(r.file)).toBe(false); // the byte count is cleaned up
   });
 
+  it("the script's output closes when it ends, even while the watcher is between two looks", () => {
+    const file = join(dir, "y.progress");
+    const script = [...stallWatchLines(file, 900, 30), "set -e", `head -c 70000 /dev/zero | $TUGRA_XFER 2>>'${file}' > /dev/null`, "echo DONE"].join("\n");
+    const t0 = Date.now();
+    const r = spawnSync("bash", ["-s"], { input: script, encoding: "utf8", timeout: 60_000 });
+    expect(r.stdout).toContain("DONE");
+    expect((Date.now() - t0) / 1000).toBeLessThan(5); // spawnSync returns only once stdout and stderr are closed
+  });
+
   it("a transfer that stops moving is stopped after the stall limit, fails, and says why", () => {
     const r = run("head -c 140000 /dev/zero; sleep 40", 3);
     expect(r.status).not.toBe(0);

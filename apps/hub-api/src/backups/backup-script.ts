@@ -228,7 +228,9 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `  ( set +e +o pipefail`,
     `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c"; done; kill -TERM "$1" 2>/dev/null; }`,
     `    __last=-1; __idle=0`,
-    `    while sleep ${pollSec}; do`,
+    // sleep holds no pipe of the run: the agent waits for the script's output to close, and a watcher's sleep outliving the script
+    // would keep it open until the agent gives up on the run
+    `    while sleep ${pollSec} </dev/null >/dev/null 2>&1; do`,
     `      kill -0 $$ 2>/dev/null || exit 0`,
     `      __cur=$(tr '\r' '\n' < ${f} 2>/dev/null | grep -Eo '^ *[0-9]+' | tail -n 1 | tr -d ' '); __cur=\${__cur:-0}`,
     `      if [ "$__cur" != "$__last" ]; then __last=$__cur; __idle=0; else __idle=$((__idle + ${pollSec})); fi`,
