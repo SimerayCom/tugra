@@ -158,7 +158,7 @@ describe("Backup destinations + offsite (e2e)", () => {
     await sleep(50);
 
     const sent = commands.join("\n");
-    expect(sent).toContain("mc pipe tdest/my-bucket/tugra/");
+    expect(sent).toContain("mc --quiet pipe tdest/my-bucket/tugra/");
     expect(sent).toContain("MC_HOST_tdest=");
     expect(sent).toContain("gpg"); // destination has encryption enabled
     expect(sent).toContain("pg_dump");
