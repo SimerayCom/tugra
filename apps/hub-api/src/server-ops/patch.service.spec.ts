@@ -1,6 +1,6 @@
 import { InFlightRegistry } from "../in-flight/in-flight.registry";
 import { FleetJobsService } from "./fleet-jobs.service";
-import { planEngineStages } from "./patch.service";
+import { planEngineStages, buildServiceRecoverScript, parseGuardedServices } from "./patch.service";
 
 /** In-memory stand-in for the Redis calls the fleet job store makes. */
 function memRedis() {
@@ -302,7 +302,7 @@ describe("PatchService apply (host-side unit)", () => {
     } as unknown as AgentWsServer;
     const { results } = await make(p, a, agentWs).upgradeAllBulk("u1", ["s1"], "except-engine");
     expect(results[0]).toMatchObject({ serverId: "s1", exitCode: 0 });
-    expect(innerOf(sentScripts[0])).toContain("--exclude='containerd.io'");
+    expect(innerOf(sentScripts[1])).toContain("--exclude='containerd.io'"); // [0] lists the running host services first
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.patch.apply.bulk", meta: { count: 1, scope: "except-engine" } }));
     (audit.log as jest.Mock).mockReset();
   });
@@ -519,5 +519,18 @@ describe("planEngineStages", () => {
       expect(g.length).toBeLessThanOrEqual(3);
     }
     expect(stages.flat().sort()).toEqual(["be", "fe", "hub", "st", "x", "y"]);
+  });
+});
+
+describe("host services through an OS update", () => {
+  it("guards databases, web servers, PHP, caches and pm2, and nothing else", () => {
+    const out = "mariadb.service\nnginx.service\nphp8.3-fpm.service\npm2-root.service\nssh.service\ncron.service\nredis-server.service\npostgresql@16-main.service";
+    expect(parseGuardedServices(out)).toEqual(["mariadb.service", "nginx.service", "php8.3-fpm.service", "pm2-root.service", "redis-server.service", "postgresql@16-main.service"]);
+  });
+  it("starts a stopped one once and reports it, never touching a unit outside the list", () => {
+    const s = buildServiceRecoverScript(["mariadb.service", "evil;rm -rf /.service"]);
+    expect(s).toContain("systemctl start 'mariadb.service'");
+    expect(s).toContain("TUGRA_SVC mariadb.service down");
+    expect(s).not.toContain("evil");
   });
 });

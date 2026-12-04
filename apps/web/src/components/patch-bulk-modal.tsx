@@ -86,7 +86,9 @@ export function PatchBulkModal({
     if (!r || !("online" in r)) return { text: t("bulk.failed"), tone: "bad", detail: (r as { error?: string } | undefined)?.error };
     if (!r.online) return { text: t("bulk.offline"), tone: "warn" };
     if (r.error) return { text: t("bulk.checkError"), tone: "warn", detail: r.error.slice(0, 300) };
-    return r.exitCode === 0 ? { text: t("bulk.applied"), tone: "ok" } : { text: t("bulk.failed"), tone: "bad" };
+    if (r.servicesDown?.length) return { text: t("bulk.servicesDown", { list: r.servicesDown.join(", ") }), tone: "bad" };
+    const restarted = r.servicesRestarted?.length ? t("bulk.servicesRestarted", { list: r.servicesRestarted.join(", ") }) : undefined;
+    return r.exitCode === 0 ? { text: t("bulk.applied"), tone: "ok", detail: restarted } : { text: t("bulk.failed"), tone: "bad", detail: restarted };
   };
 
   const errorText = (e: unknown): string => {

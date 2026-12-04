@@ -67,5 +67,7 @@
   "agentHeldResult": "{n} held while work runs on the server.",
   "agentUpdateHeldAnyway": "Update held servers anyway",
   "patchEngineLeft": "The container engine (Docker) was left out on purpose, so no app restarted; its updates are still pending. To install them, untick “Keep apps running” and apply again: Docker restarts and every app on those servers restarts with it.",
-  "skippedOne": "Skipped"
+  "skippedOne": "Skipped",
+  "servicesDown": "Updated, but these services are down and did not start again: {list}",
+  "servicesRestarted": "These services stopped during the update and were started again: {list}"
 }

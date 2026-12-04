@@ -143,6 +143,29 @@ export interface FleetPatchApply {
   online: boolean;
   exitCode?: number;
   error?: string;
+  /** Host services that were running before the update, stopped after it, and were started again. */
+  servicesRestarted?: string[];
+  /** Host services that were running before the update and are still down after one start attempt. */
+  servicesDown?: string[];
+}
+
+/** Host services worth guarding through an OS update: databases, web servers, PHP, caches, and pm2 process managers. */
+export const GUARDED_SERVICE_RE = /^(mariadb|mysql|postgresql(@[\w.-]+)?|nginx|apache2|httpd|php[\d.]*-fpm|redis(-server)?|varnish|memcached|pm2-[\w.-]+|cloudflared|docker|containerd)\.service$/;
+
+/** Running guarded services, one unit per line (host side). */
+export const RUNNING_SERVICES_SCRIPT = "systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | awk '{print $1}'";
+
+/** Start each listed unit that is not active, once, and print `TUGRA_SVC <unit> <started|down>` (host side). Units are re-validated. */
+export function buildServiceRecoverScript(units: string[]): string {
+  const safe = units.filter((u) => GUARDED_SERVICE_RE.test(u));
+  return safe
+    .map((u) => `if ! systemctl is-active --quiet '${u}'; then systemctl start '${u}' >/dev/null 2>&1; sleep 3; if systemctl is-active --quiet '${u}'; then echo "TUGRA_SVC ${u} started"; else echo "TUGRA_SVC ${u} down"; fi; fi`)
+    .join("\n") || "true";
+}
+
+/** The guarded units of a `RUNNING_SERVICES_SCRIPT` listing. */
+export function parseGuardedServices(output: string): string[] {
+  return (output ?? "").split("\n").map((l) => l.trim()).filter((u) => GUARDED_SERVICE_RE.test(u));
 }
 
 /** Run `fn` over `items` with at most `limit` in flight, preserving input order in the results. */
@@ -261,14 +284,46 @@ export class PatchService {
     }
   }
 
-  /** One server of a fleet apply (never throws: an error is the line's result). */
+  /**
+   * One server of a fleet apply (never throws: an error is the line's result). The host services that were running before
+   * (databases, web servers, PHP, caches, pm2) are checked after it: a package script that restarted one and left it stopped
+   * (CloudPanel's MariaDB, 4 Dec 2026) is started once, and one that stays down is reported on the line.
+   */
   private async applyOne(serverId: string, scope: PatchScope): Promise<FleetPatchApply> {
     if (!this.agentWs.isOnline(serverId)) return { serverId, online: false };
+    const before = await this.guardedServices(serverId);
     try {
       const r = await this.runApply(serverId, applyScript(scope), applyGuard(scope), UPGRADE_ALL_UNIT_SEC, false);
-      return { serverId, online: true, exitCode: r.exitCode };
+      const services = before.length > 0 ? await this.recoverServices(serverId, before) : {};
+      return { serverId, online: true, exitCode: r.exitCode, ...services };
     } catch (e) {
       return { serverId, online: true, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  /** The guarded host services running right now (empty when they cannot be read: the check is best effort). */
+  private async guardedServices(serverId: string): Promise<string[]> {
+    try {
+      const r = await this.agentWs.sendCommand(serverId, wrapHostExec(RUNNING_SERVICES_SCRIPT, CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+      return parseGuardedServices(r.output ?? "");
+    } catch {
+      return [];
+    }
+  }
+
+  /** Start, once, each of `units` that is no longer active; report what came back and what did not. */
+  private async recoverServices(serverId: string, units: string[]): Promise<{ servicesRestarted?: string[]; servicesDown?: string[] }> {
+    // the engine restart drops the agent for a moment: wait for it before looking
+    for (let i = 0; i < 30 && !this.agentWs.isOnline(serverId); i++) await new Promise((r) => setTimeout(r, 5_000));
+    try {
+      const r = await this.agentWs.sendCommand(serverId, wrapHostExec(buildServiceRecoverScript(units), CHECK_HOST), "patch", CHECK_TIMEOUT_MS);
+      const lines = (r.output ?? "").split("\n");
+      const pick = (word: string) => lines.map((l) => /^TUGRA_SVC (\S+) (\w+)$/.exec(l.trim())).filter((m) => m && m[2] === word).map((m) => m![1]);
+      const restarted = pick("started");
+      const down = pick("down");
+      return { ...(restarted.length ? { servicesRestarted: restarted } : {}), ...(down.length ? { servicesDown: down } : {}) };
+    } catch {
+      return {};
     }
   }
 
@@ -294,7 +349,7 @@ export class PatchService {
     if (targets.length > 0) {
       await this.audit.log({ actor: userId, action: "server.patch.apply.bulk", target: targets.join(","), meta: { count: targets.length, scope } });
     }
-    const failed = (r: FleetPatchApply) => !r.online || !!r.error || (r.exitCode ?? 0) !== 0;
+    const failed = (r: FleetPatchApply) => !r.online || !!r.error || (r.exitCode ?? 0) !== 0 || (r.servicesDown?.length ?? 0) > 0;
     if (scope !== "all") {
       return this.jobs.start({ kind: "patch-apply", userId, targets, skipped, limit: FLEET_APPLY_CONCURRENCY, run: (id) => this.applyOne(id, scope), failed });
     }

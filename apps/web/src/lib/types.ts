@@ -845,6 +845,8 @@ export interface FleetPatchApplyRow {
   online: boolean;
   exitCode?: number; // 0 → applied cleanly
   error?: string;
+  servicesRestarted?: string[]; // host services the update left stopped, started again
+  servicesDown?: string[]; // host services still down after one start
 }
 export interface FleetPatchCheckResult {
   results: FleetPatchCheckRow[];
