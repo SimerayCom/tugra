@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **One container's history from the server.** `GET /servers/:id/metrics/containers?name=<container>&range=1h|24h|7d` returns that container's CPU, memory and network over time, for a dashboard that charts the containers of a server.
 - **A service that mounts the Docker socket is kept, not missing.** Tugra never takes such a service over (the socket is root on the host); the Coolify cleanup checklist now shows it as kept running as it is, instead of holding the server back.
 - **A backup records its size even when its run says a lot.** When a run's output is too long to carry the size line, the hub measures the stored backup instead.
 - **Leave a notification channel out of a Coolify cleanup on purpose.** When a team uses another channel (Telegram instead of email, say), "Leave out on purpose" on the checklist settles that row; it shows as left out, and a re-check keeps it. Data rows (apps, databases, volumes, domains) can never be left out.

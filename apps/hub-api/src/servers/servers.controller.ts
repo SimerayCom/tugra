@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -130,8 +131,13 @@ export class ServersController {
   /** Live inventory of every container on this host (Tugra + others) with its latest stats. */
   @Header("Cache-Control", "private, no-cache") // revalidated every poll via the ETag (304 when unchanged); never shared
   @Get(":id/metrics/containers")
-  async serverContainers(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+  async serverContainers(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("name") name?: string, @Query("range") range?: string) {
     await this.servers.getForUser(user.userId, id); // authz: membership check (read-level), never cached
+    // `name`: one container's history over `range` (what an outside dashboard charts); a docker name, nothing else is read
+    if (name !== undefined) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(name)) throw new BadRequestException("name must be a container name");
+      return this.containerMetrics.forApp(id, name, range);
+    }
     return this.coalescer.run(ckey("servers", "ctr", id), () => this.containerMetrics.forServer(id));
   }
 

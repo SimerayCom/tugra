@@ -13162,7 +13162,10 @@ export interface operations {
     };
     ServersController_serverContainers: {
         parameters: {
-            query?: never;
+            query: {
+                name: string;
+                range: string;
+            };
             header?: never;
             path: {
                 id: string;

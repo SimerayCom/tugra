@@ -42,3 +42,30 @@ describe("ServersController.streamMetrics", () => {
     expect(got).toHaveLength(1);
   });
 });
+
+describe("ServersController: one container's history by name", () => {
+  const make = () => {
+    const servers = { getForUser: jest.fn().mockResolvedValue({ id: "s1" }) };
+    const containerMetrics = { forApp: jest.fn().mockResolvedValue({ containers: [{ name: "app-x", samples: [] }] }), forServer: jest.fn().mockResolvedValue({ containers: [] }) };
+    const coalescer = { run: jest.fn((_k: string, fn: () => unknown) => fn()) };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { ServersController } = require("./servers.controller");
+    const c = new ServersController(servers, {}, {}, {}, containerMetrics, coalescer);
+    return { c, servers, containerMetrics };
+  };
+  const user = { userId: "u1" } as never;
+
+  it("returns the named container's samples over the range, after the membership check", async () => {
+    const { c, servers, containerMetrics } = make();
+    await expect(c.serverContainers(user, "s1", "app-x", "24h")).resolves.toEqual({ containers: [{ name: "app-x", samples: [] }] });
+    expect(servers.getForUser).toHaveBeenCalledWith("u1", "s1");
+    expect(containerMetrics.forApp).toHaveBeenCalledWith("s1", "app-x", "24h");
+  });
+
+  it("refuses anything that is not a container name, and lists every container without one", async () => {
+    const { c, containerMetrics } = make();
+    await expect(c.serverContainers(user, "s1", "../x", undefined)).rejects.toThrow(/container name/);
+    await c.serverContainers(user, "s1", undefined, undefined);
+    expect(containerMetrics.forServer).toHaveBeenCalledWith("s1");
+  });
+});
