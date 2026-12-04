@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -142,5 +143,30 @@ func TestRunStreamingEnvKeepsInheritedWithExtra(t *testing.T) {
 	r := RunStreamingEnv(context.Background(), `printf '%s/%s' "$TUGRA_TEST_INHERIT" "$TUGRA_TEST_ENV"`, 5*time.Second, []string{"TUGRA_TEST_ENV=x"}, nil)
 	if r.Output != "inherited/x" {
 		t.Fatalf("extra env must be appended to the inherited environment, got %q", r.Output)
+	}
+}
+
+// A script never rides as an argument: while it runs, no process of the run shows its text in its command line.
+func TestScriptIsNotAnArgument(t *testing.T) {
+	marker := "tugra-secret-marker-7f3a"
+	script := "secret=" + marker + "; ps -eo args | grep -c " + "tugra-secret-marke[r]-7f3a" + " || true"
+	r := Run(context.Background(), script, 10*time.Second)
+	if r.ExitCode != 0 {
+		t.Fatalf("exit %d: %s", r.ExitCode, r.Output)
+	}
+	if got := strings.TrimSpace(r.Output); got != "0" {
+		t.Fatalf("the script text was visible in %s process command line(s)", got)
+	}
+}
+
+// The private file is gone once the run ends, and a script still sees its own exit code and output.
+func TestScriptFileIsRemoved(t *testing.T) {
+	r := Run(context.Background(), `echo "$0"; exit 3`, 10*time.Second)
+	if r.ExitCode != 3 {
+		t.Fatalf("exit %d, want 3", r.ExitCode)
+	}
+	path := strings.TrimSpace(r.Output)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("script file %q still exists (err=%v)", path, err)
 	}
 }

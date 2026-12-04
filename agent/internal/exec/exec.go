@@ -82,7 +82,16 @@ func RunStreamingEnv(ctx context.Context, command string, timeout time.Duration,
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(c, shellBin, "-c", command)
+	// The script goes to the shell as a private file, not as `-c <script>`: an argument is readable by every user of the host in
+	// /proc/<pid>/cmdline for as long as the script runs, and a script carries credentials (a database password, an S3 key, a
+	// backup passphrase). The file is 0600, owned by the agent's user, and removed when the run ends. A host where the file cannot
+	// be written still runs the command the old way.
+	args := []string{"-c", command}
+	if f, err := writeScript(command); err == nil {
+		defer os.Remove(f)
+		args = []string{f}
+	}
+	cmd := exec.CommandContext(c, shellBin, args...)
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
 	}
@@ -113,4 +122,23 @@ func RunStreamingEnv(ctx context.Context, command string, timeout time.Duration,
 		}
 	}
 	return Result{ExitCode: code, Output: out}
+}
+
+// writeScript stores a command in a new 0600 file for the shell to read, and returns its path.
+func writeScript(command string) (string, error) {
+	f, err := os.CreateTemp("", "tugra-cmd-*.sh")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if _, err := f.WriteString(command); err != nil {
+		f.Close()
+		os.Remove(name)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
