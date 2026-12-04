@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A failed upload says why.** The object-storage client no longer writes its progress bar into the run's output, which buried the real error of a failed backup under thousands of progress lines.
+
 ## [0.1.0-beta.78] - 2026-12-04
 
 - **A Postgres backup takes the whole cluster.** An app often keeps its data in a database of its own next to the one the image started with, and the backup of the named one alone was an empty "success". Every other database of the cluster is now dumped beside the main one, with the roles, and a restore loads them all.

@@ -69,7 +69,7 @@ export function hubBackupFilename(ts: string): string {
   return `tugra-hub-${ts}.dump.gz.gpg`;
 }
 
-/** The full hub-backup script: existence-guard prelude → pg_dump → gzip → gpg → sink (S3 mc pipe or LOCAL file). */
+/** The full hub-backup script: existence-guard prelude → pg_dump → gzip → gpg → sink (S3 mc --quiet pipe or LOCAL file). */
 export function buildHubBackupScript(target: { user: string; db: string; project: string }, filename: string, dest: DestinationSpec): string {
   return buildDumpUploadScript(hubDumpCommand(target), HUB_NS, filename, dest, hubPgPrelude(target.project));
 }

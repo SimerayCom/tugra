@@ -89,7 +89,7 @@ describe("volume-backup-script", () => {
     const fn = volumeBackupFilename("20260101", S3);
     const s = buildVolumeBackupScript("a1", "data", "tugra_appv_a1_data", fn, S3);
     expect(s).toContain("MC_HOST_tdest=");
-    expect(s).toContain("mc pipe tdest/b/tugra/a1/data/20260101.tar.gz");
+    expect(s).toContain("mc --quiet pipe tdest/b/tugra/a1/data/20260101.tar.gz");
     expect(s).toContain("mc stat --json tdest/b/tugra/a1/data/20260101.tar.gz");
   });
 

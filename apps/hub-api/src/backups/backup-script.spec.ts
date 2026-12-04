@@ -55,7 +55,7 @@ describe("backup-script", () => {
       expect(s).toContain("| gzip");
       expect(s).toContain("> /etc/tugra/backups/db1/t.dump.gz");
       expect(s).toContain("stat -c %s /etc/tugra/backups/db1/t.dump.gz");
-      expect(s).not.toContain("mc pipe");
+      expect(s).not.toContain("mc --quiet pipe");
       expect(s).not.toContain("gpg");
     });
   });
@@ -77,7 +77,7 @@ describe("backup-script", () => {
       expect(s).toContain("stat -c %s /etc/tugra/backups/db1/wal/seg.gz");
     });
 
-    it("has no effect on the S3 branch (mc pipe is already atomic)", () => {
+    it("has no effect on the S3 branch (mc --quiet pipe is already atomic)", () => {
       const on = buildDumpUploadScript("cat /x", "db1/wal", "seg.gz", s3Dest, null, { atomicLocal: true });
       const off = buildDumpUploadScript("cat /x", "db1/wal", "seg.gz", s3Dest);
       expect(on).toBe(off);
@@ -86,11 +86,11 @@ describe("backup-script", () => {
   });
 
   describe("buildBackupScript — S3", () => {
-    it("streams the dump to S3 via mc pipe with creds in MC_HOST", () => {
+    it("streams the dump to S3 via mc --quiet pipe with creds in MC_HOST", () => {
       const s = buildBackupScript(spec("POSTGRES"), "t.dump.gz", s3Dest);
       expect(s).toContain("command -v mc"); // install-on-demand
       expect(s).toContain("MC_HOST_tdest=");
-      expect(s).toContain("mc pipe tdest/my-bucket/tugra/db1/t.dump.gz");
+      expect(s).toContain("mc --quiet pipe tdest/my-bucket/tugra/db1/t.dump.gz");
       expect(s).toContain("mc stat --json tdest/my-bucket/tugra/db1/t.dump.gz");
       expect(s).not.toContain("gpg"); // encryption off
     });
@@ -101,7 +101,7 @@ describe("backup-script", () => {
       // assert the gpg symmetric AES-256 step and the passphrase are present.
       expect(s).toContain("gpg --batch --yes --passphrase-fd 3");
       expect(s).toContain("--symmetric --cipher-algo AES256");
-      expect(s).toContain("mc pipe");
+      expect(s).toContain("mc --quiet pipe");
     });
 
     it("streams every engine to stdout (no temp dump file in the container)", () => {
@@ -519,7 +519,7 @@ describe("GPG preflight + encryption check", () => {
     );
     const s3 = buildDumpUploadScript("DUMP", "db1", "f.gz", s3Dest);
     expect(s3.split("\n").slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
-    expect(s3).toContain("bash -o pipefail -c 'DUMP | gzip | mc pipe tdest/my-bucket/tugra/db1/f.gz'");
+    expect(s3).toContain("bash -o pipefail -c 'DUMP | gzip | mc --quiet pipe tdest/my-bucket/tugra/db1/f.gz'");
   });
 
   it("a key containing a single quote is shq-safe in the dump and the encryption check", () => {

@@ -90,10 +90,10 @@ describe("base-backup-script", () => {
       expect(s).not.toContain("mc pipe");
       expect(s).not.toContain("gpg");
     });
-    it("S3: streams via mc pipe to <bucket>/tugra/db1/base/<f> inside bash -o pipefail, mc stat LAST", () => {
+    it("S3: streams via mc --quiet pipe to <bucket>/tugra/db1/base/<f> inside bash -o pipefail, mc stat LAST", () => {
       const s = buildBaseBackupScript(pgSpec(), "t.basebackup.tar.gz", s3Dest, "ts");
       expect(s).toContain("bash -o pipefail -c");
-      expect(s).toContain("mc pipe tdest/my-bucket/tugra/db1/base/t.basebackup.tar.gz");
+      expect(s).toContain("mc --quiet pipe tdest/my-bucket/tugra/db1/base/t.basebackup.tar.gz");
       expect(s.trim().split("\n").pop()).toContain("mc stat --json tdest/my-bucket/tugra/db1/base/t.basebackup.tar.gz");
     });
     it("encrypted S3: gpg comes AFTER gzip in the pipe", () => {

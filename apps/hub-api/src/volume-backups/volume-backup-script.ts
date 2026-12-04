@@ -64,7 +64,7 @@ export function buildVolumeBackupScript(
     const target = mcTarget(dest.s3, ns(appId, volumeName), filename);
     // bash -o pipefail so a failed tar/dump stage fails the whole command (plain `sh -c` would let
     // `mc pipe` exit 0 after uploading a truncated object → backup wrongly recorded SUCCESS).
-    lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc pipe ${target}`)}`);
+    lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`);
     lines.push(`${mcHostEnv(dest.s3)} mc stat --json ${target}`);
   } else {
     const dir = volumeBackupDir(appId, volumeName);

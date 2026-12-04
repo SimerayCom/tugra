@@ -21,9 +21,9 @@ describe("a Postgres backup covers the whole cluster", () => {
     const s = buildBackupScript(spec("db1", "postgres"), "t.dump.gz.gpg", s3);
     expect(s).toContain(`select datname from pg_database where not datistemplate and datname <> '\\''postgres'\\'' order by 1`);
     expect(s).toContain(`case "$__d" in ''|*[!A-Za-z0-9_.-]*) echo "TUGRA: a database name the backup cannot carry: $__d" >&2; exit 4;; esac`);
-    expect(s).toContain(`mc pipe tdest/bk/tugra/db1/t.dump.gz.gpg.d/"$__d".dump.gz.gpg`);
+    expect(s).toContain(`mc --quiet pipe tdest/bk/tugra/db1/t.dump.gz.gpg.d/"$__d".dump.gz.gpg`);
     expect(s).toContain("pg_dumpall -g -U ");
-    expect(s).toContain("mc pipe tdest/bk/tugra/db1/t.dump.gz.gpg.d/globals.sql.gz.gpg");
+    expect(s).toContain("mc --quiet pipe tdest/bk/tugra/db1/t.dump.gz.gpg.d/globals.sql.gz.gpg");
     expect(s).toContain("TUGRA_BACKUP_SIZE");
     // the other databases go through the same stall watcher and the passphrase never rides as an argument
     expect(s).toContain(`"$__d" | $TUGRA_XFER 2>>/tmp/tugra-xfer.db1.t.dump.gz.gpg.progress | gzip`);

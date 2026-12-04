@@ -85,7 +85,7 @@ export function buildWalListScript(dbId: string): string {
 }
 
 /**
- * Ship the given segments IN ORDER, each through the shared upload sink (gzip → [gpg] → mc pipe / atomic LOCAL
+ * Ship the given segments IN ORDER, each through the shared upload sink (gzip → [gpg] → mc --quiet pipe / atomic LOCAL
  * write). For each segment: on a clean upload echo `TUGRA_WAL_OK <name>` and delete the spool copy; on the
  * FIRST failure echo `TUGRA_WAL_FAIL <name>` and stop (so the destination always holds a contiguous prefix of
  * the chain and the failed segment is retried next tick). The spool file is deleted ONLY after the upload

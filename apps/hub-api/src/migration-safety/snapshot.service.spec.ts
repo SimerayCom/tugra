@@ -81,7 +81,7 @@ describe("SnapshotService.capture", () => {
     expect(t.send).toHaveBeenCalledTimes(2);
     const scripts = t.send.mock.calls.map((c) => String(c[1]));
     expect(scripts[0]).toContain("pg_dump");
-    expect(scripts[0]).toContain("mc pipe");
+    expect(scripts[0]).toContain("mc --quiet pipe");
     expect(scripts[1]).toContain("tar -C /data");
     expect(t.prisma.backup.create).toHaveBeenCalledWith({ data: expect.objectContaining({ databaseId: "db1", destinationId: "d1", createdBy: "migration-snapshot:r1" }) });
     expect(t.prisma.volumeBackup.create).toHaveBeenCalledWith({ data: expect.objectContaining({ appId: "a1", volumeName: "uploads", destinationId: "d1" }) });
@@ -122,7 +122,7 @@ describe("SnapshotService.capture", () => {
   it("writes to the local disk when no destination was chosen", async () => {
     const t = make({ snap: { destinationId: null }, dest: LOCAL });
     await t.svc.capture("sn1");
-    expect(String(t.send.mock.calls[0][1])).not.toContain("mc pipe");
+    expect(String(t.send.mock.calls[0][1])).not.toContain("mc --quiet pipe");
     expect(t.state.snap!.status).toBe("SUCCESS");
   });
 

@@ -99,7 +99,7 @@ describe("wal-ship-script", () => {
   describe("buildWalShipScript — S3 + encryption", () => {
     it("pipes through mc to <bucket>/<prefix>/<db>/wal/<seg>.gz and gpg-encrypts when the destination does", () => {
       const s = buildWalShipScript("db1", [SEG], s3Encrypted);
-      expect(s).toContain("mc pipe tdest/bk/tugra/db1/wal/000000010000000000000003.gz.gpg");
+      expect(s).toContain("mc --quiet pipe tdest/bk/tugra/db1/wal/000000010000000000000003.gz.gpg");
       // gpg rides inside the shq'd `bash -o pipefail -c '…'` so its single-quoted passphrase is escaped; assert
       // the unquoted flags and that the passphrase value is present (quote-escaped) rather than a literal form.
       expect(s).toContain("gpg --batch --yes --passphrase-fd 3");

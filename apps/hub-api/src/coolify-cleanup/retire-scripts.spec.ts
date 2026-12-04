@@ -90,7 +90,7 @@ describe("retire scripts", () => {
     expect(s).toContain("umask 077");
     expect(s).toContain("pg_dump -U coolify -d coolify -Fc > /root/tugra-backups/coolify-retire/20261203T091000Z/coolify-db.dump");
     expect(s).toContain("tar -C /data/coolify -cf /root/tugra-backups/coolify-retire/20261203T091000Z/coolify-ssh.tar");
-    expect(s).toContain("mc pipe");
+    expect(s).toContain("mc --quiet pipe");
     expect(s).toContain("mc cat");
     expect(s.match(/--decrypt/g)?.length).toBe(2);
     expect(() => buildRetireBackupScript("20261203T091000Z", "ns", { ...S3, type: "LOCAL", s3: undefined } as DestinationSpec)).toThrow(RetireInputError);

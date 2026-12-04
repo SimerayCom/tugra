@@ -78,7 +78,7 @@ describe("buildHubBackupScript", () => {
   it("S3: mc install + bash -o pipefail pipeline into mc pipe, then mc stat --json", () => {
     const s = buildHubBackupScript(target, filename, hubDest(S3, "pp"));
     expect(s).toContain("bash -o pipefail -c");
-    expect(s).toContain("| mc pipe tdest/bk/tugra/hub/" + filename);
+    expect(s).toContain("| mc --quiet pipe tdest/bk/tugra/hub/" + filename);
     expect(s).toContain("mc stat --json tdest/bk/tugra/hub/" + filename);
     expect(s).toContain("--symmetric --cipher-algo AES256"); // always encrypted
   });
