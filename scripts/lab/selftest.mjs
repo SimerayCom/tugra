@@ -1592,7 +1592,7 @@ test("scenarios: the Coolify-shaped boxes run the real agent installer on Docker
   assert.match(box, /install\/agent\.sh/);
   assert.match(box, /--hub-insecure --token/);
   assert.doesNotMatch(read("coolify-scenario.sh") + read("l17-coolify-inplace.sh") + read("l18-coolify-copy.sh"), /docker run -d --name (lab|tugra)-agent/, "an agent must come from the installer");
-  for (const a of ["NetworkMode == \"default\"", "PidMode == \"\"", "/etc/tugra", "/root/.tugra", "/var/run/docker.sock", "TUGRA_AGENT_IMAGE=", "test -e /data/coolify", "https://127.0.0.1/", "TUGRA_HOST_UNAVAILABLE", "tugra-hx-"]) assert.ok(box.includes(a), `the agent assertions lack ${a}`);
+  for (const a of ["NetworkMode | (. == \"default\"", "PidMode == \"\"", "/etc/tugra", "/root/.tugra", "/var/run/docker.sock", "TUGRA_AGENT_IMAGE=", "test -e /data/coolify", "https://127.0.0.1/", "TUGRA_HOST_UNAVAILABLE", "tugra-hx-"]) assert.ok(box.includes(a), `the agent assertions lack ${a}`);
   // the control plane is NOT on the box the in-place takeover swaps (it refuses such a box)
   assert.match(read("coolify-scenario.sh"), /cb_control_plane_up c/);
   assert.match(box, /cb_dk "\$b" run -d --name coolify|docker run -d --name coolify --network coolify/);
