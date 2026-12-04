@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import type { DnsLookupService } from "../dns/dns-lookup.service";
 import type { NetProbe } from "../cutover/net-probe";
+import { isCloudflareEdge } from "../common/observed-ip";
 
 /**
  * The traffic row of the completeness checklist (Coolify hub takeover, lane G): has each hostname Coolify served really moved to Tugra?
@@ -8,6 +9,11 @@ import type { NetProbe } from "../cutover/net-probe";
  * answers on that address with a valid, trusted certificate for the name. Anything else (still pointing at Coolify, a mix, an
  * unresolvable name, a default certificate, a probe that failed) is "not cut over". Read-only: DNS lookups and one TLS handshake that
  * sends no application byte; the handshake goes to the server's own stored address, never to an address a lookup returned.
+ *
+ * A name behind Cloudflare's proxy answers with Cloudflare's edge only, so DNS cannot say where its origin is. Such a name passes when
+ * every answer is a Cloudflare edge address, Tugra presents a valid certificate for it on the server's own address and routes it there
+ * (not its "404 page not found"), and one plain GET through the edge does not come back as Cloudflare's "origin unreachable"
+ * (520-527). The server's address is the one Coolify served it from (a takeover is in place), and Tugra holds its ports 80/443.
  */
 
 export interface TrafficTarget {
@@ -16,7 +22,7 @@ export interface TrafficTarget {
 }
 export interface TrafficDeps {
   dns: Pick<DnsLookupService, "resolve4" | "resolve6">;
-  net: Pick<NetProbe, "sslAt">;
+  net: Pick<NetProbe, "sslAt" | "httpAt">;
 }
 
 const MAX_HOSTS = 100;
@@ -32,9 +38,15 @@ async function one(host: string, target: TrafficTarget, deps: TrafficDeps): Prom
     if (own.length === 0) return false;
     const [a, aaaa] = await Promise.all([deps.dns.resolve4(host).catch(() => [] as string[]), deps.dns.resolve6(host).catch(() => [] as string[])]);
     const answers = [...a, ...aaaa];
-    if (answers.length === 0 || !answers.every((ip) => own.some((o) => same(o, ip)))) return false;
-    const probe = await deps.net.sslAt(target.ipv4 ?? (target.ipv6 as string), host);
-    return probe.ok === true;
+    if (answers.length === 0) return false;
+    const origin = target.ipv4 ?? (target.ipv6 as string);
+    if (answers.every((ip) => own.some((o) => same(o, ip)))) return (await deps.net.sslAt(origin, host)).ok === true;
+    if (!answers.every((ip) => isCloudflareEdge(ip))) return false;
+    if ((await deps.net.sslAt(origin, host)).ok !== true) return false;
+    const direct = await deps.net.httpAt(origin, host, { tls: true });
+    if (direct.status === null || direct.traefik404) return false;
+    const edge = await deps.net.httpAt(a[0] ?? aaaa[0], host, { tls: true });
+    return edge.status !== null && !(edge.status >= 520 && edge.status <= 527);
   } catch {
     return false;
   }
