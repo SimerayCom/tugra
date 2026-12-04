@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.79] - 2026-12-04
+
 - **A finished backup is recorded as finished.** The stall watcher's timer no longer holds the run's output open after the script ends; the agent took that as an unfinished run and marked good backups and drills failed.
 - **The cleanup checklist knows an in-place takeover kept the data.** A Coolify volume that a running Tugra container uses, directly or through its own volume name, counts as carried; it was listed as missing whenever the names differed.
 - **A failed upload says why.** The object-storage client no longer writes its progress bar into the run's output, which buried the real error of a failed backup under thousands of progress lines.
