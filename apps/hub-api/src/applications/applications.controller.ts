@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import {
   Body,
   Controller,
@@ -228,7 +229,7 @@ export class ApplicationsController {
   @ApiQuery({ name: "slim", required: false, schema: { type: "string", enum: ["0", "1", "true", "false"] }, description: "1/true omits each row's logs (the panel's list view)." })
   deployments(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("slim") slim?: string) {
     // ?slim=1 omits each row's `logs` (the panel's list view; the detail endpoint serves one row's full log).
-    return this.apps.deployments(user.userId, id, { slim: slim === "1" || slim === "true" });
+    return this.apps.deployments(user.userId, id, { slim: queryFlag(slim) || queryFlag(slim) });
   }
 
   // The source platform's deployment history a move kept (no log text in the list: readable with the plain read scope).
@@ -1302,10 +1303,10 @@ export class ApplicationsController {
     @Query("pruneBuildCache") pruneBuildCache?: string,
   ) {
     await this.apps.remove(user.userId, id, {
-      keepVolumes: keepVolumes === "1",
-      removeImages: removeImages === "1",
-      pruneNetworks: pruneNetworks === "1",
-      pruneBuildCache: pruneBuildCache === "1",
+      keepVolumes: queryFlag(keepVolumes),
+      removeImages: queryFlag(removeImages),
+      pruneNetworks: queryFlag(pruneNetworks),
+      pruneBuildCache: queryFlag(pruneBuildCache),
     });
     return { ok: true };
   }

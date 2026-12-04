@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Yes/no options in API addresses read the same everywhere.** `?keepVolume=true` and `?keepVolume=1` (and `yes`/`on`) now mean the same on every endpoint; before, some read only `1` and some only `true`, so the other spelling quietly did the opposite.
 - **A rolling deploy no longer leaves a live app behind a 503.** Whether the live container keeps the proxy's load-balancer check is now decided by a fresh look at the health path just before the switch, not by the first answer during boot; the code it saw is written to the deploy log.
 - **A service removed from the server itself no longer holds a Coolify cleanup.** A Coolify service with no container and no volume left on the host has nothing to carry; the checklist shows it apart instead of as missing.
 - **Hub restarts are told apart.** The hub records why it started: an update, a restart someone asked for, or an unexpected stop (a crash or an out-of-memory kill). Only unexpected stops raise the "needs a look" warning; updates and planned restarts show next to them.

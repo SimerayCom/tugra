@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -173,7 +174,7 @@ export class ClustersController {
     @Param("serverId") serverId: string,
     @Query("acknowledgeEvenQuorum") acknowledgeEvenQuorum?: string,
   ) {
-    return this.swarm.removeManager(user.userId, id, { serverId, acknowledgeEvenQuorum: acknowledgeEvenQuorum === "true" });
+    return this.swarm.removeManager(user.userId, id, { serverId, acknowledgeEvenQuorum: queryFlag(acknowledgeEvenQuorum) });
   }
 
   // Ingress HA. GET is read-only (any team member). PATCH bumps the ingress replica count — same

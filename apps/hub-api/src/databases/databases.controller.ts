@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import {
   Body,
   Controller,
@@ -314,7 +315,7 @@ export class DatabasesController {
   @Delete(":id")
   @HttpCode(200)
   async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("keepVolume") keepVolume?: string) {
-    await this.databases.remove(user.userId, id, { keepVolume: keepVolume === "1" });
+    await this.databases.remove(user.userId, id, { keepVolume: queryFlag(keepVolume) });
     return { ok: true };
   }
 

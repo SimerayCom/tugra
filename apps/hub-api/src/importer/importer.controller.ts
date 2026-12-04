@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
@@ -323,21 +324,21 @@ export class ImporterController {
   @Post("operations/:opId/migration-token")
   @RequireScopes("deploy", "read:secrets")
   mintMigrationToken(@CurrentUser() user: AuthUser, @Param("opId") opId: string, @Req() req: ReqLike, @Query("certs") certs?: string) {
-    return this.executor.mintMigrationToken(user.userId, opId, hubBaseUrl(publicUrlFrom(req)), { certs: certs === "1" });
+    return this.executor.mintMigrationToken(user.userId, opId, hubBaseUrl(publicUrlFrom(req)), { certs: queryFlag(certs) });
   }
 
   /** Rotate the migration token (revoke the old + mint a new one). Same scope as mint. */
   @Post("operations/:opId/migration-token/reissue")
   @RequireScopes("deploy", "read:secrets")
   reissueMigrationToken(@CurrentUser() user: AuthUser, @Param("opId") opId: string, @Req() req: ReqLike, @Query("certs") certs?: string) {
-    return this.executor.reissueMigrationToken(user.userId, opId, hubBaseUrl(publicUrlFrom(req)), { certs: certs === "1" });
+    return this.executor.reissueMigrationToken(user.userId, opId, hubBaseUrl(publicUrlFrom(req)), { certs: queryFlag(certs) });
   }
 
   /** Read-only migration state + a command TEMPLATE (never the live token). Read scope: it cannot return a
    *  credential (the token is unrecoverable after mint). */
   @Get("operations/:opId/migrate-command")
   migrateCommand(@CurrentUser() user: AuthUser, @Param("opId") opId: string, @Req() req: ReqLike, @Query("certs") certs?: string) {
-    return this.executor.migrateCommand(user.userId, opId, hubBaseUrl(publicUrlFrom(req)), { certs: certs === "1" });
+    return this.executor.migrateCommand(user.userId, opId, hubBaseUrl(publicUrlFrom(req)), { certs: queryFlag(certs) });
   }
 
   /** READ-ONLY preview of the env rewrites that would point each migrated app at its new Tugra database.

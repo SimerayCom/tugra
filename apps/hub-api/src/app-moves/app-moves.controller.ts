@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { ApiSecurity, ApiTags } from "@nestjs/swagger";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -62,7 +63,7 @@ export class AppMovesController {
   @ApiZodResponse(AppMoveViewSchema, { isArray: true })
   list(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("active") active?: string, @Query("limit") limit?: string) {
     const n = limit === undefined ? undefined : Number(limit);
-    return this.moves.list(user.userId, id, { active: active === "true", limit: Number.isFinite(n) ? n : undefined });
+    return this.moves.list(user.userId, id, { active: queryFlag(active), limit: Number.isFinite(n) ? n : undefined });
   }
 
   @Get(":id/moves/:moveId")

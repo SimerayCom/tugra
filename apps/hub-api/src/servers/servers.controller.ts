@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import {
   BadRequestException,
   Body,
@@ -329,7 +330,7 @@ export class ServersController {
   @Delete(":id")
   @HttpCode(200)
   async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("destroyVm") destroyVm?: string) {
-    await this.servers.deleteForUser(user.userId, id, { destroyVm: destroyVm === "true" });
+    await this.servers.deleteForUser(user.userId, id, { destroyVm: queryFlag(destroyVm) });
     return { ok: true };
   }
 }

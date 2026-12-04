@@ -1,3 +1,4 @@
+import { queryFlag } from "../common/query-flag";
 import { Controller, Get, HttpCode, Param, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiExcludeController } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
@@ -83,7 +84,7 @@ export class MigrationIngestController {
   @Post("artifacts/:itemRef/restore")
   @HttpCode(202)
   restore(@MigrationOp() op: MigrationTokenContext, @Param("itemRef") itemRef: string, @Query("resync") resync: string) {
-    return this.ingest.restore(op, itemRef, { resync: resync === "1" });
+    return this.ingest.restore(op, itemRef, { resync: queryFlag(resync) });
   }
 
   /** Coarse restore state for the source host to poll. */
@@ -114,7 +115,7 @@ export class MigrationIngestController {
     @Param("volumeName") volumeName: string,
     @Query("resync") resync: string,
   ) {
-    return this.ingest.restoreVolume(op, itemRef, volumeName, { resync: resync === "1" });
+    return this.ingest.restoreVolume(op, itemRef, volumeName, { resync: queryFlag(resync) });
   }
 
   /** Coarse per-volume restore state for the source host to poll. */
