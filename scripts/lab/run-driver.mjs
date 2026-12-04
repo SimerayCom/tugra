@@ -22,7 +22,7 @@
 //   run-driver.mjs inplace RUN               the takeover a run carries (items, domains, checks): GET /coolify-inplace/run/:id
 //   run-driver.mjs databases                 the Tugra databases of the lab team (id, name, engine, username, database) - NO password
 //   run-driver.mjs db-creds ID               "username database sha256(password)" of a Tugra database, so a caller can compare without a secret
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -56,16 +56,40 @@ async function raw(method, path, body, auth = true) {
   try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
   return { status: res.status, json, text };
 }
-async function login() {
+// The hub allows 10 logins a minute from one address, and a scenario runs the driver many times: one login is shared through a 0600 file in
+// the lab directory for as long as it is fresh, instead of a new one per run.
+const tokenFile = join(labDir, "driver.token.json");
+async function login(fresh = false) {
+  try {
+    if (fresh) throw new Error("fresh");
+    const c = JSON.parse(readFileSync(tokenFile, "utf8"));
+    if (c?.token && Date.now() - c.at < 8 * 60_000) {
+      token = c.token;
+      tokenAt = c.at;
+      return;
+    }
+  } catch {
+    // no shared login yet
+  }
   const r = await raw("POST", "/auth/login", { email: EMAIL, password: PASSWORD }, false);
   if (r.status !== 200 || !r.json?.tokens?.accessToken) throw new Error(`login failed: HTTP ${r.status}`);
   token = r.json.tokens.accessToken;
   tokenAt = Date.now();
+  try {
+    writeFileSync(tokenFile, JSON.stringify({ token, at: tokenAt }), { mode: 0o600 });
+  } catch {
+    // the next run logs in again
+  }
 }
 /** An API call as the lab user; the JWT lives about 15 minutes, so it is renewed every 8. Fails with the HTTP status and a short, secret-free body. */
 async function api(method, path, body, ok = [200, 201, 202]) {
   if (!token || Date.now() - tokenAt > 8 * 60_000) await login();
-  const r = await raw(method, path, body);
+  let r = await raw(method, path, body);
+  if (r.status === 401) {
+    // a shared login a restarted hub no longer takes: log in again, once
+    await login(true);
+    r = await raw(method, path, body);
+  }
   if (!ok.includes(r.status)) throw new Error(`${method} ${path}: HTTP ${r.status} ${safe(r.text)}`);
   return r.json;
 }
