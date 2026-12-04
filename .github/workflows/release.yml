@@ -434,8 +434,8 @@ jobs:
           CHANNEL: ${{ needs.build-push.outputs.channel }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Ömer AYDINOĞLU"
+          git config user.email "o.aydinoglu@simeray.com"
           # Stash the signed output, then switch the working copy to gh-pages (the build already produced
           # everything we need above, so the main tree is no longer required).
           tmp="$(mktemp -d)"; cp out/versions.json out/versions.json.sig "$tmp/"; cp -R out/host "$tmp/host"
