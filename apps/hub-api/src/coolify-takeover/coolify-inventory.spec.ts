@@ -46,6 +46,19 @@ describe("buildInventory", () => {
     expect(data.services[0]).toMatchObject({ components: 3, envCount: 1, serverId: "1" });
   });
 
+  it("does not count a service's SERVICE_FQDN_* / SERVICE_URL_* (Coolify's routing values) as its variables; an app's are counted", () => {
+    const env = [
+      ...SECTION_ROWS.env_vars,
+      { id: 10, key: "SERVICE_FQDN_MEILISEARCH_7700", is_preview: false, resourceable_type: "App\\Models\\Service", resourceable_id: 5 },
+      { id: 11, key: "SERVICE_URL_MEILISEARCH", is_preview: false, resourceable_type: "App\\Models\\Service", resourceable_id: 5 },
+      { id: 12, key: "SERVICE_PASSWORD_MEILISEARCH", is_preview: false, resourceable_type: "App\\Models\\Service", resourceable_id: 5 },
+      { id: 13, key: "SERVICE_URL_API", is_preview: false, resourceable_type: "App\\Models\\Application", resourceable_id: 7 },
+    ];
+    const { data } = buildInventory(parseRead(fixtureOutput({ sections: { ...SECTION_ROWS, env_vars: env } })));
+    expect(data.services[0].envCount).toBe(2);
+    expect(data.applications[0].envCount).toBe(3);
+  });
+
   it("marks the built-in localhost server and counts what runs on each server", () => {
     const { data } = inv();
     const local = data.servers.find((s) => s.name === "localhost")!;

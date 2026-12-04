@@ -349,6 +349,9 @@ export function buildInventory(raw: RawRead): { data: CoolifyInventoryData; coun
     const owner = idOf(v.resourceable_id);
     const kind = modelKind(v.resourceable_type);
     if (!owner || !kind) continue;
+    // A service's SERVICE_FQDN_* / SERVICE_URL_* are Coolify's own routing values, made from its domains: Tugra routes the service by its own
+    // domains, so they are not variables of the service to carry
+    if (kind === "service" && typeof v.key === "string" && /^SERVICE_(FQDN|URL)_/.test(v.key)) continue;
     const key = `${kind}:${owner}`;
     (v.is_preview === true ? previewCount : envCount).set(key, ((v.is_preview === true ? previewCount : envCount).get(key) ?? 0) + 1);
   }
