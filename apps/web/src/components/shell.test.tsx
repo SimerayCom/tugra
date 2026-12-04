@@ -117,11 +117,10 @@ describe("sidebar NAV", () => {
     }
   });
 
-  it("is Projects-centric: Apps/Databases are not top-level nav items", () => {
-    const keys = NAV.flatMap((g) => g.items.map((i) => i.key));
-    expect(keys).not.toContain("apps");
-    expect(keys).not.toContain("databases");
-    expect(keys).toContain("projects");
+  it("lists Apps and Databases on their own, right under Projects", () => {
+    const build = NAV.find((g) => g.group === "build")!.items.map((i) => i.key);
+    expect(build.slice(0, 3)).toEqual(["projects", "apps", "databases"]);
+    expect(NAV.flatMap((g) => g.items).find((i) => i.key === "databases")?.href).toBe("/databases");
   });
 });
 
@@ -210,7 +209,7 @@ describe("notice banner visibility", () => {
 describe("grouped, collapsible sidebar nav", () => {
   const GROUPS = {
     monitor: ["home", "dashboard", "fleet", "traffic", "uptime"],
-    build: ["projects", "appStore", "import", "importRuns", "moveOffCoolify", "sources", "registries"],
+    build: ["projects", "apps", "databases", "appStore", "import", "importRuns", "moveOffCoolify", "sources", "registries"],
     infrastructure: ["servers", "clusters", "costs", "rollouts", "terminal", "destinations", "domains"],
     integrations: ["cloudCredentials", "secretProviders", "sharedVars"],
     account: ["notifications", "audit", "teams", "settings"],

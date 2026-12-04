@@ -27,7 +27,9 @@ import {
   ArrowUpCircle,
   BarChart3,
   Bell,
+  AppWindow,
   ChevronDown,
+  Database,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
@@ -91,9 +93,11 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "build",
     items: [
-      // Coolify-style: resources live under Projects → environment. Apps/Databases
-      // aren't top-level nav; reach them via a project, the dashboard, or ⌘K.
+      // Resources live under Projects → environment; Apps and Databases are also listed on their own, so a database's backups
+      // are one click away without knowing its project.
       { key: "projects", href: "/projects", icon: FolderTree },
+      { key: "apps", href: "/apps", icon: AppWindow },
+      { key: "databases", href: "/databases", icon: Database },
       { key: "appStore", href: "/app-store", icon: Store, home: true },
       { key: "import", href: "/import", icon: DownloadCloud },
       { key: "importRuns", href: "/import/runs", icon: Route },
@@ -152,9 +156,7 @@ export function navItemActive(pathname: string, href: string, hidden: readonly s
 export const DESTS: CommandDest[] = NAV.flatMap((g) =>
   g.items.map((i) => ({ labelKey: `nav.${i.key}`, href: i.href })),
 ).concat([
-  // Not in the sidebar (resources live under Projects) but still ⌘K-reachable.
-  { labelKey: "nav.apps", href: "/apps" },
-  { labelKey: "nav.databases", href: "/databases" },
+  // Not in the sidebar but still ⌘K-reachable.
   { labelKey: "nav.addServer", href: "/servers/new" },
   { labelKey: "nav.statusPage", href: "/monitors/status" },
   { labelKey: "nav.portal", href: "/portal" },

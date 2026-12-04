@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Apps and Databases are in the sidebar.** Both lists sit right under Projects, so a database's backups are one click away without knowing which project it belongs to.
 - **A backup or restore runs as long as data moves.** A dump or restore no longer has a fixed time limit: a byte counter sits in the pipe, and only fifteen minutes without a single byte stops it (it says so in the log). A database of any size backs up and restores; a stuck one still fails instead of hanging.
 ## [0.1.0-beta.77] - 2026-12-04
 
