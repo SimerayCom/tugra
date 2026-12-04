@@ -95,7 +95,7 @@ cs_baseline() {
   docker exec "$CB_PG_CTR" psql -U "$CS_PG_USER" -d "$CS_PG_DB" -Atc 'select count(*) from items' >"$LAB_DIR/cs.items.m0"
   cb_cert_serial "$h" >"$LAB_DIR/cs.cert.m0"
   cb_cert_issuer "$h" >"$LAB_DIR/cs.issuer.m0"
-  sha256sum "$CB_PROXY_DIR/acme.json" | cut -d' ' -f1 >"$LAB_DIR/cs.acme.m0"
+  cb_sudo sha256sum "$CB_PROXY_DIR/acme.json" | cut -d' ' -f1 >"$LAB_DIR/cs.acme.m0"
   [ -s "$LAB_DIR/cs.cert.m0" ] || lab_die "coolify-proxy serves no certificate for $h"
   local ctrs=()
   mapfile -t ctrs < <(cs_source_ctrs)
@@ -241,7 +241,7 @@ cs_assert_certs_and_ports() {
   local h="${CB_HOSTS%% *}" now
   lab_check "E. tugra-proxy publishes :80 and :443" bash -c "docker port tugra-proxy | grep -q '^80/tcp' && docker port tugra-proxy | grep -q '^443/tcp'"
   lab_check "E. coolify-proxy still exists, is stopped and will not come back on a reboot (restart policy no)" bash -c "[ \"\$(docker inspect -f '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' coolify-proxy)\" = 'false no' ]"
-  lab_check "E. Coolify's acme.json is byte-identical to before the move" test "$(sha256sum "$CB_PROXY_DIR/acme.json" | cut -d' ' -f1)" = "$(cat "$LAB_DIR/cs.acme.m0")"
+  lab_check "E. Coolify's acme.json is byte-identical to before the move" test "$(cb_sudo sha256sum "$CB_PROXY_DIR/acme.json" | cut -d' ' -f1)" = "$(cat "$LAB_DIR/cs.acme.m0")"
   now="$(cb_cert_serial "$h")"
   if [ "$now" = "$(cat "$LAB_DIR/cs.cert.m0")" ]; then
     lab_log "ok: E. $h still serves Coolify's certificate (the fallback) after the swap"
