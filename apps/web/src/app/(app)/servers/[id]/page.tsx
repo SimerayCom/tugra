@@ -1211,17 +1211,21 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [destroyVm, setDestroyVm] = useState(true);
+  const [gone, setGone] = useState(false);
   const [confirmName, setConfirmName] = useState("");
+  // A machine that is already deleted at the provider (or unreachable for good) can be removed with what it held: offered only
+  // while the server is not online, because an online one can still have its archived copies purged the normal way.
+  const canForget = server.status !== "ONLINE";
   // Only a VM Tugra provisioned can be destroyed with the server: a hand-linked one (out-of-band access) is never ours to delete.
   const canDestroyVm = !!server.provider && !server.providerManualLink;
   const del = useMutation({
-    mutationFn: () => api.deleteServer(id, { destroyVm: canDestroyVm && destroyVm }),
+    mutationFn: () => api.deleteServer(id, { destroyVm: canDestroyVm && destroyVm, gone: canForget && gone }),
     onSuccess: () => router.replace("/servers"),
   });
   const canDelete = !del.isPending && confirmName === server.name;
   return (
     <SectionCard title={t("servers.deleteServer")} desc={t("servers.deleteServerDesc")} style={{ marginTop: 20, borderColor: "var(--c-r)" }}>
-      <Btn variant="dangerGhost" onClick={() => { setDestroyVm(true); setConfirmName(""); setOpen(true); }}>{t("servers.deleteServer")}</Btn>
+      <Btn variant="dangerGhost" onClick={() => { setDestroyVm(true); setGone(false); setConfirmName(""); setOpen(true); }}>{t("servers.deleteServer")}</Btn>
       {open && (
         <Modal onClose={() => setOpen(false)} labelledBy="del-srv-title">
           <h3 id="del-srv-title" style={{ margin: "0 0 8px", fontSize: 15 }}>{t("servers.deleteServer")}</h3>
@@ -1232,6 +1236,15 @@ function DeleteServerCard({ id, server }: { id: string; server: ServerView }) {
               <span>
                 {t("servers.destroyVmLabel", { provider: server.provider ?? "" })}
                 <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.destroyVmHint")}</span>
+              </span>
+            </label>
+          )}
+          {canForget && (
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginBottom: 14 }}>
+              <input type="checkbox" checked={gone} onChange={(e) => setGone(e.target.checked)} style={{ marginTop: 3 }} />
+              <span>
+                {t("servers.goneLabel")}
+                <span style={{ display: "block", fontSize: 11, color: "var(--c-tx3)", marginTop: 2 }}>{t("servers.goneHint")}</span>
               </span>
             </label>
           )}

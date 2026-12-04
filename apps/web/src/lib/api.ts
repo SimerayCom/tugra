@@ -1377,8 +1377,12 @@ export const api = {
       body: JSON.stringify({ names, teamId }),
     });
   },
-  deleteServer(id: string, opts?: { destroyVm?: boolean }) {
-    return apiFetch<{ ok: true }>(`/servers/${id}${opts?.destroyVm ? "?destroyVm=true" : ""}`, { method: "DELETE" });
+  deleteServer(id: string, opts?: { destroyVm?: boolean; gone?: boolean }) {
+    const q = new URLSearchParams();
+    if (opts?.destroyVm) q.set("destroyVm", "true");
+    if (opts?.gone) q.set("gone", "1");
+    const qs = q.toString();
+    return apiFetch<{ ok: true }>(`/servers/${id}${qs ? `?${qs}` : ""}`, { method: "DELETE" });
   },
   // Out-of-band (cloud provider) power, rescue and console — work while the server's agent is offline.
   getServerOob(id: string) {

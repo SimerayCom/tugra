@@ -310,7 +310,7 @@ describe("ServersService.deleteForUser (destroy VM)", () => {
       ),
     } as unknown as import("@nestjs/core").ModuleRef;
     // No app move holds this server (the delete guard) unless a test says so.
-    const db = { appMove: { findFirst: jest.fn().mockResolvedValue(null) }, ...prisma } as unknown as PrismaService;
+    const db = { appMove: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) }, ...prisma } as unknown as PrismaService;
     const svc = new ServersService(db, audit, notifications, mr, crypto, new TeamAccessService(db));
     return { svc, destroyVm };
   }
@@ -1341,27 +1341,48 @@ describe("ServersService.reissueEnroll", () => {
 });
 
 describe("ServersService.deleteForUser — app moves", () => {
-  function svcFor(holds: unknown) {
+  function svcFor(live: unknown, archives: unknown[] = [], status = "ONLINE") {
     const prisma = {
       ...owner(),
-      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "teamA" }), delete: jest.fn().mockResolvedValue(undefined) },
-      appMove: { findFirst: jest.fn().mockResolvedValue(holds) },
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "teamA", status }), delete: jest.fn().mockResolvedValue(undefined) },
+      appMove: { findFirst: jest.fn().mockResolvedValue(live), findMany: jest.fn().mockResolvedValue(archives), update: jest.fn().mockResolvedValue(undefined) },
     } as unknown as PrismaService;
     const mr = { get: jest.fn().mockReturnValue({ releaseResources: jest.fn().mockResolvedValue(undefined), removeForServer: jest.fn().mockResolvedValue(undefined) }) } as unknown as import("@nestjs/core").ModuleRef;
     return { svc: new ServersService(prisma, audit, notifications, mr, crypto, new TeamAccessService(prisma)), prisma };
   }
+  const archive = { id: "mv1", appId: "a1", phase: "COMPLETED", sourceServerId: "s1" };
 
-  it("refuses with 409 server_in_active_move when a move uses the server or an archive/leftover still lives there", async () => {
-    const { svc, prisma } = svcFor({ id: "mv1" });
-    const e = await svc.deleteForUser("u1", "s1").catch((x: unknown) => x);
-    expect(e).toBeInstanceOf(ConflictException);
+  it("refuses with 409 server_in_active_move while a move that uses the server is still running, even when gone", async () => {
+    const { svc, prisma } = svcFor({ id: "mv0" }, [], "OFFLINE");
+    const e = await svc.deleteForUser("u1", "s1", { gone: true }).catch((x: unknown) => x);
     expect((e as ConflictException).getResponse()).toMatchObject({ code: "server_in_active_move" });
     expect(prisma.server!.delete as jest.Mock).not.toHaveBeenCalled();
-    // the query names all three holders: live move, unpurged completed archive, rolled-back/failed target leftovers
-    const where = (prisma.appMove!.findFirst as jest.Mock).mock.calls[0][0].where as { OR: Record<string, unknown>[] };
-    expect(where.OR).toHaveLength(3);
-    expect(JSON.stringify(where)).toContain("sourcePurgedAt");
-    expect(JSON.stringify(where)).toContain("targetPurgedAt");
+  });
+
+  it("refuses with 409 server_holds_move_archive while an archive lives on an online server, even when gone", async () => {
+    const { svc, prisma } = svcFor(null, [archive], "ONLINE");
+    const e = await svc.deleteForUser("u1", "s1", { gone: true }).catch((x: unknown) => x);
+    expect((e as ConflictException).getResponse()).toMatchObject({ code: "server_holds_move_archive", offline: false });
+    expect(prisma.appMove!.update as jest.Mock).not.toHaveBeenCalled();
+    expect(prisma.server!.delete as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it("an offline server with an archive is refused without gone and says the machine may be gone", async () => {
+    const { svc, prisma } = svcFor(null, [archive], "OFFLINE");
+    const e = await svc.deleteForUser("u1", "s1").catch((x: unknown) => x);
+    expect((e as ConflictException).getResponse()).toMatchObject({ code: "server_holds_move_archive", offline: true });
+    expect(prisma.server!.delete as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it("gone on an offline server stamps each archive as purged, audits it, then deletes", async () => {
+    const target = { id: "mv2", appId: "a2", phase: "ROLLED_BACK", sourceServerId: "other" };
+    const { svc, prisma } = svcFor(null, [archive, target], "OFFLINE");
+    await svc.deleteForUser("u1", "s1", { gone: true });
+    const ups = (prisma.appMove!.update as jest.Mock).mock.calls.map((c) => c[0]);
+    expect(ups[0]).toMatchObject({ where: { id: "mv1" }, data: { sourcePurgedAt: expect.any(Date) } });
+    expect(ups[1]).toMatchObject({ where: { id: "mv2" }, data: { targetPurgedAt: expect.any(Date) } });
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.move.archive_forgotten", meta: expect.objectContaining({ reason: "server_gone" }) }));
+    expect(prisma.server!.delete as jest.Mock).toHaveBeenCalled();
   });
 
   it("deletes normally when no move holds the server", async () => {

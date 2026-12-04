@@ -5343,6 +5343,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "gone",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

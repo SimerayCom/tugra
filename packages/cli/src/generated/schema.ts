@@ -12962,6 +12962,7 @@ export interface operations {
         parameters: {
             query: {
                 destroyVm: string;
+                gone: string;
             };
             header?: never;
             path: {

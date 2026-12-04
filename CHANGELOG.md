@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A server whose machine is gone can be removed.** When the machine was deleted at the provider or is unreachable for good, but still held copies of moved apps, deleting it used to be refused for ever (the copies can only be cleared on a running machine). Deleting an offline server now offers "The machine is already gone": the copies are forgotten with it (each one audited) and the server is removed. A move still running, or a server that is online, is still refused.
 ## [0.1.0-beta.81] - 2026-12-04
 
 - **Yes/no options in API addresses read the same everywhere.** `?keepVolume=true` and `?keepVolume=1` (and `yes`/`on`) now mean the same on every endpoint; before, some read only `1` and some only `true`, so the other spelling quietly did the opposite.

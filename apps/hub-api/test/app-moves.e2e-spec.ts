@@ -197,9 +197,10 @@ describe("App move (e2e)", () => {
     });
     const r = await request(app.getHttpServer()).delete(`/servers/${holder}`).set(auth());
     expect(r.status).toBe(409);
-    expect(r.body.code).toBe("server_in_active_move");
-    await prisma.appMove.update({ where: { id: mv.id }, data: { sourcePurgedAt: new Date() } });
-    await request(app.getHttpServer()).delete(`/servers/${holder}`).set(auth()).expect(200);
+    expect(r.body.code).toBe("server_holds_move_archive");
+    // the machine never came online (gone): `gone` forgets the archive it held and the record goes
+    await request(app.getHttpServer()).delete(`/servers/${holder}?gone=1`).set(auth()).expect(200);
+    expect((await prisma.appMove.findUnique({ where: { id: mv.id } }))!.sourcePurgedAt).not.toBeNull();
   });
 
   it("authorization: another team's member cannot preflight/start/read; a missing target is 404", async () => {

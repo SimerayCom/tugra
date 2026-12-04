@@ -329,8 +329,8 @@ export class ServersController {
 
   @Delete(":id")
   @HttpCode(200)
-  async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("destroyVm") destroyVm?: string) {
-    await this.servers.deleteForUser(user.userId, id, { destroyVm: queryFlag(destroyVm) });
+  async remove(@CurrentUser() user: AuthUser, @Param("id") id: string, @Query("destroyVm") destroyVm?: string, @Query("gone") gone?: string) {
+    await this.servers.deleteForUser(user.userId, id, { destroyVm: queryFlag(destroyVm), gone: queryFlag(gone) });
     return { ok: true };
   }
 }
