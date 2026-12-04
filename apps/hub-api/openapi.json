@@ -101364,14 +101364,34 @@
                         "last24h": {
                           "type": "number"
                         },
+                        "updates": {
+                          "type": "number"
+                        },
+                        "planned": {
+                          "type": "number"
+                        },
                         "lastBootAt": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "lastCause": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "install",
+                            "update",
+                            "planned",
+                            "crash",
+                            "unknown"
+                          ]
                         }
                       },
                       "required": [
                         "last24h",
-                        "lastBootAt"
+                        "updates",
+                        "planned",
+                        "lastBootAt",
+                        "lastCause"
                       ],
                       "additionalProperties": false
                     },

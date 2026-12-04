@@ -24,9 +24,13 @@ export const HubHealthSchema = z.object({
   startedAt: z.string(),
   uptimeSec: z.number(),
   restarts: z.object({
-    /** Process starts in the last 24 h, not counting the first one ever recorded (the install). From a small Redis list, so a flushed Redis resets it. */
+    /** Unexpected starts in the last 24 h (the process stopped without a clean stop: a crash or an out-of-memory kill). From a small Redis list, so a flushed Redis resets it. */
     last24h: z.number(),
+    /** Starts in the last 24 h that came from an update (another version) or a restart someone asked for: shown, never a warning. */
+    updates: z.number(),
+    planned: z.number(),
     lastBootAt: z.string().nullable(),
+    lastCause: z.enum(["install", "update", "planned", "crash", "unknown"]).nullable(),
   }),
   process: z.object({
     rssMb: z.number(),

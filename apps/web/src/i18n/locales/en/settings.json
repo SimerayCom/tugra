@@ -595,8 +595,8 @@
   "hubHealthOk": "Healthy",
   "hubHealthWarn": "Needs a look",
   "hubHealthUptime": "Uptime",
-  "hubHealthRestarts": "Restarts (24 h)",
-  "hubHealthRestartsHint": "Process starts in the last 24 hours, from the recorded boot times.",
+  "hubHealthRestarts": "Unexpected restarts (24 h)",
+  "hubHealthRestartsHint": "Starts after a crash or an out-of-memory kill in the last 24 hours. Updates and restarts someone asked for are counted apart.",
   "hubHealthRss": "Memory (RSS)",
   "hubHealthHeap": "Heap used / limit",
   "hubHealthHeapPct": "{pct}% of the heap limit",
@@ -622,7 +622,7 @@
   "hubWarn_loop_lag": "Event loop p99 is {value} ms (warns at {limit} ms).",
   "hubWarn_pg_connections": "Postgres connections are at {value}% of the maximum.",
   "hubWarn_redis_memory": "Redis is at {value}% of its memory limit.",
-  "hubWarn_restarts": "The hub restarted {value} times in the last 24 hours.",
+  "hubWarn_restarts": "The hub stopped unexpectedly {value} times in the last 24 hours (a crash or an out-of-memory kill).",
   "hubWarn_queue_backlog": "Queue {detail} has {value} jobs waiting.",
   "hubHealthMb": "{n} MB",
   "hubHealthHeapVal": "{used} / {limit} MB",
@@ -637,5 +637,6 @@
   "hubTimeZone": "Hub default time zone",
   "hubTimeZoneDesc": "Shown to everyone who has not picked their own time zone. Set when the hub was first set up.",
   "hubTimeZoneNone": "Not set (UTC)",
-  "hubTimeZoneSaved": "Hub time zone saved."
+  "hubTimeZoneSaved": "Hub time zone saved.",
+  "hubHealthRestartsExpected": "· {updates} updates, {planned} planned"
 }

@@ -89,7 +89,7 @@ describe("HubHealthAttention", () => {
   it("links to the card with the first warning and the count", () => {
     wrap(<HubHealthAttention warnings={[{ code: "restarts", value: 4, limit: 3 }, { code: "loop_lag", value: 300, limit: 250 }]} />);
     expect(screen.getByText("Hub health")).toBeTruthy();
-    expect(screen.getByText("The hub restarted 4 times in the last 24 hours.")).toBeTruthy();
+    expect(screen.getByText("The hub stopped unexpectedly 4 times in the last 24 hours (a crash or an out-of-memory kill).")).toBeTruthy();
     expect(screen.getByText("2 to check")).toBeTruthy();
     expect(document.querySelector("a")?.getAttribute("href")).toBe("/settings?tab=instance&section=general#hub-health");
   });

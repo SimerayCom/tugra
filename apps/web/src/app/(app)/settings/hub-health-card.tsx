@@ -65,6 +65,12 @@ function HubHealthBody({ h, heapWarn, loopWarn }: { h: HubHealth; heapWarn: bool
       <Row label={t("settings.hubHealthUptime")}>{formatUptime(h.uptimeSec)}</Row>
       <Row label={t("settings.hubHealthRestarts")}>
         <span title={t("settings.hubHealthRestartsHint")}>{h.restarts.last24h}</span>
+        {/* updates and restarts someone asked for are normal: shown apart, never a warning */}
+        {(h.restarts.updates ?? 0) + (h.restarts.planned ?? 0) > 0 && (
+          <span style={{ color: "var(--c-tx3)", marginLeft: 8 }}>
+            {t("settings.hubHealthRestartsExpected", { updates: h.restarts.updates ?? 0, planned: h.restarts.planned ?? 0 })}
+          </span>
+        )}
       </Row>
       <Row label={t("settings.hubHealthRss")}>{t("settings.hubHealthMb", { n: Math.round(h.process.rssMb) })}</Row>
       <Row label={t("settings.hubHealthHeap")} tone={heapWarn ? "warn" : undefined}>

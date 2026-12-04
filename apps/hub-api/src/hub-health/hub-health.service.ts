@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { BeforeApplicationShutdown, Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { appVersion } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import { ReadCoalescer } from "../common/read-coalescer";
@@ -8,6 +9,8 @@ import type { HubHealth } from "./dto";
 
 const MB = 1024 * 1024;
 const BOOTS_KEY = "hub:health:boots";
+/** Set by a clean stop (an update, a planned restart): the next boot is not a crash. */
+const CLEAN_STOP_KEY = "hub:health:clean-stop";
 const BOOTS_KEEP = 50;
 const DAY_MS = 86_400_000;
 /** Postgres / Redis / queue figures change slowly and cost a few queries: refreshed at most this often, however many owners look. */
@@ -30,11 +33,44 @@ export function parseInfo(info: string): Record<string, string> {
   return out;
 }
 
-/** Restarts inside the last 24 h from the recorded boot times (newest first). When every recorded boot is inside the
- *  window, the oldest one is the install itself, not a restart. */
-export function restartsLast24h(boots: number[], now: number): number {
-  const inWindow = boots.filter((b) => now - b < DAY_MS).length;
-  return Math.max(0, boots.length <= inWindow ? inWindow - 1 : inWindow);
+/**
+ * Why the hub started: `install` (the first boot recorded), `update` (it now runs another version than before), `planned` (the process
+ * before it stopped cleanly: a restart someone asked for), `crash` (it stopped without a clean stop: a crash or an out-of-memory kill), or
+ * `unknown` (a boot recorded before causes were). Only `crash` is a reason to look.
+ */
+export type BootCause = "install" | "update" | "planned" | "crash" | "unknown";
+export interface BootEntry {
+  t: number;
+  v?: string;
+  cause: BootCause;
+}
+
+/** A stored boot: the JSON this release writes, or the bare time an older one did. */
+export function parseBoot(raw: string): BootEntry | null {
+  if (/^\d+$/.test(raw)) return { t: Number(raw), cause: "unknown" };
+  try {
+    const b = JSON.parse(raw) as BootEntry;
+    return Number.isFinite(b.t) ? b : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Why this boot happened, from the boot before it and whether that process stopped cleanly. */
+export function classifyBoot(prev: BootEntry | undefined, version: string, cleanStop: boolean): BootCause {
+  if (!prev) return "install";
+  if (prev.v && prev.v !== version) return "update";
+  return cleanStop ? "planned" : "crash";
+}
+
+/** The boots of the last 24 h by cause (the install not counted): `last24h` is the unexpected ones, the only ones worth a warning. */
+export function restartsLast24h(boots: BootEntry[], now: number): { last24h: number; updates: number; planned: number } {
+  const recent = boots.filter((b) => now - b.t < DAY_MS && b.cause !== "install");
+  return {
+    last24h: recent.filter((b) => b.cause === "crash").length,
+    updates: recent.filter((b) => b.cause === "update").length,
+    planned: recent.filter((b) => b.cause === "planned").length,
+  };
 }
 
 /**
@@ -45,7 +81,7 @@ export function restartsLast24h(boots: number[], now: number): number {
  * cached for 30 s however often the panel polls. The only write is ONE Redis list push at boot (the restart history).
  */
 @Injectable()
-export class HubHealthService implements OnApplicationBootstrap, OnModuleDestroy {
+export class HubHealthService implements OnApplicationBootstrap, OnModuleDestroy, BeforeApplicationShutdown {
   private readonly logger = new Logger(HubHealthService.name);
   private readonly sources = processSources();
   readonly sampler = new HubHealthSampler(this.sources);
@@ -61,11 +97,21 @@ export class HubHealthService implements OnApplicationBootstrap, OnModuleDestroy
     this.sampler.start();
     if (process.env.NODE_ENV === "test") return;
     try {
-      await this.redis.client.lpush(BOOTS_KEY, String(this.startedAt));
+      const [prevRaw, clean] = await Promise.all([this.redis.client.lindex(BOOTS_KEY, 0), this.redis.client.get(CLEAN_STOP_KEY)]);
+      const prev = prevRaw ? parseBoot(prevRaw) ?? undefined : undefined;
+      const entry: BootEntry = { t: this.startedAt, v: appVersion(), cause: classifyBoot(prev, appVersion(), !!clean) };
+      await this.redis.client.lpush(BOOTS_KEY, JSON.stringify(entry));
       await this.redis.client.ltrim(BOOTS_KEY, 0, BOOTS_KEEP - 1);
+      await this.redis.client.del(CLEAN_STOP_KEY);
     } catch (e) {
       this.logger.warn(`could not record the boot: ${e instanceof Error ? e.message : e}`);
     }
+  }
+
+  /** A clean stop (SIGTERM from an update or a restart someone asked for) is written down, so the next boot is not taken for a crash. */
+  async beforeApplicationShutdown(): Promise<void> {
+    if (process.env.NODE_ENV === "test") return;
+    await this.redis.client.set(CLEAN_STOP_KEY, String(Date.now()), "EX", 3600).catch(() => undefined);
   }
 
   onModuleDestroy(): void {
@@ -81,7 +127,7 @@ export class HubHealthService implements OnApplicationBootstrap, OnModuleDestroy
     const base = {
       process: { rssMb: mb(s.rssBytes), heapUsedMb: mb(s.heapUsedBytes), heapLimitMb: mb(s.heapLimitBytes), heapPct, externalMb: mb(s.externalBytes), gcMs: ms1(s.gcMs) },
       eventLoop: { p50Ms: ms1(s.loopP50Ms), p99Ms: ms1(s.loopP99Ms), maxMs: ms1(s.loopMaxMs) },
-      restarts: { last24h: restartsLast24h(boots, now), lastBootAt: boots.length ? new Date(boots[0]).toISOString() : null },
+      restarts: { ...restartsLast24h(boots, now), lastBootAt: boots.length ? new Date(boots[0].t).toISOString() : null, lastCause: boots[0]?.cause ?? null },
       ...deep,
     };
     const warnings = evaluateWarnings(base);
@@ -96,9 +142,9 @@ export class HubHealthService implements OnApplicationBootstrap, OnModuleDestroy
     };
   }
 
-  private async boots(): Promise<number[]> {
+  private async boots(): Promise<BootEntry[]> {
     try {
-      return (await this.redis.client.lrange(BOOTS_KEY, 0, BOOTS_KEEP - 1)).map(Number).filter(Number.isFinite);
+      return (await this.redis.client.lrange(BOOTS_KEY, 0, BOOTS_KEEP - 1)).map(parseBoot).filter((b): b is BootEntry => b !== null);
     } catch {
       return [];
     }

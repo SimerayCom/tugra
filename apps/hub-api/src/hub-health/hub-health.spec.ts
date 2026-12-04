@@ -1,6 +1,6 @@
 import { HubHealthSampler, SAMPLE_KEEP, processSources, type SamplerSources } from "./sampler";
 import { evaluateWarnings } from "./warnings";
-import { HubHealthService, parseInfo, restartsLast24h } from "./hub-health.service";
+import { HubHealthService, classifyBoot, parseBoot, parseInfo, restartsLast24h } from "./hub-health.service";
 import { HubHealthController } from "./hub-health.controller";
 import { InstanceOwnerGuard } from "../instance/instance-owner.guard";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -57,7 +57,7 @@ describe("HubHealthSampler", () => {
 const healthy = {
   process: { rssMb: 200, heapUsedMb: 100, heapLimitMb: 768, heapPct: 13, externalMb: 5, gcMs: 1 },
   eventLoop: { p50Ms: 1, p99Ms: 10, maxMs: 20 },
-  restarts: { last24h: 0, lastBootAt: null },
+  restarts: { last24h: 0, updates: 0, planned: 0, lastBootAt: null, lastCause: null },
   postgres: { connectionsUsed: 10, connectionsMax: 100, dbSizeBytes: 1, tables: [] },
   redis: { usedMemoryBytes: 10, maxMemoryBytes: 0, connectedClients: 4 },
   queues: [],
@@ -76,7 +76,7 @@ describe("evaluateWarnings", () => {
       ...healthy,
       eventLoop: { p50Ms: 5, p99Ms: 400, maxMs: 900 },
       postgres: { connectionsUsed: 90, connectionsMax: 100, dbSizeBytes: 1, tables: [] },
-      restarts: { last24h: 3, lastBootAt: null },
+      restarts: { last24h: 3, updates: 0, planned: 0, lastBootAt: null, lastCause: null },
       queues: [{ name: "monitors", waiting: 1500, active: 1, delayed: 0, failed: 0, lastDurationMs: 3 }],
     });
     expect(w.map((x) => x.code)).toEqual(["loop_lag", "pg_connections", "restarts", "queue_backlog"]);
@@ -92,12 +92,29 @@ describe("helpers", () => {
   it("parses INFO", () => {
     expect(parseInfo("# Memory\r\nused_memory:123\r\nmaxmemory:0\r\n")).toEqual({ used_memory: "123", maxmemory: "0" });
   });
-  it("counts restarts without the install boot", () => {
+  it("tells an update and a planned restart from a crash; only crashes are counted as unexpected", () => {
+    expect(classifyBoot(undefined, "1.1", false)).toBe("install");
+    expect(classifyBoot({ t: 1, v: "1.0", cause: "install" }, "1.1", true)).toBe("update");
+    expect(classifyBoot({ t: 1, v: "1.0", cause: "install" }, "1.1", false)).toBe("update"); // another version is an update however it stopped
+    expect(classifyBoot({ t: 1, v: "1.1", cause: "update" }, "1.1", true)).toBe("planned");
+    expect(classifyBoot({ t: 1, v: "1.1", cause: "update" }, "1.1", false)).toBe("crash");
     const now = 10 * 86_400_000;
-    expect(restartsLast24h([], now)).toBe(0);
-    expect(restartsLast24h([now - 1000], now)).toBe(0); // first ever boot
-    expect(restartsLast24h([now - 1000, now - 3_600_000], now)).toBe(1);
-    expect(restartsLast24h([now - 1000, now - 2 * 86_400_000], now)).toBe(1); // an older boot exists: this one IS a restart
+    const boots = [
+      { t: now - 1000, v: "1.4", cause: "update" as const },
+      { t: now - 2000, v: "1.3", cause: "update" as const },
+      { t: now - 3000, v: "1.3", cause: "planned" as const },
+      { t: now - 4000, v: "1.3", cause: "crash" as const },
+      { t: now - 5000, cause: "unknown" as const },
+      { t: now - 6000, v: "1.2", cause: "install" as const },
+      { t: now - 2 * 86_400_000, v: "1.2", cause: "crash" as const },
+    ];
+    expect(restartsLast24h(boots, now)).toEqual({ last24h: 1, updates: 2, planned: 1 });
+    expect(restartsLast24h([], now)).toEqual({ last24h: 0, updates: 0, planned: 0 });
+  });
+  it("reads a boot this release wrote and the bare time an older one did", () => {
+    expect(parseBoot('{"t":5,"v":"1.0","cause":"update"}')).toEqual({ t: 5, v: "1.0", cause: "update" });
+    expect(parseBoot("1700000000000")).toEqual({ t: 1700000000000, cause: "unknown" });
+    expect(parseBoot("garbage")).toBeNull();
   });
 });
 
@@ -118,8 +135,9 @@ describe("HubHealthService.snapshot", () => {
       return p;
     };
     return {
-      lpush: jest.fn(), ltrim: jest.fn(),
-      lrange: jest.fn().mockResolvedValue([String(Date.now() - 1000), String(Date.now() - 3_600_000)]),
+      lpush: jest.fn(), ltrim: jest.fn(), lindex: jest.fn().mockResolvedValue(null), get: jest.fn().mockResolvedValue(null), del: jest.fn(), set: jest.fn().mockResolvedValue("OK"),
+      // the newest boot was an update, the one before it a crash (an older release wrote a bare time: unknown, not counted)
+      lrange: jest.fn().mockResolvedValue([JSON.stringify({ t: Date.now() - 1000, v: "2", cause: "update" }), JSON.stringify({ t: Date.now() - 3_600_000, v: "1", cause: "crash" }), String(Date.now() - 7_200_000)]),
       info: jest.fn().mockImplementation(async (s: string) => (s === "memory" ? "used_memory:5000\r\nmaxmemory:10000\r\n" : "connected_clients:3\r\n")),
       scan: jest.fn().mockResolvedValue(["0", Object.keys(store)]),
       pipeline: pipe,
@@ -145,7 +163,7 @@ describe("HubHealthService.snapshot", () => {
     expect(h.postgres).toEqual({ connectionsUsed: 12, connectionsMax: 100, dbSizeBytes: 5_000_000, tables: [{ name: "ContainerMetricRollup", bytes: 4_000_000 }] });
     expect(h.redis).toEqual({ usedMemoryBytes: 5000, maxMemoryBytes: 10000, connectedClients: 3 });
     expect(h.queues).toEqual([{ name: "alpha", waiting: 7, active: 2, delayed: 4, failed: 1, lastDurationMs: 250 }]);
-    expect(h.restarts.last24h).toBe(1);
+    expect(h.restarts).toMatchObject({ last24h: 1, updates: 1, planned: 0, lastCause: "update" });
     expect(h.history.length).toBeGreaterThan(0);
     expect(h.healthy).toBe(h.warnings.length === 0);
     svc.onModuleDestroy();

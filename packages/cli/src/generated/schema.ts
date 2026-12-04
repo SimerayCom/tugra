@@ -66024,7 +66024,11 @@ export interface operations {
                         uptimeSec: number;
                         restarts: {
                             last24h: number;
+                            updates: number;
+                            planned: number;
                             lastBootAt: string | null;
+                            /** @enum {string|null} */
+                            lastCause: "install" | "update" | "planned" | "crash" | "unknown" | null;
                         };
                         process: {
                             rssMb: number;

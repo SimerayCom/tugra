@@ -3937,7 +3937,8 @@ export interface HubHealth {
   warnings: HubHealthWarning[];
   startedAt: string;
   uptimeSec: number;
-  restarts: { last24h: number; lastBootAt: string | null };
+  /** `last24h`: unexpected starts (a crash or an out-of-memory kill), the only warning; updates and planned restarts are counted apart. */
+  restarts: { last24h: number; updates?: number; planned?: number; lastBootAt: string | null; lastCause?: "install" | "update" | "planned" | "crash" | "unknown" | null };
   process: { rssMb: number; heapUsedMb: number; heapLimitMb: number; heapPct: number; externalMb: number; gcMs: number };
   eventLoop: { p50Ms: number; p99Ms: number; maxMs: number };
   history: { t: number; rssMb: number; heapUsedMb: number; loopP99Ms: number }[];
