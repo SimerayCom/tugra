@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.77] - 2026-12-04
+
 - **A Coolify service's routing values no longer hold its cleanup.** The checklist counted Coolify's generated `SERVICE_FQDN_*` and `SERVICE_URL_*` as variables of a service, so every imported Meilisearch or Gotenberg looked like it had lost variables. Tugra routes a service by its own domains; those are left out of the count.
 
 - **The Coolify cleanup checklist sees domains behind Cloudflare's proxy.** A name proxied by Cloudflare answers with Cloudflare's addresses, so the traffic row never counted it as moved and no server could be cleaned up. Such a name now counts as moved when Tugra serves it on the server's own address with a valid certificate and a request through Cloudflare reaches an origin (no 520-527).
