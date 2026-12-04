@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Leave a notification channel out of a Coolify cleanup on purpose.** When a team uses another channel (Telegram instead of email, say), "Leave out on purpose" on the checklist settles that row; it shows as left out, and a re-check keeps it. Data rows (apps, databases, volumes, domains) can never be left out.
 - **App icons appear at once.** An app without an icon of its own shows its initials on a colour of its own straight away; a site favicon, fetched by the hub, takes its place only once it has loaded. Before, the row waited on the favicon request, and on a slow or missing one the fallback came seconds later.
 
 ## [0.1.0-beta.79] - 2026-12-04

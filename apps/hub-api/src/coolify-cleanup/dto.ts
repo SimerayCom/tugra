@@ -27,3 +27,15 @@ export const RetireKeySchema = z
   })
   .strict();
 export type RetireKeyBody = z.infer<typeof RetireKeySchema>;
+
+/** A check may leave out, on purpose, checklist items that carry no data: a notification channel kind (`notification:email`). */
+export const CheckSchema = z
+  .object({
+    waive: z
+      .array(z.string().regex(/^notification:[a-z0-9_-]{1,40}$/))
+      .max(20)
+      .optional(),
+  })
+  .strict()
+  .default({}); // a check with no body (every caller before this) leaves nothing out
+export type CheckInput = z.infer<typeof CheckSchema>;

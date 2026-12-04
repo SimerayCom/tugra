@@ -610,7 +610,12 @@ export interface CompletenessRow {
   unreadable?: boolean;
   /** Coolify items Tugra has no counterpart kind for (a notification channel it cannot send). Shown, never counted. */
   notCarried?: string[];
+  /** Items the owner chose not to carry (only a notification channel can be): counted as settled, shown apart. */
+  waived?: string[];
 }
+
+/** The checklist items an owner may leave out on purpose: a notification channel kind (`notification:email`). Data never can be. */
+export const isWaivable = (item: string): boolean => /^notification:[a-z0-9_-]{1,40}$/.test(item);
 
 /** What Coolify left on a server. Names and sizes; the owner confirms before anything is removed. */
 export const REMNANT_KINDS = ["container", "network", "image", "directory"] as const;

@@ -8,7 +8,7 @@ import { RequireScopes } from "../api-tokens/require-scopes.decorator";
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { ApiZodBody } from "../openapi/openapi";
 import { CoolifyCleanupService } from "./coolify-cleanup.service";
-import { ConfirmSchema, type ConfirmInput } from "./dto";
+import { CheckSchema, ConfirmSchema, type CheckInput, type ConfirmInput } from "./dto";
 
 /**
  * The completeness checklist and the removal of Coolify's leftovers on one server. Team OWNER only for everything that acts; the
@@ -31,8 +31,9 @@ export class CoolifyCleanupController {
   @Post("servers/:serverId/check")
   @HttpCode(200)
   @RequireScopes("write")
-  check(@CurrentUser() user: AuthUser, @Param("serverId") serverId: string) {
-    return this.cleanup.check(user.userId, serverId);
+  @ApiZodBody(CheckSchema)
+  check(@CurrentUser() user: AuthUser, @Param("serverId") serverId: string, @Body(new ZodValidationPipe(CheckSchema)) body: CheckInput = {}) {
+    return this.cleanup.check(user.userId, serverId, { waive: body?.waive });
   }
 
   @Get(":id")

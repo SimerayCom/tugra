@@ -158,7 +158,7 @@ export interface CompletenessResult {
   completeUuids: string[];
 }
 
-export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide): CompletenessResult {
+export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide, opts: { waive?: readonly string[] } = {}): CompletenessResult {
   const rows: CompletenessRow[] = [];
   const row = (kind: CompletenessKind, c: number, t: number, missing: string[], extra: Partial<CompletenessRow> = {}): void => {
     rows.push({ kind, coolify: c, tugra: t, missing: [...new Set(missing)].sort(), ...extra });
@@ -297,7 +297,10 @@ export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide): Com
   const notCarried = kinds.filter((k) => CHANNEL_TYPE[k] === null);
   const haveTypes = new Set(tugra.notificationTypes.map(norm));
   const notifMissing = carried.filter((k) => !haveTypes.has(CHANNEL_TYPE[k] ?? k));
-  row("notification", carried.length, carried.length - notifMissing.length, notifMissing, notCarried.length ? { notCarried } : {});
+  // a channel the owner left out on purpose (Telegram instead of email, say) is settled, and shown as such
+  const waived = notifMissing.filter((k) => (opts.waive ?? []).includes(`notification:${k}`));
+  const stillMissing = notifMissing.filter((k) => !waived.includes(k));
+  row("notification", carried.length, carried.length - stillMissing.length, stillMissing, { ...(notCarried.length ? { notCarried } : {}), ...(waived.length ? { waived } : {}) });
 
   const all = [...apps.map(({ a }) => a.uuid), ...svcs.map(({ s }) => s.uuid), ...dbs.map(({ d }) => d.uuid)];
   return { rows, complete: isComplete(rows), completeUuids: [...new Set(all.filter((u) => u && !bad.has(u)))] };

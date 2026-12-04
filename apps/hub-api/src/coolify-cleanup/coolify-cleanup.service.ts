@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { Prisma, Role, type CoolifyCleanup, type Server } from "@prisma/client";
 import type { CleanupRemnant, CleanupResult, CleanupStatus, CleanupView, CompletenessRow } from "@tugra/shared";
+import { isWaivable } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -91,7 +92,9 @@ export class CoolifyCleanupService {
   // ───────────────────────────── check ─────────────────────────────
 
   /** POST: compare, list, store. Removes nothing. */
-  async check(userId: string, serverId: string): Promise<CleanupView> {
+  async check(userId: string, serverId: string, opts: { waive?: readonly string[] } = {}): Promise<CleanupView> {
+    // only what may be left out on purpose (a notification channel), never data
+    const waive = [...new Set((opts.waive ?? []).filter(isWaivable))];
     const server = await this.loadServer(serverId);
     await this.requireOwner(userId, server.teamId);
     if (!this.agentWs.isOnline(serverId)) throw new AgentOfflineException();
@@ -103,7 +106,7 @@ export class CoolifyCleanupService {
     try {
       const found = await this.resolveCoolify(userId, server);
       const raw = await this.scan(serverId);
-      const { rows, complete, completeUuids } = await this.judge(server, found, raw);
+      const { rows, complete, completeUuids } = await this.judge(server, found, raw, waive);
       const scan = classifyScan(raw, { knownUuids: found.knownUuids, completeUuids });
       if (scan.controlPlane) return await this.finish(row.id, "FAILED", { completeness: rows, remnants: scan.remnants, failureCode: "control_plane" });
       const out = await this.finish(row.id, complete ? "READY" : "INCOMPLETE", { completeness: rows, remnants: scan.remnants });
@@ -160,7 +163,9 @@ export class CoolifyCleanupService {
     const found = await this.resolveCoolify(userId, server);
     const knownUuids = found.knownUuids;
     const raw = await this.scan(row.serverId);
-    const { rows, complete, completeUuids } = await this.judge(server, found, raw);
+    // what the owner left out on purpose at the check stays left out
+    const waived = ((row.completeness as unknown as CompletenessRow[] | null) ?? []).flatMap((r) => (r.waived ?? []).map((w) => `${r.kind}:${w}`)).filter(isWaivable);
+    const { rows, complete, completeUuids } = await this.judge(server, found, raw, waived);
     const scan = classifyScan(raw, { knownUuids, completeUuids });
     if (scan.controlPlane) {
       await this.finish(row.id, "FAILED", { completeness: rows, remnants: scan.remnants, failureCode: "control_plane" });
@@ -314,11 +319,11 @@ export class CoolifyCleanupService {
   }
 
   /** The checklist: Coolify's side (volumes and running state from the host where the read has none) against what Tugra holds on this server. */
-  private async judge(server: Server, found: ReturnType<typeof coolifySideFor>, raw: ScanResult): Promise<{ rows: CompletenessRow[]; complete: boolean; completeUuids: string[] }> {
+  private async judge(server: Server, found: ReturnType<typeof coolifySideFor>, raw: ScanResult, waive: readonly string[] = []): Promise<{ rows: CompletenessRow[]; complete: boolean; completeUuids: string[] }> {
     const side = withHostVolumes(found.side, raw.volumes, raw.containers);
     const hosts = side.applications.flatMap((a) => a.domains);
     const cutover = hosts.length ? await checkTraffic(hosts, { ipv4: server.publicIp, ipv6: server.publicIpv6 }, { dns: this.dns, net: this.net }) : {};
-    const result = compareCompleteness(side, { ...(await this.tugraSide(server)), cutover, carriedVolumes: volumesUsedByTugra(raw) });
+    const result = compareCompleteness(side, { ...(await this.tugraSide(server)), cutover, carriedVolumes: volumesUsedByTugra(raw) }, { waive });
     const rows = result.rows.map((r) => ((found.unreadable as string[]).includes(r.kind) ? { ...r, unreadable: true } : r));
     const complete = isComplete(rows);
     // A section the read could not carry makes the whole checklist incomplete; no item may then count as verified.

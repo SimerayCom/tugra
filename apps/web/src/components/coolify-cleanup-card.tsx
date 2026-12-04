@@ -20,7 +20,7 @@ const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "
 const mono: React.CSSProperties = { fontSize: 12, overflowWrap: "anywhere", minWidth: 0 };
 const dim: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)" };
 
-function ChecklistRow({ row }: { row: CompletenessRow }) {
+function ChecklistRow({ row, onWaive, busy }: { row: CompletenessRow; onWaive?: (items: string[]) => void; busy?: boolean }) {
   const t = useT();
   const bad = rowNeedsAttention(row);
   return (
@@ -30,6 +30,13 @@ function ChecklistRow({ row }: { row: CompletenessRow }) {
       {row.unreadable && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.unreadable")}</span>}
       {row.missing.length > 0 && <span style={{ ...dim, flexBasis: "100%", overflowWrap: "anywhere" }}>{t("coolifyCleanup.missing", { list: row.missing.join(", ") })}</span>}
       {row.notCarried && row.notCarried.length > 0 && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.notCarried", { list: row.notCarried.join(", ") })}</span>}
+      {row.waived && row.waived.length > 0 && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.waived", { list: row.waived.join(", ") })}</span>}
+      {/* a notification channel Tugra does not have may be left out on purpose (another channel is used); data never can */}
+      {row.kind === "notification" && row.missing.length > 0 && onWaive && (
+        <Btn variant="ghost" disabled={busy} onClick={() => onWaive(row.missing.map((m) => `notification:${m}`))} style={{ minHeight: 44 }}>
+          {t("coolifyCleanup.waive")}
+        </Btn>
+      )}
     </li>
   );
 }
@@ -66,7 +73,14 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
     queryFn: () => api.coolifyCleanupLatest(serverId),
     refetchInterval: (q) => (q.state.data?.status === "CLEANING" ? 2000 : false),
   });
-  const check = useMutation({ mutationFn: () => api.coolifyCleanupCheck(serverId), onSuccess: (v) => qc.setQueryData(key, v) });
+  // a re-check keeps what the owner left out on purpose before, and adds what they leave out now
+  const check = useMutation({
+    mutationFn: (more: string[] = []) => {
+      const before = (v?.completeness ?? []).flatMap((r) => (r.waived ?? []).map((w) => `${r.kind}:${w}`));
+      return api.coolifyCleanupCheck(serverId, [...new Set([...before, ...more])]);
+    },
+    onSuccess: (nv) => qc.setQueryData(key, nv),
+  });
   const remove = useMutation({
     mutationFn: (body: { id: string; listHash: string }) => api.coolifyCleanupConfirm(body.id, { confirm: serverName, listHash: body.listHash }),
     onSuccess: (v) => { qc.setQueryData(key, v); if (v.status === "CLEANED") toast(t("coolifyCleanup.confirm.done", { server: serverName }), "success"); },
@@ -96,7 +110,7 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
     <SectionCard title={t("coolifyCleanup.title")} desc={t("coolifyCleanup.subtitle")} right={v ? needsRead ? <Badge tone="muted">{t("coolifyCleanup.needsRead")}</Badge> : <Badge tone={STATUS_TONE[v.status]}>{t(`coolifyCleanup.status.${v.status}`)}</Badge> : undefined}>
       <p style={{ ...dim, margin: "0 0 10px" }}>{t("coolifyCleanup.intro")}</p>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <Btn variant={v ? "ghost" : "primary"} disabled={!online || busy || !!guard} loading={check.isPending} onClick={() => check.mutate()} style={{ minHeight: 44 }}>
+        <Btn variant={v ? "ghost" : "primary"} disabled={!online || busy || !!guard} loading={check.isPending} onClick={() => check.mutate([])} style={{ minHeight: 44 }}>
           {check.isPending ? t("coolifyCleanup.checking") : v ? t("coolifyCleanup.recheck") : t("coolifyCleanup.check")}
         </Btn>
         {canOfferConfirm(v) && (
@@ -134,7 +148,7 @@ export function CoolifyCleanupCard({ serverId, serverName, online, teamId }: { s
       {v && v.completeness.length > 0 && (
         <>
           <h4 style={{ margin: "16px 0 4px", fontSize: 13 }}>{t("coolifyCleanup.checklistTitle")}</h4>
-          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{v.completeness.map((r) => <ChecklistRow key={r.kind} row={r} />)}</ul>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>{v.completeness.map((r) => <ChecklistRow key={r.kind} row={r} busy={busy} onWaive={online ? (items) => check.mutate(items) : undefined} />)}</ul>
           <p style={{ ...dim, margin: "8px 0 0", color: v.complete ? "var(--c-g)" : "var(--c-am)" }}>{v.complete ? t("coolifyCleanup.complete") : t("coolifyCleanup.incompleteNote")}</p>
         </>
       )}

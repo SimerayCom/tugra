@@ -72,7 +72,7 @@ describe("CoolifyCleanupCard", () => {
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Check this server" }));
     await screen.findByText("Everything Coolify had is in Tugra.");
-    expect(check).toHaveBeenCalledWith("s1");
+    expect(check).toHaveBeenCalledWith("s1", []);
     expect(screen.getByText("Ready to clean")).toBeTruthy();
     expect(within(screen.getByTestId("cleanup-row-notification")).getByText("Tugra cannot send these: pushover")).toBeTruthy();
     expect(screen.getByText("coolify-proxy")).toBeTruthy();
@@ -233,5 +233,15 @@ describe("what the hub would refuse is said before the check", () => {
     await waitFor(() => expect(m).toHaveBeenCalled());
     expect(screen.queryByTestId("cleanup-guard")).toBeNull();
     expect(checkBtn().disabled).toBe(false);
+  });
+
+  it("a missing notification channel can be left out on purpose: the check runs again with it waived", async () => {
+    const row = { kind: "notification", coolify: 2, tugra: 1, missing: ["email"] };
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view({ status: "INCOMPLETE", completeness: [row as never], complete: false }));
+    const check = vi.spyOn(api, "coolifyCleanupCheck").mockResolvedValue(view({ completeness: [{ ...row, tugra: 2, missing: [], waived: ["email"] } as never] }));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Leave out on purpose" }));
+    await waitFor(() => expect(check).toHaveBeenCalledWith("s1", ["notification:email"]));
+    expect(await screen.findByText("Left out on purpose: email")).toBeTruthy();
   });
 });

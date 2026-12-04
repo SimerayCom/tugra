@@ -170,5 +170,7 @@
         "FAILED": "Failed"
       }
     }
-  }
+  },
+  "waive": "Leave out on purpose",
+  "waived": "Left out on purpose: {list}"
 }

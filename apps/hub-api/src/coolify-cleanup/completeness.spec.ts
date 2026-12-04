@@ -80,6 +80,17 @@ describe("compareCompleteness", () => {
     expect(compareCompleteness(side(), tugra({ applications: [tapp({ envKeys: 9 })] })).complete).toBe(true);
   });
 
+  it("notifications: a channel left out on purpose is settled and shown apart; one not named stays missing", () => {
+    const coolify = side({ notifications: ["email", "telegram"] });
+    const t = tugra({ notificationTypes: ["telegram"] });
+    expect(row(compareCompleteness(coolify, t), "notification")).toMatchObject({ missing: ["email"] });
+    const waived = compareCompleteness(coolify, t, { waive: ["notification:email"] });
+    expect(row(waived, "notification")).toMatchObject({ missing: [], waived: ["email"], coolify: 2, tugra: 2 });
+    expect(waived.complete).toBe(true);
+    // a waiver for another kind settles nothing
+    expect(row(compareCompleteness(coolify, t, { waive: ["notification:slack"] }), "notification").missing).toEqual(["email"]);
+  });
+
   it("volumes: a Coolify volume a Tugra container already uses is carried, whatever Tugra names it", () => {
     const vol = capp().volumes![0];
     const miss = compareCompleteness(side(), tugra({ applications: [tapp({ volumes: ["app-data"] })] }));

@@ -1622,8 +1622,9 @@ export const api = {
   coolifyCleanupLatest(serverId: string) {
     return apiFetch<CleanupView | null>(`/coolify-cleanup/servers/${serverId}`);
   },
-  coolifyCleanupCheck(serverId: string) {
-    return apiFetch<CleanupView>(`/coolify-cleanup/servers/${serverId}/check`, { method: "POST" });
+  // `waive`: checklist items left out on purpose (a notification channel kind, `notification:email`); data never can be
+  coolifyCleanupCheck(serverId: string, waive: string[] = []) {
+    return apiFetch<CleanupView>(`/coolify-cleanup/servers/${serverId}/check`, { method: "POST", body: JSON.stringify(waive.length ? { waive } : {}) });
   },
   coolifyCleanupGet(id: string) {
     return apiFetch<CleanupView>(`/coolify-cleanup/${id}`);
