@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.84] - 2026-12-05
+
 - **A fleet update in "keep apps running" mode says what it left out.** When it ends, the window tells that the container engine was skipped on purpose and its updates are still pending, and how to install them (untick the option and apply again).
 - **Fleet OS updates show live progress.** Checking or applying updates on many servers now shows "X of N", a progress bar, the time so far and one line per server (waiting, running, done, failed) with its result; the run keeps going in the hub if the window is closed, and reopening it shows the same run. A gateway timeout no longer shows as a raw "HTTP 524".
 - **Fleet OS updates run as a background job.** `POST /fleet/updates/check/start` and `/fleet/updates/apply/start` answer at once with a job; `GET /fleet/jobs/:id` shows each server's line (pending, running, done, failed) and its result. A proxy timeout or a closed tab no longer cuts a long fleet update off.
