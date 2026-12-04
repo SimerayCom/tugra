@@ -1,0 +1,16 @@
+{
+  "progress": "{done} of {total} done",
+  "finished": "Finished: {done} of {total}",
+  "running": "{n} running",
+  "failed": "{n} failed",
+  "skipped": "{n} skipped (no access)",
+  "state_pending": "Waiting",
+  "state_running": "Running…",
+  "state_done": "Done",
+  "state_failed": "Failed",
+  "checking": "Checking…",
+  "newRun": "Start a new run",
+  "keepsRunning": "This keeps running in the hub if you close this window or leave the page; open it again to see where it is.",
+  "hubBusy": "The panel could not reach the hub just now (it may be restarting or busy). Nothing was lost: try again in a moment.",
+  "patchSummary": "{updates} package updates pending in total; {reboot} server(s) need a reboot."
+}

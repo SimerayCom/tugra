@@ -132,6 +132,9 @@ import type {
   PatchScope,
   DashboardInsights,
   FleetPatchCheckResult,
+  FleetPatchCheckRow,
+  FleetPatchApplyRow,
+  FleetJob,
   FleetPatchApplyResult,
   AgentUpdateResponse,
   AgentFleetStatus,
@@ -1324,6 +1327,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ serverIds, ...cfg }),
     });
+  },
+  startCheckUpdatesJob(serverIds: string[]) {
+    return apiFetch<FleetJob<FleetPatchCheckRow>>(`/fleet/updates/check/start`, { method: "POST", body: JSON.stringify({ serverIds }) });
+  },
+  startUpgradeAllJob(serverIds: string[], scope: PatchScope = "all") {
+    return apiFetch<FleetJob<FleetPatchApplyRow>>(`/fleet/updates/apply/start`, { method: "POST", body: JSON.stringify({ serverIds, scope }) });
+  },
+  getFleetJob<R>(id: string) {
+    return apiFetch<FleetJob<R>>(`/fleet/jobs/${encodeURIComponent(id)}`);
   },
   bulkCheckUpdates(serverIds: string[]) {
     return apiFetch<FleetPatchCheckResult>(`/fleet/updates/check`, {

@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Fleet OS updates show live progress.** Checking or applying updates on many servers now shows "X of N", a progress bar, the time so far and one line per server (waiting, running, done, failed) with its result; the run keeps going in the hub if the window is closed, and reopening it shows the same run. A gateway timeout no longer shows as a raw "HTTP 524".
 - **Fleet OS updates run as a background job.** `POST /fleet/updates/check/start` and `/fleet/updates/apply/start` answer at once with a job; `GET /fleet/jobs/:id` shows each server's line (pending, running, done, failed) and its result. A proxy timeout or a closed tab no longer cuts a long fleet update off.
 - **Icon-only buttons say what they do on hover and on keyboard focus.** A small tooltip carries the same words as the button's accessible label.
 - **The raw env editor checks every line as you type.** Line numbers, keys, values and comments in their own colours, and each problem underlined on its line with a short message: no `=`, an empty or invalid key, a key set twice, a quote never closed, and (as a warning) spaces kept around a key or value. Errors are counted next to "parsed" and keep Apply off.

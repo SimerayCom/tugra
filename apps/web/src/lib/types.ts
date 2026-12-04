@@ -809,6 +809,26 @@ export interface RebootPreview {
 export type RebootRequest = { mode: "now"; confirmName: string } | { mode: "scheduled"; at: string; confirmName: string };
 
 // Fleet-wide OS patching across many servers at once (non-writable servers are skipped, not errored).
+/** One server's line in a background fleet job (GET /fleet/jobs/:id). */
+export interface FleetJobItem<R = unknown> {
+  serverId: string;
+  state: "pending" | "running" | "done" | "failed";
+  startedAt?: string;
+  finishedAt?: string;
+  result?: R;
+}
+/** A fleet operation running in the hub: the request answers at once, the panel follows the job. */
+export interface FleetJob<R = unknown> {
+  id: string;
+  kind: string;
+  createdAt: string;
+  finishedAt?: string;
+  total: number;
+  done: number;
+  failed: number;
+  skipped: string[];
+  items: FleetJobItem<R>[];
+}
 export interface FleetPatchCheckRow {
   serverId: string;
   online: boolean; // false → the agent wasn't connected, so no check ran
