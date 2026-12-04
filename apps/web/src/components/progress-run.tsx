@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, CircleDashed, Loader2, XCircle } from "lucide-react";
 import { api } from "../lib/api";
 import { useT } from "../i18n/provider";
-import type { FleetJob, FleetJobItem } from "../lib/types";
+import type { BulkOperation, FleetJob, FleetJobItem } from "../lib/types";
 
 const storeKey = (kind: string) => `tugra.fleetJob.${kind}`;
 
@@ -135,4 +135,23 @@ export function ProgressRun<R>({ job, nameOf, resultOf, footer }: {
       {footer}
     </div>
   );
+}
+
+/** A /bulk command run (its own task list) seen as a fleet job, so it shows in the same live view. */
+export function bulkOpAsJob(op: BulkOperation, startedAt: string): FleetJob {
+  const state = (s: string, code: number | null): FleetJobItem["state"] =>
+    s === "PENDING" ? "pending" : s === "RUNNING" ? "running" : s === "SKIPPED" ? "halted" : s === "DONE" && (code ?? 0) === 0 ? "done" : "failed";
+  const items = op.tasks.map((t) => ({ serverId: t.serverId, state: state(t.status, t.exitCode) }));
+  const ended = items.filter((i) => i.state !== "pending" && i.state !== "running").length;
+  return {
+    id: op.id,
+    kind: "bulk-command",
+    createdAt: startedAt,
+    finishedAt: items.length > 0 && ended === items.length ? new Date().toISOString() : undefined,
+    total: items.length,
+    done: ended,
+    failed: items.filter((i) => i.state === "failed").length,
+    skipped: [],
+    items,
+  };
 }

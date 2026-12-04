@@ -1,21 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import { ProgressRun, bulkOpAsJob } from "./progress-run";
+import type { BulkOperation } from "../lib/types";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { bulkSummary } from "../lib/bulk";
 import { BULK_PRESETS } from "../lib/bulk-presets";
 import { useT } from "../i18n/provider";
-import type { BulkTaskStatus, ServerView } from "../lib/types";
+import type { ServerView } from "../lib/types";
 import { Modal } from "./modal";
 import { Btn } from "./ui";
-
-function taskColor(s: BulkTaskStatus): string {
-  if (s === "DONE") return "var(--c-g)";
-  if (s === "FAILED") return "var(--c-r)";
-  if (s === "RUNNING") return "var(--c-am)";
-  return "var(--c-tx3)";
-}
 
 export function BulkRunModal({
   servers,
@@ -29,17 +24,21 @@ export function BulkRunModal({
   const t = useT();
   const [command, setCommand] = useState("");
   const [opId, setOpId] = useState<string | null>(null);
+  const [startedAt, setStartedAt] = useState(() => new Date().toISOString());
   const sum = bulkSummary(servers, new Set(selectedIds));
 
   const run = useMutation({
     mutationFn: () => api.runBulk(selectedIds, command),
-    onSuccess: (r) => setOpId(r.opId),
+    onSuccess: (r) => {
+      setStartedAt(new Date().toISOString());
+      setOpId(r.opId);
+    },
   });
   const op = useQuery({
     queryKey: ["bulk", opId],
     queryFn: () => api.getBulk(opId!),
     enabled: !!opId,
-    refetchInterval: 1500,
+    refetchInterval: (q) => (q.state.data && bulkOpAsJob(q.state.data as BulkOperation, startedAt).finishedAt ? false : 1500),
   });
 
   return (
@@ -91,20 +90,25 @@ export function BulkRunModal({
           </form>
         ) : (
           <div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 14 }}>
-              {(op.data?.tasks ?? []).map((task) => (
-                <div key={task.id} style={{ border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "8px 12px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <span className="mono" style={{ fontSize: 12, flex: 1, color: "var(--c-tx2)" }}>{task.serverId.slice(0, 10)}</span>
-                    <span style={{ fontSize: 11, fontWeight: 700, color: taskColor(task.status) }}>{task.status}</span>
-                    {task.exitCode != null && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("bulk.exit", { code: task.exitCode })}</span>}
-                  </div>
-                  {task.output && (
-                    <pre className="mono" style={{ margin: "6px 0 0", fontSize: 11, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 120, overflowY: "auto" }}>{task.output}</pre>
-                  )}
-                </div>
-              ))}
-            </div>
+            {op.data ? (
+              <div style={{ marginBottom: 14 }}>
+                <ProgressRun
+                  job={bulkOpAsJob(op.data, startedAt)}
+                  nameOf={(id) => servers.find((x) => x.id === id)?.name ?? id}
+                  resultOf={(it) => {
+                    const task = op.data!.tasks.find((x) => x.serverId === it.serverId);
+                    if (!task) return null;
+                    return {
+                      text: task.status === "SKIPPED" ? t("bulk.skippedOne") : task.exitCode != null ? t("bulk.exit", { code: task.exitCode }) : task.status,
+                      tone: task.status === "DONE" && (task.exitCode ?? 0) === 0 ? "ok" : task.status === "SKIPPED" ? "muted" : "bad",
+                      detail: task.output ? task.output.slice(-600) : undefined,
+                    };
+                  }}
+                />
+              </div>
+            ) : (
+              <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 14 }}>…</div>
+            )}
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <Btn variant="ghost" onClick={onClose}>{t("bulk.close")}</Btn>
             </div>
