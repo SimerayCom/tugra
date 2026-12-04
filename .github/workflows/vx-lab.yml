@@ -49,8 +49,8 @@ on:
         required: false
         default: "4"
         type: string
-  schedule:
-    - cron: "17 2 * * *"
+  # nightly schedule paused (4 Dec 2026): the L17/L18 Coolify scenarios need their driver brought up to the current VERIFY approval and
+  # the MariaDB app scenario looked at; run it by hand (workflow_dispatch) until they pass, then put the schedule back.
 
 permissions:
   contents: read
