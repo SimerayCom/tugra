@@ -62,7 +62,7 @@ concurrency:
 jobs:
   plan:
     name: Pick lab items
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       tar: ${{ steps.pick.outputs.tar }}
       core: ${{ steps.pick.outputs.core }}
@@ -105,7 +105,7 @@ jobs:
     name: L4 tar fidelity (busybox apply)
     needs: plan
     if: needs.plan.outputs.tar == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -134,7 +134,7 @@ jobs:
     name: L0 dry-run, L1a stream, L1b interrupt and resume
     needs: plan
     if: needs.plan.outputs.core == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -180,7 +180,7 @@ jobs:
     name: L2 hub restart mid-part and mid-apply
     needs: plan
     if: needs.plan.outputs.restart == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -222,7 +222,7 @@ jobs:
     name: L6 PostgreSQL ${{ matrix.image }}
     needs: plan
     if: needs.plan.outputs.postgres == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -270,7 +270,7 @@ jobs:
     name: L7 migrator memory under the 768 MiB cap
     needs: plan
     if: needs.plan.outputs.memory == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -312,7 +312,7 @@ jobs:
     name: L8 relay seats, ${{ matrix.migrators }} migrators on ${{ matrix.seats }} seat(s)
     needs: plan
     if: needs.plan.outputs.seats == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -365,7 +365,7 @@ jobs:
     name: L3 throttled link (mechanics)
     needs: plan
     if: needs.plan.outputs.throttle == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -403,7 +403,7 @@ jobs:
     name: L9 big time-series PostgreSQL ${{ matrix.image }}
     needs: plan
     if: needs.plan.outputs.fleetpg == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -454,7 +454,7 @@ jobs:
     name: L10 MariaDB against the logical-dump cap
     needs: plan
     if: needs.plan.outputs.fleetdb == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -496,7 +496,7 @@ jobs:
     name: L11 MinIO, 12 buckets on a bind mount
     needs: plan
     if: needs.plan.outputs.fleetminio == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -540,7 +540,7 @@ jobs:
     name: L12 fleet-shaped source hosts (running uuid-named sources)
     needs: plan
     if: needs.plan.outputs.fleethosts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -582,7 +582,7 @@ jobs:
     name: L13 discovery against Coolify 4.1.2 and 4.7.5 shaped fleets
     needs: plan
     if: needs.plan.outputs.fleetcoolify == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -624,7 +624,7 @@ jobs:
     name: L14 installers and migrator under an Ubuntu 26.04 userland
     needs: plan
     if: needs.plan.outputs.ubuntu == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -666,7 +666,7 @@ jobs:
     name: L15 streamed dump lane ${{ matrix.image }}
     needs: plan
     if: needs.plan.outputs.streamdump == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -718,7 +718,7 @@ jobs:
     name: L16 PostgreSQL TLS ${{ matrix.image }}
     needs: plan
     if: needs.plan.outputs.pgtls == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -766,7 +766,7 @@ jobs:
     name: "L17 in-place takeover, fault ${{ matrix.fault }}${{ matrix.special && ' (special characters, MariaDB)' || '' }}"
     needs: plan
     if: needs.plan.outputs.inplace == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -832,7 +832,7 @@ jobs:
     name: "L17 in-place takeover after an upgrade (the previous release failed CUTOVER, Try again on this build)"
     needs: plan
     if: needs.plan.outputs.inplaceretry == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -888,7 +888,7 @@ jobs:
     name: "L18 copy to a second box ${{ matrix.image }}"
     needs: plan
     if: needs.plan.outputs.copy == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
