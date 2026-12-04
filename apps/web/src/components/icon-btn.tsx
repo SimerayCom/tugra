@@ -35,7 +35,7 @@ export function IconBtn({
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className="tg-iconbtn tg-tip"
+      className="tg-iconbtn tg-hint"
       data-danger={danger ? "" : undefined}
       style={{
         display: "inline-flex",

@@ -32,7 +32,7 @@ export function TruncatedValue({ value, max, className }: { value: string; max?:
       </span>
       <button
         type="button"
-        className="tg-tip"
+        className="tg-hint"
         aria-label={t("common.copyValue")}
         data-tip={t("common.copyValue")}
         onClick={async () => {

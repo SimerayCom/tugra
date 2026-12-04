@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, type KeyboardEvent } from "react";
+import { Info } from "lucide-react";
 
 /**
  * A one-line explanation for a label ("Seal", ...): a small "i" button whose text shows on hover and on keyboard focus
@@ -15,7 +16,7 @@ export function InfoTip({ label, text }: { label: string; text: string }) {
   return (
     <span className="tg-tip">
       <button type="button" className="tg-tip-btn" aria-label={label} aria-describedby={id} onKeyDown={onKeyDown}>
-        <span aria-hidden>i</span>
+        <Info size={12} aria-hidden />
       </button>
       <span role="tooltip" id={id} className="tg-tip-bubble">
         {text}

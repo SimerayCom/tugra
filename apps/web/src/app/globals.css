@@ -1154,7 +1154,7 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
   height: 16px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--c-bd);
+  border: 0;
   background: transparent;
   color: var(--c-tx3);
   font-size: 10px;
@@ -1236,10 +1236,10 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
 
 /* Tooltip for an icon-only control: shown on hover and on keyboard focus (a native title never shows on focus). The text is
    the control's own label (data-tip mirrors aria-label), so screen readers and sighted users read the same words. */
-.tg-tip {
+.tg-hint {
   position: relative;
 }
-.tg-tip[data-tip]::after {
+.tg-hint[data-tip]::after {
   content: attr(data-tip);
   position: absolute;
   left: 50%;
@@ -1258,13 +1258,13 @@ html[data-ui-style="3d"] .tg-btn:not(:disabled):active {
   transition: opacity 0.12s;
   z-index: 50;
 }
-.tg-tip[data-tip]:hover::after,
-.tg-tip[data-tip]:focus-visible::after {
+.tg-hint[data-tip]:hover::after,
+.tg-hint[data-tip]:focus-visible::after {
   opacity: 1;
   transition-delay: 0.25s;
 }
 @media (prefers-reduced-motion: reduce) {
-  .tg-tip[data-tip]::after {
+  .tg-hint[data-tip]::after {
     transition: none;
   }
 }
