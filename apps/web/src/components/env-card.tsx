@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { EnvRawEditor } from "./env-raw-editor";
+import { lintDotenv } from "../lib/dotenv-lint";
 import { AlertCircle, AlertTriangle, ArrowDownAZ, Check, Copy, Eye, EyeOff, FileText, Plus, SlidersHorizontal, X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
@@ -234,6 +236,8 @@ export function EnvCard({
   const bulkCount = bulkParsedRows.filter((r) => r.key.trim()).length;
   // A quote that never closes would swallow the rest of the text into ONE value: show it, never persist it.
   const bulkUnterminated = bulkParsedRows.filter((r) => r.unterminated).map((r) => r.key);
+  const bulkIssues = useMemo(() => (bulk ? lintDotenv(bulkText) : []), [bulk, bulkText]);
+  const bulkErrors = bulkIssues.filter((i) => i.severity === "error").length;
 
   const toolbar = env ? (
     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -264,22 +268,19 @@ export function EnvCard({
         <div style={{ display: "flex", justifyContent: "center", padding: "20px 0" }}><Spinner /></div>
       ) : bulk ? (
         <>
-          <textarea
-            className="mono"
-            style={{ ...envField, width: "100%", minHeight: 180, resize: "vertical" }}
-            placeholder={t("apps.bulkPlaceholder")}
-            value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
-            aria-label={t("apps.bulkEdit")}
-            spellCheck={false}
-          />
+          <EnvRawEditor value={bulkText} onChange={setBulkText} issues={bulkIssues} placeholder={t("apps.bulkPlaceholder")} label={t("apps.bulkEdit")} />
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
             <span role="status" aria-live="polite" style={{ fontSize: 12, color: bulkCount === 0 ? "var(--c-am)" : "var(--c-tx3)" }}>
               {bulkCount === 0 ? t("apps.bulkParsedEmpty") : t("apps.bulkParsed", { count: String(bulkCount) })}
             </span>
+            {bulkErrors > 0 && (
+              <span data-testid="env-bulk-errors" style={{ fontSize: 12, color: "var(--c-r)", fontWeight: 600 }}>
+                {t("apps.bulkErrors", { count: String(bulkErrors) })}
+              </span>
+            )}
             <div style={{ flex: 1 }} />
             <Btn variant="ghost" onClick={() => setBulk(false)}>{t("common.cancel")}</Btn>
-            <Btn icon={Check} onClick={applyBulk} disabled={bulkCount === 0 || bulkUnterminated.length > 0}>{t("apps.bulkApply")}</Btn>
+            <Btn icon={Check} onClick={applyBulk} disabled={bulkCount === 0 || bulkUnterminated.length > 0 || bulkErrors > 0}>{t("apps.bulkApply")}</Btn>
           </div>
           {bulkUnterminated.length > 0 && (
             <div role="alert" data-testid="env-bulk-unterminated" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>

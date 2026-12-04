@@ -1462,5 +1462,14 @@
   "buildWait_cap": "Waiting in the queue: this server runs at most {n} build(s) at once",
   "buildWait_unknown": "Waiting in the queue: another build is running and this server's free memory could not be read just now",
   "depBuildPeak": "Build memory peak",
-  "depBuildPeakValue": "{gb} GB"
+  "depBuildPeakValue": "{gb} GB",
+  "bulkErrors": "{count} errors",
+  "envLint": {
+    "no_equals": "no = sign: write KEY=value",
+    "empty_key": "the key is empty",
+    "invalid_key": "\"{key}\" is not a valid key: letters, digits, _ . - and not starting with a digit",
+    "duplicate_key": "\"{key}\" is already set above",
+    "unterminated": "the quote opened here is never closed",
+    "whitespace": "spaces around the key or at the end of the value are kept as part of it"
+  }
 }
