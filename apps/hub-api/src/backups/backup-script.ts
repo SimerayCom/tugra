@@ -24,6 +24,9 @@ import {
   type DestinationSpec,
   type S3Config,
 } from "./destination";
+import { clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
+import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
+export { gpgKeyExport } from "./gpg-key";
 
 export const BACKUP_DIR = "/etc/tugra/backups";
 
@@ -193,13 +196,8 @@ function shqInner(v: string): string {
 export const GPG_PREFLIGHT =
   `command -v gpg >/dev/null 2>&1 || { echo "TUGRA_GPG_MISSING: gpg not found on this host (install gnupg)" >&2; exit 5; }`;
 
-function gpgEncrypt(dest: DestinationSpec): string {
-  return `gpg --batch --yes --passphrase ${shq(dest.encryption.key)} --symmetric --cipher-algo AES256`;
-}
-
-function gpgDecrypt(dest: DestinationSpec): string {
-  return `gpg --batch --yes --passphrase ${shq(dest.encryption.key)} --decrypt`;
-}
+const gpgEncrypt = (_dest: DestinationSpec): string => GPG_ENCRYPT;
+const gpgDecrypt = (_dest: DestinationSpec): string => GPG_DECRYPT;
 
 /**
  * A dump or restore runs as long as data moves, however big the database: a byte-counting stage (`dd status=progress`) sits in the pipe and a
@@ -264,10 +262,11 @@ export function buildDumpUploadScript(
   // leave a truncated object at the key — the caller must treat the non-zero exit as a failure (the WAL shipper
   // does: it keeps the spool copy and re-ships, and the deterministic key means the retry overwrites it).
   // stallSec: run while data moves, stop after this many seconds without a byte (see stallWatchLines); absent keeps the script as it was
-  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number },
+  // after: lines that run once the main object is stored, handed the byte-counting stage (null without a watcher)
+  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null) => string[] },
 ): string {
   const lines = ["set -e", "set -o pipefail"];
-  if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT);
+  if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
   if (prelude) lines.push(prelude);
   const watch = opts?.stallSec ? xferFile(nsId, filename) : null;
   if (watch) lines.push(...stallWatchLines(watch, opts!.stallSec!, opts?.pollSec));
@@ -283,6 +282,7 @@ export function buildDumpUploadScript(
     lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc pipe ${target}`)}`);
     // size of the uploaded object
     lines.push(`${mcHostEnv(dest.s3)} mc stat --json ${target}`);
+    if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
   } else {
     const dir = backupDir(nsId);
     const file = backupPath(nsId, filename);
@@ -294,13 +294,16 @@ export function buildDumpUploadScript(
       lines.push(`${pipe.join(" | ")} > ${file}`);
     }
     lines.push(`stat -c %s ${file}`);
+    if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
   }
   return lines.join("\n");
 }
 
 export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec): string {
   const prelude = readinessPrelude(db.engine, dbContainerName(db), db.credentials);
-  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC });
+  // a Postgres backup takes the whole cluster: every other database and the roles go beside the main object (see pg-cluster.ts)
+  const after = db.engine === "POSTGRES" ? (xfer: string | null) => pgClusterBackupLines(db, db.id, filename, dest, xfer) : undefined;
+  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after });
 }
 
 export function buildRestoreScript(
@@ -311,6 +314,8 @@ export function buildRestoreScript(
   // same-database restore, but for a cross-database restore ("restore-to" / clone) the backup lives under the
   // SOURCE db's id while `db` is the TARGET we load into — so the two differ and the caller passes the source.
   storageDbId: string = db.id,
+  // the restore-verify drill: the source cluster the restored copy must hold the data of (Postgres)
+  opts: { verifyAgainst?: DbSpec } = {},
 ): string {
   // source → [gpg -d] → gunzip → engine restore. Source is a stored backup
   // (S3 object or local file); the pipeline + engine handling is shared.
@@ -320,7 +325,13 @@ export function buildRestoreScript(
   // so the plain path can safely run atomically (--single-transaction).
   const pgMode: PgMode = filename.includes(".dump") ? "custom" : "sql-atomic";
   const watch = xferFile(storageDbId, filename);
-  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode)].join("\n");
+  const cluster =
+    db.engine === "POSTGRES"
+      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
+      : (db.engine === "MYSQL" || db.engine === "MARIADB") && opts.verifyAgainst
+        ? mysqlCompareLines(opts.verifyAgainst, db)
+        : [];
+  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
 }
 
 /** The command that streams ONE stored object (S3 `mc cat` with creds in the MC_HOST env, or a LOCAL `cat`) to
@@ -463,6 +474,8 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
   const decoded = decodeChain(dest, sourceCmd, { gzip });
 
   const lines = ["set -e", "set -o pipefail"];
+  const key = gpgKeyExport(dest);
+  if (key) lines.push(key);
   switch (db.engine) {
     case "POSTGRES": {
       // Block until the engine accepts connections first — a restore into a freshly provisioned container
@@ -586,10 +599,14 @@ export function buildDeleteBackupScript(
   filename: string,
   dest: DestinationSpec,
 ): string {
+  // the main object and, for a Postgres cluster backup, the databases stored beside it
   if (dest.type === "S3" && dest.s3) {
-    return `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, dbId, filename)} 2>/dev/null || true`;
+    return [
+      `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, dbId, filename)} 2>/dev/null || true`,
+      `${mcHostEnv(dest.s3)} mc rm --recursive --force ${mcTarget(dest.s3, dbId, clusterDir(filename))}/ 2>/dev/null || true`,
+    ].join("\n");
   }
-  return `rm -f ${backupPath(dbId, filename)} 2>/dev/null || true`;
+  return `rm -f ${backupPath(dbId, filename)} 2>/dev/null || true\nrm -rf ${backupPath(dbId, clusterDir(filename))} 2>/dev/null || true`;
 }
 
 /**
@@ -636,7 +653,8 @@ export function buildEncryptionCheckScript(key: string): string {
   return [
     `command -v gpg >/dev/null 2>&1 || { echo TUGRA_GPG_MISSING; exit 5; }`,
     GPG_HOME_PRELUDE,
-    `[ "$(printf %s tugra-canary | gzip | gpg --batch --yes --passphrase ${shq(key)} --symmetric --cipher-algo AES256 | gpg --batch --yes --passphrase ${shq(key)} --decrypt | gunzip)" = tugra-canary ] && echo TUGRA_ENC_OK || { echo TUGRA_ENC_FAIL; exit 6; }`,
+    gpgKeyExportOf(key),
+    `[ "$(printf %s tugra-canary | gzip | gpg --batch --yes ${GPG_KEY_FD} --symmetric --cipher-algo AES256 ${GPG_KEY_IN} | gpg --batch --yes ${GPG_KEY_FD} --decrypt ${GPG_KEY_IN} | gunzip)" = tugra-canary ] && echo TUGRA_ENC_OK || { echo TUGRA_ENC_FAIL; exit 6; }`,
   ].join("\n");
 }
 

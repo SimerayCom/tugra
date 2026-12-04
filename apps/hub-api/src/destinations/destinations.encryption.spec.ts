@@ -185,7 +185,7 @@ describe("DestinationsService.testConnection — encryption check", () => {
     expect(res).toMatchObject({ ok: true, encryption: "OK" });
     expect(sendCommand).toHaveBeenCalledTimes(1);
     const script = sendCommand.mock.calls[0][1] as string;
-    expect(script).toContain(`--passphrase 'k'\\''ey'`);
+    expect(script).toContain(`export TUGRA_GPG_KEY='k'\\''ey'`);
     expect(script).not.toContain("mc ls");
     expect(JSON.stringify(res)).not.toContain("k'ey");
   });

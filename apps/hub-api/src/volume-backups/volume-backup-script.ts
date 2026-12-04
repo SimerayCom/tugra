@@ -8,6 +8,7 @@
 import { mcHostEnv, mcTarget, MC_INSTALL, type DestinationSpec } from "../backups/destination";
 import { GPG_PREFLIGHT } from "../backups/backup-script";
 import { DestinationKeyError } from "../backups/destination-key-error";
+import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport, gpgKeyExportOf } from "../backups/gpg-key";
 // Shared mc-output parser (also used by DB backups) — re-exported so existing importers keep working.
 export { parseShareUrl } from "../backups/destination";
 
@@ -42,13 +43,9 @@ export function volumeBackupPath(appId: string, volumeName: string, filename: st
   return `${volumeBackupDir(appId, volumeName)}/${filename}`;
 }
 
-function gpgEncrypt(dest: DestinationSpec): string {
-  return `gpg --batch --yes --passphrase ${shq(dest.encryption.key)} --symmetric --cipher-algo AES256`;
-}
-
-function gpgDecrypt(dest: DestinationSpec): string {
-  return `gpg --batch --yes --passphrase ${shq(dest.encryption.key)} --decrypt`;
-}
+// the passphrase reaches gpg through fd 3 from the script's own export, never as an argument (see backups/gpg-key.ts)
+const gpgEncrypt = (_dest: DestinationSpec): string => GPG_ENCRYPT;
+const gpgDecrypt = (_dest: DestinationSpec): string => GPG_DECRYPT;
 
 export function buildVolumeBackupScript(
   appId: string,
@@ -58,7 +55,7 @@ export function buildVolumeBackupScript(
   dest: DestinationSpec,
 ): string {
   const lines = ["set -e", "set -o pipefail"];
-  if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT);
+  if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
   const pipe = [`docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, "gzip"];
   if (dest.encryption.enabled) pipe.push(gpgEncrypt(dest));
 
@@ -205,7 +202,7 @@ export function buildVolumeRestoreScript(
   return [
     "set -e",
     "set -o pipefail",
-    ...(encrypted ? [GPG_PREFLIGHT] : []),
+    ...(encrypted ? [GPG_PREFLIGHT, gpgKeyExportOf(dest.encryption.key)] : []),
     "TMP=$(mktemp)",
     `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
     `${decode.join(" | ")} > "$TMP"`,
@@ -243,6 +240,7 @@ export function buildVolumeImportScript(
   const lines = [
     "set -e",
     "set -o pipefail",
+    ...(opts.encrypted ? [gpgKeyExportOf(opts.key)] : []),
     "TMP=$(mktemp)",
     `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
     `${decode.join(" | ")} > "$TMP"`,

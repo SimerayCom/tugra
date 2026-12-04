@@ -102,7 +102,7 @@ describe("wal-ship-script", () => {
       expect(s).toContain("mc pipe tdest/bk/tugra/db1/wal/000000010000000000000003.gz.gpg");
       // gpg rides inside the shq'd `bash -o pipefail -c '…'` so its single-quoted passphrase is escaped; assert
       // the unquoted flags and that the passphrase value is present (quote-escaped) rather than a literal form.
-      expect(s).toContain("gpg --batch --yes --passphrase");
+      expect(s).toContain("gpg --batch --yes --passphrase-fd 3");
       expect(s).toContain("--symmetric --cipher-algo AES256");
       expect(s).toContain("secretpass");
       expect(s).toContain("MC_HOST_tdest=");

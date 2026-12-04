@@ -1,5 +1,6 @@
 import { buildDumpUploadScript, decodeChain, storedObjectSourceCmd } from "../backups/backup-script";
 import type { DestinationSpec } from "../backups/destination";
+import { gpgKeyExport } from "../backups/gpg-key";
 
 /**
  * "Retire from Coolify" for a server Tugra has taken over (Coolify hub takeover, lane G): the scripts that run on the COOLIFY HOST.
@@ -113,6 +114,7 @@ export function buildRetireBackupScript(stamp: string, nsId: string, dest: Desti
     "set -e",
     "set -o pipefail",
     "umask 077",
+    ...(gpgKeyExport(dest) ? [gpgKeyExport(dest)!] : []),
     `mkdir -p ${dir}`,
     `docker exec ${COOLIFY_DB} pg_dump -U coolify -d coolify -Fc > ${dir}/coolify-db.dump`,
     // the SSH keys Coolify holds and its own .env (APP_KEY): the two things a restored Coolify cannot do without

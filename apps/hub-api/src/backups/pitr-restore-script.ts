@@ -25,6 +25,7 @@ import { backupDir, decodeChain, storedObjectSourceCmd } from "./backup-script";
 import { baseNs } from "./base-backup-script";
 import { isShippableWalName, walNs, walObjectName } from "./wal-ship-script";
 import { MC_INSTALL, mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
+import { gpgKeyExport } from "./gpg-key";
 
 function shq(v: string): string {
   return `'${v.replaceAll("'", "'\\''")}'`;
@@ -276,6 +277,8 @@ export function buildWalStageScript(srcId: string, newId: string, names: Readonl
   const dir = walRestoreHostDir(newId);
   const lines: string[] = [];
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
+  const key = gpgKeyExport(dest);
+  if (key) lines.push(key);
   for (const name of names) {
     if (!isShippableWalName(name)) throw new Error(`refusing to stage an invalid WAL name: ${name}`);
     const out = `${dir}/${name}`;
@@ -350,6 +353,8 @@ export function buildPitrSeedScript(
     `echo "TUGRA_PITR_SEED ok pgver=$PGV start=${expectedStartSeg}"`,
   ].join("; ");
   const lines: string[] = ["set -e", "set -o pipefail"];
+  const key = gpgKeyExport(dest);
+  if (key) lines.push(key);
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
   lines.push(
     `VOL=${shq(vol)}`,

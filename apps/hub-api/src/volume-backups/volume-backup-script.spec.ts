@@ -23,7 +23,7 @@ describe("volume-backup-script — encryption, suffix-driven restore, atomic loc
   it("encrypted backup: gpg preflight is the first guard (after set -e/pipefail) and the key is shq-safe", () => {
     const s = buildVolumeBackupScript("a1", "data", "v", "t.tar.gz.gpg", { type: "LOCAL", encryption: { enabled: true, key: "k'ey" } });
     expect(s.split("\n").slice(0, 3)).toEqual(["set -e", "set -o pipefail", expect.stringContaining("TUGRA_GPG_MISSING")]);
-    expect(s).toContain(`--passphrase 'k'\\''ey'`);
+    expect(s).toContain(`export TUGRA_GPG_KEY='k'\\''ey'`);
   });
 
   it("unencrypted LOCAL / S3 backup scripts stay byte-identical (no preflight, direct write)", () => {
@@ -97,7 +97,7 @@ describe("volume-backup-script", () => {
     const fn = volumeBackupFilename("20260101", ENC);
     expect(fn).toBe("20260101.tar.gz.gpg");
     const s = buildVolumeBackupScript("a1", "data", "v", fn, ENC);
-    expect(s).toContain("gpg --batch --yes --passphrase 'pass' --symmetric --cipher-algo AES256");
+    expect(s).toContain("gpg --batch --yes --passphrase-fd 3 --symmetric --cipher-algo AES256 3<<<\"${TUGRA_GPG_KEY:?the backup passphrase is not set}\"");
   });
 
   it("restore validates the tar + snapshots for rollback BEFORE wiping, and marks success (corrupt archive never destroys data)", () => {
@@ -163,7 +163,7 @@ describe("volume-backup-script", () => {
 
     it("adds a gpg -d stage (passphrase quoted) when encrypted", () => {
       const s = buildVolumeImportScript("v", "https://x/d.tar.gz.gpg", "r", { encrypted: true, key: "pass", gzip: true });
-      expect(s).toContain("gpg --batch --yes --passphrase 'pass' --decrypt");
+      expect(s).toContain("gpg --batch --yes --passphrase-fd 3 --decrypt 3<<<\"${TUGRA_GPG_KEY:?the backup passphrase is not set}\"");
       // decode order: fetch → decrypt → gunzip
       expect(s.indexOf("curl")).toBeLessThan(s.indexOf("gpg"));
       expect(s.indexOf("gpg")).toBeLessThan(s.indexOf("gunzip"));
@@ -266,9 +266,10 @@ describe("restore/import scripts — byte-for-byte goldens (default input mode)"
       [
         "set -e",
         "set -o pipefail",
+        "export TUGRA_GPG_KEY='k3y'",
         "TMP=$(mktemp)",
         `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
-        `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/d.tgz' | gpg --batch --yes --passphrase 'k3y' --decrypt | head -c 1001 > "$TMP"`,
+        `curl -fsSL --proto '=https,http' --proto-redir '=https,http' --max-redirs 5 'https://x.example/d.tgz' | gpg --batch --yes --passphrase-fd 3 --decrypt 3<<<"\${TUGRA_GPG_KEY:?the backup passphrase is not set}" | head -c 1001 > "$TMP"`,
         `if [ "$(wc -c < "$TMP")" -gt 1000 ]; then echo "decoded volume exceeds the 1000-byte cap" >&2; exit 1; fi`,
         ...wipeTail("rid3", "tugra_appv_app1_data", "--no-same-owner "),
       ].join("\n"),

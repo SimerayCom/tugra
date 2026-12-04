@@ -177,7 +177,8 @@ describe("pitr-restore-script — prepare / stage", () => {
     expect(s.indexOf("command -v mc")).toBe(0);
     expect(s).toContain("if [ -s '/etc/tugra/wal-restore/new1/000000010000000000000002' ]; then echo \"TUGRA_WAL_STAGED 000000010000000000000002\"; else");
     expect(s).toContain("mc cat tdest/bk/tugra/db1/wal/000000010000000000000002.gz.gpg");
-    expect(s).toContain("--decrypt | gunzip > '/etc/tugra/wal-restore/new1/000000010000000000000002.part'");
+    expect(s).toContain(`--decrypt 3<<<"\${TUGRA_GPG_KEY:?the backup passphrase is not set}" | gunzip > '/etc/tugra/wal-restore/new1/000000010000000000000002.part'`);
+    expect(s).toContain(`export TUGRA_GPG_KEY=`);
     expect(s).toContain("( set -e; set -o pipefail;");
     expect(s).not.toContain("if ( "); // never an if-condition subshell
     expect(s).toMatch(/TUGRA_WAL_STAGE_FAIL 000000010000000000000002"; exit 1/);

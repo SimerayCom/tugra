@@ -99,7 +99,7 @@ describe("backup-script", () => {
       const s = buildBackupScript(spec("POSTGRES"), "t.dump.gz.gpg", s3Encrypted);
       // pipeline is wrapped in `sh -c '...'`, so inner quotes are escaped — just
       // assert the gpg symmetric AES-256 step and the passphrase are present.
-      expect(s).toContain("gpg --batch --yes --passphrase");
+      expect(s).toContain("gpg --batch --yes --passphrase-fd 3");
       expect(s).toContain("--symmetric --cipher-algo AES256");
       expect(s).toContain("mc pipe");
     });
@@ -175,14 +175,18 @@ describe("backup-script", () => {
       expect(s).toContain("cat /etc/tugra/backups/db1/t.dump.gz");
       expect(s).toContain("gunzip");
       expect(s).toContain("pg_restore --no-owner --clean --if-exists --single-transaction -U 'tugra' -d 'appdb'");
-      expect(s).not.toContain("ON_ERROR_STOP"); // custom format loads via pg_restore, never a psql data-load (the readiness SELECT 1 poll aside)
+      // custom format loads via pg_restore, never a psql data-load (the readiness SELECT 1 poll aside); the cluster's other databases follow
+      const main = s.split("\n").find((l) => l.includes("t.dump.gz |"))!;
+      expect(main).not.toContain("ON_ERROR_STOP");
+      expect(s).toContain("/etc/tugra/backups/db1/t.dump.gz.d");
     });
 
     it("legacy plain .sql backups still restore via psql, now atomic + fail-loud (back-compat)", () => {
       const s = buildRestoreScript(spec("POSTGRES"), "t.sql.gz", LOCAL_DEST);
       expect(s).toContain("cat /etc/tugra/backups/db1/t.sql.gz");
       expect(s).toContain("psql -v ON_ERROR_STOP=1 --single-transaction -U 'tugra' -d 'appdb'");
-      expect(s).not.toContain("pg_restore");
+      const main = s.split("\n").find((l) => l.includes("t.sql.gz |"))!;
+      expect(main).not.toContain("pg_restore");
     });
 
     it("S3 + encrypted custom restore: mc cat | gpg -d | gunzip | pg_restore", () => {
@@ -521,9 +525,9 @@ describe("GPG preflight + encryption check", () => {
   it("a key containing a single quote is shq-safe in the dump and the encryption check", () => {
     const dest: DestinationSpec = { type: "LOCAL", encryption: { enabled: true, key: "a'b; rm -rf /" } };
     const s = buildDumpUploadScript("DUMP", "db1", "f.gz.gpg", dest);
-    expect(s).toContain(`--passphrase 'a'\\''b; rm -rf /'`);
+    expect(s).toContain(`export TUGRA_GPG_KEY='a'\\''b; rm -rf /'`);
     const chk = buildEncryptionCheckScript("a'b; rm -rf /");
-    expect(chk).toContain(`--passphrase 'a'\\''b; rm -rf /'`);
+    expect(chk).toContain(`export TUGRA_GPG_KEY='a'\\''b; rm -rf /'`);
     expect(chk).toContain("TUGRA_ENC_OK");
     expect(chk).toContain("exit 5");
     expect(chk).toContain("exit 6");
@@ -537,7 +541,8 @@ describe("GPG preflight + encryption check", () => {
       [
         `command -v gpg >/dev/null 2>&1 || { echo TUGRA_GPG_MISSING; exit 5; }`,
         GPG_HOME_PRELUDE,
-        `[ "$(printf %s tugra-canary | gzip | gpg --batch --yes --passphrase 'k' --symmetric --cipher-algo AES256 | gpg --batch --yes --passphrase 'k' --decrypt | gunzip)" = tugra-canary ] && echo TUGRA_ENC_OK || { echo TUGRA_ENC_FAIL; exit 6; }`,
+        `export TUGRA_GPG_KEY='k'`,
+        `[ "$(printf %s tugra-canary | gzip | gpg --batch --yes --passphrase-fd 3 --symmetric --cipher-algo AES256 3<<<"\${TUGRA_GPG_KEY:?the backup passphrase is not set}" | gpg --batch --yes --passphrase-fd 3 --decrypt 3<<<"\${TUGRA_GPG_KEY:?the backup passphrase is not set}" | gunzip)" = tugra-canary ] && echo TUGRA_ENC_OK || { echo TUGRA_ENC_FAIL; exit 6; }`,
       ].join("\n"),
     );
   });

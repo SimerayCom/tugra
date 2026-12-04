@@ -77,7 +77,7 @@ describe("VolumeBackupsService.importFromUrl", () => {
     const t = make();
     await t.service.importFromUrl("u1", "a1", { ...input, encrypted: true, encryptionKey: "pass", url: "https://x/e.gpg" });
     const cmd = (t.agentWs.sendCommand as jest.Mock).mock.calls[0][1];
-    expect(cmd).toContain("gpg --batch --yes --passphrase 'pass' --decrypt");
+    expect(cmd).toContain("gpg --batch --yes --passphrase-fd 3 --decrypt 3<<<\"${TUGRA_GPG_KEY:?the backup passphrase is not set}\"");
   });
 
   it("throws (no false success) when the agent import command exits non-zero", async () => {

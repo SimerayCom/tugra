@@ -10,6 +10,7 @@
 import { createHmac } from "node:crypto";
 import { GPG_PREFLIGHT, buildDumpUploadScript, decodeChain, storedObjectSourceCmd } from "../backups/backup-script";
 import { MC_INSTALL, type DestinationSpec } from "../backups/destination";
+import { gpgKeyExport } from "../backups/gpg-key";
 
 /** Storage namespace (S3 object prefix / local subdir) for hub backups → /etc/tugra/backups/hub/. */
 export const HUB_NS = "hub";
@@ -88,6 +89,8 @@ export function buildHubDrillScript(target: { project: string }, filename: strin
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(target.project)) throw new Error("invalid compose project name");
   const decode = decodeChain(dest, storedObjectSourceCmd(dest, HUB_NS, filename), { gzip: true });
   const lines = ["set -e", "set -o pipefail", GPG_PREFLIGHT];
+  const key = gpgKeyExport(dest);
+  if (key) lines.push(key);
   if (dest.type === "S3" && dest.s3) lines.push(MC_INSTALL);
   lines.push(
     `SRC=$(docker ps -q --filter label=com.docker.compose.project=${target.project} --filter label=com.docker.compose.service=postgres | head -n1)`,

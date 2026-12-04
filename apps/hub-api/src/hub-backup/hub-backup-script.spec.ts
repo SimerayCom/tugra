@@ -70,7 +70,7 @@ describe("buildHubBackupScript", () => {
     expect(s).toContain("TUGRA_GPG_MISSING"); // the hub backup is always encrypted -> gpg preflight is the first guard
     expect(s.indexOf("TUGRA_GPG_MISSING")).toBeLessThan(s.indexOf("exit 3"));
     expect(s).toContain("exit 3"); // prelude runs next
-    expect(s).toContain("gzip | gpg --batch --yes --passphrase 'pp' --symmetric --cipher-algo AES256");
+    expect(s).toContain("gzip | gpg --batch --yes --passphrase-fd 3 --symmetric --cipher-algo AES256 3<<<\"${TUGRA_GPG_KEY:?the backup passphrase is not set}\"");
     expect(s).toContain(`/etc/tugra/backups/hub/${filename}`);
     expect(s).toContain(`stat -c %s /etc/tugra/backups/hub/${filename}`);
   });

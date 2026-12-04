@@ -156,7 +156,8 @@ export class BackupRunnerService {
             // Row HOMED ON SOURCE (survives teardown); same server, so sendCommand(src.serverId) reaches the
             // throwaway container, while the restore pipeline targets the throwaway's own spec.
             db: src,
-            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId),
+            // the drill also compares the copy with the source cluster, so an empty dump cannot pass (see pg-cluster.ts)
+            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { verifyAgainst: this.toSpec(src) }),
             kind: RestoreKind.VERIFY,
             createdBy,
             backupId: backup.id,
@@ -419,6 +420,9 @@ export class BackupRunnerService {
  */
 export function parseSize(output: string): bigint | null {
   const text = output.trim();
+  // a cluster backup reports its main object and everything stored beside it as one total
+  const total = text.match(/^TUGRA_BACKUP_SIZE (\d+)$/m);
+  if (total) return BigInt(total[1]);
   const m = text.match(/"size"\s*:\s*(\d+)/);
   if (m) return BigInt(m[1]);
   const last = text.split(/\s+/).filter(Boolean).pop();
