@@ -33,6 +33,14 @@ export function PatchBulkModal({
   const confirm = useConfirm();
   // Default: leave the container engine out, so no app on any selected server restarts. Unticking it is confirmed.
   const [keepApps, setKeepApps] = useState(true);
+  // the scope the last apply ran with, kept with the job so the summary can say what was left out on purpose
+  const [appliedScope, setAppliedScope] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem("tugra.fleetJob.patch-apply.scope");
+    } catch {
+      return null;
+    }
+  });
   const checkJob = useFleetJob<FleetPatchCheckRow>("patch-check");
   const applyJob = useFleetJob<FleetPatchApplyRow>("patch-apply");
 
@@ -40,6 +48,13 @@ export function PatchBulkModal({
   const startApply = useMutation({
     mutationFn: () => api.startUpgradeAllJob(selectedIds, keepApps ? "except-engine" : "all"),
     onSuccess: (j) => {
+      const scope = keepApps ? "except-engine" : "all";
+      try {
+        window.localStorage.setItem("tugra.fleetJob.patch-apply.scope", scope);
+      } catch {
+        /* ignore */
+      }
+      setAppliedScope(scope);
       applyJob.begin(j);
       void qc.invalidateQueries({ queryKey: ["servers"] });
     },
@@ -112,6 +127,9 @@ export function PatchBulkModal({
               ) : null
             }
           />
+          {apply.finishedAt && apply.kind === "patch-apply" && appliedScope === "except-engine" && (
+            <div role="note" data-testid="patch-engine-left" style={{ fontSize: 12, color: "var(--c-am)", margin: "10px 0 0" }}>{t("bulk.patchEngineLeft")}</div>
+          )}
           <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "10px 0 0" }}>{t("progressRun.keepsRunning")}</p>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
             {apply.finishedAt && <Btn variant="ghost" onClick={() => { applyJob.forget(); checkJob.forget(); }}>{t("progressRun.newRun")}</Btn>}

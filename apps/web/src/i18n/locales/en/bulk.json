@@ -65,5 +65,6 @@
   "agentHeld": "Held: work is running",
   "agentForceNotPermitted": "Held: only a team owner or admin can update through running work",
   "agentHeldResult": "{n} held while work runs on the server.",
-  "agentUpdateHeldAnyway": "Update held servers anyway"
+  "agentUpdateHeldAnyway": "Update held servers anyway",
+  "patchEngineLeft": "The container engine (Docker) was left out on purpose, so no app restarted; its updates are still pending. To install them, untick “Keep apps running” and apply again: Docker restarts and every app on those servers restarts with it."
 }

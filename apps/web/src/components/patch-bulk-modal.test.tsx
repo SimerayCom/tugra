@@ -35,7 +35,7 @@ describe("PatchBulkModal", () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Apply updates" }));
-    await waitFor(() => expect(screen.getByRole("note")).toHaveTextContent("Reboots are never automatic"));
+    expect(await screen.findByText(/Reboots are never automatic/)).toBeInTheDocument();
   });
 
   const servers = [{ id: "s1", name: "box", teamId: "t1", canWrite: true }] as unknown as ServerView[];
@@ -113,5 +113,12 @@ describe("PatchBulkModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apply updates" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("could not reach the hub");
     expect(screen.queryByText(/524/)).toBeNull();
+  });
+
+  it("after a keep-apps apply, says the engine was left out on purpose and how to install it", async () => {
+    mockApplyJob({ serverId: "s1", online: true, exitCode: 0 });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Apply updates" }));
+    expect(await screen.findByTestId("patch-engine-left")).toHaveTextContent("left out on purpose");
   });
 });
