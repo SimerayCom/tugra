@@ -17,6 +17,7 @@ import {
 import {
   backupFilename,
   buildBackupScript,
+  buildBackupSizeScript,
   buildDeleteBackupScript,
   buildRestoreScript,
   gpgMissingTail,
@@ -302,6 +303,13 @@ export class BackupRunnerService {
       exitCode = r.exitCode;
       if (!succeeded) errorText = r.output;
       sizeBytes = succeeded ? parseSize(r.output) : null;
+      // a long run's output is cut at the agent's limit and may lose its size line: measure the stored backup instead
+      if (succeeded && sizeBytes === null) {
+        sizeBytes = await this.agentWs
+          .sendCommand(db.serverId, buildBackupSizeScript(db.id, filename, dest), "backup", 120_000)
+          .then((m) => (m.exitCode === 0 ? parseSize(m.output) : null))
+          .catch(() => null);
+      }
       const completedAt = new Date();
       await this.prisma.backup.update({
         where: { id: backup.id },

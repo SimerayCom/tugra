@@ -612,6 +612,8 @@ export interface CompletenessRow {
   notCarried?: string[];
   /** Items the owner chose not to carry (only a notification channel can be): counted as settled, shown apart. */
   waived?: string[];
+  /** Coolify services that mount the Docker socket: Tugra never takes one over, and its container keeps running as it is. Settled, shown apart. */
+  socketKept?: string[];
 }
 
 /** The checklist items an owner may leave out on purpose: a notification channel kind (`notification:email`). Data never can be. */

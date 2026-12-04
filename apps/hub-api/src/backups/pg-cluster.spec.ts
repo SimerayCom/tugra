@@ -133,3 +133,14 @@ describe("the MySQL / MariaDB drill flags a schema the backup does not carry", (
     expect(r.stderr).toContain("TUGRA_VERIFY_MISMATCH shop: 12 tables on the server are not in the backup");
   });
 });
+
+describe("measuring a stored backup again", () => {
+  it("adds the main object and what is stored beside it, and prints one total the runner reads", async () => {
+    const { buildBackupSizeScript } = await import("./backup-script");
+    const s = buildBackupSizeScript("db1", "t.dump.gz.gpg", s3);
+    expect(s).toContain("mc stat --json tdest/bk/tugra/db1/t.dump.gz.gpg");
+    expect(s).toContain("mc ls --json --recursive tdest/bk/tugra/db1/t.dump.gz.gpg.d/");
+    expect(s).toContain("TUGRA_BACKUP_SIZE");
+    expect(parseSize("TUGRA_BACKUP_SIZE 4500000000\n")).toBe(4500000000n);
+  });
+});

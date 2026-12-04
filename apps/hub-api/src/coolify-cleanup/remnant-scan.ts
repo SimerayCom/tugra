@@ -284,3 +284,17 @@ export function volumesUsedByTugra(scan: Pick<ScanResult, "mounts">): string[] {
   }
   return [...out].sort();
 }
+
+/**
+ * The Coolify services (by uuid) one of whose containers mounts the Docker socket. Coolify names a service container `<member>-<uuid>`.
+ * Read from the scan's mount lines only.
+ */
+export function servicesMountingDockerSocket(scan: Pick<ScanResult, "mounts">, serviceUuids: readonly string[]): string[] {
+  const socket = (src: string) => /(^|\/)(var\/)?run\/docker\.sock$/.test(src);
+  const out = new Set<string>();
+  for (const m of scan.mounts) {
+    if (m.container.startsWith("volume:") || !m.sources.some(socket)) continue;
+    for (const uuid of serviceUuids) if (uuid && (m.container.endsWith(`-${uuid}`) || m.container.endsWith(`_${uuid}`) || m.container === uuid)) out.add(uuid);
+  }
+  return [...out].sort();
+}

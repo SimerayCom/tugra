@@ -24,7 +24,7 @@ import {
   type DestinationSpec,
   type S3Config,
 } from "./destination";
-import { clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
+import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
 
@@ -702,4 +702,9 @@ export function scrubRunOutput(output: string, secrets: ReadonlyArray<string | n
       "$1$2<redacted>",
     );
   return scrubRestoreOutput(out);
+}
+
+/** Measure a stored backup again (its main object and what is stored beside it): for a run whose own output was too long to carry its size line. */
+export function buildBackupSizeScript(nsId: string, filename: string, dest: DestinationSpec): string {
+  return [...(dest.type === "S3" && dest.s3 ? [MC_INSTALL] : []), ...backupSizeLines(nsId, filename, dest)].join("\n");
 }

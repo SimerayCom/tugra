@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildScanScript, classifyScan, containerBelongsTo, listHash, parseHumanSize, parseScan, ScanError, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
+import { buildScanScript, classifyScan, containerBelongsTo, listHash, parseHumanSize, parseScan, ScanError, servicesMountingDockerSocket, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
 
 const UUID = "abcd1234efgh5678ijkl9012";
 const scan = (over: Partial<ScanResult> = {}): ScanResult => ({ volumes: [], containers: [], networks: [], images: [], mounts: [], dirs: [], ...over });
@@ -327,5 +327,16 @@ describe("volumesUsedByTugra", () => {
       ],
     });
     expect(used).toEqual(["abc_uploads", "jc04-dosekit-data", "tugra_appv_app1_app-data"]);
+  });
+});
+
+describe("servicesMountingDockerSocket", () => {
+  it("names the Coolify services one of whose containers mounts the Docker socket", () => {
+    const mounts = [
+      { container: "beszel-agent-q0ww", sources: ["/var/run/docker.sock", "/var/lib/docker/volumes/q0ww_data/_data"] },
+      { container: "meilisearch-uks0", sources: ["/var/lib/docker/volumes/uks0_meili/_data"] },
+      { container: "tugra_x", sources: ["/run/docker.sock"] },
+    ];
+    expect(servicesMountingDockerSocket({ mounts }, ["q0ww", "uks0"])).toEqual(["q0ww"]);
   });
 });

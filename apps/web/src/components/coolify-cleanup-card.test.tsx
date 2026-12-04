@@ -244,4 +244,10 @@ describe("what the hub would refuse is said before the check", () => {
     await waitFor(() => expect(check).toHaveBeenCalledWith("s1", ["notification:email"]));
     expect(await screen.findByText("Left out on purpose: email")).toBeTruthy();
   });
+
+  it("a service kept for its Docker socket is shown as kept, not missing", async () => {
+    vi.spyOn(api, "coolifyCleanupLatest").mockResolvedValue(view({ completeness: [{ kind: "service", coolify: 0, tugra: 0, missing: [], socketKept: ["beszel-agent"] } as never] }));
+    show();
+    expect(await screen.findByText("Tugra does not take over the Docker socket; the container keeps running as is: beszel-agent")).toBeTruthy();
+  });
 });

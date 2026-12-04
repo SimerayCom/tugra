@@ -67,9 +67,7 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       `  ${env} bash -o pipefail -c ${shq(`${dump} | mc --quiet pipe ${dir}/"$__d"${dumpSuffix(dest)}`)}`,
       `done`,
       `${env} bash -o pipefail -c ${shq(`${globals} | mc --quiet pipe ${dir}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`)}`,
-      `__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+')`,
-      `__rest=$(${env} mc ls --json --recursive ${dir}/ | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' | awk '{s+=$1} END {print s+0}')`,
-      `echo "TUGRA_BACKUP_SIZE $(( \${__main:-0} + \${__rest:-0} ))"`,
+      ...backupSizeLines(nsId, filename, dest),
     );
   } else {
     const main = `/etc/tugra/backups/${nsId}/${filename}`;
@@ -81,7 +79,7 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       `  ${dump} > ${shq(dir)}/"$__d"${dumpSuffix(dest)}`,
       `done`,
       `${globals} > ${shq(dir)}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`,
-      `echo "TUGRA_BACKUP_SIZE $(( $(stat -c %s ${shq(main)}) + $(find ${shq(dir)} -type f -printf '%s\\n' | awk '{s+=$1} END {print s+0}') ))"`,
+      ...backupSizeLines(nsId, filename, dest),
     );
   }
   return lines;
@@ -165,4 +163,26 @@ export function mysqlCompareLines(source: DbSpec, copy: DbSpec): string[] {
     `echo "TUGRA_VERIFY source:"; echo "$__src"; echo "TUGRA_VERIFY copy:"; echo "$__dst"`,
     `printf '%s\\n' "$__dst" | TUGRA_SRC="$__src" awk -v main=${shq(source.credentials.database)} 'BEGIN { n = split(ENVIRON["TUGRA_SRC"], L, "\\n"); for (i = 1; i <= n; i++) { split(L[i], f, " "); if (f[1] != "") { st[f[1]] = f[2]; sr[f[1]] = f[3] } } } { dt[$1] = $2; dr[$1] = $3 } END { bad = 0; for (d in st) { if (d != main) { if (st[d] > 0) { print "TUGRA_VERIFY_MISMATCH " d ": " st[d] " tables on the server are not in the backup" > "/dev/stderr"; bad = 1 } continue } t = dt[d] + 0; r = dr[d] + 0; if (st[d] > 0 && (t * 10 < st[d] * 9 || (sr[d] >= 1000 && r * 2 < sr[d]))) { print "TUGRA_VERIFY_MISMATCH " d ": source " st[d] " tables / " sr[d] " rows, copy " t " / " r > "/dev/stderr"; bad = 1 } } exit bad }'`,
   ].filter(() => main.length > 0);
+}
+
+/**
+ * Lines that print `TUGRA_BACKUP_SIZE <bytes>`: a backup's main object and everything stored beside it (`<file>.d/`, none for most engines).
+ * Read-only; a missing folder counts as nothing.
+ */
+export function backupSizeLines(nsId: string, filename: string, dest: DestinationSpec): string[] {
+  if (dest.type === "S3" && dest.s3) {
+    const env = mcHostEnv(dest.s3);
+    const dir = mcTarget(dest.s3, nsId, clusterDir(filename));
+    return [
+      `__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+')`,
+      `__rest=$(${env} mc ls --json --recursive ${dir}/ 2>/dev/null | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' | awk '{s+=$1} END {print s+0}')`,
+      `echo "TUGRA_BACKUP_SIZE $(( \${__main:-0} + \${__rest:-0} ))"`,
+    ];
+  }
+  const main = `/etc/tugra/backups/${nsId}/${filename}`;
+  return [
+    `__main=$(stat -c %s ${shq(main)} 2>/dev/null || echo 0)`,
+    `__rest=$(find ${shq(`${main}.d`)} -type f -printf '%s\\n' 2>/dev/null | awk '{s+=$1} END {print s+0}')`,
+    `echo "TUGRA_BACKUP_SIZE $(( \${__main:-0} + \${__rest:-0} ))"`,
+  ];
 }

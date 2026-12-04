@@ -80,6 +80,17 @@ describe("compareCompleteness", () => {
     expect(compareCompleteness(side(), tugra({ applications: [tapp({ envKeys: 9 })] })).complete).toBe(true);
   });
 
+  it("a service that mounts the Docker socket is kept running, not missing: shown apart, and its volumes and variables do not count", () => {
+    const svc = { ref: "us1", uuid: "us1", name: "beszel-agent", envKeys: 2, volumes: ["us1_beszel-agent-data"], running: true };
+    const c = side({ services: [svc] as never });
+    expect(compareCompleteness(c, tugra()).complete).toBe(false);
+    const kept = compareCompleteness(c, tugra({ socketServices: ["us1"] }));
+    expect(row(kept, "service")).toMatchObject({ missing: [], socketKept: ["beszel-agent"] });
+    expect(row(kept, "volume").missing).toEqual([]);
+    expect(row(kept, "env_keys").missing).toEqual([]);
+    expect(kept.complete).toBe(true);
+  });
+
   it("notifications: a channel left out on purpose is settled and shown apart; one not named stays missing", () => {
     const coolify = side({ notifications: ["email", "telegram"] });
     const t = tugra({ notificationTypes: ["telegram"] });
