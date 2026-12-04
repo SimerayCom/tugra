@@ -1181,8 +1181,8 @@ describe("deploy-script", () => {
       // the PATH is set before the tool is looked up
       expect(s2.indexOf('export PATH="/etc/tugra/bin')).toBeLessThan(s2.indexOf("command -v"));
     }
-    expect(buildRunScript({ ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "RAILPACK" }, "v1")).toContain("RAILPACK_BIN_DIR=/etc/tugra/bin sh");
-    expect(buildRunScript({ ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "NIXPACKS" }, "v1")).toContain("NIXPACKS_BIN_DIR=/etc/tugra/bin bash");
+    expect(buildRunScript({ ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "RAILPACK" }, "v1")).toContain("RAILPACK_BIN_DIR=/etc/tugra/bin sh -s -- --bin-dir /etc/tugra/bin --yes");
+    expect(buildRunScript({ ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "NIXPACKS" }, "v1")).toContain("NIXPACKS_BIN_DIR=/etc/tugra/bin bash -s -- --bin-dir /etc/tugra/bin --yes"); // the installer ignores NIXPACKS_BIN_DIR under set -u: the flag sets it
     expect(buildRunScript({ ...base, source: "GIT", gitUrl: "https://x/y.git", buildType: "HEROKU" }, "v1")).toContain("tar -C /etc/tugra/bin -xz pack");
   });
 

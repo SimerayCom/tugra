@@ -1294,7 +1294,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       steps.push(...secretsIgnoredNote);
       steps.push(
         ...BUILDER_TOOLS_PATH,
-        `command -v railpack >/dev/null 2>&1 || curl -sSL https://railpack.com/install.sh | RAILPACK_BIN_DIR=${BUILDER_TOOLS_DIR} sh`,
+        `command -v railpack >/dev/null 2>&1 || curl -sSL https://railpack.com/install.sh | RAILPACK_BIN_DIR=${BUILDER_TOOLS_DIR} sh -s -- --bin-dir ${BUILDER_TOOLS_DIR} --yes`,
         `railpack build ${base} --name ${tag}${buildEnvFlagsC}`,
       );
     } else if (app.buildType === "HEROKU") {
@@ -1331,7 +1331,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       const nixEnv = nixpacksCmdEnv ? `${buildEnvFlagsC} ${nixpacksCmdEnv}` : buildEnvFlagsC;
       steps.push(
         ...BUILDER_TOOLS_PATH,
-        `command -v nixpacks >/dev/null 2>&1 || curl -sSL https://nixpacks.com/install.sh | NIXPACKS_BIN_DIR=${BUILDER_TOOLS_DIR} bash`,
+        `command -v nixpacks >/dev/null 2>&1 || curl -sSL https://nixpacks.com/install.sh | NIXPACKS_BIN_DIR=${BUILDER_TOOLS_DIR} bash -s -- --bin-dir ${BUILDER_TOOLS_DIR} --yes`,
         `nixpacks plan -f json${nixEnv} ${base} > ${plan}`,
         "if command -v jq >/dev/null 2>&1; then",
         `  jq '.phases.setup.aptPkgs = ((.phases.setup.aptPkgs // []) + ["curl","wget"] | unique)' ${plan} > ${plan}.tmp && mv ${plan}.tmp ${plan}`,
