@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A long image reference no longer spills over the app overview.** The source of an app is shortened in the middle (name and the end of its digest stay), the full value is in the tooltip, and a copy button sits beside it; the line under the app name does the same.
 ## [0.1.0-beta.83] - 2026-12-04
 
 - **A slow page no longer takes a site down.** After a rolling deploy the live container keeps the proxy's load-balancer check; it now waits 15 seconds instead of 5, so a page that renders slowly is not marked down and answered with 503. An app with no HTTP health check no longer gets this check at all.

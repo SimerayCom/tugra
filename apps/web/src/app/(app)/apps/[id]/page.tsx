@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { TruncatedValue } from "../../../../components/truncated-value";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
@@ -466,8 +467,8 @@ export default function AppDetailPage() {
         }
       >
         <p className="mono" style={{ color: "var(--c-tx3)", fontSize: 13, margin: 0, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span>
-            {appSourceSummary(appData)}
+          <span style={{ display: "inline-flex", alignItems: "center", minWidth: 0, maxWidth: "100%" }}>
+            <TruncatedValue value={appSourceSummary(appData)} max={64} />
             {appData.hostPort ? ` · :${appData.hostPort}→${appData.containerPort}` : ""}
           </span>
           {appData.source !== "COMPOSE" && (

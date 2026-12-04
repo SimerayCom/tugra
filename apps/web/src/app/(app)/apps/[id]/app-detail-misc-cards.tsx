@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { TruncatedValue } from "../../../../components/truncated-value";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloudUpload, ExternalLink, History, Pencil, Play, Trash2, X } from "lucide-react";
 import { AppLogo } from "../../../../components/app-logo";
@@ -39,7 +40,7 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
   if (app.pidsLimit != null) resourceParts.push(app.pidsLimit === -1 ? t("apps.ovPidsUnlimited") : t("apps.ovPids", { n: app.pidsLimit }));
   const stats: { label: string; node: ReactNode }[] = [
     { label: t("apps.status"), node: <span style={{ color: appStatusDisplay(app).color, fontWeight: 600 }}>{statusLabel(t, appStatusDisplay(app).key)}</span> },
-    { label: t("apps.source"), node: <span className="mono">{appSourceSummary(app) || "—"}</span> },
+    { label: t("apps.source"), node: appSourceSummary(app) ? <TruncatedValue className="mono" value={appSourceSummary(app)} /> : "—" },
     { label: t("apps.exposeTitle"), node: t(`apps.exposeMode_${app.exposeMode}`) },
     { label: t("apps.placementTitle"), node: app.clusterId ? t("apps.ovSwarm", { n: app.replicas ?? 1 }) : t("apps.ovSingleServer") },
     { label: t("apps.ovResources"), node: resourceParts.length ? resourceParts.join(" · ") : t("apps.ovNoLimit") },
@@ -83,9 +84,9 @@ export function AppOverview({ app, deployments }: { app: Application; deployment
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 190px), 1fr))", gap: 14 }}>
         {stats.map((s) => (
-          <div key={s.label}>
+          <div key={s.label} style={{ minWidth: 0 }}>
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--c-tx3)", marginBottom: 3 }}>{s.label}</div>
-            <div style={{ fontSize: 13, color: "var(--c-tx)" }}>{s.node}</div>
+            <div style={{ fontSize: 13, color: "var(--c-tx)", minWidth: 0, overflow: "hidden" }}>{s.node}</div>
           </div>
         ))}
       </div>

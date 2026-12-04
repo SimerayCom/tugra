@@ -94,5 +94,6 @@
       "first-setup": "Guide: First setup",
       "domains-and-cloudflare": "Guide: Domains and Cloudflare"
     }
-  }
+  },
+  "copyValue": "Copy the full value"
 }
