@@ -813,8 +813,10 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
   if (app.rollingHealthPath) {
     labels.push(
       `traefik.http.services.${r}.loadbalancer.healthcheck.path=${app.rollingHealthPath}`,
-      `traefik.http.services.${r}.loadbalancer.healthcheck.interval=3s`,
-      `traefik.http.services.${r}.loadbalancer.healthcheck.timeout=5s`,
+      // Generous on purpose: once live, this container is the only backend, and a page that renders slowly (server-side data,
+      // 3-6 s) must not be marked down and answered with 503 (isbulkibris 4 Dec 2026). A dead backend still fails within 15 s.
+      `traefik.http.services.${r}.loadbalancer.healthcheck.interval=5s`,
+      `traefik.http.services.${r}.loadbalancer.healthcheck.timeout=15s`,
     );
   }
 
@@ -2224,7 +2226,9 @@ export function buildRollingDeployScript(
   // Give the rollout a Traefik LB health check so it stays out of rotation until ready
   // (only meaningful for a routed app; the external probe already gates the cutover).
   const hcPath = opts.probe.kind === "httpExternal" ? opts.probe.path : "/";
-  const rApp: AppSpec = { ...app, rollingHealthPath: app.domain ? hcPath : null };
+  // Only an HTTP-probed app gets the LB check: without a probe nothing says what the health path answers (a 404 at `/` would keep
+  // the rollout out of rotation for good, and after the rename every request would be a 503).
+  const rApp: AppSpec = { ...app, rollingHealthPath: app.domain && opts.probe.kind === "httpExternal" ? hcPath : null };
   const head = [
     "set -e",
     ...(build ? prepSteps(app, version, opts.noCache ?? false) : []),

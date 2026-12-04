@@ -620,7 +620,7 @@ describe("deploy-script", () => {
       // the rollout carries a Traefik LB health check so it stays OUT of rotation until
       // ready — otherwise Traefik would route live traffic to the booting container (502s)
       expect(s).toContain("traefik.http.services.tugra_abc.loadbalancer.healthcheck.path=/");
-      expect(s).toContain("traefik.http.services.tugra_abc.loadbalancer.healthcheck.interval=3s");
+      expect(s).toContain("traefik.http.services.tugra_abc.loadbalancer.healthcheck.interval=5s");
     });
 
     it("the rollout twin AND the re-created live container both carry the proxy-network pin", () => {
@@ -653,6 +653,14 @@ describe("deploy-script", () => {
       expect(fresh && fresh[1]).toBeGreaterThan(gateEnd); // re-probed after the gate, before the decision
       expect(s).toContain('case "$code" in 2[0-9][0-9]|3[0-9][0-9]) lb_up=1;; esac');
       expect(s).toContain("TUGRA: health path answered $code before cutover");
+    });
+
+    it("the LB check is generous (a slow page is not a dead backend) and only an HTTP-probed app gets it", () => {
+      const http = buildRollingDeployScript(domained, "v2", { probe: { kind: "httpExternal", port: 80, path: "/" }, ...gate });
+      expect(http).toContain("loadbalancer.healthcheck.timeout=15s");
+      expect(http).toContain("loadbalancer.healthcheck.interval=5s");
+      const none = buildRollingDeployScript(domained, "v2", { probe: { kind: "stableWait" }, ...gate });
+      expect(none).not.toContain("loadbalancer.healthcheck");
     });
 
     it("non-httpExternal (stableWait) rolling probe emits no >=400 relabel branch (no $code available)", () => {
@@ -2653,10 +2661,10 @@ describe("container ops + networking", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
       expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("5be507e30b317b547e1ad336246fd618d8eabf903971511c778811b7b3db3f90");
       expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6ad066fd43211f38ad1e00497c430454efadd685bf49b4940ef436a3a2e6e9fc");
-      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("2cae18f0fd6657672fbf648bfd3801384b7868f57e9e4916e53461f225bf038a");
+      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("784d90ff940ba9cf097672c271598cd25af800f7be76010c5d287561497cce84");
       expect(
         sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
-      ).toBe("21014b77de17a030ef6ba56f741f43f62becf9778902813898ae1411ea36afdf");
+      ).toBe("0387b5452c28ac1d851c6f74a20a83f27f2f8765f7efdde37548a81c5090d65a");
       expect(
         sha(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
       ).toBe("1c257250893b5f6cbaaf65548984b65b093b062e59733ba97b862eeba2a10055");

@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A slow page no longer takes a site down.** After a rolling deploy the live container keeps the proxy's load-balancer check; it now waits 15 seconds instead of 5, so a page that renders slowly is not marked down and answered with 503. An app with no HTTP health check no longer gets this check at all.
 ## [0.1.0-beta.82] - 2026-12-04
 
 - **Nixpacks and Railpack builds work on a server that does not have the builder yet.** Their install scripts ignore the install folder given in the environment and stop with "BIN_DIR: unbound variable"; Tugra now passes the folder as a flag.
