@@ -1468,7 +1468,7 @@ function ProxyCard({ id, canWrite }: { id: string; canWrite: boolean }) {
       <Btn variant="ghost" icon={ScrollText} onClick={() => viewLogs.mutate()} disabled={viewLogs.isPending}>
         {viewLogs.isPending ? "…" : t("servers.proxyViewLogs")}
       </Btn>
-      <button onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} style={{ marginLeft: 8, background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", verticalAlign: "middle" }}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></button>
+      <button onClick={refresh} disabled={status.isFetching} aria-label={t("servers.proxyRefresh")} aria-busy={status.isFetching || undefined} style={{ marginLeft: 8, background: "transparent", border: "none", color: "var(--c-tx3)", cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", verticalAlign: "middle" }} className="tg-tip" data-tip={t("servers.proxyRefresh")}><RefreshCw size={13} aria-hidden style={status.isFetching ? { animation: "spin 0.7s linear infinite" } : undefined} /></button>
       {logs && (
         <pre className="mono" style={{ margin: "10px 0 0", fontSize: 11, color: "var(--c-tx3)", whiteSpace: "pre-wrap", maxHeight: 220, overflowY: "auto", background: "var(--c-el)", padding: 10, borderRadius: "var(--r1)" }}>{logs}</pre>
       )}

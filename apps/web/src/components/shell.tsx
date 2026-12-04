@@ -556,7 +556,7 @@ function TopHeader({ onMenu, showMenu }: { onMenu?: () => void; showMenu?: boole
   return (
     <header style={{ height: 52, flexShrink: 0, borderBottom: "1px solid var(--c-bd)", display: "flex", alignItems: "center", gap: 14, padding: "0 18px", background: "var(--c-bg)" }}>
       {showMenu && (
-        <button onClick={onMenu} title={t("nav.menu")} aria-label={t("nav.menu")} style={{ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, background: "transparent", border: "none", padding: 4, cursor: "pointer", color: "var(--c-tx2)", marginLeft: -8 }}>
+        <button onClick={onMenu} aria-label={t("nav.menu")} style={{ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, background: "transparent", border: "none", padding: 4, cursor: "pointer", color: "var(--c-tx2)", marginLeft: -8 }} className="tg-tip" data-tip={t("nav.menu")}>
           <Menu size={20} />
         </button>
       )}
@@ -564,7 +564,7 @@ function TopHeader({ onMenu, showMenu }: { onMenu?: () => void; showMenu?: boole
       <div style={{ flex: 1 }} />
       <UpdateBadge compact={showMenu} />
       {!isHome && <TeamScopeSelect />}
-      <button onClick={cycleTheme} title={t("nav.themeLabel", { mode: themeMode })} aria-label={t("nav.themeLabel", { mode: themeMode })} style={{ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 34, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "6px 9px", cursor: "pointer", color: "var(--c-tx2)", fontFamily: "inherit" }}>
+      <button onClick={cycleTheme} aria-label={t("nav.themeLabel", { mode: themeMode })} style={{ display: "flex", alignItems: "center", justifyContent: "center", minWidth: 34, background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: "6px 9px", cursor: "pointer", color: "var(--c-tx2)", fontFamily: "inherit" }} className="tg-tip" data-tip={t("nav.themeLabel", { mode: themeMode })}>
         <ThemeIcon size={15} aria-hidden />
       </button>
       {!showMenu && <span style={{ fontSize: 13, color: "var(--c-tx2)" }}>{user?.email}</span>}

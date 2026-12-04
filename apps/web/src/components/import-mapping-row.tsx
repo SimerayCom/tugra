@@ -46,7 +46,7 @@ function Cell({ id, label, value, placeholder, error: serverError, check, hint, 
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 2 }}>
         <label htmlFor={id} style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
         {changed && onReset && (
-          <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} title={t("import.review.reset")} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }}>
+          <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }} className="tg-tip" data-tip={t("import.review.resetField", { field: label })}>
             <RotateCcw size={12} aria-hidden />
           </button>
         )}
@@ -105,7 +105,7 @@ function ProjectCell({ id, label, value, noneLabel, projects, error, changed, di
       <div style={{ display: "flex", alignItems: "center", gap: 4, marginBottom: 2 }}>
         <label htmlFor={id} style={{ fontSize: 11, color: "var(--c-tx3)", flex: 1 }}>{label}</label>
         {changed && (
-          <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} title={t("import.review.reset")} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }}>
+          <button type="button" onClick={onReset} aria-label={t("import.review.resetField", { field: label })} style={{ all: "unset", cursor: "pointer", minWidth: 24, minHeight: 24, display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--c-tx3)" }} className="tg-tip" data-tip={t("import.review.resetField", { field: label })}>
             <RotateCcw size={12} aria-hidden />
           </button>
         )}

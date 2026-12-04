@@ -31,11 +31,11 @@ export function IconBtn({
       type="button"
       aria-label={label}
       aria-pressed={pressed === undefined ? undefined : pressed}
-      title={label}
+      data-tip={label}
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className="tg-iconbtn"
+      className="tg-iconbtn tg-tip"
       data-danger={danger ? "" : undefined}
       style={{
         display: "inline-flex",

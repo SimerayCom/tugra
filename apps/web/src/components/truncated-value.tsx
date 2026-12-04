@@ -32,14 +32,14 @@ export function TruncatedValue({ value, max, className }: { value: string; max?:
       </span>
       <button
         type="button"
-        className="tg-icon-btn"
+        className="tg-tip"
         aria-label={t("common.copyValue")}
-        title={t("common.copyValue")}
+        data-tip={t("common.copyValue")}
         onClick={async () => {
           const ok = await copyText(value);
           toast(ok ? t("common.copied") : t("common.copyFailed"), ok ? "success" : "error");
         }}
-        style={{ flex: "none", display: "inline-flex", padding: 2, border: 0, background: "transparent", color: "var(--c-tx3)", cursor: "pointer", borderRadius: 4 }}
+        style={{ flex: "none", display: "inline-flex", padding: 2, border: 0, background: "transparent", color: "var(--c-tx3)", cursor: "pointer", borderRadius: 4, position: "relative" }}
       >
         <Copy size={13} aria-hidden />
       </button>
