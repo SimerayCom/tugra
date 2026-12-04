@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.78] - 2026-12-04
+
 - **A Postgres backup takes the whole cluster.** An app often keeps its data in a database of its own next to the one the image started with, and the backup of the named one alone was an empty "success". Every other database of the cluster is now dumped beside the main one, with the roles, and a restore loads them all.
 - **The restore-verify drill catches an empty backup.** It compares the restored copy with the source, database by database (tables and rows); a copy that lacks what the source holds fails the drill. On MySQL and MariaDB it also fails when the server holds another schema the backup does not carry.
 - **No secret on a command line.** The agent runs every script from a private file instead of as an argument, and gpg reads the backup passphrase from a file descriptor, so neither shows in the host's process list.
