@@ -91,6 +91,8 @@ export interface TugraSide {
   carriedVolumes?: string[];
   /** Coolify service uuids whose containers mount the Docker socket (from the host scan): never taken over, left running as they are. */
   socketServices?: string[];
+  /** Coolify service uuids with no container and no volume on the host any more (removed there): nothing is left to carry. */
+  goneServices?: string[];
 }
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
@@ -172,7 +174,11 @@ export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide, opts
   // a service that mounts the Docker socket is never taken over (root on the host): it keeps running as it is, and no row counts it as missing
   const socket = new Set(tugra.socketServices ?? []);
   const socketKept = coolify.services.filter((s) => socket.has(s.uuid)).map((s) => s.name);
-  const svcs = coolify.services.filter((s) => !socket.has(s.uuid)).map((s) => ({ s, t: appOf(s.ref, s.name) })); // a Coolify service is a compose app in Tugra
+  // a service removed from the host itself (no container, no volume left) has nothing to carry: shown apart, never missing
+  const gone = new Set((tugra.goneServices ?? []).filter((u) => !socket.has(u)));
+  const goneFromHost = coolify.services.filter((s) => gone.has(s.uuid) && !appOf(s.ref, s.name)).map((s) => s.name);
+  const goneUuids = new Set(coolify.services.filter((s) => goneFromHost.includes(s.name)).map((s) => s.uuid));
+  const svcs = coolify.services.filter((s) => !socket.has(s.uuid) && !goneUuids.has(s.uuid)).map((s) => ({ s, t: appOf(s.ref, s.name) })); // a Coolify service is a compose app in Tugra
   const dbs = coolify.databases.map((d) => ({ d, t: counterpart(tugra.databases, d.ref, d.name) }));
 
   const missingOf = (items: Array<{ uuid: string; running: boolean; name: string; t: { running: boolean } | undefined }>): string[] =>
@@ -197,7 +203,7 @@ export function compareCompleteness(coolify: CoolifySide, tugra: TugraSide, opts
       bad.add(s.uuid);
     }
   }
-  row("service", svcs.length, svcs.length - missingSvcs.length, missingSvcs, socketKept.length ? { socketKept: socketKept.sort() } : {});
+  row("service", svcs.length, svcs.length - missingSvcs.length, missingSvcs, { ...(socketKept.length ? { socketKept: socketKept.sort() } : {}), ...(goneFromHost.length ? { goneFromHost: goneFromHost.sort() } : {}) });
 
   // Domains: every hostname Coolify served must be a hostname of the matched Tugra app.
   const domainMissing: string[] = [];

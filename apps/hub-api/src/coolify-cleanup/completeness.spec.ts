@@ -91,6 +91,14 @@ describe("compareCompleteness", () => {
     expect(kept.complete).toBe(true);
   });
 
+  it("a service removed from the host itself is settled and shown apart; one Tugra carries is never counted as gone", () => {
+    const svc = { ref: "us2", uuid: "us2", name: "beszel-agent", envKeys: 2, volumes: ["us2_beszel-agent-data"], running: false };
+    const gone = compareCompleteness(side({ services: [svc] as never }), tugra({ goneServices: ["us2"] }));
+    expect(row(gone, "service")).toMatchObject({ missing: [], goneFromHost: ["beszel-agent"] });
+    expect(row(gone, "volume").missing).toEqual([]);
+    expect(gone.complete).toBe(true);
+  });
+
   it("notifications: a channel left out on purpose is settled and shown apart; one not named stays missing", () => {
     const coolify = side({ notifications: ["email", "telegram"] });
     const t = tugra({ notificationTypes: ["telegram"] });

@@ -32,6 +32,7 @@ function ChecklistRow({ row, onWaive, busy }: { row: CompletenessRow; onWaive?: 
       {row.notCarried && row.notCarried.length > 0 && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.notCarried", { list: row.notCarried.join(", ") })}</span>}
       {row.waived && row.waived.length > 0 && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.waived", { list: row.waived.join(", ") })}</span>}
       {row.socketKept && row.socketKept.length > 0 && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.socketKept", { list: row.socketKept.join(", ") })}</span>}
+      {row.goneFromHost && row.goneFromHost.length > 0 && <span style={{ ...dim, flexBasis: "100%" }}>{t("coolifyCleanup.goneFromHost", { list: row.goneFromHost.join(", ") })}</span>}
       {/* a notification channel Tugra does not have may be left out on purpose (another channel is used); data never can */}
       {row.kind === "notification" && row.missing.length > 0 && onWaive && (
         <Btn variant="ghost" disabled={busy} onClick={() => onWaive(row.missing.map((m) => `notification:${m}`))} style={{ minHeight: 44 }}>

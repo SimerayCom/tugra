@@ -298,3 +298,12 @@ export function servicesMountingDockerSocket(scan: Pick<ScanResult, "mounts">, s
   }
   return [...out].sort();
 }
+
+/**
+ * The Coolify services (by uuid) with nothing left on the host: no container and no docker volume carries their uuid (Coolify names both
+ * `<member>-<uuid>` / `<uuid>_<name>`). Read from the scan only.
+ */
+export function servicesGoneFromHost(scan: Pick<ScanResult, "containers" | "volumes">, serviceUuids: readonly string[]): string[] {
+  const names = [...scan.containers.map((c) => c.name), ...scan.volumes];
+  return serviceUuids.filter((u) => u && !names.some((n) => n === u || n.endsWith(`-${u}`) || n.endsWith(`_${u}`) || n.startsWith(`${u}_`) || n.startsWith(`${u}-`))).sort();
+}

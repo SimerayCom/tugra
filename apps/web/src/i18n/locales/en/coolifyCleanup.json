@@ -173,5 +173,6 @@
   },
   "waive": "Leave out on purpose",
   "waived": "Left out on purpose: {list}",
-  "socketKept": "Tugra does not take over the Docker socket; the container keeps running as is: {list}"
+  "socketKept": "Tugra does not take over the Docker socket; the container keeps running as is: {list}",
+  "goneFromHost": "Removed from the server itself, nothing left to carry: {list}"
 }

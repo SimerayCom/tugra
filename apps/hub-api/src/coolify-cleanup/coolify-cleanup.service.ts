@@ -14,7 +14,7 @@ import type { CoolifyInventoryData } from "../coolify-takeover/coolify-inventory
 import { compareCompleteness, isComplete, type TugraApp, type TugraDb, type TugraSide } from "./completeness";
 import { coolifyServerFor, coolifySideFor, withHostVolumes } from "./coolify-side";
 import { onHostNamespaces } from "../common/host-exec";
-import { buildScanScript, classifyScan, listHash, parseScan, removable, ScanError, servicesMountingDockerSocket, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
+import { buildScanScript, classifyScan, listHash, parseScan, removable, ScanError, servicesGoneFromHost, servicesMountingDockerSocket, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
 import { DnsLookupService } from "../dns/dns-lookup.service";
 import { NetProbe } from "../cutover/net-probe";
 import { checkTraffic } from "./traffic-check";
@@ -323,7 +323,7 @@ export class CoolifyCleanupService {
     const side = withHostVolumes(found.side, raw.volumes, raw.containers);
     const hosts = side.applications.flatMap((a) => a.domains);
     const cutover = hosts.length ? await checkTraffic(hosts, { ipv4: server.publicIp, ipv6: server.publicIpv6 }, { dns: this.dns, net: this.net }) : {};
-    const result = compareCompleteness(side, { ...(await this.tugraSide(server)), cutover, carriedVolumes: volumesUsedByTugra(raw), socketServices: servicesMountingDockerSocket(raw, side.services.map((s) => s.uuid)) }, { waive });
+    const result = compareCompleteness(side, { ...(await this.tugraSide(server)), cutover, carriedVolumes: volumesUsedByTugra(raw), socketServices: servicesMountingDockerSocket(raw, side.services.map((s) => s.uuid)), goneServices: servicesGoneFromHost(raw, side.services.map((s) => s.uuid)) }, { waive });
     const rows = result.rows.map((r) => ((found.unreadable as string[]).includes(r.kind) ? { ...r, unreadable: true } : r));
     const complete = isComplete(rows);
     // A section the read could not carry makes the whole checklist incomplete; no item may then count as verified.

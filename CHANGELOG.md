@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A service removed from the server itself no longer holds a Coolify cleanup.** A Coolify service with no container and no volume left on the host has nothing to carry; the checklist shows it apart instead of as missing.
 - **Hub restarts are told apart.** The hub records why it started: an update, a restart someone asked for, or an unexpected stop (a crash or an out-of-memory kill). Only unexpected stops raise the "needs a look" warning; updates and planned restarts show next to them.
 - **Initials icons are quiet.** An app without an icon shows its initials on a neutral grey tile, so the real icons stand out in a list.
 ## [0.1.0-beta.80] - 2026-12-04

@@ -614,6 +614,8 @@ export interface CompletenessRow {
   waived?: string[];
   /** Coolify services that mount the Docker socket: Tugra never takes one over, and its container keeps running as it is. Settled, shown apart. */
   socketKept?: string[];
+  /** Coolify services with no container and no volume left on the host (removed there on purpose): nothing to carry. Settled, shown apart. */
+  goneFromHost?: string[];
 }
 
 /** The checklist items an owner may leave out on purpose: a notification channel kind (`notification:email`). Data never can be. */

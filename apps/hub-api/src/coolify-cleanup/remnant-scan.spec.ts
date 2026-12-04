@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildScanScript, classifyScan, containerBelongsTo, listHash, parseHumanSize, parseScan, ScanError, servicesMountingDockerSocket, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
+import { buildScanScript, classifyScan, containerBelongsTo, listHash, parseHumanSize, parseScan, ScanError, servicesGoneFromHost, servicesMountingDockerSocket, volumesUsedByTugra, type ScanResult } from "./remnant-scan";
 
 const UUID = "abcd1234efgh5678ijkl9012";
 const scan = (over: Partial<ScanResult> = {}): ScanResult => ({ volumes: [], containers: [], networks: [], images: [], mounts: [], dirs: [], ...over });
@@ -338,5 +338,12 @@ describe("servicesMountingDockerSocket", () => {
       { container: "tugra_x", sources: ["/run/docker.sock"] },
     ];
     expect(servicesMountingDockerSocket({ mounts }, ["q0ww", "uks0"])).toEqual(["q0ww"]);
+  });
+});
+
+describe("servicesGoneFromHost", () => {
+  it("names the services with no container and no volume left on the host", () => {
+    const scan = { containers: [{ name: "meilisearch-uks0" }], volumes: ["uks0_meili-data", "abc_data"] } as never;
+    expect(servicesGoneFromHost(scan, ["uks0", "l04g", "abc"])).toEqual(["l04g"]);
   });
 });
