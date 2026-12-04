@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Initials icons are quiet.** An app without an icon shows its initials on a neutral grey tile, so the real icons stand out in a list.
 ## [0.1.0-beta.80] - 2026-12-04
 
 - **One container's history from the server.** `GET /servers/:id/metrics/containers?name=<container>&range=1h|24h|7d` returns that container's CPU, memory and network over time, for a dashboard that charts the containers of a server.

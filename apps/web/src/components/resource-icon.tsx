@@ -83,16 +83,15 @@ export function initialsOf(name: string): string {
   return two.toUpperCase() || "?";
 }
 
-/** The same hue for the same name, so a resource keeps its colour across lists and pages. */
+/** A stable number for a name (kept for callers that group by it). */
 export function hueOf(name: string): number {
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360;
   return h;
 }
 
-/** An icon drawn on the spot from a name: its initials on a colour of its own. Never waits for the network. */
+/** An icon drawn on the spot from a name: its initials on a quiet neutral tile, so a real icon stands out next to it. Never waits for the network. */
 export function InitialsIcon({ name, size = 20 }: { name: string; size?: number }) {
-  const hue = hueOf(name);
   return (
     <span
       aria-hidden
@@ -101,8 +100,10 @@ export function InitialsIcon({ name, size = 20 }: { name: string; size?: number 
         width: size,
         height: size,
         borderRadius: Math.max(3, Math.round(size / 6)),
-        background: `hsl(${hue} 55% 42%)`,
-        color: "#fff",
+        background: "rgba(127, 127, 127, 0.14)",
+        border: "1px solid var(--c-bd, rgba(127, 127, 127, 0.28))",
+        color: "var(--c-tx3, #8a8f98)",
+        boxSizing: "border-box",
         fontSize: Math.max(8, Math.round(size * 0.42)),
         fontWeight: 600,
         display: "inline-flex",
