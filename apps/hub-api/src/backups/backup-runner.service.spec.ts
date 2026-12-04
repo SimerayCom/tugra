@@ -584,9 +584,8 @@ describe("BackupRunnerService.verifyScheduled", () => {
 });
 
 describe("dump and restore budget", () => {
-  it("gives a multi-GB dump or restore an hour, like a base backup, and stays inside the in-flight orphan window", () => {
-    expect(BACKUP_TIMEOUT_MS).toBe(3_600_000);
-    expect(RESTORE_TIMEOUT_MS).toBe(3_600_000);
-    expect(BACKUP_TIMEOUT_MS).toBeLessThan(2 * 3_600_000);
+  it("is only an outer ceiling of a day: a dump or restore stops on a stall, not on its size", () => {
+    expect(BACKUP_TIMEOUT_MS).toBe(24 * 3_600_000);
+    expect(RESTORE_TIMEOUT_MS).toBe(24 * 3_600_000);
   });
 });

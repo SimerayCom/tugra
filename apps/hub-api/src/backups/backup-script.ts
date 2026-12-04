@@ -202,6 +202,49 @@ function gpgDecrypt(dest: DestinationSpec): string {
 }
 
 /**
+ * A dump or restore runs as long as data moves, however big the database: a byte-counting stage (`dd status=progress`) sits in the pipe and a
+ * watcher stops the whole pipe only after `stallSec` seconds without a single byte. A host whose `dd` cannot report progress runs without the
+ * watcher (the stage is then a plain `cat`), under the hub's own ceiling.
+ */
+export const XFER_STALL_SEC = 900;
+/** How often the watcher looks at the byte count. */
+const XFER_POLL_SEC = 15;
+
+/** Where one transfer's byte count is written: only [A-Za-z0-9_./-], so it is safe bare inside a quoted trap too. */
+const xferFile = (nsId: string, filename: string): string => `/tmp/tugra-xfer.${nsId.replace(/[^A-Za-z0-9_.-]/g, "_")}.${filename.replace(/[^A-Za-z0-9_.-]/g, "_")}.progress`;
+
+/** The byte-counting stage of the pipe: `$TUGRA_XFER` is `dd ... status=progress` or `cat` (set by {@link stallWatchLines}). */
+const xferStage = (file: string): string => `$TUGRA_XFER 2>>${file}`;
+
+/**
+ * The lines that set up the byte count and its watcher. The watcher runs in the background of the script; with no byte moved for `stallSec`
+ * seconds it says `TUGRA_STALLED` and stops every process of the script but itself (children first), so the pipe fails and nothing is
+ * recorded as done. It ends with the script.
+ */
+export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_POLL_SEC): string[] {
+  const f = shq(file);
+  return [
+    `if dd if=/dev/null of=/dev/null status=progress 2>/dev/null; then TUGRA_XFER="dd bs=64k status=progress"; else TUGRA_XFER=cat; fi; export TUGRA_XFER`,
+    `: > ${f}`,
+    `if [ "$TUGRA_XFER" != cat ]; then`,
+    `  ( set +e +o pipefail`,
+    `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c"; done; kill -TERM "$1" 2>/dev/null; }`,
+    `    __last=-1; __idle=0`,
+    `    while sleep ${pollSec}; do`,
+    `      kill -0 $$ 2>/dev/null || exit 0`,
+    `      __cur=$(tr '\r' '\n' < ${f} 2>/dev/null | grep -Eo '^ *[0-9]+' | tail -n 1 | tr -d ' '); __cur=\${__cur:-0}`,
+    `      if [ "$__cur" != "$__last" ]; then __last=$__cur; __idle=0; else __idle=$((__idle + ${pollSec})); fi`,
+    `      if [ "$__idle" -ge ${stallSec} ]; then echo "TUGRA_STALLED: no data moved for ${stallSec}s" >&2; for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c"; done; exit 0; fi`,
+    `    done ) &`,
+    `  TUGRA_WATCH=$!; disown "$TUGRA_WATCH" 2>/dev/null || true`,
+    `  trap 'kill "$TUGRA_WATCH" 2>/dev/null; rm -f ${file}' EXIT`,
+    `else`,
+    `  trap 'rm -f ${file}' EXIT`,
+    `fi`,
+  ];
+}
+
+/**
  * Shared dump→gzip→(gpg)→sink pipeline, decoupled from the managed-DB shape so the HUB's own Postgres backup
  * can reuse it. `dumpCmd` writes the raw dump to stdout; `nsId` is the storage namespace (the S3 object prefix
  * / local subdir, e.g. a database id or "hub"); `prelude` lines (a readiness/existence check) run first. The
@@ -220,12 +263,15 @@ export function buildDumpUploadScript(
   // `mc pipe` finalizes whatever bytes arrived before EOF, so an upstream (cat/gzip/gpg) failure can briefly
   // leave a truncated object at the key — the caller must treat the non-zero exit as a failure (the WAL shipper
   // does: it keeps the spool copy and re-ships, and the deterministic key means the retry overwrites it).
-  opts?: { atomicLocal?: boolean },
+  // stallSec: run while data moves, stop after this many seconds without a byte (see stallWatchLines); absent keeps the script as it was
+  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number },
 ): string {
   const lines = ["set -e", "set -o pipefail"];
   if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT);
   if (prelude) lines.push(prelude);
-  const pipe = [dumpCmd, "gzip"];
+  const watch = opts?.stallSec ? xferFile(nsId, filename) : null;
+  if (watch) lines.push(...stallWatchLines(watch, opts!.stallSec!, opts?.pollSec));
+  const pipe = watch ? [dumpCmd, xferStage(watch), "gzip"] : [dumpCmd, "gzip"];
   if (dest.encryption.enabled) pipe.push(gpgEncrypt(dest));
 
   if (dest.type === "S3" && dest.s3) {
@@ -254,7 +300,7 @@ export function buildDumpUploadScript(
 
 export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec): string {
   const prelude = readinessPrelude(db.engine, dbContainerName(db), db.credentials);
-  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude);
+  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC });
 }
 
 export function buildRestoreScript(
@@ -273,7 +319,8 @@ export function buildRestoreScript(
   // (`.sql.gz`); newer ones are `.dump.gz`. Both are OUR dumps of a single DB,
   // so the plain path can safely run atomically (--single-transaction).
   const pgMode: PgMode = filename.includes(".dump") ? "custom" : "sql-atomic";
-  return restorePipeline(db, source, dest, true, pgMode);
+  const watch = xferFile(storageDbId, filename);
+  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode)].join("\n");
 }
 
 /** The command that streams ONE stored object (S3 `mc cat` with creds in the MC_HOST env, or a LOCAL `cat`) to

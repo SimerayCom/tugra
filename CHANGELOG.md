@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **A backup or restore runs as long as data moves.** A dump or restore no longer has a fixed time limit: a byte counter sits in the pipe, and only fifteen minutes without a single byte stops it (it says so in the log). A database of any size backs up and restores; a stuck one still fails instead of hanging.
 ## [0.1.0-beta.77] - 2026-12-04
 
 - **A Coolify service's routing values no longer hold its cleanup.** The checklist counted Coolify's generated `SERVICE_FQDN_*` and `SERVICE_URL_*` as variables of a service, so every imported Meilisearch or Gotenberg looked like it had lost variables. Tugra routes a service by its own domains; those are left out of the count.
