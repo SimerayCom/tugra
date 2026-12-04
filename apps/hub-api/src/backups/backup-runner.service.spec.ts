@@ -1,5 +1,5 @@
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
-import { BackupRunnerService } from "./backup-runner.service";
+import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -486,7 +486,7 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
     expect(input).toMatchObject({ serverId: "s1", engine: "POSTGRES", version, database: "verifydb" });
     expect(input.image).toBeUndefined(); // a standard image is NOT forwarded (no apps:config demanded)
     // The restore command goes to the SOURCE server; the row is VERIFY, homed on the SOURCE db.
-    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "backup", 300_000);
+    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "backup", RESTORE_TIMEOUT_MS);
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ kind: "VERIFY", databaseId: "db1", backupId: "bk", createdBy: "u1" }) }));
     expect(row).toMatchObject({ kind: "VERIFY", status: "SUCCESS" });
   });
@@ -580,5 +580,13 @@ describe("BackupRunnerService.verifyScheduled", () => {
     const { svc } = make();
     jest.spyOn(svc, "verifyBackup").mockRejectedValue(new ServiceUnavailableException("agent offline"));
     await expect(svc.verifyScheduled("db1")).resolves.toBeUndefined();
+  });
+});
+
+describe("dump and restore budget", () => {
+  it("gives a multi-GB dump or restore an hour, like a base backup, and stays inside the in-flight orphan window", () => {
+    expect(BACKUP_TIMEOUT_MS).toBe(3_600_000);
+    expect(RESTORE_TIMEOUT_MS).toBe(3_600_000);
+    expect(BACKUP_TIMEOUT_MS).toBeLessThan(2 * 3_600_000);
   });
 });

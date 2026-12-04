@@ -28,8 +28,10 @@ import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 
-const BACKUP_TIMEOUT_MS = 300_000; // dumps can be slow
-const RESTORE_TIMEOUT_MS = 300_000;
+// A logical dump or restore of a multi-GB database (dump + gzip + encrypt + upload, or the reverse) is the base-backup class of job:
+// five minutes cut a 3 GB Postgres dump off half-way, so the run failed every night. The in-flight view treats a run as orphaned after 2 h.
+export const BACKUP_TIMEOUT_MS = 3_600_000;
+export const RESTORE_TIMEOUT_MS = 3_600_000;
 
 @Injectable()
 export class BackupRunnerService {
