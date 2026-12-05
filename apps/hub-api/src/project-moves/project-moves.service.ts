@@ -379,15 +379,23 @@ export class ProjectMovesService {
       sourceServerId: row.sourceServerId,
       targetServerId: row.targetServerId,
       phase: row.phase as ProjectMovePhase,
-      items: parseItems(row.items),
+      items: finalItems(row.phase, parseItems(row.items)),
       retainDays: row.retainDays,
       archiveUntil: row.archiveUntil?.toISOString() ?? null,
       failureCode: row.failureReason,
-      failureDetail: plan.prebuildFailure ?? null,
+      failureDetail: plan.prebuildFailure ?? plan.failureInfo ?? null,
       report: plan.report ?? null,
       rollbackAvailable: row.phase === "FAILED" && !plan.safetyPurged && hasUndoable(plan),
       createdAt: row.createdAt.toISOString(),
       finishedAt: row.finishedAt?.toISOString() ?? null,
     };
   }
+}
+
+/** After a move ended badly an item never reads as still in flight: a rolled-back move put everything back; a stopped one left the
+ *  items that were not finished where they were. */
+export function finalItems<T extends { phase: string }>(movePhase: string, items: T[]): T[] {
+  if (movePhase === "ROLLED_BACK") return items.map((i) => ({ ...i, phase: "rolled_back" }));
+  if (movePhase === "FAILED") return items.map((i) => (i.phase === "moved" ? i : { ...i, phase: "stopped" }));
+  return items;
 }

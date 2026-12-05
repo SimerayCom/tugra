@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
@@ -67,12 +66,15 @@ function Progress({ move }: { move: ProjectMoveView }) {
           </span>
         )}
       </div>
+      {["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER"].includes(move.phase) && (
+        <p data-testid="project-move-dns-wait" style={note("var(--c-tx3)")}>{t("projectMove.dnsWait")}</p>
+      )}
       <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
         {move.items.map((i) => (
           <li key={`${i.kind}:${i.refId}`} style={li}>
             <Badge tone="muted">{t(`projectMove.item.${i.kind}`)}</Badge>
             <strong>{i.name}</strong>
-            <Badge tone={i.phase === "moved" ? "ok" : "muted"}>{t(`projectMove.itemPhase.${i.phase}`)}</Badge>
+            <Badge tone={i.phase === "moved" ? "ok" : i.phase === "stopped" ? "danger" : "muted"}>{t(`projectMove.itemPhase.${i.phase}`)}</Badge>
             {i.tempAddress && <span className="mono" style={dim}>{t("projectMove.tempAddress", { address: i.tempAddress })}</span>}
           </li>
         ))}
@@ -91,7 +93,15 @@ function Progress({ move }: { move: ProjectMoveView }) {
           </ul>
           {move.report.dns.length > 0 && (
             <>
-              <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.report.dnsTitle")}</h4>
+              {/* DNS changes only once the move is verified on the target; before that the old server still answers */}
+              {move.phase === "COMPLETED" && move.report.dns.some((d) => !d.repointed) ? (
+                <div role="status" data-testid="project-move-dns-now" style={{ margin: "14px 0 4px", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--c-am)", background: "var(--c-el)" }}>
+                  <strong style={{ fontSize: 13.5 }}>{t("projectMove.report.dnsNowTitle")}</strong>
+                  <div style={{ fontSize: 12.5, color: "var(--c-tx2)", marginTop: 2 }}>{t("projectMove.report.dnsNowText")}</div>
+                </div>
+              ) : (
+                <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.report.dnsTitle")}</h4>
+              )}
               <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
                 {move.report.dns.map((d) => (
                   <li key={d.hostname} style={li} className="mono">
@@ -286,9 +296,6 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
         </div>
       )}
       {err && <p role="alert" style={note("var(--c-r)")}>{t(moveErrorKey(err))}</p>}
-      <p style={{ margin: "12px 0 0", fontSize: 12 }}>
-        <Link href="/import/move-off-coolify" className="tg-link" style={{ minHeight: 44, display: "inline-flex", alignItems: "center" }}>{t("projectMove.checklistLink")}</Link>
-      </p>
     </SectionCard>
   );
 }

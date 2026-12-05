@@ -20,6 +20,8 @@ interface World {
 
 interface Opts {
   online?: boolean;
+  storageUnreachable?: boolean;
+  noStorage?: boolean;
   failProvision?: boolean;
   failBackup?: boolean;
   failRestore?: boolean;
@@ -101,11 +103,19 @@ function make(o: Opts = {}) {
     appMove: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.appMoves.get(where.id) ? { ...w.appMoves.get(where.id) } : null)) },
     database: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.dbs.get(where.id) ? { ...w.dbs.get(where.id) } : null)),
+      // the access check: every database keeps its backups in one S3 storage unless a test says it has none
+      findMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.map((id) => ({ id, name: (w.dbs.get(id) as { name?: string } | undefined)?.name ?? id, backupDestinationId: o.noStorage ? null : "dest1" })),
+      ),
     },
+    backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
     restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && r.status === where.status) ?? null) },
   };
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
-  const agentWs = { isOnline: jest.fn(() => o.online !== false) };
+  const agentWs = {
+    isOnline: jest.fn(() => o.online !== false),
+    sendCommand: jest.fn(async () => ({ exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" })),
+  };
   const apps = {
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.stop:${id}`); w.apps.get(id)!.status = "STOPPED"; }),
     start: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.start:${id}`); w.apps.get(id)!.status = "RUNNING"; }),
@@ -286,6 +296,8 @@ describe("ProjectMoveRunnerService: failure before any app moved rolls back by i
     await svc.run("pm1");
     rolledBack(w, "db_restore_failed");
     expect(JSON.stringify([w.move, w.audits])).not.toContain(CANARY);
+    // the owner still learns which database and which step, in words that carry no secret
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "restore: the restore could not run" });
   });
 
   it("the first app's move rolls back by itself: links go back to the source database and the copy is removed", async () => {
@@ -293,6 +305,22 @@ describe("ProjectMoveRunnerService: failure before any app moved rolls back by i
     await svc.run("pm1");
     rolledBack(w, "app_move_rolled_back");
     expect(w.calls).not.toContain("appmove.start:a2");
+  });
+
+  it("a target that cannot reach the backup storage stops the move before anything is touched, and says which database and where", async () => {
+    const { svc, w } = make({ storageUnreachable: true });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("access_check_failed");
+    expect(w.calls).toEqual([]);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("s3.example.test");
+  });
+
+  it("a database without S3 backup storage stops the move up front", async () => {
+    const { svc, w } = make({ noStorage: true });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("access_check_failed");
+    expect(w.calls).toEqual([]);
   });
 
   it("an agent that is offline at the start rolls back with nothing touched", async () => {

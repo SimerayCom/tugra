@@ -1,3 +1,6 @@
+import { spawnSync as __spawnSync } from "node:child_process";
+import { tmpdir as __tmpdir } from "node:os";
+import { join as __join } from "node:path";
 import {
   backupFilename,
   backupPath,
@@ -7,6 +10,7 @@ import {
   buildDumpUploadScript,
   buildImportScript,
   buildRestoreScript,
+  stallWatchLines,
   buildEncryptionCheckScript,
   gpgMissingTail,
   GPG_HOME_PRELUDE,
@@ -579,5 +583,23 @@ describe("collapseProgress — a meter's redraws never push out the failure line
     const kept = scrubRunOutput(out);
     expect(kept).toContain("requested WAL segment 00000001000002C80000002D has already been removed");
     expect(kept.length).toBeLessThan(400);
+  });
+});
+
+describe("the stall watcher never outlives its script (6 Dec 2026: every Redis restore failed with 'WaitDelay expired')", () => {
+  it("leaves within a second of the script's end, even when a later EXIT trap replaced the one that stops it", () => {
+    const file = __join(__tmpdir(), `tugra-watch-${process.pid}.progress`);
+    const script = [...stallWatchLines(file, 900, 15), "trap 'true' EXIT", "echo done"].join("\n");
+    const t0 = Date.now();
+    const r = __spawnSync("bash", ["-c", script], { encoding: "utf8" }); // returns only once every holder of stdout closed it
+    expect(r.stdout).toContain("done");
+    expect(Date.now() - t0).toBeLessThan(4000); // the agent cuts a run whose output stays open 5 s after it ended
+  });
+
+  it("the Redis restore's own EXIT trap stops the watcher too", () => {
+    const s = buildRestoreScript({ id: "r1", engine: "REDIS", image: "redis:7", port: 6379, credentials: { username: "default", password: "pw", database: "0" } } as DbSpec, "t.rdb.gz", LOCAL_DEST);
+    const traps = s.split("\n").filter((l) => /^\s*trap '/.test(l) && l.includes("EXIT"));
+    expect(traps.length).toBeGreaterThan(1);
+    expect(traps.at(-1)).toContain('kill "${TUGRA_WATCH:-}"'); // the last trap set is the one that runs
   });
 });

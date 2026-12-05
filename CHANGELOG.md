@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Fixed: every Redis restore failed, and with it every project move with a Redis.** A restore's transfer watcher kept the run's output open for up to 15 s after the script ended (the Redis restore replaced the trap that stopped it), so the agent cut the run with "WaitDelay expired". The watcher now leaves within a second of its script, whatever trap the script sets.
+- **Move a project: a clear reason, the real step, and when to change DNS.** Before anything stops, the target is checked to reach the backup storage the data travels through; a database without one, or a target that cannot reach it, stops the move up front with the database and the address named. A failed step now says which item, which step and what it answered. Databases show their real step (creating the copy, backing up, restoring); after a rollback no item reads "Copying data". While moving, the screen asks to leave DNS alone; once verified, it says "Now repoint DNS".
+
 ## [0.1.0-beta.87] - 2026-12-05
 
 - **Fixed: rolling back to a rollback, and images that lost their name.** A rollback to a deployment that was itself a rollback looked for an image named after that row and refused ("image not found locally"); it now runs the image that row recorded. Pruning old images never removes a name whose image a container still uses, and the server cleanup gives a Tugra container's image its name back when it went missing (the Docker 29 engine upgrade dropped the second name of some images). A rollback that is refused because its image is gone now says that nothing changed.

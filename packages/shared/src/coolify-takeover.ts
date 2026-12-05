@@ -770,6 +770,7 @@ export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_car
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [
+  "access_check_failed",
   "db_copy_failed",
   "db_backup_failed",
   "db_restore_failed",

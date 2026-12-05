@@ -394,10 +394,38 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
 });
 
 describe("ProjectMovePanel: entry point", () => {
-  it("says there is no move yet in one line, and links to the Move off Coolify checklist", async () => {
+  it("says there is no move yet in one line, without the old Coolify checklist link", async () => {
     show();
     expect((await screen.findByTestId("project-move-none")).textContent).toBe("No move yet. Nothing changes until you start one.");
-    expect(screen.getByRole("link", { name: "Part of Move off Coolify, step C" }).getAttribute("href")).toBe("/import/move-off-coolify");
+    expect(screen.queryByText(/Move off Coolify, step C/)).toBeNull();
+  });
+
+  it("asks to leave DNS alone while moving, and to repoint it only once the move is verified", async () => {
+    const report = { checks: [], dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: false }], warnings: [] };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "VERIFYING", report })]);
+    show();
+    await screen.findByTestId("project-move-dns-wait");
+    expect(screen.queryByTestId("project-move-dns-now")).toBeNull();
+    cleanup();
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report })]);
+    show();
+    expect((await screen.findByTestId("project-move-dns-now")).textContent).toContain("Now repoint DNS");
+    expect(screen.queryByTestId("project-move-dns-wait")).toBeNull();
+  });
+
+  it("a rolled-back move names what failed and never shows an item as still copying", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({
+        phase: "ROLLED_BACK",
+        failureCode: "db_restore_failed",
+        failureDetail: { app: "tgzen-redis", detail: "restore: exec: WaitDelay expired" },
+        items: [{ kind: "database", refId: "d1", name: "tgzen-redis", childId: null, phase: "rolled_back", tempAddress: null }],
+      }),
+    ]);
+    show();
+    expect(await screen.findByText("tgzen-redis: restore: exec: WaitDelay expired")).toBeTruthy();
+    expect(screen.getByText("Put back")).toBeTruthy();
+    expect(screen.queryByText("Copying data")).toBeNull();
   });
 
   it("does not say there is no move once one exists", async () => {

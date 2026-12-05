@@ -227,11 +227,15 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `if [ "$TUGRA_XFER" != cat ]; then`,
     `  ( set +e +o pipefail`,
     `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c"; done; kill -TERM "$1" 2>/dev/null; }`,
-    `    __last=-1; __idle=0`,
+    `    __last=-1; __idle=0; __t=0`,
     // sleep holds no pipe of the run: the agent waits for the script's output to close, and a watcher's sleep outliving the script
-    // would keep it open until the agent gives up on the run
-    `    while sleep ${pollSec} </dev/null >/dev/null 2>&1; do`,
+    // would keep it open until the agent gives up on the run. The watcher itself still holds the run's output, so it looks for its
+    // script EVERY second and leaves within a second of its end — even when a later `trap … EXIT` replaced the one that kills it
+    // (6 Dec 2026: the Redis restore's own trap did, the watcher outlived the script by up to 15 s and the agent cut the run with
+    // "WaitDelay expired", so every Redis restore and project move with a Redis failed).
+    `    while sleep 1 </dev/null >/dev/null 2>&1; do`,
     `      kill -0 $$ 2>/dev/null || exit 0`,
+    `      __t=$((__t + 1)); [ "$__t" -ge ${pollSec} ] || continue; __t=0`,
     `      __cur=$(tr '\r' '\n' < ${f} 2>/dev/null | grep -Eo '^ *[0-9]+' | tail -n 1 | tr -d ' '); __cur=\${__cur:-0}`,
     `      if [ "$__cur" != "$__last" ]; then __last=$__cur; __idle=0; else __idle=$((__idle + ${pollSec})); fi`,
     `      if [ "$__idle" -ge ${stallSec} ]; then echo "TUGRA_STALLED: no data moved for ${stallSec}s" >&2; for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c"; done; exit 0; fi`,
@@ -424,7 +428,8 @@ function redisRestoreLines(engine: "REDIS" | "KEYDB", name: string, password: st
   // the count of keys without an expiry (they cannot vanish between two reads) in an `INFO keyspace` answer
   const nonExpiring = `tr -d '\\r' | awk -F'[:=,]' '/^db[0-9]+:/{k+=$3; e+=$5} END{print k-e}'`;
   return [
-    `trap 'rm -f ${tmp}; docker rm -f ${helper} >/dev/null 2>&1 || true' EXIT`,
+    // replaces the stall watcher's EXIT trap, so it stops the watcher too
+    `trap 'kill "\${TUGRA_WATCH:-}" 2>/dev/null; rm -f ${tmp}; docker rm -f ${helper} >/dev/null 2>&1 || true' EXIT`,
     `${decoded} > ${tmp}`,
     `head -c5 ${tmp} | grep -q REDIS`,
     // the target's own persistence settings, read while it runs (its data is replaced anyway)

@@ -1,3 +1,4 @@
+import { endpointUrl, shq, type S3Config } from "../backups/destination";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { Prisma, type ProjectMove } from "@prisma/client";
 import type { ProjectMoveFailureCode, ProjectMoveItemView } from "@tugra/shared";
@@ -110,6 +111,7 @@ export class ProjectMoveRunnerService {
         return this.phase(row.id, "PRECHECK", { startedAt: row.startedAt ?? new Date() });
       case "PRECHECK":
         if (!this.agentWs.isOnline(row.sourceServerId) || !this.agentWs.isOnline(row.targetServerId)) throw new StepError("agent_offline");
+        await this.accessCheck(row);
         return this.phase(row.id, "MOVING");
       case "MOVING":
         await this.moving(row);
@@ -221,6 +223,10 @@ export class ProjectMoveRunnerService {
           st.stage = "provisioned";
         }
       } catch (e) {
+        if (!plan.failureInfo) {
+          plan.failureInfo = { app: it.name, detail: "copy: the new database could not be created and started on the target" };
+          await save();
+        }
         if (e instanceof StepError) throw e;
         throw this.wrap(e, "db_copy_failed");
       }
@@ -246,16 +252,28 @@ export class ProjectMoveRunnerService {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly) continue;
       if (st.stage === "provisioned") {
-        const b = await this.backups.backupNow(row.actorId, it.refId).catch((e: unknown) => {
+        const b = await this.backups.backupNow(row.actorId, it.refId).catch(async (e: unknown) => {
+          plan.failureInfo = { app: it.name, detail: "backup: the backup could not run" }; // an exception's own words may carry a secret: never stored
+          await save();
           throw this.wrap(e, "db_backup_failed");
         });
-        if (b.status !== "SUCCESS") throw new StepError("db_backup_failed");
+        if (b.status !== "SUCCESS") {
+          plan.failureInfo = { app: it.name, detail: oneLine(`backup: ${(b as { errorTail?: string | null }).errorTail ?? b.status}`) };
+          await save();
+          throw new StepError("db_backup_failed");
+        }
         st.backupId = b.id;
         st.stage = "backed_up";
         await save();
       }
       if (st.stage === "backed_up" && st.backupId && st.targetDbId) {
-        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId).catch((e: unknown) => {
+        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId).catch(async (e: unknown) => {
+          // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
+          const last = await this.prisma.restore
+            .findFirst({ where: { databaseId: st.targetDbId! }, orderBy: { createdAt: "desc" }, select: { errorTail: true } })
+            .catch(() => null);
+          plan.failureInfo = { app: it.name, detail: last?.errorTail ? oneLine(`restore: ${last.errorTail}`) : "restore: the restore could not run" }; // the Restore row's output is scrubbed; an exception's words are not
+          await save();
           throw this.wrap(e, "db_restore_failed");
         });
         st.stage = "restored";
@@ -739,6 +757,41 @@ export class ProjectMoveRunnerService {
     await this.audit.log({ actor, action: "project.move.rolled_back", target: row.projectId, meta: { moveId: row.id, byOwner: true } });
   }
 
+  /**
+   * Before anything stops: a database's data reaches the target as a backup the target downloads from the backup storage, so the
+   * target must reach that storage (outbound HTTPS; nothing is opened on the target). A database without a storage, or a target
+   * that cannot reach it, stops the move here with the database and the address named, before any copy is made.
+   */
+  private async accessCheck(row: ProjectMove): Promise<void> {
+    const plan = parsePlan(row.plan);
+    const dbItems = parseItems(row.items).filter((i) => i.kind === "database" && !plan.dbs[i.refId]?.configOnly);
+    if (dbItems.length === 0) return;
+    const dbs = await this.prisma.database.findMany({ where: { id: { in: dbItems.map((i) => i.refId) } }, select: { id: true, name: true, backupDestinationId: true } });
+    const stop = async (app: string, detail: string): Promise<never> => {
+      plan.failureInfo = { app, detail };
+      await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as never } });
+      throw new StepError("access_check_failed");
+    };
+    const dests = await this.prisma.backupDestination.findMany({
+      where: { id: { in: dbs.map((d) => d.backupDestinationId).filter((x): x is string => !!x) } },
+      select: { id: true, type: true, s3Endpoint: true },
+    });
+    const checked = new Map<string, boolean>();
+    for (const db of dbs) {
+      const dest = dests.find((d) => d.id === db.backupDestinationId);
+      if (!dest || dest.type !== "S3" || !dest.s3Endpoint) await stop(db.name, "access: the database has no S3 backup storage, so its data cannot reach another server");
+      const url = endpointUrl({ endpoint: dest!.s3Endpoint! } as S3Config);
+      if (!checked.has(url)) {
+        const r = await this.agentWs
+          .sendCommand(row.targetServerId, `code=$(curl -sS -o /dev/null -m 15 -w '%{http_code}' ${shq(url)} 2>/dev/null || true); echo "TUGRA_REACH \${code:-000}"`, "backup", 30_000)
+          .catch(() => null);
+        const code = r?.output.match(/TUGRA_REACH (\d{3})/)?.[1] ?? "000";
+        checked.set(url, code !== "000");
+      }
+      if (!checked.get(url)) await stop(db.name, `access: the target server cannot reach the backup storage (${new URL(url).host}) over HTTPS; check its outbound firewall`);
+    }
+  }
+
   // ───────────────────────────── helpers ─────────────────────────────
 
   /** The items' visible phase, derived from the stored stages. */
@@ -746,7 +799,20 @@ export class ProjectMoveRunnerService {
     return items.map((i) => {
       if (i.kind === "database") {
         const st = plan.dbs[i.refId];
-        const phase = !st ? i.phase : st.stage === "pending" ? "pending" : st.stage === "restored" || st.stage === "source_stopped" ? "moved" : "copying";
+        // the real step: the copy is being created, the source is being backed up, the backup is being restored into the copy
+        const phase = !st
+          ? i.phase
+          : st.stage === "pending"
+            ? "pending"
+            : st.stage === "restored" || st.stage === "source_stopped"
+              ? "moved"
+              : st.stage === "created"
+                ? "creating"
+                : st.stage === "provisioned"
+                  ? "backing_up"
+                  : st.stage === "backed_up"
+                    ? "restoring"
+                    : "copying";
         return { ...i, phase, childId: st?.targetDbId ?? i.childId };
       }
       const st = plan.apps[i.refId];
@@ -760,4 +826,9 @@ export class ProjectMoveRunnerService {
 function tempAddressOf(plan: unknown): string | null {
   const d = (plan as { domain?: { to?: unknown } } | null)?.domain?.to;
   return typeof d === "string" && d ? d : null;
+}
+
+/** An error's words on one short line (the end, where the reason usually is). */
+function oneLine(s: string): string {
+  return s.replace(/\s+/g, " ").trim().slice(-400);
 }
