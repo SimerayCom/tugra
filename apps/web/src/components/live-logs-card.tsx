@@ -7,7 +7,7 @@ import { logLineLevel } from "../lib/log-lines";
 import { useDebounce } from "../hooks/useDebounce";
 import { useContainerLogStream } from "../hooks/useContainerLogStream";
 import { useT } from "../i18n/provider";
-import { Btn, Card, Spinner } from "./ui";
+import { Btn, Card, Spinner, btnChrome } from "./ui";
 import { TextInput, Select } from "./form";
 
 // Strip the leading `docker logs --timestamps` ISO prefix for the "hide timestamps" view (display only;
@@ -32,8 +32,11 @@ export function LiveLogsCard({
   title,
   headerExtra,
   emptyHint,
+  sinceDeploy = false,
 }: {
   basePath: string;
+  /** Offer "Since last deploy" (apps) and open on it. */
+  sinceDeploy?: boolean;
   container?: string;
   active?: boolean;
   title?: string;
@@ -45,7 +48,8 @@ export function LiveLogsCard({
   const [paused, setPaused] = useState(false);
   const [wrap, setWrap] = useState(false); // soft-wrap long lines vs horizontal scroll
   const [showTs, setShowTs] = useState(true); // show/hide the docker --timestamps prefix
-  const [since, setSince] = useState("all"); // "all" | "5m" | "1h" — the hub maps "all" → no --since
+  // "deploy" | "all" | "5m" | "1h" — the hub maps "deploy" to the start of the last successful deploy and "all" to no --since
+  const [since, setSince] = useState(sinceDeploy ? "deploy" : "all");
   const [tail, setTail] = useState(200);
   const [searchInput, setSearchInput] = useState("");
   const search = useDebounce(searchInput, 400); // each keystroke shouldn't restart the SSE stream
@@ -58,19 +62,12 @@ export function LiveLogsCard({
     if (el && following && !paused) el.scrollTop = el.scrollHeight;
   }, [lines, following, paused]);
 
-  const download = async () => {
-    const params = new URLSearchParams({ tail: "2000" });
-    if (container) params.set("container", container);
-    if (since) params.set("since", since);
-    const res = await fetch(`${API_BASE}${basePath}/logs/download?${params.toString()}`, { credentials: "include" });
-    if (!res.ok) return;
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "container.log";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  // The whole log for the chosen window, streamed by the hub straight to the browser's download (a long one comes as .log.gz);
+  // a plain link, so a big file never sits in this page's memory.
+  const downloadParams = new URLSearchParams();
+  if (container) downloadParams.set("container", container);
+  if (since) downloadParams.set("since", since);
+  const downloadHref = `${API_BASE}${basePath}/logs/download${downloadParams.size ? `?${downloadParams.toString()}` : ""}`;
 
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
@@ -89,6 +86,7 @@ export function LiveLogsCard({
           onChange={setSince}
           style={{ fontSize: 12 }}
           options={[
+            ...(sinceDeploy ? [{ value: "deploy", label: t("apps.sinceDeploy") }] : []),
             { value: "all", label: t("apps.sinceAll") },
             { value: "5m", label: t("apps.since5m") },
             { value: "1h", label: t("apps.since1h") },
@@ -106,7 +104,9 @@ export function LiveLogsCard({
           ]}
         />
         <Btn variant="ghost" onClick={() => setPaused((p) => !p)}>{paused ? t("apps.resume") : t("apps.pause")}</Btn>
-        <Btn variant="ghost" onClick={() => void download()}>{t("apps.download")}</Btn>
+        <a className="tg-btn" href={downloadHref} download data-testid="logs-download" title={t("apps.downloadLogHint")} style={{ ...btnChrome("ghost", false), textDecoration: "none" }}>
+          {t("apps.download")}
+        </a>
         <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }}>
           <input type="checkbox" checked={wrap} onChange={(e) => setWrap(e.target.checked)} />
           {t("apps.logWrap")}

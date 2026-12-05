@@ -17,7 +17,10 @@ import {
   StreamableFile,
   UseGuards,
   UseInterceptors,
+  Res,
 } from "@nestjs/common";
+import type { ServerResponse } from "node:http";
+import { sendLogDownload } from "../common/log-download";
 import { concat, EMPTY, from, map, mergeMap, type Observable } from "rxjs";
 import { SkipThrottle } from "@nestjs/throttler";
 import { ApiTags, ApiSecurity, ApiHeader, ApiQuery } from "@nestjs/swagger";
@@ -371,23 +374,18 @@ export class ApplicationsController {
     return stream.pipe(map((event) => ({ data: JSON.stringify(event) }) as MessageEvent));
   }
 
-  /** One-shot log export (writer-only) — returns the collected logs as a downloadable text file. */
+  /** The whole container log as a file (writer-only), streamed as it arrives; `.log`, or `.log.gz` when it is long. `since` as the live view ("deploy" included). */
   @Get(":id/logs/download")
   @RequireScopes("read:secrets") // exported logs may contain secrets
-  @Header("Content-Type", "text/plain; charset=utf-8")
-  @Header("Content-Disposition", 'attachment; filename="container.log"')
-  downloadLogs(
+  async downloadLogs(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
+    @Res() res: ServerResponse,
     @Query("container") container?: string,
-    @Query("tail") tail?: string,
     @Query("since") since?: string,
-  ): Promise<string> {
-    return this.apps.downloadLogs(user.userId, id, {
-      container,
-      tail: tail ? Number(tail) : undefined,
-      since,
-    });
+  ): Promise<void> {
+    const { stream, name } = await this.apps.downloadLogs(user.userId, id, { container, since });
+    sendLogDownload(res, stream, name);
   }
 
   @Post(":id/deploy")

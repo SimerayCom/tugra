@@ -343,19 +343,19 @@ describe("DatabasesService", () => {
     expect(logStream.stream).not.toHaveBeenCalled();
   });
 
-  it("downloadLogs runs docker logs against this db's container and audits", async () => {
+  it("downloadLogs streams this db's whole container log and audits", async () => {
     const prisma = { database: { findUnique: jest.fn().mockResolvedValue(db) } } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const agentWs = {
-      isOnline: jest.fn().mockReturnValue(true),
-      sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "log-text" }),
-    } as unknown as AgentWsServer;
+    const agentWs = { isOnline: jest.fn().mockReturnValue(true) } as unknown as AgentWsServer;
     (audit.log as jest.Mock).mockClear();
+    const stream = jest.fn().mockReturnValue("S");
+    const svc = make(prisma, access, agentWs, undefined, { stream });
 
-    const out = await make(prisma, access, agentWs).downloadLogs("u1", "db1", { tail: 100 });
+    const out = await svc.downloadLogs("u1", "db1", { since: "1h" });
 
-    expect(agentWs.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("tugra_db_db1"), "database", expect.any(Number));
-    expect(out).toBe("log-text");
+    expect(stream).toHaveBeenCalledWith("s1", "tugra_db_db1", expect.objectContaining({ follow: false, since: "1h", tail: 100_000_000 }));
+    expect(out.stream).toBe("S");
+    expect(out.name).toMatch(/\.log$/);
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "database.logs.download", target: "db1" }));
   });
 

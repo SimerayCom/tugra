@@ -13,7 +13,10 @@ import {
   Query,
   Sse,
   UseGuards,
+  Res,
 } from "@nestjs/common";
+import type { ServerResponse } from "node:http";
+import { sendLogDownload } from "../common/log-download";
 import { concat, EMPTY, from, map, mergeMap, type Observable } from "rxjs";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
@@ -122,22 +125,18 @@ export class ServerOpsController {
     return { ok: true };
   }
 
-  /** One-shot container-log export (writer-only) — a downloadable text file. */
+  /** The whole log of one host container as a file (writer-only), streamed; `.log`, or `.log.gz` when it is long. */
   @Get("containers/logs/download")
   @RequireScopes("read:secrets")
-  @Header("Content-Type", "text/plain; charset=utf-8")
-  @Header("Content-Disposition", 'attachment; filename="container.log"')
-  downloadContainerLogs(
+  async downloadContainerLogs(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
+    @Res() res: ServerResponse,
     @Query("container") container: string,
-    @Query("tail") tail?: string,
     @Query("since") since?: string,
-  ): Promise<string> {
-    return this.containerOps.downloadLogs(user.userId, id, container, {
-      tail: tail ? Number(tail) : undefined,
-      since,
-    });
+  ): Promise<void> {
+    const { stream, name } = await this.containerOps.downloadLogs(user.userId, id, container, { since });
+    sendLogDownload(res, stream, name);
   }
 
   @Get("proxy")

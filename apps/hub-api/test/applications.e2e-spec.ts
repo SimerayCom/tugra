@@ -1292,7 +1292,7 @@ describe("Applications / deploy (e2e)", () => {
     expect(stream.text).toContain("live-log-line-1");
   });
 
-  it("exports logs as a downloadable text file (one-shot docker logs with --since, attachment header)", async () => {
+  it("downloads the whole log as a file: no line cap, `since` honoured, streamed from the agent", async () => {
     const appRes = await request(app.getHttpServer())
       .post("/apps")
       .set("Authorization", `Bearer ${token}`)
@@ -1300,16 +1300,32 @@ describe("Applications / deploy (e2e)", () => {
       .expect(201);
     const appId = appRes.body.id;
     await prisma.application.update({ where: { id: appId }, data: { status: "RUNNING" } });
-    commands.length = 0;
+    logStarts.length = 0;
     const res = await request(app.getHttpServer())
-      .get(`/apps/${appId}/logs/download?tail=500&since=1h`)
+      .get(`/apps/${appId}/logs/download?since=1h`)
       .set("Authorization", `Bearer ${token}`)
       .expect(200);
-    expect(res.headers["content-disposition"]).toContain("attachment");
+    expect(res.headers["content-disposition"]).toMatch(/attachment; filename="logdl-\d{8}-\d{6}\.log"/);
     expect(res.headers["content-type"]).toContain("text/plain");
-    // One-shot sendCommand ran a fixed docker-logs command with the normalized since + clamped tail.
-    expect(commands.join("\n")).toContain(`docker logs --timestamps --tail 500 --since 1h tugra_${appId} 2>&1`);
-    expect(res.text).toContain("Up"); // the mock agent's command output
+    expect(logStarts).toHaveLength(1);
+    expect(logStarts[0]).toMatchObject({ target: `tugra_${appId}`, follow: false, since: "1h" });
+    expect(logStarts[0].tail).toBeGreaterThanOrEqual(100_000_000); // everything, not a tail
+    expect(res.text).toBe("live-log-line-1\n");
+  });
+
+  it("'since the last deploy' starts at that deploy", async () => {
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "logdl2", serverId, image: "nginx:alpine", hostPort: 8147 })
+      .expect(201);
+    const appId = appRes.body.id;
+    await prisma.application.update({ where: { id: appId }, data: { status: "RUNNING" } });
+    const at = new Date("2026-12-05T08:00:00Z");
+    await prisma.deployment.create({ data: { appId, status: "SUCCESS", startedAt: at, createdAt: at } });
+    logStarts.length = 0;
+    await request(app.getHttpServer()).get(`/apps/${appId}/logs/download?since=deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(logStarts[0].since).toBe(String(at.getTime() / 1000));
   });
 
   it("rejects a compose container name with shell metacharacters on download (no command injection)", async () => {

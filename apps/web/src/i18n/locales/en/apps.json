@@ -1471,5 +1471,7 @@
     "duplicate_key": "\"{key}\" is already set above",
     "unterminated": "the quote opened here is never closed",
     "whitespace": "spaces around the key or at the end of the value are kept as part of it"
-  }
+  },
+  "sinceDeploy": "Since last deploy",
+  "downloadLogHint": "The whole log for the chosen time range; a long one downloads compressed (.log.gz)"
 }

@@ -66,6 +66,7 @@ export function LiveContainerLogsCard({ id, isCompose, neverDeployed = false, cl
     <>
       <LiveLogsCard
         basePath={`/apps/${id}`}
+        sinceDeploy
         container={perContainer ? container : undefined}
         active={active}
         emptyHint={emptyHint}

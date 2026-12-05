@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Log download: the whole log, and "Since last deploy".** Download no longer stops at 2,000 lines: the hub streams the container's whole log for the chosen time range straight to the browser's download (a long one comes compressed as `.log.gz`), for apps, databases and host containers alike. An app's log view opens on "Since last deploy", which starts at its last successful deploy.
+
 ## [0.1.0-beta.86] - 2026-12-05
 
 - Backups: a physical base backup holds the WAL it needs with a short-lived replication slot, so a long copy of a busy Postgres no longer fails with "requested WAL segment has already been removed"; the slot is dropped when the run ends, and a slot left by a killed run is dropped on the next one.

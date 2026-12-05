@@ -43,7 +43,8 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { LogStreamService, type LogStreamEvent } from "../agent-gateway/log-stream.service";
 import { ContainerMetricsService, type AppContainerMetrics } from "../metrics/container-metrics.service";
-import { normalizeSince, normalizeSearch, clampTail } from "../common/log-filters";
+import { normalizeSince, normalizeSearch, clampTail, sinceUnix } from "../common/log-filters";
+import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { assertSafeFsPath } from "../common/fs-path";
 import { CryptoService } from "../crypto/crypto.service";
 import { ProxyService } from "./proxy.service";
@@ -3930,7 +3931,7 @@ export class ApplicationsService {
     const app = await this.requireWrite(userId, id);
     this.assertHasContainerLogs(app);
     const tail = clampTail(opts.tail);
-    const since = normalizeSince(opts.since);
+    const since = await this.resolveLogSince(app.id, opts.since);
     const search = normalizeSearch(opts.search);
     // Swarm app: live-follow the aggregated service logs from the manager (`docker service logs --follow`).
     if (app.clusterId) {
@@ -3968,28 +3969,38 @@ export class ApplicationsService {
    * a single request/response so the browser can save it as a file. No `search` (that's a live-view
    * filter); `since` + a larger tail cap are supported.
    */
+  /**
+   * The whole container log as a stream, for a file download (no line cap; the controller writes it out as it arrives and compresses
+   * a long one). `since` takes the same values as the live view, "deploy" included.
+   */
   async downloadLogs(
     userId: string,
     id: string,
-    opts: { container?: string; tail?: number; since?: string },
-  ): Promise<string> {
+    opts: { container?: string; since?: string },
+  ): Promise<{ stream: Observable<LogStreamEvent>; name: string }> {
     const app = await this.requireWrite(userId, id);
     this.assertHasContainerLogs(app);
-    const tail = clampTail(opts.tail, 10000);
-    // Swarm app: aggregated service logs from the manager (honor the since window + timestamps, like classic).
+    const since = await this.resolveLogSince(app.id, opts.since);
     if (app.clusterId) {
-      const r = await this.swarmDeploy.logs(app, tail, normalizeSince(opts.since));
+      const managerId = await this.swarmDeploy.resolveManager(app.clusterId);
       await this.audit.log({ actor: userId, action: "app.logs.download", target: id });
-      return r.output.slice(0, 5_000_000);
+      return { stream: this.logStream.stream(managerId, serviceName(app), { tail: LOG_TAIL_ALL, follow: false, since, search: "", service: true }), name: logFileName(app.name) };
     }
     const target = this.resolveLogTarget(app, opts.container);
     if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
-    const since = normalizeSince(opts.since);
-    // Fixed command; target is prefix-validated + since is normalized (no shell metacharacters).
-    const cmd = `docker logs --timestamps --tail ${tail}${since ? ` --since ${since}` : ""} ${target} 2>&1`;
-    const r = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", 60_000);
     await this.audit.log({ actor: userId, action: "app.logs.download", target: id });
-    return r.output.slice(0, 5_000_000); // hard cap the response size
+    return { stream: this.logStream.stream(app.serverId, target, { tail: LOG_TAIL_ALL, follow: false, since, search: "" }), name: logFileName(opts.container || app.name) };
+  }
+
+  /** A log `since`: "deploy" is the start of the app's last successful deploy (none yet → everything); anything else is normalized. */
+  async resolveLogSince(appId: string, since?: string): Promise<string> {
+    if (since !== "deploy") return normalizeSince(since);
+    const last = await this.prisma.deployment.findFirst({
+      where: { appId, status: "SUCCESS" },
+      orderBy: { createdAt: "desc" },
+      select: { startedAt: true, createdAt: true },
+    });
+    return last ? sinceUnix(last.startedAt ?? last.createdAt) : "";
   }
 
   /**

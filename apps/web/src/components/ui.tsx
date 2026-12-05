@@ -22,7 +22,7 @@ export function BackLink({ href, label }: { href: string; label: string }) {
 type BtnVariant = "primary" | "ghost" | "danger" | "dangerGhost";
 
 /** Button chrome shared by Btn and LinkBtn so a link styled as a button never drifts from a real one. */
-function btnChrome(variant: BtnVariant, disabled: boolean): CSSProperties {
+export function btnChrome(variant: BtnVariant, disabled: boolean): CSSProperties {
   const base: CSSProperties = {
     fontFamily: "inherit",
     fontSize: 13,

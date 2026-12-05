@@ -49,6 +49,7 @@ import {
 } from "./database-script";
 import { sameImageRef, specDiff, specDigest, validRunSpec, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 import { normalizeSince, normalizeSearch, clampTail } from "../common/log-filters";
+import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 import { normalizeTags } from "../common/tags";
 import type { CreateDatabaseInput, SetDatabaseLimitsInput } from "./dto";
 import { teamHiddenByConfinement } from "../common/team-confinement";
@@ -794,19 +795,15 @@ export class DatabasesService {
    * request so the browser can save it. The target is server-derived (no injection surface); `since`
    * is normalized and `tail` is clamped before reaching the fixed docker argv.
    */
-  async downloadLogs(
-    userId: string,
-    id: string,
-    opts: { tail?: number; since?: string },
-  ): Promise<string> {
+  /** The whole database container log as a stream, for a file download (no line cap). */
+  async downloadLogs(userId: string, id: string, opts: { since?: string }): Promise<{ stream: Observable<LogStreamEvent>; name: string }> {
     const db = await this.requireWrite(userId, id);
     if (!this.agentWs.isOnline(db.serverId)) throw new ServiceUnavailableException("agent offline");
-    const tail = clampTail(opts.tail, 10000);
-    const since = normalizeSince(opts.since);
-    const cmd = `docker logs --timestamps --tail ${tail}${since ? ` --since ${since}` : ""} ${dbContainerName(db)} 2>&1`;
-    const r = await this.agentWs.sendCommand(db.serverId, cmd, "database", 60_000);
     await this.audit.log({ actor: userId, action: "database.logs.download", target: id });
-    return r.output.slice(0, 5_000_000); // hard cap the response size
+    return {
+      stream: this.logStream.stream(db.serverId, dbContainerName(db), { tail: LOG_TAIL_ALL, follow: false, since: normalizeSince(opts.since), search: "" }),
+      name: logFileName(db.name),
+    };
   }
 
   /**

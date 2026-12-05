@@ -7,6 +7,9 @@ import * as volumeRoute from "./apps/[id]/files/content/route";
 import * as containerRoute from "./apps/[id]/container-files/content/route";
 import * as agentRoute from "./agent-fs/t/[id]/route";
 import * as relayRoute from "./agent-vx/t/[id]/route";
+import * as appLogsRoute from "./apps/[id]/logs/download/route";
+import * as dbLogsRoute from "./databases/[id]/logs/download/route";
+import * as hostLogsRoute from "./servers/[id]/containers/logs/download/route";
 
 beforeEach(() => vi.mocked(proxyToHub).mockClear());
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
@@ -32,5 +35,18 @@ describe("streaming file routes", () => {
   it("encodes a hostile id so it cannot change the hub path", async () => {
     await volumeRoute.GET(new Request("http://web/x"), ctx("a/../../b?c"));
     expect(vi.mocked(proxyToHub).mock.calls[0][1]).toBe("/api/v1/apps/a%2F..%2F..%2Fb%3Fc/files/content");
+  });
+});
+
+// A whole-log download can run to gigabytes: it must stream through these handlers, never the buffering rewrite.
+describe("streaming log downloads", () => {
+  it.each([
+    ["app", appLogsRoute, "/api/v1/apps/a1/logs/download"],
+    ["database", dbLogsRoute, "/api/v1/databases/a1/logs/download"],
+    ["host container", hostLogsRoute, "/api/v1/servers/a1/containers/logs/download"],
+  ])("%s log download proxies GET to the hub", async (_n, mod, hubPath) => {
+    expect(await (await mod.GET(new Request("http://web/x?since=deploy"), ctx("a1"))).text()).toBe("proxied");
+    expect(vi.mocked(proxyToHub).mock.calls.map((c) => c[1])).toEqual([hubPath]);
+    expect(mod.runtime).toBe("nodejs");
   });
 });

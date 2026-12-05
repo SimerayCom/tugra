@@ -15,7 +15,10 @@ import {
   StreamableFile,
   UseGuards,
   UseInterceptors,
+  Res,
 } from "@nestjs/common";
+import type { ServerResponse } from "node:http";
+import { sendLogDownload } from "../common/log-download";
 import { Observable } from "rxjs";
 import { map } from "rxjs/operators";
 import { ApiTags, ApiSecurity } from "@nestjs/swagger";
@@ -145,21 +148,12 @@ export class DatabasesController {
     return stream.pipe(map((event) => ({ data: JSON.stringify(event) }) as MessageEvent));
   }
 
-  /** One-shot log export (writer-only) — returns the collected logs as a downloadable text file. */
+  /** The whole database container log as a file (writer-only), streamed; `.log`, or `.log.gz` when it is long. */
   @Get(":id/logs/download")
   @RequireScopes("read:secrets") // exported logs may contain secrets
-  @Header("Content-Type", "text/plain; charset=utf-8")
-  @Header("Content-Disposition", 'attachment; filename="database.log"')
-  downloadLogs(
-    @CurrentUser() user: AuthUser,
-    @Param("id") id: string,
-    @Query("tail") tail?: string,
-    @Query("since") since?: string,
-  ): Promise<string> {
-    return this.databases.downloadLogs(user.userId, id, {
-      tail: tail ? Number(tail) : undefined,
-      since,
-    });
+  async downloadLogs(@CurrentUser() user: AuthUser, @Param("id") id: string, @Res() res: ServerResponse, @Query("since") since?: string): Promise<void> {
+    const { stream, name } = await this.databases.downloadLogs(user.userId, id, { since });
+    sendLogDownload(res, stream, name);
   }
 
   /** Per-container metrics history for the database's Metrics tab (read-level). */

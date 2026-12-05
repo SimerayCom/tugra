@@ -7,6 +7,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { LogStreamService, type LogStreamEvent } from "../agent-gateway/log-stream.service";
 import { ContainerMetricsService, resolveContainerLabel, type ContainerInventoryRow } from "../metrics/container-metrics.service";
 import { clampTail, normalizeSince, normalizeSearch } from "../common/log-filters";
+import { LOG_TAIL_ALL, logFileName } from "../common/log-download";
 
 // A plain docker container name. The target is also matched against the server's live inventory before
 // use, so this is defence in depth against a name that would reach the shell-less docker/grep argv.
@@ -88,20 +89,15 @@ export class ContainerOpsService {
     });
   }
 
-  async downloadLogs(
-    userId: string,
-    serverId: string,
-    container: string,
-    opts: { tail?: number; since?: string },
-  ): Promise<string> {
+  /** The whole log of one host container as a stream, for a file download (no line cap). */
+  async downloadLogs(userId: string, serverId: string, container: string, opts: { since?: string }): Promise<{ stream: Observable<LogStreamEvent>; name: string }> {
     await this.assertLogAccess(userId, serverId, container);
-    const tail = clampTail(opts.tail, 10000);
-    const since = normalizeSince(opts.since);
-    // Fixed argv; container is inventory-validated + charset-checked, since is normalized.
-    const cmd = `docker logs --timestamps --tail ${tail}${since ? ` --since ${since}` : ""} ${container} 2>&1`;
-    const r = await this.agentWs.sendCommand(serverId, cmd, "logs", 60_000);
+    if (!this.agentWs.isOnline(serverId)) throw new ServiceUnavailableException("agent offline");
     await this.audit.log({ actor: userId, action: "server.container.logs.download", target: serverId, meta: { container } });
-    return r.output.slice(0, 5_000_000);
+    return {
+      stream: this.logStream.stream(serverId, container, { tail: LOG_TAIL_ALL, follow: false, since: normalizeSince(opts.since), search: "" }),
+      name: logFileName(container),
+    };
   }
 
   /**
