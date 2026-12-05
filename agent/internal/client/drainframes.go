@@ -83,7 +83,7 @@ func sanitizeLegacy(in []protocol.DrainCfg) []protocol.DrainCfg {
 	out := make([]protocol.DrainCfg, 0, len(in))
 	for _, d := range in {
 		switch strings.ToLower(d.Type) {
-		case "", "http", "loki", "datadog":
+		case "", "http", "loki", "datadog", "otlp":
 			out = append(out, protocol.DrainCfg{ID: d.ID, Type: d.Type, Endpoint: d.Endpoint, Token: d.Token})
 		}
 	}

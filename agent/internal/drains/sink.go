@@ -253,7 +253,7 @@ func newSender(cfg protocol.DrainCfg, serverID string) (Sender, error) {
 		return nil, fmt.Errorf("unknown egress policy")
 	}
 	switch strings.ToLower(cfg.Type) {
-	case "", "http", "loki", "datadog":
+	case "", "http", "loki", "datadog", "otlp":
 		return newHTTPSender(cfg, serverID)
 	case "syslog":
 		return newSyslogSender(cfg)

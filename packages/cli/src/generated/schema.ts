@@ -22266,7 +22266,6 @@ export interface operations {
         parameters: {
             query: {
                 container: string;
-                tail: string;
                 since: string;
             };
             header?: never;
@@ -32981,7 +32980,7 @@ export interface operations {
                      * @default http
                      * @enum {string}
                      */
-                    type?: "http" | "loki" | "datadog" | "syslog" | "gelf" | "fluentd";
+                    type?: "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd";
                     endpoint: string;
                     token?: string;
                     enabled?: boolean;
@@ -33071,7 +33070,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     /** @enum {string} */
-                    type?: "http" | "loki" | "datadog" | "syslog" | "gelf" | "fluentd";
+                    type?: "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd";
                     endpoint?: string;
                     token?: string | null;
                     enabled?: boolean;
@@ -34502,7 +34501,6 @@ export interface operations {
     DatabasesController_downloadLogs: {
         parameters: {
             query: {
-                tail: string;
                 since: string;
             };
             header?: never;
@@ -45314,7 +45312,6 @@ export interface operations {
         parameters: {
             query: {
                 container: string;
-                tail: string;
                 since: string;
             };
             header?: never;
@@ -46076,7 +46073,7 @@ export interface operations {
                      * @default http
                      * @enum {string}
                      */
-                    type?: "http" | "loki" | "datadog" | "syslog" | "gelf" | "fluentd";
+                    type?: "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd";
                     endpoint: string;
                     token?: string;
                     enabled?: boolean;
@@ -46229,7 +46226,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     /** @enum {string} */
-                    type?: "http" | "loki" | "datadog" | "syslog" | "gelf" | "fluentd";
+                    type?: "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd";
                     endpoint?: string;
                     token?: string | null;
                     enabled?: boolean;

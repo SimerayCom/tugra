@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Log drains: OpenTelemetry (OTLP).** A drain can now send container logs as OTLP/HTTP JSON to an OpenTelemetry collector (and from there to OpenObserve or any OTLP backend), one resource per container carrying the app id, container and server. The agent masks credentials in every line before it leaves the server: Authorization and cookie headers, passwords, tokens, API keys, JWTs, passwords in URLs, and the container's own secret environment values.
+
 - **Log download: the whole log, and "Since last deploy".** Download no longer stops at 2,000 lines: the hub streams the container's whole log for the chosen time range straight to the browser's download (a long one comes compressed as `.log.gz`), for apps, databases and host containers alike. An app's log view opens on "Since last deploy", which starts at its last successful deploy.
 
 ## [0.1.0-beta.86] - 2026-12-05

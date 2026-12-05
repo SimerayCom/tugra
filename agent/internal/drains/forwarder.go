@@ -128,6 +128,12 @@ func format(d protocol.DrainCfg, serverID string, lines []LogLine, now time.Time
 			headers["authorization"] = "Bearer " + d.Token
 		}
 		return body, headers, err
+	case "otlp":
+		body, err := formatOTLP(d, serverID, lines, now)
+		if d.Token != "" {
+			headers["authorization"] = "Bearer " + d.Token
+		}
+		return body, headers, err
 	case "datadog":
 		items := make([]map[string]string, len(lines))
 		for i, l := range lines {

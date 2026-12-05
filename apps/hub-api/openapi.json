@@ -23407,14 +23407,6 @@
             }
           },
           {
-            "name": "tail",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "since",
             "required": true,
             "in": "query",
@@ -43962,6 +43954,7 @@
                       "http",
                       "loki",
                       "datadog",
+                      "otlp",
                       "syslog",
                       "gelf",
                       "fluentd"
@@ -44119,6 +44112,7 @@
                       "http",
                       "loki",
                       "datadog",
+                      "otlp",
                       "syslog",
                       "gelf",
                       "fluentd"
@@ -46979,14 +46973,6 @@
             "name": "id",
             "required": true,
             "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tail",
-            "required": true,
-            "in": "query",
             "schema": {
               "type": "string"
             }
@@ -65550,14 +65536,6 @@
             }
           },
           {
-            "name": "tail",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "since",
             "required": true,
             "in": "query",
@@ -66554,6 +66532,7 @@
                       "http",
                       "loki",
                       "datadog",
+                      "otlp",
                       "syslog",
                       "gelf",
                       "fluentd"
@@ -66786,6 +66765,7 @@
                       "http",
                       "loki",
                       "datadog",
+                      "otlp",
                       "syslog",
                       "gelf",
                       "fluentd"

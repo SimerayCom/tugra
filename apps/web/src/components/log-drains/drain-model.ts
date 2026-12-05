@@ -3,7 +3,7 @@ import type { LogDrain, LogDrainInput, LogDrainType } from "../../lib/types";
 /** Pure model of the drain form: drafts, payload building and validation (no React, no i18n strings: validateDraft
  *  returns an i18n key the caller passes through t()). */
 
-export const HTTP_TYPES: readonly LogDrainType[] = ["http", "loki", "datadog"];
+export const HTTP_TYPES: readonly LogDrainType[] = ["http", "loki", "datadog", "otlp"];
 export const NET_TYPES: readonly LogDrainType[] = ["syslog", "gelf", "fluentd"];
 export const ALL_TYPES: readonly LogDrainType[] = [...HTTP_TYPES, ...NET_TYPES];
 

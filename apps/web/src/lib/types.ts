@@ -671,7 +671,7 @@ export interface DnsManualRecords {
 
 // The drain targets the agent can ship to: http = Tugra batch JSON, loki = Grafana Loki push, datadog = Datadog
 // intake, and (D7) the non-HTTP transports syslog (RFC 5424), gelf (GELF 1.1) and fluentd (Forward protocol).
-export type LogDrainType = "http" | "loki" | "datadog" | "syslog" | "gelf" | "fluentd";
+export type LogDrainType = "http" | "loki" | "datadog" | "otlp" | "syslog" | "gelf" | "fluentd";
 
 /** Delivery state the hub derives for a drain (worst-of over the servers that ship it). */
 export type DrainDelivery = "disabled" | "offline" | "agent_outdated" | "capability_revoked" | "pending" | "ok" | "error" | "invalid";

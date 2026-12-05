@@ -113,8 +113,10 @@ export type ContainerActionInput = z.infer<typeof ContainerActionSchema>;
 // are non-HTTP transports: "syslog" (RFC 5424 over UDP/TCP/TLS), "gelf" (GELF 1.1 over UDP/TCP/TLS) and "fluentd"
 // (Forward protocol over TCP/TLS); their `endpoint` is `host:port` and their per-transport `options` are required
 // and validated per type in log-drains/log-drain-shape.ts. For loki/datadog the `endpoint` is that provider's URL.
-export const LOG_DRAIN_TYPES = ["http", "loki", "datadog", "syslog", "gelf", "fluentd"] as const;
-export const HTTP_DRAIN_TYPES = ["http", "loki", "datadog"] as const;
+// "otlp" = OpenTelemetry OTLP/HTTP JSON logs (a collector's /v1/logs), one resource per container with its app id; the agent masks
+// credentials in every line before it is sent.
+export const LOG_DRAIN_TYPES = ["http", "loki", "datadog", "otlp", "syslog", "gelf", "fluentd"] as const;
+export const HTTP_DRAIN_TYPES = ["http", "loki", "datadog", "otlp"] as const;
 export const NET_DRAIN_TYPES = ["syslog", "gelf", "fluentd"] as const;
 export type LogDrainType = (typeof LOG_DRAIN_TYPES)[number];
 
