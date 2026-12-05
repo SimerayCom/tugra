@@ -32,7 +32,7 @@ const REVIEWED: Record<string, Reviewed> = {
   "server-ops/reboot-script.ts": { how: "helper", why: "its own --network host helper container of the agent image, then systemd-run on the host" },
   "server-ops/reboot.service.ts": { how: "inside", why: "message text only" },
   "server-ops/patch.service.ts": { how: "host-namespaces", why: "the guarded-service listing and restart (systemctl) go through wrapHostExec" },
-  "server-ops/cleanup-script.ts": { how: "host-namespaces", why: "buildJournalVacuumScript (journalctl) is sent through onHostNamespaces by the cleanup runner; the docker prune steps need only the socket" },
+  "server-ops/cleanup-script.ts": { how: "host-namespaces", via: ["server-ops/cleanup-runner.service.ts"], why: "buildJournalVacuumScript (journalctl) is sent through onHostNamespaces by the cleanup runner; the docker prune steps need only the socket" },
   "server-ops/proxy-ops.service.ts": { how: "inside", why: "docker commands and /etc/tugra (the agent's own mount)" },
   "install/migrator-install-script.ts": { how: "helper", why: "migrator.sh: runs on the source host, or in the agent's container where acme_ok asks the daemon (throwaway container, --mount bind)" },
   "install/host-facts-sh.ts": { how: "operator", why: "captured by the installer on the host, before the agent container starts (the agent only reports the file)" },
