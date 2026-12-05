@@ -31,7 +31,7 @@ describe("Applications / deploy (e2e)", () => {
   let agent: WebSocket;
   let serverId = "";
   const commands: string[] = [];
-  const logStarts: { streamId: string; target: string; tail: number; follow: boolean; sig?: string }[] = [];
+  const logStarts: { streamId: string; target: string; tail: number; follow: boolean; since?: string; sig?: string }[] = [];
   let nextExit = 0; // mock-agent exit code for the next command (reset per use)
 
   beforeAll(async () => {
