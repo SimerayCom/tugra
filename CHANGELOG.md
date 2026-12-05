@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.85] - 2026-12-05
+
 - **Fixed: icon buttons shifted and the "Seal" label read as "Seali".** The new hover tooltip shared a class name with the info tip and pushed icon buttons 4 px to the side; it has its own class now. The info tip shows an info icon instead of a bare "i" that ran into its label.
 - **A fleet OS update checks the host services it could have stopped.** Databases, web servers, PHP, caches and pm2 that were running before are checked after the update; one left stopped is started once, and one that stays down marks the server's line as failed (a staged engine update stops there).
 - **Fleet "Run command" shows live progress and server names.** The same view as fleet updates: X of N, one line per server with its exit code and output, and the server's name instead of the start of its id.
