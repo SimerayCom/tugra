@@ -8,7 +8,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildCleanupScript } from "./cleanup-script";
+import { buildCleanupScript, RETAG_RUNNING_IMAGES } from "./cleanup-script";
+import { buildImageRemoveScriptForTags, rollbackVersion } from "../deploy/deploy-script";
 
 const SRC = join(__dirname, "..");
 
@@ -47,7 +48,7 @@ describe("the server cleanup never removes an image a pin or a container uses", 
       writeFileSync(log, "");
       const r = spawnSync("bash", ["-s"], { input: buildCleanupScript({ volumes: false }), env: { PATH: `${dir}:${process.env.PATH}`, LOG: log }, encoding: "utf8" });
       expect(r.status).toBe(0);
-      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["image prune -f", "builder prune -af --filter until=168h", "builder prune -af --keep-storage 10GB"]);
+      expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["ps -aq --filter name=tugra_", "image prune -f", "builder prune -af --filter until=168h", "builder prune -af --keep-storage 10GB"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -70,5 +71,64 @@ describe("the server cleanup never removes an image a pin or a container uses", 
     for (const ok of ["docker rmi tugra_abc:v1", "docker image prune -f", "docker builder prune -af --filter until=1h", "docker rm -f tugra_abc", "docker volume prune -f"]) {
       expect(FORCED_IMAGE_REMOVAL.test(ok)).toBe(false);
     }
+  });
+});
+
+describe("a container's image keeps its name (4 Dec 2026: the engine upgrade dropped second tags)", () => {
+  // a fake docker: one Tugra container started as tugra_a:v1 whose tag is gone, one foreign container; logs every call
+  const fake = (dir: string, opts: { inUse?: boolean } = {}) =>
+    writeFileSync(
+      join(dir, "docker"),
+      [
+        "#!/bin/bash",
+        'echo "$*" >> "$LOG"',
+        'case "$*" in',
+        '  "ps -aq --filter name=tugra_") echo c1; echo c2;;',
+        "  \"inspect -f {{.Config.Image}} c1\") echo tugra_a:v1;;",
+        "  \"inspect -f {{.Config.Image}} c2\") echo nginx:latest;;",
+        "  \"inspect -f {{.Image}} c1\") echo sha256:abc;;",
+        '  "image inspect tugra_a:v1") exit 1;;',
+        `  "ps -aq --filter ancestor=tugra_a:old") ${opts.inUse ? "echo c1" : "true"};;`,
+        "esac",
+        "exit 0",
+      ].join("\n"),
+    );
+  const run = (script: string, opts: { inUse?: boolean } = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), "tugra-img-"));
+    try {
+      fake(dir, opts);
+      chmodSync(join(dir, "docker"), 0o755);
+      const log = join(dir, "log");
+      writeFileSync(log, "");
+      const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:${process.env.PATH}`, LOG: log }, encoding: "utf8" });
+      return { status: r.status, out: r.stdout, calls: readFileSync(log, "utf8").trim().split("\n") };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("cleanup gives a Tugra container's image its lost tag back, from the container's own image id, and nothing else", () => {
+    const r = run(RETAG_RUNNING_IMAGES);
+    expect(r.status).toBe(0);
+    expect(r.calls).toContain("tag sha256:abc tugra_a:v1");
+    expect(r.calls.filter((c) => c.startsWith("tag "))).toHaveLength(1); // the foreign nginx container is left alone
+    expect(r.calls.some((c) => /^(rmi|image rm|image prune)/.test(c))).toBe(false);
+    expect(r.out).toContain("TUGRA_RETAGGED tugra_a:v1");
+  });
+
+  it("keep-N pruning never removes a tag whose image a container uses, and reports it as not removed", () => {
+    const used = run(buildImageRemoveScriptForTags("a", ["tugra_a:old"]), { inUse: true });
+    expect(used.calls.some((c) => c.startsWith("rmi"))).toBe(false);
+    expect(used.status).toBe(1); // the caller keeps its record of the tag
+    const free = run(buildImageRemoveScriptForTags("a", ["tugra_a:old"]));
+    expect(free.calls).toContain("rmi tugra_a:old");
+    expect(free.status).toBe(0);
+  });
+
+  it("a rollback to a rollback runs the image that row recorded, not an image named after the row", () => {
+    expect(rollbackVersion({ id: "a" }, { id: "rb2", imageTag: "tugra_a:dep1" })).toBe("dep1");
+    expect(rollbackVersion({ id: "a" }, { id: "dep1", imageTag: "tugra_a:dep1" })).toBe("dep1");
+    expect(rollbackVersion({ id: "a" }, { id: "dep9", imageTag: null })).toBe("dep9");
+    expect(rollbackVersion({ id: "a" }, { id: "dep9", imageTag: "tugra_b:x; rm -rf /" })).toBe("dep9"); // another app's or a bad tag: never used
   });
 });

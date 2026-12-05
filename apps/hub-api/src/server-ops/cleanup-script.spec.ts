@@ -1,4 +1,4 @@
-import { buildCleanupScript, buildDiskUsageScript, buildJournalVacuumScript, parseDiskUsage } from "./cleanup-script";
+import { buildCleanupScript, buildDiskUsageScript, buildJournalVacuumScript, parseDiskUsage, RETAG_RUNNING_IMAGES } from "./cleanup-script";
 
 describe("disk usage", () => {
   it("buildDiskUsageScript asks docker for one JSON object per line (no user input)", () => {
@@ -31,7 +31,7 @@ describe("disk usage", () => {
 describe("buildCleanupScript", () => {
   it("prunes dangling layers and old build cache, best-effort, without volumes by default", () => {
     expect(buildCleanupScript({ volumes: false })).toBe(
-      "rc=0; docker image prune -f || rc=1; docker builder prune -af --filter until=168h || rc=1; docker builder prune -af --keep-storage 10GB || rc=1; exit $rc",
+      `rc=0; ${RETAG_RUNNING_IMAGES} || rc=1; docker image prune -f || rc=1; docker builder prune -af --filter until=168h || rc=1; docker builder prune -af --keep-storage 10GB || rc=1; exit $rc`,
     );
   });
 

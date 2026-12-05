@@ -501,6 +501,14 @@ export function runTag(app: { id: string }, version: string): string {
   return `${containerName(app)}:${version}`;
 }
 
+/** The image version a rollback to `target` runs. A rollback row records its own TARGET's tag, so rolling back to a
+ *  rollback row must use that recorded tag, not the row's id (no image is ever tagged with a rollback row's id). */
+export function rollbackVersion(app: { id: string }, target: { id: string; imageTag: string | null }): string {
+  const seg = `${containerName(app)}:`;
+  const v = target.imageTag?.startsWith(seg) ? target.imageTag.slice(seg.length) : "";
+  return /^[a-z0-9]+$/.test(v) ? v : target.id;
+}
+
 /** The upstream image to pull for an IMAGE-source app. */
 export function imageRef(app: AppSpec): string {
   return app.image ?? "";
@@ -2453,8 +2461,13 @@ export function buildImageRemoveScriptForTags(
   // Any other failure — the daemon is down/unreachable, a permission error, or the image is in use by a
   // running container (rmi has no -f) — sets rc=1 so the caller does NOT forget a tag whose image is still
   // on disk. (A plain `docker image inspect` existence test can't tell "absent" from "daemon down".)
+  // A tag whose image any container (running or stopped) uses is never removed: `docker rmi` of one of several names of an
+  // in-use image succeeds and leaves the container pointing at a name that no longer exists (rollback/recreate then
+  // find no image). Kept and reported as not removed (rc=1), so the caller keeps its record and retries later.
   const lines = uniq.map(
-    (t) => `if ! out=$(docker rmi ${shq(t)} 2>&1); then printf %s "$out" | grep -qi 'no such image' || rc=1; fi`,
+    (t) =>
+      `if [ -n "$(docker ps -aq --filter ancestor=${shq(t)} 2>/dev/null)" ]; then rc=1; ` +
+      `elif ! out=$(docker rmi ${shq(t)} 2>&1); then printf %s "$out" | grep -qi 'no such image' || rc=1; fi`,
   );
   return `rc=0\n${lines.join("\n")}\nexit $rc`;
 }

@@ -36,6 +36,17 @@ export function buildJournalVacuumScript(keepMb = JOURNAL_KEEP_MB): string {
   return `command -v journalctl >/dev/null 2>&1 || exit 0; journalctl --rotate >/dev/null 2>&1; journalctl --vacuum-size=${mb}M 2>&1 | tail -1`;
 }
 
+/**
+ * Give a Tugra container's image its tag back when the tag went missing while the image stayed (4 Dec 2026: the Docker 29
+ * engine upgrade dropped the second tag of images that also had their old Coolify name, so rollback and recreate found
+ * "no such image"). Only `docker tag <the container's own image id> <the name it was started with>`: it adds a name,
+ * never removes or changes an image, and only for names in Tugra's own `tugra_<id>:<version>` namespace.
+ */
+export const RETAG_RUNNING_IMAGES =
+  "for c in $(docker ps -aq --filter name=tugra_); do ref=$(docker inspect -f '{{.Config.Image}}' \"$c\" 2>/dev/null) || continue; " +
+  "case \"$ref\" in tugra_*:*) ;; *) continue;; esac; docker image inspect \"$ref\" >/dev/null 2>&1 && continue; " +
+  "id=$(docker inspect -f '{{.Image}}' \"$c\") && docker tag \"$id\" \"$ref\" && echo \"TUGRA_RETAGGED $ref\"; done; true";
+
 export function buildCleanupScript({
   volumes,
   retentionHours = DEFAULT_RETENTION_HOURS,
@@ -47,6 +58,7 @@ export function buildCleanupScript({
     ? Math.min(MAX_RETENTION_HOURS, Math.max(1, Math.floor(retentionHours)))
     : DEFAULT_RETENTION_HOURS;
   const steps = [
+    RETAG_RUNNING_IMAGES,
     "docker image prune -f",
     `docker builder prune -af --filter until=${hours}h`,
     // A size cap on top of the age filter: a server that builds every day never has cache older than the window, so the age

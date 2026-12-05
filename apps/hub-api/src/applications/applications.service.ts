@@ -87,6 +87,7 @@ import {
   buildStartScript,
   buildStopScript,
   runTag,
+  rollbackVersion,
   registryImageRef,
   parseImageDigest,
   parseCommit,
@@ -3202,7 +3203,7 @@ export class ApplicationsService {
           spec.registryPull = { auth: spec.registryAuth, ref: target.imageDigest };
         }
         if (app.source === "GIT") spec.sourceCommit = target.commitSha ?? null; // no clone in this script: hub-injected, hex-validated at emission
-        command = buildRunScript(spec, target.id, !!spec.registryPull);
+        command = buildRunScript(spec, rollbackVersion(app, target), !!spec.registryPull);
       }
       dispatched = true;
       const r = await this.agentWs.sendCommand(
@@ -3227,11 +3228,11 @@ export class ApplicationsService {
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
-          logs: `rolled back to ${target.id}\n${r.output.slice(0, 65000)}`,
+          logs: `${refusedImageGone ? "Not applied: the target's image is no longer on the server, so nothing changed and the running version kept serving.\n" : ""}rolled back to ${target.id}\n${r.output.slice(0, 65000)}`,
           exitCode: r.exitCode,
           // Compose has no single rollback tag; record a snapshot so the rollback is itself a future
           // rollback target (mirrors the imageTag an IMAGE rollback records).
-          imageTag: ok && !isCompose ? runTag(app, target.id) : null,
+          imageTag: ok && !isCompose ? runTag(app, rollbackVersion(app, target)) : null,
           registryImage: ok && !isCompose ? target.registryImage : null,
           // Carry the digest forward so the rollback deploy is itself a byte-exact rollback target.
           imageDigest: ok && !isCompose ? target.imageDigest : null,
