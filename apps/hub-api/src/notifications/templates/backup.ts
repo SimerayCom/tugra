@@ -37,6 +37,7 @@ export const backupFailedTemplate: EventTemplate = {
         { label: env.t("backup.field.engine"), value: [s(c, "engine"), s(c, "version")].filter(Boolean).join(" "), inline: true },
         { label: env.t("backup.field.destination"), value: s(c, "destType"), inline: true },
         { label: env.t("backup.field.bucket"), value: s(c, "bucket"), inline: true },
+        { label: env.t("backup.field.nextTry"), value: num(c, "retryInMin") ? env.t("backup.nextTryIn", { min: num(c, "retryInMin") }) : "", inline: true },
         { label: env.t("backup.field.error"), value: clamp(s(c, "errorTail")) },
       ]),
       links: dbId ? [{ label: env.t("backup.link.openDatabase"), url: `${env.webBaseUrl}/databases/${dbId}` }] : [],

@@ -103,9 +103,12 @@
       "title": "Backups recovered — {name}",
       "volumeTitle": "Volume backups recovered — {name}",
       "after_failed": "A backup of {name} succeeded again after a failure.",
+      "after_retry": "A backup of {name} failed, was tried again automatically and succeeded.",
       "after_missing": "A backup of {name} succeeded again after a stretch with no successful backup."
     },
+    "nextTryIn": "Automatically, in {min} min",
     "field": {
+      "nextTry": "Next try",
       "lastSuccess": "Last successful backup",
       "never": "Never",
       "window": "Alert window",

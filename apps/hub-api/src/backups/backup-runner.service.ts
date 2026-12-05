@@ -242,7 +242,9 @@ export class BackupRunnerService {
   }
 
   /** Run a dump for the database, record it, then prune to the retention limit. */
-  async runBackup(databaseId: string, actor = "scheduler"): Promise<Backup> {
+  /** `retry`: a scheduled run's place in its retry chain — `retryInMin` is when the next try comes if this one fails (shown in the
+   *  failure notice), `retried` is how many earlier tries of this chain failed (shown in the recovery notice). */
+  async runBackup(databaseId: string, actor = "scheduler", retry?: { retryInMin?: number | null; retried?: number }): Promise<Backup> {
     const db = await this.prisma.database.findUnique({ where: { id: databaseId } });
     if (!db) throw new Error("database not found");
     if (!supportsBackup(db.engine as DbEngine)) {
@@ -358,6 +360,7 @@ export class BackupRunnerService {
             bucket: dest.type === "S3" && dest.s3 ? dest.s3.bucket : "",
             region: dest.type === "S3" && dest.s3 ? dest.s3.region : "",
             errorTail: scrubRunOutput(errorText, secrets),
+            ...(retry?.retryInMin ? { retryInMin: retry.retryInMin } : {}),
           })
           .catch(() => undefined);
       }
@@ -378,7 +381,7 @@ export class BackupRunnerService {
         .catch(() => undefined);
       // First success after a notified failure / missing-backup alert → one recovery notice.
       await this.alerts
-        .recover("database", db.id, db.teamId, { dbId: db.id, dbName: db.name, engine: db.engine, version: db.version })
+        .recover("database", db.id, db.teamId, { dbId: db.id, dbName: db.name, engine: db.engine, version: db.version, ...(retry?.retried ? { retried: retry.retried } : {}) })
         .catch(() => undefined);
     }
     await this.prune(db);

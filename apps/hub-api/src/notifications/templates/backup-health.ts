@@ -39,7 +39,8 @@ export const backupRecoveredTemplate: EventTemplate = {
   render(ev, env) {
     const c = ev.ctx;
     const { volume, name, link } = target(ev, env);
-    const after = s(c, "reason") === "missing" ? "missing" : "failed";
+    // a scheduled backup that failed and then passed on one of its own retries says so
+    const after = s(c, "reason") === "missing" ? "missing" : Number(c.retried) > 0 ? "retry" : "failed";
     return base(ev, {
       level: "success",
       title: env.t(volume ? "backup.recovered.volumeTitle" : "backup.recovered.title", { name }),

@@ -349,7 +349,7 @@ describe("BaseBackupRunnerService.runBaseBackupScheduled", () => {
   it("runs as 'scheduler' and never throws (an offline server is already recorded + alerted by the run)", async () => {
     const { svc, run } = tick({ baseBackupEnabled: true, engine: "POSTGRES" });
     run.mockRejectedValue(new Error("agent offline"));
-    await expect(svc.runBaseBackupScheduled("db1")).resolves.toBeUndefined();
-    expect(run).toHaveBeenCalledWith("db1", "scheduler");
+    await expect(svc.runBaseBackupScheduled("db1")).resolves.toBeNull();
+    expect(run).toHaveBeenCalledWith("db1", "scheduler", undefined);
   });
 });

@@ -684,6 +684,20 @@ export function scrubRestoreOutput(output: string): string {
 }
 
 /**
+ * A progress meter redraws one line with `\r` (`2.04 GiB / ?  7.05 MiB/s\r…`): left as is, a long transfer fills the whole kept tail
+ * with redraws and pushes out the line that says why the run failed. Keep only what each line finally showed.
+ */
+export function collapseProgress(output: string): string {
+  return output
+    .split("\n")
+    .map((line) => {
+      const shown = line.split("\r").filter((part) => part.trim() !== "");
+      return shown.length ? shown[shown.length - 1] : "";
+    })
+    .join("\n");
+}
+
+/**
  * Scrub a BACKUP run's output before it is persisted (Backup/VolumeBackup.errorTail) or put on a
  * notification. Builds on scrubRestoreOutput (row data) and additionally strips credentials: every
  * literal secret the run was given (DB password, S3 access/secret key, encryption key — redacted BEFORE the
@@ -691,7 +705,7 @@ export function scrubRestoreOutput(output: string): string {
  * (`scheme://user:pass@host`) and `PASSWORD=…`/`SECRET=…`/`TOKEN=…`-style assignments (mc/mysql/pg echo these).
  */
 export function scrubRunOutput(output: string, secrets: ReadonlyArray<string | null | undefined> = []): string {
-  let out = output ?? "";
+  let out = collapseProgress(output ?? "");
   for (const sec of secrets) {
     if (sec && sec.length >= 4) out = out.split(sec).join("<redacted>");
   }

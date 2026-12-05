@@ -71,21 +71,22 @@ export class BaseBackupRunnerService {
    * and never throws: an offline server / failed run is already recorded + alerted by runBaseBackup, and a
    * throwing tick would only make BullMQ retry a heavy job.
    */
-  async runBaseBackupScheduled(databaseId: string): Promise<void> {
+  async runBaseBackupScheduled(databaseId: string, retry?: { retryInMin?: number | null; retried?: number }): Promise<BaseBackup | null> {
     const db = await this.prisma.database.findUnique({
       where: { id: databaseId },
       select: { baseBackupEnabled: true, engine: true, pitrEnabled: true, pitrEnabledAt: true, status: true },
     });
-    if (!db || !db.baseBackupEnabled || (db.engine as DbEngine) !== "POSTGRES") return;
-    if (!db.pitrEnabled || !db.pitrEnabledAt || db.status !== "RUNNING") return;
+    if (!db || !db.baseBackupEnabled || (db.engine as DbEngine) !== "POSTGRES") return null;
+    if (!db.pitrEnabled || !db.pitrEnabledAt || db.status !== "RUNNING") return null;
     try {
-      await this.runBaseBackup(databaseId, "scheduler");
+      return await this.runBaseBackup(databaseId, "scheduler", retry);
     } catch (e) {
       this.logger.warn(`scheduled base backup for database ${databaseId} did not run: ${e instanceof Error ? e.message : e}`);
+      return null;
     }
   }
 
-  async runBaseBackup(databaseId: string, actor = "scheduler"): Promise<BaseBackup> {
+  async runBaseBackup(databaseId: string, actor = "scheduler", retry?: { retryInMin?: number | null; retried?: number }): Promise<BaseBackup> {
     const db = await this.prisma.database.findUnique({ where: { id: databaseId } });
     if (!db) throw new Error("database not found");
     if ((db.engine as DbEngine) !== "POSTGRES") {
@@ -222,7 +223,7 @@ export class BaseBackupRunnerService {
       // and never clears/masks the logical backup alert state for the same db.
       if (await this.alerts.shouldNotifyFailure("basebackup", db.id)) {
         await this.notifications
-          .fireForEvent(db.teamId, "backup_failed", { ...ctx, errorTail: scrubRunOutput(errorText, secrets) })
+          .fireForEvent(db.teamId, "backup_failed", { ...ctx, errorTail: scrubRunOutput(errorText, secrets), ...(retry?.retryInMin ? { retryInMin: retry.retryInMin } : {}) })
           .catch(() => undefined);
       }
     } else {
@@ -230,7 +231,7 @@ export class BaseBackupRunnerService {
         .fireForEvent(db.teamId, "backup_success", { ...ctx, sizeBytes: sizeBytes != null ? sizeBytes.toString() : "" })
         .catch(() => undefined);
       await this.alerts
-        .recover("basebackup", db.id, db.teamId, { dbId: db.id, dbName: ctx.dbName, engine: db.engine, version: db.version })
+        .recover("basebackup", db.id, db.teamId, { dbId: db.id, dbName: ctx.dbName, engine: db.engine, version: db.version, ...(retry?.retried ? { retried: retry.retried } : {}) })
         .catch(() => undefined);
     }
     await this.pruneBase(db);

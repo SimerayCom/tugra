@@ -106,6 +106,7 @@ describe("BackupSchedulerService — base family is a no-op without a queue (tes
       {} as never,
       {} as BackupAlertsService,
       {} as BaseBackupRunnerService,
+      {} as never,
     );
     await expect(svc.scheduleBase("db1", 3600)).resolves.toBeUndefined();
     await expect(svc.scheduleBaseCron("db1", "0 2 * * *")).resolves.toBeUndefined();
@@ -125,7 +126,7 @@ describe("BackupSchedulerService — dispatch + boot enrolment of the base famil
     const baseRunner = { runBaseBackupScheduled: jest.fn().mockResolvedValue(undefined) } as unknown as BaseBackupRunnerService;
     const alerts = { checkDatabases: jest.fn(), checkVerifyLiveness: jest.fn() } as unknown as BackupAlertsService;
     const ticks = new FakeTicks();
-    const svc = new BackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner as never, alerts, baseRunner);
+    const svc = new BackupSchedulerService(new FakeHub().asService(), ticks.asService(), prisma, runner as never, alerts, baseRunner, { isOnline: () => true } as unknown as AgentWsServer);
     const spies = {
       unschedule: jest.spyOn(svc, "unschedule").mockResolvedValue(undefined),
       unscheduleVerify: jest.spyOn(svc, "unscheduleVerify").mockResolvedValue(undefined),
@@ -139,7 +140,7 @@ describe("BackupSchedulerService — dispatch + boot enrolment of the base famil
   it("a base tick runs the scheduled base backup — never a logical backup — and reaps its OWN family when the database is gone", async () => {
     const m = make(true);
     await m.svc.handleBaseJob({ name: "base:db1", data: { databaseId: "db1" } });
-    expect(m.baseRunner.runBaseBackupScheduled).toHaveBeenCalledWith("db1");
+    expect(m.baseRunner.runBaseBackupScheduled).toHaveBeenCalledWith("db1", { retryInMin: 10, retried: 0 });
     expect(m.runner.runBackup).not.toHaveBeenCalled();
 
     const gone = make(false);
@@ -158,7 +159,7 @@ describe("BackupSchedulerService — dispatch + boot enrolment of the base famil
     await m.svc.handleJob({ name: "verify:db1", data: { databaseId: "db1" } });
     expect(m.runner.verifyScheduled).toHaveBeenCalledWith("db1");
     await m.svc.handleJob({ name: "backup:db1", data: { databaseId: "db1" } });
-    expect(m.runner.runBackup).toHaveBeenCalledWith("db1");
+    expect(m.runner.runBackup).toHaveBeenCalledWith("db1", "scheduler", { retryInMin: 10, retried: 0 });
   });
 
   it("boot enrolment: cron wins over the interval, a bad cron skips only that database, and only PITR-ACTIVE rows are queried", async () => {
@@ -187,7 +188,7 @@ describe("BackupSchedulerService — the watchdog is a shared-scheduler tick", (
       const ticks = new FakeTicks();
       const hub = new FakeHub();
       const alerts = { checkDatabases: jest.fn().mockResolvedValue(undefined), checkVerifyLiveness: jest.fn().mockResolvedValue(undefined) } as unknown as BackupAlertsService;
-      const svc = new BackupSchedulerService(hub.asService(), ticks.asService(), prisma, {} as never, alerts, {} as BaseBackupRunnerService);
+      const svc = new BackupSchedulerService(hub.asService(), ticks.asService(), prisma, {} as never, alerts, {} as BaseBackupRunnerService, {} as never);
       await svc.onApplicationBootstrap();
       expect(ticks.spec("backup-watchdog").every).toBe(3_600_000);
       expect(hub.queues.get("backups")!.added).toEqual([]);

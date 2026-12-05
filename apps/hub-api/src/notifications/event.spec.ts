@@ -496,6 +496,14 @@ describe("renderEvent — backup health (backup_missing / backup_recovered)", ()
     expect(fieldVal(plain, "Volume")).toBeUndefined();
   });
 
+  it("a failure that will be tried again says when; a recovery on a retry says it was retried", () => {
+    const failed = render("backup_failed", { dbId: "db1", dbName: "shop", errorTail: "boom", retryInMin: 10 });
+    expect(failed.fields).toContainEqual({ label: "Next try", value: "Automatically, in 10 min", inline: true });
+    expect(render("backup_failed", { dbId: "db1", dbName: "shop", errorTail: "boom" }).fields.map((f) => f.label)).not.toContain("Next try");
+    const back = render("backup_recovered", { kind: "database", dbId: "db1", dbName: "shop", reason: "failed", retried: 1 });
+    expect(back.summary).toBe("A backup of shop failed, was tried again automatically and succeeded.");
+  });
+
   it("backup_recovered: success + not critical; wording follows the reason", () => {
     const failed = render("backup_recovered", { kind: "database", dbId: "db1", dbName: "shop", reason: "failed" });
     expect(failed.level).toBe("success");

@@ -7,6 +7,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupAlertsService } from "./backup-alerts.service";
+import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { MAINTENANCE_MAX_WAITS, MAINTENANCE_WAIT_MIN, maintenanceHold, retryDelayMin, retryState, type MaintenanceHold, type RetryState } from "./backup-retry";
 
 const QUEUE = "backups";
 /** Scheduled physical base backups get their OWN queue + Worker: a base is a full-cluster copy (up to an hour)
@@ -19,7 +21,7 @@ const WATCHDOG_JOB = "watchdog";
 const WATCHDOG_TICK = "backup-watchdog";
 const WATCHDOG_EVERY_MS = 3_600_000; // hourly
 
-type RepeatJob = { name: string; data: { databaseId?: string } };
+type RepeatJob = { name: string; data: { databaseId?: string; attempt?: number; waits?: number } };
 
 /** Mirrors MonitorSchedulerService: BullMQ repeatable jobs, disabled in tests. */
 @Injectable()
@@ -35,6 +37,7 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     private readonly runner: BackupRunnerService,
     private readonly alerts: BackupAlertsService,
     private readonly baseRunner: BaseBackupRunnerService,
+    private readonly agentWs: AgentWsServer,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -115,7 +118,14 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
       return;
     }
     if (!(await reapIfGone(databaseId, stillExists, (i) => this.unschedule(i)))) return;
-    await this.runner.runBackup(databaseId);
+    const st = retryState(job.data);
+    const name = `backup:${databaseId}`;
+    // a later try of a schedule that was switched off in the meantime does not run
+    if ((st.attempt > 0 || st.waits > 0) && !(await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupEnabled: true } }))?.backupEnabled) return;
+    if (await this.waitForMaintenance(this.queue, name, databaseId, st)) return;
+    const retryInMin = retryDelayMin(st.attempt);
+    const row = await this.runner.runBackup(databaseId, "scheduler", { retryInMin, retried: st.attempt });
+    if (row?.status === "FAILED" && retryInMin != null) await this.later(this.queue, name, databaseId, { attempt: st.attempt + 1, waits: 0 }, retryInMin);
   }
 
   /** The base-queue dispatcher: scheduled physical base backups only. */
@@ -124,7 +134,41 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
     const databaseId = job.data.databaseId as string;
     const stillExists = () => this.prisma.database.findUnique({ where: { id: databaseId }, select: { id: true } }).then(Boolean);
     if (!(await reapIfGone(databaseId, stillExists, (i) => this.unscheduleBase(i)))) return;
-    await this.baseRunner.runBaseBackupScheduled(databaseId);
+    const st = retryState(job.data);
+    const name = `base:${databaseId}`;
+    if (await this.waitForMaintenance(this.baseQueue, name, databaseId, st)) return;
+    const retryInMin = retryDelayMin(st.attempt);
+    const row = await this.baseRunner.runBaseBackupScheduled(databaseId, { retryInMin, retried: st.attempt });
+    if (row?.status === "FAILED" && retryInMin != null) await this.later(this.baseQueue, name, databaseId, { attempt: st.attempt + 1, waits: 0 }, retryInMin);
+  }
+
+  /** Why this database's server should not take a backup right now (see backup-retry.ts), or null. */
+  async holdFor(databaseId: string): Promise<MaintenanceHold | null> {
+    const db = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { serverId: true } });
+    if (!db?.serverId) return null;
+    const [active, last] = await Promise.all([
+      this.prisma.serverReboot.findFirst({ where: { serverId: db.serverId, state: { notIn: ["DONE", "SCHEDULED"] } }, select: { id: true } }),
+      this.prisma.serverReboot.findFirst({ where: { serverId: db.serverId, agentBackAt: { not: null } }, orderBy: { agentBackAt: "desc" }, select: { agentBackAt: true } }),
+    ]);
+    return maintenanceHold({ online: this.agentWs.isOnline(db.serverId), rebootActive: !!active, lastAgentBackAt: last?.agentBackAt ?? null });
+  }
+
+  /** A scheduled run that comes due during maintenance waits and looks again (never recorded as failed); true when it was put off. */
+  private async waitForMaintenance(queue: Queue | undefined, name: string, databaseId: string, st: RetryState): Promise<boolean> {
+    if (!queue || st.waits >= MAINTENANCE_MAX_WAITS) return false; // out of waits: run, and fail loudly if it must
+    const hold = await this.holdFor(databaseId).catch(() => null);
+    if (!hold) return false;
+    this.logger.log(`${name} waits ${MAINTENANCE_WAIT_MIN} min for maintenance to end (${hold})`);
+    await this.later(queue, name, databaseId, { attempt: st.attempt, waits: st.waits + 1 }, MAINTENANCE_WAIT_MIN);
+    return true;
+  }
+
+  /** One delayed try of `name`. The id is unique per step, so a doubled trigger never queues the same step twice. */
+  private async later(queue: Queue | undefined, name: string, databaseId: string, st: RetryState, minutes: number): Promise<void> {
+    if (!queue) return;
+    await queue
+      .add(name, { databaseId, ...st }, { delay: minutes * 60_000, jobId: `${name.replace(/:/g, "-")}-a${st.attempt}-w${st.waits}`, removeOnComplete: true, removeOnFail: true })
+      .catch((e) => this.logger.warn(`could not queue a later try of ${name}: ${e instanceof Error ? e.message : e}`));
   }
 
   /** Boot enrolment of the scheduled physical base backups (PITR anchors), per-db try/catch like the others. */

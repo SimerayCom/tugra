@@ -112,3 +112,12 @@ describe("telegram topics", () => {
     expect(routedConfig("telegram", cfg, topics, { type: "test", ctx: { category: "deploy" } })).toEqual({ ...cfg, messageThreadId: 42 });
   });
 });
+
+describe("channelWantsEvent — the all-clear follows the alarm", () => {
+  const telegram = { eventTypes: ["backup_failed", "backup_missing"], categories: [], minSeverity: "warning" };
+  it("a channel that gets backup failures also gets their recovery, even under a severity floor", () => {
+    expect(channelWantsEvent(telegram, "backup_recovered", "info")).toBe(true);
+    expect(channelWantsEvent({ ...telegram, eventTypes: ["deploy_failed"] }, "backup_recovered", "info")).toBe(false);
+    expect(channelWantsEvent(telegram, "verify_recovered", "info")).toBe(false);
+  });
+});

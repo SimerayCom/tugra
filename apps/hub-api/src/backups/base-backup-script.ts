@@ -107,11 +107,37 @@ export function basebackupPrelude(containerName: string, creds: DbCredentials, o
   return lines.join("\n");
 }
 
-/** Build the full base-backup script: preflight → pg_basebackup | gzip | (gpg) → LOCAL file / mc pipe, size last. */
+/** The physical replication slot that holds WAL for one database's base backup. Row ids are lowercase cuids, so the
+ *  name is a valid slot name ([a-z0-9_], ≤ 63); anything else is folded to `_`. */
+export function baseSlotName(dbId: string): string {
+  return `tugra_base_${dbId.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`.slice(0, 63);
+}
+
+/**
+ * Hold the WAL the base needs. `-X fetch` collects the WAL at the END of the copy, so on a busy database a long copy
+ * finds its first segment already recycled ("requested WAL segment … has already been removed") and the whole base
+ * fails. A physical slot created (with its WAL reserved at once) just before the copy keeps every segment from that
+ * point on until it is dropped. The slot is dropped on exit, whatever the outcome; a slot left by a killed run is
+ * dropped first on the next run, so a stale one never pins WAL for longer than one schedule. Best-effort: a database
+ * that cannot take a slot (no free max_replication_slots, no privilege) runs as before, with a note in the output.
+ */
+export function baseSlotLines(containerName: string, creds: DbCredentials, dbId: string): string[] {
+  const slot = baseSlotName(dbId);
+  const psql = `docker exec -e PGPASSWORD=${shq(creds.password)} ${containerName} psql -U ${shqInner(creds.username)} -d ${shqInner(creds.database)} -tAq`;
+  const drop = `${psql} -c ${shqInner(`SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${slot}' AND NOT active`)} >/dev/null 2>&1 || true`;
+  const create = `${psql} -c ${shqInner(`SELECT pg_create_physical_replication_slot('${slot}', true)`)} >/dev/null 2>&1`;
+  return [
+    drop,
+    `if ${create}; then trap ${shq(drop)} EXIT; echo "TUGRA_BASE_SLOT ${slot}"; ` +
+      `else echo "tugra: could not hold WAL with a replication slot; a long base backup of a busy database may fail" >&2; fi`,
+  ];
+}
+
+/** Build the full base-backup script: preflight → slot → pg_basebackup | gzip | (gpg) → LOCAL file / mc pipe, size last. */
 export function buildBaseBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, ts: string): string {
   const container = dbContainerName(db);
   const label = `tugra-${db.id}-${ts}`;
-  const prelude = basebackupPrelude(container, db.credentials, { local: dest.type !== "S3" });
+  const prelude = [basebackupPrelude(container, db.credentials, { local: dest.type !== "S3" }), ...baseSlotLines(container, db.credentials, db.id)].join("\n");
   return buildDumpUploadScript(basebackupProducer(container, db.credentials, label), baseNs(db.id), filename, dest, prelude);
 }
 

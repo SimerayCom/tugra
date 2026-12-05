@@ -13,6 +13,7 @@ import {
   GPG_PREFLIGHT,
   scrubRestoreOutput,
   scrubRunOutput,
+  collapseProgress,
 } from "./backup-script";
 import { LOCAL_DEST, type DestinationSpec } from "./destination";
 import { resolveImage, enginePort, type DbEngine, type DbSpec } from "../databases/database-script";
@@ -563,5 +564,20 @@ describe("GPG preflight + encryption check", () => {
     expect(gpgMissingTail("", 5, false)).toBeNull();
     expect(gpgMissingTail("some other failure", 1, true)).toBeNull();
     expect(gpgMissingTail("TUGRA_GPG_MISSING key=hunter22secret", 5, true, ["hunter22secret"])).not.toContain("hunter22secret");
+  });
+});
+
+describe("collapseProgress — a meter's redraws never push out the failure line", () => {
+  it("keeps what each line finally showed", () => {
+    expect(collapseProgress("a\r b\r c\nd")).toBe(" c\nd");
+    expect(collapseProgress("x\r\r\n")).toBe("x\n");
+  });
+
+  it("a long transfer that failed still shows why in the kept tail", () => {
+    const redraws = Array.from({ length: 3000 }, (_, i) => ` ${(i / 1000).toFixed(2)} GiB / ?  7.05 MiB/s`).join("\r");
+    const out = `${redraws}\npg_basebackup: error: could not get write-ahead log end position from server: ERROR:  requested WAL segment 00000001000002C80000002D has already been removed\n`;
+    const kept = scrubRunOutput(out);
+    expect(kept).toContain("requested WAL segment 00000001000002C80000002D has already been removed");
+    expect(kept.length).toBeLessThan(400);
   });
 });

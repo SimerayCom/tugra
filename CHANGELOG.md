@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Backups: a physical base backup holds the WAL it needs with a short-lived replication slot, so a long copy of a busy Postgres no longer fails with "requested WAL segment has already been removed"; the slot is dropped when the run ends, and a slot left by a killed run is dropped on the next one.
+- Backups: a scheduled backup that fails is tried again after 10 and 30 minutes; one that comes due during a reboot, while the agent is away or just after the host came back waits and looks again instead of failing. The failure notice says when the next try is, and the recovery notice says it was retried.
+- Notifications: a recovery (backups, restore drills) goes to every channel that gets the failure it closes, whatever the channel's severity floor.
+- Backups: a failed run's saved output keeps the line that says why, instead of a progress meter's redraws.
+
 ## [0.1.0-beta.85] - 2026-12-05
 
 - **Fixed: icon buttons shifted and the "Seal" label read as "Seali".** The new hover tooltip shared a class name with the info tip and pushed icon buttons 4 px to the side; it has its own class now. The info tip shows an info icon instead of a bare "i" that ran into its label.

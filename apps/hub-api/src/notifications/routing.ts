@@ -64,11 +64,19 @@ function meetsSeverity(rule: ChannelRule, severity: NotificationSeverity): boole
  * Should a channel receive a general (non-monitor) event? Subscribed when the event id is in
  * `eventTypes` OR its category is in `categories`, AND the event is at least `minSeverity`.
  */
+/** A recovery closes the failures it names: a channel that gets one of those failures also gets the recovery. */
+export const RECOVERY_OF: Readonly<Record<string, readonly string[]>> = {
+  backup_recovered: ["backup_failed", "backup_missing", "volume_backup_failed"],
+  verify_recovered: ["verify_missing"],
+};
+
 export function channelWantsEvent(rule: ChannelRule, eventType: string, severity: NotificationSeverity): boolean {
   const category = categoryOfEvent(eventType);
   const subscribed =
     (rule.eventTypes ?? []).includes(eventType) || (category !== undefined && (rule.categories ?? []).includes(category));
-  return subscribed && meetsSeverity(rule, severity);
+  if (subscribed && meetsSeverity(rule, severity)) return true;
+  // the all-clear goes wherever the alarm went, whatever the channel's severity floor: an alarm that is never closed reads as still open
+  return (RECOVERY_OF[eventType] ?? []).some((failure) => channelWantsEvent(rule, failure, "critical"));
 }
 
 /**
