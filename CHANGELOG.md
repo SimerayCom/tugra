@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.86] - 2026-12-05
+
 - Backups: a physical base backup holds the WAL it needs with a short-lived replication slot, so a long copy of a busy Postgres no longer fails with "requested WAL segment has already been removed"; the slot is dropped when the run ends, and a slot left by a killed run is dropped on the next one.
 - Backups: a scheduled backup that fails is tried again after 10 and 30 minutes; one that comes due during a reboot, while the agent is away or just after the host came back waits and looks again instead of failing. The failure notice says when the next try is, and the recovery notice says it was retried.
 - Notifications: a recovery (backups, restore drills) goes to every channel that gets the failure it closes, whatever the channel's severity floor.
