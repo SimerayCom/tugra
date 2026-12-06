@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.89] - 2026-12-06
+
 - **Moving an app takes the image it runs, not a rebuild.** A project or app move now carries the exact image the app's container runs on the source (by image id) to the target; it builds only when nothing of the app runs there. A commit the branch no longer has (a rewritten history) no longer stops a move; when a build is still needed and its commit is gone, the move says so in words.
 - **Move a project: a failed move keeps its form closed.** The failure stays on screen with one "Try again"; the start form opens only from it.
 
