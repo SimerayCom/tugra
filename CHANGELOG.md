@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- **Moving an app takes the image it runs, not a rebuild.** A project or app move now carries the exact image the app's container runs on the source (by image id) to the target; it builds only when nothing of the app runs there. A commit the branch no longer has (a rewritten history) no longer stops a move; when a build is still needed and its commit is gone, the move says so in words.
+- **Move a project: a failed move keeps its form closed.** The failure stays on screen with one "Try again"; the start form opens only from it.
+
 ## [0.1.0-beta.88] - 2026-12-06
 
 - **Fixed: every Redis restore failed, and with it every project move with a Redis.** A restore's transfer watcher kept the run's output open for up to 15 s after the script ended (the Redis restore replaced the trap that stopped it), so the agent cut the run with "WaitDelay expired". The watcher now leaves within a second of its script, whatever trap the script sets.

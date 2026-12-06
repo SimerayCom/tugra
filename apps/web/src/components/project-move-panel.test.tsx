@@ -347,7 +347,7 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("The move finished but the check found a problem. See the report.");
     expect(screen.getByText("!")).toBeTruthy();
     // a finished move can be followed by a new one
-    expect(screen.getByRole("button", { name: "Move to another server" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("a failed move that changed something offers to undo it; the project's name is typed first; the call carries it", async () => {
@@ -411,6 +411,15 @@ describe("ProjectMovePanel: entry point", () => {
     show();
     expect((await screen.findByTestId("project-move-dns-now")).textContent).toContain("Now repoint DNS");
     expect(screen.queryByTestId("project-move-dns-wait")).toBeNull();
+  });
+
+  it("after a failed move the start form stays closed behind one Try again", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", failureCode: "prebuild_failed" })]);
+    show();
+    const again = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByRole("button", { name: "Start the move" })).toBeNull();
+    fireEvent.click(again);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("a rolled-back move names what failed and never shows an item as still copying", async () => {

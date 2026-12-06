@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
@@ -218,6 +218,12 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     if (await confirm({ title: t("projectMove.purge"), body: t("projectMove.purgeBody"), confirmLabel: t("projectMove.purge"), danger: true })) purge.mutate(id);
   };
 
+  // a move that ended badly closes the start form: the failure stays on screen with one "Try again" that opens a fresh form
+  const endedBadly = !!last && (last.phase === "ROLLED_BACK" || last.phase === "FAILED");
+  useEffect(() => {
+    if (endedBadly) setOpen(false);
+  }, [endedBadly, last?.id]);
+
   return (
     <SectionCard title={t("projectMove.title")} desc={t("projectMove.subtitle")}>
       {moves.data && !last && <p data-testid="project-move-none" style={{ ...dim, margin: "0 0 10px" }}>{t("projectMove.none")}</p>}
@@ -242,7 +248,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
 
       {!running && !open && (
         <div style={{ marginTop: last ? 14 : 0 }}>
-          <Btn variant="primary" onClick={() => setOpen(true)} style={{ minHeight: 44 }}>{t("projectMove.open")}</Btn>
+          <Btn variant="primary" onClick={() => setOpen(true)} style={{ minHeight: 44 }}>{t(endedBadly ? "projectMove.retry" : "projectMove.open")}</Btn>
         </div>
       )}
 

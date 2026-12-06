@@ -137,5 +137,6 @@
   "purgeBody": "This removes the old databases and the old app volumes that were kept as a safety copy.",
   "purged": "Removed {removed}, kept {kept}",
   "none": "No move yet. Nothing changes until you start one.",
-  "dnsWait": "Leave DNS as it is until the move is verified: the old server keeps serving until then."
+  "dnsWait": "Leave DNS as it is until the move is verified: the old server keeps serving until then.",
+  "retry": "Try again"
 }

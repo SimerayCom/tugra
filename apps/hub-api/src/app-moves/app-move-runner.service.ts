@@ -34,7 +34,7 @@ import {
 } from "./app-move-scripts";
 import { MovePreflightService } from "./move-preflight.service";
 import { describeBuildFailure } from "./build-failure";
-import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript } from "./move-build-carry";
+import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
@@ -403,6 +403,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     version: string,
     carry: { stagingId: string; idx: number },
   ): Promise<void> {
+    // What runs today travels as it is (its exact image id): nothing is rebuilt, and a commit the branch no longer has does not matter.
+    // A build is only the fallback, when no container of the app runs on the source or its image cannot be carried.
+    if (app.source !== "COMPOSE" && this.images && (await this.carryRunningImage(run, app, version, srcServerId, dstServerId, carry))) return;
     const [src, dst] = await Promise.all([
       this.prisma.server.findUnique({ where: { id: srcServerId }, select: { name: true, memTotalBytes: true } }),
       this.prisma.server.findUnique({ where: { id: dstServerId }, select: { name: true, memTotalBytes: true } }),
@@ -430,7 +433,16 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     } catch (e) {
       throw new MoveAbort(this.offline(e) ? "agent_offline" : "prebuild_failed", "PRECHECK");
     }
-    if (r.exitCode !== 0) throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure(r.output, { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }));
+    if (r.exitCode !== 0) {
+      if (/pinned commit not found|reference is not a tree/i.test(r.output)) {
+        throw new MoveAbort(
+          "prebuild_failed",
+          "PRECHECK",
+          `the commit this app runs (${pin.sha.slice(0, 12)}) is no longer in the branch's history, and no running image of the app could be carried instead. Deploy the app from the branch's latest commit, then start the move again.`,
+        );
+      }
+      throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure(r.output, { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }));
+    }
     const built = parseCommit(r.output);
     if (!built || !(built.sha.toLowerCase().startsWith(pin.sha.toLowerCase()) || pin.sha.toLowerCase().startsWith(built.sha.toLowerCase()))) {
       throw new MoveAbort("prebuild_failed", "PRECHECK", "the build used a different commit than the one the app runs");
@@ -438,6 +450,43 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (host === "source") await this.carryPrebuilt(run, app, version, srcServerId, dstServerId, carry);
     this.note(run, host === "source" ? "image built on the source and carried to the target" : "image built on the target");
     await this.flushLog(run);
+  }
+
+  /** Carry the image the app's container runs on the source to the target, named as the move's pre-built image. False when there is
+   *  nothing running to carry or the carry failed for a reason a build can still get past (then the caller builds). */
+  private async carryRunningImage(
+    run: MoveRun,
+    app: Application,
+    version: string,
+    srcServerId: string,
+    dstServerId: string,
+    carry: { stagingId: string; idx: number },
+  ): Promise<boolean> {
+    let tagged: { exitCode: number; output: string };
+    try {
+      tagged = await this.cmd(run, srcServerId, tagRunningImageScript(app, version), "deploy", MOVE_TIMEOUTS.stat);
+    } catch (e) {
+      if (this.offline(e)) throw new MoveAbort("agent_offline", "PRECHECK");
+      return false;
+    }
+    if (tagged.exitCode !== 0 || !/TUGRA_RUNNING_TAGGED sha256:/.test(tagged.output)) {
+      this.note(run, "no running container of the app on the source: building its image instead");
+      await this.flushLog(run);
+      return false;
+    }
+    this.note(run, "carrying the image the app runs on the source to the target (no rebuild)");
+    await this.flushLog(run);
+    try {
+      await this.carryPrebuilt(run, app, version, srcServerId, dstServerId, carry);
+    } catch (e) {
+      if (e instanceof MoveAbort && e.reason === "agent_offline") throw e;
+      this.note(run, `the running image could not be carried (${e instanceof MoveAbort ? (e.detail ?? e.reason) : "error"}): building it instead`);
+      await this.flushLog(run);
+      return false;
+    }
+    this.note(run, "the running image is on the target");
+    await this.flushLog(run);
+    return true;
   }
 
   /** The source built the image: give it the travel tag, carry it to the target, name it there under `version`, tidy the source. */

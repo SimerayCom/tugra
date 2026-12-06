@@ -55,3 +55,20 @@ export function dropSourceBuildScript(app: { id: string }, version: string, ref:
 export function adoptStagedScript(app: { id: string }, staged: string, version: string): string {
   return `if docker image inspect ${shq(runTag(app, staged))} >/dev/null 2>&1; then docker tag ${shq(runTag(app, staged))} ${shq(runTag(app, version))} && echo TUGRA_STAGED_OK; fi`;
 }
+
+/**
+ * (source) Give the image the app's container RUNS (its exact image id, whatever tag it was started from) the move's build tag, so the
+ * move carries what serves today instead of building it again. Prints `TUGRA_RUNNING_TAGGED <id>`; exits 3 when no container of the app
+ * runs. Only the app's own `tugra_<id>` container is read.
+ */
+export function tagRunningImageScript(app: { id: string }, version: string): string {
+  const name = runTag(app, "x").split(":")[0];
+  return [
+    `c=$(docker ps --filter ${shq(`name=^/${name}$`)} -q | head -n 1)`,
+    `[ -n "$c" ] || { echo "TUGRA_NO_RUNNING"; exit 3; }`,
+    `id=$(docker inspect -f '{{.Image}}' "$c")`,
+    `docker tag "$id" ${shq(runTag(app, version))}`,
+    `echo "TUGRA_RUNNING_TAGGED $id"`,
+  ].join("\n");
+}
+
