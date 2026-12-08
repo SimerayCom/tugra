@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -58,14 +59,22 @@ type Manager struct {
 	mu   sync.Mutex
 	path string
 	st   State
-	// seq numbers the published snapshots; saveMu serializes writes of the state file (never held together with mu) and
-	// savedSeq is the newest snapshot already on disk, so a late write of an older one is skipped.
-	seq      uint64
-	saveMu   sync.Mutex
-	savedSeq uint64
+	// applyMu serializes Apply (one hub list at a time); mu guards only the in-memory state and is never held across I/O.
+	applyMu sync.Mutex
+	// saving is set while the one persistence worker is writing: a hung write cannot pin its caller (Apply gives up after
+	// persistTimeout) and cannot pile up workers (the next Apply is refused while it is still stuck).
+	saving         atomic.Bool
+	persistTimeout time.Duration // 0: defaultPersistTimeout
 	// writeFile writes the state file (nil: os.WriteFile). A seam for tests.
 	writeFile func(name string, b []byte, perm os.FileMode) error
 }
+
+// defaultPersistTimeout bounds how long Apply waits for the state file to be written.
+const defaultPersistTimeout = 5 * time.Second
+
+// ErrSaveFailed wraps any failure to persist a list; the published list is left as it was, so the hub's resend can be
+// applied again and its change still triggers the switch.
+var ErrSaveFailed = errors.New("hub endpoint list could not be saved")
 
 // Open loads the persisted list and reconciles it with the bootstrap endpoint of this run. A path of "" keeps the
 // state in memory only (tests). If the bootstrap differs from the persisted one the operator re-installed with a new
@@ -135,26 +144,35 @@ var ErrStaleRev = errors.New("hub endpoint list is older than the one already ac
 // Apply validates and persists a hub list that the caller has ALREADY verified against the pinned hub key. It reports
 // whether the effective order changed. A list with a lower rev than the accepted one is refused (replay); an
 // identical rev re-applies idempotently.
+//
+// The list becomes the published one (Order, Primary, Rev) only AFTER it is on disk, so what is published is always what is
+// saved: if the write fails or does not finish in time, Apply returns ErrSaveFailed and nothing changed — the hub's resend
+// recomputes `changed` against the saved state and the switch decision is not lost. Readers are never blocked meanwhile:
+// the in-memory lock is not held during the write.
 func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 	clean, err := m.validate(list)
 	if err != nil {
 		return false, err
 	}
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	m.mu.Lock()
 	if rev < m.st.Rev {
 		m.mu.Unlock()
 		return false, ErrStaleRev
 	}
 	before := orderOf(m.st)
-	m.st.Rev = rev
-	m.st.List = clean
-	after := orderOf(m.st)
-	b, seq := m.snapshotLocked()
+	next := m.st
+	next.Rev = rev
+	next.List = clean
 	m.mu.Unlock()
-	// The new list is already visible to readers (Order, Primary, ...); the disk write happens outside the lock, so a stalled
-	// filesystem can delay the save but never a redial.
-	err = m.persist(b, seq)
-	return !equal(before, after), err
+	if err := m.saveBounded(next); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrSaveFailed, err)
+	}
+	m.mu.Lock()
+	m.st = next
+	m.mu.Unlock()
+	return !equal(before, orderOf(next)), nil
 }
 
 func orderOf(st State) []Endpoint {
@@ -211,30 +229,48 @@ func (m *Manager) validate(list []Endpoint) ([]Endpoint, error) {
 	return out, nil
 }
 
+// save writes the current state synchronously (Open only: nothing else runs yet).
 func (m *Manager) save() error {
 	m.mu.Lock()
-	b, seq := m.snapshotLocked()
+	st := m.st
 	m.mu.Unlock()
-	return m.persist(b, seq)
+	return m.writeState(st)
 }
 
-// snapshotLocked serializes the current state and numbers it. Callers hold mu.
-func (m *Manager) snapshotLocked() ([]byte, uint64) {
-	b, _ := json.Marshal(m.st) // State holds only strings, numbers and bools: it cannot fail
-	m.seq++
-	return b, m.seq
-}
-
-// persist writes one snapshot. It never takes mu; writes are serialized by saveMu, and a snapshot older than the one already
-// on disk is dropped, so completion order cannot roll the file back.
-func (m *Manager) persist(b []byte, seq uint64) error {
+// saveBounded hands one snapshot to the persistence worker and waits for it up to persistTimeout. There is at most one
+// worker: while an earlier write is still stuck the next one is refused at once instead of queueing behind it.
+func (m *Manager) saveBounded(st State) error {
 	if m.path == "" {
 		return nil
 	}
-	m.saveMu.Lock()
-	defer m.saveMu.Unlock()
-	if seq < m.savedSeq {
+	if !m.saving.CompareAndSwap(false, true) {
+		return errors.New("the previous save of the state file has not finished")
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer m.saving.Store(false)
+		done <- m.writeState(st)
+	}()
+	wait := m.persistTimeout
+	if wait <= 0 {
+		wait = defaultPersistTimeout
+	}
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(wait):
+		return fmt.Errorf("saving the state file took more than %s", wait)
+	}
+}
+
+// writeState writes one snapshot atomically (temporary file, then rename).
+func (m *Manager) writeState(st State) error {
+	if m.path == "" {
 		return nil
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
 		return err
@@ -247,11 +283,7 @@ func (m *Manager) persist(b []byte, seq uint64) error {
 	if err := wf(tmp, b, 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, m.path); err != nil {
-		return err
-	}
-	m.savedSeq = seq
-	return nil
+	return os.Rename(tmp, m.path)
 }
 
 // IsPlain reports whether the URL is a plaintext ws:// (or http://) endpoint.
