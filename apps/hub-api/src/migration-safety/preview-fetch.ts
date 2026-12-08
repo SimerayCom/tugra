@@ -20,6 +20,9 @@ export interface RawPage {
   location: string | null;
   body: Buffer;
   truncated: boolean;
+  /** Evidence for a blocked challenge path (the move's certificate check): who answered, and whether a firewall rule stopped it. */
+  server?: string | null;
+  cfMitigated?: boolean;
 }
 
 export type PageTransport = (t: FetchTarget) => Promise<RawPage>;
@@ -90,12 +93,12 @@ export const realTransport: PageTransport = (t) =>
             len = MAX_PAGE_BYTES;
             truncated = true;
             req.destroy();
-            return done(() => resolve({ status: res.statusCode ?? 0, contentType: header(res.headers["content-type"]), location: header(res.headers.location), body: Buffer.concat(chunks), truncated }));
+            return done(() => resolve({ status: res.statusCode ?? 0, contentType: header(res.headers["content-type"]), location: header(res.headers.location), body: Buffer.concat(chunks), truncated, server: header(res.headers.server), cfMitigated: header(res.headers["cf-mitigated"]) != null }));
           }
           chunks.push(c);
           len += c.length;
         });
-        res.on("end", () => done(() => resolve({ status: res.statusCode ?? 0, contentType: header(res.headers["content-type"]), location: header(res.headers.location), body: Buffer.concat(chunks), truncated })));
+        res.on("end", () => done(() => resolve({ status: res.statusCode ?? 0, contentType: header(res.headers["content-type"]), location: header(res.headers.location), body: Buffer.concat(chunks), truncated, server: header(res.headers.server), cfMitigated: header(res.headers["cf-mitigated"]) != null })));
         res.on("error", (e) => done(() => reject(e)));
       },
     );
