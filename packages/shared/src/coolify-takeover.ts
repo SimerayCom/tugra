@@ -806,6 +806,15 @@ export interface ProjectMoveItemView {
   phase: string;
   /** Where the item answers on the target right after its move, before DNS changes (the target's address or the app's generated host). */
   tempAddress?: string | null;
+  /** A database's dump or restore in progress: bytes that moved so far, and the total when it is known exactly (never an estimate). */
+  progress?: ProjectMoveItemProgress;
+}
+
+export interface ProjectMoveItemProgress {
+  step: "backup" | "restore";
+  bytes: number;
+  /** Known only for a restore (the size of the stored backup); a dump has no known total, so no percentage is ever shown for it. */
+  total: number | null;
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */

@@ -199,5 +199,10 @@
     "useOther": "Publish port {port} instead",
     "internal": "Publish no port (internal only)",
     "hint": "Nothing is changed until you choose. Tools that connect from outside need the new port, or reach it only from inside."
+  },
+  "progress": {
+    "backup": "{bytes} written so far",
+    "restore": "{bytes} of {total} loaded",
+    "restoreNoTotal": "{bytes} loaded"
   }
 }

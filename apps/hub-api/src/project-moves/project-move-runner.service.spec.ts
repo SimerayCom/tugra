@@ -60,6 +60,8 @@ interface Opts {
     /** The cluster's roles per server (login included), and what applying the stored globals answers. */
     roles?: (serverId: string) => string[];
     globals?: { exitCode: number; output: string };
+    /** The dump and the restore take this long (ms) and the byte counter reads these values, one per look. */
+    slow?: { ms: number; bytes: number[] };
   };
 }
 
@@ -124,7 +126,7 @@ function make(o: Opts = {}) {
       ),
     },
     backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
-    backup: { findUnique: jest.fn(async () => ({ filename: "f.dump.gz", destinationId: "dest1", databaseId: "d1" })) },
+    backup: { findUnique: jest.fn(async () => ({ filename: "f.dump.gz", destinationId: "dest1", databaseId: "d1", sizeBytes: BigInt(1000) })) },
     restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && r.status === where.status) ?? null) },
   };
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
@@ -136,6 +138,7 @@ function make(o: Opts = {}) {
         const r: { exitCode?: number; output: string } = (o.extras?.inspect ?? (() => ({ output: ALIKE })))(serverId, cmd.includes("TUGRA_ROW"));
         return { exitCode: r.exitCode ?? 0, output: r.output };
       }
+      if (cmd.includes("TUGRA_XFER_BYTES")) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${o.extras?.slow?.bytes.shift() ?? 0}` };
       if (cmd.includes("TUGRA_ROLE ")) return { exitCode: 0, output: (o.extras?.roles?.(serverId) ?? []).map((r) => `TUGRA_ROLE ${r}`).join("\n") };
       if (cmd.includes("TUGRA_GLOBALS")) {
         w.calls.push(`globals:${serverId}`);
@@ -194,9 +197,10 @@ function make(o: Opts = {}) {
     setVerifySchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`verify:${id}:${cfg.enabled ? `on:${cfg.cron}` : "off"}`)),
     baseBackupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`basebackup:${id}`); return { status: o.extras?.baseFails ? "FAILED" : "SUCCESS" }; }),
     setBaseBackupSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`basesched:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}` : "off"}`)),
-    backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
+    backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); if (o.extras?.slow) await new Promise((r) => setTimeout(r, o.extras!.slow!.ms)); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
     restoreTo: jest.fn(async (_u: string, src: string, _b: string, tgt: string) => {
       w.calls.push(`restore:${src}->${tgt}`);
+      if (o.extras?.slow) await new Promise((r) => setTimeout(r, o.extras!.slow!.ms));
       if (o.failRestore) throw new Error(`pg said ${CANARY}`);
       w.restores.push({ databaseId: tgt, status: "SUCCESS" });
     }),
@@ -230,6 +234,7 @@ function make(o: Opts = {}) {
   const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }), destinationSpecById: async () => ({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null }, encryption: { enabled: false, key: "" } }) } as never) : undefined;
   const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
   svc.pollMs = 0;
+  if (dbx) dbx.progressEveryMs = 5;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr };
 }
 
@@ -1112,6 +1117,49 @@ describe("ProjectMoveRunnerService: a database's published host port is settled 
     await bad.svc.run("pm1");
     expect(bad.w.move.phase).toBe("ROLLED_BACK");
     expect(bad.w.dbs.get("d1")).toMatchObject({ serverId: "s1", hostPort: 5432 });
+  });
+});
+
+describe("ProjectMoveRunnerService: a dump and a restore show how many bytes have moved", () => {
+  const seen = (prisma: { projectMove: { update: jest.Mock } }) =>
+    prisma.projectMove.update.mock.calls
+      .flatMap((c) => ((c[0] as { data: { items?: Array<{ kind: string; phase: string; progress?: unknown }> } }).data.items ?? []).filter((i) => i.kind === "database" && i.progress))
+      .map((i) => ({ phase: i.phase, progress: i.progress }));
+
+  it("while the dump runs the item says bytes so far (no total, so no percentage); while the restore runs it adds the stored size", async () => {
+    const { svc, w, prisma } = make({ dbBackups: { engine: "POSTGRES" }, extras: { slow: { ms: 60, bytes: [100, 250, 250, 400, 700, 900] } } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const s = seen(prisma as never);
+    expect(s.filter((x) => x.phase === "backing_up").map((x) => x.progress)[0]).toEqual({ step: "backup", bytes: 100, total: null });
+    const restoring = s.filter((x) => x.phase === "restoring").map((x) => x.progress as { step: string; bytes: number; total: number | null });
+    expect(restoring.length).toBeGreaterThan(0);
+    expect(restoring.every((p) => p.step === "restore" && p.total === 1000)).toBe(true);
+    // bytes only grow, and never past the total
+    const bytes = restoring.map((p) => p.bytes);
+    expect([...bytes].sort((a, b) => a - b)).toEqual(bytes);
+    expect(Math.max(...bytes)).toBeLessThanOrEqual(1000);
+  });
+
+  it("nothing is left on the item after the step, and the stored plan carries no progress", async () => {
+    const { svc, w } = make({ dbBackups: { engine: "POSTGRES" }, extras: { slow: { ms: 30, bytes: [10, 20, 30] } } });
+    await svc.run("pm1");
+    expect(planOf(w).dbs.d1.progress).toBeUndefined();
+    expect((w.move.items as Array<{ progress?: unknown }>).every((i) => i.progress === undefined)).toBe(true);
+  });
+
+  it("the byte counter is asked of the server that runs the step: the source for the dump, the target for the restore", async () => {
+    const { svc, agentWs } = make({ dbBackups: { engine: "POSTGRES" }, extras: { slow: { ms: 40, bytes: [1, 2, 3, 4, 5, 6, 7, 8] } } });
+    await svc.run("pm1");
+    const asked = (agentWs.sendCommand as jest.Mock).mock.calls.filter((c) => String(c[1]).includes("TUGRA_XFER_BYTES")).map((c) => c[0]);
+    expect(asked).toContain("s1");
+    expect(asked).toContain("s2");
+  });
+
+  it("without the database extras the runner takes no look at all", async () => {
+    const { svc, agentWs } = make({ dbBackups: { engine: "POSTGRES" } });
+    await svc.run("pm1");
+    expect((agentWs.sendCommand as jest.Mock).mock.calls.some((c) => String(c[1]).includes("TUGRA_XFER_BYTES"))).toBe(false);
   });
 });
 

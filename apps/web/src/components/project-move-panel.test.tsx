@@ -511,3 +511,28 @@ describe("ProjectMovePanel: a published database port that is taken on the new s
     expect(screen.getByText(/its published port stays the same/)).toBeTruthy();
   });
 });
+
+describe("ProjectMovePanel: a database's dump and restore show their bytes", () => {
+  const moving = (progress: { step: "backup" | "restore"; bytes: number; total: number | null }, phase: string) =>
+    move({ items: [{ kind: "database", refId: "d1", name: "main-db", childId: "c", phase, tempAddress: null, progress }, { kind: "application", refId: "a1", name: "web", childId: null, phase: "pending", tempAddress: null }] });
+
+  it("a dump shows the bytes written so far and never a percentage", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([moving({ step: "backup", bytes: 3.5 * 1024 ** 3, total: null }, "backing_up")]);
+    show();
+    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("3.5 GiB written so far");
+    expect(screen.getByTestId("project-move-progress-d1").textContent).not.toContain("%");
+  });
+
+  it("a restore shows the bytes of the stored size", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([moving({ step: "restore", bytes: 512 * 1024 ** 2, total: 2 * 1024 ** 3 }, "restoring")]);
+    show();
+    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("512 MiB of 2.0 GiB loaded");
+  });
+
+  it("an item without progress shows none", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move()]);
+    show();
+    await screen.findByTestId("project-move-progress");
+    expect(screen.queryByTestId("project-move-progress-d1")).toBeNull();
+  });
+});

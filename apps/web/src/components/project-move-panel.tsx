@@ -7,6 +7,7 @@ import { api, type ProjectMoveDbPortChoice, type ProjectMovePreviewView } from "
 import { useT } from "../i18n/provider";
 import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
 import { formatDateTime } from "../lib/format-time";
+import { formatBytes } from "../lib/import";
 import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
 import { useConfirm } from "./confirm";
@@ -78,6 +79,15 @@ function Progress({ move }: { move: ProjectMoveView }) {
             <strong>{i.name}</strong>
             <Badge tone={i.phase === "moved" ? "ok" : i.phase === "stopped" ? "danger" : "muted"}>{t(`projectMove.itemPhase.${i.phase}`)}</Badge>
             {i.tempAddress && <span className="mono" style={dim}>{t("projectMove.tempAddress", { address: i.tempAddress })}</span>}
+            {i.progress && (
+              <span className="mono" style={dim} data-testid={`project-move-progress-${i.refId}`}>
+                {i.progress.step === "backup"
+                  ? t("projectMove.progress.backup", { bytes: formatBytes(i.progress.bytes) })
+                  : i.progress.total !== null
+                    ? t("projectMove.progress.restore", { bytes: formatBytes(i.progress.bytes), total: formatBytes(i.progress.total) })
+                    : t("projectMove.progress.restoreNoTotal", { bytes: formatBytes(i.progress.bytes) })}
+              </span>
+            )}
           </li>
         ))}
       </ul>

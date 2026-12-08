@@ -1,4 +1,4 @@
-import type { ProjectMoveConsistencyDb, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveConsistencyDb, ProjectMoveItemProgress, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
 
 /**
@@ -26,6 +26,8 @@ export interface StoredDb {
   hostPort?: number | null;
   /** The source database's own published port, kept so an undo of a never-deployed database can put it back. */
   hostPortSrc?: number | null;
+  /** How far the dump or restore this database is waiting on has come (bytes that moved); cleared when the step is done. */
+  progress?: ProjectMoveItemProgress;
   /** What the copy needed beyond its data (see {@link DbPost}); each step records itself so a restart resumes where it stopped. */
   post?: DbPost;
 }

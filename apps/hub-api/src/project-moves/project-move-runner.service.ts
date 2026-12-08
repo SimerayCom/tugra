@@ -147,6 +147,8 @@ export class ProjectMoveRunnerService {
     const dbItems = items.filter((i) => i.kind === "database");
     const appItems = items.filter((i) => i.kind === "application");
     let imgSeq = 0;
+    /** A dump or restore, with the bytes that moved so far reported on the move while it runs (see DbMoveService.track). */
+    const track = <T>(it: ProjectMoveItemView, st: StoredPlan["dbs"][string], step: "backup" | "restore", fn: () => Promise<T>): Promise<T> => (this.dbx ? this.dbx.track(dbCtx(it, st), step, st, save, fn) : fn());
     /** Who and where a database copy is, for the steps of {@link DbMoveService} (the copy exists from the "created" stage on). */
     const dbCtx = (it: ProjectMoveItemView, st: StoredPlan["dbs"][string]): DbMoveCtx => ({ moveId: row.id, actor: row.actorId, name: it.name, srcId: it.refId, copyId: st.targetDbId!, sourceServerId: row.sourceServerId, targetServerId: row.targetServerId });
     /** A Tugra-owned local image (an adopted item keeps its exact image only on its own server) goes to the target BEFORE anything is started there. */
@@ -261,7 +263,7 @@ export class ProjectMoveRunnerService {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly) continue;
       if (st.stage === "provisioned") {
-        const b = await this.backups.backupNow(row.actorId, it.refId).catch(async (e: unknown) => {
+        const b = await track(it, st, "backup", () => this.backups.backupNow(row.actorId, it.refId)).catch(async (e: unknown) => {
           plan.failureInfo = { app: it.name, detail: "backup: the backup could not run" }; // an exception's own words may carry a secret: never stored
           await save();
           throw this.wrap(e, "db_backup_failed");
@@ -281,7 +283,7 @@ export class ProjectMoveRunnerService {
           await this.dbStep(it, plan, save, () => this.dbx!.beforeRestore(dbCtx(it, st), st));
           await save();
         }
-        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId).catch(async (e: unknown) => {
+        await track(it, st, "restore", () => this.backups.restoreTo(row.actorId, it.refId, st.backupId!, st.targetDbId!)).catch(async (e: unknown) => {
           // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
           const last = await this.prisma.restore
             .findFirst({ where: { databaseId: st.targetDbId! }, orderBy: { createdAt: "desc" }, select: { errorTail: true } })
@@ -866,7 +868,7 @@ export class ProjectMoveRunnerService {
                   : st.stage === "backed_up"
                     ? "restoring"
                     : "copying";
-        return { ...i, phase, childId: st?.targetDbId ?? i.childId };
+        return { ...i, phase, childId: st?.targetDbId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}) };
       }
       const st = plan.apps[i.refId];
       const phase = !st ? i.phase : st.stage === "pending" ? "pending" : st.stage === "unlinked" || st.stage === "unlinking" ? "preparing" : st.stage === "redeployed" ? "moved" : "moving";

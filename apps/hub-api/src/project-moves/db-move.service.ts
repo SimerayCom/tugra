@@ -9,6 +9,7 @@ import { PitrService } from "../backups/pitr.service";
 import { scrubRunOutput } from "../backups/backup-script";
 import { checkClusterConsistency, DbMoveFailure } from "./db-consistency-run";
 import { createExtensionsLines, parseSourceExtensions, sourceExtensionLines } from "./pg-extensions-script";
+import { watchTransfer } from "./xfer-progress";
 import { applyGlobalsLines, parseGlobals, parseRoles, roleListLines } from "./pg-globals-script";
 import { consistencyOk, describeConsistency, toConsistency } from "./db-consistency";
 import { anchorPitrOnCopy, enablePitrOnCopy, type PitrCtx, type PitrDeps } from "./db-pitr-reenable";
@@ -28,6 +29,9 @@ export interface DbMoveCtx extends PitrCtx {
  */
 @Injectable()
 export class DbMoveService {
+  /** How often a running dump or restore is looked at (tests shorten it). */
+  progressEveryMs = 10_000;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -49,6 +53,40 @@ export class DbMoveService {
         return row ? [this.runner.toSpec(row).credentials.password] : [];
       },
     };
+  }
+
+  /**
+   * Run a dump (on the source) or a restore (on the target) and, while it runs, report how many bytes have moved: the transfer's own byte
+   * counter is read by a second short command every few seconds and written to the stored plan (`save`), so the move's page shows it. A
+   * restore knows its total (the stored backup's size); a dump does not, so it never shows a percentage. The progress is cleared when the step
+   * ends, however it ends. A look that fails is skipped; progress never decides anything.
+   */
+  async track<T>(ctx: DbMoveCtx, step: "backup" | "restore", st: StoredDb, save: () => Promise<void>, fn: () => Promise<T>): Promise<T> {
+    const total = step === "restore" && st.backupId ? await this.backupBytes(st.backupId) : null;
+    const w = watchTransfer(
+      { agentWs: this.agentWs },
+      {
+        serverId: step === "backup" ? ctx.sourceServerId : ctx.targetServerId,
+        nsId: ctx.srcId,
+        everyMs: this.progressEveryMs,
+        onBytes: async (bytes) => {
+          st.progress = { step, bytes: total !== null ? Math.min(bytes, total) : bytes, total };
+          await save().catch(() => undefined);
+        },
+      },
+    );
+    try {
+      return await fn();
+    } finally {
+      await w.stop();
+      delete st.progress;
+    }
+  }
+
+  /** The size of a stored backup (what a restore reads), or null when it is not known. */
+  private async backupBytes(backupId: string): Promise<number | null> {
+    const b = await this.prisma.backup.findUnique({ where: { id: backupId }, select: { sizeBytes: true } }).catch(() => null);
+    return b?.sizeBytes != null && Number(b.sizeBytes) > 0 ? Number(b.sizeBytes) : null;
   }
 
   /**
