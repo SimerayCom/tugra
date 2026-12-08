@@ -658,6 +658,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// still running cannot touch the shared identity or session state while the next connection authenticates. The wait is
 	// bounded: an inline handler that ignores cancellation must not keep the agent from reconnecting forever.
 	defer func() {
+		if live.deadErr() == nil {
+			ob.drain(snd, 2*time.Second)
+		}
 		cancelSess()
 		if live.deadErr() != nil {
 			_ = conn.CloseNow() // the peer cannot answer a close handshake

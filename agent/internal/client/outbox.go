@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // outboxCap bounds how many replies may wait for the socket. A reply is a few hundred bytes (acks, command state, exit
@@ -47,5 +48,22 @@ func (o *outbox) run(ctx context.Context, send func(any) error) {
 		case v := <-o.ch:
 			_ = send(v) // a failing write already ended the socket and recorded why
 		}
+	}
+}
+
+// drain waits (bounded) until everything queued has been handed to the socket: replies that were asked for just before the
+// session ends — notably the endpoint-state reply that precedes a move to a new primary — still go out.
+func (o *outbox) drain(s *sender, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for len(o.ch) > 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The writer may be in the middle of the last one: taking the write slot waits for it.
+	t := time.NewTimer(time.Until(deadline))
+	defer t.Stop()
+	select {
+	case s.sem <- struct{}{}:
+		<-s.sem
+	case <-t.C:
 	}
 }
