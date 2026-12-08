@@ -1,10 +1,12 @@
 package client
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
@@ -65,7 +67,13 @@ func commandEnvFor(cfg config.Config, capability string) []string {
 //  3. only then is it persisted, and the session is told to redial when the primary changed.
 //
 // The result is always reported back (accepted or why not), so the hub never has to guess.
-func handleHubEndpoints(cfg config.Config, store *config.Store, hubPub ed25519.PublicKey, proofOK bool, m protocol.ServerMsg, send func(any) error, switchReq chan<- struct{}) {
+//
+// A move to a new primary starts only after the acknowledgement for it has actually been written to the socket (ack returns a
+// channel that completes with that write's result): the hub must learn the list was accepted before the connection it learned
+// it on goes away. The wait happens on its own goroutine — the socket reader keeps reading — and a timeout, a failed write or
+// a full reply queue is logged; the move then goes ahead anyway, since the new connection reports its endpoint state itself.
+func handleHubEndpoints(ctx context.Context, cfg config.Config, store *config.Store, hubPub ed25519.PublicKey, proofOK bool, m protocol.ServerMsg,
+	send func(any) error, ack func(any) (<-chan error, error), ackWait time.Duration, switchReq chan<- struct{}) {
 	if cfg.Endpoints == nil {
 		return
 	}
@@ -97,11 +105,38 @@ func handleHubEndpoints(cfg config.Config, store *config.Store, hubPub ed25519.P
 		store.HubProof = true
 		_ = store.Save()
 	}
-	reply(true, "")
-	if changed && cfg.Endpoints.Primary().URL != cfg.HubURL {
+	if !(changed && cfg.Endpoints.Primary().URL != cfg.HubURL) {
+		reply(true, "")
+		return
+	}
+	done, err := ack(protocol.HubEndpointState{
+		Type: "hub_endpoint_state", Rev: cfg.Endpoints.Rev(), Active: cfg.HubURL,
+		Primary: cfg.Endpoints.Primary().URL, Accepted: true,
+	})
+	move := func() {
 		select {
 		case switchReq <- struct{}{}:
 		default:
 		}
 	}
+	if err != nil {
+		log.Printf("hub endpoints: the acknowledgement could not be queued (%v); moving to the new primary anyway", err)
+		move()
+		return
+	}
+	go func() {
+		t := time.NewTimer(ackWait)
+		defer t.Stop()
+		select {
+		case werr := <-done:
+			if werr != nil {
+				log.Printf("hub endpoints: the acknowledgement was not delivered (%v); moving to the new primary anyway", werr)
+			}
+		case <-t.C:
+			log.Printf("hub endpoints: the acknowledgement was still not written after %s; moving to the new primary anyway", ackWait)
+		case <-ctx.Done():
+			return // the session is over; the supervisor redials by itself
+		}
+		move()
+	}()
 }

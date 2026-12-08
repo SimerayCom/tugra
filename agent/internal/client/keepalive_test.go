@@ -42,6 +42,7 @@ const (
 	hubSilent                  // authenticates, then never reads or writes again while holding TCP open: a half-open connection
 	hubDeaf                    // never reads, but keeps sending (so the agent sees a live hub) — its sends can only back up
 	hubQueue                   // healthy hub that pings and asks for command_state three times
+	hubBurst                   // healthy hub that pings and asks for command_state 250 times at once
 	hubBigFrame                // healthy hub that sends one very large message right after auth
 	hubTerm                    // healthy hub that opens a terminal session and floods its stdin; pings the agent, counting pongs
 )
@@ -126,6 +127,33 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 				if m["type"] == "command_state" {
 					h.stMu.Lock()
 					h.states = append(h.states, fmt.Sprint(m["reqId"]))
+					h.stMu.Unlock()
+				}
+			}
+		case hubBurst:
+			go func() {
+				for ctx.Err() == nil {
+					pctx, pcancel := context.WithTimeout(ctx, 3*time.Second)
+					_ = c.Ping(pctx)
+					pcancel()
+					time.Sleep(100 * time.Millisecond)
+				}
+			}()
+			go func() {
+				time.Sleep(500 * time.Millisecond)
+				for i := 0; i < 250; i++ {
+					id := fmt.Sprintf("r%03d", i)
+					_ = wsjson.Write(ctx, c, map[string]any{"type": "command_status", "reqId": id, "sig": h.sig(protocol.CanonicalCommandStatus(id))})
+				}
+			}()
+			for {
+				var m map[string]any
+				if err := wsjson.Read(ctx, c, &m); err != nil {
+					return
+				}
+				if m["type"] == "command_state" {
+					h.stMu.Lock()
+					h.states = append(h.states, fmt.Sprint(m["reqId"])+":"+fmt.Sprint(m["state"]))
 					h.stMu.Unlock()
 				}
 			}
@@ -771,4 +799,88 @@ func (c slowWriteConn) Write(b []byte) (int, error) {
 func (c slowWriteConn) Close() error {
 	c.once.Do(func() { close(c.done) })
 	return c.Conn.Close()
+}
+
+// A burst of lookups while a large result holds the write slot must not disconnect a healthy session or lose replies: past the
+// admission limit the agent answers "busy" at once (queued like any other reply), everything is answered in order, and the
+// session stays up.
+func TestReplyBurstIsAdmittedThenAnsweredBusy(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	testSenderHook = func(s *sender) {
+		s.sem <- struct{}{}
+		go func() { time.Sleep(2 * ka.idleTimeout); <-s.sem }()
+	}
+	t.Cleanup(func() { testSenderHook = nil })
+	k := newHubKeys(t)
+	hub := newLiveHub(t, k, hubBurst)
+	ready, done, _ := startSession(t, hub.url, k)
+	waitReady(t, ready)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		hub.stMu.Lock()
+		got := append([]string(nil), hub.states...)
+		hub.stMu.Unlock()
+		if len(got) >= 250 {
+			busy := 0
+			for i, s := range got {
+				if want := fmt.Sprintf("r%03d:", i); len(s) < len(want) || s[:len(want)] != want {
+					t.Fatalf("reply %d = %q, want it in request order (%s...)", i, s, want)
+				}
+				if s[len(s)-4:] == "busy" {
+					busy++
+				}
+			}
+			if busy != 250-outboxAdmit {
+				t.Fatalf("%d busy answers, want %d (admission closes after %d waiting replies)", busy, 250-outboxAdmit, outboxAdmit)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of 250 lookups were answered", len(got))
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the session ended during a reply burst: %v", r.err)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// Replies the socket reader originates (here command_state) go through a bounded ordered queue: while another writer holds
+// the write slot for longer than the idle window, the reader keeps draining the socket — pings stay answered, the session
+// stays up — and the queued replies arrive, in order, once the slot frees.
+func TestReaderRepliesDoNotBlockTheSocketReader(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	hold := 3 * ka.idleTimeout
+	testSenderHook = func(s *sender) {
+		s.sem <- struct{}{} // a large result that is draining (and holding the slot) for longer than the idle window
+		go func() { time.Sleep(hold); <-s.sem }()
+	}
+	t.Cleanup(func() { testSenderHook = nil })
+	k := newHubKeys(t)
+	hub := newLiveHub(t, k, hubQueue)
+	ready, done, _ := startSession(t, hub.url, k)
+	waitReady(t, ready)
+	select {
+	case r := <-done:
+		t.Fatalf("the session ended %v in while a large result held the write slot: %v", r.after, r.err)
+	case <-time.After(hold - 500*time.Millisecond):
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		hub.stMu.Lock()
+		got := strings.Join(hub.states, ",")
+		hub.stMu.Unlock()
+		if got == "r1,r2,r3" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("command_state replies = %q, want r1,r2,r3 in order", got)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the session ended before the replies arrived: %v", r.err)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }

@@ -137,8 +137,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	snd.out = sentAt
 	send, sendBestEffort := snd.send, snd.sendBestEffort
 	// Replies the socket reader originates go through a bounded ordered queue so the reader never waits for the write slot.
-	ob := newOutbox(func(err error) { live.fail(err); _ = conn.CloseNow() })
+	ob := newOutbox(func(err error) { live.fail(err); _ = conn.CloseNow() }, sentAt.idle)
 	go ob.run(sessCtx, send)
+	go ob.watch(sessCtx, ka.writeTimeout)
 	reply := ob.put
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
@@ -460,6 +461,12 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					fmt.Fprintln(os.Stderr, "rejected command_status: invalid or missing hub signature")
 					continue
 				}
+				// Admission: past outboxAdmit waiting replies, answer "busy" (the hub reads any state it does not know as an
+				// unknown outcome) instead of letting a burst of lookups fill the queue.
+				if !ob.admit() {
+					_ = reply(protocol.CommandState{Type: "command_state", ReqID: m.ReqID, State: "busy"})
+					continue
+				}
 				e, disp := reg.Status(m.ReqID)
 				st := protocol.CommandState{Type: "command_state", ReqID: m.ReqID, State: disp.String(), StartedAt: e.StartedAt}
 				switch disp {
@@ -649,7 +656,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case "coolify_ssh_req":
 				cooSSH.handle(ctx, m)
 			case "hub_endpoints":
-				handleHubEndpoints(cfg, store, hubPub, ident.proofOK, m, reply, switchReq)
+				handleHubEndpoints(sessCtx, cfg, store, hubPub, ident.proofOK, m, reply, ob.putAck, ka.writeTimeout, switchReq)
 			}
 		}
 	}()
@@ -659,7 +666,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// bounded: an inline handler that ignores cancellation must not keep the agent from reconnecting forever.
 	defer func() {
 		if live.deadErr() == nil {
-			ob.drain(2 * time.Second)
+			if err := ob.drain(2 * time.Second); err != nil {
+				log.Printf("hub session ending with replies unsent: %v", err)
+			}
 		}
 		cancelSess()
 		if live.deadErr() != nil {
