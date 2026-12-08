@@ -363,7 +363,9 @@ export function buildRestoreScript(
     const users = companionObject(dest, storageDbId, filename, REDIS_ACL_OBJECT);
     cluster.push(...redisAclRestoreLines(db, { users, usersDecode: companionDecode(dest, users) }));
   }
-  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
+  // a move's Mongo restore is the import's: users and roles merged, the copy's own root kept, the password on no argument (see mongo-move.ts)
+  const importMode = opts.carry === true && db.engine === "MONGO";
+  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode, importMode ? { importMode: true } : {}), ...cluster].join("\n");
 }
 
 /** The command that streams ONE stored object (S3 `mc cat` with creds in the MC_HOST env, or a LOCAL `cat`) to
