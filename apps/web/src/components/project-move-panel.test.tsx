@@ -341,6 +341,47 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     await screen.findByText("Removed 1, kept 0");
   });
 
+  it("the report says what the copy of a database was compared with: exact counts, estimates (labelled), accounts, rewritten definers", async () => {
+    const base = { objects: 5, exactObjects: 5, estimatedObjects: 0, rows: 1234, schemaChecked: true, usersChecked: true, users: 3, definersRewritten: 0 };
+    const report = (c: typeof base) => ({
+      checks: [
+        { code: "db_counts_match" as const, itemRef: "d1", name: "main-db", ok: true, consistency: c },
+        { code: "db_schema_match" as const, itemRef: "d1", name: "main-db", ok: true, consistency: c },
+        { code: "db_users_match" as const, itemRef: "d1", name: "main-db", ok: true, consistency: c },
+      ],
+      dns: [],
+      warnings: [],
+    });
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: report({ ...base, definersRewritten: 2 }) })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("The copy holds the same rows")).toBeTruthy();
+    expect(screen.getByText("The copy has the same tables, columns, indexes, views and routines")).toBeTruthy();
+    expect(screen.getByText("The copy has the same accounts and grants")).toBeTruthy();
+    expect(screen.getByText("5 compared, 1234 rows counted one by one")).toBeTruthy();
+    expect(screen.getByText("3 accounts")).toBeTruthy();
+    expect(screen.getByText("2 objects were defined by an account the new server does not have: they now belong to its administrator.")).toBeTruthy();
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: report({ ...base, exactObjects: 3, estimatedObjects: 2, rows: 40 }) })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("5 compared: 3 counted one by one (40 rows), 2 large ones by estimate (estimated)")).toBeTruthy();
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: report({ ...base, exactObjects: 0, estimatedObjects: 5, rows: 0 }) })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("5 compared by estimate (estimated)")).toBeTruthy();
+  });
+
+  it("a move that stopped because the copy did not match says so in words", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", failureCode: "db_data_mismatch", failureDetail: { app: "main-db", detail: "check: table orders: 12 rows on the source, 11 on the copy" } })]);
+    show();
+    expect((await screen.findByRole("alert")).textContent).toContain("The restored copy of a database does not hold what the source holds.");
+    expect(screen.getByText("main-db: check: table orders: 12 rows on the source, 11 on the copy")).toBeTruthy();
+  });
+
   it("a failed move says why, in words, and a failed check is flagged", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "FAILED", failureCode: "verify_failed", report: { checks: [{ code: "app_running", itemRef: "a1", name: "web", ok: false }], dns: [], warnings: [] } })]);
     show();

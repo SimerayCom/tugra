@@ -1,4 +1,4 @@
-import type { ProjectMoveItemView, ProjectMoveReport } from "@tugra/shared";
+import type { DbConsistencySummary, ProjectMoveItemView, ProjectMoveReport } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
 
 /**
@@ -22,6 +22,8 @@ export interface StoredDb {
   volumesDone?: string[];
   /** The source database was stopped early so its extra volumes could be copied as they are: a rollback starts it again. */
   sourceStopped?: boolean;
+  /** What the comparison of the restored copy with the source found (MySQL / MariaDB, MongoDB, Redis / KeyDB): counts and names only. */
+  consistency?: { countsOk: boolean; schemaOk: boolean; usersOk: boolean; summary: DbConsistencySummary };
 }
 
 /**

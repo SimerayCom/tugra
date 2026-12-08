@@ -6,6 +6,7 @@ import { BackupsModule } from "../backups/backups.module";
 import { DatabasesModule } from "../databases/databases.module";
 import { CryptoModule } from "../crypto/crypto.module";
 import { ImageCarryModule } from "../image-carry/image-carry.module";
+import { OtherDbConsistencyService } from "./db-consistency-other";
 import { ProjectMoveRecoveryService } from "./project-move-recovery.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { ProjectMovesController } from "./project-moves.controller";
@@ -16,7 +17,7 @@ import { ProjectMoveVolumeCarryService } from "./project-move-volume-carry.servi
 @Module({
   imports: [AgentGatewayModule, AppMovesModule, ApplicationsModule, BackupsModule, CryptoModule, DatabasesModule, ImageCarryModule],
   controllers: [ProjectMovesController],
-  providers: [ProjectMovesService, ProjectMoveRunnerService, ProjectMoveRecoveryService, ProjectMoveVolumeCarryService],
+  providers: [ProjectMovesService, ProjectMoveRunnerService, ProjectMoveRecoveryService, ProjectMoveVolumeCarryService, OtherDbConsistencyService],
   exports: [ProjectMovesService],
 })
 export class ProjectMovesModule {}

@@ -14,6 +14,7 @@ import { AppMoveRunnerService, MoveAbort } from "../app-moves/app-move-runner.se
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupsService } from "../backups/backups.service";
+import { OtherDbConsistencyService, mismatchDetail } from "./db-consistency-other";
 import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
@@ -65,6 +66,7 @@ export class ProjectMoveRunnerService {
     private readonly carry: ProjectMoveVolumeCarryService,
     private readonly images: ImageCarryService,
     @Optional() private readonly appMoveRunner?: AppMoveRunnerService,
+    @Optional() private readonly otherConsistency?: OtherDbConsistencyService,
   ) {}
 
   private sleep(ms: number): Promise<void> {
@@ -276,6 +278,16 @@ export class ProjectMoveRunnerService {
           await save();
           throw this.wrap(e, "db_restore_failed");
         });
+        // the copy against the source, before any app moves: a copy that does not hold what the source holds stops the move here
+        const same = await this.otherConsistency?.check(it.refId, st.targetDbId);
+        if (same) {
+          st.consistency = { countsOk: same.countsOk, schemaOk: same.schemaOk, usersOk: same.usersOk, summary: same.summary };
+          if (!same.ok) {
+            plan.failureInfo = { app: it.name, detail: oneLine(mismatchDetail(same)) };
+            await save();
+            throw new StepError("db_data_mismatch");
+          }
+        }
         st.stage = "restored";
         await save();
       }
@@ -477,7 +489,7 @@ export class ProjectMoveRunnerService {
           a.links.filter((l) => l.databaseId === sourceId).map(async () => !!st.targetDbId && (await this.prisma.appDatabaseLink.count({ where: { appId, databaseId: st.targetDbId } })) > 0),
         ),
       );
-      dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true });
+      dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true, ...(st.consistency ? { consistency: st.consistency } : {}) });
     }
     const report = buildReport({ targetServerId: row.targetServerId, targetIp: plan.targetIp, apps, dbs, repointDns: row.repointDns, retainDays: row.retainDays, warnings: plan.warnings });
     plan.report = report;

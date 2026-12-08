@@ -47,6 +47,8 @@ interface Opts {
   prebuild?: { failApp?: string };
   /** The source database's backup settings. */
   dbBackups?: Row;
+  /** What the comparison of the restored copy with the source finds (absent = the engine has no such check). */
+  consistency?: "ok" | "estimated" | "mismatch" | "unavailable" | "throws";
 }
 
 function make(o: Opts = {}) {
@@ -183,9 +185,29 @@ function make(o: Opts = {}) {
         }),
       }
     : undefined;
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never);
+  const summary = { objects: 3, exactObjects: o.consistency === "estimated" ? 2 : 3, estimatedObjects: o.consistency === "estimated" ? 1 : 0, rows: 120, schemaChecked: true, usersChecked: true, users: 2, definersRewritten: 1 };
+  const otherConsistency = o.consistency
+    ? {
+        check: jest.fn(async (src: string, dst: string) => {
+          w.calls.push(`consistency:${src}->${dst}`);
+          if (o.consistency === "throws") throw new Error(`boom ${CANARY}`);
+          const bad = o.consistency === "mismatch";
+          const gone = o.consistency === "unavailable";
+          return {
+            ok: !bad && !gone,
+            countsOk: !bad && !gone,
+            schemaOk: !gone,
+            usersOk: !gone,
+            unavailable: gone,
+            summary,
+            mismatches: bad ? ["table orders: 12 rows on the source, 11 on the copy"] : gone ? ["the copy could not be read, so the copy could not be checked"] : [],
+          };
+        }),
+      }
+    : undefined;
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, otherConsistency as never);
   svc.pollMs = 0;
-  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images };
+  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, otherConsistency };
 }
 
 const planOf = (w: World) => parsePlan(w.move.plan);
@@ -269,6 +291,51 @@ describe("ProjectMoveRunnerService: the good path", () => {
     await svc.run("pm1");
     expect(JSON.stringify([w.move.plan, w.move.items, w.audits])).not.toContain(CANARY);
     expect(w.audits.map((a) => a.action)).toEqual(expect.arrayContaining(["project.move.phase", "project.move.complete"]));
+  });
+});
+
+describe("ProjectMoveRunnerService: the restored copy is compared with the source before any app moves (row 20)", () => {
+  it("a copy that holds what the source holds goes on; the report carries what was compared, with the large tables labelled estimated", async () => {
+    const { svc, w } = make({ consistency: "estimated" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    // after the restore, before the first app is touched
+    expect(increasing(order(w, "restore:d1->d1copy", "consistency:d1->d1copy", "link.remove:a1", "appmove.start:a1"))).toBe(true);
+    const checks = planOf(w).report!.checks.filter((c) => c.code.startsWith("db_") && c.itemRef === "d1");
+    expect(checks.filter((c) => ["db_counts_match", "db_schema_match", "db_users_match"].includes(c.code)).map((c) => [c.code, c.ok])).toEqual([["db_counts_match", true], ["db_schema_match", true], ["db_users_match", true]]);
+    expect(checks.find((c) => c.code === "db_counts_match")!.consistency).toMatchObject({ objects: 3, exactObjects: 2, estimatedObjects: 1, rows: 120, definersRewritten: 1 });
+  });
+
+  it("a copy that lost rows ends the move here: nothing moved, everything put back, and the failure says which table", async () => {
+    const { svc, w } = make({ consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_data_mismatch");
+    expect(w.calls.some((c) => c.startsWith("appmove") || c === "db.stop:d1" || c === "db.rename:d1")).toBe(false);
+    expect(w.dbs.has("d1copy")).toBe(false);
+    expect(w.apps.get("a1")).toMatchObject({ status: "RUNNING", serverId: "s1" });
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "check: table orders: 12 rows on the source, 11 on the copy" });
+  });
+
+  it("a check that could not read a database fails the move the same way, never a silent pass", async () => {
+    const { svc, w } = make({ consistency: "unavailable" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_data_mismatch");
+  });
+
+  it("an engine the check does not cover (it answers nothing) moves as before", async () => {
+    const { svc, w, otherConsistency } = make({ consistency: "ok" });
+    otherConsistency!.check.mockResolvedValueOnce(null as never);
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report!.checks.some((c) => c.code === "db_counts_match")).toBe(false);
+  });
+
+  it("what is stored and audited carries counts and names only", async () => {
+    const { svc, w } = make({ consistency: "estimated" });
+    await svc.run("pm1");
+    expect(JSON.stringify([w.move.plan, w.move.items, w.audits])).not.toContain(CANARY);
   });
 });
 

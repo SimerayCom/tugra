@@ -774,6 +774,8 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_copy_failed",
   "db_backup_failed",
   "db_restore_failed",
+  /** The restored copy does not hold what the source holds (row counts, schema, accounts): found before any app moved. */
+  "db_data_mismatch",
   "db_volume_failed",
   "image_carry_failed",
   "prebuild_failed",
@@ -804,13 +806,35 @@ export interface ProjectMoveItemView {
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
-export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept"] as const;
+export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "db_counts_match", "db_schema_match", "db_users_match"] as const;
 export type ProjectMoveCheckCode = (typeof PROJECT_MOVE_CHECK_CODES)[number];
+
+/**
+ * What the comparison of a restored copy with its source found (MySQL / MariaDB, MongoDB, Redis / KeyDB): counts and names only, never a
+ * value. `exactTables` were counted one by one, `estimatedTables` (large ones) by the engine's own estimate and are labelled so.
+ */
+export interface DbConsistencySummary {
+  /** The tables (SQL), collections (Mongo) or keyspaces (Redis) compared. */
+  objects: number;
+  exactObjects: number;
+  estimatedObjects: number;
+  /** Rows (documents, keys) counted exactly on the source. */
+  rows: number;
+  schemaChecked: boolean;
+  usersChecked: boolean;
+  /** Accounts (SQL) or ACL users (Redis) the source holds that are not system accounts. */
+  users: number;
+  /** Objects (views, triggers, routines, events) whose DEFINER the move replaced because the copy lacks that account. */
+  definersRewritten: number;
+}
+
 export interface ProjectMoveCheck {
   code: ProjectMoveCheckCode;
   itemRef: string;
   name: string;
   ok: boolean;
+  /** For the consistency checks: what was compared (see {@link DbConsistencySummary}). */
+  consistency?: DbConsistencySummary;
 }
 
 /** A hostname the owner still has to point at the target (DNS was not repointed by the move). */

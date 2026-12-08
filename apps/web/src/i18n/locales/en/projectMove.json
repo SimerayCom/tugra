@@ -100,7 +100,8 @@
     "image_carry_failed": "An image that exists only on the old server could not be copied to the new one. Nothing was changed there.",
     "prebuild_failed": "An app's image could not be built for the commit it runs. Nothing was stopped: every app still runs on the old server. The move's details say which app and why (for example, the build ran out of memory).",
     "rolled_back_by_owner": "You undid this move. The apps are back on the old server.",
-    "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed."
+    "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed.",
+    "db_data_mismatch": "The restored copy of a database does not hold what the source holds. Nothing was moved: every app still runs on the old server. The move's details say what differs."
   },
   "check": {
     "app_running": "The app is running on the new server",
@@ -108,7 +109,10 @@
     "db_restored": "The data was restored",
     "db_relinked": "The apps are linked to the new database",
     "source_stopped": "The old database is stopped",
-    "safety_copy_kept": "The old copy is kept as a safety copy"
+    "safety_copy_kept": "The old copy is kept as a safety copy",
+    "db_counts_match": "The copy holds the same rows",
+    "db_schema_match": "The copy has the same tables, columns, indexes, views and routines",
+    "db_users_match": "The copy has the same accounts and grants"
   },
   "report": {
     "title": "Report",
@@ -117,7 +121,12 @@
     "dnsDone": "{host} was pointed at {ip}",
     "dnsNoIp": "Point {host} at the new server",
     "dnsNowTitle": "Now repoint DNS",
-    "dnsNowText": "The move is verified. Point each name below at the new server; the old copy stays until it expires."
+    "dnsNowText": "The move is verified. Point each name below at the new server; the old copy stays until it expires.",
+    "consistencyExact": "{objects} compared, {rows} rows counted one by one",
+    "consistencyMixed": "{objects} compared: {exact} counted one by one ({rows} rows), {estimated} large ones by estimate (estimated)",
+    "consistencyEstimated": "{objects} compared by estimate (estimated)",
+    "definersRewritten": "{count} objects were defined by an account the new server does not have: they now belong to its administrator.",
+    "usersCarried": "{count} accounts"
   },
   "safety": "The old copy is kept until {date}.",
   "error": {

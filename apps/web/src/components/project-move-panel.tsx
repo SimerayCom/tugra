@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
+import type { AppMoveAck, ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
@@ -52,6 +52,13 @@ function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[];
   );
 }
 
+/** What the row comparison covered: exact counts say so, an estimate says "estimated". Never a percentage. */
+function consistencyLine(t: ReturnType<typeof useT>, c: NonNullable<ProjectMoveCheck["consistency"]>): string {
+  if (c.estimatedObjects === 0) return t("projectMove.report.consistencyExact", { objects: c.objects, rows: c.rows });
+  if (c.exactObjects === 0) return t("projectMove.report.consistencyEstimated", { objects: c.objects });
+  return t("projectMove.report.consistencyMixed", { objects: c.objects, exact: c.exactObjects, rows: c.rows, estimated: c.estimatedObjects });
+}
+
 function Progress({ move }: { move: ProjectMoveView }) {
   const t = useT();
   const warnings = move.report?.warnings ?? [];
@@ -88,6 +95,9 @@ function Progress({ move }: { move: ProjectMoveView }) {
                 <Badge tone={c.ok ? "ok" : "danger"}>{c.ok ? "OK" : "!"}</Badge>
                 <span>{t(`projectMove.check.${c.code}`)}</span>
                 <strong>{c.name}</strong>
+                {c.consistency && c.code === "db_counts_match" && <span style={dim}>{consistencyLine(t, c.consistency)}</span>}
+                {c.consistency && c.code === "db_users_match" && <span style={dim}>{t("projectMove.report.usersCarried", { count: c.consistency.users })}</span>}
+                {c.consistency && c.code === "db_schema_match" && c.consistency.definersRewritten > 0 && <span style={dim}>{t("projectMove.report.definersRewritten", { count: c.consistency.definersRewritten })}</span>}
               </li>
             ))}
           </ul>
