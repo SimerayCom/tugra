@@ -5,6 +5,7 @@
  */
 
 import { networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
+import type { ComposePolicyStance } from "./compose-policy-rules";
 import { buildGuardSteps, buildMeasureSteps } from "./build-cap";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
@@ -315,6 +316,9 @@ export interface AppSpec {
    *  directives (`<service>|<directive>:<value>`) its catalog template carries - docker.sock on one service, a NET_ADMIN cap...
    *  Everything else in the compose is judged as for any tenant. Absent / empty = a tenant compose, no exceptions at all. */
   composeExceptions?: string[];
+  /** The enforcement stance of this app (see compose-policy-rules.ts): new app = strict; an existing app = its admin exceptions
+   *  and the warning grace date. Absent = strict (the safe default). */
+  composePolicy?: ComposePolicyStance;
   /** For a COMPOSE app: the instance owner's per-app override (`allowPrivilegedDockerOptions`): host binds outside the
    *  app's own data folder are accepted. */
   allowHostBinds?: boolean;

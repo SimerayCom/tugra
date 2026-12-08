@@ -1700,6 +1700,10 @@ model Application {
   // box). Settable ONLY by the instance owner over a session (never a PAT / apps:config member). The
   // Tugra-integrity flags (traefik.* labels, --name, --env-file) stay blocked regardless.
   allowPrivilegedDockerOptions Boolean              @default(false)
+  // true for every app that existed when the compose policy was introduced: its running containers are untouched, and its NEXT
+  // deploy is judged under the exception / grace rules (compose-policy-rules.ts). false (the default) = a new app, held to the
+  // whole policy from its first deploy with no exception.
+  policyLegacy                 Boolean              @default(false)
   // What an in-place takeover recorded from the container the source ran the app in, beyond what this record says (HostConfig settings,
   // read-only mounts with no counterpart, the source runtime's own non-secret variables): every docker run adds it, the record's own
   // settings win. No secret is ever in it. Null = Tugra's own run line only.
@@ -2379,6 +2383,9 @@ model CatalogSnapshot {
 // first access via InstanceSettingsService (get-or-create).
 model InstanceSettings {
   id                   String    @id @default("singleton")
+  // End of the warning grace window for apps that predate the compose policy (set once, at upgrade: 30 days later). After it,
+  // warnings block like critical rules do (without an exception path).
+  policyGraceEndsAt    DateTime?
   initializedAt        DateTime? // set when the first user registers (bootstrap complete)
   allowRegistration    Boolean   @default(false) // closed after the first user; owner re-opens or invites
   edition              String    @default("community") // community | pro | cloud
@@ -3465,4 +3472,21 @@ model HubNetwork {
 
   @@unique([serverId, name])
   @@index([teamId])
+}
+
+// A time-boxed, audited exception for an EXISTING app: the named critical rules do not block its next deploy until expiresAt (at most
+// 30 days after grantedAt). Written only by an instance admin (session, owner-only); never renewable in place (a new record with
+// a new reason and a new audit entry is required).
+model PolicyException {
+  id        String    @id @default(cuid())
+  appId     String
+  rules     String[]
+  reason    String
+  grantedBy String
+  grantedAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  revokedBy String?
+
+  @@index([appId])
 }

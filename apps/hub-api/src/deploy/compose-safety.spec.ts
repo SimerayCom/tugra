@@ -524,8 +524,8 @@ describe("assertAllowedComposeKeys (the deploy-time key gate)", () => {
 
   it("buildComposeUpScript refuses a STORED compose that now carries a rejected key (existing apps fail the next deploy, closed)", () => {
     const app = (composeFile: string) => ({ id: "abc", source: "COMPOSE" as const, composeFile, env: {}, hostPort: null, containerPort: null });
-    expect(() => buildComposeUpScript(app(wrap("    use_api_socket: true")))).toThrow(/disallowed directive: use_api_socket/);
-    expect(() => buildComposeUpScript(app("include:\n  - x.yml\nservices:\n  app:\n    image: x\n"))).toThrow(/disallowed directive: include/);
+    expect(() => buildComposeUpScript(app(wrap("    use_api_socket: true")))).toThrow(/use_api_socket/);
+    expect(() => buildComposeUpScript(app("include:\n  - x.yml\nservices:\n  app:\n    image: x\n"))).toThrow(/include/);
     expect(() => buildComposeUpScript(app(wrap("    restart: always")))).not.toThrow();
   });
 });

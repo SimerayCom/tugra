@@ -131,7 +131,7 @@ describe("pasted compose up script with hooks", () => {
 
   it("a stored compose with build: is refused by the deploy key gate (build is a git-stack-only feature)", () => {
     const w = { ...hooked, composeHookService: "worker", composeFile: YAML };
-    expect(() => buildComposeUpScript(w)).toThrow(/disallowed directive: build/);
+    expect(() => buildComposeUpScript(w)).toThrow(/build/);
   });
 
   it("every compose call in the hook steps carries the same prefix, override file and env-file as up (multiline variable)", () => {

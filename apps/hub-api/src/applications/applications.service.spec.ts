@@ -996,6 +996,34 @@ describe("ApplicationsService", () => {
     );
   });
 
+  it("a rollback target that the policy blocks leaves the RUNNING app exactly as it is (nothing sent, status untouched), with the preflight text in the log", async () => {
+    const blocked = "services:\n  web:\n    image: nginx\n    privileged: true\n";
+    const appUpdate = jest.fn().mockResolvedValue({});
+    const depUpdate = jest.fn().mockResolvedValue({});
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, status: "RUNNING", policyLegacy: false }), update: appUpdate },
+      deployment: {
+        findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) =>
+          Promise.resolve(where.status === "RUNNING" ? null : { id: "target", status: "SUCCESS", configSnapshot: { composeFile: blocked, env: {}, volumes: [] } }),
+        ),
+        create: jest.fn().mockResolvedValue({ id: "roll1", createdAt: new Date() }),
+        update: depUpdate,
+        findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "FAILED" }),
+      },
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const send = jest.fn();
+    await make(prisma, access, { sendCommand: send } as unknown as AgentWsServer).rollback("u1", "app1", "target");
+    expect(send).not.toHaveBeenCalled(); // the agent was never reached: the running containers were not touched
+    expect(JSON.stringify(depUpdate.mock.calls)).toContain("compose policy blocks this deploy");
+    expect(JSON.stringify(depUpdate.mock.calls)).toContain("[critical] privileged");
+    // the app keeps serving: it is NOT flipped to FAILED, and the blocked compose is not persisted
+    expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
+    expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ composeFile: expect.anything() }) }));
+  });
+
   it("deployments() marks a compose deploy rollbackable only when it has a compose snapshot", async () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(composeApp) },
@@ -5671,7 +5699,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
   const renderOutput = (compose: string) =>
     `Cloning into src...\nTUGRA_COMMIT=${"a".repeat(40)}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_COMPOSE_RENDERED_B64=${b64(compose)}\nTUGRA_COMPOSE_SHA=${createHash("sha256").update(compose, "utf8").digest("hex")}\n`;
 
-  function deployDeps(renderCompose: string, row: Record<string, unknown> = gitComposeApp) {
+  function deployDeps(renderCompose: string, row: Record<string, unknown> = gitComposeApp, policy: { grace?: Date | null; exceptions?: { rules: string[] }[] } = {}) {
     const depUpdate = jest.fn().mockResolvedValue({});
     const appUpdate = jest.fn().mockResolvedValue({});
     const prisma = {
@@ -5685,6 +5713,8 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
       sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      instanceSettings: { findUnique: jest.fn().mockResolvedValue({ policyGraceEndsAt: policy.grace ?? null }) },
+      policyException: { findMany: jest.fn().mockResolvedValue(policy.exceptions ?? []) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const calls: { cmd: string; cap: string; streamed: boolean }[] = [];
@@ -5758,6 +5788,56 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     expect(logged2).toContain("host bind");
     expect(logged2).not.toContain(SECRET);
     expect(d2.calls.filter((c) => c.cap === "deploy")).toHaveLength(0); // never reached the agent
+  });
+
+  describe("the policy stance of the app decides what a deploy may do", () => {
+    const bad = "services:\n  web:\n    image: nginx\n    cap_add: [SYS_ADMIN]\n    some_future_key: 1\n";
+    const pasted = (over: Record<string, unknown> = {}) => ({ ...gitComposeApp, composeFile: bad, composePath: null, gitUrl: null, ...over });
+    const logsOf = (m: jest.Mock) => m.mock.calls.map((c) => (c[0] as { data?: { logs?: string } }).data?.logs ?? "").join("\n");
+    const run = async (row: Record<string, unknown>, policy: Parameters<typeof deployDeps>[2] = {}) => {
+      const d = deployDeps("services: {}\n", row, policy);
+      await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+      await flushMicrotasks();
+      return d;
+    };
+
+    it("a NEW app is held to everything from its first deploy: blocked, with the rule, the field and the fix; the agent is never reached", async () => {
+      const d = await run(pasted({ policyLegacy: false }));
+      const logs = logsOf(d.depUpdate);
+      expect(logs).toContain("compose policy blocks this deploy");
+      expect(logs).toContain("[critical] dangerous-cap");
+      expect(logs).toContain("Fix:");
+      expect(JSON.stringify(d.depUpdate.mock.calls)).toContain("FAILED");
+      expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
+
+    it("an EXISTING app: the critical rule blocks (the warning is inside the grace window and is not listed)", async () => {
+      const d = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() + 86_400_000) });
+      const logs = logsOf(d.depUpdate);
+      expect(logs).toContain("dangerous-cap");
+      expect(logs).not.toContain("unknown-key");
+      expect(logs).toContain("running version, if any, is untouched");
+      expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
+
+    it("an EXISTING app with an active admin exception for that rule, inside the grace window, deploys", async () => {
+      const d = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() + 86_400_000), exceptions: [{ rules: ["dangerous-cap"] }] });
+      expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("compose policy blocks");
+      expect(d.calls.filter((c) => c.cap === "deploy").length).toBeGreaterThan(0);
+    });
+
+    it("the same exception does not outlive the grace window for the warning, and an expired / absent exception excuses nothing", async () => {
+      const afterGrace = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() - 86_400_000), exceptions: [{ rules: ["dangerous-cap"] }] });
+      expect(logsOf(afterGrace.depUpdate)).toContain("unknown-key");
+      const noException = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() + 86_400_000), exceptions: [] });
+      expect(logsOf(noException.depUpdate)).toContain("dangerous-cap");
+    });
+
+    it("a new app ignores an exception record entirely", async () => {
+      const d = await run(pasted({ policyLegacy: false }), { exceptions: [{ rules: ["dangerous-cap"] }] });
+      expect(logsOf(d.depUpdate)).toContain("dangerous-cap");
+      expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
   });
 
   it("a failed render logs the failure reason without the rendered-compose payload", async () => {

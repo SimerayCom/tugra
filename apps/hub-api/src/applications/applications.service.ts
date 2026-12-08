@@ -140,9 +140,12 @@ import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { publicManifest, toManifest, validateConfigMountServiceName, validateConfigMountTarget, validateInstallFields, type FormField, type PublicManifest } from "../templates/template-manifest";
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions } from "../deploy/compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { appNetworkNames, authorizeNetworks } from "./network-grants";
+import { loadPolicyStance } from "./policy-stance";
+import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
+import type { NetworkGrantRef } from "../deploy/network-grant-script";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
 import {
@@ -2487,6 +2490,7 @@ export class ApplicationsService {
       // Swarm apps route through the cluster's swarm-mode Traefik (Phase B), not the per-server classic proxy.
       if ((app.domain || serviceDomains.length > 0) && !app.clusterId && (!isCompose || composeRoutable)) await this.proxy.ensureProxy(app.serverId);
       const spec = this.toSpec(app);
+      spec.composePolicy = await loadPolicyStance(this.prisma, app);
       await this.attachNetworkGrants(app, spec);
       // The disk the build guard asks for: twice this app's last image (build-cap.ts). Read here, not in toSpec (one query per deploy).
       if (!isCompose && app.source === "GIT") spec.buildDiskNeedBytes = await this.buildDiskNeed(app.id);
@@ -2690,11 +2694,16 @@ export class ApplicationsService {
         if (!rendered) throw new Error("could not read the rendered compose from the repository — check the compose path and that the file is valid");
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
         // the allowed root for build contexts and bind sources.
-        assertSafeCompose(rendered.compose, {
-          gitCloneRoot: composeGitCloneDir(spec),
-          project: composeProject(spec),
-          hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network),
-        });
+        // The rendered stack is judged under the app's stance: a new app against the whole policy, an existing one with its
+        // admin exceptions and grace date (compose-policy-rules.ts). The preflight text names each blocking rule and its fix.
+        {
+          const stance = spec.composePolicy ?? STRICT_STANCE;
+          const decision = decideViolations(
+            evaluateComposePolicy(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
+            stance,
+          );
+          if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
+        }
         this.deployLogs.push(app.id, "Compose validated.\n");
         // Route only services that actually exist in the rendered stack; drop (and note) any stale rows.
         if (spec.serviceDomains?.length) {
@@ -3194,6 +3203,7 @@ export class ApplicationsService {
       // point at the CURRENT version's service/port against the old container (silent 502 / phantom service).
       const spec = this.toSpec(isCompose ? { ...app, composeFile: composeFile! } : app);
       if (isCompose) spec.serviceDomains = await this.loadServiceDomains(app.id); // keep per-service routes on rollback
+      spec.composePolicy = await loadPolicyStance(this.prisma, app);
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
       await this.hydrateCertSpec(app, spec); // le-dns wildcard labels must match a normal deploy
@@ -6353,7 +6363,20 @@ export class ApplicationsService {
     if (app.clusterId) return;
     const names = appNetworkNames(app);
     if (names.length === 0) return;
-    const grants = await authorizeNetworks(this.prisma, app, names, { userId: null, legacy: true });
+    let grants: Record<string, NetworkGrantRef>;
+    try {
+      grants = await authorizeNetworks(this.prisma, app, names, { userId: null, legacy: true });
+    } catch (e) {
+      // A network name that belongs to another team or project is a CRITICAL violation (foreign-network). A new app is refused;
+      // an existing one is refused unless an admin exception for that rule is still running. Both get the preflight text.
+      if (!(e instanceof BadRequestException)) throw e;
+      const stance = spec.composePolicy ?? STRICT_STANCE;
+      const v = classifyViolation(`attaching to a Tugra-managed network: ${e.message}`);
+      const decision = decideViolations([{ ...v, rule: "foreign-network", severity: "critical", field: "networks" }], stance);
+      if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
+      // excused for now: use the legacy (unlabeled, tugra.managed) network exactly as before, never another grant's network
+      grants = Object.fromEntries(names.map((n) => [n, { id: "excused", legacy: true }]));
+    }
     spec.networkGrants = grants;
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
   }

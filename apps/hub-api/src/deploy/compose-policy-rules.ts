@@ -67,3 +67,60 @@ export function classifyViolation(message: string): Violation {
 /** Rule ids that carry critical severity (what a time-boxed exception can name). */
 export const CRITICAL_RULES: readonly string[] = [...new Set(RULES.filter((r) => r.severity === "critical").map((r) => r.rule))];
 export const ALL_RULES: readonly string[] = [...new Set(RULES.map((r) => r.rule)), "other"];
+
+// ── ENFORCEMENT STANCE ───────────────────────────────────────────────────────────────────────────────────────────────────
+// What happens to a violation depends on the APP, not on the rule alone:
+//   - an app created after the policy existed (`legacy: false`) is held to all of it from its first deploy: no exception, no grace;
+//   - an app that predates it (`legacy: true`) keeps running untouched, and on its NEXT deploy: a CRITICAL violation blocks unless
+//     an instance admin recorded a time-boxed exception that names that rule (max 30 days, with a reason, audited, expiry
+//     visible); a WARNING is allowed until the grace date the upgrade recorded, then blocks like everything else.
+// There is no indefinite exemption anywhere: both the exception and the grace window end on a recorded date.
+
+export interface ComposePolicyStance {
+  /** The app predates the policy (existing app). */
+  legacy: boolean;
+  /** Rules an ACTIVE (unexpired, unrevoked) admin exception excuses for this app. Ignored for a non-legacy app. */
+  excusedRules: string[];
+  /** End of the warning grace window (ISO). Null = no grace (enforced). Ignored for a non-legacy app. */
+  graceEndsAt: string | null;
+  /** The instant the decision is made at (ISO). */
+  now: string;
+}
+
+/** The strictest stance: a new app, everything blocks. */
+export const STRICT_STANCE: ComposePolicyStance = { legacy: false, excusedRules: [], graceEndsAt: null, now: "" };
+
+export interface PolicyDecision {
+  blocking: Violation[];
+  /** Violations let through, each with why (an active exception, or the warning grace window). */
+  allowed: { violation: Violation; because: "exception" | "grace" }[];
+}
+
+export function decideViolations(violations: Violation[], stance: ComposePolicyStance): PolicyDecision {
+  const blocking: Violation[] = [];
+  const allowed: PolicyDecision["allowed"] = [];
+  const now = stance.now ? Date.parse(stance.now) : Date.now();
+  for (const v of violations) {
+    if (!stance.legacy) {
+      blocking.push(v);
+    } else if (v.severity === "critical") {
+      if (stance.excusedRules.includes(v.rule)) allowed.push({ violation: v, because: "exception" });
+      else blocking.push(v);
+    } else if (stance.graceEndsAt && now < Date.parse(stance.graceEndsAt)) {
+      allowed.push({ violation: v, because: "grace" });
+    } else {
+      blocking.push(v);
+    }
+  }
+  return { blocking, allowed };
+}
+
+/** The preflight text a blocked deploy shows: each blocking rule, the field, what is wrong and how to fix it. */
+export function formatBlocking(blocking: Violation[], stance: ComposePolicyStance): string {
+  const lines = blocking.slice(0, 20).map((v) => `- [${v.severity}] ${v.rule} (${v.field}): ${v.message}. Fix: ${v.fix}`);
+  const more = blocking.length > 20 ? `\n- ... and ${blocking.length - 20} more` : "";
+  const how = stance.legacy
+    ? "This app predates the policy: its running version is untouched. A critical rule can be excused for up to 30 days by an instance admin (recorded, audited); warnings are allowed until the recorded grace date, then enforced."
+    : "This app is held to the policy from its first deploy; there is no exception for it.";
+  return `compose policy blocks this deploy (${blocking.length} rule${blocking.length === 1 ? "" : "s"}); nothing was changed and the running version, if any, is untouched.\n${lines.join("\n")}${more}\n${how}`;
+}

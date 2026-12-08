@@ -16,7 +16,8 @@
 import { createHash } from "node:crypto";
 import { BadRequestException } from "@nestjs/common";
 import { parse, stringify } from "yaml";
-import { assertSafeCompose, type SafeComposeOpts } from "./compose-safety";
+import { assertSafeCompose, evaluateComposePolicy, type SafeComposeOpts } from "./compose-safety";
+import { decideViolations, formatBlocking, type ComposePolicyStance, type Violation } from "./compose-policy-rules";
 
 const NAME_START = /[A-Za-z_]/;
 const NAME_CHAR = /[A-Za-z0-9_]/;
@@ -152,16 +153,49 @@ export function scrubValues(message: string, used: Iterable<string>): string {
  * reason; any variable VALUE that ended up in a policy message is replaced by a placeholder (the message is stored in the
  * deployment log). The returned text has no interpolation left in it: every literal `$` is `$$`.
  */
-export function buildEffectiveCompose(composeYaml: string, env: Readonly<Record<string, string>>, policy: SafeComposeOpts): string {
+export function buildEffectiveCompose(
+  composeYaml: string,
+  env: Readonly<Record<string, string>>,
+  policy: SafeComposeOpts,
+  stance?: ComposePolicyStance,
+): string {
   const used: Used = new Set();
   const model = effectiveComposeModel(composeYaml, env, used);
-  try {
-    assertSafeCompose(dump(model), policy);
-  } catch (e) {
-    if (e instanceof BadRequestException) throw new BadRequestException(scrubValues(e.message, used));
-    throw e;
+  if (stance) {
+    // The per-app decision: ALL violations, classified, decided by the app's stance (new app / exception / grace).
+    const decision = decideViolations(evaluateComposePolicy(dump(model), policy), stance);
+    if (decision.blocking.length > 0) {
+      const scrubbed = decision.blocking.map((v) => ({ ...v, message: scrubValues(v.message, used) }));
+      throw new BadRequestException(scrubValues(formatBlocking(scrubbed, stance), used));
+    }
+  } else {
+    try {
+      assertSafeCompose(dump(model), policy);
+    } catch (e) {
+      if (e instanceof BadRequestException) throw new BadRequestException(scrubValues(e.message, used));
+      throw e;
+    }
   }
   return dump(mapStrings(model, (s) => s.replaceAll("$", () => "$$")));
+}
+
+/**
+ * Every violation of a stored compose, classified, WITHOUT running it: what the impact analysis and the preflight show. A
+ * variable the app does not define resolves to empty; an interpolation that cannot resolve is itself a (warning) violation. No
+ * message carries a resolved value.
+ */
+export function evaluateEffectiveCompose(composeYaml: string, env: Readonly<Record<string, string>>, policy: SafeComposeOpts): Violation[] {
+  const used: Used = new Set();
+  let model: Record<string, unknown>;
+  try {
+    model = effectiveComposeModel(composeYaml, env, used);
+  } catch (e) {
+    if (e instanceof BadRequestException) {
+      return [{ rule: "interpolation", severity: "warning", field: "values", message: scrubValues(e.message, used), fix: "Fix the variable reference, or define the variable in the app's environment." }];
+    }
+    throw e;
+  }
+  return evaluateComposePolicy(dump(model), policy).map((v) => ({ ...v, message: scrubValues(v.message, used) }));
 }
 
 /** sha256 of a compose file's exact text: the identity a hub-generated template compose is trusted by. */

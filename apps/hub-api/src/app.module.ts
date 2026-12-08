@@ -76,6 +76,7 @@ import { WebhooksModule } from "./webhooks/webhooks.module";
 import { ExpiryModule } from "./expiry/expiry.module";
 import { RetentionModule } from "./retention/retention.module";
 import { CatalogModule } from "./catalog/catalog.module";
+import { PolicyModule } from "./policy/policy.module";
 import { UpdateModule } from "./update/update.module";
 import { TelemetryModule } from "./telemetry/telemetry.module";
 import { InstallController } from "./install/install.controller";
@@ -169,6 +170,7 @@ import { ApiExceptionFilter } from "./common/api-exception.filter";
     ExpiryModule,
     RetentionModule,
     CatalogModule,
+    PolicyModule,
     UpdateModule,
     TelemetryModule, // anonymous usage stats (on by default, opt-out) + the owner /instance/telemetry endpoints
     CryptoModule, // for InstanceSettingsController to encrypt the OIDC client secret

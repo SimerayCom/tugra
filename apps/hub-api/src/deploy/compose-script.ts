@@ -24,6 +24,7 @@ import {
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { networkGrantSteps } from "./network-grant-script";
+import { STRICT_STANCE } from "./compose-policy-rules";
 import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
 import { artifactGate, gatedLifecycle, labelLifecycleSteps, publishArtifactSteps, type LifecycleOp } from "./lifecycle-script";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
@@ -398,7 +399,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     allowHostBinds: !!app.allowHostBinds,
     hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
     exceptions: new Set(app.composeExceptions ?? []),
-  });
+  }, app.composePolicy ?? STRICT_STANCE);
   // Multiline / literal variables bypass the interpolating `.env` and ride the compose process environment
   // (decoded into unexported shell vars, attached to the one `docker compose ... up` by prefix assignment).
   const plan = planEnv(env, app.envMeta, "compose");
