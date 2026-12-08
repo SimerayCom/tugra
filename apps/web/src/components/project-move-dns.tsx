@@ -11,9 +11,9 @@ const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "
 const dim: React.CSSProperties = { fontSize: 12, color: "var(--c-tx3)", overflowWrap: "anywhere" };
 const row: React.CSSProperties = { display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0 };
 
-const OUTCOME_TONE = { repointed: "ok", already_target: "ok", repointed_back: "ok", manual: "warn", failed: "danger", points_at_target: "danger" } as const;
+const OUTCOME_TONE = { repointed: "ok", already_target: "ok", repointed_back: "ok", manual: "warn", failed: "danger", points_at_target: "danger", review: "warn" } as const;
 const TEMP_TONE = { same: "ok", similar: "ok", differs: "danger", unknown: "muted" } as const;
-const CERT_TONE = { issued: "ok", pending: "warn", waiting_dns: "warn", failed: "danger", skipped: "muted" } as const;
+const CERT_TONE = { issued: "ok", pending: "warn", waiting_dns: "warn", failed: "danger", skipped: "muted", expired: "muted" } as const;
 
 function RecordLine({ r }: { r: MoveDnsRecord }) {
   const t = useT();
@@ -35,9 +35,11 @@ function Step({ s }: { s: ProjectMoveDnsStep }) {
       <div style={row}>
         <strong className="mono" style={{ overflowWrap: "anywhere" }}>{s.hostname}</strong>
         {s.outcome && <Badge tone={OUTCOME_TONE[s.outcome]}>{t(`projectMove.dns.outcome.${s.outcome}`)}</Badge>}
+        {s.direction === "reverse" && <Badge tone="muted">{t("projectMove.dns.reverse")}</Badge>}
         {s.early && <Badge tone="warn">{t("projectMove.dns.early")}</Badge>}
       </div>
       {s.reason && <div style={dim}>{t(`projectMove.dns.reason.${s.reason}`)}</div>}
+      {s.observed && s.observed.length > 0 && <div className="mono" style={dim}>{t("projectMove.dns.observed", { values: s.observed.join(", ") })}</div>}
       {(s.records ?? []).map((r, i) => (
         <RecordLine key={`${r.type}:${r.name}:${i}`} r={r} />
       ))}
@@ -69,13 +71,19 @@ function Step({ s }: { s: ProjectMoveDnsStep }) {
  * The DNS part of a project move's report: per name what happened (or what to do), the records with old and new value, the page read by
  * address against the old server's, and the certificate state. A name that needs your action carries the records, and one button copies all.
  */
-export function ProjectMoveDns({ steps, phase }: { steps: ProjectMoveDnsStep[]; phase: string }) {
+export function ProjectMoveDns({ steps, phase, actionRequired }: { steps: ProjectMoveDnsStep[]; phase: string; actionRequired?: boolean }) {
   const t = useT();
   const back = steps.some((s) => s.outcome === "points_at_target");
-  const todo = phase === "COMPLETED" && steps.some(stepNeedsAction);
+  const todo = phase === "COMPLETED" && !actionRequired && steps.some(stepNeedsAction);
   const text = copyText(steps, t("projectMove.dns.remove"));
   return (
     <>
+      {actionRequired && phase === "COMPLETED" && (
+        <div role="status" data-testid="project-move-action-required" style={{ margin: "14px 0 4px", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--c-am)", background: "var(--c-el)" }}>
+          <strong style={{ fontSize: 13.5 }}>{t("projectMove.report.actionTitle")}</strong>
+          <div style={{ fontSize: 12.5, color: "var(--c-tx2)", marginTop: 2 }}>{t("projectMove.report.actionText")}</div>
+        </div>
+      )}
       {back ? (
         <div role="status" data-testid="project-move-dns-back" style={{ margin: "14px 0 4px", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--c-r)", background: "var(--c-el)" }}>
           <strong style={{ fontSize: 13.5 }}>{t("projectMove.report.dnsBackTitle")}</strong>

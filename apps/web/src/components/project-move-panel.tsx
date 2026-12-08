@@ -92,7 +92,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
               </li>
             ))}
           </ul>
-          {move.report.dns.length > 0 && <ProjectMoveDns steps={move.report.dns} phase={move.phase} />}
+          {move.report.dns.length > 0 && <ProjectMoveDns steps={move.report.dns} phase={move.phase} actionRequired={move.report.actionRequired} />}
           {warnings.length > 0 && (
             <ul style={{ listStyle: "none", margin: "10px 0 0", padding: 0 }}>
               {warnings.map((w) => {

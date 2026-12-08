@@ -120,7 +120,9 @@
     "dnsNowTitle": "Now repoint DNS",
     "dnsNowText": "The move is verified. Point each name below at the new server; the old copy stays until it expires.",
     "dnsBackTitle": "These names still point at the new server",
-    "dnsBackText": "The move did not finish and the app is on the old server. Point each name below back at the old server."
+    "dnsBackText": "The move did not finish and the app is on the old server. Point each name below back at the old server.",
+    "actionTitle": "Action required: DNS",
+    "actionText": "The move is done and the apps run on the new server. Some names still need you: follow the DNS list below."
   },
   "safety": "The old copy is kept until {date}.",
   "error": {
@@ -149,7 +151,8 @@
       "manual": "Change it yourself",
       "failed": "The change failed",
       "repointed_back": "Pointed back at the old server",
-      "points_at_target": "Still points at the new server"
+      "points_at_target": "Still points at the new server",
+      "review": "Needs a person to look"
     },
     "reason": {
       "not_requested": "You chose to change DNS yourself.",
@@ -161,7 +164,16 @@
       "tunnel_routed": "It goes through a tunnel and needs no change.",
       "no_target_ip": "The new server has no public address.",
       "provider_error": "The provider refused the change.",
-      "verify_failed": "The provider does not show the new record."
+      "verify_failed": "The provider does not show the new record.",
+      "alias": "It is only the other half of a www and root pair; nothing says its DNS belongs to this app, so it was not touched.",
+      "competing_claim": "Another app is also set up with this name, so it was not touched.",
+      "unverified": "Its DNS could not be shown to be this app's own at exactly this name, so it was not touched.",
+      "edge_answer": "It answers with proxy addresses, not with your server's, so nothing could be checked.",
+      "zone_ambiguous": "More than one DNS zone could hold this name, so it was not touched.",
+      "zone_inactive": "The DNS zone of this name is not active at the provider, so it was not touched.",
+      "changed_meanwhile": "A record was changed by someone while the move ran, so it was not touched.",
+      "ipv6_unverified": "It has an IPv6 record and the new server's IPv6 setup is not known, so it was not touched.",
+      "unreadable": "DNS could not be read for this name right now."
     },
     "early": "This name already pointed at the new server before the move finished.",
     "record": "{type} {name}: {old} to {new}",
@@ -200,7 +212,8 @@
       "pending": "No certificate yet",
       "waiting_dns": "Waiting for DNS to point at the new server",
       "failed": "Certificate could not be issued",
-      "skipped": "Not requested"
+      "skipped": "Not requested",
+      "expired": "Gave up after 24 hours"
     },
     "certReason": {
       "dns_not_propagated": "DNS does not point at the new server yet. Nothing is asked of Let's Encrypt until it does.",
@@ -210,10 +223,15 @@
       "not_issued": "The new server does not have a certificate yet.",
       "custom_cert": "You uploaded your own certificate; it is used as it is.",
       "dns_challenge": "This name gets its certificate through a DNS challenge.",
-      "agent_unreachable": "The new server could not be asked."
+      "agent_unreachable": "The new server could not be asked.",
+      "budget": "Waiting: asking again now would go over the certificate limits or another name's backoff on this server.",
+      "cert_invalid": "The new server serves a certificate that is not valid for this name.",
+      "proxy_unverified": "The name is behind a proxy and its record could not be checked at your DNS provider."
     },
     "certTries": "Asked {n} times, next try {time}",
     "certTriesDone": "Asked {n} times",
-    "probe": "The check address answered {status}"
+    "probe": "The check address answered {status}",
+    "reverse": "Points the name back at the old server",
+    "observed": "Seen: {values}"
   }
 }
