@@ -1,0 +1,28 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "tugra-agent-bundled-mc",
+  "documentNamespace": "https://github.com/SimerayCom/tugra/spdx/mc-RELEASE.2025-08-13T08-35-41Z",
+  "creationInfo": { "created": "2025-08-13T08:35:41Z", "creators": ["Organization: Simeray Ltd"] },
+  "packages": [
+    {
+      "name": "github.com/minio/mc",
+      "SPDXID": "SPDXRef-Package-mc",
+      "versionInfo": "RELEASE.2025-08-13T08-35-41Z",
+      "supplier": "Organization: MinIO, Inc.",
+      "downloadLocation": "https://github.com/minio/mc/tree/RELEASE.2025-08-13T08-35-41Z",
+      "filesAnalyzed": false,
+      "licenseConcluded": "AGPL-3.0-or-later",
+      "licenseDeclared": "AGPL-3.0-or-later",
+      "copyrightText": "Copyright (C) 2014-2020 MinIO, Inc.",
+      "sourceInfo": "Corresponding source: https://github.com/SimerayCom/tugra/releases/download/mc-RELEASE.2025-08-13T08-35-41Z/mc-corresponding-source-RELEASE.2025-08-13T08-35-41Z.tar.gz",
+      "externalRefs": [
+        { "referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl", "referenceLocator": "pkg:golang/github.com/minio/mc@v0.0.0-20250813083541-7394ce0dd2a8" }
+      ]
+    }
+  ],
+  "relationships": [
+    { "spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-Package-mc" }
+  ]
+}
