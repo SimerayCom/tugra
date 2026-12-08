@@ -213,12 +213,13 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
       // present = an EXACT name in the parent's listing, with or without the trailing slash (how a listing prints a prefix is not ours to depend on)
       `__names=$(printf '%s\\n' "$__par" | awk 'NF{print $NF}' | sed 's#/$##')`,
     ];
-    readManifest = `${env} $__t30 mc cat ${mcTarget(dest.s3, storageDbId, manifest)}${dec}`;
+    // the whole read — the transfer AND the decryption — is one bounded call
+    readManifest = `${env} $__t30 bash -o pipefail -c ${shq(`mc cat ${mcTarget(dest.s3, storageDbId, manifest)}${dec}`)}`;
     listSidecars = `__fs=$(${env} $__t30 mc ls ${dir}/ 2>&1) || ${abort("could not list the databases stored beside the backup")}; __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}' | sed 's#/$##')`;
   } else {
     const root = `/etc/tugra/backups/${storageDbId}`;
     present = [`__names=$($__t30 ls -1 ${shq(root)} 2>/dev/null) || ${abort("could not list the folder the backup is stored in")}`];
-    readManifest = `$__t30 cat ${shq(`${root}/${manifest}`)}${dec}`;
+    readManifest = `$__t30 bash -o pipefail -c ${shq(`cat ${shq(`${root}/${manifest}`)}${dec}`)}`;
     listSidecars = `__fs=$($__t30 ls -1 ${shq(`${root}/${clusterDir(filename)}`)}) || ${abort("could not list the databases stored beside the backup")}`;
   }
   lines.push(
@@ -240,7 +241,7 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
       // unknown record. A manifest cut off anywhere has none of that, and restoring from what survived would load fewer databases than were backed up.
       `  __end=$(printf '%s\\n' "$__man" | tail -n 1)`,
       `  __pre=$(printf '%s\\n' "$__man" | sed '$d')`,
-      `  __en=$(printf '%s\\n' "$__end" | awk 'NF == 3 && $1 == "end" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9a-f]{64}$/ { print $2 }')`,
+      `  __en=$(printf '%s\\n' "$__end" | awk 'NF == 3 && $1 == "end" && $2 ~ /^[0-9]+$/ && length($3) == 64 && $3 ~ /^[0-9a-f]+$/ { print $2 }')`,
       `  [ -n "$__en" ] || ${abort("the backup's manifest has no terminal record (it was cut off)")}`,
       `  [ "$(printf '%s\\n' "$__end" | awk '{ print $3 }')" = "$(printf '%s\\n' "$__pre" | __sha256 | cut -d' ' -f1)" ] || ${abort("the backup's manifest does not match its own checksum")}`,
       `  printf '%s\\n' "$__pre" | awk -v n="$__en" -v hdr=${shq(CLUSTER_MANIFEST_HEADER)} 'NR == 1 { if ($0 != hdr) bad = 1; next } $1 == "db" && NF == 2 && $2 ~ /^[A-Za-z0-9_.-]+$/ { if (seen[$2]++) bad = 1; c++; next } $0 == "globals" { g++; next } { bad = 1 } END { exit (bad || g != 1 || c != n) }' || ${abort("the backup's manifest has a malformed, duplicate or unknown record, or a wrong database count")}`,

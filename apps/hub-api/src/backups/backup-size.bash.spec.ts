@@ -621,7 +621,24 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(script).toContain("$__t120 bash -o pipefail -c");
       const restore = pgClusterRestorePreflightLines("src", "t.dump.gz", LOCAL_DEST, 1).join("\n");
       expect(restore).toContain("$($__t30 ls -1");
-      expect(restore).toContain("$__t30 cat ");
+      expect(restore).toContain("$__t30 bash -o pipefail -c 'cat "); // the read and any decryption are one bounded call
+    });
+
+    it("an encrypted manifest read is bounded as a whole: a decryption that hangs aborts the restore, not just a `cat` that hangs", () => {
+      withTimeoutStub();
+      const enc: DestinationSpec = { type: "LOCAL", encryption: { enabled: true, key: "k3y" } };
+      const root = join(dir, "backups");
+      mkdirSync(join(root, "src", "t.dump.gz.gpg.d"), { recursive: true });
+      writeFileSync(join(root, "src", "t.dump.gz.gpg.manifest.gpg"), "not really gpg");
+      writeFileSync(join(bin, "gpg"), "#!/bin/bash\nexec sleep 30\n"); // a decryption that never ends
+      chmodSync(join(bin, "gpg"), 0o755);
+      const script = [...pgClusterRestorePreflightLines("src", "t.dump.gz.gpg", enc, 1), "echo REACHED"].join("\n").replaceAll("/etc/tugra/backups", root);
+      const t0 = Date.now();
+      const r = run(script);
+      expect(r.status).toBe(4);
+      expect(r.captured).toContain("could not read the backup's manifest");
+      expect(r.captured).not.toContain("REACHED");
+      expect(Date.now() - t0).toBeLessThan(25_000);
     });
 
     it("a local listing that hangs aborts the restore, the main database untouched", () => {
