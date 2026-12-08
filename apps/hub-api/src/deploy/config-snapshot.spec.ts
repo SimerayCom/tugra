@@ -364,3 +364,21 @@ describe("buildConfigSnapshot — backup config is not deploy config", () => {
     expect(JSON.stringify(b)).not.toMatch(/ackup/);
   });
 });
+
+describe("a credential in a git URL never reaches a snapshot or a diff", () => {
+  it("a new snapshot records the URL clean", () => {
+    const snap = buildConfigSnapshot(spec({ source: "GIT", gitUrl: "https://user:s3cr3t@github.com/acme/web.git" }));
+    expect(snap.gitUrl).toBe("https://github.com/acme/web.git");
+    expect(JSON.stringify(snap)).not.toContain("s3cr3t");
+  });
+
+  it("an OLD snapshot (recorded with the credential) is cleaned on the way out: changing the URL cannot expose the previous credential in the diff", () => {
+    const old = { ...buildConfigSnapshot(spec({ source: "GIT", gitUrl: "https://x/y" })), gitUrl: "https://TOKEN123@github.com/acme/web.git" };
+    const next = buildConfigSnapshot(spec({ source: "GIT", gitUrl: "https://github.com/acme/other.git" }));
+    const changes = diffSnapshots(old, next);
+    expect(changes.find((c) => c.field === "gitUrl")).toMatchObject({ before: "https://github.com/acme/web.git", after: "https://github.com/acme/other.git" });
+    expect(JSON.stringify(changes)).not.toContain("TOKEN123");
+    // the same repository, only the credential differed: no change at all
+    expect(diffSnapshots(old, buildConfigSnapshot(spec({ source: "GIT", gitUrl: "https://github.com/acme/web.git" }))).find((c) => c.field === "gitUrl")).toBeUndefined();
+  });
+});

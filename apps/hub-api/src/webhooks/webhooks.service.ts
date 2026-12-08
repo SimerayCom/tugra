@@ -21,6 +21,7 @@ import {
   verifyWebhookRequest,
 } from "./webhook-verify";
 import { detectGitEvent, isSafePreviewBranch, normalizePullRequest, type NormalizedPr, type PrProvider } from "./pr-events";
+import { isSkipUnchangedPushAvailable } from "../applications/skip-unchanged-push";
 import { parseChangedFiles, pushMatchesWatchPaths } from "./watch-paths";
 import type { Application } from "@prisma/client";
 
@@ -288,11 +289,12 @@ export class WebhooksService {
     }
 
     // A push of the very code that already runs (a force push that changes no file, an empty commit) would rebuild the same thing: skip it.
-    // Only when the app opted in (`skipUnchangedPush`, off by default), for a verified GitHub push of the configured branch of the configured
+    // NOT OFFERED in this release (skip-unchanged-push.ts): the switch is off, so every push deploys whatever the column says. When it is on:
+    // only when the app opted in (`skipUnchangedPush`, off by default), for a verified GitHub push of the configured branch of the configured
     // repository, and only when the app says the same tree and inputs are what runs now (ApplicationsService.pushMatchesRunning). Anything
     // else, or any doubt, deploys as before.
     const head = verifiedGithubPush({ githubSigVerified: from.githubSig, headers: from.headers, payload, gitUrl: app.gitUrl, gitBranch: app.gitBranch, pinned: !!app.gitCommit });
-    if (app.skipUnchangedPush && head && gitSourced && (await this.apps.pushMatchesRunning(app.id, head))) {
+    if (isSkipUnchangedPushAvailable() && app.skipUnchangedPush && head && gitSourced && (await this.apps.pushMatchesRunning(app.id, head))) {
       await this.audit.log({
         actor: "webhook",
         action: "app.deploy.skipped",

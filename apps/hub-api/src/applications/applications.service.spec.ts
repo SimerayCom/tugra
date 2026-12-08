@@ -10,6 +10,7 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
+import * as skipFlag from "./skip-unchanged-push";
 import { CryptoService } from "../crypto/crypto.service";
 import { TEMPLATES, templateMetaList } from "../templates/catalog";
 import type { TemplateCatalogService } from "../catalog/template-catalog.service";
@@ -2482,6 +2483,65 @@ describe("ApplicationsService", () => {
     const res = await make(p2, access, {} as AgentWsServer).setSource("u1", "app1", { gitUrl: "https://github.com/acme/other.git" });
     expect(update2.mock.calls[0][0].data.gitCommit).toBeNull();
     expect(res.warnings).toContain("git_commit_cleared");
+  });
+
+  describe("a credential in a git URL never leaves the hub as part of the URL", () => {
+    const DIRTY = "https://olduser:s3cr3t-token@github.com/acme/web.git";
+    const CLEAN = "https://github.com/acme/web.git";
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+
+    it("setSource stores the URL clean and moves the credential into the encrypted token field", async () => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue(gitApp), update }, deployment: noActiveDeploy } as unknown as PrismaService;
+      await make(prisma, access, {} as AgentWsServer).setSource("u1", "app1", { gitUrl: DIRTY });
+      const data = update.mock.calls[0][0].data;
+      expect(data.gitUrl).toBe(CLEAN);
+      expect(data.gitTokenEnc).toBe("enc(s3cr3t-token)"); // the test crypto prefixes enc(...): the secret went to the encrypted field
+      expect(JSON.stringify(data.gitUrl)).not.toContain("s3cr3t");
+    });
+
+    it("create stores it clean too (the explicit token still wins over one in the URL)", async () => {
+      const create = jest.fn().mockResolvedValue({ ...app, id: "app1", source: "GIT", gitUrl: CLEAN });
+      const prisma = {
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
+        application: { create },
+      } as unknown as PrismaService;
+      const acc = { requirePermission: jest.fn().mockResolvedValue(undefined), membershipPermissions: jest.fn().mockResolvedValue(OWNER_PERMS()) } as unknown as TeamAccessService;
+      await make(prisma, acc, {} as AgentWsServer).create("u1", { name: "web", serverId: "s1", source: "GIT", gitUrl: DIRTY } as never).catch(() => undefined);
+      expect(create.mock.calls[0][0].data).toMatchObject({ gitUrl: CLEAN, gitTokenEnc: "enc(s3cr3t-token)" });
+      const create2 = jest.fn().mockResolvedValue({ ...app, id: "app1", source: "GIT", gitUrl: CLEAN });
+      await make({ ...prisma, application: { create: create2 } } as unknown as PrismaService, acc, {} as AgentWsServer).create("u1", { name: "web", serverId: "s1", source: "GIT", gitUrl: DIRTY, gitToken: "explicit" } as never).catch(() => undefined);
+      expect(create2.mock.calls[0][0].data.gitTokenEnc).toBe("enc(explicit)");
+    });
+
+    it("an app reader of an OLD row (stored with the credential in its URL) sees a clean URL, in the view and in a search over it", async () => {
+      const prisma = {
+        application: { findMany: jest.fn().mockResolvedValue([{ ...app, teamId: "t1", networks: [], containerAlias: null, networkAliases: [], dockerOptions: null, environmentId: "e1", source: "GIT", gitUrl: DIRTY }]) },
+        environment: { findMany: jest.fn().mockResolvedValue([{ id: "e1", name: "production", project: { id: "p1", name: "Default" } }]) },
+      } as unknown as PrismaService;
+      const acc = { accessByTeam: jest.fn().mockResolvedValue(new Map([["t1", { role: Role.OWNER, restrictedAccess: false, accessedProjects: [], accessedResources: [] }]])) } as unknown as TeamAccessService;
+      const v = (await make(prisma, acc, {} as AgentWsServer).list("u1"))[0];
+      expect(v.gitUrl).toBe(CLEAN);
+      expect(JSON.stringify(v)).not.toContain("s3cr3t");
+    });
+
+    it("a deploy of an old row still authenticates (the credential is read as the token) and heals the row: clean URL, token in the encrypted field", async () => {
+      const update = jest.fn().mockResolvedValue({});
+      const row = { ...app, source: "GIT", gitUrl: DIRTY, gitBranch: "main", buildType: "DOCKERFILE", gitTokenEnc: null };
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(row), update },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const sent: string[] = [];
+      const agentWs = { sendCommand: jest.fn().mockImplementation(async (_s: string, c: string) => { sent.push(c); return { exitCode: 0, output: "" }; }) } as unknown as AgentWsServer;
+      await make(prisma, access, agentWs).deploy("u1", "app1");
+      expect(update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { gitUrl: CLEAN, gitTokenEnc: "enc(s3cr3t-token)" } });
+      const script = sent.join("\n");
+      expect(script).not.toContain("s3cr3t-token");
+      expect(script).toContain('GIT_ASKPASS="$sd/askpass"');
+      expect(script).toContain(`'${CLEAN.replace("https://", "https://x-access-token@")}'`);
+    });
   });
 
   it("setBasicAuth bcrypt-hashes each password (Traefik-compatible) and never stores plaintext", async () => {
@@ -7907,6 +7967,25 @@ describe("ApplicationsService — container ops + networking", () => {
       expect((await listOne({ dockerOptions: "--network mynet" })).internalHost).toBeNull();
       expect((await listOne({ dockerOptions: "--network mynet" })).networkingLocked).toBe(true);
       expect((await listOne({ dockerOptions: null })).networkingLocked).toBe(false);
+    });
+    it("the skip-unchanged-push setting is not offered in this release: the view says false and not available, whatever the column holds", async () => {
+      const v = await listOne({ skipUnchangedPush: true });
+      expect(v).toMatchObject({ skipUnchangedPush: false, skipUnchangedPushAvailable: false });
+    });
+    it("…and shows the column once the feature is on", async () => {
+      const spy = jest.spyOn(skipFlag, "isSkipUnchangedPushAvailable").mockReturnValue(true);
+      try {
+        expect(await listOne({ skipUnchangedPush: true })).toMatchObject({ skipUnchangedPush: true, skipUnchangedPushAvailable: true });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+    it("PUT skip-unchanged-push answers 409 'not available yet' and writes nothing while the feature is off", async () => {
+      const update = jest.fn();
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...classic, environmentId: "e1" }), update } } as unknown as PrismaService;
+      await expect(make(prisma, {} as TeamAccessService, {} as AgentWsServer).setSkipUnchangedPush("u1", "app1", true)).rejects.toThrow(/not available yet/);
+      await expect(make(prisma, {} as TeamAccessService, {} as AgentWsServer).setSkipUnchangedPush("u1", "app1", true)).rejects.toBeInstanceOf(ConflictException);
+      expect(update).not.toHaveBeenCalled();
     });
     it("defaults for an app with no D2 columns (older row shape)", async () => {
       const v = await listOne({ networks: undefined, containerAlias: undefined });

@@ -177,6 +177,8 @@ import { cpusetMax } from "./dto";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
+import { cleanGitUrl, stripHttpsUserinfo } from "../deploy/git-url";
+import { isSkipUnchangedPushAvailable } from "./skip-unchanged-push";
 import { dispatchedSpecHash, revisionHash, stableAppRow } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
@@ -246,7 +248,8 @@ export const AppViewSchema = z.object({
   baseDirectory: z.string().nullable(), // GIT: repo-relative build context/root for monorepos (null = repo root)
   watchPaths: z.array(z.string()), // monorepo deploy-trigger globs (empty = deploy on every push)
   autoDeploy: z.boolean(), // per-app push-to-deploy switch
-  skipUnchangedPush: z.boolean(), // opt-in: a verified GitHub push of the tree and inputs that already run is not rebuilt
+  skipUnchangedPush: z.boolean(), // opt-in: a verified GitHub push of the tree and inputs that already run is not rebuilt (false while the feature is not offered)
+  skipUnchangedPushAvailable: z.boolean(), // whether this release offers the setting at all (false: every push deploys, the checkbox is hidden)
   imageUpdate: ImageUpdateViewSchema.nullable(), // IMAGE apps only: upstream digest vs deployed digest (null otherwise)
   move: z.object({ id: z.string(), phase: z.string() }).nullable(), // live app move (get/list only); drives the web lock. null = none
   outputDir: z.string().nullable(),
@@ -809,7 +812,7 @@ export class ApplicationsService {
         source,
         postCutoverSoakSec: defaultSoakFor(source), // new apps soak by default (30 s; compose never rolls → 0); existing rows untouched
         image: dto.image ?? null,
-        gitUrl: dto.gitUrl ?? null,
+        gitUrl: dto.gitUrl ? stripHttpsUserinfo(dto.gitUrl).url : null, // never stored with a credential in it (it goes to the encrypted field below)
         gitBranch: dto.gitBranch ?? "main",
         gitSourceId: dto.gitSourceId ?? null,
         buildType: dto.buildType ?? "NIXPACKS",
@@ -824,7 +827,7 @@ export class ApplicationsService {
         env: {} as Prisma.InputJsonValue,
         envEnc: this.crypto.encrypt(JSON.stringify(dto.env ?? {})),
         envMetaEnc: this.encryptMeta(createMeta),
-        gitTokenEnc: dto.gitToken ? this.crypto.encrypt(dto.gitToken) : null,
+        gitTokenEnc: dto.gitToken || (dto.gitUrl && stripHttpsUserinfo(dto.gitUrl).secret) ? this.crypto.encrypt((dto.gitToken || stripHttpsUserinfo(dto.gitUrl ?? "").secret) as string) : null,
         gitSshKeyEnc: sshKey ? this.crypto.encrypt(sshKey.privateKeyOpenSsh) : null,
         gitSshPublicKey: sshKey?.publicKey ?? null,
         hostPort: dto.hostPort ?? null,
@@ -1001,7 +1004,7 @@ export class ApplicationsService {
           templateSlug: src.templateSlug,
           source: src.source,
           image: src.image,
-          gitUrl: src.gitUrl,
+          gitUrl: cleanGitUrl(src.gitUrl),
           gitBranch: src.gitBranch,
           gitCommit: src.gitCommit, // clone keeps the pinned commit (same repo)
           gitSourceId: src.gitSourceId,
@@ -1070,7 +1073,7 @@ export class ApplicationsService {
           installConfig: jsonOrNull(src.installConfig),
           configMounts: jsonOrNull(src.configMounts),
           // Encrypted blobs copy verbatim (one global key, no per-app binding) — same as the preview path.
-          gitTokenEnc: src.gitTokenEnc,
+          gitTokenEnc: src.gitTokenEnc ?? (src.gitUrl && stripHttpsUserinfo(src.gitUrl).secret ? this.crypto.encrypt(stripHttpsUserinfo(src.gitUrl).secret as string) : null),
           gitSshKeyEnc: src.gitSshKeyEnc, // same repo → the same deploy key clones it
           gitSshPublicKey: src.gitSshPublicKey,
           registryId: src.registryId,
@@ -1762,7 +1765,7 @@ export class ApplicationsService {
           source: parent.source,
           postCutoverSoakSec: 0, // a preview is disposable and redeploys per push; a default soak would only slow every PR push
           image: parent.image,
-          gitUrl: parent.gitUrl,
+          gitUrl: cleanGitUrl(parent.gitUrl),
           gitSourceId: parent.gitSourceId, // keep the GitHub-App link so a private-repo preview can mint a clone token
           gitBranch: headRef,
           // gitCommit deliberately not copied: a preview builds the PR head, not the parent's pinned commit.
@@ -1816,7 +1819,7 @@ export class ApplicationsService {
           writablePaths: parent.writablePaths,
           gpus: parent.gpus,
           volumes: (parent.volumes ?? Prisma.JsonNull) as Prisma.InputJsonValue,
-          gitTokenEnc: parent.gitTokenEnc,
+          gitTokenEnc: parent.gitTokenEnc ?? (parent.gitUrl && stripHttpsUserinfo(parent.gitUrl).secret ? this.crypto.encrypt(stripHttpsUserinfo(parent.gitUrl).secret as string) : null),
           gitSshKeyEnc: parent.gitSshKeyEnc, // preview clones the same repo → reuse the parent's deploy key
           gitSshPublicKey: parent.gitSshPublicKey,
           registryAuthEnc: parent.registryAuthEnc,
@@ -1995,6 +1998,24 @@ export class ApplicationsService {
       return this.prisma.deployment.findFirst({ where: { id: pointer, appId: app.id, status: "SUCCESS", imageTag: { not: null } } });
     }
     return this.prisma.deployment.findFirst({ where: { appId: app.id, status: "SUCCESS", imageTag: { not: null }, id: { not: excludeId } }, orderBy: { createdAt: "desc" } });
+  }
+
+  /**
+   * An app stored before URLs were kept clean may hold `https://user:secret@host/…`. Move the secret to the encrypted credential field (when the
+   * app has none) and store the URL clean. Best-effort and idempotent: a failure leaves the row as it was (every reader and the spec already
+   * clean the URL on the way out).
+   */
+  private async healGitUrlCredential(app: Application): Promise<void> {
+    if (!app.gitUrl) return;
+    const c = stripHttpsUserinfo(app.gitUrl);
+    if (c.url === app.gitUrl) return;
+    try {
+      await this.prisma.application.update({ where: { id: app.id }, data: { gitUrl: c.url, ...(c.secret && !app.gitTokenEnc ? { gitTokenEnc: this.crypto.encrypt(c.secret) } : {}) } });
+      app.gitUrl = c.url;
+      if (c.secret && !app.gitTokenEnc) app.gitTokenEnc = this.crypto.encrypt(c.secret);
+    } catch {
+      /* readers and the spec clean it anyway */
+    }
   }
 
   /**
@@ -2687,6 +2708,7 @@ export class ApplicationsService {
       // deploy fails here instead of silently running --privileged/host binds again. No-op for COMPOSE/null.
       assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
       this.assertStoredCustomLabels(app);
+      await this.healGitUrlCredential(app); // a row stored with a credential in its URL is cleaned now (the spec below reads the clean one)
       const isCompose = app.source === "COMPOSE";
       // COMPOSE-from-git: the compose file is cloned + rendered + validated on the agent rather than read from
       // a stored composeFile. It routes only through explicit per-service domains (there is no stored YAML to
@@ -4819,7 +4841,10 @@ export class ApplicationsService {
         data.composePath = input.composePath;
       }
 
-      const nextUrl = input.gitUrl !== undefined ? input.gitUrl : app.gitUrl ?? "";
+      // A credential in the URL is moved to the encrypted credential field; the URL is stored clean.
+      const embedded = input.gitUrl !== undefined ? stripHttpsUserinfo(input.gitUrl) : null;
+      const cleanInputUrl = embedded ? embedded.url : undefined;
+      const nextUrl = cleanInputUrl !== undefined ? cleanInputUrl : app.gitUrl ?? "";
       const prevHost = gitUrlHost(app.gitUrl ?? "");
       const nextHost = gitUrlHost(nextUrl);
       if (input.gitUrl !== undefined && !nextHost) throw new BadRequestException("could not parse the git URL host");
@@ -4838,13 +4863,13 @@ export class ApplicationsService {
         }
       }
 
-      if (input.gitUrl !== undefined) data.gitUrl = input.gitUrl;
+      if (cleanInputUrl !== undefined) data.gitUrl = cleanInputUrl;
       if (input.gitBranch !== undefined) data.gitBranch = input.gitBranch;
       if (input.gitCommit !== undefined) data.gitCommit = input.gitCommit;
       if (nextSourceId !== undefined) data.gitSourceId = nextSourceId;
       // A pinned commit belongs to the old repo — if the URL changes and the caller didn't set a new pin in
       // the same call, drop it so a later deploy doesn't fail checking out a SHA that isn't in the new repo.
-      const urlChanged = input.gitUrl !== undefined && input.gitUrl !== (app.gitUrl ?? "");
+      const urlChanged = cleanInputUrl !== undefined && cleanInputUrl !== (stripHttpsUserinfo(app.gitUrl ?? "").url);
       if (urlChanged && input.gitCommit === undefined && app.gitCommit) {
         data.gitCommit = null;
         warnings.push("git_commit_cleared");
@@ -4857,6 +4882,8 @@ export class ApplicationsService {
         if (app.gitSourceId && nextSourceId === undefined) { data.gitSourceId = null; nextSourceId = null; warnings.push("git_source_unlinked"); }
       }
       const effectiveSourceId = nextSourceId !== undefined ? nextSourceId : app.gitSourceId;
+      // …after the credential drops above, so a token given in the new URL is the one kept
+      if (embedded?.secret && !nowSsh) data.gitTokenEnc = this.crypto.encrypt(embedded.secret);
 
       if (nowSsh) {
         // ssh authenticates with a deploy key, never a token or GitHub App.
@@ -4957,6 +4984,7 @@ export class ApplicationsService {
    *  inputs the serving deployment was built from does not deploy (ApplicationsService.pushMatchesRunning decides, any doubt deploys). */
   async setSkipUnchangedPush(userId: string, id: string, enabled: boolean): Promise<void> {
     await this.requireWrite(userId, id);
+    if (!isSkipUnchangedPushAvailable()) throw new ConflictException("skipping an unchanged push is not available yet: every push deploys");
     await this.prisma.application.update({ where: { id }, data: { skipUnchangedPush: enabled } });
     await this.audit.log({ actor: userId, action: "app.skip_unchanged_push.update", target: id, meta: { enabled } });
   }
@@ -6585,7 +6613,7 @@ export class ApplicationsService {
       id: app.id,
       source: app.source,
       image: app.image,
-      gitUrl: app.gitUrl,
+      gitUrl: cleanGitUrl(app.gitUrl), // a row stored before URLs were kept clean may still carry a credential: it is read as the token below
       gitBranch: app.gitBranch,
       gitCommit: app.gitCommit,
       // Clone/build behaviour: GIT only (COMPOSE / IMAGE stay undefined, so their scripts are byte-identical).
@@ -6663,7 +6691,7 @@ export class ApplicationsService {
       dbNetwork: !!app.dbNetwork && !app.clusterId,
       volumes: this.appVolumes(app),
       hostMounts: this.appHostMounts(app),
-      gitToken: this.appGitToken(app),
+      gitToken: this.appGitToken(app) ?? (app.gitUrl ? stripHttpsUserinfo(app.gitUrl).secret : null),
       gitSshKey: this.appGitSshKey(app),
       registryAuth: this.appRegistryAuth(app),
       env: this.appEnv(app),
@@ -6983,7 +7011,7 @@ export class ApplicationsService {
       description: app.description ?? null,
       source: app.source,
       image: app.image,
-      gitUrl: app.gitUrl,
+      gitUrl: cleanGitUrl(app.gitUrl), // a credential in an old row's URL is never shown to a reader
       gitBranch: app.gitBranch,
       gitCommit: app.gitCommit,
       gitSubmodules: app.gitSubmodules,
@@ -7005,7 +7033,8 @@ export class ApplicationsService {
       baseDirectory: app.baseDirectory,
       watchPaths: app.watchPaths ?? [],
       autoDeploy: app.autoDeploy ?? true,
-      skipUnchangedPush: app.skipUnchangedPush ?? false,
+      skipUnchangedPush: isSkipUnchangedPushAvailable() ? app.skipUnchangedPush ?? false : false,
+      skipUnchangedPushAvailable: isSkipUnchangedPushAvailable(),
       imageUpdate: computeImageUpdateView(app, extras?.imageLive, canWrite, this.imageUpdate.intervalMin() === 0),
       move: extras?.move ?? null,
       outputDir: app.outputDir,

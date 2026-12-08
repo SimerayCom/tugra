@@ -380,7 +380,7 @@ export default function AppDetailPage() {
             {t("apps.autoDeploy")}
           </label>
           <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
-          {appData.source === "GIT" && (
+          {appData.source === "GIT" && appData.skipUnchangedPushAvailable && (
             <>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>
                 <input type="checkbox" checked={appData.skipUnchangedPush ?? false} disabled={skipUnchangedMut.isPending || !appData.canWrite} onChange={(e) => skipUnchangedMut.mutate(e.target.checked)} />

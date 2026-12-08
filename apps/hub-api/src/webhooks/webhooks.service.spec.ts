@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { ApplicationsService } from "../applications/applications.service";
+import * as skipFlag from "../applications/skip-unchanged-push";
 
 const SECRET = "wh-secret";
 const crypto = { decrypt: () => SECRET } as unknown as CryptoService;
@@ -563,7 +564,13 @@ describe("WebhooksService.handle: a push of the code that is already running", (
     return { deployFromWebhook, pushMatchesRunning, send, svc };
   }
 
-  beforeEach(() => (audit.log as jest.Mock).mockClear());
+  // the decision itself is exercised with the feature turned on; the release ships it off (see the last test)
+  let flag: jest.SpyInstance;
+  beforeEach(() => {
+    (audit.log as jest.Mock).mockClear();
+    flag = jest.spyOn(skipFlag, "isSkipUnchangedPushAvailable").mockReturnValue(true);
+  });
+  afterEach(() => flag.mockRestore());
 
   it("skips the rebuild and audits it when the app says the same code and inputs already run", async () => {
     const t = setup();
@@ -645,5 +652,16 @@ describe("WebhooksService.handle: a push of the code that is already running", (
     expect(r.deployed).toBe(false);
     expect(pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: COMMIT, tree: TREE });
     await expect(svc.handleGithubApp("s1", { "x-hub-signature-256": "sha256=bad", "x-github-event": "push" }, body)).rejects.toThrow(/signature/);
+  });
+
+  it("this release does not offer the skip: a push deploys even when the app's column is true in the database, and the decision is never asked", async () => {
+    flag.mockRestore(); // the real switch: off
+    expect(skipFlag.SKIP_UNCHANGED_PUSH_AVAILABLE).toBe(false);
+    const t = setup({ app: { skipUnchangedPush: true }, redundant: true });
+    const r = await t.send(payload());
+    expect(r.deployed).toBe(true);
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy.skipped", meta: expect.objectContaining({ reason: "same tree as the running deployment" }) }));
   });
 });
