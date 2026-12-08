@@ -1622,10 +1622,12 @@ describe("Applications / deploy (e2e)", () => {
     // Fire-and-forget deploy: wait for the override-layered compose command to land (not a fixed sleep).
     await waitForCommand(commands, `/etc/tugra/compose/${inst.body.id}/docker-compose.tugra.yml`);
     const sent = commands.join("\n");
-    // the compose deploy layers a Traefik label override joining the web service to the proxy
+    // the compose deploy layers a Traefik label override joining the web service to the proxy; `up` runs on the NEXT artifact, which is
+    // published (renamed to docker-compose.yml, hash-marked) only after it succeeded
     expect(sent).toContain(
-      `-f /etc/tugra/compose/${inst.body.id}/docker-compose.yml -f /etc/tugra/compose/${inst.body.id}/docker-compose.tugra.yml`,
+      `-f /etc/tugra/compose/${inst.body.id}/docker-compose.next.yml -f /etc/tugra/compose/${inst.body.id}/docker-compose.tugra.yml`,
     );
+    expect(sent).toContain(`mv -f '/etc/tugra/compose/${inst.body.id}/docker-compose.next.yml' '/etc/tugra/compose/${inst.body.id}/docker-compose.yml'`);
     // decode the override file to confirm the router labels + proxy network
     const m = sent.match(
       new RegExp(`printf %s '([A-Za-z0-9+/=]+)' \\| base64 -d > /etc/tugra/compose/${inst.body.id}/docker-compose\\.tugra\\.yml`),
