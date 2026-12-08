@@ -66,23 +66,26 @@ func commandEnvFor(cfg config.Config, capability string) []string {
 //  2. the list must be well-formed and transport-safe (see endpoints.Manager.Apply) and not older than the accepted one;
 //  3. only then is it persisted, and the session is told to redial when the primary changed.
 //
-// The result is always reported back (accepted or why not), so the hub never has to guess.
+// The result is always reported back (accepted, or why not), so the hub never has to guess. A save that is still running when
+// Apply stops waiting is reported as "pending" — not as a rejection — and the real outcome follows when the worker is done.
 //
-// A move to a new primary starts only after the acknowledgement for it has actually been written to the socket (ack returns a
+// A move to a new primary starts only after the acknowledgement for it has actually been WRITTEN to the socket (ack returns a
 // channel that completes with that write's result): the hub must learn the list was accepted before the connection it learned
-// it on goes away. The wait happens on its own goroutine — the socket reader keeps reading — and a timeout, a failed write or
-// a full reply queue is logged; the move then goes ahead anyway, since the new connection reports its endpoint state itself.
+// it on goes away. The wait is on its own goroutine — the socket reader keeps reading — and lasts as long as the socket keeps
+// moving bytes (healthy), however long a large message ahead of it takes; a full reply queue is retried the same way. If the
+// write fails or the socket stalls the session is ending anyway and the supervisor redials the already published primary.
 func handleHubEndpoints(ctx context.Context, cfg config.Config, store *config.Store, hubPub ed25519.PublicKey, proofOK bool, m protocol.ServerMsg,
-	send func(any) error, ack func(any) (<-chan error, error), ackWait time.Duration, switchReq chan<- struct{}) {
+	send func(any) error, ack func(any) (<-chan error, error), healthy func() bool, poll time.Duration, switchReq chan<- struct{}) {
 	if cfg.Endpoints == nil {
 		return
 	}
-	reply := func(accepted bool, why string) {
-		_ = send(protocol.HubEndpointState{
+	state := func(accepted bool, why string) protocol.HubEndpointState {
+		return protocol.HubEndpointState{
 			Type: "hub_endpoint_state", Rev: cfg.Endpoints.Rev(), Active: cfg.HubURL,
 			Primary: cfg.Endpoints.Primary().URL, Accepted: accepted, Error: why,
-		})
+		}
 	}
+	reply := func(accepted bool, why string) { _ = send(state(accepted, why)) }
 	if !protocol.VerifySig(hubPub, protocol.CanonicalHubEndpoints(store.ServerID, m.Rev, m.EndpointsJSON), m.Sig) {
 		fmt.Fprintln(os.Stderr, "rejected hub_endpoints: invalid or missing hub signature")
 		reply(false, "invalid signature")
@@ -94,49 +97,87 @@ func handleHubEndpoints(ctx context.Context, cfg config.Config, store *config.St
 		reply(false, "malformed list")
 		return
 	}
+	// finish runs once the list is committed and published: remember the proof, acknowledge, and move if the primary changed.
+	finish := func(changed bool) {
+		// A hub that signs endpoint lists also proves its identity: from now on a reply without a proof is refused.
+		if proofOK && !store.HubProof {
+			store.HubProof = true
+			_ = store.Save()
+		}
+		if !(changed && cfg.Endpoints.Primary().URL != cfg.HubURL) {
+			reply(true, "")
+			return
+		}
+		go ackThenMove(ctx, cfg, state, ack, healthy, poll, switchReq)
+	}
 	changed, err := cfg.Endpoints.Apply(m.Rev, list)
-	if err != nil {
+	switch {
+	case errors.Is(err, endpoints.ErrSavePending):
+		log.Printf("hub endpoints: saving revision %d is taking long; reporting it pending, the outcome follows", m.Rev)
+		reply(false, "pending: the list is still being saved")
+		done := cfg.Endpoints.Pending()
+		go func() {
+			select {
+			case res := <-done:
+				if res.Err != nil {
+					fmt.Fprintln(os.Stderr, "rejected hub_endpoints (late save failed):", res.Err)
+					reply(false, res.Err.Error())
+					return
+				}
+				finish(res.Changed)
+			case <-ctx.Done():
+			}
+		}()
+		return
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "rejected hub_endpoints:", err)
 		reply(false, err.Error())
 		return
 	}
-	// A hub that signs endpoint lists also proves its identity: from now on a reply without a proof is refused.
-	if proofOK && !store.HubProof {
-		store.HubProof = true
-		_ = store.Save()
-	}
-	if !(changed && cfg.Endpoints.Primary().URL != cfg.HubURL) {
-		reply(true, "")
-		return
-	}
-	done, err := ack(protocol.HubEndpointState{
-		Type: "hub_endpoint_state", Rev: cfg.Endpoints.Rev(), Active: cfg.HubURL,
-		Primary: cfg.Endpoints.Primary().URL, Accepted: true,
-	})
-	move := func() {
-		select {
-		case switchReq <- struct{}{}:
-		default:
+	finish(changed)
+}
+
+// ackThenMove queues the acknowledgement for the published list, waits until it was written, then asks the session to move.
+func ackThenMove(ctx context.Context, cfg config.Config, state func(bool, string) protocol.HubEndpointState,
+	ack func(any) (<-chan error, error), healthy func() bool, poll time.Duration, switchReq chan<- struct{}) {
+	poll = max(poll, 5*time.Millisecond)
+	var done <-chan error
+	for {
+		var err error
+		if done, err = ack(state(true, "")); err == nil {
+			break
+		}
+		if !healthy() {
+			log.Printf("hub endpoints: the acknowledgement could not be queued (%v) and the socket is stalled; the session is ending and will redial the new primary", err)
+			return
+		}
+		select { // the queue is full but the socket moves: it will drain
+		case <-ctx.Done():
+			return
+		case <-time.After(poll / 10):
 		}
 	}
-	if err != nil {
-		log.Printf("hub endpoints: the acknowledgement could not be queued (%v); moving to the new primary anyway", err)
-		move()
-		return
-	}
-	go func() {
-		t := time.NewTimer(ackWait)
-		defer t.Stop()
+	for {
 		select {
 		case werr := <-done:
 			if werr != nil {
-				log.Printf("hub endpoints: the acknowledgement was not delivered (%v); moving to the new primary anyway", werr)
+				log.Printf("hub endpoints: the acknowledgement was not delivered (%v); the session is ending and will redial the new primary", werr)
+				return
 			}
-		case <-t.C:
-			log.Printf("hub endpoints: the acknowledgement was still not written after %s; moving to the new primary anyway", ackWait)
+			if cfg.Endpoints.Primary().URL != cfg.HubURL {
+				select {
+				case switchReq <- struct{}{}:
+				default:
+				}
+			}
+			return
 		case <-ctx.Done():
 			return // the session is over; the supervisor redials by itself
+		case <-time.After(poll):
+			if !healthy() {
+				log.Printf("hub endpoints: the acknowledgement is not written and the socket stalled; the session is ending and will redial the new primary")
+				return
+			}
 		}
-		move()
-	}()
+	}
 }

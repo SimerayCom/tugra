@@ -656,7 +656,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case "coolify_ssh_req":
 				cooSSH.handle(ctx, m)
 			case "hub_endpoints":
-				handleHubEndpoints(sessCtx, cfg, store, hubPub, ident.proofOK, m, reply, ob.putAck, ka.writeTimeout, switchReq)
+				handleHubEndpoints(sessCtx, cfg, store, hubPub, ident.proofOK, m, reply, ob.putAck, func() bool { return sentAt.idle() < ka.writeTimeout }, ka.writeTimeout/4, switchReq)
 			}
 		}
 	}()

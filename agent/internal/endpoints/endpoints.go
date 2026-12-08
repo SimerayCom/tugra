@@ -61,9 +61,13 @@ type Manager struct {
 	st   State
 	// applyMu serializes Apply (one hub list at a time); mu guards only the in-memory state and is never held across I/O.
 	applyMu sync.Mutex
-	// saving is set while the one persistence worker is writing: a hung write cannot pin its caller (Apply gives up after
-	// persistTimeout) and cannot pile up workers (the next Apply is refused while it is still stuck).
+	// saving is set while the one persistence worker is committing a revision: a hung write cannot pin its caller (Apply
+	// gives up after persistTimeout) and cannot pile up workers (the next Apply is refused while it is still stuck).
+	// inflightRev (under mu) is the revision the worker is committing; pending is its outcome channel once Apply stopped
+	// waiting for it (see Pending).
 	saving         atomic.Bool
+	inflightRev    int64
+	pending        chan SaveResult
 	persistTimeout time.Duration // 0: defaultPersistTimeout
 	// writeFile writes the state file (nil: os.WriteFile). A seam for tests.
 	writeFile func(name string, b []byte, perm os.FileMode) error
@@ -71,6 +75,19 @@ type Manager struct {
 
 // defaultPersistTimeout bounds how long Apply waits for the state file to be written.
 const defaultPersistTimeout = 5 * time.Second
+
+// SaveResult is the final outcome of committing one hub list.
+type SaveResult struct {
+	Changed bool  // the effective dial order changed
+	Err     error // nil: the list is on disk AND published
+}
+
+// ErrSavePending means the save did not finish within the persistence timeout: the outcome is NOT known yet (it is not a
+// rejection). Pending() delivers it once the worker is done.
+var ErrSavePending = errors.New("hub endpoint list is still being saved")
+
+// ErrSaveBusy means an earlier save is still stuck; this list was not taken.
+var ErrSaveBusy = errors.New("the previous save of the state file has not finished")
 
 // ErrSaveFailed wraps any failure to persist a list; the published list is left as it was, so the hub's resend can be
 // applied again and its change still triggers the switch.
@@ -142,13 +159,18 @@ func (m *Manager) Bootstrap() Endpoint {
 var ErrStaleRev = errors.New("hub endpoint list is older than the one already accepted")
 
 // Apply validates and persists a hub list that the caller has ALREADY verified against the pinned hub key. It reports
-// whether the effective order changed. A list with a lower rev than the accepted one is refused (replay); an
-// identical rev re-applies idempotently.
+// whether the effective order changed. A list with a lower rev than the accepted one — or than the one being committed right
+// now — is refused (replay); an identical rev re-applies idempotently.
 //
-// The list becomes the published one (Order, Primary, Rev) only AFTER it is on disk, so what is published is always what is
-// saved: if the write fails or does not finish in time, Apply returns ErrSaveFailed and nothing changed — the hub's resend
-// recomputes `changed` against the saved state and the switch decision is not lost. Readers are never blocked meanwhile:
-// the in-memory lock is not held during the write.
+// One persistence worker OWNS the commit and the publication of a revision as a single step: it writes the file and then,
+// only if that worked, publishes the list (Order, Primary, Rev). So what readers see is always what is on disk, even when the
+// write finishes late. Apply waits for the worker up to persistTimeout:
+//   - success: (changed, nil);
+//   - a failed write: ErrSaveFailed, nothing changed — the hub's resend recomputes `changed` against the saved state;
+//   - no answer in time: ErrSavePending — NOT a rejection; the worker keeps going and Pending() delivers its outcome;
+//   - an earlier save still stuck: ErrSaveBusy.
+//
+// Readers are never blocked: the in-memory lock is not held during the write.
 func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 	clean, err := m.validate(list)
 	if err != nil {
@@ -157,22 +179,70 @@ func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 	m.mu.Lock()
-	if rev < m.st.Rev {
+	floor := m.st.Rev
+	if m.saving.Load() && m.inflightRev > floor {
+		floor = m.inflightRev
+	}
+	if rev < floor {
 		m.mu.Unlock()
 		return false, ErrStaleRev
 	}
-	before := orderOf(m.st)
 	next := m.st
 	next.Rev = rev
 	next.List = clean
 	m.mu.Unlock()
-	if err := m.saveBounded(next); err != nil {
-		return false, fmt.Errorf("%w: %v", ErrSaveFailed, err)
+	if m.path == "" { // memory only: nothing to commit
+		m.mu.Lock()
+		before := orderOf(m.st)
+		m.st = next
+		m.mu.Unlock()
+		return !equal(before, orderOf(next)), nil
+	}
+	if !m.saving.CompareAndSwap(false, true) {
+		return false, ErrSaveBusy
 	}
 	m.mu.Lock()
-	m.st = next
+	m.inflightRev = rev
 	m.mu.Unlock()
-	return !equal(before, orderOf(next)), nil
+	done := make(chan SaveResult, 1)
+	go func() {
+		defer m.saving.Store(false)
+		err := m.writeState(next)
+		res := SaveResult{Err: err}
+		if err == nil {
+			m.mu.Lock()
+			before := orderOf(m.st)
+			m.st = next
+			m.mu.Unlock()
+			res.Changed = !equal(before, orderOf(next))
+		} else {
+			res.Err = fmt.Errorf("%w: %v", ErrSaveFailed, err)
+		}
+		done <- res
+	}()
+	wait := m.persistTimeout
+	if wait <= 0 {
+		wait = defaultPersistTimeout
+	}
+	select {
+	case res := <-done:
+		return res.Changed, res.Err
+	case <-time.After(wait):
+		m.mu.Lock()
+		m.pending = done
+		m.mu.Unlock()
+		return false, fmt.Errorf("%w (waited %s)", ErrSavePending, wait)
+	}
+}
+
+// Pending returns the outcome channel of the save Apply stopped waiting for (nil when there is none). The result — committed
+// and published, or failed — arrives exactly once.
+func (m *Manager) Pending() <-chan SaveResult {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.pending
+	m.pending = nil
+	return p
 }
 
 func orderOf(st State) []Endpoint {
@@ -235,32 +305,6 @@ func (m *Manager) save() error {
 	st := m.st
 	m.mu.Unlock()
 	return m.writeState(st)
-}
-
-// saveBounded hands one snapshot to the persistence worker and waits for it up to persistTimeout. There is at most one
-// worker: while an earlier write is still stuck the next one is refused at once instead of queueing behind it.
-func (m *Manager) saveBounded(st State) error {
-	if m.path == "" {
-		return nil
-	}
-	if !m.saving.CompareAndSwap(false, true) {
-		return errors.New("the previous save of the state file has not finished")
-	}
-	done := make(chan error, 1)
-	go func() {
-		defer m.saving.Store(false)
-		done <- m.writeState(st)
-	}()
-	wait := m.persistTimeout
-	if wait <= 0 {
-		wait = defaultPersistTimeout
-	}
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(wait):
-		return fmt.Errorf("saving the state file took more than %s", wait)
-	}
 }
 
 // writeState writes one snapshot atomically (temporary file, then rename).

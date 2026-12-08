@@ -47,9 +47,12 @@ func TestFailedSaveKeepsTheSavedListAndTheResendStillReportsTheChange(t *testing
 	}
 }
 
-// A hung write of the state file neither blocks readers nor pins the caller: Apply gives up after the persistence timeout, a
-// second Apply is refused at once instead of piling up behind the stuck worker, and the published list stays the saved one.
-func TestHungSaveDoesNotPinTheCallerOrReaders(t *testing.T) {
+// A hung write of the state file neither blocks readers nor pins the caller: Apply gives up waiting after the persistence
+// timeout and says PENDING — not rejected — while the worker, which owns commit AND publication, keeps going. A second Apply
+// is refused at once. When the write finally lands, the file and the published list change together, and the outcome
+// arrives on Pending(); a reopen between that late commit and any retry already sees the committed revision, and an older
+// revision can no longer overwrite it.
+func TestHungSaveIsPendingAndALateCommitPublishesWithTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "endpoints.json")
 	m, _ := Open(path, Endpoint{URL: bootURL}, false)
 	m.persistTimeout = 150 * time.Millisecond
@@ -76,24 +79,51 @@ func TestHungSaveDoesNotPinTheCallerOrReaders(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("readers are blocked behind a stalled state-file write")
 	}
-	if err := <-done; !errors.Is(err, ErrSaveFailed) || time.Since(t0) > 3*time.Second {
-		t.Fatalf("Apply on a hung save: err=%v after %v, want ErrSaveFailed soon", err, time.Since(t0))
+	if err := <-done; !errors.Is(err, ErrSavePending) || errors.Is(err, ErrSaveFailed) || time.Since(t0) > 3*time.Second {
+		t.Fatalf("Apply on a hung save: err=%v after %v, want ErrSavePending (not a rejection) soon", err, time.Since(t0))
+	}
+	pending := m.Pending()
+	if pending == nil {
+		t.Fatal("no outcome channel for the save Apply stopped waiting for")
 	}
 	t1 := time.Now()
-	if _, err := m.Apply(6, list("wss://b.example.com/agent")); !errors.Is(err, ErrSaveFailed) || time.Since(t1) > time.Second {
-		t.Fatalf("a second Apply behind a stuck worker: err=%v after %v, want an immediate refusal", err, time.Since(t1))
+	if _, err := m.Apply(6, list("wss://b.example.com/agent")); !errors.Is(err, ErrSaveBusy) || time.Since(t1) > time.Second {
+		t.Fatalf("a second Apply behind a stuck worker: err=%v after %v, want an immediate ErrSaveBusy", err, time.Since(t1))
 	}
-	close(release)
+	if _, err := m.Apply(4, list("wss://old.example.com/agent")); !errors.Is(err, ErrStaleRev) {
+		t.Fatalf("an older revision while rev 5 is being committed: err=%v, want ErrStaleRev (it must not overwrite the newer commit)", err)
+	}
+
+	close(release) // the late commit
+	var res SaveResult
+	select {
+	case res = <-pending:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the worker's outcome never arrived")
+	}
+	if res.Err != nil || !res.Changed {
+		t.Fatalf("the late commit's outcome = %+v, want committed and changed", res)
+	}
+	// Between the late commit and any retry: the file and the live list agree on rev 5.
+	re, _ := Open(path, Endpoint{URL: bootURL}, false)
+	if re.Rev() != 5 || re.Primary().URL != "wss://a.example.com/agent" {
+		t.Fatalf("a reopen right after the late commit sees rev %d primary %s, want rev 5 and the new list", re.Rev(), re.Primary().URL)
+	}
+	if m.Rev() != 5 || m.Primary().URL != "wss://a.example.com/agent" {
+		t.Fatalf("the live list after the late commit is rev %d primary %s, want it published with the file", m.Rev(), m.Primary().URL)
+	}
+	// The retry of the same revision is idempotent and reports no change (the switch decision was taken on Pending()).
 	deadline := time.Now().Add(2 * time.Second)
 	for m.saving.Load() && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	changed, err := m.Apply(6, list("wss://b.example.com/agent"))
-	if err != nil || !changed || m.Primary().URL != "wss://b.example.com/agent" {
-		t.Fatalf("after the disk answered again: changed=%v err=%v primary=%s", changed, err, m.Primary().URL)
+	if changed, err := m.Apply(5, list("wss://a.example.com/agent")); err != nil || changed {
+		t.Fatalf("retry of the committed revision: changed=%v err=%v, want idempotent", changed, err)
 	}
-	re, _ := Open(path, Endpoint{URL: bootURL}, false)
-	if re.Rev() != 6 {
-		t.Fatalf("the file holds rev %d, want 6", re.Rev())
+	if _, err := m.Apply(4, list("wss://old.example.com/agent")); !errors.Is(err, ErrStaleRev) {
+		t.Fatalf("older revision after the commit: err=%v, want ErrStaleRev", err)
+	}
+	if changed, err := m.Apply(6, list("wss://b.example.com/agent")); err != nil || !changed {
+		t.Fatalf("a newer revision after the disk answered: changed=%v err=%v", changed, err)
 	}
 }
