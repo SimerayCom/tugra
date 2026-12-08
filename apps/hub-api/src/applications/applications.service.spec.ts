@@ -550,6 +550,40 @@ describe("ApplicationsService", () => {
     expect(appUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
   });
 
+  describe("the tree of a deployed commit", () => {
+    const T = "e".repeat(40);
+    const C = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d";
+    const gitApp = { ...app, source: "GIT", gitUrl: "https://github.com/x/y.git", gitBranch: "main", buildType: "DOCKERFILE" };
+    const run = async (output: string, exitCode: number, prior: unknown = null) => {
+      const depUpdate = jest.fn().mockResolvedValue({});
+      const sendCommand = jest.fn().mockResolvedValue({ exitCode, output });
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(gitApp), update: jest.fn().mockResolvedValue({}) },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(prior) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      await make(prisma, access, { sendCommand } as unknown as AgentWsServer).deploy("u1", "app1");
+      return { data: (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data, sendCommand };
+    };
+
+    it("is recorded on the deployment next to its commit", async () => {
+      const { data } = await run(`cloning\nTUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}\nbuilt`, 0);
+      expect(data).toMatchObject({ status: "SUCCESS", commitSha: C, treeSha: T });
+    });
+
+    it("is null when the deploy did not print one", async () => {
+      const { data } = await run(`TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\n`, 0);
+      expect(data).toMatchObject({ commitSha: C, treeSha: null });
+    });
+
+    it("a manual deploy never looks at it: the build runs even when the running deployment has the same tree", async () => {
+      const { data, sendCommand } = await run(`TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}\n`, 0, { id: "d0", status: "SUCCESS", treeSha: T, imageTag: "tugra_app1:d0" });
+      expect(sendCommand).toHaveBeenCalled();
+      expect(data).toMatchObject({ status: "SUCCESS", treeSha: T });
+    });
+  });
+
   describe("a build the kernel killed for memory", () => {
     const failedBuild = async (output: string, exitCode: number) => {
       const depUpdate = jest.fn().mockResolvedValue({});

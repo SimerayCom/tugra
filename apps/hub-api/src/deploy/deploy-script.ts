@@ -552,6 +552,16 @@ export function parseCommit(output: string): { sha: string; message: string | nu
   return { sha: shaM[1], message };
 }
 
+/**
+ * The git tree id of the deployed commit from a GIT deploy's output (the `TUGRA_TREE=` line gitCloneSteps echoes right after the clone,
+ * before any build output: the FIRST anchored hex match wins, as for the commit). null when absent or not 40/64 hex. CALLERS must gate on
+ * the same sources as {@link parseCommit}: no other deploy emits a real marker.
+ */
+export function parseTree(output: string): string | null {
+  const m = /^TUGRA_TREE=([0-9a-f]{40}|[0-9a-f]{64})\s*$/m.exec(output ?? "");
+  return m ? m[1] : null;
+}
+
 /** The registry reference the built image is pushed to:
  *  `[<host>/]<namespace>/tugra_<appId>:<version>`. Docker Hub has no host component. The
  *  namespace is the configured imagePrefix, falling back to the username — a bare
@@ -1129,6 +1139,9 @@ esac
     `echo "TUGRA_COMMIT=$TUGRA_C"`,
     `TUGRA_CM=$(git -C ${dir} log -1 --format=%s 2>/dev/null | head -c 300 | base64 | tr -d '\\n' || true)`,
     `echo "TUGRA_COMMIT_MSG_B64=$TUGRA_CM"`,
+    // the tree of that commit: what a later push is compared with to tell "same code, new commit" from a real change
+    `TUGRA_TR=$(git -C ${dir} rev-parse 'HEAD^{tree}' 2>/dev/null || true)`,
+    `echo "TUGRA_TREE=$TUGRA_TR"`,
   );
   return steps;
 }

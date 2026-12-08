@@ -4,6 +4,7 @@ import {
   generateWebhookToken,
   hasSkipMarker,
   parseHeadCommitMessage,
+  parseHeadTreeId,
   parseRef,
   refMatchesBranch,
   repoFullName,
@@ -182,6 +183,22 @@ describe("webhook-verify", () => {
       expect(repoFullName("https://github.com/acme/app-2.git") === push).toBe(false);
       expect(repoFullName("https://github.com/acme/application.git") === push).toBe(false);
       expect(repoFullName("https://github.com/evil/acme-app.git") === push).toBe(false);
+    });
+  });
+
+  describe("parseHeadTreeId", () => {
+    const T = "c".repeat(40);
+    it("reads GitHub's head_commit.tree_id (40 or 64 hex, lowercased)", () => {
+      expect(parseHeadTreeId({ head_commit: { tree_id: T } })).toBe(T);
+      expect(parseHeadTreeId({ head_commit: { tree_id: "D".repeat(64) } })).toBe("d".repeat(64));
+    });
+    it("is null when the provider does not say, or the value is not a tree id", () => {
+      expect(parseHeadTreeId({ commits: [{ id: T }] })).toBeNull(); // GitLab/Gitea shape
+      expect(parseHeadTreeId({ head_commit: { message: "x" } })).toBeNull();
+      expect(parseHeadTreeId({ head_commit: { tree_id: "abc" } })).toBeNull();
+      expect(parseHeadTreeId({ head_commit: { tree_id: 5 } })).toBeNull();
+      expect(parseHeadTreeId(null)).toBeNull();
+      expect(parseHeadTreeId("x")).toBeNull();
     });
   });
 });

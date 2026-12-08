@@ -25,6 +25,8 @@ import {
   buildRemoveScript,
   buildBuildCachePruneScript,
   buildRunScript,
+  gitCloneSteps,
+  parseTree,
   buildRegistryPushSteps,
   registryLoginPrelude,
   registryLogoutSteps,
@@ -466,6 +468,62 @@ describe("digest pin", () => {
     expect(parseImageDigest("no marker here")).toBeNull();
     // first marker wins if two ever appear
     expect(parseImageDigest("TUGRA_DIGEST=a@sha256:1\nTUGRA_DIGEST=b@sha256:2")).toBe("a@sha256:1");
+  });
+});
+
+describe("tree marker (a push of the tree that already runs is not rebuilt)", () => {
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", buildType: "DOCKERFILE" };
+  const T40 = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d";
+
+  it("a GIT build echoes the tree of the clone right after the commit, before the build; an IMAGE deploy emits none", () => {
+    const s = buildRunScript(git, "v1", true);
+    expect(s).toContain("rev-parse 'HEAD^{tree}' 2>/dev/null || true");
+    expect(s).toContain('echo "TUGRA_TREE=$TUGRA_TR"');
+    expect(s.indexOf("TUGRA_COMMIT_MSG_B64=$TUGRA_CM")).toBeLessThan(s.indexOf("TUGRA_TREE="));
+    expect(s.indexOf("TUGRA_TREE=")).toBeLessThan(s.indexOf("docker build"));
+    expect(buildRunScript(base, "v1", true)).not.toContain("TUGRA_TREE");
+    expect(buildRunScript(git, "old1", false)).not.toContain("TUGRA_TREE");
+  });
+
+  it("parseTree takes the first anchored 40 or 64 hex line and nothing else", () => {
+    expect(parseTree(`TUGRA_COMMIT=${T40}\nTUGRA_TREE=${T40}\nbuild\nTUGRA_TREE=${"f".repeat(40)}`)).toBe(T40);
+    expect(parseTree(`TUGRA_TREE=${"a".repeat(64)}`)).toBe("a".repeat(64));
+    expect(parseTree("TUGRA_TREE=\n")).toBeNull();
+    expect(parseTree("TUGRA_TREE=abc123\n")).toBeNull();
+    expect(parseTree(`echo TUGRA_TREE=${T40}`)).toBeNull();
+    expect(parseTree("")).toBeNull();
+  });
+
+  it("the clone step prints the real tree of the cloned commit (git run for real on a local repository)", () => {
+    const work = mkdtempSync(join(tmpdir(), "tugra-tree-"));
+    try {
+      const repo = join(work, "repo");
+      const env = { ...process.env, GIT_AUTHOR_NAME: "Ömer AYDINOĞLU", GIT_AUTHOR_EMAIL: "o.aydinoglu@simeray.com", GIT_COMMITTER_NAME: "Ömer AYDINOĞLU", GIT_COMMITTER_EMAIL: "o.aydinoglu@simeray.com" };
+      const git2 = (args: string[], cwd = repo) => spawnSync("git", args, { cwd, env, encoding: "utf8" });
+      expect(spawnSync("git", ["init", "-q", "-b", "main", repo], { env }).status).toBe(0);
+      writeFileSync(join(repo, "a.txt"), "same code\n");
+      git2(["add", "."]);
+      git2(["commit", "-q", "-m", "one"]);
+      const tree1 = git2(["rev-parse", "HEAD^{tree}"]).stdout.trim();
+      const clone = (dst: string) => {
+        const script = ["set -e", ...gitCloneSteps({ ...git, gitUrl: `file://${repo}`, gitBranch: "main" }, dst)].join("\n");
+        return spawnSync("bash", ["-c", script], { env, encoding: "utf8" });
+      };
+      const r1 = clone(join(work, "c1"));
+      expect(r1.status).toBe(0);
+      expect(parseTree(r1.stdout)).toBe(tree1);
+      // a second commit with the same files (an empty commit): another commit, the same tree
+      git2(["commit", "-q", "--allow-empty", "-m", "two"]);
+      const r2 = clone(join(work, "c2"));
+      expect(parseCommit(r2.stdout)?.sha).not.toBe(parseCommit(r1.stdout)?.sha);
+      expect(parseTree(r2.stdout)).toBe(tree1);
+      // a real change: another tree
+      writeFileSync(join(repo, "a.txt"), "changed\n");
+      git2(["commit", "-q", "-am", "three"]);
+      expect(parseTree(clone(join(work, "c3")).stdout)).not.toBe(tree1);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 });
 

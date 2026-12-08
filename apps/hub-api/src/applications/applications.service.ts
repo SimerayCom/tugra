@@ -91,6 +91,7 @@ import {
   registryImageRef,
   parseImageDigest,
   parseCommit,
+  parseTree,
   containerName,
   appVolumeName,
   hasNetworkOpt,
@@ -2618,6 +2619,7 @@ export class ApplicationsService {
             imageDigest: ok ? sd.digest : null,
             commitSha: sc?.sha ?? null,
             commitMessage: sc?.message ?? null,
+            treeSha: sc ? parseTree(sd.output) : null,
             ...this.finishStamp(dep),
           },
         });
@@ -2853,6 +2855,7 @@ export class ApplicationsService {
           imageDigest: ok && !isCompose ? parseImageDigest(combinedOutput) : null,
           commitSha: cc?.sha ?? null,
           commitMessage: cc?.message ?? null,
+          treeSha: cc ? parseTree(combinedOutput) : null,
           // what the build guard measured (live stream: the agent's own result keeps only the head of a long build): sizes the next build
           ...this.buildMarksData(app.id, combinedOutput),
           ...this.finishStamp(dep),
@@ -3032,6 +3035,7 @@ export class ApplicationsService {
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
         commitSha: cc?.sha ?? null,
         commitMessage: cc?.message ?? null,
+        treeSha: cc ? parseTree(output) : null,
         ...this.finishStamp(dep),
         ...clear,
       },
@@ -3256,6 +3260,7 @@ export class ApplicationsService {
           // Rollback re-runs a prior image (no clone) → show the commit that is now live, carried from the target.
           commitSha: ok && !isCompose ? target.commitSha : null,
           commitMessage: ok && !isCompose ? target.commitMessage : null,
+          treeSha: ok && !isCompose ? target.treeSha ?? null : null,
           ...(ok && isCompose ? { configSnapshot: buildConfigSnapshot(spec) as object } : {}),
           ...this.finishStamp(dep),
         },
@@ -3305,6 +3310,7 @@ export class ApplicationsService {
       imageDigest: string | null;
       commitSha: string | null;
       commitMessage: string | null;
+      treeSha?: string | null;
     } | null,
   ) {
     if (!target || (!target.registryImage && !target.imageDigest)) {
@@ -3344,6 +3350,7 @@ export class ApplicationsService {
           // Carry the target deploy's commit forward so the rollback row shows what is now live.
           commitSha: ok ? target.commitSha : null,
           commitMessage: ok ? target.commitMessage : null,
+          treeSha: ok ? target.treeSha ?? null : null,
           ...this.finishStamp(dep),
         },
       });

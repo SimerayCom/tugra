@@ -544,3 +544,76 @@ describe("WebhooksService.handle: apps a guided migration run holds (R17/R64)", 
     expect(none).not.toHaveBeenCalled();
   });
 });
+
+describe("WebhooksService.handle: a push of the tree that is already running", () => {
+  const TREE = "a".repeat(40);
+  const OTHER = "b".repeat(40);
+  const appRow = { id: "a1", source: "GIT", gitBranch: "main", webhookToken: "tok", webhookSecret: "enc", status: "RUNNING" };
+  const payload = (headCommit: Record<string, unknown> = { message: "x", tree_id: TREE }, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ ref: "refs/heads/main", forced: true, head_commit: headCommit, ...extra });
+
+  /** `current` is the newest SUCCESS deployment's row, `active` the QUEUED/RUNNING one (null = none). */
+  function setup(opts: { current?: { treeSha: string | null } | null; active?: { id: string } | null; app?: Record<string, unknown>; fail?: boolean } = {}) {
+    const deployFromWebhook = jest.fn().mockResolvedValue(undefined);
+    const findFirst = jest.fn().mockImplementation(async (args: { where: { status: unknown } }) => {
+      if (opts.fail) throw new Error("db down");
+      return typeof args.where.status === "string" ? (opts.current === undefined ? { treeSha: TREE } : opts.current) : (opts.active ?? null);
+    });
+    const svc = make(
+      { application: { findUnique: jest.fn().mockResolvedValue({ ...appRow, ...opts.app }) }, deployment: { findFirst } } as unknown as PrismaService,
+      { deployFromWebhook },
+    );
+    const send = (body: string) => svc.handle("tok", { "x-hub-signature-256": sign(body) }, body);
+    return { deployFromWebhook, findFirst, send };
+  }
+
+  beforeEach(() => (audit.log as jest.Mock).mockClear());
+
+  it("skips the rebuild and audits it when the pushed tree equals the running deployment's", async () => {
+    const t = setup();
+    const r = await t.send(payload());
+    expect(r.deployed).toBe(false);
+    expect(r.reason).toMatch(/same tree as the running deployment/);
+    expect(t.deployFromWebhook).not.toHaveBeenCalled();
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "app.deploy.skipped", target: "a1", meta: expect.objectContaining({ trigger: "git-push", reason: "same tree as the running deployment" }) }),
+    );
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy" }));
+  });
+
+  it("deploys when the tree differs", async () => {
+    const t = setup({ current: { treeSha: OTHER } });
+    expect((await t.send(payload())).deployed).toBe(true);
+    expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
+  });
+
+  it("deploys when the payload does not name the tree (GitLab, Gitea, Bitbucket, an old GitHub app) and never even looks", async () => {
+    const t = setup();
+    expect((await t.send(payload({ message: "x" }))).deployed).toBe(true);
+    expect((await t.send(JSON.stringify({ ref: "refs/heads/main", commits: [{ message: "x" }] }))).deployed).toBe(true);
+    expect((await t.send(payload({ message: "x", tree_id: "not-a-tree" }))).deployed).toBe(true);
+    expect(t.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("deploys when the running deployment has no recorded tree (it was built before trees were recorded)", async () => {
+    expect((await setup({ current: { treeSha: null } }).send(payload())).deployed).toBe(true);
+    expect((await setup({ current: null }).send(payload())).deployed).toBe(true);
+  });
+
+  it("deploys when the app is not running, or a deploy of it is queued or running (that one is about to replace what runs)", async () => {
+    expect((await setup({ app: { status: "STOPPED" } }).send(payload())).deployed).toBe(true);
+    expect((await setup({ app: { status: "FAILED" } }).send(payload())).deployed).toBe(true);
+    expect((await setup({ active: { id: "d9" } }).send(payload())).deployed).toBe(true);
+  });
+
+  it("deploys when the lookup fails (fail-open)", async () => {
+    expect((await setup({ fail: true }).send(payload())).deployed).toBe(true);
+  });
+
+  it("compares the tree case-insensitively and only looks at the newest SUCCESS deployment", async () => {
+    const t = setup();
+    expect((await t.send(payload({ message: "x", tree_id: TREE.toUpperCase() }))).deployed).toBe(false);
+    const q = t.findFirst.mock.calls.find((c) => c[0].where.status === "SUCCESS")?.[0];
+    expect(q).toMatchObject({ where: { appId: "a1", status: "SUCCESS" }, orderBy: { createdAt: "desc" } });
+  });
+});

@@ -113,6 +113,16 @@ export function parseHeadCommitMessage(payload: unknown): string | null {
 }
 
 /**
+ * The git tree id of the pushed head from a push payload, or null when the provider does not say. GitHub sends `head_commit.tree_id`;
+ * GitLab, Gitea, Forgejo and Bitbucket do not, so they are always "unknown". Only a 40 or 64 hex id counts (lowercased).
+ */
+export function parseHeadTreeId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const id = (payload as { head_commit?: { tree_id?: unknown } }).head_commit?.tree_id;
+  return typeof id === "string" && /^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(id) ? id.toLowerCase() : null;
+}
+
+/**
  * True when the commit message carries a CI/CD skip marker (e.g. `[skip ci]`,
  * `[skip deploy]`) — standard convention for suppressing an auto-deploy.
  */

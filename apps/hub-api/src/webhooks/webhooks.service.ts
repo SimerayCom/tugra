@@ -13,6 +13,7 @@ import {
   hasSkipMarker,
   header,
   parseHeadCommitMessage,
+  parseHeadTreeId,
   parseRef,
   refMatchesBranch,
   repoFullName,
@@ -283,6 +284,19 @@ export class WebhooksService {
       return { deployed: false, reason: "skipped by commit message" };
     }
 
+    // A push whose tree is the tree of the deployment that is running (a force push of the same code, an empty commit, a revert of a
+    // revert) would rebuild the same thing: skip it. Only when the payload names the tree and the running deploy recorded its own.
+    const tree = parseHeadTreeId(payload);
+    if (tree && (await this.runsTree(app, tree))) {
+      await this.audit.log({
+        actor: "webhook",
+        action: "app.deploy.skipped",
+        target: app.id,
+        meta: { trigger: "git-push", ref: ref ?? null, reason: "same tree as the running deployment", tree },
+      });
+      return { deployed: false, reason: "same tree as the running deployment (ignored)" };
+    }
+
     await this.audit.log({
       actor: "webhook",
       action: "app.deploy",
@@ -292,6 +306,23 @@ export class WebhooksService {
     // Fire-and-forget: builds take minutes; the git provider must not wait.
     void this.apps.deployFromWebhook(app.id).catch(() => undefined);
     return { deployed: true };
+  }
+
+  /**
+   * Does the app run exactly this git tree right now? Yes only when the app is RUNNING, no deploy of it is queued or running (that one
+   * is about to replace what runs), and its newest SUCCESS deployment recorded this tree. Anything unknown (no record, a lookup that
+   * fails) is "no": the push deploys as before.
+   */
+  private async runsTree(app: Application, tree: string): Promise<boolean> {
+    if (app.status !== "RUNNING") return false;
+    try {
+      const active = await this.prisma.deployment.findFirst({ where: { appId: app.id, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } });
+      if (active) return false;
+      const current = await this.prisma.deployment.findFirst({ where: { appId: app.id, status: "SUCCESS" }, orderBy: { createdAt: "desc" }, select: { treeSha: true } });
+      return !!current?.treeSha && current.treeSha === tree;
+    } catch {
+      return false;
+    }
   }
 
   /**

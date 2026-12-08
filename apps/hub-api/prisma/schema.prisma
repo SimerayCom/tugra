@@ -1992,6 +1992,7 @@ model Deployment {
   startedAt      DateTime? // when the row moved QUEUED -> RUNNING; null while queued (durationMs measures from here)
   commitSha      String? // deployed git commit (GIT source only); null otherwise
   commitMessage  String? // first line of the deployed commit's message (GIT source only), capped + sanitized
+  treeSha        String? // git TREE id of the deployed commit (GIT source; `git rev-parse HEAD^{tree}` at clone): a push whose tree equals the running deploy's is not rebuilt
   idempotencyKey String? // raw client Idempotency-Key for durable at-most-once ENQUEUE; NULL = no client key (unconstrained)
   // ── Deploy lease (hub-crash recovery). All NULL for a legacy row, a swarm/build-server/rollback path, or an old
   // agent without cmd_journal_v1 — those keep the boot-time "reap RUNNING → FAILED" behaviour.
