@@ -267,7 +267,7 @@ export class ProjectMoveRunnerService {
         await save();
       }
       if (st.stage === "backed_up" && st.backupId && st.targetDbId) {
-        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId).catch(async (e: unknown) => {
+        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId, { carry: true }).catch(async (e: unknown) => {
           // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
           const last = await this.prisma.restore
             .findFirst({ where: { databaseId: st.targetDbId! }, orderBy: { createdAt: "desc" }, select: { errorTail: true } })
@@ -653,7 +653,7 @@ export class ProjectMoveRunnerService {
             if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
             d.backupId = b.id;
             await save();
-            await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId);
+            await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId, { carry: true }); // a move's restore either way (see backups.service restoreTo)
           }
           d.stage = "synced";
           await save();

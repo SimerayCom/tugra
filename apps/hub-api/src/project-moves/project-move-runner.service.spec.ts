@@ -224,6 +224,14 @@ describe("ProjectMoveRunnerService: the good path", () => {
     expect((w.move.items as Array<{ tempAddress: string }>)[1].tempAddress).toBe("a1.sslip.io");
   });
 
+  it("the data restore of a move carries the accounts, grants and ACL users", async () => {
+    const { svc, w, backups } = make();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(backups.restoreTo).toHaveBeenCalledTimes(1);
+    expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true }]);
+  });
+
   it("the app move is asked with the project's own options: target, acknowledgements, DNS flag, retention and the app's exact name", async () => {
     const { svc, appMoves } = make({ plan: { acks: { hostMounts: true } as never, repointDns: true } });
     await svc.run("pm1");
@@ -623,11 +631,14 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
   }
 
   it("stops the app, brings the database up to date on the source, moves the app back, links it to the source again, starts the rest and removes the copy last", async () => {
-    const { svc, w } = partial();
+    const t = partial();
+    const { svc, w } = t;
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("rolled_back_by_owner");
     expect(inOrder(w, "app.stop:a1", "link.remove:a1:l9", "backup:d1copy", "restore:d1copy->d1", "appmove.start:a1", "link.create:a1:d1:DATABASE_URL", "app.deploy:a1", "app.start:a2", "db.remove:d1copy")).toBe(true);
+    // the way back is a restore of a move too: objects the copy now has under another definer load into the source as the forward ones did
+    expect(t.backups.restoreTo.mock.calls.at(-1)).toEqual(["u1", "d1copy", "b1", "d1", { carry: true }]);
     // the app is back on the source, linked to the SOURCE database, which runs and has its own name; the copy is gone
     expect(w.apps.get("a1")).toMatchObject({ serverId: "s1", status: "RUNNING" });
     expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" })]);

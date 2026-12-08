@@ -400,7 +400,7 @@ describe("BackupsService.restoreTo (cross-resource)", () => {
 
   const targetSpec = { id: "B", engine: "POSTGRES", image: "postgres:16", port: 5432, hostPort: null, credentials: { username: "u", password: "p", database: "d" } };
 
-  function setup(overrides: { source?: object; target?: object; backup?: object | null }) {
+  function setup(overrides: { source?: object; target?: object; backup?: object | null; spec?: object }) {
     const source = { ...dbA, ...overrides.source };
     const target = { ...dbB, ...overrides.target };
     const prisma = {
@@ -410,12 +410,22 @@ describe("BackupsService.restoreTo (cross-resource)", () => {
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const runRestore = jest.fn().mockResolvedValue(undefined);
     const runner = {
-      toSpec: jest.fn().mockReturnValue(targetSpec),
+      toSpec: jest.fn().mockReturnValue(overrides.spec ?? targetSpec),
       destinationSpecById: jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } }),
       runRestore,
     } as unknown as BackupRunnerService;
     return { svc: make(prisma, access, runner), runRestore };
   }
+
+  it("a project move's restore carries the accounts, the HTTP restore-to never does", async () => {
+    const my = { ...targetSpec, engine: "MYSQL", image: "mysql:8" };
+    const moved = setup({ source: { engine: "MYSQL" }, target: { engine: "MYSQL" }, spec: my });
+    await moved.svc.restoreTo("u1", "A", "bk", "B", { carry: true });
+    expect(moved.runRestore.mock.calls[0][0].command).toContain("users.sql.gz");
+    const plain = setup({ source: { engine: "MYSQL" }, target: { engine: "MYSQL" }, spec: my });
+    await plain.svc.restoreTo("u1", "A", "bk", "B");
+    expect(plain.runRestore.mock.calls[0][0].command).not.toContain("users.sql");
+  });
 
   it("restores a backup from A into a compatible B (delegates with the target db + source link)", async () => {
     const { svc, runRestore } = setup({});

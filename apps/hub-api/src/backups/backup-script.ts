@@ -25,6 +25,8 @@ import {
   type S3Config,
 } from "./destination";
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
+import { companionDecode, companionObject } from "./companion-object";
+import { MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
 
@@ -80,9 +82,12 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // (e.g. /run/mysqld vs /var/run/mysqld) and is often absent inside the
       // container, which made the client connect to the wrong/missing socket and
       // the dump fail with an empty/garbage result.
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 ${shq(database)}`;
+      // --set-gtid-purged=OFF: a server with GTIDs on makes the dump open with SET @@GLOBAL.GTID_PURGED, which a restore into a
+      // server that has its own GTID history (the copy of a move) rejects. --default-character-set=utf8mb4: mysqldump 5.7 reads in
+      // utf8 (3 bytes) by default and turns every 4-byte character (emoji) into "?".
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces --set-gtid-purged=OFF -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MARIADB":
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 ${shq(database)}`;
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MONGO":
       return `docker exec ${name} mongodump --username ${shq(username)} --password ${shq(password)} --authenticationDatabase admin --archive`;
     case "REDIS":
@@ -308,7 +313,13 @@ export function buildDumpUploadScript(
 export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec): string {
   const prelude = readinessPrelude(db.engine, dbContainerName(db), db.credentials);
   // a Postgres backup takes the whole cluster: every other database and the roles go beside the main object (see pg-cluster.ts)
-  const after = db.engine === "POSTGRES" ? (xfer: string | null) => pgClusterBackupLines(db, db.id, filename, dest, xfer) : undefined;
+  // a MySQL / MariaDB backup stores its accounts and grants beside the main object (see mysql-move.ts)
+  const after =
+    db.engine === "POSTGRES"
+      ? (xfer: string | null) => pgClusterBackupLines(db, db.id, filename, dest, xfer)
+      : db.engine === "MYSQL" || db.engine === "MARIADB"
+        ? () => mysqlBackupAfterLines(db, db.id, filename, dest, backupSizeLines(db.id, filename, dest))
+        : undefined;
   return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after });
 }
 
@@ -321,7 +332,7 @@ export function buildRestoreScript(
   // SOURCE db's id while `db` is the TARGET we load into — so the two differ and the caller passes the source.
   storageDbId: string = db.id,
   // the restore-verify drill: the source cluster the restored copy must hold the data of (Postgres)
-  opts: { verifyAgainst?: DbSpec } = {},
+  opts: { verifyAgainst?: DbSpec; /** a project move's restore: the accounts and grants travel with the data (see mysql-move.ts) */ carry?: boolean } = {},
 ): string {
   // source → [gpg -d] → gunzip → engine restore. Source is a stored backup
   // (S3 object or local file); the pipeline + engine handling is shared.
@@ -331,12 +342,19 @@ export function buildRestoreScript(
   // so the plain path can safely run atomically (--single-transaction).
   const pgMode: PgMode = filename.includes(".dump") ? "custom" : "sql-atomic";
   const watch = xferFile(storageDbId, filename);
-  const cluster =
+  const cluster: string[] =
     db.engine === "POSTGRES"
       ? [...pgClusterRestoreLines(db, storageDbId, filename, dest), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
       : (db.engine === "MYSQL" || db.engine === "MARIADB") && opts.verifyAgainst
         ? mysqlCompareLines(opts.verifyAgainst, db)
         : [];
+  if (opts.carry && (db.engine === "MYSQL" || db.engine === "MARIADB")) {
+    const users = companionObject(dest, storageDbId, filename, MYSQL_USERS_OBJECT);
+    const decoded = decodeChain(dest, `${source} | ${xferStage(watch)}`, { gzip: true });
+    const key = gpgKeyExport(dest);
+    const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mysqlCarryRestoreLines(db, { decoded, users, usersDecode: companionDecode(dest, users), readiness: readinessPrelude(db.engine, dbContainerName(db), db.credentials) })];
+    return [...stallWatchLines(watch, XFER_STALL_SEC), ...lines].join("\n");
+  }
   return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
 }
 
