@@ -7287,13 +7287,14 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
 describe("ApplicationsService.deploymentDetail", () => {
   const rows = [
     { id: "d3", appId: "app1", status: "RUNNING", kind: "DEPLOY", logs: null, exitCode: null, createdAt: new Date(3), startedAt: new Date(3), durationMs: null, requestedBy: "u1", trigger: "manual", phase: "RECOVERING", agentReqId: "dep-d3", agentServerId: "s1", configSnapshot: null },
-    { id: "d2", appId: "app1", status: "SUCCESS", kind: "DEPLOY", logs: "ok\nTUGRA_ROLLOUT: healthy", exitCode: 0, createdAt: new Date(2), startedAt: new Date(2), durationMs: 1000, requestedBy: "webhook", trigger: "webhook", imageTag: "tugra_app1:d2", configSnapshot: { env: {}, volumes: [], memoryMb: 512 } },
+    { id: "d2", appId: "app1", status: "SUCCESS", kind: "DEPLOY", logs: "ok\nTUGRA_ROLLOUT: healthy", exitCode: 0, createdAt: new Date(2), startedAt: new Date(2), durationMs: 1000, requestedBy: "webhook", trigger: "webhook", imageTag: "tugra_app1:d2", configSnapshot: { env: {}, volumes: [], memoryMb: 512 }, inputFingerprint: "f".repeat(64), liveAt: new Date(2), dispatchPlan: { v: 1, markNonce: "0123456789abcdef0123456789abcdef" }, ownerId: "boot-1" },
     { id: "d1", appId: "app1", status: "SUCCESS", kind: "DEPLOY", logs: "first", exitCode: 0, createdAt: new Date(1), startedAt: new Date(1), durationMs: 500, requestedBy: "u1", trigger: "manual", imageTag: "tugra_app1:d1", configSnapshot: { env: {}, volumes: [], memoryMb: 256 } },
   ];
   function fx() {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(app) },
       deployment: {
+        findMany: jest.fn(async () => [...rows].sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())),
         findFirst: jest.fn(async (a: { where: Record<string, unknown>; orderBy?: unknown; select?: unknown }) => {
           const w = a.where as { id?: string; appId?: string; status?: string; createdAt?: { lt: Date }; configSnapshot?: unknown };
           let c = rows.filter((r) => r.appId === (w.appId ?? r.appId));
@@ -7319,6 +7320,19 @@ describe("ApplicationsService.deploymentDetail", () => {
     expect(d.actor).toEqual({ kind: "webhook", name: null });
     expect(d).not.toHaveProperty("configSnapshot");
     expect(d).not.toHaveProperty("agentReqId");
+  });
+
+  it("neither the list nor the detail returns the input fingerprint, the serving time, the dispatch plan (it holds the marker nonce) or the lease columns", async () => {
+    const f = fx();
+    const detail = await f.svc.deploymentDetail("u1", "app1", "d2");
+    const list = (await f.svc.deployments("u1", "app1")) as Array<Record<string, unknown>>;
+    const listed = list.find((r) => r.id === "d2")!;
+    for (const out of [detail as unknown as Record<string, unknown>, listed]) {
+      for (const k of ["inputFingerprint", "liveAt", "dispatchPlan", "ownerId", "configSnapshot", "agentReqId"]) expect(out).not.toHaveProperty(k);
+      const text = JSON.stringify(out);
+      expect(text).not.toContain("0123456789abcdef0123456789abcdef");
+      expect(text).not.toContain("f".repeat(64));
+    }
   });
 
   it("a RECOVERING durable row is cancellable via its persisted handle and carries the recovering note; the user actor resolves to a display name", async () => {
