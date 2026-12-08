@@ -361,6 +361,13 @@ describe("ProjectMovesService.rollback (the owner's undo of a failed move)", () 
     expect(call.where).toEqual({ id: "pm1", phase: "FAILED" });
     expect(call.data).toMatchObject({ phase: "ROLLING_BACK", ownerId: null });
     expect(call.data.plan.ownerRollback).toBe(true);
+  it("every press of Undo starts with a FRESH deadline: the one a former undo set is cleared (the stages already done are kept)", async () => {
+    const t = make({ move: failed({ plan: { v: 1, apps: moved, dbs: {}, frozen: [], warnings: [], undoUntil: "2026-01-01T00:00:00.000Z", undo: { apps: { a1: { stage: "stopped" } }, dbs: {} } } }) });
+    await t.svc.rollback("u1", "pm1", NAME);
+    const plan = (t.prisma.projectMove.updateMany.mock.calls[0][0] as { data: { plan: Row } }).data.plan;
+    expect(plan.undoUntil).toBeUndefined();
+    expect(plan.undo).toEqual({ apps: { a1: { stage: "stopped" } }, dbs: {} });
+  });
     expect(t.runner.run).toHaveBeenCalledWith("pm1");
     expect(t.audits.find((a) => a.action === "project.move.owner-rollback")).toMatchObject({ meta: { moveId: "pm1", failure: "partial_move" } });
   });

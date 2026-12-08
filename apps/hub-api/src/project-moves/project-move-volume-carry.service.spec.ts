@@ -180,4 +180,43 @@ describe("ProjectMoveVolumeCarryService", () => {
       await expect(make({ apply: { exitCode: 70, output: "TUGRA_RESTORE_RECOVERY_REQUIRED" } }).svc.carry(I)).rejects.toMatchObject({ reason: "apply_unknown" });
     });
   });
+
+  describe("the writers' freeze deadline (finding 6)", () => {
+    it("the pack and the apply are sent with a time limit cut to what is left before the deadline", async () => {
+      const t = make({ parts: 1 });
+      const limits: Record<string, number> = {};
+      const base = t.agentWs.sendCommand.getMockImplementation()!;
+      t.agentWs.sendCommand.mockImplementation(async (server: string, script: string, cap: string, timeoutMs?: number) => {
+        if (script.includes("TUGRA_VX_PACKED")) limits.pack = timeoutMs!;
+        if (script.includes("TUGRA_VX_APPLY_OK")) limits.apply = timeoutMs!;
+        return base(server, script, cap);
+      });
+      await t.svc.carry({ ...I, opId: "dl1", deadlineMs: Date.now() + 5 * 60_000 });
+      expect(limits.pack).toBeLessThanOrEqual(5 * 60_000);
+      expect(limits.apply).toBeLessThanOrEqual(5 * 60_000);
+    });
+
+    it("with no time left nothing is packed or applied: the carry stops with the reason `deadline`", async () => {
+      const t = make();
+      await expect(t.svc.carry({ ...I, opId: "dl2", deadlineMs: Date.now() + 5_000 })).rejects.toMatchObject({ reason: "deadline" });
+      expect(t.sent.some((s) => s.script.includes("TUGRA_VX_PACKED") || s.script.includes("TUGRA_VX_APPLY_OK"))).toBe(false);
+    });
+
+    it("a deadline that comes during the transfer stops before the apply is sent (it is never started on a copy that is out of time)", async () => {
+      const t = make({ parts: 1 });
+      const dl = Date.now() + 300_000;
+      const base = t.transfers.transfer.getMockImplementation()!;
+      t.transfers.transfer.mockImplementation(async () => {
+        jest.spyOn(Date, "now").mockReturnValue(dl - 1_000);
+        return (base as unknown as () => Promise<{ ok: true; bytes: number }>)();
+      });
+      try {
+        await expect(t.svc.carry({ ...I, opId: "dl3", deadlineMs: dl })).rejects.toMatchObject({ reason: "deadline" });
+        expect(t.sent.some((s) => s.script.includes("TUGRA_VX_APPLY_OK"))).toBe(false);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+  });
 });
+

@@ -263,6 +263,19 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (m?.deadlineAt && m.deadlineAt.getTime() < Date.now()) throw new MoveAbort("deadline_exceeded", phase);
   }
 
+  /**
+   * A command's time limit, cut to what is left before the move's own deadline (the app stays stopped for as long as the transfer runs):
+   * one that would not have a useful minute left is not started. An apply that is killed at the deadline is an unknown outcome - the held
+   * snapshot and the apply's replay protocol cover it - and one that ran on past it would keep the app down.
+   */
+  private async withinDeadline(run: MoveRun, id: string, limitMs: number): Promise<number> {
+    const m = await this.prisma.appMove.findUnique({ where: { id }, select: { deadlineAt: true } });
+    if (!m?.deadlineAt) return limitMs;
+    const left = m.deadlineAt.getTime() - Date.now();
+    if (left < 60_000) throw new MoveAbort("deadline_exceeded", "TRANSFERRING");
+    return Math.min(limitMs, left);
+  }
+
   private sleep(ms: number): Promise<void> {
     return new Promise((res) => {
       const t = setTimeout(res, ms);
@@ -736,7 +749,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         let r: { exitCode: number; output: string };
         try {
           // a pack starts from an empty staging dir: running it again after a dropped agent is safe
-          r = await this.idempotent(run, id, "TRANSFERRING", [src], () => this.cmd(run, src, buildMovePackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", MOVE_TIMEOUTS.pack(size)));
+          const packLimit = await this.withinDeadline(run, id, MOVE_TIMEOUTS.pack(size));
+          r = await this.idempotent(run, id, "TRANSFERRING", [src], () => this.cmd(run, src, buildMovePackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", packLimit));
         } catch (e) {
           if (e instanceof MoveAbort) throw e;
           throw new MoveAbort(this.offline(e) ? "agent_offline" : "pack_failed", "TRANSFERRING");
@@ -774,6 +788,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       //    ran again in between is stale and is never applied.
       await this.checkpoint(run, id, "TRANSFERRING");
       await this.assertFence(run, id);
+      const applyLimit = await this.withinDeadline(run, id, MOVE_TIMEOUTS.apply(size)); // before anything is sent
       let ap: { exitCode: number; output: string };
       try {
         ap = await this.cmd(
@@ -791,7 +806,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
             ...(vol.archiveOverwritten ? { hold: true } : {}),
           }),
           "backup",
-          MOVE_TIMEOUTS.apply(size),
+          applyLimit,
         );
       } catch (e) {
         // timeout / kill / lost agent: the wipe may have happened with no way to tell. The snapshot of a volume that held an

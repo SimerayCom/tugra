@@ -70,6 +70,8 @@ export interface StoredPlan {
   carryOps?: Record<string, string>;
   /** The ABSOLUTE moment (ISO) the writers' freeze must be over: every command, retry and reconnect of the copy runs inside it. */
   freezeUntil?: string;
+  /** The owner's undo has its own absolute deadline (ISO): set before the undo stops anything, renewed when the owner presses Undo again. */
+  undoUntil?: string;
   /** The owner asked for the undo of a failed move (the runner then runs the full rollback, not the automatic one). */
   ownerRollback?: boolean;
   undo?: UndoState;
@@ -101,6 +103,7 @@ export function parsePlan(v: unknown): StoredPlan {
     ...(typeof o.safetyRemindedAt === "string" ? { safetyRemindedAt: o.safetyRemindedAt } : {}),
     ...(o.carryOps && typeof o.carryOps === "object" ? { carryOps: o.carryOps } : {}),
     ...(typeof o.freezeUntil === "string" ? { freezeUntil: o.freezeUntil } : {}),
+    ...(typeof o.undoUntil === "string" ? { undoUntil: o.undoUntil } : {}),
     ...(Array.isArray(o.rollbackRemaining) ? { rollbackRemaining: parseRemaining(o.rollbackRemaining) } : {}),
     ownerRollback: o.ownerRollback === true,
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),

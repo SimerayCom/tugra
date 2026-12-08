@@ -299,6 +299,7 @@ export class ProjectMovesService {
     if (live) throw conflict("child_move_active", "an app move of this project is still running");
 
     plan.ownerRollback = true;
+    delete plan.undoUntil; // each press of Undo gets a fresh deadline (set by the runner before it stops anything); the stages already done are kept
     const won = await this.prisma.projectMove.updateMany({
       where: { id, phase: "FAILED" },
       data: { phase: "ROLLING_BACK", plan: plan as unknown as Prisma.InputJsonValue, finishedAt: null, ownerId: null, heartbeatAt: null },

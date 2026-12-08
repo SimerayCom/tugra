@@ -114,6 +114,8 @@ export interface CommandRecord {
   kind: string;
   phase: string | undefined;
   appServerId: string | undefined;
+  /** the time limit the command was sent with */
+  timeoutMs?: number;
 }
 
 export interface WorldOptions {
@@ -276,11 +278,11 @@ export class FakeWorld {
     this.agentWs = {
       isOnline: (id: string) => this.online[id] !== false,
       cancelCommand: jest.fn().mockReturnValue(true),
-      sendCommand: async (server: string, script: string, cap: string, _t: number, _c: unknown, onStart?: (id: string) => void) => {
+      sendCommand: async (server: string, script: string, cap: string, timeoutMs: number, _c: unknown, onStart?: (id: string) => void) => {
         if (this.online[server] === false) throw new Error("agent offline");
         onStart?.(`req-${this.commands.length}`);
         const kind = kindOf(script);
-        const rec: CommandRecord = { server, cap, script, kind, phase: this.move.phase, appServerId: this.app.serverId };
+        const rec: CommandRecord = { server, cap, script, kind, phase: this.move.phase, appServerId: this.app.serverId, timeoutMs };
         this.commands.push(rec);
         if (this.recordCrashPoints) this.crashPoints.push({ snap: this.snapshot(), running: { ...this.running }, kind });
         await this.beforeCommand?.(rec);

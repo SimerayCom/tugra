@@ -62,6 +62,8 @@ export class ProjectMoveRunnerService {
   agentWaitMs = 10 * 60_000;
   /** How long the writers may stay frozen in all: ONE absolute deadline (`plan.freezeUntil`) over every command, retry and reconnect of the copy. */
   freezeBudgetMs = 6 * 3600_000;
+  /** The owner's undo has its OWN absolute deadline (`plan.undoUntil`), set before it stops anything and renewed each time the owner presses Undo. */
+  undoBudgetMs = 6 * 3600_000;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -132,7 +134,7 @@ export class ProjectMoveRunnerService {
     await this.carry.carry({
       moveId,
       ...i,
-      ...(plan.freezeUntil ? { deadlineMs: new Date(plan.freezeUntil).getTime() } : {}),
+      ...(this.activeDeadline(plan) !== undefined ? { deadlineMs: this.activeDeadline(plan) } : {}),
       opId: ops[key],
       onApplied: async () => {
         await done();
@@ -173,13 +175,15 @@ export class ProjectMoveRunnerService {
     if (ok) return;
     const target = await this.prisma.database.findUnique({ where: { id: targetId }, select: { serverId: true } });
     if (target?.serverId) await this.hostRestoreQuiet(row, target.serverId, targetId);
-    await this.backups.restoreTo(row.actorId, sourceId, backupId, targetId);
+    // the restore runs under the same absolute deadline as everything else the writers wait for (its own command timer is far longer): at the
+    // deadline it is given up on - the destination is replaced wholesale by the replay, which reconciles first - and the writers are not held for it
+    const until = this.activeDeadline(parsePlan((await this.load(row.id))?.plan)) ?? Infinity;
+    await this.beforeFreezeEnds(until, this.backups.restoreTo(row.actorId, sourceId, backupId, targetId));
   }
 
   /** Wait (bounded) until nothing on the host is still running a command against this database's container. */
   private async hostRestoreQuiet(row: ProjectMove, serverId: string, dbId: string): Promise<void> {
-    const frozenUntil = parsePlan((await this.load(row.id))?.plan).freezeUntil;
-    const until = Math.min(Date.now() + this.agentWaitMs, frozenUntil ? new Date(frozenUntil).getTime() : Infinity);
+    const until = Math.min(Date.now() + this.agentWaitMs, this.activeDeadline(parsePlan((await this.load(row.id))?.plan)) ?? Infinity);
     const script = `if ps -eo args 2>/dev/null | grep -F 'docker exec' | grep -F -- '${dbContainerName({ id: dbId })}' | grep -v grep >/dev/null; then echo TUGRA_VX_RUNNING; exit 1; else echo TUGRA_VX_QUIESCED; fi`;
     for (;;) {
       let quiet = false;
@@ -210,6 +214,18 @@ export class ProjectMoveRunnerService {
   private async stopDatabaseVerified(row: ProjectMove, dbId: string, serverId: string, name: string, plan: StoredPlan, save: () => Promise<unknown>): Promise<void> {
     try {
       await this.databases.stop(row.actorId, dbId, { graceSec: 60 });
+  /** The absolute deadline (epoch ms) of what is running now: the undo's own while the owner is undoing a move, else the forward copy's freeze. */
+  private activeDeadline(plan: StoredPlan): number | undefined {
+    const iso = plan.ownerRollback ? plan.undoUntil : plan.freezeUntil;
+    return iso ? new Date(iso).getTime() : undefined;
+  }
+
+  /** Stop at a stage boundary of an undo whose deadline has passed: the writers are down, the stages are saved, the owner presses Undo again. */
+  private assertUndoTime(plan: StoredPlan): void {
+    const until = plan.ownerRollback && plan.undoUntil ? new Date(plan.undoUntil).getTime() : undefined;
+    if (until !== undefined && Date.now() >= until) throw new StepError("timeout");
+  }
+
       const r = await this.agentWs.sendCommand(serverId, `[ -z "$(docker ps -q --filter 'name=^/${dbContainerName({ id: dbId })}$')" ] && echo TUGRA_VX_QUIESCED`, "database", 60_000);
       if (r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED")) return;
     } catch (e) {
@@ -235,8 +251,7 @@ export class ProjectMoveRunnerService {
     const fresh = await this.load(row.id);
     if (!fresh || !["MOVING", "VERIFYING", "ROLLING_BACK"].includes(fresh.phase)) return false;
     const both = (): boolean => this.agentWs.isOnline(fresh.sourceServerId) && this.agentWs.isOnline(fresh.targetServerId);
-    const frozenUntil = parsePlan(fresh.plan).freezeUntil;
-    const until = Math.min(Date.now() + this.agentWaitMs, frozenUntil ? new Date(frozenUntil).getTime() : Infinity);
+    const until = Math.min(Date.now() + this.agentWaitMs, this.activeDeadline(parsePlan(fresh.plan)) ?? Infinity);
     let waited = false;
     while (!both()) {
       if (!waited) {
@@ -547,7 +562,6 @@ export class ProjectMoveRunnerService {
             throw this.wrap(e, "app_move_failed");
           });
         st.moveId = started.moveId;
-        await this.adoptChild(started.moveId, row.id);
         st.stage = "moving";
         await save();
       }
@@ -925,6 +939,12 @@ export class ProjectMoveRunnerService {
    * Undo a move that ended FAILED after some apps had already moved (the owner asked for it). Order, each step resumable from its stage:
    *  1. every app the move touched is stopped (nothing may write while the data goes back),
    *  2. the links to the database copies come off,
+    // The undo's own deadline is fixed BEFORE anything is stopped (the forward copy's has long passed: inheriting it would stop the writers
+    // and then refuse the first part). Pressing Undo again renews it; the stages already done are kept.
+    if (!plan.undoUntil) {
+      plan.undoUntil = new Date(Date.now() + this.undoBudgetMs).toISOString();
+      await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
+    }
    *  3. each database whose copy an app wrote to is brought back up to date on the source (a backup of the copy restored into the source;
    *     a source that was set aside or stopped early is started and named as before), one whose copy nobody wrote to just comes back,
    *  4. each app that moved goes back with the app move (volumes, domains), one at a time,
@@ -939,6 +959,7 @@ export class ProjectMoveRunnerService {
     if (await this.childMoveActive(row, plan, false)) throw new StepError("rollback_incomplete");
     const undo = (plan.undo ??= { apps: {}, dbs: {} });
     const save = () => this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
+        this.assertUndoTime(plan);
     const fail = (e: unknown): never => {
       if (e instanceof StepError) throw e;
       this.log.warn(`project move undo failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
@@ -957,6 +978,7 @@ export class ProjectMoveRunnerService {
           if (app?.status === "RUNNING") await this.apps.stop(actor, appId);
           u.stage = "stopped";
           await save();
+        this.assertUndoTime(plan);
         }
         if (u.stage === "stopped") {
           const links = await this.prisma.appDatabaseLink.findMany({ where: { appId }, select: { id: true, databaseId: true } });
@@ -1024,6 +1046,7 @@ export class ProjectMoveRunnerService {
           if (st.setAside || st.sourceStopped) {
             await mustRun(sourceId);
             if (st.setAside) await this.databases.rename(actor, sourceId, st.oldName);
+        this.assertUndoTime(plan);
             st.setAside = false;
             st.sourceStopped = false;
           }
@@ -1043,7 +1066,6 @@ export class ProjectMoveRunnerService {
           if (app.serverId === row.targetServerId) {
             const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name });
             u.moveId = started.moveId;
-            await this.adoptChild(started.moveId, row.id);
             u.stage = "moving";
             await save();
           } else {

@@ -1368,16 +1368,25 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
     expect(calls.every((c) => c.deadlineMs === new Date(planOf(t.w).freezeUntil!).getTime())).toBe(true);
   });
 
-  it("every app move the project starts is marked as the project's child (its archive is the project's to keep, announce and purge)", async () => {
+  it("every app move the project starts is created AS the project's child (in the same insert, not marked afterwards)", async () => {
     const t = make();
     await t.svc.run("pm1");
     expect(t.w.appMoves.get("mv-a1")).toMatchObject({ parentId: "pm1" });
     expect(t.w.appMoves.get("mv-a2")).toMatchObject({ parentId: "pm1" });
   });
 
-  it("a mark that cannot be written does not stop the move (the archive then simply follows its own deadline, as before)", async () => {
-    const t = make();
-    t.prisma.appMove.update.mockRejectedValue(new Error("db"));
+  it("the owner's undo creates its moves back as the project's children too", async () => {
+    const t = make({
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1"],
+        dbs: {},
+        apps: { a1: { stage: "redeployed", moveId: "mv-a1", links: [], hadDbNetwork: false, wasRunning: true }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
     await t.svc.run("pm1");
     expect(t.w.move.phase).toBe("COMPLETED");
   });

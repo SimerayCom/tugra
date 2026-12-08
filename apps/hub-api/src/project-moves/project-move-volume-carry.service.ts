@@ -18,6 +18,8 @@ import {
 
 const GIB = 1024 ** 3;
 const PART_BYTES = DEFAULT_PART_BYTES; // under Cloudflare's 100 MB request limit (part-size.ts)
+/** A command that would have less than this left before the deadline is not started. */
+const MIN_COMMAND_MS = 20_000;
 const BUSY_WAIT_MS = 2000;
 const RETRY_BACKOFF_MS = 2000;
 const RETRY_BACKOFF_MAX_MS = 60_000;
@@ -95,6 +97,14 @@ export class ProjectMoveVolumeCarryService {
     return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
   }
 
+  /** A command's time limit, cut to what is left before the writers' freeze deadline (none left: the carry stops before sending anything). */
+  private within(i: CarryInput, limitMs: number): number {
+    if (i.deadlineMs === undefined) return limitMs;
+    const left = i.deadlineMs - Date.now();
+    if (left < MIN_COMMAND_MS) throw new VolumeCarryError("deadline");
+    return Math.min(limitMs, left);
+  }
+
   private static offline(e: unknown): boolean {
     return /offline|disconnect|not connected/i.test(e instanceof Error ? e.message : String(e));
   }
@@ -134,7 +144,7 @@ export class ProjectMoveVolumeCarryService {
 
   private async run(i: CarryInput, state: { applySent: boolean; applied: boolean }): Promise<void> {
     const restoreId = i.opId ? `${i.moveId}_${i.idx}_${i.opId}` : `${i.moveId}_${i.idx}`;
-    const packed = await this.cmd(i.srcServerId, buildMovePackScript({ moveId: i.moveId, idx: i.idx, dockerVolume: i.srcVolume, partBytes: PART_BYTES }), MOVE_TIMEOUTS.pack(TIMEOUT_BYTES));
+    const packed = await this.cmd(i.srcServerId, buildMovePackScript({ moveId: i.moveId, idx: i.idx, dockerVolume: i.srcVolume, partBytes: PART_BYTES }), this.within(i, MOVE_TIMEOUTS.pack(TIMEOUT_BYTES)));
     const pk = packed.exitCode === 0 ? parseMovePacked(packed.output) : null;
     if (!pk) throw new VolumeCarryError("pack_failed");
 
@@ -152,10 +162,13 @@ export class ProjectMoveVolumeCarryService {
     // The apply holds the destination's previous content as a snapshot until it is verified AND the caller has recorded it; the exact
     // parts are checked before the wipe. Once it is sent its outcome is only known from what comes back.
     const script = buildMoveApplyScript({ moveId: i.moveId, idx: i.idx, dockerVolume: i.dstVolume, restoreId, expectedEntries: pk.entries, parts: manifest, hold: true });
+    const limit = this.within(i, MOVE_TIMEOUTS.apply(TIMEOUT_BYTES)); // nothing is sent when no time is left
     state.applySent = true;
     let applied: { exitCode: number; output: string };
     try {
-      applied = await this.agentWs.sendCommand(i.dstServerId, script, "backup", MOVE_TIMEOUTS.apply(TIMEOUT_BYTES));
+      // cut to the time left: an apply killed at the deadline is an unknown outcome that the held snapshot and the replay protocol cover;
+      // one that runs on past it keeps the writers frozen
+      applied = await this.agentWs.sendCommand(i.dstServerId, script, "backup", limit);
     } catch (e) {
       throw new VolumeCarryError(ProjectMoveVolumeCarryService.offline(e) ? "agent_offline" : "apply_unknown");
     }
