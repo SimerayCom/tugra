@@ -18,6 +18,10 @@ interface Opts {
   linkCounts?: Record<string, number>;
   due?: Row[];
   childActive?: boolean;
+  /** An app's own preflight answer beyond the blocker codes (details, warnings, plan). */
+  appResult?: (appId: string) => Row;
+  /** The project-wide server and disk reads (absent: the service never asks). */
+  preflights?: { hostFindings?: jest.Mock; measureVolumes?: jest.Mock };
   /** What the image assessment answers (default: nothing local, never asked). */
   assess?: Array<{ ref: string; state: "present" | "carry" | "unavailable"; sizeBytes: number | null; reason?: string }>;
 }
@@ -32,8 +36,8 @@ function make(o: Opts = {}) {
   ];
   const dbs = o.dbs ?? [{ id: "d1", name: "main", engine: "POSTGRES", serverId: "s1", status: "RUNNING", backupDestinationId: "dest", volumes: null, pitrEnabled: false }];
   const servers: Record<string, Row> = {
-    s1: { id: "s1", teamId: "t1", status: "ONLINE", publicIp: "1.1.1.1" },
-    s2: { id: "s2", teamId: o.targetTeam ?? "t1", status: "ONLINE", publicIp: "2.2.2.2" },
+    s1: { id: "s1", name: "alpha", teamId: "t1", status: "ONLINE", publicIp: "1.1.1.1" },
+    s2: { id: "s2", name: "beta", teamId: o.targetTeam ?? "t1", status: "ONLINE", publicIp: "2.2.2.2" },
   };
   const move: Row | null =
     o.move === undefined ? null : o.move && { id: "pm1", teamId: "t1", projectId: "p1", sourceServerId: "s1", targetServerId: "s2", phase: "COMPLETED", plan: {}, items: [], retainDays: 7, archiveUntil: new Date(), failureReason: null, createdAt: new Date(), finishedAt: null, actorId: "u1", ...o.move };
@@ -75,14 +79,15 @@ function make(o: Opts = {}) {
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void audits.push(a)) };
   const agentWs = { isOnline: jest.fn((id: string) => (id === "s1" ? o.online?.s1 : o.online?.s2) !== false) };
   const appMoves = {
-    preflight: jest.fn(async (_u: string, appId: string) => ({ blockers: (o.preflight?.(appId) ?? []).map((code) => ({ code, message: "" })) })),
+    preflight: jest.fn(async (_u: string, appId: string) => ({ blockers: (o.preflight?.(appId) ?? []).map((code) => ({ code, message: "" })), ...(o.appResult?.(appId) ?? {}) })),
     purgeSource: jest.fn(async () => undefined),
   };
   const databases = { remove: jest.fn(async () => undefined) };
   const runner = { run: jest.fn(async () => undefined) };
   const images = { assess: jest.fn(async () => o.assess ?? []) };
-  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never);
-  return { svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move };
+  const preflights = o.preflights && { hostFindings: o.preflights.hostFindings ?? jest.fn(async () => []), measureVolumes: o.preflights.measureVolumes ?? jest.fn(async () => null) };
+  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never, undefined, preflights as never);
+  return { preflights, svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move };
 }
 
 const PREVIEW = { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never;
@@ -374,5 +379,91 @@ describe("ProjectMovesService.rollback (the owner's undo of a failed move)", () 
     expect((await make({ move: failed() }).svc.get("u1", "pm1")).rollbackAvailable).toBe(true);
     expect((await make({ move: failed({ phase: "COMPLETED" }) }).svc.get("u1", "pm1")).rollbackAvailable).toBe(false);
     expect((await make({ move: failed({ plan: { v: 1, apps: {}, dbs: {}, frozen: [], warnings: [] } }) }).svc.get("u1", "pm1")).rollbackAvailable).toBe(false);
+  });
+});
+
+
+describe("ProjectMovesService.preview: the fit checks of the project", () => {
+  const GiB = 1024 ** 3;
+  const ok = (sizes: Record<string, number | null>, dockerFree = 1000 * GiB) => jest.fn(async () => ({ sizes, targetDockerFreeBytes: dockerFree, targetStagingFreeBytes: dockerFree, sameDevice: false }));
+
+  it("an app's blockers reach the plan with their details (a preview deployment is listed with its pull requests)", async () => {
+    const t = make({
+      dbs: [],
+      preflight: (id) => (id === "a1" ? ["previews_exist"] : []),
+      appResult: (id) => (id === "a1" ? { blockers: [{ code: "previews_exist", message: "", details: { prs: [4, 9], count: 2 } }] } : {}),
+    });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(p.blockers).toEqual([{ code: "app_preflight_failed", ref: "web", codes: ["previews_exist"], items: [{ code: "previews_exist", details: { prs: [4, 9], count: 2 } }] }]);
+  });
+
+  it("row 54: a swarm service of the project is not moved, gets no move preflight and is named in the warnings", async () => {
+    const apps = [
+      { id: "a1", name: "web", serverId: "s1", status: "RUNNING", clusterId: null },
+      { id: "a2", name: "svc", serverId: "s1", status: "RUNNING", clusterId: "cl1" },
+    ];
+    const t = make({ apps, dbs: [] });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(p.items.map((i) => i.name)).toEqual(["web"]);
+    expect(p.warnings).toContainEqual({ code: "swarm_service_not_moved", ref: "svc" });
+    expect(t.appMoves.preflight).toHaveBeenCalledTimes(1);
+  });
+
+  it("what an app's preflight notes (an image built again) is passed on; other warnings stay with the app", async () => {
+    const t = make({ dbs: [], appResult: (id) => (id === "a1" ? { warnings: [{ code: "image_will_be_built", details: { reason: "not_running" } }, { code: "history_splits" }] } : {}) });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(p.warnings).toContainEqual({ code: "app_notice", ref: "web", items: [{ code: "image_will_be_built", details: { reason: "not_running" } }] });
+  });
+
+  it("row 30: the databases' data and the apps' volumes and images are added up against the target's free disk", async () => {
+    const measureVolumes = ok({ tugra_dbv_d1: 40 * GiB }, 60 * GiB);
+    const t = make({
+      preflights: { measureVolumes },
+      appResult: () => ({ plan: { totalBytes: 5 * GiB, image: { mode: "carry", sizeBytes: 5 * GiB } } }),
+    });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(measureVolumes).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), expect.objectContaining({ id: "s2" }), ["tugra_dbv_d1"]);
+    // 40 (db) + 2 x 10 (two apps: volumes + image) = 60 GiB on a 60 GiB disk: short by the margin
+    expect(p.blockers).toEqual([expect.objectContaining({ code: "target_disk_insufficient", ref: "beta", details: expect.objectContaining({ area: "docker", freeBytes: 60 * GiB }) })]);
+    const roomy = make({ preflights: { measureVolumes: ok({ tugra_dbv_d1: 40 * GiB }) }, appResult: () => ({ plan: { totalBytes: 5 * GiB, image: { mode: "carry", sizeBytes: 5 * GiB } } }) });
+    expect((await roomy.svc.preview("u1", PREVIEW)).blockers).toEqual([]);
+  });
+
+  it("a database volume whose size could not be read, or servers that could not be probed, are target_disk_unknown", async () => {
+    const unread = make({ preflights: { measureVolumes: ok({ tugra_dbv_d1: null }) } });
+    expect((await unread.svc.preview("u1", PREVIEW)).blockers).toEqual([{ code: "target_disk_unknown", ref: "beta", details: { items: ["main"] } }]);
+    const failed = make({ preflights: { measureVolumes: jest.fn(async () => null) } });
+    expect((await failed.svc.preview("u1", PREVIEW)).blockers).toEqual([{ code: "target_disk_unknown", ref: "beta", details: { items: ["servers"] } }]);
+  });
+
+  it("the extra volumes of a database and the local images that travel count too", async () => {
+    const db = { id: "d1", name: "main", engine: "POSTGRES", serverId: "s1", status: "RUNNING", backupDestinationId: "dest", volumes: [{ name: "wal", path: "/w" }], pitrEnabled: false, image: LOCAL };
+    const measureVolumes = ok({ tugra_dbv_d1: GiB, tugra_dbv_d1_wal: GiB });
+    const t = make({ dbs: [db], apps: [], preflights: { measureVolumes }, assess: [{ ref: LOCAL, state: "carry", sizeBytes: 3 * GiB }] });
+    await t.svc.preview("u1", PREVIEW);
+    expect(measureVolumes).toHaveBeenCalledWith(expect.anything(), expect.anything(), ["tugra_dbv_d1", "tugra_dbv_d1_wal"]);
+  });
+
+  it("databases need the servers checked once with gpg for their backup; the findings block per server name", async () => {
+    const hostFindings = jest.fn(async () => [{ server: "beta", findings: [{ code: "no_tool", details: { server: "beta", side: "target", tools: ["gpg"] } }] }]);
+    const t = make({ preflights: { hostFindings, measureVolumes: ok({ tugra_dbv_d1: 0 }) } });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(hostFindings).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), expect.objectContaining({ id: "s2" }), ["gpg"]);
+    expect(p.blockers).toEqual([{ code: "host_check_failed", ref: "beta", items: [{ code: "no_tool", details: { server: "beta", side: "target", tools: ["gpg"] } }] }]);
+  });
+
+  it("a project with apps only leaves the host checks to the apps' own preflights", async () => {
+    const hostFindings = jest.fn(async () => []);
+    await make({ dbs: [], preflights: { hostFindings, measureVolumes: ok({}) } }).svc.preview("u1", PREVIEW);
+    expect(hostFindings).not.toHaveBeenCalled();
+  });
+
+  it("an offline agent is left to its own blocker: no server or disk read is made", async () => {
+    const hostFindings = jest.fn(async () => []);
+    const measureVolumes = ok({});
+    const p = await make({ online: { s2: false }, preflights: { hostFindings, measureVolumes } }).svc.preview("u1", PREVIEW);
+    expect(hostFindings).not.toHaveBeenCalled();
+    expect(measureVolumes).not.toHaveBeenCalled();
+    expect(p.blockers.map((b) => b.code)).toContain("agent_offline_target");
   });
 });

@@ -7,9 +7,10 @@ import { TeamAccessService } from "../common/team-access.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AppMovesService } from "../app-moves/app-moves.service";
 import { DatabasesService } from "../databases/databases.service";
-import { dbContainerName, supportsBackup, type DbEngine } from "../databases/database-script";
+import { dbContainerName, dbExtraVolumeName, dbVolumeName, supportsBackup, type DbEngine } from "../databases/database-script";
 import { CryptoService } from "../crypto/crypto.service";
-import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanImage } from "./project-move-plan";
+import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanFinding, type PlanImage, type ProjectDiskInput } from "./project-move-plan";
+import { MovePreflightService } from "../app-moves/move-preflight.service";
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
@@ -18,6 +19,8 @@ import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMov
 const NON_TERMINAL = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
 const CANCELLABLE = ["QUEUED", "PRECHECK", "MOVING"];
 const PREFLIGHT_CONCURRENCY = 3;
+/** What an app's own preflight says that the project preview passes on without it stopping the move. */
+const APP_NOTICE_CODES: readonly string[] = ["running_image_carried", "image_will_be_built", "image_carried", "registry_unverified", "docker_version_skew"];
 
 export interface ProjectMovePreview extends Plan {
   projectName: string;
@@ -45,6 +48,7 @@ export class ProjectMovesService {
     private readonly runner: ProjectMoveRunnerService,
     private readonly images: ImageCarryService,
     @Optional() private readonly crypto?: CryptoService,
+    @Optional() private readonly preflights?: MovePreflightService,
   ) {}
 
   /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
@@ -94,7 +98,7 @@ export class ProjectMovesService {
     const envs = await this.prisma.environment.findMany({ where: { projectId: project.id }, select: { id: true } });
     const envIds = envs.map((e) => e.id);
     const [appRows, dbRows] = await Promise.all([
-      this.prisma.application.findMany({ where: { environmentId: { in: envIds }, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, serverId: true, status: true, image: true, composeFile: true } }),
+      this.prisma.application.findMany({ where: { environmentId: { in: envIds }, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, serverId: true, status: true, image: true, composeFile: true, clusterId: true } }),
       this.prisma.database.findMany({
         where: { environmentId: { in: envIds }, teamId: project.teamId },
         select: { id: true, name: true, engine: true, serverId: true, status: true, backupDestinationId: true, volumes: true, pitrEnabled: true, image: true },
@@ -103,7 +107,7 @@ export class ProjectMovesService {
     const appIds = appRows.map((a) => a.id);
     const dbIds = dbRows.map((d) => d.id);
     const links = await this.prisma.appDatabaseLink.findMany({ where: { OR: [{ appId: { in: appIds } }, { databaseId: { in: dbIds } }] }, select: { appId: true, databaseId: true } });
-    const apps: PlanApp[] = appRows.map((a) => ({ id: a.id, name: a.name, serverId: a.serverId, status: a.status, linkedDbIds: links.filter((l) => l.appId === a.id).map((l) => l.databaseId) }));
+    const apps: PlanApp[] = appRows.map((a) => ({ id: a.id, name: a.name, serverId: a.serverId, status: a.status, clusterId: a.clusterId, linkedDbIds: links.filter((l) => l.appId === a.id).map((l) => l.databaseId) }));
     const dbs: PlanDb[] = dbRows.map((d) => ({
       id: d.id,
       name: d.name,
@@ -123,8 +127,12 @@ export class ProjectMovesService {
     const active = await this.prisma.projectMove.findFirst({ where: { projectId: project.id, phase: { in: NON_TERMINAL } }, select: { id: true } });
     const activeMoves = await this.prisma.appMove.findMany({ where: { appId: { in: appIds }, phase: { notIn: ["COMPLETED", "ROLLED_BACK", "FAILED"] } }, select: { appId: true } });
 
-    const moving = apps.filter((a) => a.serverId === source.serverId);
+    // a swarm service is scheduled by its cluster: it is not moved (the plan says so) and has no move preflight of its own
+    const moving = apps.filter((a) => a.serverId === source.serverId && !a.clusterId);
     const appPreflight: Record<string, string[]> = {};
+    const appFindings: Record<string, PlanFinding[]> = {};
+    const appNotices: Record<string, PlanFinding[]> = {};
+    const appBytes: Record<string, number> = {};
     // Each app's own move preflight (probes both agents; changes nothing), a few at a time.
     for (let i = 0; i < moving.length; i += PREFLIGHT_CONCURRENCY) {
       await Promise.all(
@@ -133,6 +141,10 @@ export class ProjectMovesService {
           try {
             const r = await this.appMoves.preflight(userId, a.id, { targetServerId: target.id, acknowledge: input.acknowledge, probeLink: false });
             appPreflight[a.id] = r.blockers.map((b) => b.code);
+            appFindings[a.id] = r.blockers.map((b) => ({ code: b.code, ...(b.details ? { details: b.details } : {}) }));
+            appNotices[a.id] = (r.warnings ?? []).filter((w) => APP_NOTICE_CODES.includes(w.code)).map((w) => ({ code: w.code, ...(w.details ? { details: w.details } : {}) }));
+            // what this app puts on the target: its volumes and the image that travels with it
+            appBytes[a.id] = (r.plan?.totalBytes ?? 0) + (r.plan?.image?.mode === "carry" ? (r.plan.image.sizeBytes ?? 0) : 0);
           } catch (e) {
             if (e instanceof ForbiddenException) throw e;
             appPreflight[a.id] = ["preflight_unavailable"];
@@ -168,8 +180,11 @@ export class ProjectMovesService {
       backupEngines: new Set(dbs.map((d) => d.engine).filter((e) => supportsBackup(e as DbEngine))),
       activeProjectMove: !!active,
       appPreflight,
+      appFindings,
+      appNotices,
       appsWithActiveMove: new Set(activeMoves.map((m) => m.appId)),
       images,
+      ...(await this.serverAndDiskFacts({ sourceId: source.serverId, target, dbRows, moving, appBytes, images, bothOnline })),
     });
     if (source.several && !plan.blockers.some((b) => b.code === "items_on_several_servers")) plan.blockers.push({ code: "items_on_several_servers" });
     // the apps' own connection strings (not links): every app of the team on the source server, the moving ones and the others
@@ -190,6 +205,59 @@ export class ProjectMovesService {
       }
     }
     return { ...plan, projectName: project.name, targetServerId: target.id };
+  }
+
+  /**
+   * The project-wide checks the apps' own preflights cannot make: the servers' fitness when databases travel (or no app does), and everything
+   * the project puts on the target against the target's free disk. Read-only; a failed read is reported as such, never as "fits".
+   */
+  private async serverAndDiskFacts(c: {
+    sourceId: string | null;
+    target: { id: string; name: string };
+    dbRows: Array<{ id: string; name: string; serverId: string; status: string; volumes: unknown }>;
+    moving: PlanApp[];
+    appBytes: Record<string, number>;
+    images: PlanImage[];
+    bothOnline: boolean;
+  }): Promise<{ hostFindings?: Array<{ server: string; findings: PlanFinding[] }>; disk?: ProjectDiskInput | null }> {
+    if (!this.preflights || !c.sourceId || c.sourceId === c.target.id || !c.bothOnline) return {};
+    const [srcRow, dstRow] = await Promise.all([this.prisma.server.findUnique({ where: { id: c.sourceId } }), this.prisma.server.findUnique({ where: { id: c.target.id } })]);
+    if (!srcRow || !dstRow) return {};
+    const movingDbs = c.dbRows.filter((d) => d.serverId === c.sourceId && d.status !== "NEW");
+    const out: { hostFindings?: Array<{ server: string; findings: PlanFinding[] }>; disk?: ProjectDiskInput | null } = {};
+    // the apps' own preflights already read the servers; a database (or an empty app list) needs the same read once, with `gpg` for its backup
+    if (movingDbs.length || c.moving.length === 0) out.hostFindings = await this.preflights.hostFindings(srcRow, dstRow, movingDbs.length ? ["gpg"] : []);
+
+    const dbVolumes = movingDbs.map((d) => ({
+      db: d,
+      names: [dbVolumeName(d), ...(Array.isArray(d.volumes) ? (d.volumes as Array<{ name?: unknown }>).filter((v) => typeof v?.name === "string").map((v) => dbExtraVolumeName(d, v.name as string)) : [])],
+    }));
+    const names = dbVolumes.flatMap((v) => v.names);
+    const measured = await this.preflights.measureVolumes(srcRow, dstRow, names);
+    const items: number[] = c.moving.map((a) => c.appBytes[a.id] ?? 0);
+    const unsized: string[] = [];
+    if (!measured && (names.length || items.some((n) => n > 0))) {
+      out.disk = { totalBytes: 0, largestBytes: 0, targetDockerFreeBytes: null, targetStagingFreeBytes: null, sameDevice: true, unsizedItems: ["servers"], server: dstRow.name };
+      return out;
+    }
+    if (!measured) return out;
+    for (const v of dbVolumes) {
+      const sizes = v.names.map((n) => measured.sizes[n]);
+      if (sizes.some((n) => n == null)) unsized.push(v.db.name);
+      items.push(sizes.reduce<number>((a, n) => a + (n ?? 0), 0));
+    }
+    // a local image that travels with the move (not counted by an app's own preflight): its size, or unknown
+    for (const img of c.images) if (img.state === "carry") (img.sizeBytes == null ? unsized.push(img.itemName) : items.push(img.sizeBytes));
+    out.disk = {
+      totalBytes: items.reduce((a, n) => a + n, 0),
+      largestBytes: Math.max(0, ...items),
+      targetDockerFreeBytes: measured.targetDockerFreeBytes,
+      targetStagingFreeBytes: measured.targetStagingFreeBytes,
+      sameDevice: measured.sameDevice,
+      unsizedItems: unsized,
+      server: dstRow.name,
+    };
+    return out;
   }
 
   // ───────────────────────────── start ─────────────────────────────
