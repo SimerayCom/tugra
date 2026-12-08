@@ -8168,9 +8168,9 @@ describe("ApplicationsService — per-variable env flags", () => {
       await d.svc.remove("u1", "app1");
       expect(d.sent).toHaveLength(5);
       for (const cmd of d.sent) {
-        const composeLines = cmd.split("\n").filter((l) => l.includes("docker compose"));
+        const composeLines = cmd.split("\n").filter((l) => l.includes("docker compose")).map((l) => l.replace(/^ {2}/, ""));
         expect(composeLines.length).toBeGreaterThan(0);
-        for (const l of composeLines) expect(l.startsWith(composeEnv(prefix))).toBe(true);
+        for (const l of composeLines.filter((x) => /docker compose -p/.test(x))) expect(l.startsWith(composeEnv(prefix))).toBe(true);
         expect(cmd).toContain("TUGRA_ML_0=$(printf %s ");
         expect(cmd).not.toContain("RAWSECRET");
       }

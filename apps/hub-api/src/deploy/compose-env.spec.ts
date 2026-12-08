@@ -249,7 +249,7 @@ describe("no compose invocation escapes the wrapper", () => {
               if (!/docker compose|docker-compose /.test(l) || /composeEnv/.test(l)) return;
               const t = l.trim();
               // comments, doc blocks, message text and file names are not invocations
-              if (/^(\/\/|\*|\/\*)/.test(t) || /echo|message:|reason|return "docker compose|->|could not render|\.ya?ml|docker-compose-plugin|run: docker compose up/.test(t)) return;
+              if (/^(\/\/|\*|\/\*)/.test(t) || /echo|message:|reason|return "docker compose|->|could not render|\.ya?ml|docker-compose-plugin|run: docker compose up|exec docker compose --env-file/.test(t)) return; // (the adopt helper's own `exec docker compose` runs inside a container that only sees what `docker run` gives it)
               offenders.push(`${p.slice(root.length + 1)}:${i + 1}: ${t.slice(0, 120)}`);
             });
         }
