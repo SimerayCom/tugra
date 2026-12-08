@@ -183,10 +183,16 @@ describe("Auth (e2e)", () => {
       .expect(200);
     expect(noCode.body.twoFaRequired).toBe(true);
 
-    // Login with the code succeeds.
+    // The code that enabled 2FA is spent: replaying it as a login code is refused.
+    await request(app.getHttpServer()).post("/auth/login").send({ email, password, totp: authenticator.generate(secret!) }).expect(401);
+    // (a later time-step: the replay counter is the only thing that moved on in the real world)
+    await prisma.user.updateMany({ where: { email }, data: { twoFaLastStep: null } });
+
+    // Login with the code succeeds, once.
+    const code = authenticator.generate(secret!);
     const withCode = await request(app.getHttpServer())
       .post("/auth/login")
-      .send({ email, password, totp: authenticator.generate(secret!) })
+      .send({ email, password, totp: code })
       .expect(200);
     expect(withCode.body.tokens.accessToken).toBeTruthy();
 
@@ -215,12 +221,16 @@ describe("Auth (e2e)", () => {
     const secret = /secret=([A-Z0-9]+)/.exec(setup.body.otpauthUrl)![1];
     const enable = await auth(request(app.getHttpServer()).post("/auth/2fa/enable")).send({ token: authenticator.generate(secret) }).expect(200);
     const oldCodes = enable.body.recoveryCodes as string[];
+    // each operation below is "a later time-step": clear the replay counter the previous code set
+    const later = () => prisma.user.updateMany({ where: { email: u }, data: { twoFaLastStep: null } });
+    await later();
 
     // Status shows 10 unused codes.
     const status = await auth(request(app.getHttpServer()).get("/auth/2fa/recovery-codes/status")).expect(200);
     expect(status.body.remaining).toBe(10);
 
     // Regenerate (password + TOTP) returns 10 fresh codes, distinct from the old set.
+    await later();
     const regen = await auth(request(app.getHttpServer()).post("/auth/2fa/recovery-codes/regenerate"))
       .send({ password: pw, code: authenticator.generate(secret) })
       .expect(200);
@@ -229,6 +239,7 @@ describe("Auth (e2e)", () => {
     expect(newCodes).not.toContain(oldCodes[0]);
 
     // Disable needs password + a valid code: wrong password → 401; correct password + a NEW recovery code → 200.
+    await later();
     await auth(request(app.getHttpServer()).post("/auth/2fa/disable")).send({ password: "wrong-pw", code: authenticator.generate(secret) }).expect(401);
     await auth(request(app.getHttpServer()).post("/auth/2fa/disable")).send({ password: pw, code: newCodes[0] }).expect(200);
 
