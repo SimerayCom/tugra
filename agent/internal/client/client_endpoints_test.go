@@ -506,8 +506,10 @@ func TestSignedUpdateMovesAgentKeepsFallbackSurvivesRestart(t *testing.T) {
 	mgr, _ := endpoints.Open(path, boot, true)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go Supervise(ctx, config.Config{}, keys.New(), st, mgr)
+	stopped := make(chan struct{})
+	go func() { Supervise(ctx, config.Config{}, keys.New(), st, mgr); close(stopped) }()
+	// Stop the agent and let its last state-file write land BEFORE the temp directory is removed.
+	t.Cleanup(func() { cancel(); <-stopped; mgr.Quiesce(5 * time.Second) })
 
 	// 1) connects to the old address (bootstrap), is told about the new primary...
 	if s := oldHub.nextState(t); s.Active != oldHub.url {
@@ -644,8 +646,9 @@ func TestEndpointSwitchWaitsForTheAckToBeWritten(t *testing.T) {
 	st, _ := pinnedStore(t, k, true)
 	mgr, _ := endpoints.Open(filepath.Join(t.TempDir(), "endpoints.json"), endpoints.Endpoint{URL: oldHub.url}, true)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go Supervise(ctx, config.Config{}, keys.New(), st, mgr)
+	stopped := make(chan struct{})
+	go func() { Supervise(ctx, config.Config{}, keys.New(), st, mgr); close(stopped) }()
+	t.Cleanup(func() { cancel(); <-stopped; mgr.Quiesce(5 * time.Second) })
 
 	if s := oldHub.nextState(t); s.Active != oldHub.url {
 		t.Fatalf("first session must be on the bootstrap address: %+v", s)

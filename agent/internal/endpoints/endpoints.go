@@ -235,6 +235,19 @@ func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 	}
 }
 
+// Quiesce waits (up to timeout) for the persistence worker to finish whatever it is writing, and reports whether it did. A
+// shutdown, or a test that is about to remove the state directory, calls it so no write lands after that point.
+func (m *Manager) Quiesce(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for m.saving.Load() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return true
+}
+
 // Pending returns the outcome channel of the save Apply stopped waiting for (nil when there is none). The result — committed
 // and published, or failed — arrives exactly once.
 func (m *Manager) Pending() <-chan SaveResult {
