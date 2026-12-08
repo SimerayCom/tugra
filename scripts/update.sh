@@ -142,6 +142,8 @@ TUGRA_SNAPSHOT_DRY="$DRY"
 . "$SCRIPT_DIR/lib/hostfiles.sh"
 # shellcheck source=lib/images.sh
 . "$SCRIPT_DIR/lib/images.sh"
+# shellcheck source=lib/stacklock.sh
+if [ -f "$SCRIPT_DIR/lib/stacklock.sh" ]; then . "$SCRIPT_DIR/lib/stacklock.sh"; fi
 # shellcheck source=lib/paneldomain.sh
 # (guarded: a checkout mid-way through a host-files apply may briefly carry the new update.sh without the new lib)
 if [ -f "$SCRIPT_DIR/lib/paneldomain.sh" ]; then . "$SCRIPT_DIR/lib/paneldomain.sh"; fi
@@ -467,17 +469,46 @@ refresh_updater_self() {
     log "warning: the updater image $want is not pulled yet; leaving the updater as it is (the next update or start retries)"
     return 0
   fi
-  docker rm -f tugra-updater-refresh >/dev/null 2>&1 || true
+  # Never remove a helper that is still working (it may be mid-recreate); an exited one of ours is cleaned up.
+  local hstate
+  hstate="$(docker inspect --type container -f '{{.State.Running}}' tugra-updater-refresh 2>/dev/null || true)"
+  if [ "$hstate" = "true" ]; then
+    log "a refresh helper is still running — not starting another (the next update or start retries)"
+    return 0
+  fi
+  if [ -n "$hstate" ]; then docker rm -f tugra-updater-refresh >/dev/null 2>&1 || true; fi
+  # The helper takes the host stack lock itself once this process hands it over (below), recreates the updater under it
+  # and releases it; it runs from the checkout's copy of the helper library when there is one.
+  local lockdir hlib held_here=0
+  hlib=""
+  if declare -F stacklock_acquire >/dev/null 2>&1 && [ -f "$REPO_DIR/scripts/lib/stacklock.sh" ]; then
+    hlib="$src/scripts/lib/stacklock.sh"
+    lockdir="$(stacklock_path "$REPO_DIR")"
+    # Inside an update the lock is already ours; the start-up catch-up takes it for this refresh (and leaves it alone when busy).
+    if [ "$(stacklock_owner "$lockdir")" != "$(stacklock_self)" ]; then
+      if ! stacklock_acquire "$lockdir" "$(stacklock_self)" refresh 0; then
+        log "another update or refresh holds the stack lock — not starting the updater refresh now (the next update or start retries)"
+        return 0
+      fi
+      held_here=1
+    fi
+  fi
   if docker run -d --rm --name tugra-updater-refresh \
-      -v /var/run/docker.sock:/var/run/docker.sock -v "$src:$src" -w "$src" --entrypoint sh "$image" \
-      -c 'sleep 5 && exec docker compose --profile updater --project-directory "$1/deploy" --env-file "$1/.env" -f "$1/deploy/docker-compose.yml" up -d --no-deps tugra-updater' \
-      sh "$src" >/dev/null 2>&1; then
+      --label io.tugra.refresh=1 --label "io.tugra.project=${COMPOSE_PROJECT_NAME:-tugra}" --label "io.tugra.attempt=update-$(date +%s)" \
+      -v /var/run/docker.sock:/var/run/docker.sock -v "$src:$src" -w "$src" --entrypoint bash "$image" \
+      -c 'sleep 5; if [ -n "$2" ] && [ -f "$2" ]; then . "$2"; stacklock_wait_owner "$3" tugra-updater-refresh 60 || exit 3; trap "stacklock_release \"$3\" tugra-updater-refresh" EXIT; fi; docker compose --profile updater --project-directory "$1/deploy" --env-file "$1/.env" -f "$1/deploy/docker-compose.yml" up -d --no-deps tugra-updater' \
+      sh "$src" "$hlib" "$src/backups/.tugra-stack.lock" >/dev/null 2>&1; then
     UPDATER_REFRESH_SCHEDULED=1
+    # Hand the host lock to the helper: from here on it holds the stack until its recreate is over.
+    if [ -n "$hlib" ] && [ "$(stacklock_owner "$lockdir")" = "$(stacklock_self)" ]; then
+      stacklock_handoff "$lockdir" "$(stacklock_self)" tugra-updater-refresh && STACKLOCK_HANDED=1
+    fi
     # Record the attempt now, whichever path scheduled it: a script-reload exec right after an update re-runs the
     # start-up catch-up while this helper is still pending, and it must see this refresh as already under way.
     if [ -n "$want" ]; then redis SET "$UPDATER_REFRESH_KEY" "$want" >/dev/null 2>&1 || true; fi
     log "updater refresh scheduled (the sidecar restarts in a few seconds)"
   else
+    if [ "$held_here" -eq 1 ]; then stacklock_release "$lockdir" "$(stacklock_self)" || true; fi
     log "warning: could not start the updater refresh helper; the updater will be refreshed on the next installer run"
   fi
 }
@@ -886,7 +917,23 @@ handle_job() {
   host="$(job_field "$job" hostFilesDigest)"
   agentAmd64="$(job_field "$job" agentAmd64Digest)"
   agentArm64="$(job_field "$job" agentArm64Digest)"
+  # One host-wide lock for everything that recreates the stack's services: this update (and its rollback), and the
+  # detached helper that refreshes the updater/agent (lib/stacklock.sh). A refresh that is still running makes the
+  # update wait a while, then fail with a cause; the lock is handed to the updater's own refresh helper when it starts one.
+  local locked=0 rc
+  if [ "$DRY" -ne 1 ] && declare -F stacklock_acquire >/dev/null 2>&1; then
+    STACKLOCK_HANDED=0
+    if ! stacklock_acquire "$(stacklock_path "$REPO_DIR")" "$(stacklock_self)" update "${STACKLOCK_WAIT:-180}"; then
+      log "another update or refresh holds the stack lock ($(stacklock_owner "$(stacklock_path "$REPO_DIR")")) — not starting this update"
+      fail_update "$target" "another refresh or update is still running on this host; try again in a few minutes"
+      return 0
+    fi
+    locked=1
+  fi
   do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
+  rc=$?
+  if [ "$locked" -eq 1 ] && [ "${STACKLOCK_HANDED:-0}" -ne 1 ]; then stacklock_release "$(stacklock_path "$REPO_DIR")" "$(stacklock_self)" || true; fi
+  return "$rc"
 }
 
 # One-shot prune for a stack that already runs <version>. prune_select treats "previous == current" as "keep the newest
@@ -943,6 +990,8 @@ catch_up_updater() {
   # be started (or never fires) carry on with the old updater.
   if [ "$UPDATER_REFRESH_SCHEDULED" -eq 1 ]; then sleep "$UPDATER_REFRESH_WAIT"; fi
 }
+# A lock this very container still holds belongs to a process that died with the previous run of this script: let it go.
+if declare -F stacklock_release >/dev/null 2>&1 && [ "$DRY" -ne 1 ]; then stacklock_release "$(stacklock_path "$REPO_DIR")" "$(stacklock_self)" || true; fi
 catch_up_updater
 
 # Start-up check for a half-finished update (.env names a release newer than the one the containers run): left by a crash,

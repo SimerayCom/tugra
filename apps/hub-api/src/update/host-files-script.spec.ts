@@ -19,6 +19,7 @@ const REAL_SNAPSHOT = readFileSync(join(SCRIPTS, "lib", "snapshot.sh"), "utf8");
 const REAL_HOSTFILES = readFileSync(join(SCRIPTS, "lib", "hostfiles.sh"), "utf8");
 const REAL_IMAGES = readFileSync(join(SCRIPTS, "lib", "images.sh"), "utf8");
 const REAL_CHECKOUT = readFileSync(join(SCRIPTS, "lib", "checkout.sh"), "utf8");
+const REAL_STACKLOCK = readFileSync(join(SCRIPTS, "lib", "stacklock.sh"), "utf8");
 const BASH = execFileSync("sh", ["-c", "command -v bash"]).toString().trim();
 
 const BASE_URL = "https://example.test/tugra";
@@ -80,6 +81,7 @@ function makeRig(extraEnv: string[] = []): Rig {
   writeFileSync(join(repo, "scripts", "lib", "hostfiles.sh"), REAL_HOSTFILES, { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "lib", "images.sh"), REAL_IMAGES, { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "lib", "checkout.sh"), REAL_CHECKOUT, { mode: 0o755 });
+  writeFileSync(join(repo, "scripts", "lib", "stacklock.sh"), REAL_STACKLOCK, { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "install.sh"), OLD_INSTALL, { mode: 0o755 });
   writeFileSync(join(repo, "deploy", "docker-compose.yml"), OLD_COMPOSE);
   const { priv, publicKeyB64 } = keypair();
@@ -97,6 +99,7 @@ echo "docker $*" >> "$SHIM_LOG"
 case "$1" in
   inspect)
     case "$*" in
+      *State.Running*) for n in $SHIM_ALIVE; do [ "\${@: -1}" = "$n" ] && { echo true; exit 0; }; done; echo "Error: No such object: \${@: -1}" >&2; exit 1 ;;
       *Mounts*) echo "/host/checkout"; exit 0 ;;
       *Config.Image*) echo "\${SHIM_UPDATER_HAVE:-ghcr.io/simeraycom/tugra-updater:0.2.0}"; exit 0 ;;
       *"{{.Image}}"*) echo "\$SHIM_UPDATER_RUNNING_ID"; exit 0 ;;
@@ -133,6 +136,7 @@ case "$1" in
         fi
         exit 0 ;;
       *" pull hub-api web"*)
+        [ -n "$SHIM_LOCKDIR" ] && [ -f "$SHIM_LOCKDIR/owner" ] && cp "$SHIM_LOCKDIR/owner" "$SHIM_STATE.during"
         [ -n "$SHIM_WIPE_BACKUPS" ] && rm -rf "$SHIM_WIPE_BACKUPS"/host-files-*
         [ -n "$SHIM_PULL_FAIL" ] && exit 1; exit 0 ;;
       *" up -d --no-deps hub-api web"*)
@@ -208,11 +212,12 @@ function changedFiles(): Record<string, string> {
     "scripts/lib/hostfiles.sh": REAL_HOSTFILES,
     "scripts/lib/images.sh": REAL_IMAGES,
     "scripts/lib/checkout.sh": REAL_CHECKOUT,
+    "scripts/lib/stacklock.sh": REAL_STACKLOCK,
   };
 }
 function unchangedFiles(rig: Rig): Record<string, string> {
   const read = (p: string) => readFileSync(join(rig.repo, p), "utf8");
-  return Object.fromEntries(["deploy/docker-compose.yml", "scripts/install.sh", "scripts/update.sh", "scripts/lib/snapshot.sh", "scripts/lib/hostfiles.sh", "scripts/lib/images.sh", "scripts/lib/checkout.sh"].map((p) => [p, read(p)]));
+  return Object.fromEntries(["deploy/docker-compose.yml", "scripts/install.sh", "scripts/update.sh", "scripts/lib/snapshot.sh", "scripts/lib/hostfiles.sh", "scripts/lib/images.sh", "scripts/lib/checkout.sh", "scripts/lib/stacklock.sh"].map((p) => [p, read(p)]));
 }
 
 function run(rig: Rig, job: Record<string, string>, env: Record<string, string> = {}, extraArgs: string[] = ["--watch"]) {
@@ -417,7 +422,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
       expect(finalStatus(log)).toContain('"phase":"done"');
       expect(log).toContain("SET instance:update:updater-refreshed ghcr.io/simeraycom/tugra-updater:0.2.0"); // the post-update schedule records itself
       expect(runs(log)).toHaveLength(1);
-      expect(log.split("\n").filter((l) => l.startsWith("docker rm -f tugra-updater-refresh"))).toHaveLength(1); // the pending helper is not killed and redone
+      expect(log.split("\n").filter((l) => l.startsWith("docker rm -f tugra-updater-refresh"))).toHaveLength(0); // a pending helper is never killed and redone (nor force-removed by name at all)
     });
 
     it("is attempted once per expected image: a marker for it means no second restart", () => {
@@ -804,6 +809,77 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
     for (const l of upLines) expect(l).toMatch(/--no-deps (hub-api web|agent|tugra-updater)\b/);
     expect(upLines.filter((l) => /tugra-updater/.test(l)).length).toBe(1); // inside the helper's `docker run -c '…'`
     expect(REAL_UPDATE).toContain("docker run -d --rm --name tugra-updater-refresh");
+  });
+});
+
+suite("update.sh and the host stack lock (lib/stacklock.sh)", () => {
+  const lockDir = (rig: Rig) => join(rig.repo, "backups", ".tugra-stack.lock");
+  const seedLock = (rig: Rig, owner: string) => {
+    mkdirSync(lockDir(rig), { recursive: true });
+    writeFileSync(join(lockDir(rig), "owner"), `${owner} ${Math.floor(Date.now() / 1000)} refresh\n`);
+  };
+  const ownerOf = (rig: Rig) => (existsSync(join(lockDir(rig), "owner")) ? readFileSync(join(lockDir(rig), "owner"), "utf8").split(" ")[0] : "");
+
+  it("an update takes the lock for the whole job and releases it at the end", () => {
+    const rig = makeRig();
+    const digest = publish(rig, "0.2.0", unchangedFiles(rig));
+    const during = join(rig.dir, "state.during");
+    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { SHIM_LOCKDIR: lockDir(rig) });
+    expect(finalStatus(log)).toContain('"phase":"done"');
+    expect(existsSync(during)).toBe(true); // the lock existed while the images were being pulled
+    expect(readFileSync(during, "utf8")).toMatch(/ update\n$/);
+    expect(existsSync(lockDir(rig))).toBe(false);
+  });
+
+  it("a REFRESH HELPER that is still working blocks a new update: it fails with a cause and pulls/recreates nothing, the helper keeps its lock", () => {
+    const rig = makeRig();
+    seedLock(rig, "tugra-updater-refresh-abc");
+    const { log } = run(rig, { targetVersion: "0.2.0" }, { SHIM_ALIVE: "tugra-updater-refresh-abc", STACKLOCK_WAIT: "1" });
+    expect(finalStatus(log)).toContain('"phase":"failed"');
+    expect(finalStatus(log)).toContain("another refresh or update is still running");
+    expect(log).not.toContain(" pull hub-api web");
+    expect(log).not.toContain("up -d --no-deps hub-api web");
+    expect(ownerOf(rig)).toBe("tugra-updater-refresh-abc");
+  });
+
+  it("a lock whose holder is gone does not block: the update takes it over and finishes", () => {
+    const rig = makeRig();
+    seedLock(rig, "vanished-helper");
+    const digest = publish(rig, "0.2.0", unchangedFiles(rig));
+    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { SHIM_ALIVE: "", STACKLOCK_WAIT: "2" });
+    expect(finalStatus(log)).toContain('"phase":"done"');
+    expect(existsSync(lockDir(rig))).toBe(false);
+  });
+
+  it("a failed update releases the lock too (nothing is left holding the stack)", () => {
+    const rig = makeRig();
+    const { log } = run(rig, { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1" });
+    expect(finalStatus(log)).toContain('"phase":"failed"');
+    expect(existsSync(lockDir(rig))).toBe(false);
+  });
+
+  it("the updater's own refresh helper is LABELLED, takes the lock over (handoff) and the update does NOT release it", () => {
+    const rig = makeRig();
+    const digest = publish(rig, "0.2.0", changedFiles());
+    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest });
+    expect(finalStatus(log)).toContain('"phase":"done"');
+    const helper = log.split("\n").find((l) => l.startsWith("docker run -d --rm --name tugra-updater-refresh")) as string;
+    expect(helper).toContain("--label io.tugra.refresh=1");
+    expect(helper).toContain("--label io.tugra.project=tugra");
+    expect(helper).toMatch(/--label io\.tugra\.attempt=update-\d+/);
+    expect(helper).toContain("stacklock_wait_owner");
+    expect(helper).toContain("up -d --no-deps tugra-updater");
+    expect(ownerOf(rig)).toBe("tugra-updater-refresh"); // handed to the helper, which releases it when its recreate ends
+  });
+
+  it("a helper that is still running is never removed or replaced: the new refresh simply does not start", () => {
+    const rig = makeRig();
+    const digest = publish(rig, "0.2.0", changedFiles());
+    const { log, out } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { SHIM_ALIVE: "tugra-updater-refresh" });
+    expect(finalStatus(log)).toContain('"phase":"done"');
+    expect(out).toContain("a refresh helper is still running");
+    expect(log.split("\n").filter((l) => l.startsWith("docker rm"))).toHaveLength(0);
+    expect(log.split("\n").filter((l) => l.startsWith("docker run -d"))).toHaveLength(0);
   });
 });
 
