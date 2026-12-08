@@ -43279,6 +43279,8 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
                     };
                     /** @default false */
                     probeLink?: boolean;
@@ -43431,6 +43433,8 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
                     };
                     /** @default false */
                     repointDns?: boolean;
@@ -56224,6 +56228,8 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
                     };
                 };
             };
@@ -56311,6 +56317,8 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
                     };
                     /** @default false */
                     repointDns?: boolean;
