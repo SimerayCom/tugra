@@ -1,3 +1,4 @@
+import { BuildFailedError } from "../deploy/build-failed.error";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -151,7 +152,7 @@ export class SwarmDeployService {
         opts.onChunk,
       );
       buildLog = br.output;
-      if (br.exitCode !== 0) throw new Error(`image build failed\n${br.output}`);
+      if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed");
       ref = spec.registryPush.tag;
       auth = spec.registryPush.auth;
       registryRef = spec.registryPush.tag;

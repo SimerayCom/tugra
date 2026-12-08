@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
-import { FAILURE_REASONS, isMarkNonce, type FailureReason } from "../deploy/build-cap";
+import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
 
 /** A live build-log event for a deployment. */
 export type DeployLogEvent =
@@ -38,10 +38,12 @@ export interface DeployBuildMarks {
   imageBytes: number | null;
   /** Why the build failed, when the host said so (`TUGRA_FAILURE=<reason>`, a known reason only). */
   failureReason?: FailureReason | null;
+  /** What the host observed during a failed build without proving it is why it failed (same nonce rule). */
+  failureEvidence?: FailureEvidence | null;
 }
 
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
-const FAILURE_RE = /^TUGRA_FAILURE=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
+const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
 const TAIL_MAX = 256;
 
 /**
@@ -84,7 +86,10 @@ export class DeployLogHub {
       const clean = line.replace(/\r$/, "");
       const f = FAILURE_RE.exec(clean);
       if (f) {
-        if (s.nonce !== null && f[2] === s.nonce && (FAILURE_REASONS as readonly string[]).includes(f[1])) s.marks.failureReason = f[1] as FailureReason;
+        if (s.nonce !== null && f[3] === s.nonce) {
+          if (f[1] === "FAILURE" && (FAILURE_REASONS as readonly string[]).includes(f[2])) s.marks.failureReason = f[2] as FailureReason;
+          if (f[1] === "EVIDENCE" && (FAILURE_EVIDENCE as readonly string[]).includes(f[2])) s.marks.failureEvidence = f[2] as FailureEvidence;
+        }
         continue;
       }
       const m = MARK_RE.exec(clean);

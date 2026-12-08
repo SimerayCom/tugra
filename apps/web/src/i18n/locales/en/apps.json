@@ -1077,6 +1077,7 @@
   "depNote_recovering": "The hub lost its connection to the agent during this deploy. The deploy keeps running on the server and is picked back up automatically when the agent reconnects.",
   "depNote_auto_rollback": "The new version failed its health check, so the previous version was kept (or restored). The app is still serving the old version.",
   "depFail_build_oom": "The build ran out of memory and was stopped. Move the build to a build server or free memory on this server, then deploy again.",
+  "depEvidence_oom_kill": "A process was killed for memory during this build. That may be why it failed, but the build itself did not report it. If it keeps failing, move the build to a build server or free memory on this server.",
   "depNote_cancelled": "This deploy was cancelled before it finished. Check the app's status for the version currently serving.",
   "depLiveFollowing": "Live — following the build on the agent",
   "depLiveTruncated": "The live buffer keeps the last 64 KiB; the full log is saved when the deploy finishes.",

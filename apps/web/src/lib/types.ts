@@ -2457,6 +2457,8 @@ export interface Deployment {
   buildPeakBytes?: number | null;
   /** Why a FAILED deploy failed, when the hub knows (`build_oom`: the build was killed for memory). */
   failureReason?: string | null;
+  /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`). */
+  failureEvidence?: string | null;
   /** Rollout state the deploy script reported (healthy | converged | rolled_back | rollback_failed | failed), hub-parsed. */
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */

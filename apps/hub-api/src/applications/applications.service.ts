@@ -175,7 +175,8 @@ import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loa
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
 import { deployInputFingerprint, liveDeploymentOf } from "../deploy/input-fingerprint";
-import { isMarkNonce, parseBuildPeak, parseFailureReason, parseImageBytes, withFailureNote, type FailureReason } from "../deploy/build-cap";
+import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
+import { BuildFailedError } from "../deploy/build-failed.error";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -2035,15 +2036,16 @@ export class ApplicationsService {
   /** The command that builds the app's image on the TARGET without starting it (run before the source is stopped; the
    *  app row still names the source). Same spec as a real deploy's build (env, build args and secrets, git credentials) at
    *  the pinned commit, tagged `tugra_<id>:mv<moveId>`, never pushed. The later move deploy retags it. */
-  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId)): Promise<{ script: string; timeoutMs: number }> {
+  async moveBuildScript(app: Application, moveId: string, pin: MovePin, version: string = movePrebuildVersion(moveId)): Promise<{ script: string; timeoutMs: number; nonce: string }> {
     if (!movePrebuildEligible(app)) throw new BadRequestException("this app is not built on its deploy server");
     const spec = this.toSpec(app);
+    spec.markNonce = randomBytes(16).toString("hex"); // every build invocation, a retry of a move's prebuild included, has its own markers and cgroup
     spec.gitCommit = pin.sha;
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
-    return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app) };
+    return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app), nonce: spec.markNonce };
   }
 
   /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a
@@ -2187,7 +2189,7 @@ export class ApplicationsService {
     const log = (line: string) => this.deployLogs.push(app.id, `TUGRA: ${line}\n`);
     log("building on the build server; the image is carried to this server afterwards");
     const br = await this.agentWs.sendCommand(buildServerId, buildBuildOnlyScript(spec, carryVersion, noCache), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk));
-    if (br.exitCode !== 0) throw new Error(`image build failed on the build server\n${br.output}`);
+    if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
     const commit = app.source === "GIT" ? parseCommit(br.output) : null;
     let ref: string | null = null;
     try {
@@ -2238,9 +2240,11 @@ export class ApplicationsService {
    * Why a deploy failed, when its output says so (`TUGRA_FAILURE=`): from the live stream (the agent's own result keeps only the head of
    * a long build's output), else from the output. null for a deploy that did not fail.
    */
-  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined): FailureReason | null {
-    if (ok || !isMarkNonce(nonce)) return null;
-    return this.deployLogs.marks?.(appId)?.failureReason ?? parseFailureReason(output, nonce);
+  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined): FailureInfo {
+    if (ok || !isMarkNonce(nonce)) return { reason: null, evidence: null };
+    const live = this.deployLogs.marks?.(appId);
+    const parsed = parseFailureInfo(output, nonce);
+    return { reason: live?.failureReason ?? parsed.reason, evidence: live?.failureEvidence ?? parsed.evidence };
   }
 
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
@@ -2664,7 +2668,8 @@ export class ApplicationsService {
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
             logs: withFailureNote(sd.output.slice(0, 65536), swarmFailure, markNonce),
             exitCode: sd.exitCode,
-            failureReason: swarmFailure,
+            failureReason: swarmFailure.reason,
+            failureEvidence: swarmFailure.reason ? null : swarmFailure.evidence,
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
             registryImage: ok ? sd.registryRef : null,
             imageDigest: ok ? sd.digest : null,
@@ -2721,7 +2726,7 @@ export class ApplicationsService {
         );
         buildLog = br.output;
         // Surface the real build error in the persisted record, not just a generic message.
-        if (br.exitCode !== 0) throw new Error(`image build failed on the build server\n${br.output}`);
+        if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
         // The deploy server only pulls (no clone there), so hand it the built SHA for the runtime SOURCE_COMMIT env.
         const bc = app.source === "GIT" ? parseCommit(br.output) : null; // marker is hex-validated; gated on GIT so output can't forge one
         if (bc) spec.sourceCommit = bc.sha;
@@ -2898,7 +2903,8 @@ export class ApplicationsService {
           // Prepend the build-server phase output so the persisted record has the full log.
           logs: withFailureNote(combinedOutput.slice(0, 65536), failure, markNonce),
           exitCode: code,
-          failureReason: failure,
+          failureReason: failure.reason,
+          failureEvidence: failure.reason ? null : failure.evidence,
           // Compose stacks are multi-image → no single rollback tag; a rolled-back
           // deploy's image never went live → no rollback tag either.
           imageTag: ok && !isCompose ? runTag(app, dep.id) : null,
@@ -3006,7 +3012,9 @@ export class ApplicationsService {
           data: {
             status: "FAILED",
             logs: withFailureNote(e instanceof Error ? e.message : "failed", failure, markNonce),
-            failureReason: failure,
+            failureReason: failure.reason,
+            failureEvidence: failure.reason ? null : failure.evidence,
+            ...(e instanceof BuildFailedError ? { exitCode: e.exitCode } : {}),
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
@@ -3054,7 +3062,8 @@ export class ApplicationsService {
       return;
     }
     // A build-server deploy's commit marker + build log live in the build phase (buildLogHead), as on the live path.
-    const output = (plan.buildLogHead ? `${plan.buildLogHead}\n${result.output}` : result.output).slice(0, 65536);
+    const fullOutput = plan.buildLogHead ? `${plan.buildLogHead}\n${result.output}` : result.output;
+    const output = fullOutput.slice(0, 65536);
     this.cancelRequested.delete(dep.id);
     const ownerGuard = { id: dep.id, status: "RUNNING" as const, ownerId: this.lease.bootId };
     const clear = { ownerId: null, phase: null };
@@ -3078,7 +3087,7 @@ export class ApplicationsService {
     }
     const { ok, rolledBack } = decideDeployOutcome(result.exitCode, plan);
     const cc = plan.gitSourced ? parseCommit(output) : null;
-    const failure = this.failureOf(app.id, ok, output, plan.markNonce);
+    const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce); // read from the whole output, before it is cut for display
     const { count } = await this.prisma.deployment.updateMany({
       where: ownerGuard,
       data: {
@@ -3086,7 +3095,8 @@ export class ApplicationsService {
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
         logs: withFailureNote(output, failure, plan.markNonce),
         exitCode: result.exitCode,
-        failureReason: failure,
+        failureReason: failure.reason,
+        failureEvidence: failure.reason ? null : failure.evidence,
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
         registryImage: ok ? plan.registryRef : null,
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,

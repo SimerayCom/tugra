@@ -7,6 +7,7 @@ import { AgentDisconnectedException } from "../agent-gateway/agent-offline.excep
 import { DeployLogHub } from "../agent-gateway/deploy-log.hub";
 import { ApplicationsService } from "./applications.service";
 import { DeployLeaseService } from "./deploy-lease.service";
+import { isDispatchPlan } from "./deploy-outcome";
 
 const TICK_MS = 15_000;
 /** Rows whose deadline passed before any agent answered are settled regardless of agent state. */
@@ -118,7 +119,8 @@ export class DeployRecoveryService implements OnModuleInit, OnApplicationBootstr
     this.inFlight.add(row.id);
     try {
       const remaining = Math.max(MIN_ADOPT_WINDOW_MS, (row.deadlineAt?.getTime() ?? Date.now() + MIN_ADOPT_WINDOW_MS) - Date.now());
-      this.deployLogs.begin(row.appId);
+      // the stream reads the host's failure markers with the deploy's own nonce (kept in the dispatch plan), as the live path does
+      this.deployLogs.begin(row.appId, isDispatchPlan(row.dispatchPlan) ? row.dispatchPlan.markNonce : null);
       this.deployLogs.push(row.appId, "TUGRA: re-adopting this deploy from the agent's command journal\n");
       const adopted = await this.agentWs.adoptCommand(row.agentServerId, row.agentReqId, (chunk) => this.deployLogs.push(row.appId, chunk), remaining);
       const fresh = (await this.prisma.deployment.findUnique({ where: { id: row.id } })) ?? row;

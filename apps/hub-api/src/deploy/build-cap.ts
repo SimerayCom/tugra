@@ -18,11 +18,13 @@ import { onHostNamespaces } from "../common/host-exec";
  * BuildKit puts the steps at `/sys/fs/cgroup/<parent>/buildkit` literally. A dash-free name gives both the same directory (checked on
  * Docker 29 / cgroup v2 / systemd driver, as is the per-build child and its `memory.peak`).
  *
- *  - Out of memory: when the build FAILED, the build's own cgroup `memory.events` is read. `oom_kill` above zero (the kernel killed a step
- *    of THIS build) says so in the deploy log (this build's peak, the shared build limit of the host) and prints
- *    `TUGRA_FAILURE=build_oom:<nonce>`, which the hub keeps on the deployment as `failureReason`; `oom` alone (the limit was hit, no
- *    kill recorded here) only says "hit its memory limit". The marker carries a per-deploy nonce the build cannot know, so build
- *    output cannot forge it. The exit code of the build is passed on untouched, and the diagnostic never stops the cleanup or the exit.
+ *  - Out of memory: when the build FAILED, the build's own cgroup `memory.events` is read. `oom_kill` above zero proves the kernel killed
+ *    a process of THIS build, not that the kill is why it failed (an optional subprocess may have been killed while the build went on).
+ *    So the kill is the CAUSE (`TUGRA_FAILURE=build_oom:<nonce>`, the hub's `failureReason`) only when the build's own exit status is the kill
+ *    (137); with any other exit status it is only EVIDENCE (`TUGRA_EVIDENCE=oom_kill:<nonce>`, `failureEvidence`) and the log says "a
+ *    process was killed for memory during the build". `oom` alone (the limit was hit, no kill recorded) only says "hit its memory limit".
+ *    The markers carry a per-deploy nonce the build cannot know, so build output cannot forge them. The exit code of the build is passed
+ *    on untouched, and the diagnostic never stops the cleanup or the exit.
  *
  * Fail-open for the cap and the measure: on a box where they cannot be set (cgroup v1, the cgroupfs driver, no systemd, the helper cannot
  * enter the host) the build runs as before and the log says why. The disk check stops a build only when it really read the free space.
@@ -39,11 +41,21 @@ export const DEFAULT_BUILD_DISK_BYTES = 5 * 1024 ** 3;
 /** The log line of a build the kernel killed for memory (the numbers, when known, go between the two halves). */
 const OOM_LOG_LEAD = "TUGRA: the build ran out of memory";
 const OOM_LOG_TAIL = "; move the build to a build server or free memory";
+/** The log line of a build in which a process was killed for memory but whose own exit status is not the kill (evidence, not cause). */
+const KILL_LOG_LEAD = "TUGRA: a process was killed for memory during the build";
 /** The log line of a build that hit its memory limit with no kill recorded for it. */
 const LIMIT_LOG_LEAD = "TUGRA: the build hit its memory limit";
 /** Why a deploy failed, as the deploy log says it with `TUGRA_FAILURE=<reason>`; anything else in a log is ignored. */
 export const FAILURE_REASONS = ["build_oom"] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
+/** What was observed during a failed build without being proven to be why it failed, as the deploy log says it with `TUGRA_EVIDENCE=<kind>:<nonce>`. */
+export const FAILURE_EVIDENCE = ["oom_kill"] as const;
+export type FailureEvidence = (typeof FAILURE_EVIDENCE)[number];
+/** What a failed deploy's output says about why: the proven cause and/or the evidence seen on the way. */
+export interface FailureInfo {
+  reason: FailureReason | null;
+  evidence: FailureEvidence | null;
+}
 
 /** A per-build cgroup left behind (a failed or killed build) is removed once it is this old and idle. */
 const STALE_CG_MIN = 360;
@@ -124,16 +136,21 @@ const helperB64 = (script: string): string => Buffer.from(onHostNamespaces(scrip
  */
 function buildFailedFunction(cg: string, nonce?: string): string[] {
   const helper = helperB64(buildMemoryHostScript(cg));
+  const mark = isMarkNonce(nonce);
   return [
     "tugra_build_failed() {",
     `  [ -n "$TUGRA_CGP" ] || return 0`,
+    `  TUGRA_RC="\${1:-}"`,
     `  TUGRA_MEM=$(printf %s '${helper}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_BUILD_MEM //p' | head -n 1) || true`,
     `  tugra_mf() { printf %s "$TUGRA_MEM" | sed -n "s/.*$1=\\([0-9]*\\).*/\\1/p" | head -n 1; }`,
     `  TUGRA_OK=$(tugra_mf oom_kill) || true; TUGRA_OO=$(tugra_mf oom) || true; TUGRA_MX=$(tugra_mf max) || true; TUGRA_PK=$(tugra_mf peak) || true`,
     `  TUGRA_D=""; [ -z "$TUGRA_PK" ] || TUGRA_D="peak $((TUGRA_PK / 1048576)) MiB"; [ -z "$TUGRA_MX" ] || TUGRA_D="\${TUGRA_D:+$TUGRA_D, }shared build limit $((TUGRA_MX / 1048576)) MiB"`,
-    `  if [ "\${TUGRA_OK:-0}" -gt 0 ]; then`,
+    `  if [ "\${TUGRA_OK:-0}" -gt 0 ] && [ "$TUGRA_RC" = 137 ]; then`,
     `    echo "${OOM_LOG_LEAD}\${TUGRA_D:+ ($TUGRA_D)}${OOM_LOG_TAIL}"`,
-    ...(isMarkNonce(nonce) ? [`    echo "TUGRA_FAILURE=build_oom:${nonce}"`] : []),
+    ...(mark ? [`    echo "TUGRA_FAILURE=build_oom:${nonce}"`] : []),
+    `  elif [ "\${TUGRA_OK:-0}" -gt 0 ]; then`,
+    `    echo "${KILL_LOG_LEAD}\${TUGRA_D:+ ($TUGRA_D)}; the build itself failed with exit status \${TUGRA_RC:-unknown}, so the kill may not be why"`,
+    ...(mark ? [`    echo "TUGRA_EVIDENCE=oom_kill:${nonce}"`] : []),
     `  elif [ "\${TUGRA_OO:-0}" -gt 0 ]; then`,
     `    echo "${LIMIT_LOG_LEAD}\${TUGRA_D:+ ($TUGRA_D)}${OOM_LOG_TAIL}"`,
     "  fi",
@@ -148,7 +165,7 @@ function buildFailedFunction(cg: string, nonce?: string): string[] {
  * failing `rm` or helper must not replace the status), and the deploy always exits with the saved build status.
  */
 export function buildFailedTail(cleanup = ""): string {
-  return ` || { rc=$?; ${cleanup ? `{ ${cleanup}; } || true; ` : ""}tugra_build_failed || true; exit $rc; }`;
+  return ` || { rc=$?; ${cleanup ? `{ ${cleanup}; } || true; ` : ""}tugra_build_failed "$rc" || true; exit $rc; }`;
 }
 
 /**
@@ -201,6 +218,8 @@ export function parseImageBytes(output: string): number | null {
   return lastNumber(/^TUGRA_IMAGE_BYTES=(\d{1,15})\s*$/, output ?? "");
 }
 
+const MARK_LINE = (kind: string) => new RegExp(`^TUGRA_${kind}=([a-z_]{1,32}):([0-9a-f]{16,64})\\s*$`, "gm");
+
 /**
  * The failure reason a deploy's output names: the LAST `TUGRA_FAILURE=<reason>:<nonce>` line whose reason is known AND whose nonce is
  * this deploy's own. A line without the nonce (a build printing its own) is ignored; with no nonce to check there is no answer.
@@ -208,17 +227,36 @@ export function parseImageBytes(output: string): number | null {
 export function parseFailureReason(output: string, nonce: string | null | undefined): FailureReason | null {
   if (!isMarkNonce(nonce)) return null;
   let last: FailureReason | null = null;
-  for (const m of (output ?? "").matchAll(/^TUGRA_FAILURE=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/gm)) {
+  for (const m of (output ?? "").matchAll(MARK_LINE("FAILURE"))) {
     if (m[2] === nonce && (FAILURE_REASONS as readonly string[]).includes(m[1])) last = m[1] as FailureReason;
   }
   return last;
 }
 
+/** The evidence a failed deploy's output names (`TUGRA_EVIDENCE=<kind>:<nonce>`, same nonce rule as {@link parseFailureReason}). */
+export function parseFailureEvidence(output: string, nonce: string | null | undefined): FailureEvidence | null {
+  if (!isMarkNonce(nonce)) return null;
+  let last: FailureEvidence | null = null;
+  for (const m of (output ?? "").matchAll(MARK_LINE("EVIDENCE"))) {
+    if (m[2] === nonce && (FAILURE_EVIDENCE as readonly string[]).includes(m[1])) last = m[1] as FailureEvidence;
+  }
+  return last;
+}
+
+/** Both at once, parsed from the FULL output (before any display truncation). */
+export function parseFailureInfo(output: string, nonce: string | null | undefined): FailureInfo {
+  return { reason: parseFailureReason(output, nonce), evidence: parseFailureEvidence(output, nonce) };
+}
+
 /**
- * The deploy log of a failed deploy with its reason in it. The agent keeps only the head of a long build's output, so the line the host
- * printed at the END can be missing from the stored log while the live stream saw it: add the plain line (no numbers) then.
+ * The deploy log of a failed deploy with its reason (or evidence) in it. The agent keeps only the head of a long build's output, so the
+ * line the host printed at the END can be missing from the stored log while the live stream saw it: add the plain line (no numbers) then.
  */
-export function withFailureNote(output: string, reason: FailureReason | null, nonce: string | null | undefined): string {
-  if (reason !== "build_oom" || !isMarkNonce(nonce) || parseFailureReason(output, nonce) === reason) return output;
-  return `${output}\n${OOM_LOG_LEAD}${OOM_LOG_TAIL}\nTUGRA_FAILURE=build_oom:${nonce}`;
+export function withFailureNote(output: string, info: FailureInfo, nonce: string | null | undefined): string {
+  if (!isMarkNonce(nonce)) return output;
+  const have = parseFailureInfo(output, nonce);
+  let out = output;
+  if (info.reason === "build_oom" && have.reason !== "build_oom") out += `\n${OOM_LOG_LEAD}${OOM_LOG_TAIL}\nTUGRA_FAILURE=build_oom:${nonce}`;
+  else if (!info.reason && info.evidence === "oom_kill" && have.evidence !== "oom_kill") out += `\n${KILL_LOG_LEAD}; the build failed, so the kill may not be why\nTUGRA_EVIDENCE=oom_kill:${nonce}`;
+  return out;
 }

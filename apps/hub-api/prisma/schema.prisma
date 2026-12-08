@@ -1601,6 +1601,8 @@ model Application {
   // Per-app push-to-deploy switch. True (default) = a matching git push auto-deploys; false = the push is
   // acknowledged but ignored (pause auto-deploy without deleting the webhook). Preview deploys are separate.
   autoDeploy                   Boolean              @default(true)
+  skipUnchangedPush            Boolean              @default(false) // opt-in: a verified GitHub push of the same git tree and the same deploy inputs as the serving deployment is not rebuilt (ApplicationsService.pushMatchesRunning)
+  servingDeploymentId          String? // the deployment that is serving, set under the app lock in the same transaction that finalizes its deploy or rollback; retention never deletes it
   // Env var names dropped from a PR preview's copied env (so prod secrets never leak into an ephemeral
   // preview). Empty = the preview inherits the full parent env (unchanged default).
   previewExcludeKeys           String[]             @default([])
@@ -2002,6 +2004,7 @@ model Deployment {
   buildPeakBytes Float?  // peak memory of this deploy's image build (its own cgroup's memory.peak); sizes the next build of the app
   imageBytes     Float?  // size of the image this deploy built; sizes the disk the next build needs
   failureReason  String? // machine-readable why a FAILED deploy failed (deploy/build-cap.ts FAILURE_REASONS, e.g. "build_oom"); null = not known
+  failureEvidence String? // what the host saw during a FAILED build without proving it is why it failed (deploy/build-cap.ts FAILURE_EVIDENCE, e.g. "oom_kill"); null = nothing
   inputFingerprint String? // SHA-256 of everything a deploy was built and run from but the git tree (deploy/input-fingerprint.ts); null = unknown (older rows, rollbacks, moves): a push never skips against it
   liveAt         DateTime? // when this deployment ended SUCCESS and went live (null on older rows: their creation time stands in); the serving deployment is the SUCCESS row that went live last
   waitReason     Json? // QUEUED only: why it waits for a build (build-slots.ts BuildWait: ram | cap | unknown, needBytes, freeBytes); null once claimed

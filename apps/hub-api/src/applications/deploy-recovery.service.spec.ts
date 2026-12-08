@@ -54,7 +54,7 @@ describe("DeployRecoveryService", () => {
     expect(claim.where).toEqual({ id: "d1", status: "RUNNING", phase: { in: ["DISPATCHED", "RECOVERING"] }, ownerId: "boot-old" });
     expect(claim.data).toMatchObject({ ownerId: BOOT, phase: "DISPATCHED" });
     expect(m.apps.finalizeAdopted).toHaveBeenCalledWith(expect.objectContaining({ id: "d1", ownerId: BOOT }), { kind: "result", exitCode: 0, output: "ok", killed: false });
-    expect(m.deployLogs.begin).toHaveBeenCalledWith("app1");
+    expect(m.deployLogs.begin).toHaveBeenCalledWith("app1", null); // no dispatch plan on this row: no nonce to read markers with
     expect(m.apps.settleInterrupted).not.toHaveBeenCalled();
   });
 

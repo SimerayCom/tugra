@@ -117,6 +117,17 @@ describe("DeployLogHub", () => {
     expect(hub.marks("a").failureReason).toBe("build_oom");
   });
 
+  it("reads the evidence line the same way, and keeps it apart from the cause", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const hub = new DeployLogHub();
+    hub.begin("e", NONCE);
+    hub.push("e", `TUGRA_EVIDENCE=oom_kill\nTUGRA_EVIDENCE=oom_kill:${"f".repeat(32)}\n`);
+    expect(hub.marks("e").failureEvidence ?? null).toBeNull();
+    hub.push("e", `TUGRA_EVIDENCE=oom_kill:${NONCE}\n`);
+    expect(hub.marks("e").failureEvidence).toBe("oom_kill");
+    expect(hub.marks("e").failureReason ?? null).toBeNull();
+  });
+
   it("ignores a failure marker a build printed: no nonce, another nonce, or no nonce known to the stream", () => {
     const NONCE = "0123456789abcdef0123456789abcdef";
     const hub = new DeployLogHub();

@@ -766,6 +766,16 @@ describe("ApplicationsService", () => {
       expect(String(data.logs)).toContain(line);
     });
 
+    it("a kill seen during a build that failed with another exit status is recorded as EVIDENCE, not as the failure cause", async () => {
+      const { data } = await deployWith(app, (n) => ({ exitCode: 1, output: `npm ERR! compile error\nTUGRA: a process was killed for memory during the build\nTUGRA_EVIDENCE=oom_kill:${n}\n` }));
+      expect(data).toMatchObject({ status: "FAILED", exitCode: 1, failureReason: null, failureEvidence: "oom_kill" });
+    });
+
+    it("a proven cause does not also record evidence", async () => {
+      const { data } = await deployWith(app, (n) => ({ exitCode: 137, output: `TUGRA_FAILURE=build_oom:${n}\nTUGRA_EVIDENCE=oom_kill:${n}\n` }));
+      expect(data).toMatchObject({ failureReason: "build_oom", failureEvidence: null });
+    });
+
     it("records no reason for an ordinary build failure", async () => {
       const { data } = await deployWith(app, () => ({ exitCode: 1, output: "npm ERR! build failed\n" }));
       expect(data).toMatchObject({ status: "FAILED", exitCode: 1, failureReason: null });
@@ -812,7 +822,7 @@ describe("ApplicationsService", () => {
         return { exitCode: 137, output: `Killed\n${line}\nTUGRA_FAILURE=build_oom:${nonce}\n` };
       });
       expect(String(sendCommand.mock.calls[0][1])).toContain("docker build");
-      expect(data).toMatchObject({ status: "FAILED", failureReason: "build_oom" });
+      expect(data).toMatchObject({ status: "FAILED", failureReason: "build_oom", exitCode: 137 }); // the build's own exit status survives the exception
     });
   });
 
@@ -6801,6 +6811,26 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(b.sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("tugra_app1:d1"), "cleanup");
     });
 
+    it("reads the host's markers from the WHOLE journaled output, before it is cut for display (a verbose build that fails near its end)", async () => {
+      const NONCE = "0123456789abcdef0123456789abcdef";
+      const f = fx();
+      const output = `${"build noise\n".repeat(8000)}TUGRA: a process was killed for memory during the build\nTUGRA_EVIDENCE=oom_kill:${NONCE}\nTUGRA_FAILURE=build_oom:${NONCE}\n`;
+      expect(output.length).toBeGreaterThan(70000);
+      await f.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: NONCE } }), { exitCode: 137, output, killed: false });
+      const data = (f.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+      expect(data).toMatchObject({ status: "FAILED", failureReason: "build_oom", failureEvidence: null });
+      expect(String(data.logs)).toContain(`TUGRA_FAILURE=build_oom:${NONCE}`); // the stored log carries it too, though the head was cut
+    });
+
+    it("an adopted output with the markers of another deploy (no nonce in the plan, or another one) records neither", async () => {
+      const f = fx();
+      await f.svc.finalizeAdopted(row(), { exitCode: 137, output: `TUGRA_FAILURE=build_oom:${"a".repeat(32)}\n`, killed: false });
+      expect((f.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data).toMatchObject({ failureReason: null, failureEvidence: null });
+      const g = fx();
+      await g.svc.finalizeAdopted(row({ dispatchPlan: { ...plan, markNonce: "b".repeat(32) } }), { exitCode: 137, output: `TUGRA_FAILURE=build_oom:${"a".repeat(32)}\n`, killed: false });
+      expect((g.updateMany.mock.calls[0][0] as { data: Record<string, unknown> }).data).toMatchObject({ failureReason: null });
+    });
+
     it("killed (command_cancel) → CANCELLED, never FAILED, app status untouched", async () => {
       const f = fx();
       await f.svc.finalizeAdopted(row(), { exitCode: 137, output: "killed", killed: true });
@@ -9710,6 +9740,16 @@ describe("ApplicationsService — app move guards", () => {
         expect(script).not.toMatch(/docker run|docker push|docker rm -f/);
         expect(script).toContain("TUGRA_COMMIT=");
         expect(timeoutMs).toBeGreaterThan(0);
+      });
+
+      it("moveBuildScript gives every invocation its own nonce, and so its own cgroup (a retry never reuses one)", async () => {
+        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const a = await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null });
+        const b = await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null });
+        expect(a.nonce).toMatch(/^[0-9a-f]{32}$/);
+        expect(a.nonce).not.toBe(b.nonce);
+        expect(a.script).toContain(`TUGRA_FAILURE=build_oom:${a.nonce}`);
+        expect(/--cgroup-parent=\S+\/(b\S+) /.exec(a.script)?.[1]).not.toBe(/--cgroup-parent=\S+\/(b\S+) /.exec(b.script)?.[1]);
       });
 
       it("moveBuildScript refuses an app that is not built on its deploy server", async () => {

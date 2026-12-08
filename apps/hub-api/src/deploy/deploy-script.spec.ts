@@ -3440,7 +3440,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
     const AP = IP.replace(/\.Dockerfile$/, ".args.Dockerfile");
     expect(s).toContain(`awk '{ print } toupper($1) == "FROM" { printf "ARG A\\n" }' '${IP}' > '${AP}'`);
     const build = lines.find((l) => l.startsWith("docker build "));
-    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; { rm -f '${IP}' '${AP}'; } || true; tugra_build_failed || true; exit $rc; }`);
+    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; { rm -f '${IP}' '${AP}'; } || true; tugra_build_failed "$rc" || true; exit $rc; }`);
     expect(lines[lines.indexOf(build as string) + 1]).toBe(`rm -f '${IP}' '${AP}'`); // after a successful build
     expect(s).not.toContain("docker/Dockerfile"); // the repo path is not used while inline is active
     expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD}\n`)); // the sibling is not the clone dir

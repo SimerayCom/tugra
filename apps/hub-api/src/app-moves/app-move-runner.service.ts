@@ -421,7 +421,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         : `building ${pin.sha.slice(0, 12)} on the target before the app is stopped`,
     );
     await this.flushLog(run);
-    let build: { script: string; timeoutMs: number };
+    let build: { script: string; timeoutMs: number; nonce?: string };
     try {
       build = await this.apps.moveBuildScript(app, moveId, pin, version);
     } catch (e) {
@@ -441,7 +441,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
           `the commit this app runs (${pin.sha.slice(0, 12)}) is no longer in the branch's history, and no running image of the app could be carried instead. Deploy the app from the branch's latest commit, then start the move again.`,
         );
       }
-      throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure(r.output, { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }));
+      throw new MoveAbort("prebuild_failed", "PRECHECK", describeBuildFailure(r.output, { serverName: buildServer?.name, memBytes: buildServer?.memTotalBytes }, build.nonce));
     }
     const built = parseCommit(r.output);
     if (!built || !(built.sha.toLowerCase().startsWith(pin.sha.toLowerCase()) || pin.sha.toLowerCase().startsWith(built.sha.toLowerCase()))) {
