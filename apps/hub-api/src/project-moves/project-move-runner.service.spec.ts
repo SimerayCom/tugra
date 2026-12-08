@@ -585,7 +585,8 @@ describe("ProjectMoveRunnerService: a database's extra volumes travel with it", 
   it("an agent that goes away during the copy is an agent failure, not a volume failure", async () => {
     const { svc, w } = make({ extraVolumes: VOLS });
     const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
-    (svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("agent_offline"));
+    // the agent never comes back (a one-off drop is waited out and continued: see "an agent that drops mid-move")
+    (svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValue(new E("agent_offline"));
     await svc.run("pm1");
     expect(w.move.failureReason).toBe("agent_offline");
   });
@@ -678,7 +679,7 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
   it("an agent that is offline during the carry back leaves it FAILED so the owner can press it again", async () => {
     const t = partial({ extraVolumes: VOLS });
     const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
-    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("agent_offline"));
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValue(new E("agent_offline")); // never back
     await t.svc.run("pm1");
     expect(t.w.move.phase).toBe("FAILED");
     expect(t.w.move.failureReason).toBe("rollback_incomplete");
@@ -742,7 +743,7 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
   it("an agent that goes away leaves it FAILED as an agent failure so the owner can press it again", async () => {
     const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
     const t = partial();
-    t.appMoves.start.mockRejectedValueOnce(new AgentOfflineException("s2"));
+    t.appMoves.start.mockRejectedValue(new AgentOfflineException("s2")); // never back (a one-off drop is waited out: see "an agent that drops mid-move")
     await t.svc.run("pm1");
     expect(t.w.move.phase).toBe("FAILED");
     expect(t.w.move.failureReason).toBe("rollback_incomplete");
@@ -839,5 +840,237 @@ describe("ProjectMoveRunnerService: the copy takes over the backups", () => {
     const { svc, w } = make();
     await svc.run("pm1");
     expect(w.calls.filter((c) => c.startsWith("schedule:") || c.startsWith("verify:"))).toEqual([]);
+  });
+});
+
+describe("ProjectMoveRunnerService: the backup storage (rows 34 and 35)", () => {
+  const storage = (t: ReturnType<typeof make>) => {
+    (t.svc as unknown as { prisma: { backupDestination: { findMany: jest.Mock } } }).prisma.backupDestination.findMany.mockResolvedValue([{ id: "dest1", name: "offsite", type: "S3", s3Endpoint: "https://s3.example.test" }]);
+    (t.svc as unknown as { prisma: { database: { findUnique: jest.Mock } } }).prisma.database.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (t.w.dbs.get(where.id) ? { ...t.w.dbs.get(where.id), backupDestinationId: "dest1" } : null));
+  };
+  const failing = (t: ReturnType<typeof make>, tails: string[]) => {
+    let n = 0;
+    t.backups.backupNow.mockImplementation(async (_u: string, id: string) => {
+      t.w.calls.push(`backup:${id}`);
+      const tail = tails[n++];
+      return tail === undefined ? { id: "b1", status: "SUCCESS" } : { id: "b1", status: "FAILED", errorTail: tail };
+    });
+  };
+  const backups = (w: World) => w.calls.filter((c) => c === "backup:d1").length;
+
+  it("a storage that is FULL stops the move at once with the storage named (no retry can help), and the move rolls back with the writers started again", async () => {
+    const t = make();
+    storage(t);
+    failing(t, Array(5).fill("An error occurred (QuotaExceeded) when calling the PutObject operation: storage quota exceeded"));
+    await t.svc.run("pm1");
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "storage_quota" });
+    expect(backups(t.w)).toBe(1);
+    const info = (t.w.move.plan as { failureInfo?: { app: string; detail: string } }).failureInfo!;
+    expect(info.app).toBe("main");
+    expect(info.detail).toContain('"offsite" (s3.example.test)');
+    expect(info.detail).toMatch(/full or over its quota/);
+    expect(t.w.calls).toContain("app.start:a1");
+  });
+
+  it("a storage that REFUSES the upload (access denied) is named as such, not reported as a generic backup failure", async () => {
+    const t = make();
+    storage(t);
+    failing(t, ["An error occurred (AccessDenied) when calling the PutObject operation: Access Denied"]);
+    await t.svc.run("pm1");
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "storage_refused" });
+    expect((t.w.move.plan as { failureInfo?: { detail: string } }).failureInfo!.detail).toContain('"offsite"');
+  });
+
+  it("an upload that is cut or times out is tried again (a fresh dump, a growing pause) and the move goes on when it gets through", async () => {
+    const t = make();
+    storage(t);
+    failing(t, ["curl: (28) Operation timed out after 900000 milliseconds", "curl: (6) Could not resolve host: s3.example.test"]);
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
+    expect(backups(t.w)).toBe(3);
+  });
+
+  it("an upload that never gets through ends with a clear storage_timeout naming the storage after the tries", async () => {
+    const t = make();
+    storage(t);
+    failing(t, Array(5).fill("curl: (28) Operation timed out"));
+    await t.svc.run("pm1");
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "storage_timeout" });
+    expect(backups(t.w)).toBe(3);
+    expect((t.w.move.plan as { failureInfo?: { detail: string } }).failureInfo!.detail).toMatch(/"offsite" \(s3.example.test\).*3 tries/);
+  });
+
+  it("the storage's own output never reaches the plan (only fixed words and the storage's name)", async () => {
+    const t = make();
+    storage(t);
+    failing(t, [`QuotaExceeded ${CANARY}`]);
+    await t.svc.run("pm1");
+    expect(JSON.stringify([t.w.move, t.w.audits])).not.toContain(CANARY);
+  });
+});
+
+describe("ProjectMoveRunnerService: an agent that drops mid-move (rows 82 and 84)", () => {
+  /** The agents are gone from `drop()` on and are back `ms` later. */
+  function flaky(t: ReturnType<typeof make>, ms: number) {
+    let down = false;
+    t.agentWs.isOnline.mockImplementation(() => !down);
+    return () => {
+      down = true;
+      setTimeout(() => (down = false), ms);
+    };
+  }
+
+  it("a backup that loses its agent is run again once the agent is back: the move is not rolled back and ends COMPLETED", async () => {
+    const t = make();
+    const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
+    const drop = flaky(t, 10);
+    t.svc.agentWaitMs = 2000;
+    let n = 0;
+    t.backups.backupNow.mockImplementation(async (_u: string, id: string) => {
+      t.w.calls.push(`backup:${id}`);
+      if (n++ === 0) {
+        drop();
+        throw new AgentOfflineException();
+      }
+      return { id: "b1", status: "SUCCESS" };
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
+    expect(t.w.calls.filter((c) => c === "backup:d1")).toHaveLength(2);
+    expect(t.w.audits.map((a) => a.action)).toContain("project.move.agent-wait");
+  });
+
+  it("the TARGET rebooting during an image carry is waited for and the carry goes on (the image is on the target once, the move completes)", async () => {
+    const DB = "localhost/tugra-exact/database-ckx1abc:0123456789ab";
+    const t = make({ dbImage: DB });
+    const drop = flaky(t, 10);
+    t.svc.agentWaitMs = 2000;
+    const { ImageCarryError: E } = await import("../image-carry/image-carry.service");
+    let n = 0;
+    t.images.ensureOnTarget.mockImplementation(async (i: { ref: string }) => {
+      t.w.calls.push(`image.carry:${i.ref}`);
+      if (n++ === 0) {
+        drop();
+        throw new E("agent_offline", "target rebooting");
+      }
+      return { transferred: true, imageId: "sha256:x", sizeBytes: 1 };
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
+    expect(t.w.calls.filter((c) => c.startsWith("image.carry:"))).toHaveLength(2);
+  });
+
+  it("agents that stay away end the wait (bounded) and the move fails or rolls back exactly as before, with the reason agent_offline", async () => {
+    const t = make();
+    const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
+    let down = false;
+    t.agentWs.isOnline.mockImplementation(() => !down);
+    t.svc.agentWaitMs = 30;
+    t.backups.backupNow.mockImplementation(async () => {
+      down = true;
+      throw new AgentOfflineException();
+    });
+    const t0 = Date.now();
+    await t.svc.run("pm1");
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(t.w.move.failureReason).toBe("agent_offline");
+    expect(["ROLLED_BACK", "FAILED"]).toContain(t.w.move.phase);
+  });
+
+  it("a flapping agent is not waited for for ever: after a few drops in one run the move gives up", async () => {
+    const t = make();
+    const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
+    t.backups.backupNow.mockImplementation(async () => {
+      throw new AgentOfflineException(); // agents report online again at once, and the step fails again
+    });
+    await t.svc.run("pm1");
+    expect(t.backups.backupNow.mock.calls.length).toBeLessThanOrEqual(7);
+    expect(t.w.move.failureReason).toBe("agent_offline");
+  });
+
+  it("a move that never left PRECHECK does not wait: an agent that is offline at the start still fails at once", async () => {
+    const t = make({ online: false });
+    t.svc.agentWaitMs = 60_000;
+    const t0 = Date.now();
+    await t.svc.run("pm1");
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(t.w.move.failureReason).toBe("agent_offline");
+  });
+
+  it("an agent that drops during the ROLLBACK is waited for too, and the rollback finishes (it is idempotent) instead of ending rollback_incomplete", async () => {
+    const t = make({ failBackup: true });
+    const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
+    const drop = flaky(t, 10);
+    t.svc.agentWaitMs = 2000;
+    let n = 0;
+    t.databases.remove.mockImplementation(async (_u: string, id: string) => {
+      t.w.calls.push(`db.remove:${id}`);
+      if (n++ === 0) {
+        drop();
+        throw new AgentOfflineException();
+      }
+      t.w.dbs.delete(id);
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK" });
+    expect(t.w.dbs.has("d1copy")).toBe(false);
+  });
+});
+
+describe("ProjectMoveRunnerService: a rollback that does not finish says what is left and how to finish it (rows 90 and 91)", () => {
+  it("a rollback step that fails ends FAILED rollback_incomplete with the exact list: the database copy that is still on the new server", async () => {
+    const t = make({ failBackup: true });
+    t.databases.remove.mockRejectedValue(new Error("docker said no"));
+    await t.svc.run("pm1");
+    expect(t.w.move).toMatchObject({ phase: "FAILED", failureReason: "rollback_incomplete" });
+    const left = (t.w.move.plan as { rollbackRemaining?: unknown[] }).rollbackRemaining;
+    expect(left).toEqual([{ kind: "db_copy", server: "s2", name: "main" }]);
+  });
+
+  it("the view carries the list and the owner's steps generated from it", async () => {
+    const t = make({ failBackup: true });
+    t.databases.remove.mockRejectedValue(new Error("x"));
+    await t.svc.run("pm1");
+    const { ProjectMovesService } = await import("./project-moves.service");
+    const v = (Object.create(ProjectMovesService.prototype) as InstanceType<typeof ProjectMovesService>).toView({ ...t.w.move, createdAt: new Date() } as never);
+    expect(v.rollback).toEqual({ remaining: [{ kind: "db_copy", server: "s2", name: "main" }], steps: [{ code: "db_copy", server: "s2", name: "main", command: "" }] });
+    expect(JSON.stringify(v.rollback)).not.toContain("docker said no");
+  });
+
+  it("a partly moved project (an app is on the new server) lists where each app is, the old database that is set aside and the links to put back", async () => {
+    const t = make({
+      plan: {
+        frozen: ["a1"],
+        dbs: { d1: { stage: "source_stopped", configOnly: false, oldName: "main", targetDbId: "d1copy", setAside: true } },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+        },
+      },
+      moveRow: { phase: "MOVING" },
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.w.dbs.get("d1")!.status = "STOPPED";
+    t.w.dbs.get("d1")!.name = "main-old";
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    t.apps.start.mockImplementation(async () => {
+      throw new Error("boom");
+    });
+    // the next step of the move fails for good after an app moved
+    t.databases.stop.mockRejectedValue(new Error("boom"));
+    (t.w.move.plan as { dbs: Record<string, { stage: string }> }).dbs.d1.stage = "restored";
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    const left = (t.w.move.plan as { rollbackRemaining?: { kind: string }[] }).rollbackRemaining!;
+    expect(left.map((i) => i.kind)).toEqual(expect.arrayContaining(["app_not_moved_back", "db_copy", "db_source"]));
+    expect(left).toContainEqual({ kind: "app_not_moved_back", server: "s2", name: "web" });
+  });
+
+  it("a rollback that completes leaves no list behind", async () => {
+    const t = make({ failBackup: true });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect((t.w.move.plan as { rollbackRemaining?: unknown }).rollbackRemaining).toBeUndefined();
   });
 });

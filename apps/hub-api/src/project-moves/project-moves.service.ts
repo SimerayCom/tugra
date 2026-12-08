@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { Prisma, Role, type ProjectMove } from "@prisma/client";
-import type { ProjectMoveItemView, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
+import { rollbackReport, type ProjectMoveItemView, type ProjectMovePhase, type ProjectMoveView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -386,6 +386,7 @@ export class ProjectMovesService {
       failureDetail: plan.prebuildFailure ?? plan.failureInfo ?? null,
       report: plan.report ?? null,
       rollbackAvailable: row.phase === "FAILED" && !plan.safetyPurged && hasUndoable(plan),
+      rollback: row.phase === "FAILED" || row.phase === "ROLLING_BACK" ? rollbackReport(plan.rollbackRemaining ?? []) : null,
       createdAt: row.createdAt.toISOString(),
       finishedAt: row.finishedAt?.toISOString() ?? null,
     };

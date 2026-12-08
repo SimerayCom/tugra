@@ -1,4 +1,5 @@
-import type { ProjectMoveItemView, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveItemView, ProjectMoveReport, RollbackRemainingItem } from "@tugra/shared";
+import { parseRemaining } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
 
 /**
@@ -59,6 +60,10 @@ export interface StoredPlan {
   report?: ProjectMoveReport;
   /** The safety copy (set-aside databases) was removed. */
   safetyPurged?: boolean;
+  /** The "your safety copy expires soon" notification went out (once). */
+  safetyRemindedAt?: string;
+  /** What a rollback or an undo that did not finish left to be done (kinds and names only); the owner's steps are made from it. Cleared when the move ends ROLLED_BACK. */
+  rollbackRemaining?: RollbackRemainingItem[];
   /** The owner asked for the undo of a failed move (the runner then runs the full rollback, not the automatic one). */
   ownerRollback?: boolean;
   undo?: UndoState;
@@ -87,6 +92,8 @@ export function parsePlan(v: unknown): StoredPlan {
     targetIp: typeof o.targetIp === "string" ? o.targetIp : null,
     report: o.report,
     safetyPurged: o.safetyPurged === true,
+    ...(typeof o.safetyRemindedAt === "string" ? { safetyRemindedAt: o.safetyRemindedAt } : {}),
+    ...(Array.isArray(o.rollbackRemaining) ? { rollbackRemaining: parseRemaining(o.rollbackRemaining) } : {}),
     ownerRollback: o.ownerRollback === true,
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),
     warnings: Array.isArray(o.warnings) ? o.warnings.filter((x): x is string => typeof x === "string") : [],

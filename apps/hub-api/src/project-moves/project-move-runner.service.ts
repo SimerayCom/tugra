@@ -1,7 +1,7 @@
 import { endpointUrl, shq, type S3Config } from "../backups/destination";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { Prisma, type ProjectMove } from "@prisma/client";
-import type { ProjectMoveFailureCode, ProjectMoveItemView } from "@tugra/shared";
+import type { ProjectMoveFailureCode, ProjectMoveItemView, RollbackRemainingItem } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -19,6 +19,7 @@ import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-volume-carry.service";
 import { dbExtraVolumeName } from "../databases/database-script";
+import { classifyStorageFailure, isRetryableStorageFailure } from "./storage-failure";
 import { ImageCarryError, ImageCarryService, imageIdx, localImageRefsIn } from "../image-carry/image-carry.service";
 
 /** A step that failed for a reason the owner can read: the code is one of PROJECT_MOVE_FAILURE_CODES, never a message. */
@@ -29,6 +30,10 @@ export class StepError extends Error {
 }
 
 const POLL_MS = 3000;
+/** How many times one run waits out a dropped agent and carries on before it gives up (a link that flaps for ever is not "back"). */
+const MAX_AGENT_DROPS = 5;
+/** A backup that fails for a reason a wait can heal is tried this many times. */
+const BACKUP_ATTEMPTS = 3;
 const APP_MOVE_DEADLINE_MS = 12 * 3600_000;
 /** The undo's volume carries stage under their own indexes, apart from the forward carries of the same move (0..). */
 const UNDO_VOLUME_IDX_BASE = 500;
@@ -51,6 +56,8 @@ export class ProjectMoveRunnerService {
   private readonly log = new Logger(ProjectMoveRunnerService.name);
   /** Poll interval; tests set it to 0. */
   pollMs = POLL_MS;
+  /** How long a step waits for a dropped (or rebooting) agent to come back before the move rolls back / fails as it always did. */
+  agentWaitMs = 10 * 60_000;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -74,6 +81,7 @@ export class ProjectMoveRunnerService {
   /** Drive the move to the end (or until another process owns it). Safe to call again after a restart. */
   async run(id: string): Promise<void> {
     if (!(await this.claim(id))) return;
+    let drops = 0;
     for (let guard = 0; guard < 24; guard++) {
       const row = await this.load(id);
       if (!row || isTerminalPhase(row.phase)) return;
@@ -81,9 +89,42 @@ export class ProjectMoveRunnerService {
       try {
         await this.step(row);
       } catch (e) {
+        // An agent that dropped (or a server that is rebooting) mid-step: every step reads its stage first and does only what is left, so
+        // once the agents are back the loop simply runs the step again. Only when they stay away does the move fail / roll back.
+        if (this.isAgentDrop(e) && drops < MAX_AGENT_DROPS && (await this.agentsBack(row))) {
+          drops++;
+          continue;
+        }
         await this.onError(row, e);
       }
     }
+  }
+
+  private isAgentDrop(e: unknown): boolean {
+    return (e instanceof StepError && e.code === "agent_offline") || e instanceof AgentOfflineException || (e instanceof VolumeCarryError && e.reason === "agent_offline");
+  }
+
+  /**
+   * Wait (bounded by `agentWaitMs`) for the source's and the target's agents to be connected. Only a move that has started copying waits
+   * (a move that never started fails at once, as before). Beats the heartbeat so the recovery loop does not take the move over meanwhile.
+   * True = both are back and the step can run again; false = they stayed away.
+   */
+  private async agentsBack(row: ProjectMove): Promise<boolean> {
+    const fresh = await this.load(row.id);
+    if (!fresh || !["MOVING", "VERIFYING", "ROLLING_BACK"].includes(fresh.phase)) return false;
+    const both = (): boolean => this.agentWs.isOnline(fresh.sourceServerId) && this.agentWs.isOnline(fresh.targetServerId);
+    const until = Date.now() + this.agentWaitMs;
+    let waited = false;
+    while (!both()) {
+      if (!waited) {
+        waited = true;
+        await this.audit.log({ actor: "system", action: "project.move.agent-wait", target: row.id, meta: { phase: fresh.phase } }).catch(() => undefined);
+      }
+      if (Date.now() >= until) return false;
+      await this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined);
+      await this.sleep(Math.max(this.pollMs, 1));
+    }
+    return true;
   }
 
   private async claim(id: string): Promise<boolean> {
@@ -126,6 +167,7 @@ export class ProjectMoveRunnerService {
       }
       case "ROLLING_BACK": {
         await this.rollback(row);
+        await this.clearRemaining(row.id);
         // an undo the owner asked for says so (the code that failed the move is replaced: it was not what ended it)
         return this.phase(row.id, "ROLLED_BACK", { finishedAt: new Date(), ownerId: null, ...(parsePlan(row.plan).ownerRollback ? { failureReason: "rolled_back_by_owner" } : {}) });
       }
@@ -161,7 +203,7 @@ export class ProjectMoveRunnerService {
           if (!(e instanceof ImageCarryError)) throw e;
           this.log.warn(`project move image carry failed (${e.reason})`);
           await this.audit.log({ actor: "system", action: "project.move.image-carry-failed", target: row.id, meta: { reason: e.reason, image: ref, detail: e.message } }).catch(() => undefined);
-          throw new StepError(e.reason === "agent_offline" ? "agent_offline" : "image_carry_failed");
+          throw new StepError(e.reason === "agent_offline" ? "agent_offline" : e.reason === "transfer_stalled" ? "transfer_stalled" : "image_carry_failed");
         }
       }
     };
@@ -252,16 +294,7 @@ export class ProjectMoveRunnerService {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly) continue;
       if (st.stage === "provisioned") {
-        const b = await this.backups.backupNow(row.actorId, it.refId).catch(async (e: unknown) => {
-          plan.failureInfo = { app: it.name, detail: "backup: the backup could not run" }; // an exception's own words may carry a secret: never stored
-          await save();
-          throw this.wrap(e, "db_backup_failed");
-        });
-        if (b.status !== "SUCCESS") {
-          plan.failureInfo = { app: it.name, detail: oneLine(`backup: ${(b as { errorTail?: string | null }).errorTail ?? b.status}`) };
-          await save();
-          throw new StepError("db_backup_failed");
-        }
+        const b = await this.backupToStorage(row, it, plan, save);
         st.backupId = b.id;
         st.stage = "backed_up";
         await save();
@@ -315,7 +348,7 @@ export class ProjectMoveRunnerService {
         if (view.status !== "RUNNING") throw new StepError("db_copy_failed");
       } catch (e) {
         if (e instanceof StepError) throw e;
-        if (e instanceof VolumeCarryError) throw e.reason === "agent_offline" ? new StepError("agent_offline") : new StepError("db_volume_failed");
+        if (e instanceof VolumeCarryError) throw e.reason === "agent_offline" ? new StepError("agent_offline") : e.reason === "transfer_stalled" ? new StepError("transfer_stalled") : new StepError("db_volume_failed");
         throw this.wrap(e, "db_volume_failed");
       }
     }
@@ -524,6 +557,8 @@ export class ProjectMoveRunnerService {
     const fresh = (await this.load(row.id)) ?? row;
     const plan = parsePlan(fresh.plan);
     if (fresh.phase === "ROLLING_BACK") {
+      // the state is rollback_incomplete: what is left, exactly, travels with the move (the owner's steps are made from it)
+      await this.recordRemaining(fresh, plan);
       await this.phase(row.id, "FAILED", { failureReason: "rollback_incomplete", finishedAt: new Date(), ownerId: null });
       await this.audit.log({ actor: row.actorId, action: "project.move.fail", target: row.projectId, meta: { moveId: row.id, code: "rollback_incomplete" } });
       return;
@@ -531,6 +566,7 @@ export class ProjectMoveRunnerService {
     // A child app move that is still running (a timeout, a failed poll) may yet land its app on the target: never remove the database copies
     // under it. Ask it to cancel, and end FAILED with the copies kept; the owner decides once it is over.
     if (await this.childMoveActive(fresh, plan, true)) {
+      await this.recordRemaining(fresh, plan);
       await this.phase(row.id, "FAILED", { failureReason: code, finishedAt: new Date(), ownerId: null });
       await this.audit.log({ actor: row.actorId, action: "project.move.fail", target: row.projectId, meta: { moveId: row.id, code, childActive: true } });
       return;
@@ -540,9 +576,127 @@ export class ProjectMoveRunnerService {
       await this.audit.log({ actor: row.actorId, action: "project.move.rollback", target: row.projectId, meta: { moveId: row.id, code } });
       return;
     }
-    // An app has moved: nothing is undone on its own.
+    // An app has moved: nothing is undone on its own. Say what is where, so the owner can undo it (or finish it by hand).
+    await this.recordRemaining(fresh, plan);
     await this.phase(row.id, "FAILED", { failureReason: code === "unexpected" ? "partial_move" : code, finishedAt: new Date(), ownerId: null });
     await this.audit.log({ actor: row.actorId, action: "project.move.fail", target: row.projectId, meta: { moveId: row.id, code } });
+  }
+
+  /**
+   * The source database's backup into its S3 storage, which is also how its data reaches the target. A failure is read from the output's
+   * tail and named: a storage that is FULL or REFUSES our credentials fails the move at once with the storage named (retrying cannot help);
+   * a slow, stalled or unreachable one is tried again after a growing pause (the upload resumes from a fresh dump: a backup is a whole object);
+   * an agent that dropped is waited for by the caller. Only fixed words and the storage's own name/host reach the plan, never the output.
+   */
+  private async backupToStorage(row: ProjectMove, it: ProjectMoveItemView, plan: StoredPlan, save: () => Promise<void>): Promise<{ id: string; status: string }> {
+    const fail = async (code: ProjectMoveFailureCode, detail: string): Promise<never> => {
+      plan.failureInfo = { app: it.name, detail };
+      await save();
+      throw new StepError(code);
+    };
+    const where = await this.storageName(it.refId);
+    for (let attempt = 1; ; attempt++) {
+      let tail = "";
+      try {
+        const b = await this.backups.backupNow(row.actorId, it.refId);
+        if (b.status === "SUCCESS") return b;
+        tail = (b as { errorTail?: string | null }).errorTail ?? b.status;
+      } catch (e) {
+        if (e instanceof AgentOfflineException) throw new StepError("agent_offline");
+        tail = e instanceof Error ? e.message : "";
+      }
+      const kind = classifyStorageFailure(tail);
+      if (kind === "agent") throw new StepError("agent_offline");
+      if (kind === "quota") await fail("storage_quota", `backup: the backup storage ${where} is full or over its quota, so the database could not be uploaded`);
+      if (kind === "refused") await fail("storage_refused", `backup: the backup storage ${where} refused the upload (access denied, wrong key or missing bucket)`);
+      if (kind === "disk") await fail("db_backup_failed", "backup: the source server ran out of disk space while writing the dump");
+      if (!isRetryableStorageFailure(kind) || attempt >= BACKUP_ATTEMPTS) {
+        if (kind === "timeout") await fail("storage_timeout", `backup: the upload to ${where} timed out or stalled, even after ${attempt} tries`);
+        if (kind === "unreachable") await fail("storage_timeout", `backup: the backup storage ${where} could not be reached, even after ${attempt} tries`);
+        await fail("db_backup_failed", oneLine(`backup: ${tail || "the backup could not run"}`));
+      }
+      await this.sleep(this.pollMs * 2 ** (attempt - 1));
+    }
+  }
+
+  /** "name (host)" of the database's backup storage, for the failure's words. Never a key. */
+  private async storageName(databaseId: string): Promise<string> {
+    try {
+      const db = await this.prisma.database.findUnique({ where: { id: databaseId }, select: { backupDestinationId: true } });
+      if (!db?.backupDestinationId) return "";
+      const dests = await this.prisma.backupDestination.findMany({ where: { id: { in: [db.backupDestinationId] } }, select: { id: true, name: true, s3Endpoint: true } });
+      const d = dests.find((x) => x.id === db.backupDestinationId) ?? dests[0];
+      if (!d) return "";
+      let host = "";
+      try {
+        host = d.s3Endpoint ? new URL(endpointUrl({ endpoint: d.s3Endpoint } as S3Config)).host : "";
+      } catch {
+        host = "";
+      }
+      return `"${(d as { name?: string }).name ?? "S3"}"${host ? ` (${host})` : ""}`;
+    } catch {
+      return "";
+    }
+  }
+
+  private async serverName(id: string): Promise<string> {
+    try {
+      return (await this.prisma.server.findUnique({ where: { id }, select: { name: true } }))?.name ?? id;
+    } catch {
+      return id;
+    }
+  }
+
+  /**
+   * What a move that did not end cleanly leaves to be done, as fixed kinds and names: apps still on the new server, links not put back,
+   * apps not running again, the database copies on the new server, and the old databases still stopped or renamed. Read from the real state
+   * (never guessed), so the owner's steps (rollbackSteps) match what is actually there.
+   */
+  private async remainingItems(row: ProjectMove, plan: StoredPlan): Promise<RollbackRemainingItem[]> {
+    const items: RollbackRemainingItem[] = [];
+    const touched = Object.entries(plan.apps).filter(([, a]) => a.stage !== "pending");
+    const apps = touched.length ? await this.prisma.application.findMany({ where: { id: { in: touched.map(([id]) => id) } }, select: { id: true, name: true, serverId: true, status: true } }) : [];
+    for (const [appId, st] of touched) {
+      const app = apps.find((a) => a.id === appId);
+      if (!app) continue;
+      if (app.serverId !== row.sourceServerId) {
+        items.push({ kind: "app_not_moved_back", server: await this.serverName(app.serverId), name: app.name });
+        continue;
+      }
+      const have = new Set((await this.prisma.appDatabaseLink.findMany({ where: { appId }, select: { envVar: true } })).map((l) => l.envVar));
+      for (const l of st.links) if (!have.has(l.envVar)) items.push({ kind: "app_link", name: `${app.name}: ${l.envVar}` });
+      if (st.wasRunning && app.status !== "RUNNING") items.push({ kind: "app_not_restarted", server: await this.serverName(row.sourceServerId), name: app.name });
+    }
+    for (const [sourceId, st] of Object.entries(plan.dbs)) {
+      if (st.configOnly) continue;
+      if (st.targetDbId) {
+        const copy = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { name: true } });
+        if (copy) items.push({ kind: "db_copy", server: await this.serverName(row.targetServerId), name: copy.name });
+      }
+      if (st.setAside || st.sourceStopped) {
+        const src = await this.prisma.database.findUnique({ where: { id: sourceId }, select: { name: true } });
+        if (src) items.push({ kind: "db_source", server: await this.serverName(row.sourceServerId), name: src.name });
+      }
+    }
+    return items;
+  }
+
+  private async recordRemaining(row: ProjectMove, plan: StoredPlan): Promise<void> {
+    try {
+      plan.rollbackRemaining = await this.remainingItems(row, plan);
+      await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
+    } catch {
+      /* best effort: the failure code still says what happened */
+    }
+  }
+
+  private async clearRemaining(id: string): Promise<void> {
+    const fresh = await this.load(id);
+    if (!fresh) return;
+    const plan = parsePlan(fresh.plan);
+    if (!plan.rollbackRemaining) return;
+    delete plan.rollbackRemaining;
+    await this.prisma.projectMove.update({ where: { id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
   }
 
   /** The extra volumes a database declares (name and path only). */
