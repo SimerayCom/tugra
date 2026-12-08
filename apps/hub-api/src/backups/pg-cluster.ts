@@ -138,20 +138,37 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
   const lines: string[] = [];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
-  let list: string;
   let source: string;
+  const abort = (what: string) => `{ echo "TUGRA: could not ${what}; restoring the main database alone would leave the cluster incomplete" >&2; exit 4; }`;
+  // THE LISTING IS CHECKED, and "this backup has no sidecars" is told apart from "the listing failed": a backup written before clusters were backed up
+  // up has no `<file>.d/` and restores its main database alone; a listing that fails (denied, interrupted, unreachable) must never read as that, or a
+  // restore would report success with the other databases missing. Existence comes from the parent folder's own successful listing, not from
+  // parsing an error message.
   if (dest.type === "S3" && dest.s3) {
     const env = mcHostEnv(dest.s3);
     const dir = mcTarget(dest.s3, storageDbId, clusterDir(filename));
-    list = `${env} mc ls ${dir}/ 2>/dev/null | awk '{print $NF}'`;
+    const parent = mcTarget(dest.s3, storageDbId, "").replace(/\/+$/, "");
     source = `${env} mc cat ${dir}/"$__f"`;
+    lines.push(
+      `__fs=""`,
+      `__par=$(${env} mc ls ${parent}/ 2>&1) || ${abort("list the folder the backup is stored in")}`,
+      `if printf '%s\\n' "$__par" | awk '{print $NF}' | grep -Fx ${shq(`${clusterDir(filename)}/`)} >/dev/null; then`,
+      `  __fs=$(${env} mc ls ${dir}/ 2>&1) || ${abort("list the databases stored beside the backup")}`,
+      `  __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}')`,
+      `fi`,
+    );
   } else {
     const dir = `/etc/tugra/backups/${storageDbId}/${clusterDir(filename)}`;
-    list = `ls -1 ${shq(dir)} 2>/dev/null`;
     source = `cat ${shq(dir)}/"$__f"`;
+    lines.push(
+      `__fs=""`,
+      `if [ -d ${shq(dir)} ]; then`,
+      `  __fs=$(ls -1 ${shq(dir)}) || ${abort("list the databases stored beside the backup")}`,
+      `fi`,
+    );
   }
   lines.push(
-    `for __f in $(${list}); do`,
+    `for __f in $__fs; do`,
     `  case "$__f" in *${suffix}) ;; *) continue;; esac`,
     `  __d="\${__f%${suffix}}"`,
     `  ${NAME_GUARD}`,

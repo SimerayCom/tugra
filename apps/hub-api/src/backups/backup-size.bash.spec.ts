@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildBackupScript, buildBackupSizeScript, buildDumpUploadScript } from "./backup-script";
+import { pgClusterRestoreLines } from "./pg-cluster";
 import { buildBaseBackupScript, parseBaseMeta } from "./base-backup-script";
 import { LOCAL_DEST, mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 import { parseSize, newSizeNonce } from "./backup-size";
@@ -53,9 +54,15 @@ case "$1" in
     [ -n "$STUB_STAT_NOSIZE" ] && { echo '{"status":"success","name":"x"}'; exit 0; }
     printf '{"status":"success","name":"x","lastModified":"2026-12-05T10:00:00Z","size":%s,"etag":"e","type":"file"}\\n' "$(wc -c < "$f" | tr -d ' ')"
     ;;
+  cat)
+    echo "pretend dump of $2" | gzip
+    ;;
   ls)
-    [ -n "$STUB_LS" ] && printf '%s\\n' "$STUB_LS"
-    exit "\${STUB_LS_RC:-0}"
+    # the folder beside a backup (…​.d/) answers STUB_LS / STUB_LS_RC; the folder the backup itself lives in answers STUB_LS_PARENT / STUB_LS_PARENT_RC
+    case "$target" in
+      *.d/) [ -n "$STUB_LS" ] && printf '%s\\n' "$STUB_LS"; exit "\${STUB_LS_RC:-0}" ;;
+      *) [ -n "$STUB_LS_PARENT" ] && printf '%s\\n' "$STUB_LS_PARENT"; [ -n "$STUB_LS_PARENT_RC" ] && echo "mc: <ERROR> Unable to list folder." >&2; exit "\${STUB_LS_PARENT_RC:-0}" ;;
+    esac
     ;;
 esac
 `;
@@ -83,6 +90,8 @@ case "$all" in
   *"pg_dump -Fc"*) lines "\${STUB_DUMP_FRAMES:-0}" dump; head -c 5000 /dev/urandom ;;
   *"select count(*) from pg_database"*) echo "\${STUB_DBCOUNT:-3}" ;;
   *datistemplate*) [ -n "$STUB_LIST_FAIL" ] && { echo "psql: error: connection to server failed" >&2; exit 2; }; [ -n "$STUB_LIST_EMPTY" ] || printf 'other1\\nother2\\n' ;;
+  *pg_restore*) cat >> "$STUB_DIR/restored.log"; echo "--- restored" >> "$STUB_DIR/restored.log" ;;
+  *"from pg_database where datname"*) echo 1 ;;
   *current_setting*) echo "replica,0,16MB" ;;
   *pg_database_size*) echo 0 ;;
 esac
@@ -394,6 +403,54 @@ describe("a backup's size survives a run that says a lot", () => {
     expect(failing.captured).not.toContain("TUGRA_BACKUP_SIZE");
     const local = run(buildVolumeBackupScript("a1", "data", "v", "t.tar.gz", LOCAL_DEST, nn).replaceAll("/etc/tugra/volume-backups", join(dir, "vb")), { STUB_DUMP_FRAMES: "3000" });
     expect(parseSize(local.captured, nn)).toBe(BigInt(statSync(join(dir, "vb", "a1", "data", "t.tar.gz")).size));
+  });
+
+  describe("a cluster restore tells an old backup (no sidecars) from a listing that failed", () => {
+    const restoreScript = (dest: DestinationSpec = s3) => ["set -e", "set -o pipefail", ...pgClusterRestoreLines(pg, "src", "t.dump.gz", dest)].join("\n");
+    const restored = () => (existsSync(join(dir, "restored.log")) ? readFileSync(join(dir, "restored.log"), "utf8").match(/--- restored/g)?.length ?? 0 : 0);
+    const withSidecars = { STUB_LS_PARENT: "[2026-12-05 10:00:00 UTC]  1.0MiB STANDARD t.dump.gz\n[2026-12-05 10:00:00 UTC]      0B t.dump.gz.d/", STUB_LS: "[2026-12-05 10:00:00 UTC]  1.0KiB STANDARD other1.dump.gz\n[2026-12-05 10:00:00 UTC]  1.0KiB STANDARD globals.sql.gz" };
+
+    it("restores the other databases stored beside the backup (the roles are never applied)", () => {
+      const r = run(restoreScript(), withSidecars);
+      expect(r.status).toBe(0);
+      expect(restored()).toBe(1); // other1 only: globals.sql.gz is not a database dump
+    });
+
+    it("an older backup with no `.d` folder restores its main database alone and the run goes on", () => {
+      const r = run(restoreScript(), { STUB_LS_PARENT: "[2026-12-05 10:00:00 UTC]  1.0MiB STANDARD t.dump.gz" });
+      expect(r.status).toBe(0);
+      expect(restored()).toBe(0);
+      const none = run(restoreScript(), {}); // an empty parent folder listing is the same: nothing beside it
+      expect(none.status).toBe(0);
+    });
+
+    it("a listing of the backup's folder that fails aborts the restore with a clear reason", () => {
+      const r = run(restoreScript(), { ...withSidecars, STUB_LS_PARENT_RC: "1" });
+      expect(r.status).toBe(4);
+      expect(r.captured).toContain("could not list the folder the backup is stored in");
+      expect(restored()).toBe(0);
+    });
+
+    it("a listing of the sidecars that fails after the folder was seen aborts the restore too, instead of restoring fewer databases", () => {
+      const r = run(restoreScript(), { ...withSidecars, STUB_LS_RC: "1" });
+      expect(r.status).toBe(4);
+      expect(r.captured).toContain("could not list the databases stored beside the backup");
+      expect(restored()).toBe(0);
+    });
+
+    it("LOCAL: a missing `.d` folder is an old backup; a folder that cannot be listed aborts", () => {
+      const root = join(dir, "backups");
+      const script = restoreScript(LOCAL_DEST).replaceAll("/etc/tugra/backups", root);
+      mkdirSync(join(root, "src"), { recursive: true });
+      expect(run(script).status).toBe(0);
+      mkdirSync(join(root, "src", "t.dump.gz.d"));
+      writeFileSync(join(root, "src", "t.dump.gz.d", "other1.dump.gz"), "");
+      writeFileSync(join(bin, "ls"), "#!/bin/bash\nexit 1\n");
+      chmodSync(join(bin, "ls"), 0o755);
+      const bad = run(script);
+      expect(bad.status).toBe(4);
+      expect(bad.captured).toContain("could not list the databases stored beside the backup");
+    });
   });
 
   describe("a WAL batch keeps the acknowledgement of every segment", () => {
