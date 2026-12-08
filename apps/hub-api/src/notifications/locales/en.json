@@ -25,6 +25,14 @@
     "field": { "wave": "Wave", "passed": "Passed", "failed": "Failed", "reverted": "Reverted", "skipped": "Untouched", "total": "Apps" },
     "link": { "open": "Open rollout" }
   },
+  "moveArchive": {
+    "title": "Safety copy of {name} expires soon",
+    "summary": "The old copy of {name} that its move kept as a safety copy is removed on {until}. Nothing is removed before that. If you have checked the move, you can remove it now yourself; if not, check it before then.",
+    "field": { "kind": "Kind", "until": "Removed on", "hours": "Time left" },
+    "kind": { "app": "App move", "project": "Project move" },
+    "hours": "about {hours} h",
+    "link": { "openApp": "Open the app", "openProject": "Open the project" }
+  },
   "appMove": {
     "completed": {
       "title": "App moved — {app}",

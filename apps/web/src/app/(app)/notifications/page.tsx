@@ -113,6 +113,7 @@ const EVENT_LABEL: Record<string, string> = {
   app_move_completed: "eventAppMoveCompleted",
   app_move_rolled_back: "eventAppMoveRolledBack",
   app_move_failed: "eventAppMoveFailed",
+  move_archive_expiring: "eventMoveArchiveExpiring",
   migration_run_waiting: "eventMigrationRunWaiting",
   migration_run_failed: "eventMigrationRunFailed",
   migration_run_stuck: "eventMigrationRunStuck",

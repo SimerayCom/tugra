@@ -13,11 +13,14 @@ import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanAp
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
+import { NotificationsService } from "../notifications/notifications.service";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
 
 const NON_TERMINAL = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
 const CANCELLABLE = ["QUEUED", "PRECHECK", "MOVING"];
 const PREFLIGHT_CONCURRENCY = 3;
+/** The safety copy of a project move is announced this long before it is removed (longer than an app move's 24 h, so this one comes first). */
+const REMIND_BEFORE_MS = 48 * 3600_000;
 
 export interface ProjectMovePreview extends Plan {
   projectName: string;
@@ -45,6 +48,7 @@ export class ProjectMovesService {
     private readonly runner: ProjectMoveRunnerService,
     private readonly images: ImageCarryService,
     @Optional() private readonly crypto?: CryptoService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
@@ -342,6 +346,31 @@ export class ProjectMovesService {
     plan.safetyPurged = true;
     await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
     return { removed, kept };
+  }
+
+  /**
+   * Hourly: tell the team, once, that a completed move's safety copy is removed within 48 h (`move_archive_expiring`). The copy is only
+   * ever removed AFTER `archiveUntil` (purgeDue); the reminder stamps the app moves the project move started, so their own 24 h reminder
+   * does not repeat it. Returns the ids it announced.
+   */
+  async remindDue(now = new Date()): Promise<string[]> {
+    if (!this.notifications) return [];
+    const soon = await this.prisma.projectMove.findMany({ where: { phase: "COMPLETED", archiveUntil: { gt: now, lte: new Date(now.getTime() + REMIND_BEFORE_MS) } }, take: 50 });
+    const done: string[] = [];
+    for (const row of soon) {
+      const plan = parsePlan(row.plan);
+      if (plan.safetyPurged || plan.safetyRemindedAt || !row.archiveUntil) continue;
+      plan.safetyRemindedAt = now.toISOString();
+      await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
+      const childIds = Object.values(plan.apps).map((a) => a.moveId).filter((x): x is string => !!x);
+      if (childIds.length) await this.prisma.appMove.updateMany({ where: { id: { in: childIds }, archiveReminderAt: null }, data: { archiveReminderAt: now } });
+      const project = await this.prisma.project.findUnique({ where: { id: row.projectId }, select: { name: true } });
+      await this.notifications
+        .fireForEvent(row.teamId, "move_archive_expiring", { kind: "project", projectId: row.projectId, name: project?.name ?? row.projectId, archiveUntil: row.archiveUntil.toISOString(), hours: Math.max(1, Math.round((row.archiveUntil.getTime() - now.getTime()) / 3600_000)) })
+        .catch((e: unknown) => this.log.warn(`safety copy reminder failed: ${e instanceof Error ? e.constructor.name : "unknown"}`));
+      done.push(row.id);
+    }
+    return done;
   }
 
   /** Hourly: remove the safety copy of moves whose retention has passed. Never touches a move whose owner is no longer an owner. */

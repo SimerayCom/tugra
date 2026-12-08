@@ -24,6 +24,7 @@ import { containerTemplate } from "./templates/container";
 import { rolloutTemplate } from "./templates/rollout";
 import { imageUpdateTemplate } from "./templates/image-update";
 import { appMoveTemplate } from "./templates/app-move";
+import { moveArchiveTemplate } from "./templates/move-archive";
 import { migrationRunTemplate } from "./templates/migration-run";
 import { genericTemplate, testTemplate } from "./templates/generic";
 import { alertSummaryTemplate } from "./templates/alert-summary";
@@ -150,6 +151,7 @@ const REGISTRY: Record<string, EventTemplate> = {
   app_move_completed: appMoveTemplate,
   app_move_rolled_back: appMoveTemplate,
   app_move_failed: appMoveTemplate,
+  move_archive_expiring: moveArchiveTemplate,
   migration_run_waiting: migrationRunTemplate,
   migration_run_failed: migrationRunTemplate,
   migration_run_stuck: migrationRunTemplate,

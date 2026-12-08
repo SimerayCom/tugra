@@ -1,15 +1,20 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from "@nestjs/common";
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, Optional } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { NotificationsService } from "../notifications/notifications.service";
 import { purgeMoveSource, retryTargetCleanup } from "./app-move-archive";
 
 const HOURLY_MS = 3600 * 1000;
+/** The safety copy is announced this long before it is removed. */
+export const ARCHIVE_REMIND_BEFORE_MS = 24 * HOURLY_MS;
 
 /**
  * Hourly: (a) remove the archived source volumes of COMPLETED moves once `archiveUntil` has passed (guarded: never when
  * the app runs on that server again or another live move uses it; an offline source is retried next tick), and (b) retry
  * the target cleanup of ROLLED_BACK moves whose leftovers could not be removed (an agent was offline, a volume was in
  * use). A FAILED move is NEVER touched automatically — it needs a human (purge-source clears it).
+ * Before a safety copy is due, its team is told once (`move_archive_expiring`, 24 h ahead): the copy is only ever removed AFTER
+ * `archiveUntil`, never earlier; the owner can remove it sooner with "Remove old copy now".
  */
 @Injectable()
 export class AppMoveArchiveSweeper implements OnApplicationBootstrap, OnModuleDestroy {
@@ -19,6 +24,7 @@ export class AppMoveArchiveSweeper implements OnApplicationBootstrap, OnModuleDe
   constructor(
     private readonly prisma: PrismaService,
     private readonly agentWs: AgentWsServer,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -35,10 +41,31 @@ export class AppMoveArchiveSweeper implements OnApplicationBootstrap, OnModuleDe
   async sweep(now = new Date()): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const deps = { prisma: this.prisma as never, agentWs: this.agentWs as never };
+    for (const id of await this.remind(now)) out[id] = "reminder";
     const due = await this.prisma.appMove.findMany({ where: { phase: "COMPLETED", sourcePurgedAt: null, archiveUntil: { lt: now } } });
     for (const m of due) out[m.id] = `archive:${await purgeMoveSource(deps, m, { stampWhenLive: true })}`;
     const leftovers = await this.prisma.appMove.findMany({ where: { phase: "ROLLED_BACK", targetPurgedAt: null } });
     for (const m of leftovers) out[m.id] = `target:${await retryTargetCleanup(deps, m)}`;
     return out;
+  }
+
+  /** Tell the team, once, that a completed move's safety copy is removed within 24 h. Returns the moves it announced. */
+  async remind(now = new Date()): Promise<string[]> {
+    if (!this.notifications) return [];
+    const soon = await this.prisma.appMove.findMany({
+      where: { phase: "COMPLETED", sourcePurgedAt: null, archiveReminderAt: null, archiveUntil: { gt: now, lte: new Date(now.getTime() + ARCHIVE_REMIND_BEFORE_MS) } },
+    });
+    const done: string[] = [];
+    for (const m of soon) {
+      if (!m.archiveUntil) continue;
+      // stamped first: a notification that fails to go out is not retried every hour for a day
+      const won = await this.prisma.appMove.updateMany({ where: { id: m.id, archiveReminderAt: null }, data: { archiveReminderAt: now } });
+      if (won.count !== 1) continue;
+      await this.notifications
+        .fireForEvent(m.teamId, "move_archive_expiring", { kind: "app", appId: m.appId, name: m.appName, archiveUntil: m.archiveUntil.toISOString(), hours: Math.max(1, Math.round((m.archiveUntil.getTime() - now.getTime()) / HOURLY_MS)) })
+        .catch((e: unknown) => this.logger.warn(`safety copy reminder failed: ${e instanceof Error ? e.message : String(e)}`));
+      done.push(m.id);
+    }
+    return done;
   }
 }

@@ -6,6 +6,7 @@ import { BackupsModule } from "../backups/backups.module";
 import { DatabasesModule } from "../databases/databases.module";
 import { CryptoModule } from "../crypto/crypto.module";
 import { ImageCarryModule } from "../image-carry/image-carry.module";
+import { NotificationsModule } from "../notifications/notifications.module";
 import { ProjectMoveRecoveryService } from "./project-move-recovery.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { ProjectMovesController } from "./project-moves.controller";
@@ -14,7 +15,7 @@ import { ProjectMoveVolumeCarryService } from "./project-move-volume-carry.servi
 
 // PrismaService, TeamAccessService and AuditService come from @Global modules.
 @Module({
-  imports: [AgentGatewayModule, AppMovesModule, ApplicationsModule, BackupsModule, CryptoModule, DatabasesModule, ImageCarryModule],
+  imports: [AgentGatewayModule, AppMovesModule, ApplicationsModule, BackupsModule, CryptoModule, DatabasesModule, ImageCarryModule, NotificationsModule],
   controllers: [ProjectMovesController],
   providers: [ProjectMovesService, ProjectMoveRunnerService, ProjectMoveRecoveryService, ProjectMoveVolumeCarryService],
   exports: [ProjectMovesService],
