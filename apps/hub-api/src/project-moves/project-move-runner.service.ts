@@ -1,5 +1,6 @@
 import { endpointUrl, shq, type S3Config } from "../backups/destination";
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { randomBytes } from "node:crypto";
 import { Prisma, type ProjectMove } from "@prisma/client";
 import type { ProjectMoveFailureCode, ProjectMoveItemView, RollbackRemainingItem } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
@@ -113,7 +114,73 @@ export class ProjectMoveRunnerService {
     }
   }
 
-  private async freezeFailed(plan: StoredPlan, name: string, save: () => Promise<void>): Promise<never> {
+  /**
+   * One volume carry as a persisted OPERATION: its id is written to the plan before the first dispatch and reused by every replay (after a
+   * dropped agent or a restart), so the target recognises a replay of the same apply - it reuses the original snapshot and knows whether the
+   * apply already took effect - and a later carry of the same volume can never be mistaken for it. `done` records the result durably and is
+   * awaited BEFORE the previous content of the destination is let go.
+   */
+  private async carryVolume(plan: StoredPlan, save: () => Promise<unknown>, i: { idx: number; srcServerId: string; dstServerId: string; srcVolume: string; dstVolume: string }, moveId: string, done: () => Promise<void>): Promise<void> {
+    const ops = (plan.carryOps ??= {});
+    const key = String(i.idx);
+    if (!ops[key]) {
+      ops[key] = randomBytes(5).toString("hex");
+      await save();
+    }
+    await this.carry.carry({
+      moveId,
+      ...i,
+      opId: ops[key],
+      onApplied: async () => {
+        await done();
+        delete ops[key];
+        await save();
+      },
+    });
+    delete ops[key];
+  }
+
+  /** What a failed volume carry means for the move. An apply of unknown outcome is never retried blind: the move stops there. */
+  private carryFailure(e: VolumeCarryError): StepError {
+    if (e.reason === "agent_offline" || e.reason === "apply_busy") return new StepError("agent_offline");
+    if (e.reason === "transfer_stalled") return new StepError("transfer_stalled");
+    return new StepError("db_volume_failed");
+  }
+
+  /**
+   * Restore a backup into a database - once. The restore is looked for first (this backup, this target, since the operation was recorded):
+   * one that already succeeded is not run again. A restore that may still be running on the host (the agent dropped under it, the hub
+   * restarted) is waited out, bounded; only then is it run again, over a destination it can no longer be racing with.
+   */
+  private async restoreReconciled(row: ProjectMove, sourceId: string, backupId: string, targetId: string, since: string): Promise<void> {
+    const ok = await this.prisma.restore.findFirst({ where: { databaseId: targetId, backupId, kind: "RESTORE_TO", status: "SUCCESS", createdAt: { gte: new Date(since) } }, select: { id: true } }).catch(() => null);
+    if (ok) return;
+    const target = await this.prisma.database.findUnique({ where: { id: targetId }, select: { serverId: true } });
+    if (target?.serverId) await this.hostRestoreQuiet(row, target.serverId, targetId);
+    await this.backups.restoreTo(row.actorId, sourceId, backupId, targetId);
+  }
+
+  /** Wait (bounded) until nothing on the host is still running a command against this database's container. */
+  private async hostRestoreQuiet(row: ProjectMove, serverId: string, dbId: string): Promise<void> {
+    const until = Date.now() + this.agentWaitMs;
+    const script = `if ps -eo args 2>/dev/null | grep -F 'docker exec' | grep -F -- '${dbContainerName({ id: dbId })}' | grep -v grep >/dev/null; then echo TUGRA_VX_RUNNING; exit 1; else echo TUGRA_VX_QUIESCED; fi`;
+    for (;;) {
+      let quiet = false;
+      try {
+        const r = await this.agentWs.sendCommand(serverId, script, "backup", 30_000);
+        quiet = r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
+      } catch (e) {
+        if (e instanceof AgentOfflineException) throw e;
+        throw new StepError("agent_offline");
+      }
+      if (quiet) return;
+      if (Date.now() >= until) throw new StepError("db_restore_failed");
+      await this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined);
+      await this.sleep(Math.max(this.pollMs, 1));
+    }
+  }
+
+  private async freezeFailed(plan: StoredPlan, name: string, save: () => Promise<unknown>): Promise<never> {
     plan.failureInfo = { app: name, detail: "freeze: it could not be proven stopped, so its data is not copied" };
     await save();
     throw new StepError("freeze_failed");
@@ -123,7 +190,7 @@ export class ProjectMoveRunnerService {
    * Stop a database and PROVE it: the stop must reach the agent (a transport failure is an error, never a recorded STOPPED - the plain stop
    * swallows it) and a second look must find the container gone. A database copied or set aside while it still runs is two truths.
    */
-  private async stopDatabaseVerified(row: ProjectMove, dbId: string, serverId: string, name: string, plan: StoredPlan, save: () => Promise<void>): Promise<void> {
+  private async stopDatabaseVerified(row: ProjectMove, dbId: string, serverId: string, name: string, plan: StoredPlan, save: () => Promise<unknown>): Promise<void> {
     try {
       await this.databases.stop(row.actorId, dbId, { graceSec: 60 });
       const r = await this.agentWs.sendCommand(serverId, `[ -z "$(docker ps -q --filter 'name=^/${dbContainerName({ id: dbId })}$')" ] && echo TUGRA_VX_QUIESCED`, "database", 60_000);
@@ -139,7 +206,7 @@ export class ProjectMoveRunnerService {
   }
 
   private isAgentDrop(e: unknown): boolean {
-    return (e instanceof StepError && e.code === "agent_offline") || e instanceof AgentOfflineException || (e instanceof VolumeCarryError && e.reason === "agent_offline");
+    return (e instanceof StepError && e.code === "agent_offline") || e instanceof AgentOfflineException || (e instanceof VolumeCarryError && (e.reason === "agent_offline" || e.reason === "apply_busy"));
   }
 
   /**
@@ -355,7 +422,13 @@ export class ProjectMoveRunnerService {
         await save();
       }
       if (st.stage === "backed_up" && st.backupId && st.targetDbId) {
-        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId).catch(async (e: unknown) => {
+        // The operation is recorded BEFORE it is dispatched: after a restart or a lost answer, `restoreSince` is what the restore is
+        // looked for by (this backup, this target, since then) - a restore that already took effect is never run a second time.
+        if (!st.restoreSince) {
+          st.restoreSince = new Date().toISOString();
+          await save();
+        }
+        await this.restoreReconciled(row, it.refId, st.backupId, st.targetDbId, st.restoreSince).catch(async (e: unknown) => {
           // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
           const last = await this.prisma.restore
             .findFirst({ where: { databaseId: st.targetDbId! }, orderBy: { createdAt: "desc" }, select: { errorTail: true } })
@@ -396,16 +469,19 @@ export class ProjectMoveRunnerService {
           const idx = volIdx++;
           if (done.has(v.name)) continue;
           if (await cancelled()) throw new StepError("cancelled");
-          await this.carry.carry({ moveId: row.id, idx, srcServerId: row.sourceServerId, dstServerId: row.targetServerId, srcVolume: dbExtraVolumeName({ id: it.refId }, v.name), dstVolume: dbExtraVolumeName({ id: st.targetDbId }, v.name) });
-          done.add(v.name);
-          st.volumesDone = [...done];
+          const recordDone = async (): Promise<void> => {
+            done.add(v.name);
+            st.volumesDone = [...done];
+          };
+          await this.carryVolume(plan, save, { idx, srcServerId: row.sourceServerId, dstServerId: row.targetServerId, srcVolume: dbExtraVolumeName({ id: it.refId }, v.name), dstVolume: dbExtraVolumeName({ id: st.targetDbId }, v.name) }, row.id, recordDone);
+          await recordDone();
           await save();
         }
         const view = await this.databases.provision(row.actorId, st.targetDbId);
         if (view.status !== "RUNNING") throw new StepError("db_copy_failed");
       } catch (e) {
         if (e instanceof StepError) throw e;
-        if (e instanceof VolumeCarryError) throw e.reason === "agent_offline" ? new StepError("agent_offline") : e.reason === "transfer_stalled" ? new StepError("transfer_stalled") : new StepError("db_volume_failed");
+        if (e instanceof VolumeCarryError) throw this.carryFailure(e);
         throw this.wrap(e, "db_volume_failed");
       }
     }
@@ -645,7 +721,7 @@ export class ProjectMoveRunnerService {
    * a slow, stalled or unreachable one is tried again after a growing pause (the upload resumes from a fresh dump: a backup is a whole object);
    * an agent that dropped is waited for by the caller. Only fixed words and the storage's own name/host reach the plan, never the output.
    */
-  private async backupToStorage(row: ProjectMove, it: ProjectMoveItemView, plan: StoredPlan, save: () => Promise<void>): Promise<{ id: string; status: string }> {
+  private async backupToStorage(row: ProjectMove, it: ProjectMoveItemView, plan: StoredPlan, save: () => Promise<unknown>): Promise<{ id: string; status: string }> {
     const fail = async (code: ProjectMoveFailureCode, detail: string): Promise<never> => {
       plan.failureInfo = { app: it.name, detail };
       await save();
@@ -821,7 +897,7 @@ export class ProjectMoveRunnerService {
     const fail = (e: unknown): never => {
       if (e instanceof StepError) throw e;
       this.log.warn(`project move undo failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
-      throw new StepError(e instanceof AgentOfflineException || (e instanceof VolumeCarryError && e.reason === "agent_offline") ? "agent_offline" : "rollback_incomplete");
+      throw new StepError(e instanceof AgentOfflineException || (e instanceof VolumeCarryError && (e.reason === "agent_offline" || e.reason === "apply_busy")) ? "agent_offline" : "rollback_incomplete");
     };
     const copyIds = new Set(Object.values(plan.dbs).map((d) => d.targetDbId).filter((x): x is string => !!x));
     const touched = Object.entries(plan.apps).filter(([, a]) => a.stage !== "pending");
@@ -860,11 +936,18 @@ export class ProjectMoveRunnerService {
           if (wroteToCopy(sourceId)) {
             await mustRun(sourceId);
             await mustRun(st.targetDbId);
-            const b = await this.backups.backupNow(actor, st.targetDbId);
-            if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
-            d.backupId = b.id;
-            await save();
-            await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId);
+            // a replay reuses the backup it already took (the copy has not changed since: nothing writes to it)
+            if (!d.backupId) {
+              const b = await this.backups.backupNow(actor, st.targetDbId);
+              if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
+              d.backupId = b.id;
+              await save();
+            }
+            if (!d.restoreSince) {
+              d.restoreSince = new Date().toISOString(); // recorded BEFORE the restore is dispatched
+              await save();
+            }
+            await this.restoreReconciled(row, st.targetDbId, d.backupId, sourceId, d.restoreSince);
           }
           d.stage = "synced";
           await save();
@@ -878,13 +961,16 @@ export class ProjectMoveRunnerService {
             if (vols.some((v) => !back.has(v.name))) {
               for (const id of [sourceId, st.targetDbId]) {
                 const cur = await this.prisma.database.findUnique({ where: { id }, select: { status: true } });
-                if (cur?.status === "RUNNING") await this.databases.stop(actor, id);
+                if (cur?.status === "RUNNING") await this.stopDatabaseVerified(row, id, id === sourceId ? row.sourceServerId : row.targetServerId, st.oldName, plan, save);
               }
               for (const v of vols) {
                 if (back.has(v.name)) continue;
-                await this.carry.carry({ moveId: row.id, idx: UNDO_VOLUME_IDX_BASE + (d.volumesBack?.length ?? 0), srcServerId: row.targetServerId, dstServerId: row.sourceServerId, srcVolume: dbExtraVolumeName({ id: st.targetDbId }, v.name), dstVolume: dbExtraVolumeName({ id: sourceId }, v.name) });
-                back.add(v.name);
-                d.volumesBack = [...back];
+                const recordBack = async (): Promise<void> => {
+                  back.add(v.name);
+                  d.volumesBack = [...back];
+                };
+                await this.carryVolume(plan, save, { idx: UNDO_VOLUME_IDX_BASE + (d.volumesBack?.length ?? 0), srcServerId: row.targetServerId, dstServerId: row.sourceServerId, srcVolume: dbExtraVolumeName({ id: st.targetDbId }, v.name), dstVolume: dbExtraVolumeName({ id: sourceId }, v.name) }, row.id, recordBack);
+                await recordBack();
                 await save();
               }
               await mustRun(sourceId);

@@ -111,4 +111,73 @@ describe("ProjectMoveVolumeCarryService", () => {
     expect(t.transfers.transfer).toHaveBeenCalledTimes(6);
     expect(t.sent.filter((s) => s.script.includes("TUGRA_VX_CLEANUP_DONE"))).toHaveLength(2);
   });
+
+  describe("the apply is an operation that can be replayed safely (finding 4)", () => {
+    const applyOf = (t: ReturnType<typeof make>) => t.sent.find((s) => s.script.includes("TUGRA_VX_APPLY_OK"))!.script;
+    const cleanupsOn = (t: ReturnType<typeof make>, server: string) => t.sent.filter((s) => s.script.includes("TUGRA_VX_CLEANUP_DONE") && s.script.includes("rm -rf") && s.server === server).length; // a staging cleanup (the release script ends differently)
+
+    it("the apply holds the destination's previous content, checks the exact parts (sizes and hashes) before the wipe, and is named by the operation id", async () => {
+      const t = make({ parts: 2 });
+      await t.svc.carry({ ...I, opId: "abc123def0" });
+      const script = applyOf(t);
+      expect(script).toContain(".tugra_snapshot_complete"); // held
+      expect(script).toContain("TUGRA_MANIFEST");
+      expect(script.match(/^0000\d 1024 a{64}$/gm)).toHaveLength(2);
+      expect(script).toContain(`tugra_restore_rb_${I.moveId}_3_abc123def0`);
+      expect(script).not.toContain("/p.*"); // no wildcard
+    });
+
+    it("the caller records the apply BEFORE the previous content is released, and a caller that cannot record it keeps the snapshot", async () => {
+      const isRelease = (script: string): boolean => script.includes("tugra.restore-rb") && script.includes("docker volume rm") && !script.includes("TUGRA_VX_APPLY_OK");
+      const t = make();
+      let recordedAt = -1;
+      await t.svc.carry({ ...I, opId: "op1", onApplied: async () => void (recordedAt = t.sent.length) });
+      const releaseAt = t.sent.findIndex((s) => isRelease(s.script));
+      expect(recordedAt).toBeGreaterThan(-1);
+      expect(releaseAt).toBeGreaterThanOrEqual(recordedAt); // nothing was released before the record existed
+      expect(t.sent[releaseAt].script).toContain(`tugra_restore_rb_${I.moveId}_3_op1`);
+
+      const t2 = make();
+      await expect(t2.svc.carry({ ...I, opId: "op2", onApplied: async () => { throw new Error("db write failed"); } })).rejects.toThrow("db write failed");
+      expect(t2.sent.some((s) => isRelease(s.script))).toBe(false);
+    });
+
+    it("an apply whose answer says nothing (a timeout) is apply_unknown - never agent_offline - and the target keeps its staging for the replay", async () => {
+      const t = make();
+      const base = t.agentWs.sendCommand.getMockImplementation()!;
+      t.agentWs.sendCommand.mockImplementation(async (server: string, script: string, cap: string) => {
+        if (script.includes("TUGRA_VX_APPLY_OK")) throw new Error("command timed out");
+        return base(server, script, cap);
+      });
+      await expect(t.svc.carry({ ...I, opId: "op3" })).rejects.toMatchObject({ reason: "apply_unknown" });
+      expect(cleanupsOn(t, "s2")).toBe(0); // the parts and the applied record stay on the target
+      expect(cleanupsOn(t, "s1")).toBe(1);
+    });
+
+    it("an apply that loses its agent keeps the target's staging too (it may have taken effect), and the replay uses the same operation id", async () => {
+      const t = make({ offlineOn: "apply" });
+      await expect(t.svc.carry({ ...I, opId: "op4" })).rejects.toMatchObject({ reason: "agent_offline" });
+      expect(cleanupsOn(t, "s2")).toBe(0);
+      const again = make();
+      await again.svc.carry({ ...I, opId: "op4" });
+      expect(applyOf(again)).toContain(`tugra_restore_rb_${I.moveId}_3_op4`);
+    });
+
+    it("a pack or a measure that merely times out is not 'the agent is offline'", async () => {
+      for (const kind of ["pack", "stat"] as const) {
+        const t = make();
+        const base = t.agentWs.sendCommand.getMockImplementation()!;
+        t.agentWs.sendCommand.mockImplementation(async (server: string, script: string, cap: string) => {
+          if ((kind === "pack" && script.includes("TUGRA_VX_PACKED")) || (kind === "stat" && script.includes("TUGRA_VX_PART ") && script.includes("stat -c"))) throw new Error("command timed out");
+          return base(server, script, cap);
+        });
+        await expect(t.svc.carry(I)).rejects.toMatchObject({ reason: kind === "pack" ? "pack_failed" : "part_failed" });
+      }
+    });
+
+    it("an earlier apply that is still running (73) and a failed put-back (70) are named, and the 70 is never an ordinary failure", async () => {
+      await expect(make({ apply: { exitCode: 73, output: "still running" } }).svc.carry(I)).rejects.toMatchObject({ reason: "apply_busy" });
+      await expect(make({ apply: { exitCode: 70, output: "TUGRA_RESTORE_RECOVERY_REQUIRED" } }).svc.carry(I)).rejects.toMatchObject({ reason: "apply_unknown" });
+    });
+  });
 });

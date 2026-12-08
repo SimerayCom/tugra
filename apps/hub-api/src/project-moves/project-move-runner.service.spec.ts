@@ -1164,3 +1164,142 @@ describe("ProjectMoveRunnerService: the write fence of the source (finding 3)", 
     expect(t.w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
   });
 });
+
+describe("ProjectMoveRunnerService: a destructive step is never replayed with an unknown outcome (finding 4)", () => {
+  const carryCalls = (t: ReturnType<typeof make>) => (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mock.calls.map((c) => c[0] as { opId: string; idx: number; onApplied?: () => Promise<void> });
+
+  it("a volume carry is an operation: its id is written to the plan BEFORE the first dispatch and dropped once the result is recorded", async () => {
+    const t = make({ extraVolumes: VOLS });
+    const carry = (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry;
+    const seen: Array<Record<string, string> | undefined> = [];
+    carry.mockImplementation(async (i: { dstVolume: string; opId: string; onApplied?: () => Promise<void> }) => {
+      t.w.calls.push(`carry:${i.dstVolume}`);
+      seen.push({ ...(planOf(t.w).carryOps ?? {}) }); // what the plan said at the moment the carry was dispatched
+      await i.onApplied?.();
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
+    expect(seen).toHaveLength(2);
+    expect(Object.keys(seen[0]!)).toHaveLength(1);
+    expect(Object.values(seen[0]!)[0]).toMatch(/^[0-9a-f]{10}$/);
+    expect(planOf(t.w).carryOps ?? {}).toEqual({}); // recorded: nothing is in flight any more
+  });
+
+  it("the apply took effect but the agent dropped before the answer: the replay carries the SAME operation id (so the target recognises it), and the volume is recorded once", async () => {
+    const t = make({ extraVolumes: VOLS });
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    const carry = (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry;
+    let n = 0;
+    carry.mockImplementation(async (i: { dstVolume: string; onApplied?: () => Promise<void> }) => {
+      t.w.calls.push(`carry:${i.dstVolume}`);
+      if (n++ === 0) throw new E("agent_offline"); // sent, took effect, the answer was lost
+      await i.onApplied?.();
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
+    const calls = carryCalls(t);
+    expect(calls[0].opId).toBe(calls[1].opId);
+    expect(calls[0].idx).toBe(calls[1].idx);
+    expect(calls[2].opId).not.toBe(calls[0].opId); // the next volume is another operation
+  });
+
+  it("an apply of unknown outcome (apply_unknown) is NOT replayed: the move stops with db_volume_failed and the carry was called once", async () => {
+    const t = make({ extraVolumes: VOLS });
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValue(new E("apply_unknown"));
+    await t.svc.run("pm1");
+    expect(carryCalls(t)).toHaveLength(1);
+    expect(t.w.move.failureReason).toBe("db_volume_failed");
+  });
+
+  it("an earlier apply of the same operation that is still running (apply_busy) is waited for like a dropped agent, then continued", async () => {
+    const t = make({ extraVolumes: VOLS });
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    const carry = (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry;
+    let n = 0;
+    carry.mockImplementation(async (i: { dstVolume: string; onApplied?: () => Promise<void> }) => {
+      t.w.calls.push(`carry:${i.dstVolume}`);
+      if (n++ === 0) throw new E("apply_busy");
+      await i.onApplied?.();
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
+  });
+
+  describe("the database restore", () => {
+    const backedUp = (extra: Partial<Opts> = {}) => {
+      const t = make({
+        ...extra,
+        plan: { frozen: ["a1"], dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", restoreSince: "2026-12-08T10:00:00.000Z" } } },
+        moveRow: { phase: "MOVING" },
+      });
+      t.w.apps.get("a1")!.status = "STOPPED";
+      t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+      return t;
+    };
+
+    it("a restore that already took effect (the hub died before the stage was saved) is NOT submitted again", async () => {
+      const t = backedUp();
+      t.w.restores.push({ databaseId: "d1copy", status: "SUCCESS" });
+      await t.svc.run("pm1");
+      expect(t.backups.restoreTo).not.toHaveBeenCalled();
+      expect(planOf(t.w).dbs.d1.stage).toBe("source_stopped");
+      expect(t.w.move.phase).toBe("COMPLETED");
+    });
+
+    it("the operation is recorded BEFORE the restore is dispatched, and a restore that finds nothing is run once", async () => {
+      const t = make();
+      let seenSince: unknown;
+      t.backups.restoreTo.mockImplementation(async (_u: string, src: string, _b: string, tgt: string) => {
+        seenSince = planOf(t.w).dbs.d1.restoreSince;
+        t.w.calls.push(`restore:${src}->${tgt}`);
+        t.w.restores.push({ databaseId: tgt, status: "SUCCESS" });
+      });
+      await t.svc.run("pm1");
+      expect(seenSince).toEqual(expect.stringMatching(/^2026|^20/)); // an ISO time, already stored
+      expect(t.backups.restoreTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("a restore command that may still be running on the host (the agent dropped under it) is waited for, bounded, and then NOT run on top of it", async () => {
+      const t = backedUp();
+      t.svc.agentWaitMs = 25;
+      t.agentWs.sendCommand.mockImplementation(async (_s: string, script: string) => (script.includes("docker exec") ? { exitCode: 1, output: "TUGRA_VX_RUNNING\n" } : { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" }));
+      await t.svc.run("pm1");
+      expect(t.backups.restoreTo).not.toHaveBeenCalled();
+      expect(t.w.move.failureReason).toBe("db_restore_failed");
+    });
+
+    it("once the host is quiet, an unfinished restore (a FAILED row, no success) is run again", async () => {
+      const t = backedUp();
+      let probes = 0;
+      t.agentWs.sendCommand.mockImplementation(async (_s: string, script: string) => (script.includes("docker exec") && probes++ < 2 ? { exitCode: 1, output: "TUGRA_VX_RUNNING\n" } : { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" }));
+      await t.svc.run("pm1");
+      expect(probes).toBeGreaterThanOrEqual(3);
+      expect(t.backups.restoreTo).toHaveBeenCalledTimes(1);
+    });
+
+    it("the undo reuses the backup it already took and looks for its restore before running it again", async () => {
+      const t = make({
+        plan: {
+          ownerRollback: true,
+          frozen: ["a1"],
+          dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } },
+          apps: { a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+          undo: { apps: {}, dbs: { d1: { stage: "pending", backupId: "b-undo", restoreSince: "2026-12-08T11:00:00.000Z" } } },
+        },
+        moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      });
+      t.w.apps.get("a1")!.serverId = "s2";
+      t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+      t.w.links.length = 0;
+      t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+      t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+      t.w.restores.push({ databaseId: "d1", status: "SUCCESS" }); // the restore back into the source already happened
+      await t.svc.run("pm1");
+      expect(t.backups.backupNow).not.toHaveBeenCalled(); // "b-undo" is reused
+      expect(t.backups.restoreTo).not.toHaveBeenCalled(); // and nothing is restored over the restored source
+      expect(t.w.move.phase).toBe("ROLLED_BACK");
+    });
+  });
+});
+

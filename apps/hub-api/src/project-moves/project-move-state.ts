@@ -21,6 +21,8 @@ export interface StoredDb {
   setAside?: boolean;
   /** Names of the extra volumes already copied to the target (an interrupted copy resumes with the rest). */
   volumesDone?: string[];
+  /** When the restore into the copy was first dispatched (recorded BEFORE it is): the restore is looked for by backup + target since then. */
+  restoreSince?: string;
   /** The source database was stopped early so its extra volumes could be copied as they are: a rollback starts it again. */
   sourceStopped?: boolean;
 }
@@ -33,7 +35,7 @@ export type UndoAppStage = "pending" | "stopped" | "unlinked" | "moving" | "move
 export type UndoDbStage = "pending" | "synced" | "unset" | "copy_removed";
 export interface UndoState {
   apps: Record<string, { stage: UndoAppStage; moveId?: string }>;
-  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
+  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** When the restore back into the source was first dispatched (recorded BEFORE it is). */ restoreSince?: string; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
 }
 
 /** `unlinking`: the links and flags are recorded, removal is under way (a crash here still leaves what rollback needs). */
@@ -64,6 +66,8 @@ export interface StoredPlan {
   safetyRemindedAt?: string;
   /** What a rollback or an undo that did not finish left to be done (kinds and names only); the owner's steps are made from it. Cleared when the move ends ROLLED_BACK. */
   rollbackRemaining?: RollbackRemainingItem[];
+  /** Volume carries in flight: volume index -> the operation id of its apply (written before the first dispatch, dropped once recorded). */
+  carryOps?: Record<string, string>;
   /** The owner asked for the undo of a failed move (the runner then runs the full rollback, not the automatic one). */
   ownerRollback?: boolean;
   undo?: UndoState;
@@ -93,6 +97,7 @@ export function parsePlan(v: unknown): StoredPlan {
     report: o.report,
     safetyPurged: o.safetyPurged === true,
     ...(typeof o.safetyRemindedAt === "string" ? { safetyRemindedAt: o.safetyRemindedAt } : {}),
+    ...(o.carryOps && typeof o.carryOps === "object" ? { carryOps: o.carryOps } : {}),
     ...(Array.isArray(o.rollbackRemaining) ? { rollbackRemaining: parseRemaining(o.rollbackRemaining) } : {}),
     ownerRollback: o.ownerRollback === true,
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),
