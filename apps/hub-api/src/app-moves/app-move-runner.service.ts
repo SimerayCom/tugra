@@ -926,7 +926,6 @@ export class AppMoveRunnerService implements OnModuleDestroy {
 
   /** Terminal bookkeeping shared by the cheap path and finalize: row, audit, notification, queue drain. */
   private async afterTerminal(run: MoveRun, id: string, phase: "COMPLETED" | "ROLLED_BACK" | "FAILED"): Promise<void> {
-    if (phase !== "COMPLETED") await this.domainWork(id, reportDomainsAfterRollback); // which names point at the new server, pointed back when asked
     const move = await this.load(id);
     const moved = asArray<StoredVolume>(move.volumes).some((v) => v.state === "APPLIED");
     const now = new Date();
@@ -1009,6 +1008,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         await this.prisma.application.updateMany({ where: { id: app.id, serverId: move.sourceServerId }, data: { status: move.prevStatus as AppStatus } });
       }
     }
+
+    // 5b. DNS this move wrote is put back BEFORE the row turns terminal: the active-move lock stays held until it is done
+    await this.domainWork(id, reportDomainsAfterRollback);
 
     // 6. done
     await this.prisma.appMove.update({ where: { id }, data: { phase: "ROLLED_BACK", finishedAt: new Date(), ownerId: null, ...(targetDone ? { targetPurgedAt: new Date() } : {}) } });
@@ -1120,6 +1122,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    *  cleared so the needs-attention predicate (FAILED with neither purge stamp) holds; only purge-source lifts it. */
   private async markFailed(run: MoveRun, id: string, reason: AppMoveFailureReason, detail: string): Promise<void> {
     this.note(run, `rollback failed: ${detail}`);
+    await this.domainWork(id, reportDomainsAfterRollback); // before the row turns terminal and frees the lock
     const move = await this.load(id);
     await this.prisma.appMove.update({ where: { id }, data: { phase: "FAILED", failureReason: move.failureReason ?? reason, finishedAt: new Date(), ownerId: null, targetPurgedAt: null } });
     await this.prisma.application.updateMany({ where: { id: move.appId }, data: { status: "FAILED" } });

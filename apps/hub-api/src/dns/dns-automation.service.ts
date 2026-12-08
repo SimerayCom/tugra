@@ -9,6 +9,14 @@ import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { DnsCredentialsService } from "./dns-credentials.service";
 import { DnsLookupService } from "./dns-lookup.service";
 import { caaAllowsLetsEncrypt, stepAction, type LedgerRecord, type ProviderRec } from "../cutover/cutover.logic";
+import type { MoveDnsLedgerStep } from "@tugra/shared";
+
+/** A record changed between the plan and the write (someone edited it): nothing was written for that step. */
+export class RecordChangedError extends Error {
+  constructor(readonly recordId: string) {
+    super("a DNS record changed since it was read");
+  }
+}
 
 /**
  * A planned DNS record and what applying it will do:
@@ -278,13 +286,19 @@ export class DnsAutomationService {
 
   /** Read-only: the Cloudflare zone (and its SSL mode) a hostname lives in under a team credential, or null when
    *  the credential cannot see one. Other API errors (bad token, 429) propagate — never reported as "no zone". */
-  async findZoneFor(userId: string, credentialId: string, hostname: string): Promise<{ zoneId: string; zoneName: string; apex: boolean; sslMode: string } | null> {
+  async findZoneFor(userId: string, credentialId: string, hostname: string): Promise<{ zoneId: string; zoneName: string; apex: boolean; sslMode: string; status: string } | null> {
     const c = await this.creds.resolveToken(userId, credentialId);
     if (c.provider !== "cloudflare") throw new BadRequestException("only the cloudflare provider is supported");
     try {
       const { zoneId, zoneName } = await this.cf.findZoneForHostname(c.token, this.normalizeHostname(hostname), c.cfAccountId);
       const sslMode = await this.cf.getZoneSslMode(c.token, zoneId).catch(() => "unknown");
-      return { zoneId, zoneName, apex: hostname.toLowerCase() === zoneName.toLowerCase(), sslMode };
+      let status = "unknown";
+      try {
+        status = await this.cf.getZoneStatus(c.token, zoneId);
+      } catch {
+        status = "unknown";
+      }
+      return { zoneId, zoneName, apex: hostname.toLowerCase() === zoneName.toLowerCase(), sslMode, status };
     } catch (e) {
       if (e instanceof Error && (e as { status?: number }).status === 404) return null;
       throw e;
@@ -294,6 +308,70 @@ export class DnsAutomationService {
   /** The ids of the team's Cloudflare credentials, oldest first (the move tries each for a name it has no row for). */
   async credentialIdsFor(teamId: string): Promise<string[]> {
     return (await this.creds.cloudflareCredentialsForTeam(teamId)).map((c) => c.id);
+  }
+
+  /** The credential must belong to the team the app is in (a name bound to another team's credential is never written through it). */
+  async credentialInTeam(userId: string, credentialId: string, teamId: string): Promise<boolean> {
+    const c = await this.creds.resolveToken(userId, credentialId);
+    return c.teamId === teamId && c.provider === "cloudflare";
+  }
+
+  /**
+   * Write a move's planned record changes, one record at a time, each only if the record is still exactly what the plan read (content, TTL,
+   * proxy flag): a record someone edited since is left alone and the step fails with RecordChangedError. A record that already equals the
+   * planned result (an earlier write whose answer was lost) counts as written. Only the content is sent, so the record keeps its own TTL and
+   * proxy flag. `onStep` runs after every step so the caller keeps the ledger current.
+   */
+  async applyGuarded(userId: string, credentialId: string, zoneId: string, steps: MoveDnsLedgerStep[], onStep?: (steps: MoveDnsLedgerStep[]) => Promise<void>): Promise<MoveDnsLedgerStep[]> {
+    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const eq = (r: DnsRecord | undefined, v: { content: string; ttl: number; proxied: boolean }) => !!r && r.content === v.content && (r.ttl ?? 1) === v.ttl && (r.proxied === true) === v.proxied;
+    for (const s of steps) {
+      if (s.written) continue;
+      const cur = (await this.cf.listDnsRecords(token, zoneId, { name: s.name, type: s.type })).find((r) => r.id === s.recordId);
+      if (s.new === null ? !cur : eq(cur, s.new)) {
+        s.written = true; // already done (the answer to an earlier write was lost)
+      } else {
+        if (!eq(cur, s.old)) throw new RecordChangedError(s.recordId);
+        if (s.new === null) await this.cf.deleteDnsRecord(token, zoneId, s.recordId);
+        else await this.cf.patchDnsRecord(token, zoneId, s.recordId, { content: s.new.content });
+        s.written = true;
+      }
+      if (onStep) await onStep(steps);
+    }
+    return steps;
+  }
+
+  /**
+   * Put back what a move wrote, newest first, only where the record still is exactly what the move left (content, TTL, proxy flag). A record
+   * that was changed by someone since is not touched and is returned as a conflict for the owner. Nothing here reads a resolver.
+   */
+  async restoreGuarded(userId: string, credentialId: string, zoneId: string, steps: MoveDnsLedgerStep[], onStep?: (steps: MoveDnsLedgerStep[]) => Promise<void>): Promise<{ restored: number; conflicts: MoveDnsLedgerStep[] }> {
+    const { token } = await this.creds.resolveToken(userId, credentialId);
+    const eq = (r: DnsRecord | undefined, v: { content: string; ttl: number; proxied: boolean }) => !!r && r.content === v.content && (r.ttl ?? 1) === v.ttl && (r.proxied === true) === v.proxied;
+    const conflicts: MoveDnsLedgerStep[] = [];
+    let restored = 0;
+    for (const s of [...steps].reverse()) {
+      if (!s.written || s.restored) continue;
+      const all = await this.cf.listDnsRecords(token, zoneId, { name: s.name, type: s.type });
+      const cur = all.find((r) => r.id === s.recordId);
+      if (s.new === null) {
+        // a removed record: put it back unless one with its content is there again
+        if (all.some((r) => r.content === s.old.content)) s.restored = true;
+        else if (all.length === 0 || all.every((r) => r.id !== s.recordId)) {
+          await this.cf.createDnsRecord(token, zoneId, { type: s.type, name: s.name, content: s.old.content, proxied: s.old.proxied, ttl: s.old.ttl });
+          s.restored = true;
+          restored++;
+        }
+      } else if (eq(cur, s.old)) {
+        s.restored = true;
+      } else if (eq(cur, s.new)) {
+        await this.cf.patchDnsRecord(token, zoneId, s.recordId, { content: s.old.content });
+        s.restored = true;
+        restored++;
+      } else conflicts.push(s);
+      if (onStep) await onStep(steps);
+    }
+    return { restored, conflicts };
   }
 
   /** Read-only: every record at the exact name (all types), normalised for the cutover planner. */

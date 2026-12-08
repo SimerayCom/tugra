@@ -347,4 +347,20 @@ describe("DnsAutomationService.verify", () => {
     await expect(svc.credentialIdsFor("t1")).resolves.toEqual(["dcA", "dcB"]);
     expect(creds.cloudflareCredentialsForTeam).toHaveBeenCalledWith("t1");
   });
+
+  it("credentialInTeam: a credential counts only for its own team and only for Cloudflare", async () => {
+    const { svc, creds } = make({});
+    (creds.resolveToken as jest.Mock).mockResolvedValueOnce({ ...CRED, teamId: "t1", provider: "cloudflare" });
+    await expect(svc.credentialInTeam("u1", "dc1", "t1")).resolves.toBe(true);
+    (creds.resolveToken as jest.Mock).mockResolvedValueOnce({ ...CRED, teamId: "other", provider: "cloudflare" });
+    await expect(svc.credentialInTeam("u1", "dc1", "t1")).resolves.toBe(false);
+  });
+
+  it("findZoneFor reports the zone's own status, so a zone that is not active can be refused", async () => {
+    const { svc, cf } = make({});
+    (cf as unknown as { getZoneStatus: jest.Mock }).getZoneStatus = jest.fn().mockResolvedValue("pending");
+    await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ zoneId: "z1", status: "pending" });
+    (cf as unknown as { getZoneStatus: jest.Mock }).getZoneStatus = jest.fn().mockRejectedValue(new Error("403"));
+    await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ status: "unknown" });
+  });
 });

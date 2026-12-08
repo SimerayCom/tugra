@@ -1,33 +1,38 @@
-import type { MoveDomainReport, MoveDomainsReport } from "@tugra/shared";
+import type { MoveDnsLedger, MoveDomainReport, MoveDomainsReport } from "@tugra/shared";
+import { isCloudflareEdgeIp } from "@tugra/shared";
 import { Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { DnsLookupService } from "../dns/dns-lookup.service";
-import type { ProviderRec, TargetIps } from "../cutover/cutover.logic";
-import { isCloudflareEdgeIp } from "@tugra/shared";
+import type { ProviderRec } from "../cutover/cutover.logic";
 import { realTransport, samplePageAt, type PageTransport } from "../migration-safety/preview-fetch";
+import { memoryAcmeStore, prismaAcmeStore } from "./acme-reservations";
+import type { AcmeStore } from "./acme-budget";
 import { dnsReadiness, runCertRound, type CertDeps, type CertHost } from "./move-domain-cert";
-import { baselineOf, customHostsOf, emptyReport, hostsOfApp, manualRecords, parseReport, serverIps, tempCheck, whereHostPoints, withDomain } from "./move-domain-plan";
-import { readProviderRecords, repointDomains, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
+import { aliasHostsOf, baselineOf, customHostsOf, emptyReport, hostsOfApp, parseReport, planFromPublic, serverIps, tempCheck, whereHostPoints, withDomain, type PublicObservation } from "./move-domain-plan";
+import { readProviderRecords, repointDomains, restoreDomains, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
 
 /**
- * The domain work of a move, in three moments: before anything stops (what each name points at and what its page looks like), when
- * the app runs on the new server (repoint the DNS, wait for it to be seen, get the certificates, look at the page by address) and when a
- * move ends badly (which names point at the new server and must go back). All results are stored on the AppMove row (`domainsReport`)
- * and handed back as warnings; nothing here throws, a hiccup in a name is a line in the report, never a reason to roll a working move back.
+ * The domain work of a move, in three moments: before anything stops (what each name points at and what its page looks like on the old
+ * server), when the app runs on the new server (repoint the DNS, wait for it to be seen, get the certificates, look at the page by address) and
+ * when a move ends badly (restore what this move wrote; report what someone else switched). All results are stored on the AppMove row
+ * (`domainsReport`) and handed back as warnings; nothing here throws, a hiccup in a name is a line in the report, never a reason to roll a
+ * working move back.
  */
 
 export interface MoveWarningOut {
-  code: "dns_repoint_failed" | "dns_manual_repoint" | "dns_switched_early" | "dns_points_at_target" | "dns_repointed_back" | "dns_repoint_back_failed" | "cert_pending" | "cert_failed" | "temp_check_differs";
+  code: "dns_repoint_failed" | "dns_manual_repoint" | "dns_review_required" | "dns_switched_early" | "dns_points_at_target" | "dns_repointed_back" | "dns_repoint_back_failed" | "cert_pending" | "cert_failed" | "temp_check_differs";
   details: Record<string, unknown>;
 }
 
 export interface DomainsDeps {
   prisma: PrismaService;
   dns: MoveDnsApi;
-  lookup: CertDeps["lookup"] & { resolve4(h: string): Promise<string[]>; resolve6(h: string): Promise<string[]> };
+  lookup: CertDeps["lookup"] & { resolve4(h: string): Promise<string[]>; resolveCname(h: string): Promise<string[]> };
   transport: PageTransport;
   sendAgent: CertDeps["sendAgent"];
+  /** The durable Let's Encrypt budget. */
+  store: AcmeStore;
   now(): Date;
   sleep(ms: number): Promise<void>;
   /** How long the finishing step waits for the new address to be seen before leaving the rest to the follow-up. */
@@ -51,6 +56,7 @@ export function makeDomainsDeps(base: { prisma: PrismaService; dns: MoveDnsApi; 
         return null;
       }
     },
+    store: base.prisma.acmeReservation ? prismaAcmeStore(base.prisma) : memoryAcmeStore(),
     now: () => new Date(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     propagationWaitMs: process.env.NODE_ENV === "test" ? 0 : 90_000,
@@ -59,7 +65,14 @@ export function makeDomainsDeps(base: { prisma: PrismaService; dns: MoveDnsApi; 
   };
 }
 
-const MAX_HOSTS = 24;
+const CONCURRENCY = 4;
+
+/** Run `fn` over all items, a few at a time, never dropping one. */
+async function inBatches<T, R>(items: T[], fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += CONCURRENCY) out.push(...(await Promise.all(items.slice(i, i + CONCURRENCY).map(fn))));
+  return out;
+}
 
 async function load(d: DomainsDeps, moveId: string) {
   const move = await d.prisma.appMove.findUnique({ where: { id: moveId } });
@@ -69,49 +82,95 @@ async function load(d: DomainsDeps, moveId: string) {
     select: { id: true, teamId: true, serverId: true, https: true, certPem: true, dnsChallenge: true, domain: true, domainKind: true, extraDomains: true, domainRedirect: true, domains: { select: { hostname: true } } },
   });
   const [src, dst] = await Promise.all([
-    d.prisma.server.findUnique({ where: { id: move.sourceServerId }, select: { publicIp: true, publicIpv6: true } }),
-    d.prisma.server.findUnique({ where: { id: move.targetServerId }, select: { publicIp: true, publicIpv6: true } }),
+    d.prisma.server.findUnique({ where: { id: move.sourceServerId }, select: { publicIp: true, publicIpv6: true, reportedIps: true } }),
+    d.prisma.server.findUnique({ where: { id: move.targetServerId }, select: { publicIp: true, publicIpv6: true, reportedIps: true } }),
   ]);
   return { move, app, from: serverIps(src), to: serverIps(dst), report: parseReport(move.domainsReport) };
 }
 
-async function save(d: DomainsDeps, moveId: string, report: MoveDomainsReport): Promise<void> {
-  await d.prisma.appMove.update({ where: { id: moveId }, data: { domainsReport: report as unknown as Prisma.InputJsonValue } });
+/** The earliest time a name still needs a look (the follow-up's indexed queue), or null when nothing is open. */
+export function nextCertDue(report: MoveDomainsReport, now: Date): Date | null {
+  let min: number | null = null;
+  for (const d of report.domains) {
+    const c = d.cert;
+    if (!c || (c.state !== "pending" && c.state !== "waiting_dns")) continue;
+    const t = c.nextAttemptAt ? new Date(c.nextAttemptAt).getTime() : now.getTime();
+    min = min === null ? t : Math.min(min, t);
+  }
+  return min === null ? null : new Date(min);
 }
 
-const first = (t: TargetIps): string | null => t.v4[0] ?? t.v6[0] ?? null;
+async function save(d: DomainsDeps, moveId: string, report: MoveDomainsReport): Promise<void> {
+  await d.prisma.appMove.update({ where: { id: moveId }, data: { domainsReport: report as unknown as Prisma.InputJsonValue, certNextAt: nextCertDue(report, d.now()) } });
+}
+
+/** Names another app is also configured with (its domain, extra domains, redirect pair or Domain rows): this move has no authority over their records. */
+async function competingHosts(d: DomainsDeps, app: { id: string }, hosts: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (hosts.length === 0) return out;
+  const names = new Set<string>();
+  for (const h of hosts) {
+    names.add(h);
+    names.add(h.replace(/^www\./, ""));
+    names.add(`www.${h.replace(/^www\./, "")}`);
+  }
+  const list = [...names];
+  const others = await d.prisma.application.findMany({
+    where: { id: { not: app.id }, OR: [{ domain: { in: list } }, { extraDomains: { hasSome: list } }, { domains: { some: { hostname: { in: list } } } }] },
+    select: { domain: true, extraDomains: true, domainRedirect: true, domains: { select: { hostname: true } } },
+  });
+  const claimed = new Set(others.flatMap((o) => hostsOfApp({ domain: o.domain ?? null, extraDomains: o.extraDomains ?? [], domainRedirect: o.domainRedirect ?? null, domains: o.domains ?? [] })));
+  for (const h of hosts) if (claimed.has(h)) out.add(h);
+  return out;
+}
+
 const asRecs = (r: ProviderRec[]) => r.filter((x) => x.type === "A" || x.type === "AAAA").map((x) => x.content);
 
-async function resolveBoth(d: DomainsDeps, host: string): Promise<{ a: string[]; aaaa: string[] }> {
-  const [a, aaaa] = await Promise.all([d.lookup.resolve4(host).catch(() => []), d.lookup.resolve6(host).catch(() => [])]);
-  return { a, aaaa };
+/** What public DNS shows for a name, every resolver asked, a missing answer kept as unknown. */
+async function observeHost(d: DomainsDeps, host: string): Promise<PublicObservation> {
+  const [a, g] = await Promise.all([d.lookup.observe(host, "A").catch(() => null), d.lookup.observe(host, "AAAA").catch(() => null)]);
+  const cname = await d.lookup.resolveCname(host).catch(() => null);
+  const labels = host.split(".");
+  // a random sibling under the same parent that also resolves means a wildcard record may be behind the answer
+  const wild = labels.length > 2 ? await d.lookup.resolve4(`tugra-nx-${Math.random().toString(36).slice(2, 10)}.${labels.slice(1).join(".")}`).then((x) => x.length > 0, () => true) : false;
+  const answers = a && g ? [...Object.values(a.public), a.authoritative, ...Object.values(g.public), g.authoritative] : [];
+  const pick = (o: typeof a) => (o ? [...new Set([...Object.values(o.public), o.authoritative].flatMap((x) => (x.ok ? x.addresses : [])))] : []);
+  return { a: pick(a), aaaa: pick(g), cname: cname ?? [], wildcardSuspect: wild, unknown: !a || !g || cname === null || answers.some((x) => !x.ok) };
 }
 
 // ───────────────────────────── before anything stops ─────────────────────────────
 
 /**
- * What every custom name points at right now (the provider's records when one holds the name, else public DNS) and the page the old server
- * serves for it: the baseline the page by address is compared with, and the proof of a name that was switched to the new server early.
+ * What every custom name points at right now (the provider's records when one holds the name, else public DNS) and the page the OLD server
+ * serves for it, read from the old server's own address with the name as host (not through public DNS, which may be a cache or an edge): the
+ * baseline the page by address is compared with, and the proof of a name that was switched to the new server early. A page that cannot be read
+ * from the old server is stored as unknown.
  */
 export async function captureDomainBaseline(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
   try {
     const l = await load(d, moveId);
     if (!l?.app) return [];
-    const hosts = customHostsOf(l.app).slice(0, MAX_HOSTS);
+    const hosts = customHostsOf(l.app);
     if (hosts.length === 0) return [];
     let report = l.report ?? emptyReport(d.now());
     const early: string[] = [];
-    for (const host of hosts) {
-      const recs = await readProviderRecords({ db: d.prisma as never, dns: d.dns }, { appId: l.app.id, teamId: l.app.teamId, actorUserId: l.move.requestedBy }, host);
-      const resolved = await resolveBoth(d, host);
-      const seen = [...resolved.a, ...resolved.aaaa];
+    const sourceIp = l.from.v4[0] ?? l.from.v6[0];
+    const probes = await inBatches(hosts, async (host) => {
+      const recs = await readProviderRecords({ db: d.prisma as never, dns: d.dns }, { appId: l.app!.id, teamId: l.app!.teamId, actorUserId: l.move.requestedBy }, host);
+      const obs = await observeHost(d, host);
+      const seen = [...obs.a, ...obs.aaaa];
       const provider = recs ? recs.filter((r) => r.type === "A" || r.type === "AAAA") : [];
       const proxied = recs ? (provider.length > 0 ? provider.some((r) => r.proxied) : null) : seen.length > 0 && seen.every((a) => isCloudflareEdgeIp(a)) ? true : null;
-      const dnsAt = provider.length > 0 ? whereHostPoints(asRecs(provider), l.from, l.to) : proxied ? "other" : whereHostPoints(seen, l.from, l.to);
-      const sample = await samplePageAt(host, "/", undefined, d.transport).catch(() => ({ status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unreachable" }));
-      const isEarly = dnsAt === "target" || (dnsAt === "mixed" && seen.some((a) => [...l.to.v4, ...l.to.v6].includes(a)));
-      if (isEarly) early.push(host);
-      report = withDomain(report, host, { baseline: baselineOf(sample, { dnsAt, proxied, resolved: seen, now: d.now() }), ...(isEarly ? { early: true } : {}) }, d.now());
+      const dnsAt = provider.length > 0 ? whereHostPoints(asRecs(provider), l.from, l.to) : obs.unknown ? "unknown" : proxied ? "other" : whereHostPoints(seen, l.from, l.to);
+      const sample = sourceIp
+        ? await samplePageAt(host, "/", sourceIp, d.transport, { publicOnly: true }).catch(() => ({ status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unreachable" }))
+        : { status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unknown" };
+      return { host, seen, proxied, dnsAt, sample };
+    });
+    for (const p of probes) {
+      const isEarly = p.dnsAt === "target" || (p.dnsAt === "mixed" && p.seen.some((a) => [...l.to.v4, ...l.to.v6].includes(a)));
+      if (isEarly) early.push(p.host);
+      report = withDomain(report, p.host, { baseline: baselineOf(p.sample, { dnsAt: p.dnsAt, proxied: p.proxied, resolved: p.seen, now: d.now(), from: sourceIp ? "source_ip" : "unknown" }), ...(isEarly ? { early: true } : {}) }, d.now());
     }
     await save(d, moveId, report);
     return early.length ? [{ code: "dns_switched_early", details: { hostnames: early } }] : [];
@@ -122,8 +181,16 @@ export async function captureDomainBaseline(d: DomainsDeps, moveId: string): Pro
 
 // ───────────────────────────── the app runs on the new server ─────────────────────────────
 
-/** The result of one name's repoint, as the stored DNS entry. */
-const dnsEntry = (r: DomainDnsResult): NonNullable<MoveDomainReport["dns"]> => ({ outcome: r.outcome, ...(r.reason ? { reason: r.reason } : {}), records: r.records, proxied: r.proxied, ...(r.detail ? { detail: r.detail } : {}) });
+const dnsEntry = (r: DomainDnsResult): NonNullable<MoveDomainReport["dns"]> => ({
+  outcome: r.outcome,
+  ...(r.reason ? { reason: r.reason } : {}),
+  records: r.records,
+  proxied: r.proxied,
+  ...(r.detail ? { detail: r.detail } : {}),
+  ...(r.observed?.length ? { observed: r.observed } : {}),
+});
+
+const ledgersOf = (report: MoveDomainsReport): Map<string, MoveDnsLedger> => new Map(report.domains.filter((x) => x.ledger).map((x) => [x.hostname, x.ledger!]));
 
 export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
   const out: MoveWarningOut[] = [];
@@ -132,30 +199,56 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     if (!l?.app) return out;
     const { move, app, from, to } = l;
     let report = l.report ?? emptyReport(d.now());
-    const custom = customHostsOf(app).slice(0, MAX_HOSTS);
-    const all = hostsOfApp(app).slice(0, MAX_HOSTS);
+    const custom = customHostsOf(app);
+    const aliases = aliasHostsOf(app);
+    const all = hostsOfApp(app);
+    // always toward this move's own target; the project move labels the steps of its undo moves as reverse
+    const direction = "forward" as const;
 
-    // 1. DNS. A name already repointed by an earlier pass of this step (a restart) is not touched again.
+    // 1. DNS. A name already done by an earlier pass of this step (a restart) is not planned again; a half-written one is finished by its ledger.
     const done = (h: string) => ["repointed", "already_target"].includes(report.domains.find((x) => x.hostname === h)?.dns?.outcome ?? "");
     const todo = custom.filter((h) => !done(h));
-    const results = await repointDomains({ db: d.prisma as never, dns: d.dns }, { appId: app.id, teamId: app.teamId, actorUserId: move.requestedBy, hosts: todo, from, to, requested: move.repointDns });
+    const competing = await competingHosts(d, app, [...custom, ...aliases]).catch(() => new Set<string>(custom));
+    const results = await repointDomains(
+      { db: d.prisma as never, dns: d.dns },
+      {
+        appId: app.id,
+        teamId: app.teamId,
+        actorUserId: move.requestedBy,
+        hosts: todo,
+        aliases: aliases.filter((h) => !report.domains.find((x) => x.hostname === h)?.dns),
+        competing,
+        from,
+        to,
+        requested: move.repointDns,
+        direction,
+        ledgers: ledgersOf(report),
+        onLedger: async (host, ledger) => {
+          report = withDomain(report, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
+          await save(d, moveId, report);
+        },
+      },
+    );
     for (const r of results) {
       let res = r;
       if (res.outcome === "manual" && res.records.length === 0) {
-        // nothing was changed for this name: say what it points at now, and what to type
-        const seen = await resolveBoth(d, res.hostname);
-        const where = whereHostPoints([...seen.a, ...seen.aaaa], from, to);
-        res = where === "target" ? { ...res, outcome: "already_target" } : { ...res, records: manualRecords(res.hostname, seen, from, to) };
+        // no provider holds this name: only an answer that is clearly the old server's own, at this exact name, becomes instructions
+        const plan = planFromPublic(await observeHost(d, res.hostname), from, to);
+        if (plan.kind === "already_target") res = { ...res, outcome: "already_target" };
+        else if (plan.kind === "review") res = { ...res, outcome: "review", reason: plan.reason, observed: plan.observed };
+        else res = { ...res, records: plan.records.map((x) => ({ ...x, name: res.hostname })) };
       }
       const prev = report.domains.find((x) => x.hostname === res.hostname);
       const early = prev?.early === true || (res.outcome === "already_target" && prev?.dns?.outcome !== "repointed");
-      report = withDomain(report, res.hostname, { dns: dnsEntry(res), ...(early ? { early: true } : {}) }, d.now());
+      report = withDomain(report, res.hostname, { dns: { ...dnsEntry(res), direction }, ...(early ? { early: true } : {}) }, d.now());
     }
     const dnsOf = (h: string) => report.domains.find((x) => x.hostname === h)?.dns;
     const failed = custom.filter((h) => dnsOf(h)?.outcome === "failed");
     const manual = custom.filter((h) => dnsOf(h)?.outcome === "manual" && (dnsOf(h)?.records.length ?? 0) > 0);
+    const reviewed = [...custom, ...aliases].filter((h) => dnsOf(h)?.outcome === "review");
     if (failed.length) out.push({ code: "dns_repoint_failed", details: { hostnames: failed } });
-    if (manual.length) out.push({ code: "dns_manual_repoint", details: { ip: first(to), hostnames: manual } });
+    if (manual.length) out.push({ code: "dns_manual_repoint", details: { ip: to.v4[0] ?? to.v6[0] ?? null, hostnames: manual } });
+    if (reviewed.length) out.push({ code: "dns_review_required", details: { hostnames: reviewed } });
     const early = custom.filter((h) => report.domains.find((x) => x.hostname === h)?.early);
     if (early.length) out.push({ code: "dns_switched_early", details: { hostnames: early } });
     await save(d, moveId, report);
@@ -165,23 +258,33 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     const serving = move.prevStatus === "RUNNING";
     if (serving && app.https !== false && all.length > 0) {
       const magic = app.domainKind === "magic" ? (app.domain ?? "").toLowerCase() : null;
-      const certHosts: CertHost[] = all.map((host) => ({
-        host,
-        proxied: dnsOf(host)?.proxied ?? null,
-        customCert: !!app.certPem,
-        dnsChallenge: app.dnsChallenge,
-        magic: host === magic,
-        prior: report.domains.find((x) => x.hostname === host)?.cert,
-      }));
-      const waiting = certHosts.filter((h) => !h.magic && !h.customCert && !h.dnsChallenge && h.proxied !== true && dnsOf(h.host)?.outcome !== "manual");
+      const certHosts: CertHost[] = all.map((host) => {
+        const dn = dnsOf(host);
+        return {
+          host,
+          proxied: dn?.proxied ?? null,
+          providerOk: dn?.outcome === "repointed" || dn?.outcome === "already_target",
+          customCert: !!app.certPem,
+          dnsChallenge: app.dnsChallenge,
+          magic: host === magic,
+          prior: report.domains.find((x) => x.hostname === host)?.cert,
+        };
+      });
+      const waiting = certHosts.filter((h) => !h.magic && !h.customCert && !h.dnsChallenge && h.proxied !== true && dnsOf(h.host)?.outcome !== "manual" && dnsOf(h.host)?.outcome !== "review");
+      const certDeps: CertDeps = { lookup: d.lookup, transport: d.transport, sendAgent: d.sendAgent, store: d.store, now: d.now, sleep: d.sleep };
       const until = d.now().getTime() + d.propagationWaitMs;
       for (let pending = waiting; pending.length > 0 && d.now().getTime() < until; ) {
-        const checks = await Promise.all(pending.map(async (h) => ({ h, r: await dnsReadiness(d.lookup, h.host, to, h.proxied) })));
+        const checks = await Promise.all(pending.map(async (h) => ({ h, r: await dnsReadiness(d.lookup, h.host, to, { proxied: h.proxied, providerOk: h.providerOk === true }) })));
         pending = checks.filter((c) => !c.r.ready).map((c) => c.h);
         if (pending.length > 0) await d.sleep(d.propagationPollMs);
       }
-      const certDeps: CertDeps = { lookup: d.lookup, transport: d.transport, sendAgent: d.sendAgent, now: d.now, sleep: d.sleep };
-      const round = await runCertRound(certDeps, move.targetServerId, to, certHosts, { force: true, settleMs: d.settleMs });
+      const round = await runCertRound(certDeps, move.targetServerId, to, certHosts, { force: true, settleMs: d.settleMs, moveId });
+      // the order the deploy itself triggered counts against the budget too: booked with what became of it
+      const ids = await d.store.reserve(all.map((host) => ({ serverId: move.targetServerId, hostname: host, kind: "deploy" as const, moveId })), d.now()).catch(() => [] as string[]);
+      for (let i = 0; i < ids.length; i++) {
+        const c = round.get(all[i]);
+        await d.store.settle(ids[i], c?.state === "issued" && c.attempts === 0 ? "issued" : "failed", null, d.now()).catch(() => undefined);
+      }
       for (const [host, cert] of round) report = withDomain(report, host, { cert }, d.now());
       const pend = [...round].filter(([, c]) => c.state === "pending" || c.state === "waiting_dns").map(([h]) => h);
       const bad = [...round].filter(([, c]) => c.state === "failed").map(([h]) => h);
@@ -191,19 +294,18 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     }
 
     // 3. the page by address: what the new server answers for each name, against the page the old one gave
-    const address = first(to);
+    const address = to.v4[0] ?? to.v6[0];
     if (serving && address) {
-      const differs: string[] = [];
-      for (const host of custom) {
-        let sample = await samplePageAt(host, "/", address, d.transport).catch(() => null);
+      const temps = await inBatches(custom, async (host) => {
+        let sample = await samplePageAt(host, "/", address, d.transport, { publicOnly: true }).catch(() => null);
         for (let i = 0; i < 2 && (!sample || sample.status === null || sample.status >= 502); i++) {
           await d.sleep(Math.min(4_000, d.propagationPollMs));
-          sample = await samplePageAt(host, "/", address, d.transport).catch(() => sample);
+          sample = await samplePageAt(host, "/", address, d.transport, { publicOnly: true }).catch(() => sample);
         }
-        const temp = tempCheck(address, report.domains.find((x) => x.hostname === host)?.baseline, sample ?? { status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unreachable" }, d.now());
-        if (temp.verdict === "differs") differs.push(host);
-        report = withDomain(report, host, { temp }, d.now());
-      }
+        return { host, temp: tempCheck(address, report.domains.find((x) => x.hostname === host)?.baseline, sample ?? { status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unreachable" }, d.now()) };
+      });
+      const differs = temps.filter((t) => t.temp.verdict === "differs").map((t) => t.host);
+      for (const t of temps) report = withDomain(report, t.host, { temp: t.temp }, d.now());
       if (differs.length) out.push({ code: "temp_check_differs", details: { hostnames: differs } });
       await save(d, moveId, report);
     }
@@ -216,50 +318,54 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
 // ───────────────────────────── the move ended badly ─────────────────────────────
 
 /**
- * A move that was rolled back (or failed with the app still on the old server) while some names already point at the new one: the
- * report says which, and they are pointed back when the provider holds them and the owner asked for DNS to follow the app.
+ * A move that is being rolled back (or failed with the app still on the old server). Only what THIS move wrote is put back, judged by its
+ * stored ledger and only where a record is still what the move left; it runs while the move still holds the active-move lock. A name that
+ * was switched to the new server by someone else (or by a record the move never wrote) is reported for the owner, with nothing to copy.
  */
 export async function reportDomainsAfterRollback(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
   const out: MoveWarningOut[] = [];
   try {
     const l = await load(d, moveId);
     if (!l?.app || l.app.serverId !== l.move.sourceServerId) return out; // the app is on the new server: DNS there is right
-    const { move, app } = l;
+    const { move, app, to } = l;
     let report = l.report ?? emptyReport(d.now());
-    const hosts = customHostsOf(app).slice(0, MAX_HOSTS);
-    // from the names' point of view the "old" place is now the new server, and they must point at the old one again
-    const wrong = l.to;
-    const right = l.from;
-    const suspects: string[] = [];
-    const seenOf = new Map<string, { a: string[]; aaaa: string[] }>();
-    for (const host of hosts) {
-      const seen = await resolveBoth(d, host);
-      seenOf.set(host, seen);
-      const all = [...seen.a, ...seen.aaaa];
-      const where = whereHostPoints(all, right, wrong);
-      const cf = all.length > 0 && all.every((a) => isCloudflareEdgeIp(a));
-      if (where === "target" || where === "mixed" || cf || report.domains.find((x) => x.hostname === host)?.early) suspects.push(host);
-    }
-    if (suspects.length === 0) return out;
-    const results = await repointDomains({ db: d.prisma as never, dns: d.dns }, { appId: app.id, teamId: app.teamId, actorUserId: move.requestedBy, hosts: suspects, from: wrong, to: right, requested: move.repointDns });
     const back: string[] = [];
     const stuck: string[] = [];
     const failed: string[] = [];
+
+    // 1. what this move wrote, by its ledger
+    const results = await restoreDomains(
+      { dns: d.dns },
+      {
+        actorUserId: move.requestedBy,
+        ledgers: ledgersOf(report),
+        onLedger: async (host, ledger) => {
+          report = withDomain(report, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
+          await save(d, moveId, report);
+        },
+      },
+    );
     for (const r of results) {
-      if (r.outcome === "already_target") continue; // it points at the old server: nothing to do
-      const seen = seenOf.get(r.hostname) ?? { a: [], aaaa: [] };
-      const where = whereHostPoints([...seen.a, ...seen.aaaa], right, wrong);
-      if (r.outcome === "repointed") {
-        back.push(r.hostname);
-        report = withDomain(report, r.hostname, { dns: { ...dnsEntry(r), outcome: "repointed_back" } }, d.now());
-      } else if (r.outcome === "failed") {
-        failed.push(r.hostname);
-        report = withDomain(report, r.hostname, { dns: dnsEntry(r) }, d.now());
-      } else if (where === "target" || where === "mixed" || (r.reason === "not_requested" && r.records.length > 0)) {
-        stuck.push(r.hostname);
-        const records = r.records.length ? r.records : manualRecords(r.hostname, seen, wrong, right);
-        report = withDomain(report, r.hostname, { dns: { ...dnsEntry(r), outcome: "points_at_target", records } }, d.now());
-      }
+      if (r.outcome === "repointed_back") back.push(r.hostname);
+      else if (r.outcome === "failed") failed.push(r.hostname);
+      else stuck.push(r.hostname);
+      report = withDomain(report, r.hostname, { dns: { ...dnsEntry(r), direction: "reverse" } }, d.now());
+    }
+
+    // 2. names switched by someone else: reported, never written
+    const handled = new Set(results.map((r) => r.hostname));
+    for (const host of customHostsOf(app)) {
+      if (handled.has(host)) continue;
+      const entry = report.domains.find((x) => x.hostname === host);
+      const obs = await observeHost(d, host);
+      const seen = [...obs.a, ...obs.aaaa];
+      const at = whereHostPoints(seen, l.from, to);
+      if (obs.unknown) continue;
+      const pointsAtTarget = at === "target" || at === "mixed";
+      // a name behind a proxy shows edge addresses: only the baseline's early flag says it was switched
+      if (!pointsAtTarget && !(entry?.early && seen.every((a) => isCloudflareEdgeIp(a)))) continue;
+      stuck.push(host);
+      report = withDomain(report, host, { dns: { outcome: "points_at_target", reason: "unverified", records: [], proxied: null, observed: seen, direction: "reverse" } }, d.now());
     }
     if (stuck.length) out.push({ code: "dns_points_at_target", details: { hostnames: stuck } });
     if (back.length) out.push({ code: "dns_repointed_back", details: { hostnames: back } });

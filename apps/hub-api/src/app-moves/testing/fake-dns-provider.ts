@@ -1,60 +1,91 @@
-import { stepAction, type LedgerRecord, type ProviderRec } from "../../cutover/cutover.logic";
+import type { ProviderRec } from "../../cutover/cutover.logic";
+import { DnsAutomationService } from "../../dns/dns-automation.service";
+import { CloudflareApiError } from "../../tunnel/cloudflare-api.client";
 import type { MoveDnsApi } from "../move-dns";
 
-/** Test-only: an in-memory Cloudflare zone behind the slice of the DNS service a move uses. Records what was written. */
+export interface FakeZone {
+  name: string;
+  id: string;
+  status: string;
+  /** which credential sees it ("*" = all) */
+  cred: string;
+}
+
+/**
+ * Test-only: an in-memory Cloudflare behind the REAL DnsAutomationService (so the guarded writes, the zone and credential checks run as in
+ * production). Records live per zone; a credential only sees the zones it is given.
+ */
 export class FakeDnsProvider {
-  records: ProviderRec[] = [];
-  /** hostname suffixes the credential can see; a name outside them has no zone. */
-  zones = new Set<string>(["example.com"]);
+  zones: FakeZone[] = [{ name: "example.com", id: "zone-example.com", status: "active", cred: "*" }];
   credentials = ["cred1"];
-  failApplyAt: number | null = null;
+  /** credentials that belong to another team */
+  foreignCreds = new Set<string>();
   failFind = false;
-  /** The provider silently ignores writes (to prove the read-back catches it). */
+  failFindFor = new Set<string>();
+  /** the Nth write (patch / delete / create, from 0) fails */
+  failWriteAt: number | null = null;
+  /** the provider answers the write but does not apply it */
   ignoreWrites = false;
-  applied: LedgerRecord[][] = [];
-  rows: Array<{ appId: string; host: string }> = [];
+  /** runs right before each write: a customer edit that lands between the read and the write */
+  beforeWrite?: (op: "patch" | "delete" | "create", id: string) => void;
+  writes: Array<{ op: string; id: string; body?: unknown }> = [];
+  private byZone = new Map<string, ProviderRec[]>();
   private n = 0;
 
-  add(r: Pick<ProviderRec, "type" | "name" | "content"> & Partial<ProviderRec>): ProviderRec {
+  /** the records of the default zone */
+  get records(): ProviderRec[] {
+    return this.zone("zone-example.com");
+  }
+  zone(id: string): ProviderRec[] {
+    if (!this.byZone.has(id)) this.byZone.set(id, []);
+    return this.byZone.get(id)!;
+  }
+
+  add(r: Pick<ProviderRec, "type" | "name" | "content"> & Partial<ProviderRec>, zoneId = "zone-example.com"): ProviderRec {
     const rec = { ttl: 300, proxied: false, ...r, id: r.id ?? `r${++this.n}` } as ProviderRec;
-    this.records.push(rec);
+    this.zone(zoneId).push(rec);
     return rec;
   }
 
-  api(): MoveDnsApi {
+  get applied(): Array<{ op: string; id: string; body?: unknown }> {
+    return this.writes;
+  }
+
+  api(): MoveDnsApi & { applyGuarded: DnsAutomationService["applyGuarded"] } {
     const self = this;
-    return {
-      credentialIdsFor: async () => self.credentials,
-      findZoneFor: async (_u: string, _c: string, host: string) => {
-        if (self.failFind) throw new Error("cloudflare 500");
-        const z = [...self.zones].find((x) => host === x || host.endsWith(`.${x}`));
-        return z ? { zoneId: `zone-${z}`, zoneName: z, apex: host === z, sslMode: "strict" } : null;
+    let writeNo = 0;
+    const write = (op: "patch" | "delete" | "create", id: string, fn: () => void, body?: unknown) => {
+      self.beforeWrite?.(op, id);
+      if (self.failWriteAt === writeNo++) throw new CloudflareApiError("cloudflare 429", 429);
+      self.writes.push({ op, id, body });
+      if (!self.ignoreWrites) fn();
+    };
+    const visible = (token: string) => self.zones.filter((z) => z.cred === "*" || z.cred === token);
+    const cf = {
+      findZoneForHostname: async (token: string, host: string) => {
+        if (self.failFind || self.failFindFor.has(token)) throw new CloudflareApiError("cloudflare 500", 500);
+        const z = visible(token)
+          .filter((x) => host === x.name || host.endsWith(`.${x.name}`))
+          .sort((a, b) => b.name.length - a.name.length)[0];
+        if (!z) throw new CloudflareApiError("no zone", 404);
+        return { zoneId: z.id, zoneName: z.name };
       },
-      listRecordsFor: async (_u: string, _c: string, _z: string, host: string) => self.records.filter((r) => r.name === host).map((r) => ({ ...r })),
-      applyLedger: async (_u: string, _c: string, _z: string, steps: LedgerRecord[]) => {
-        self.applied.push(steps.map((s) => ({ ...s })));
-        let i = 0;
-        for (const s of steps) {
-          if (self.failApplyAt === i++) throw new Error("cloudflare 429");
-          const a = stepAction(s);
-          if (self.ignoreWrites) {
-            s.written = true;
-            continue;
-          }
-          if (a === "update") Object.assign(self.records.find((r) => r.id === s.recordId)!, s.new);
-          else if (a === "delete") self.records = self.records.filter((r) => r.id !== s.recordId);
-          else if (a === "create") self.add({ type: s.type, name: s.name, ...s.new! });
-          s.written = true;
-        }
-        return steps;
+      getZoneSslMode: async () => "strict",
+      getZoneStatus: async (_t: string, zoneId: string) => self.zones.find((z) => z.id === zoneId)?.status ?? "unknown",
+      listDnsRecords: async (_t: string, zoneId: string, f?: { name?: string; type?: string }) =>
+        self.zone(zoneId).filter((r) => (!f?.name || r.name === f.name) && (!f?.type || r.type === f.type)).map((r) => ({ ...r })),
+      patchDnsRecord: async (_t: string, zoneId: string, id: string, body: Partial<ProviderRec>) => write("patch", id, () => Object.assign(self.zone(zoneId).find((r) => r.id === id)!, body), body),
+      deleteDnsRecord: async (_t: string, zoneId: string, id: string) => write("delete", id, () => void self.byZone.set(zoneId, self.zone(zoneId).filter((r) => r.id !== id))),
+      createDnsRecord: async (_t: string, zoneId: string, body: Omit<ProviderRec, "id">) => {
+        let rid = "";
+        write("create", "", () => (rid = self.add(body, zoneId).id), body);
+        return { recordId: rid };
       },
-      restoreLedger: async (_u: string, _c: string, _z: string, steps: LedgerRecord[]) => {
-        for (const s of steps.filter((x) => x.written)) if (stepAction(s) === "update") Object.assign(self.records.find((r) => r.id === s.recordId)!, s.old);
-        return { restored: 1, conflicts: [] };
-      },
-      upsertDomainRow: async (appId: string, host: string) => {
-        self.rows.push({ appId, host });
-      },
-    } as unknown as MoveDnsApi;
+    };
+    const creds = {
+      resolveToken: async (_u: string, id: string) => ({ token: id, cfAccountId: null, provider: "cloudflare", teamId: self.foreignCreds.has(id) ? "other-team" : "t1" }),
+      cloudflareCredentialsForTeam: async () => self.credentials.map((id) => ({ id, cfAccountId: null })),
+    };
+    return new DnsAutomationService({} as never, {} as never, {} as never, cf as never, {} as never, creds as never, {} as never) as never;
   }
 }

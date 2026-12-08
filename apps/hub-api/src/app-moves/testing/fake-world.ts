@@ -138,7 +138,7 @@ export const APP_ID = "ckappabcdefghijklmnopqrstu";
 /** Classify an agent command by its content. */
 export function kindOf(script: string): string {
   // the certificate read and the proxy nudge of the domain work (the real read wraps a helper container: it must not look like a removal)
-  if (script.includes("TUGRA_ACME_NUDGED") || unwrapHostScript(script).includes("TUGRA_IP_CERT")) return "domain";
+  if (script.includes("TUGRA_ACME_NUDGED") || unwrapHostScript(script).includes("TUGRA_CERT2")) return "domain";
   if (script.includes("TUGRA_STAGED_OK")) return "prebuild-staged";
   if (script.includes("TUGRA_PREBUILD")) return "prebuild";
   if (script.startsWith("docker rmi")) return "prebuild-rm";
@@ -480,10 +480,13 @@ export class FakeWorld {
     );
     this.runner.domainOverrides = {
       lookup: {
-        resolve4: async (h: string) => this.publicDns[h] ?? [],
-        resolve6: async () => [],
-        resolvePublic: async (h: string) => ({ "1.1.1.1": this.publicDns[h] ?? [], "8.8.8.8": this.publicDns[h] ?? [], "9.9.9.9": this.publicDns[h] ?? [] }),
-        resolveAuthoritative: async (h: string) => ({ addresses: this.publicDns[h] ?? [], ttl: 300, ns: [] }),
+        resolve4: async (h: string) => (h.startsWith("tugra-nx-") ? [] : this.publicDns[h] ?? []),
+        resolveCname: async () => [],
+        observe: async (h: string, type: "A" | "AAAA") => {
+          const a = type === "A" ? this.publicDns[h] ?? [] : [];
+          const ok = { ok: true, addresses: a };
+          return { public: { "1.1.1.1": ok, "8.8.8.8": ok, "9.9.9.9": ok }, authoritative: { ...ok, ns: [] } };
+        },
         resolveCaa: async () => [],
       },
       transport: async (t: { host: string; ip?: string }) => {

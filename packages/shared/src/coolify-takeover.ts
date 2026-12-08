@@ -812,6 +812,8 @@ export interface ProjectMoveCheck {
   itemRef: string;
   name: string;
   ok: boolean;
+  /** A check that needs the owner's action but leaves the move completed (the work and the data are on the new server). */
+  advisory?: boolean;
 }
 
 /** A hostname the owner still has to point at the target (DNS was not repointed by the move). */
@@ -826,6 +828,10 @@ export interface ProjectMoveDnsStep {
   records?: MoveDnsRecord[];
   /** The name pointed at the new server before the move finished. */
   early?: boolean;
+  /** `reverse`: the records point the name back at the old server (after a rollback or an undo). */
+  direction?: "forward" | "reverse";
+  /** Addresses seen at a name left for review (never copyable). */
+  observed?: string[];
   temp?: MoveDomainTemp;
   cert?: MoveDomainCert;
 }
@@ -834,6 +840,8 @@ export interface ProjectMoveReport {
   checks: ProjectMoveCheck[];
   dns: ProjectMoveDnsStep[];
   warnings: string[];
+  /** DNS needs the owner's hands (a repoint failed or a name is left for review): the move is completed, this is the open work. */
+  actionRequired?: boolean;
 }
 
 export interface ProjectMoveRequest {

@@ -720,7 +720,7 @@ describe("AppMoveRunnerService — finalize is best-effort per step", () => {
     w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
-    w.provider.failApplyAt = 0;
+    w.provider.failWriteAt = 0;
     w.handlers.remove = [only("s1", fail(1))];
     w.handlers.cleanup = [() => fail(1)];
     await go(w);
@@ -762,7 +762,7 @@ describe("AppMoveRunnerService — finalize is best-effort per step", () => {
     expect(report.domains.map((d) => `${d.hostname}:${d.dns.outcome}`).sort()).toEqual(["blog.example.com:repointed", "www.example.com:repointed"]);
   });
 
-  it("a rolled-back move says which names already point at the new server and points them back when asked", async () => {
+  it("a rolled-back move that wrote no DNS says which names already point at the new server, writes nothing, and gives nothing to copy", async () => {
     const w = new FakeWorld({ repointDns: true });
     w.provider.credentials = ["c1"];
     w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
@@ -770,15 +770,33 @@ describe("AppMoveRunnerService — finalize is best-effort per step", () => {
     w.provider.add({ type: "A", name: "blog.example.com", content: "5.6.7.8" }); // switched early at the provider
     w.publicDns["blog.example.com"] = ["5.6.7.8"];
     w.publicDns["manual.example.com"] = ["5.6.7.8"]; // switched early by hand, no provider holds it
-    w.provider.zones = new Set(["example.com"]);
     w.transferResults = [badTransfer, badTransfer, badTransfer];
     await go(w);
     expect(w.move.phase).toBe("ROLLED_BACK");
-    expect(w.provider.records[0].content).toBe("1.2.3.4"); // pointed back
-    expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "dns_repointed_back", details: { hostnames: ["blog.example.com"] } }]));
-    expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "dns_points_at_target", details: { hostnames: ["manual.example.com"] } }]));
-    const rep = w.move.domainsReport as { domains: Array<{ hostname: string; dns: { outcome: string; records: Array<{ oldValue: string; newValue: string }> } }> };
-    expect(rep.domains.find((d) => d.hostname === "manual.example.com")!.dns).toMatchObject({ outcome: "points_at_target", records: [{ oldValue: "5.6.7.8", newValue: "1.2.3.4" }] });
+    expect(w.provider.writes).toHaveLength(0); // nothing of ours to put back: the owner's own change is the owner's
+    expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "dns_points_at_target", details: { hostnames: ["blog.example.com", "manual.example.com"] } }]));
+    const rep = w.move.domainsReport as { domains: Array<{ hostname: string; dns: { outcome: string; records: unknown[] } }> };
+    for (const d of rep.domains.filter((x) => x.dns)) expect(d.dns).toMatchObject({ outcome: "points_at_target", records: [] });
+  });
+
+  it("item 3: the rollback's DNS work runs while the move still holds the active-move lock (before the row turns terminal)", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.domains.push({ id: "d2", applicationId: APP_ID, hostname: "manual.example.com", mode: "manual", dnsCredentialId: null, recordIds: null });
+    w.publicDns["manual.example.com"] = ["5.6.7.8"];
+    w.transferResults = [badTransfer, badTransfer, badTransfer];
+    const phasesAtDnsWork: string[] = [];
+    const r = w.build();
+    const lookup = (r.domainOverrides as { lookup: { observe: (h: string, t: string) => Promise<unknown> } }).lookup;
+    const inner = lookup.observe;
+    lookup.observe = async (h, t) => (phasesAtDnsWork.push(String(w.move.phase)), inner(h, t));
+    await r.run(MOVE_ID);
+    await new Promise((x) => setImmediate(x));
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(phasesAtDnsWork.length).toBeGreaterThan(0);
+    // every look after the rollback started happened while the row was still ROLLING_BACK
+    const rollbackLooks = phasesAtDnsWork.filter((p) => p === "ROLLING_BACK" || p === "ROLLED_BACK");
+    expect(rollbackLooks.length).toBeGreaterThan(0);
+    expect(rollbackLooks.every((p) => p === "ROLLING_BACK")).toBe(true);
   });
 
   it("retainDays 0: the archive is purged right away (source volumes removed ONLY after COMPLETED) and sourcePurgedAt stamped", async () => {

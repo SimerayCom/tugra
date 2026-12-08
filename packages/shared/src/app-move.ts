@@ -110,6 +110,7 @@ export const APP_MOVE_WARNING_CODES = [
   // The app is built from Git but no commit it currently runs is known: the move builds the branch HEAD.
   "move_build_unpinned",
   // Domains, DNS and certificates (recorded by the runner while it executes):
+  "dns_review_required",
   "dns_switched_early",
   "dns_points_at_target",
   "dns_repointed_back",
@@ -156,7 +157,7 @@ export const APP_MOVE_VOLUME_STATES = ["PENDING", "PACKED", "TRANSFERRED", "APPL
 // ── Domains of a move: DNS repoint, certificate and temporary-address evidence (AppMove.domainsReport) ──
 
 /** What happened to one domain's DNS records. `manual` = nothing was changed for you, the listed records are yours to change. */
-export const MOVE_DNS_OUTCOMES = ["repointed", "already_target", "manual", "failed", "repointed_back", "points_at_target"] as const;
+export const MOVE_DNS_OUTCOMES = ["repointed", "already_target", "manual", "failed", "repointed_back", "points_at_target", "review"] as const;
 export type MoveDnsOutcome = (typeof MOVE_DNS_OUTCOMES)[number];
 
 /** Why a domain was left to you or could not be changed. Each code has a line in the web locale. */
@@ -171,6 +172,16 @@ export const MOVE_DNS_REASONS = [
   "no_target_ip",
   "provider_error",
   "verify_failed",
+  // A name is only changed when it is verifiably the app's own, in the right zone, unchanged since it was read:
+  "alias",
+  "competing_claim",
+  "unverified",
+  "edge_answer",
+  "zone_ambiguous",
+  "zone_inactive",
+  "changed_meanwhile",
+  "ipv6_unverified",
+  "unreadable",
 ] as const;
 export type MoveDnsReason = (typeof MOVE_DNS_REASONS)[number];
 
@@ -186,11 +197,11 @@ export interface MoveDnsRecord {
   ttl: number | null;
 }
 
-export const MOVE_CERT_STATES = ["issued", "pending", "waiting_dns", "failed", "skipped"] as const;
+export const MOVE_CERT_STATES = ["issued", "pending", "waiting_dns", "failed", "skipped", "expired"] as const;
 export type MoveCertState = (typeof MOVE_CERT_STATES)[number];
 
 /** Why a certificate was not issued (yet). Each code has a line in the web locale. */
-export const MOVE_CERT_REASONS = ["dns_not_propagated", "challenge_blocked", "proxy_redirect", "caa_blocks", "not_issued", "custom_cert", "dns_challenge", "agent_unreachable"] as const;
+export const MOVE_CERT_REASONS = ["dns_not_propagated", "challenge_blocked", "proxy_redirect", "caa_blocks", "not_issued", "custom_cert", "dns_challenge", "agent_unreachable", "budget", "cert_invalid", "proxy_unverified"] as const;
 export type MoveCertReason = (typeof MOVE_CERT_REASONS)[number];
 
 export interface MoveDomainCert {
@@ -234,14 +245,37 @@ export interface MoveDomainBaseline {
   title: string | null;
   location: string | null;
   error: string | null;
+  /** Where the page was read from: the old server by address (with the name as host), or unknown. */
+  from?: "source_ip" | "unknown";
+}
+
+/** One DNS record write of a move, kept BEFORE the first write so a crash or a rollback knows exactly what was changed. */
+export interface MoveDnsLedgerStep {
+  type: "A" | "AAAA";
+  name: string;
+  recordId: string;
+  old: { content: string; ttl: number; proxied: boolean };
+  /** null = the record is removed. TTL and proxy flag are always the record's own. */
+  new: { content: string; ttl: number; proxied: boolean } | null;
+  written: boolean;
+  restored?: boolean;
+}
+
+export interface MoveDnsLedger {
+  credentialId: string;
+  zoneId: string;
+  direction: "forward" | "reverse";
+  steps: MoveDnsLedgerStep[];
 }
 
 export interface MoveDomainReport {
   hostname: string;
+  /** The exact plan and what was written; restores only ever touch these records. */
+  ledger?: MoveDnsLedger;
   baseline?: MoveDomainBaseline;
   /** The name already pointed at the new server before the move finished. */
   early?: boolean;
-  dns?: { outcome: MoveDnsOutcome; reason?: MoveDnsReason; records: MoveDnsRecord[]; proxied: boolean | null; /** Short provider answer, printable ASCII, no secrets. */ detail?: string };
+  dns?: { outcome: MoveDnsOutcome; reason?: MoveDnsReason; records: MoveDnsRecord[]; proxied: boolean | null; /** Addresses seen at the name when it is left for you to review (never copyable). */ observed?: string[]; direction?: "forward" | "reverse"; /** Short provider answer, printable ASCII, no secrets. */ detail?: string };
   temp?: MoveDomainTemp;
   cert?: MoveDomainCert;
 }

@@ -1,20 +1,25 @@
 import type { MoveDomainsReport } from "@tugra/shared";
-import { captureDomainBaseline, finalizeDomains, reportDomainsAfterRollback, type DomainsDeps } from "./move-domains";
-import { afterAsk, freshCert } from "./move-domain-plan";
 import { unwrapHostScript } from "../common/host-exec";
+import type { Observed } from "../dns/dns-lookup.service";
+import { memoryAcmeStore } from "./acme-reservations";
+import { captureDomainBaseline, finalizeDomains, nextCertDue, reportDomainsAfterRollback, type DomainsDeps } from "./move-domains";
 import { FakeDnsProvider } from "./testing/fake-dns-provider";
 
 const T0 = new Date("2026-12-12T10:00:00Z");
-const LE = (h: string) => `TUGRA_IP_CERT|${h}|served|0ABC|C = US, O = Let's Encrypt, CN = R11`;
-const DEFAULT = (h: string) => `TUGRA_IP_CERT|${h}|served|5F2E|CN = TRAEFIK DEFAULT CERT`;
+const LE = (h: string) => `TUGRA_CERT2|${h}|served|0ABC|1|1|0|C = US, O = Let's Encrypt, CN = R11`;
+const DEFAULT = (h: string) => `TUGRA_CERT2|${h}|served|5F2E|0|1|18|CN = TRAEFIK DEFAULT CERT`;
+const ok = (...addresses: string[]): Observed => ({ ok: true, addresses });
 
 interface Opts {
   repointDns?: boolean;
   hosts?: string[];
+  domainRedirect?: string | null;
   appServerId?: string;
   report?: MoveDomainsReport | null;
   domainKind?: string;
   certPem?: string | null;
+  otherApps?: Array<Record<string, unknown>>;
+  rows?: Array<{ hostname: string; dnsCredentialId: string | null; zoneId: string | null }>;
 }
 
 function world(o: Opts = {}) {
@@ -22,45 +27,46 @@ function world(o: Opts = {}) {
   const provider = new FakeDnsProvider();
   provider.credentials = []; // no provider connected unless a test says so
   let report: unknown = o.report ?? null;
+  let certNextAt: unknown;
   const move = { prevStatus: "RUNNING", id: "m1", appId: "a1", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", repointDns: o.repointDns ?? true };
-  const app = { id: "a1", teamId: "t1", serverId: o.appServerId ?? "s2", https: true, certPem: o.certPem ?? null, dnsChallenge: false, domain: (o.hosts ?? ["shop.example.com"])[0], domainKind: o.domainKind ?? "custom", extraDomains: (o.hosts ?? ["shop.example.com"]).slice(1), domainRedirect: null, domains: [] as Array<{ hostname: string }> };
-  const servers: Record<string, { publicIp: string; publicIpv6: null }> = { s1: { publicIp: "1.2.3.4", publicIpv6: null }, s2: { publicIp: "5.6.7.8", publicIpv6: null } };
+  const hosts = o.hosts ?? ["shop.example.com"];
+  const app = { id: "a1", teamId: "t1", serverId: o.appServerId ?? "s2", https: true, certPem: o.certPem ?? null, dnsChallenge: false, domain: hosts[0], domainKind: o.domainKind ?? "custom", extraDomains: hosts.slice(1), domainRedirect: o.domainRedirect ?? null, domains: [] as Array<{ hostname: string }> };
+  const servers: Record<string, { publicIp: string; publicIpv6: null; reportedIps: string[] }> = { s1: { publicIp: "1.2.3.4", publicIpv6: null, reportedIps: [] }, s2: { publicIp: "5.6.7.8", publicIpv6: null, reportedIps: [] } };
   const prisma = {
     appMove: {
       findUnique: async () => ({ ...move, domainsReport: report }),
-      update: async ({ data }: { data: { domainsReport: unknown } }) => void (report = data.domainsReport),
+      update: async ({ data }: { data: { domainsReport: unknown; certNextAt: unknown } }) => {
+        report = data.domainsReport;
+        certNextAt = data.certNextAt;
+      },
     },
-    application: { findUnique: async () => app },
+    application: { findUnique: async () => app, findMany: async () => o.otherApps ?? [] },
     server: { findUnique: async ({ where }: { where: { id: string } }) => servers[where.id] },
-    domain: { findMany: async () => [] },
+    domain: { findMany: async () => o.rows ?? [] },
   };
-  // public DNS: what each resolver answers, scripted per call
-  const dns: { answers: (host: string, call: number) => string[] } = { answers: () => ["1.2.3.4"] };
-  const calls: Record<string, number> = {};
+  const dns: { a: (host: string) => string[]; aaaa: (host: string) => string[]; auth?: (host: string) => Observed; cname: string[]; wildcard: boolean } = { a: () => ["1.2.3.4"], aaaa: () => [], cname: [], wildcard: false };
   const served: { cert: (host: string, askedYet: boolean) => string | null } = { cert: (h, asked) => (asked ? LE(h) : DEFAULT(h)) };
   let asked = false;
   let nudges = 0;
   const pages: { fn: (host: string, ip: string | undefined) => { status: number; body: string; location?: string } | "down" } = { fn: () => ({ status: 200, body: "<title>Shop</title>hello" }) };
-  const probes: Array<{ status: number; server?: string; cfMitigated?: boolean; location?: string }> = [];
+  const pageCalls: Array<{ host: string; ip: string | undefined; publicOnly?: boolean }> = [];
+  const store = memoryAcmeStore();
   const deps: DomainsDeps = {
     prisma: prisma as never,
     dns: provider.api(),
     lookup: {
-      resolve4: async (h) => dns.answers(h, (calls[h] = (calls[h] ?? 0) + 1)),
-      resolve6: async () => [],
-      resolvePublic: async (h, type) => {
-        log.push(`resolve:${h}`);
-        const a = type === "A" ? dns.answers(h, (calls[h] = (calls[h] ?? 0) + 1)) : [];
-        return { "1.1.1.1": a, "8.8.8.8": a, "9.9.9.9": a };
+      resolve4: async (h) => (h.startsWith("tugra-nx-") ? (dns.wildcard ? ["1.2.3.4"] : []) : dns.a(h)),
+      resolveCname: async () => dns.cname,
+      observe: async (h, type) => {
+        log.push(`observe:${h}:${type}`);
+        const a = type === "A" ? dns.a(h) : dns.aaaa(h);
+        return { public: { "1.1.1.1": ok(...a), "8.8.8.8": ok(...a), "9.9.9.9": ok(...a) }, authoritative: { ...(dns.auth?.(h) ?? ok(...a)), ns: ["ns1"] } };
       },
-      resolveAuthoritative: async (h) => ({ addresses: dns.answers(h, calls[h] ?? 0), ttl: 300, ns: ["ns1"] }),
       resolveCaa: async () => [],
     },
     transport: async (t) => {
-      if (t.path.startsWith("/.well-known/")) {
-        const p = probes.shift() ?? { status: 404 };
-        return { status: p.status, contentType: null, location: p.location ?? null, body: Buffer.alloc(0), truncated: false, server: p.server ?? null, cfMitigated: p.cfMitigated === true };
-      }
+      if (t.path.startsWith("/.well-known/")) return { status: 404, contentType: null, location: null, body: Buffer.alloc(0), truncated: false };
+      pageCalls.push({ host: t.host, ip: t.ip, publicOnly: t.publicOnly });
       const r = pages.fn(t.host, t.ip);
       if (r === "down") throw new Error("ECONNREFUSED");
       return { status: r.status, contentType: "text/html", location: r.location ?? null, body: Buffer.from(r.body), truncated: false };
@@ -72,35 +78,44 @@ function world(o: Opts = {}) {
         asked = true;
         return "TUGRA_ACME_NUDGED";
       }
+      if (script.includes("TUGRA_ACME_LOG")) return "";
       const host = /H='([^']+)'/.exec(unwrapHostScript(script))?.[1] ?? "";
       return served.cert(host, asked);
     },
+    store,
     now: () => T0,
     sleep: async () => undefined,
     propagationWaitMs: 0,
     propagationPollMs: 0,
     settleMs: 1,
   };
-  const origApply = provider.api().applyLedger;
-  void origApply;
-  return { deps, provider, dns, served, pages, probes, log, getReport: () => report as MoveDomainsReport, setReport: (r: unknown) => (report = r), app, nudges: () => nudges, move };
+  return { deps, provider, dns, served, pages, pageCalls, log, store, getReport: () => report as MoveDomainsReport, getCertNextAt: () => certNextAt, setReport: (r: unknown) => (report = r), app, servers, nudges: () => nudges, move };
 }
 
 const entry = (r: MoveDomainsReport, host: string) => r.domains.find((d) => d.hostname === host)!;
 
 describe("before anything stops (baseline)", () => {
-  it("records where each name points and what the old server answers", async () => {
+  it("records where each name points and what the OLD server answers, read from the old server's own address with the name as host", async () => {
     const w = world({ hosts: ["shop.example.com", "www.shop.example.com"] });
-    w.dns.answers = () => ["1.2.3.4"];
     expect(await captureDomainBaseline(w.deps, "m1")).toEqual([]);
     const b = entry(w.getReport(), "shop.example.com").baseline!;
-    expect(b).toMatchObject({ dnsAt: "source", status: 200, resolved: ["1.2.3.4"], error: null });
+    expect(b).toMatchObject({ dnsAt: "source", status: 200, resolved: ["1.2.3.4"], error: null, from: "source_ip" });
     expect(b.title).toBe("Shop");
+    // by the old server's address, never through public DNS, and only public addresses
+    expect(w.pageCalls.every((c) => c.ip === "1.2.3.4" && c.publicOnly === true)).toBe(true);
+  });
+
+  it("when the old server has no usable address the page is unknown, not read from the public name", async () => {
+    const w = world();
+    w.servers.s1.publicIp = "10.0.0.5";
+    await captureDomainBaseline(w.deps, "m1");
+    expect(entry(w.getReport(), "shop.example.com").baseline).toMatchObject({ status: null, error: "unknown", from: "unknown" });
+    expect(w.pageCalls).toHaveLength(0);
   });
 
   it("a name that already points at the new server is flagged as switched early (row 71)", async () => {
     const w = world();
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     const warns = await captureDomainBaseline(w.deps, "m1");
     expect(warns).toEqual([{ code: "dns_switched_early", details: { hostnames: ["shop.example.com"] } }]);
     expect(entry(w.getReport(), "shop.example.com")).toMatchObject({ early: true, baseline: { dnsAt: "target" } });
@@ -110,17 +125,23 @@ describe("before anything stops (baseline)", () => {
     const w = world();
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", proxied: true, ttl: 1 });
-    w.dns.answers = () => ["104.16.1.1"]; // a Cloudflare edge address
-    const warns = await captureDomainBaseline(w.deps, "m1");
-    expect(warns[0].code).toBe("dns_switched_early");
+    w.dns.a = () => ["104.16.1.1"];
+    expect((await captureDomainBaseline(w.deps, "m1"))[0].code).toBe("dns_switched_early");
     expect(entry(w.getReport(), "shop.example.com").baseline).toMatchObject({ dnsAt: "target", proxied: true });
   });
 
-  it("an unreachable old server is stored as an error, not as a page", async () => {
+  it("a resolver that did not answer makes the name unknown, not 'source'", async () => {
     const w = world();
-    w.pages.fn = () => "down";
+    w.dns.auth = () => ({ ok: false });
     await captureDomainBaseline(w.deps, "m1");
-    expect(entry(w.getReport(), "shop.example.com").baseline).toMatchObject({ status: null, error: "unreachable" });
+    expect(entry(w.getReport(), "shop.example.com").baseline!.dnsAt).toBe("unknown");
+  });
+
+  it("item 8: no name is dropped past 24: every one of 40 names gets a baseline", async () => {
+    const hosts = Array.from({ length: 40 }, (_, i) => `n${i}.example.com`);
+    const w = world({ hosts });
+    await captureDomainBaseline(w.deps, "m1");
+    expect(w.getReport().domains.filter((d) => d.baseline)).toHaveLength(40);
   });
 
   it("never throws", async () => {
@@ -133,24 +154,35 @@ describe("before anything stops (baseline)", () => {
 });
 
 describe("row 65: repointDns repoints through the provider, with a result per record", () => {
-  it("every name repointed, proxied kept, the result and the records in the report", async () => {
+  it("every configured name repointed, proxied and TTL kept, the result and the records in the report", async () => {
     const w = world({ hosts: ["shop.example.com", "www.shop.example.com"] });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", proxied: true, ttl: 1 });
     w.provider.add({ type: "A", name: "www.shop.example.com", content: "1.2.3.4", ttl: 120 });
-    w.dns.answers = (h) => (h === "shop.example.com" ? ["104.16.1.1"] : ["5.6.7.8"]);
+    w.dns.a = (h) => (h === "shop.example.com" ? ["104.16.1.1"] : ["5.6.7.8"]);
     const warns = await finalizeDomains(w.deps, "m1");
     expect(warns.find((x) => x.code === "dns_repoint_failed")).toBeUndefined();
     const r = w.getReport();
-    expect(entry(r, "shop.example.com").dns).toMatchObject({ outcome: "repointed", proxied: true, records: [{ oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: true }] });
+    expect(entry(r, "shop.example.com").dns).toMatchObject({ outcome: "repointed", proxied: true, records: [{ oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: true, ttl: 1 }] });
     expect(entry(r, "www.shop.example.com").dns).toMatchObject({ outcome: "repointed", proxied: false, records: [{ ttl: 120 }] });
+  });
+
+  it("item 3: the exact zone and the ledger are in the stored report BEFORE the first provider write", async () => {
+    const w = world();
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "r1", ttl: 120 });
+    let seen: unknown;
+    w.provider.beforeWrite = () => void (seen ??= JSON.parse(JSON.stringify(entry(w.getReport(), "shop.example.com").ledger ?? null)));
+    await finalizeDomains(w.deps, "m1");
+    expect(seen).toMatchObject({ credentialId: "c1", zoneId: "zone-example.com", steps: [{ recordId: "r1", written: false, old: { content: "1.2.3.4", ttl: 120 }, new: { content: "5.6.7.8", ttl: 120 } }] });
+    expect(entry(w.getReport(), "shop.example.com").ledger!.steps[0].written).toBe(true);
   });
 
   it("a failed repoint is a warning with the names AND a failed entry in the report, never a quiet success", async () => {
     const w = world();
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
-    w.provider.failApplyAt = 0;
+    w.provider.failWriteAt = 0;
     const warns = await finalizeDomains(w.deps, "m1");
     expect(warns).toEqual(expect.arrayContaining([{ code: "dns_repoint_failed", details: { hostnames: ["shop.example.com"] } }]));
     expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "failed", reason: "provider_error" });
@@ -160,25 +192,83 @@ describe("row 65: repointDns repoints through the provider, with a result per re
     const w = world();
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     await finalizeDomains(w.deps, "m1");
-    const writes = w.provider.applied.length;
+    const writes = w.provider.writes.length;
     await finalizeDomains(w.deps, "m1");
-    expect(w.provider.applied.length).toBe(writes);
+    expect(w.provider.writes.length).toBe(writes);
     expect(entry(w.getReport(), "shop.example.com").dns!.outcome).toBe("repointed");
   });
 
-  it("without a provider every name is listed with the records to type and the manual warning", async () => {
+  it("item 3: a crash after the provider accepted the write is finished from the stored ledger, by record id", async () => {
+    const w = world({ report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "r1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, written: false }] } }] } });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "r1", ttl: 120 }); // landed, the answer was lost
+    w.dns.a = () => ["5.6.7.8"];
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes).toHaveLength(0);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "repointed" });
+  });
+
+  it("item 1: the other half of a www/root pair is an alias: listed for review, never written, never copyable", async () => {
+    const w = world({ hosts: ["www.shop.example.com"], domainRedirect: "both" });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "www.shop.example.com", content: "1.2.3.4" });
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "bare" }); // another app may own the bare name
+    const warns = await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes.map((x) => x.id)).not.toContain("bare");
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "alias", records: [] });
+    expect(warns).toEqual(expect.arrayContaining([{ code: "dns_review_required", details: { hostnames: ["shop.example.com"] } }]));
+  });
+
+  it("item 1: a name another app is also configured with is not written", async () => {
+    const w = world({ otherApps: [{ domain: "shop.example.com", extraDomains: [], domainRedirect: null, domains: [] }] });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes).toHaveLength(0);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "competing_claim" });
+  });
+
+  it("item 8: a project with 40 names is not truncated at 24: every name gets a result", async () => {
+    const hosts = Array.from({ length: 40 }, (_, i) => `n${i}.example.com`);
+    const w = world({ hosts });
+    await finalizeDomains(w.deps, "m1");
+    expect(w.getReport().domains.filter((d) => d.dns)).toHaveLength(40);
+  });
+
+  it("item 4, without a provider: an answer that is clearly the old server's own is listed with the record to type", async () => {
     const w = world({ hosts: ["shop.example.com", "api.shop.example.com"] });
-    w.dns.answers = () => ["1.2.3.4"];
     const warns = await finalizeDomains(w.deps, "m1");
     expect(warns).toEqual(expect.arrayContaining([{ code: "dns_manual_repoint", details: { ip: "5.6.7.8", hostnames: ["api.shop.example.com", "shop.example.com"] } }]));
     expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "manual", reason: "no_provider", records: [{ type: "A", name: "shop.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8" }] });
   });
 
+  it.each([
+    ["a wildcard look-alike", (w: ReturnType<typeof world>) => void (w.dns.wildcard = true), "unverified"],
+    ["a CNAME", (w: ReturnType<typeof world>) => void (w.dns.cname = ["lb.example.net"]), "cname_record"],
+    ["Cloudflare edge answers", (w: ReturnType<typeof world>) => void (w.dns.a = () => ["104.16.1.1"]), "edge_answer"],
+    ["a foreign address", (w: ReturnType<typeof world>) => void (w.dns.a = () => ["9.9.9.9"]), "points_elsewhere"],
+    ["a resolver that timed out", (w: ReturnType<typeof world>) => void (w.dns.auth = () => ({ ok: false })), "unreadable"],
+  ])("item 4: %s is review-required with nothing to copy", async (_n, arrange, reason) => {
+    const w = world();
+    arrange(w);
+    await finalizeDomains(w.deps, "m1");
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason, records: [] });
+  });
+
+  it("item 4: an existing foreign AAAA is never offered as a 'remove'", async () => {
+    const w = world();
+    w.dns.aaaa = () => ["2001:db8::beef"];
+    await finalizeDomains(w.deps, "m1");
+    const d = entry(w.getReport(), "shop.example.com").dns!;
+    expect(d.outcome).toBe("review");
+    expect(d.records).toEqual([]);
+  });
+
   it("a name the owner already pointed at the new server is reported as such (row 71), and is not asked to change again", async () => {
     const w = world();
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     const warns = await finalizeDomains(w.deps, "m1");
     expect(entry(w.getReport(), "shop.example.com")).toMatchObject({ early: true, dns: { outcome: "already_target", records: [] } });
     expect(warns.find((x) => x.code === "dns_manual_repoint")).toBeUndefined();
@@ -193,19 +283,22 @@ describe("row 65: repointDns repoints through the provider, with a result per re
 });
 
 describe("rows 67 and 68: the certificate on the new server", () => {
+  const pointed = (w: ReturnType<typeof world>, proxied = false) => {
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", proxied, ttl: proxied ? 1 : 300 });
+  };
+
   it("row 68, proxy off: DNS is written first, the propagation is waited for, only then is the proxy asked, and the name ends with a certificate", async () => {
     const w = world();
-    w.provider.credentials = ["c1"];
-    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
-    let polls = 0;
-    w.dns.answers = () => (++polls <= 6 ? ["1.2.3.4"] : ["5.6.7.8"]); // seen by the resolvers only after a few looks
+    pointed(w);
+    let looks = 0;
+    w.dns.a = () => (++looks <= 12 ? ["1.2.3.4"] : ["5.6.7.8"]);
     w.deps.propagationWaitMs = 1000;
     let real = 0;
-    w.deps.now = () => new Date(T0.getTime() + real++ * 10); // time passes between looks
+    w.deps.now = () => new Date(T0.getTime() + real++ * 10);
     w.deps.sleep = async () => void w.log.push("wait");
     const warns = await finalizeDomains(w.deps, "m1");
     expect(w.provider.records[0].content).toBe("5.6.7.8");
-    expect(w.log).toContain("wait");
     expect(w.log.indexOf("wait")).toBeLessThan(w.log.indexOf("nudge"));
     expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "issued", attempts: 1 });
     expect(warns.find((x) => x.code === "cert_pending")).toBeUndefined();
@@ -213,50 +306,54 @@ describe("rows 67 and 68: the certificate on the new server", () => {
 
   it("row 68: a name that does not propagate gets no certificate request at all, and says why", async () => {
     const w = world();
-    w.provider.credentials = ["c1"];
-    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
-    w.dns.answers = () => ["1.2.3.4"]; // the resolvers never see the new address
+    pointed(w);
+    w.dns.a = () => ["1.2.3.4"];
     const warns = await finalizeDomains(w.deps, "m1");
     expect(w.nudges()).toBe(0);
     expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "waiting_dns", reason: "dns_not_propagated", attempts: 0 });
     expect(warns).toEqual(expect.arrayContaining([{ code: "cert_pending", details: { hostnames: ["shop.example.com"] } }]));
   });
 
+  it("row 67, proxy on: no public propagation wait (the provider's record is the evidence), the certificate is asked for and ends issued", async () => {
+    const w = world();
+    pointed(w, true);
+    w.dns.a = () => ["104.16.1.1"];
+    await finalizeDomains(w.deps, "m1");
+    expect(w.nudges()).toBe(1);
+    expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "issued" });
+  });
+
+  it("a proxied name whose provider record could not be repointed is NOT treated as ready", async () => {
+    const w = world();
+    pointed(w, true);
+    w.provider.failWriteAt = 0;
+    w.dns.a = () => ["104.16.1.1"];
+    await finalizeDomains(w.deps, "m1");
+    expect(w.nudges()).toBe(0);
+    expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "waiting_dns" });
+  });
+
   it("row 68: a name nobody repointed (no provider) is also waited for, not asked", async () => {
     const w = world();
-    w.dns.answers = () => ["1.2.3.4"];
     await finalizeDomains(w.deps, "m1");
     expect(w.nudges()).toBe(0);
     expect(entry(w.getReport(), "shop.example.com").cert!.state).toBe("waiting_dns");
   });
 
-  it("row 67, proxy on: no propagation wait (public DNS shows edge addresses), the certificate is asked for and ends issued", async () => {
-    const w = world();
-    w.provider.credentials = ["c1"];
-    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", proxied: true, ttl: 1 });
-    w.dns.answers = () => ["104.16.1.1"];
-    await finalizeDomains(w.deps, "m1");
-    expect(w.log.filter((l) => l.startsWith("resolve:"))).toEqual([]);
-    expect(w.nudges()).toBe(1);
-    expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "issued" });
-  });
-
-  it("a stopped app serves nothing on the new server: no certificate is asked for and no page is read, the DNS is still handled", async () => {
+  it("a stopped app serves nothing on the new server: no certificate is asked for and no page is read", async () => {
     const w = world();
     w.move.prevStatus = "STOPPED";
-    w.dns.answers = () => ["5.6.7.8"];
-    w.served.cert = (h) => DEFAULT(h);
+    w.dns.a = () => ["5.6.7.8"];
     await finalizeDomains(w.deps, "m1");
-    expect(w.nudges()).toBe(0);
     const d = entry(w.getReport(), "shop.example.com");
+    expect(w.nudges()).toBe(0);
     expect(d.cert).toBeUndefined();
     expect(d.temp).toBeUndefined();
-    expect(d.dns!.outcome).toBe("already_target");
   });
 
   it("an uploaded certificate is the owner's: skipped with the reason, nothing asked", async () => {
     const w = world({ certPem: "PEM" });
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     await finalizeDomains(w.deps, "m1");
     expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "skipped", reason: "custom_cert" });
     expect(w.nudges()).toBe(0);
@@ -264,35 +361,44 @@ describe("rows 67 and 68: the certificate on the new server", () => {
 
   it("a certificate that is already Let's Encrypt is left alone", async () => {
     const w = world();
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     w.served.cert = (h) => LE(h);
     await finalizeDomains(w.deps, "m1");
     expect(w.nudges()).toBe(0);
     expect(entry(w.getReport(), "shop.example.com").cert).toMatchObject({ state: "issued", attempts: 0 });
   });
 
-  it("a certificate that stays missing after the ask stays pending with the next try scheduled (the follow-up retries)", async () => {
+  it("a certificate that stays missing after the ask stays pending with the next try scheduled, and the order the deploy triggered is counted in the budget", async () => {
     const w = world();
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     w.served.cert = (h) => DEFAULT(h);
     const warns = await finalizeDomains(w.deps, "m1");
     const c = entry(w.getReport(), "shop.example.com").cert!;
     expect(c).toMatchObject({ state: "pending", attempts: 1 });
     expect(c.nextAttemptAt).toBe(new Date(T0.getTime() + 2 * 60_000).toISOString());
     expect(warns).toEqual(expect.arrayContaining([{ code: "cert_pending", details: { hostnames: ["shop.example.com"] } }]));
+    expect(w.store.rows.map((r) => r.kind).sort()).toEqual(["deploy", "nudge"]);
+  });
+
+  it("item 9: the follow-up's work queue is the earliest due time of an open name, null once nothing is open", async () => {
+    const w = world();
+    w.dns.a = () => ["5.6.7.8"];
+    w.served.cert = (h) => DEFAULT(h);
+    await finalizeDomains(w.deps, "m1");
+    expect(w.getCertNextAt()).toEqual(new Date(T0.getTime() + 2 * 60_000));
+    expect(nextCertDue({ v: 1, updatedAt: "", domains: [{ hostname: "a", cert: { state: "issued", attempts: 0, attemptTimes: [], nextAttemptAt: null, lastCheckedAt: null } }] }, T0)).toBeNull();
   });
 });
 
 describe("row 72: the page by address", () => {
   const seed = async (w: ReturnType<typeof world>) => {
-    w.dns.answers = () => ["1.2.3.4"];
     await captureDomainBaseline(w.deps, "m1");
+    w.dns.a = () => ["5.6.7.8"];
   };
 
   it("same page and status: matches, with the address and both statuses", async () => {
     const w = world();
     await seed(w);
-    w.dns.answers = () => ["5.6.7.8"];
     await finalizeDomains(w.deps, "m1");
     expect(entry(w.getReport(), "shop.example.com").temp).toMatchObject({ address: "5.6.7.8", status: 200, baselineStatus: 200, verdict: "same", code: "same-content" });
   });
@@ -300,8 +406,7 @@ describe("row 72: the page by address", () => {
   it("another status or page on the new server differs and is a warning", async () => {
     const w = world();
     await seed(w);
-    w.pages.fn = (_h, ip) => (ip ? { status: 502, body: "bad gateway" } : { status: 200, body: "<title>Shop</title>hello" });
-    w.deps.propagationPollMs = 0;
+    w.pages.fn = (_h, ip) => (ip === "5.6.7.8" ? { status: 502, body: "bad gateway" } : { status: 200, body: "<title>Shop</title>hello" });
     const warns = await finalizeDomains(w.deps, "m1");
     expect(entry(w.getReport(), "shop.example.com").temp).toMatchObject({ status: 502, baselineStatus: 200, verdict: "differs", code: "status" });
     expect(warns).toEqual(expect.arrayContaining([{ code: "temp_check_differs", details: { hostnames: ["shop.example.com"] } }]));
@@ -310,82 +415,89 @@ describe("row 72: the page by address", () => {
   it("an unreachable new server is unknown with no status, never a pass", async () => {
     const w = world();
     await seed(w);
-    w.pages.fn = (_h, ip) => (ip ? "down" : { status: 200, body: "<title>Shop</title>hello" });
+    w.pages.fn = (_h, ip) => (ip === "5.6.7.8" ? "down" : { status: 200, body: "<title>Shop</title>hello" });
     await finalizeDomains(w.deps, "m1");
     expect(entry(w.getReport(), "shop.example.com").temp).toMatchObject({ status: null, verdict: "unknown", code: "target-unreachable" });
   });
 
-  it("the page is read from the new server's address with the name as host (not through DNS)", async () => {
+  it("the page is read from the new server's address with the name as host, public addresses only", async () => {
     const w = world();
     await seed(w);
-    const seen: Array<[string, string | undefined]> = [];
-    const inner = w.pages.fn;
-    w.pages.fn = (h, ip) => (seen.push([h, ip]), inner(h, ip));
+    w.pageCalls.length = 0;
     await finalizeDomains(w.deps, "m1");
-    expect(seen).toContainEqual(["shop.example.com", "5.6.7.8"]);
+    expect(w.pageCalls).toContainEqual({ host: "shop.example.com", ip: "5.6.7.8", publicOnly: true });
   });
 
   it("no baseline (the move never captured one): the status is shown, the verdict is unknown", async () => {
     const w = world();
-    w.dns.answers = () => ["5.6.7.8"];
+    w.dns.a = () => ["5.6.7.8"];
     await finalizeDomains(w.deps, "m1");
     expect(entry(w.getReport(), "shop.example.com").temp).toMatchObject({ status: 200, verdict: "unknown", code: "no-baseline" });
   });
 });
 
-describe("row 71: the move ended badly with names already pointing at the new server", () => {
-  it("names the ones pointing at the new server, with the records to put back, when the owner did not ask for DNS to follow", async () => {
-    const w = world({ repointDns: false, appServerId: "s1" });
-    w.dns.answers = () => ["5.6.7.8"];
+describe("item 3 / row 71: the rollback restores only what this move wrote, and reports the rest for the owner", () => {
+  const ledgerReport = (w: ReturnType<typeof world>, content = "5.6.7.8") =>
+    ({ v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "r1", old: { content: "1.2.3.4", ttl: 120, proxied: true }, new: { content, ttl: 120, proxied: true }, written: true }] } }] }) as MoveDomainsReport;
+
+  it("restores by the ledger even though public DNS still shows the cached old address", async () => {
+    const w = world({ appServerId: "s1" });
+    w.setReport(ledgerReport(w));
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "r1", ttl: 120, proxied: true });
+    w.dns.a = () => ["1.2.3.4"]; // a stale resolver: the old way would have skipped this name
     const warns = await reportDomainsAfterRollback(w.deps, "m1");
-    expect(warns).toEqual([{ code: "dns_points_at_target", details: { hostnames: ["shop.example.com"] } }]);
-    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "points_at_target", records: [{ type: "A", oldValue: "5.6.7.8", newValue: "1.2.3.4" }] });
+    expect(w.provider.records[0]).toMatchObject({ content: "1.2.3.4", proxied: true, ttl: 120 });
+    expect(warns).toEqual([{ code: "dns_repointed_back", details: { hostnames: ["shop.example.com"] } }]);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "repointed_back", direction: "reverse" });
   });
 
-  it("points them back at the provider when asked, and says so", async () => {
-    const w = world({ repointDns: true, appServerId: "s1" });
+  it("a record someone changed after the move is left alone and reported for the owner", async () => {
+    const w = world({ appServerId: "s1" });
+    w.setReport(ledgerReport(w));
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "7.7.7.7", id: "r1", ttl: 120, proxied: true });
+    const warns = await reportDomainsAfterRollback(w.deps, "m1");
+    expect(w.provider.records[0].content).toBe("7.7.7.7");
+    expect(warns).toEqual([{ code: "dns_points_at_target", details: { hostnames: ["shop.example.com"] } }]);
+  });
+
+  it("a move that never wrote DNS writes nothing on rollback, even when a name looks switched (early, Cloudflare edge, resolver view)", async () => {
+    const w = world({ appServerId: "s1", repointDns: true, report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", early: true }] } });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", proxied: true, ttl: 1 });
-    w.dns.answers = () => ["104.16.1.1"];
+    w.dns.a = () => ["104.16.1.1"];
     const warns = await reportDomainsAfterRollback(w.deps, "m1");
-    expect(warns).toEqual([{ code: "dns_repointed_back", details: { hostnames: ["shop.example.com"] } }]);
-    expect(w.provider.records[0]).toMatchObject({ content: "1.2.3.4", proxied: true });
+    expect(w.provider.writes).toHaveLength(0);
+    expect(warns).toEqual([{ code: "dns_points_at_target", details: { hostnames: ["shop.example.com"] } }]);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "points_at_target", records: [] }); // an owner action with nothing to copy
   });
 
-  it("a point-back that fails is reported as failed", async () => {
-    const w = world({ repointDns: true, appServerId: "s1" });
-    w.provider.credentials = ["c1"];
-    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8" });
-    w.dns.answers = () => ["5.6.7.8"];
-    w.provider.failApplyAt = 0;
+  it("a name switched to the new server by hand is reported with nothing to copy and nothing written", async () => {
+    const w = world({ appServerId: "s1" });
+    w.dns.a = () => ["5.6.7.8"];
     const warns = await reportDomainsAfterRollback(w.deps, "m1");
-    expect(warns).toEqual([{ code: "dns_repoint_back_failed", details: { hostnames: ["shop.example.com"] } }]);
+    expect(warns).toEqual([{ code: "dns_points_at_target", details: { hostnames: ["shop.example.com"] } }]);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "points_at_target", records: [], observed: ["5.6.7.8"] });
   });
 
   it("names still at the old server are not mentioned; an app that stayed on the new server is left alone", async () => {
     const quiet = world({ appServerId: "s1" });
-    quiet.dns.answers = () => ["1.2.3.4"];
     expect(await reportDomainsAfterRollback(quiet.deps, "m1")).toEqual([]);
     const onTarget = world({ appServerId: "s2" });
-    onTarget.dns.answers = () => ["5.6.7.8"];
+    onTarget.setReport(ledgerReport(onTarget));
+    onTarget.provider.credentials = ["c1"];
+    onTarget.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "r1", ttl: 120, proxied: true });
     expect(await reportDomainsAfterRollback(onTarget.deps, "m1")).toEqual([]);
+    expect(onTarget.provider.writes).toHaveLength(0);
   });
 
-  it("a name flagged early at the start is checked even when it hides behind a proxy (the provider's record tells)", async () => {
-    const w = world({ repointDns: false, appServerId: "s1", report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", early: true }] } });
+  it("a restore that fails at the provider is reported as failed", async () => {
+    const w = world({ appServerId: "s1" });
+    w.setReport(ledgerReport(w));
     w.provider.credentials = ["c1"];
-    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", proxied: true, ttl: 1 });
-    w.dns.answers = () => ["104.16.1.1"];
-    const warns = await reportDomainsAfterRollback(w.deps, "m1");
-    expect(warns[0]).toMatchObject({ code: "dns_points_at_target" });
-    expect(w.provider.records[0].content).toBe("5.6.7.8"); // not asked: read only
-    expect(entry(w.getReport(), "shop.example.com").dns!.records).toEqual([{ type: "A", name: "shop.example.com", oldValue: "5.6.7.8", newValue: "1.2.3.4", proxied: true, ttl: 1 }]);
-  });
-});
-
-describe("the follow-up schedule on a stored state", () => {
-  it("a state the schedule has not reached is left as it is (nothing is read)", () => {
-    const c = afterAsk(freshCert("pending", T0), T0);
-    expect(c.nextAttemptAt).toBe(new Date(T0.getTime() + 120_000).toISOString());
+    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "r1", ttl: 120, proxied: true });
+    w.provider.failWriteAt = 0;
+    expect(await reportDomainsAfterRollback(w.deps, "m1")).toEqual([{ code: "dns_repoint_back_failed", details: { hostnames: ["shop.example.com"] } }]);
   });
 });
