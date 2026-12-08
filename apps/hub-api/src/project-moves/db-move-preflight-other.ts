@@ -41,6 +41,8 @@ export interface OtherDbProbe {
   orphanDefiners?: number | null;
   /** Redis / KeyDB: whether the server can hold a write pause. */
   canFence?: boolean | null;
+  /** MariaDB (a server without super_read_only): accounts other than root that hold SUPER and so write through read_only; null when unknown or not applicable. */
+  privilegedWriters?: number | null;
 }
 
 export interface OtherDbFacts {
@@ -89,13 +91,16 @@ export function assessOtherDbMoves(facts: OtherDbFacts[], acks: { mongoReplicaSe
     if (!f.probe) {
       warnings.push({ code: "db_probe_unavailable", ref: f.name });
       // a replica set declared in the config is known without the probe
-      if (f.engine === "MONGO" && f.configReplicaSet) acks.mongoReplicaSet ? warnings.push({ code: "db_replica_set_single_node", ref: f.name }) : blockers.push({ code: "db_replica_set", ref: f.name });
+      // the members of a set that cannot be probed cannot be counted: a lock on one of them fences nothing, so it is not moved
+      if (f.engine === "MONGO" && f.configReplicaSet) blockers.push({ code: "db_replica_set_members", ref: f.name });
       continue;
     }
     if (isDowngrade(f.probe.version, f.image)) blockers.push({ code: "db_version_downgrade", ref: f.name });
     if (f.engine === "MONGO") {
       const rs = f.probe.replicaSet?.name ?? f.configReplicaSet;
-      if (rs) {
+      // a replica set is fenced only when it is ONE member: with more, the others take the writes the lock holds back from this one
+      if (f.probe.replicaSet && f.probe.replicaSet.members !== 1) blockers.push({ code: "db_replica_set_members", ref: f.name });
+      else if (rs) {
         if (acks.mongoReplicaSet) warnings.push({ code: "db_replica_set_single_node", ref: f.name });
         else blockers.push({ code: "db_replica_set", ref: f.name });
         if (f.probe.replicaSet && !f.probe.replicaSet.primary) warnings.push({ code: "db_source_secondary", ref: f.name });
@@ -108,6 +113,7 @@ export function assessOtherDbMoves(facts: OtherDbFacts[], acks: { mongoReplicaSe
       if (acks.mysqlOrphanDefiners) warnings.push({ code: "db_definer_remapped", ref: f.name });
       else blockers.push({ code: "db_definer_missing", ref: f.name });
     }
+    if ((f.engine === "MYSQL" || f.engine === "MARIADB") && (f.probe.privilegedWriters ?? 0) > 0) blockers.push({ code: "db_privileged_writers", ref: f.name });
     if ((f.engine === "REDIS" || f.engine === "KEYDB") && f.probe.canFence === false) blockers.push({ code: "db_cannot_fence", ref: f.name });
   }
   return { blockers, warnings };
@@ -126,6 +132,8 @@ export function mysqlProbeCommand(container: string): string {
     `if n=$(r -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN (${sysSchemas}) AND schema_name <> '$1'" 2>/dev/null); then echo "TUGRA_PROBE schemas=$n"; else echo "TUGRA_PROBE schemas=?"; fi`,
     `if r -e "SELECT COUNT(*) FROM mysql.user WHERE user NOT IN (${MYSQL_SYSTEM_USERS.map((u) => `'${u}'`).join(",")})" >/dev/null 2>&1; then echo "TUGRA_PROBE accounts=ok"; else echo "TUGRA_PROBE accounts=no"; fi`,
     // an object whose definer is no account of this server (and so none of the accounts the move carries)
+    // a server without super_read_only (MariaDB): an account with SUPER that is not root writes through read_only
+    `if [ -z "$(r -e 'SELECT @@global.super_read_only' 2>/dev/null)" ]; then pv=$(r -e "SELECT COUNT(*) FROM mysql.user WHERE Super_priv = 'Y' AND user NOT IN ('root', 'mariadb.sys', 'mysql.sys', 'mysql.infoschema', 'mysql.session', 'mysqlxsys')" 2>/dev/null) && echo "TUGRA_PROBE privileged=$pv"; fi`,
     `o=$(r -e "SELECT COUNT(*) FROM (SELECT definer d FROM information_schema.views WHERE table_schema = '$1' UNION ALL SELECT definer FROM information_schema.routines WHERE routine_schema = '$1' UNION ALL SELECT definer FROM information_schema.triggers WHERE trigger_schema = '$1' UNION ALL SELECT definer FROM information_schema.events WHERE event_schema = '$1') x WHERE x.d NOT IN (SELECT CONCAT(user, CHAR(64), host) FROM mysql.user)" 2>/dev/null) && echo "TUGRA_PROBE orphans=$o"`,
   ].join("\n");
   return `docker exec ${container} sh -c ${shq(body)} tugra-probe`;
@@ -151,7 +159,8 @@ export function parseProbe(engine: string, output: string): OtherDbProbe | null 
   if (engine === "MYSQL" || engine === "MARIADB") {
     const sc = output.match(/^TUGRA_PROBE schemas=(\d+|\?)/m)?.[1];
     const orph = output.match(/^TUGRA_PROBE orphans=(\d+)/m)?.[1];
-    return { version, extraSchemas: sc && sc !== "?" ? Number(sc) : null, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, orphanDefiners: orph !== undefined ? Number(orph) : null };
+    const priv = output.match(/^TUGRA_PROBE privileged=(\d+)/m)?.[1];
+    return { version, privilegedWriters: priv !== undefined ? Number(priv) : null, extraSchemas: sc && sc !== "?" ? Number(sc) : null, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, orphanDefiners: orph !== undefined ? Number(orph) : null };
   }
   return { version, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, canFence: output.includes("TUGRA_PROBE fence=ok") ? true : output.includes("TUGRA_PROBE fence=no") ? false : null };
 }

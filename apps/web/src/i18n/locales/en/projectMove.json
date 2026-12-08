@@ -75,7 +75,9 @@
     "db_version_downgrade": "The copy would run an older server than the one that made the data, so the data may not load. Pin the image to the version it runs now first.",
     "db_definer_missing": "Some views, routines, triggers or events are defined by an account that does not exist, not even on the old server. Accept that they now belong to the database's own application login (never to an administrator), or fix their definer first.",
     "db_accounts_unreadable": "The accounts or users of a database cannot be read (the administrator login of its container does not work), so they could not be carried. Fix the login first.",
-    "db_cannot_fence": "A database cannot be locked against writes while it is copied (Redis needs version 6.2 or later), so its data could not be moved safely."
+    "db_cannot_fence": "A database cannot be locked against writes while it is copied (Redis needs version 6.2 or later), so its data could not be moved safely.",
+    "db_replica_set_members": "A MongoDB replica set with several members (or one whose members could not be counted) cannot be locked against writes on all of them, so its data could not be moved safely. Reduce it to one member first.",
+    "db_privileged_writers": "A MySQL or MariaDB account other than root holds the SUPER privilege and can write through a read-only lock, so the database could not be locked against writes while it is copied. Remove the privilege from that account first."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -113,6 +115,7 @@
     "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed.",
     "db_data_mismatch": "The restored copy of a database does not hold what the source holds. Nothing was moved: every app still runs on the old server. The move's details say what differs.",
     "db_fence_failed": "A database could not be locked against writes while its data was copied, so nothing was moved: every app still runs on the old server.",
+    "db_fence_lost": "A database stopped being locked against writes (its server restarted or the lock lapsed) before the move was done, so the copy may lack writes. The move was stopped before anything was cut over.",
     "db_version_blocked": "The copy of a database runs a server that is older than the old one's, or its version could not be established, so nothing was restored. Nothing was moved."
   },
   "check": {

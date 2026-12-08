@@ -49,7 +49,7 @@ interface Opts {
   /** The source database's backup settings. */
   dbBackups?: Row;
   /** The write fence of the source database: raised ok, refused, or lapsed (it was up, the server says it no longer is). */
-  fence?: "ok" | "fail" | "lapsed";
+  fence?: "ok" | "fail" | "lapsed" | "lost" | "lost_later" | "fail_after_prepare";
   /** The dump and the restore run for a while (they are asked about their bytes meanwhile); the dump's errorTail when it fails. */
   slowTransfer?: boolean;
   backupErrorTail?: string;
@@ -239,22 +239,36 @@ function make(o: Opts = {}) {
         }),
       }
     : undefined;
+  let verifies = 0;
   const otherFence = o.fence
     ? {
         covers: () => true,
-        raise: jest.fn(async (id: string) => {
-          w.calls.push(`fence.raise:${id}`);
+        prepare: jest.fn(async (id: string) => {
+          w.calls.push(`fence.prepare:${id}`);
           if (o.fence === "fail") throw new FenceError("pause");
-          return { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } };
+          return { engine: "MYSQL", on: false, intent: true, prev: { ro: "0", sro: "0", ev: "ON" } };
+        }),
+        raise: jest.fn(async (id: string) => {
+          // r2 H3: what the raise will change is stored on the move BEFORE the raise goes out
+          const stored = JSON.stringify(w.move.plan).includes('"intent":true');
+          w.calls.push(`fence.raise:${id}`);
+          w.calls.push(stored ? `intent.stored:${id}` : `intent.MISSING:${id}`);
+          if (o.fence === "fail_after_prepare") throw new FenceError("pause");
+          return { engine: "MYSQL", on: true, intent: true, prev: { ro: "0", sro: "0", ev: "ON" } };
         }),
         verify: jest.fn(async (id: string) => {
           w.calls.push(`fence.verify:${id}`);
-          return o.fence !== "lapsed";
+          verifies += 1;
+          if (o.fence === "lapsed") return verifies > 1;
+          if (o.fence === "lost") return false;
+          if (o.fence === "lost_later") return verifies <= 1;
+          return true;
         }),
         keep: jest.fn(() => () => undefined),
-        release: jest.fn(async (id: string, st: { on: boolean }) => {
+        release: jest.fn(async (id: string, st: { on: boolean; intent?: boolean }) => {
           w.calls.push(`fence.release:${id}`);
           st.on = false;
+          st.intent = false;
           return true;
         }),
       }
@@ -512,6 +526,42 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
     expect(increasing(order(w, "fence.verify:d1", "fence.raise:d1", "backup:d1", "restore:d1->d1copy"))).toBe(true);
   });
 
+  it("r2 H3: what the raise will replace is stored on the move BEFORE the raise goes out", async () => {
+    const { svc, w } = make({ fence: "ok", consistency: "ok" });
+    await svc.run("pm1");
+    expect(increasing(order(w, "fence.prepare:d1", "fence.raise:d1"))).toBe(true);
+    expect(w.calls).toContain("intent.stored:d1");
+    expect(w.calls).not.toContain("intent.MISSING:d1");
+  });
+
+  it("r2 H3: a raise that fails half-way is still released by the rollback (the stored intent is enough)", async () => {
+    const { svc, w } = make({ fence: "fail_after_prepare" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls).toContain("fence.release:d1");
+    expect(increasing(order(w, "fence.raise:d1", "fence.release:d1", "db.remove:d1copy"))).toBe(true);
+    expect(planOf(w).dbs.d1.fence).toBeUndefined();
+  });
+
+  it("r2 H1: a fence lost while the data was copied stops the move before any app moves (never certified on the old read)", async () => {
+    const { svc, w } = make({ fence: "lost", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_lost");
+    expect(w.calls.some((c) => c.startsWith("appmove.start") || c === "db.stop:d1" || c.startsWith("db.rename"))).toBe(false);
+    expect(w.calls).toContain("fence.release:d1");
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("no longer locked");
+  });
+
+  it("r2 H1: a fence lost after the copy was compared still stops the next app's move", async () => {
+    const { svc, w } = make({ fence: "lost_later", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("db_fence_lost");
+    expect(w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
+    expect(w.calls).toContain("restore:d1->d1copy"); // the data had been copied; the cutover is what did not happen
+  });
+
   it("a fence that held all along keeps the dump that was taken under it", async () => {
     const { svc, w } = make({
       fence: "ok",
@@ -526,31 +576,59 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
 });
 
 describe("ProjectMoveRunnerService: the owner's undo fences in reverse", () => {
-  it("fences the COPY while its data is read, and makes the source writable again before it is restored into", async () => {
-    const { svc, w } = (() => {
-      const t = make({
-        fence: "ok",
-        plan: {
-          ownerRollback: true,
-          frozen: ["a1", "a2"],
-          dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
-          apps: {
-            a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
-            a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
-          },
+  const undoWorld = (o: Partial<Parameters<typeof make>[0]> = {}) => {
+    const t = make({
+      fence: "ok",
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
         },
-        moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
-      });
-      t.w.apps.get("a1")!.serverId = "s2";
-      t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
-      t.w.links.length = 0;
-      t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
-      t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
-      return t;
-    })();
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      ...o,
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.w.links.length = 0;
+    t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    return t;
+  };
+
+  it("fences the COPY while its data is read, and makes the source writable again before it is restored into", async () => {
+    const { svc, w } = undoWorld();
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(increasing(order(w, "fence.raise:d1copy", "backup:d1copy", "fence.release:d1", "restore:d1copy->d1"))).toBe(true);
+  });
+
+  it("r2 H1 + H4: the restored original is compared with the copy BEFORE the copy goes, and the copy's fence is still valid when it goes", async () => {
+    const { svc, w } = undoWorld({ consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.raise:d1copy", "backup:d1copy", "restore:d1copy->d1", "consistency:d1copy->d1", "fence.verify:d1copy", "db.remove:d1copy"))).toBe(true);
+    expect(w.calls).toContain("intent.stored:d1copy");
+  });
+
+  it("r2 H4: a restore that does not match the copy stops the undo with the copy intact", async () => {
+    const { svc, w } = undoWorld({ consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.calls).toContain("consistency:d1copy->d1");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toMatch(/^undo: /);
+  });
+
+  it("r2 H1: a copy whose fence is gone by the time it would be removed is kept (it may hold writes the original lacks)", async () => {
+    const { svc, w } = undoWorld({ fence: "lost", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
   });
 });
 

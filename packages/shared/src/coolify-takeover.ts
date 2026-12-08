@@ -773,6 +773,10 @@ export const PROJECT_MOVE_BLOCKERS = [
   "db_accounts_unreadable",
   /** The write fence needs a server that can hold one (Redis 6.2 or later). */
   "db_cannot_fence",
+  /** A MongoDB replica set with more than one member (or one whose members cannot be counted): a lock on one member fences nothing, so it cannot be moved. */
+  "db_replica_set_members",
+  /** A MySQL / MariaDB account with SUPER writes through read_only: the fence cannot stop it, so the data could not be moved safely. */
+  "db_privileged_writers",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
@@ -788,6 +792,8 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_data_mismatch",
   /** The source database could not be fenced against writes, so nothing was copied. */
   "db_fence_failed",
+  /** A database was no longer locked against writes when the move was about to go on, so what was copied may lack writes. */
+  "db_fence_lost",
   /** The copy's real server version could not be established or is older than the source's. */
   "db_version_blocked",
   "db_volume_failed",

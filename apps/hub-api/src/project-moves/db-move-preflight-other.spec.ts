@@ -27,21 +27,38 @@ describe("versions", () => {
 });
 
 describe("assessOtherDbMoves", () => {
-  it("a Mongo replica set stops the move until the owner accepts it, then it is a warning", () => {
-    const rs = fact({ probe: { version: "7.0.14", replicaSet: { name: "rs0", members: 3, primary: true } } });
+  it("a one-member Mongo replica set stops the move until the owner accepts it, then it is a warning", () => {
+    const rs = fact({ probe: { version: "7.0.14", replicaSet: { name: "rs0", members: 1, primary: true } } });
     expect(assessOtherDbMoves([rs], {})).toEqual({ blockers: [{ code: "db_replica_set", ref: "db" }], warnings: [] });
     expect(assessOtherDbMoves([rs], { mongoReplicaSet: true })).toEqual({ blockers: [], warnings: [{ code: "db_replica_set_single_node", ref: "db" }] });
   });
 
+  it("r2 H2: a replica set with several members cannot be fenced, and no acknowledgement clears it", () => {
+    const rs = fact({ probe: { version: "7.0.14", replicaSet: { name: "rs0", members: 3, primary: true } } });
+    for (const acks of [{}, { mongoReplicaSet: true }]) expect(assessOtherDbMoves([rs], acks)).toEqual({ blockers: [{ code: "db_replica_set_members", ref: "db" }], warnings: [] });
+    // members that could not be counted are not "one"
+    const zero = fact({ probe: { version: "7.0.14", replicaSet: { name: "rs0", members: 0, primary: true } } });
+    expect(assessOtherDbMoves([zero], { mongoReplicaSet: true }).blockers).toEqual([{ code: "db_replica_set_members", ref: "db" }]);
+  });
+
+  it("r2 H2: an account with SUPER (MariaDB has no super_read_only) is a writer the fence cannot stop; no acknowledgement clears it", () => {
+    const my = fact({ engine: "MARIADB", image: "mariadb:11", probe: { version: "11.4.2-MariaDB", accountsReadable: true, privilegedWriters: 2 } });
+    for (const acks of [{}, { mysqlOrphanDefiners: true }]) expect(assessOtherDbMoves([my], acks).blockers).toEqual([{ code: "db_privileged_writers", ref: "db" }]);
+    expect(assessOtherDbMoves([{ ...my, probe: { version: "11.4.2-MariaDB", accountsReadable: true, privilegedWriters: 0 } }], {}).blockers).toEqual([]);
+    expect(parseProbe("MARIADB", "TUGRA_PROBE version=11.4.2-MariaDB\nTUGRA_PROBE privileged=2\nTUGRA_PROBE accounts=ok\n")?.privilegedWriters).toBe(2);
+    expect(parseProbe("MYSQL", "TUGRA_PROBE version=8.4.13\nTUGRA_PROBE accounts=ok\n")?.privilegedWriters).toBeNull(); // MySQL 8 fences privileged accounts itself
+    expect(mysqlProbeCommand("c")).toContain("Super_priv = '\\''Y'\\''"); // the probe asks (shell-quoted inside sh -c)
+  });
+
   it("a member that is not the primary is said too", () => {
-    const sec = fact({ probe: { version: "7.0.14", replicaSet: { name: "rs0", members: 3, primary: false } } });
+    const sec = fact({ probe: { version: "7.0.14", replicaSet: { name: "rs0", members: 1, primary: false } } });
     expect(assessOtherDbMoves([sec], { mongoReplicaSet: true }).warnings).toEqual([{ code: "db_replica_set_single_node", ref: "db" }, { code: "db_source_secondary", ref: "db" }]);
   });
 
-  it("a replica set that only the config declares (a node never initiated) counts, with or without a probe", () => {
+  it("a replica set that only the config declares (a node never initiated) counts as one node when probed, and cannot be counted without a probe", () => {
     expect(assessOtherDbMoves([fact({ configReplicaSet: "rs0" })], {}).blockers).toEqual([{ code: "db_replica_set", ref: "db" }]);
-    const noProbe = assessOtherDbMoves([fact({ configReplicaSet: "rs0", probe: null })], {});
-    expect(noProbe.blockers).toEqual([{ code: "db_replica_set", ref: "db" }]);
+    const noProbe = assessOtherDbMoves([fact({ configReplicaSet: "rs0", probe: null })], { mongoReplicaSet: true });
+    expect(noProbe.blockers).toEqual([{ code: "db_replica_set_members", ref: "db" }]);
     expect(noProbe.warnings).toEqual([{ code: "db_probe_unavailable", ref: "db" }]);
   });
 
@@ -81,8 +98,8 @@ describe("assessOtherDbMoves", () => {
 
 describe("the probes", () => {
   it("parse MySQL and Redis answers", () => {
-    expect(parseProbe("MYSQL", "TUGRA_PROBE version=8.4.13\nTUGRA_PROBE schemas=1\nTUGRA_PROBE accounts=ok\nTUGRA_PROBE orphans=3\n")).toEqual({ version: "8.4.13", extraSchemas: 1, accountsReadable: true, orphanDefiners: 3 });
-    expect(parseProbe("MARIADB", "TUGRA_PROBE schemas=?\nTUGRA_PROBE accounts=no\n")).toEqual({ version: null, extraSchemas: null, accountsReadable: false, orphanDefiners: null });
+    expect(parseProbe("MYSQL", "TUGRA_PROBE version=8.4.13\nTUGRA_PROBE schemas=1\nTUGRA_PROBE accounts=ok\nTUGRA_PROBE orphans=3\n")).toEqual({ version: "8.4.13", extraSchemas: 1, accountsReadable: true, orphanDefiners: 3, privilegedWriters: null });
+    expect(parseProbe("MARIADB", "TUGRA_PROBE schemas=?\nTUGRA_PROBE accounts=no\n")).toEqual({ version: null, extraSchemas: null, accountsReadable: false, orphanDefiners: null, privilegedWriters: null });
     expect(parseProbe("REDIS", "TUGRA_PROBE version=7.2.4\nTUGRA_PROBE accounts=ok\nTUGRA_PROBE fence=ok\n")).toEqual({ version: "7.2.4", accountsReadable: true, canFence: true });
     expect(parseProbe("REDIS", "NOAUTH Authentication required.")).toBeNull();
   });
@@ -110,7 +127,7 @@ describe("OtherDbPreflightService", () => {
   }
 
   it("probes a running Mongo on the source server and raises the replica-set blocker", async () => {
-    const { svc, sendCommand, prisma } = make([row({})], { exitCode: 0, output: "TUGRA_MONGO 7.0.14 rs0 3 1 7.0\n" });
+    const { svc, sendCommand, prisma } = make([row({})], { exitCode: 0, output: "TUGRA_MONGO 7.0.14 rs0 1 1 7.0\n" });
     const out = await svc.assess({ databaseIds: ["d1"], serverId: "s1", online: true, acknowledge: {} });
     expect(out.blockers).toEqual([{ code: "db_replica_set", ref: "mongo" }]);
     expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("tugra_db_d1"), "backup", 30_000);
@@ -133,6 +150,6 @@ describe("OtherDbPreflightService", () => {
     const { svc } = make([row({ configFileEnc: "cfg" })], new Error("x"));
     (svc as unknown as { crypto: { decrypt: (t: string) => string } }).crypto.decrypt = (t: string) => (t === "enc" ? JSON.stringify({ username: "root", password: "p", database: "admin" }) : "replication:\n  replSetName: rs0\n");
     const out = await svc.assess({ databaseIds: ["d1"], serverId: "s1", online: true, acknowledge: {} });
-    expect(out.blockers).toEqual([{ code: "db_replica_set", ref: "mongo" }]);
+    expect(out.blockers).toEqual([{ code: "db_replica_set_members", ref: "mongo" }]); // its members cannot be counted: never moved
   });
 });
