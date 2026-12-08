@@ -3,7 +3,7 @@ import { scrubRunOutput } from "../backups/backup-script";
 import type { DbSpec } from "../databases/database-script";
 import { compareClusters, type DbFacts } from "./db-consistency";
 import {
-  CHECKSUM_FULL_BELOW_BYTES,
+  BIG_TABLE_BYTES,
   PAGE,
   catalogLines,
   catalogOf,
@@ -83,6 +83,11 @@ async function paged<T>(d: RunDeps, side: ClusterSide, what: string, lines: (off
   return all;
 }
 
+/** The two databases every cluster makes itself (and `template0` cannot be connected to). */
+const BUILT_IN_TEMPLATES = new Set(["template0", "template1"]);
+/** Is this one of the cluster's own template databases? */
+export const isBuiltInTemplate = (name: string): boolean => BUILT_IN_TEMPLATES.has(name);
+
 interface Inventory {
   dbs: DbEntry[];
   /** Per database name: its catalog, tables and sequences (the databases that can be inspected). */
@@ -99,7 +104,10 @@ async function inventory(d: RunDeps, side: ClusterSide): Promise<Inventory> {
   }
   const detail: Inventory["detail"] = new Map();
   for (const e of dbs) {
-    if (e.template) continue;
+    // only the two the server itself makes may be left out: a template database somebody created holds data like any other (a backup does not
+    // carry it, so it would never reach the copy, and a gate that skipped it would pass without it)
+    if (e.template && BUILT_IN_TEMPLATES.has(e.name)) continue;
+    if (e.template) throw fail(`the database "${e.name}" is a template database: a backup does not carry it, so it would not reach the new server (turn it into a plain database or drop it first)`);
     if (!e.allowConn) throw fail(`the database "${e.name}" does not accept connections, so its data cannot be verified`);
     const cat = catalogOf(await call(d, side, catalogLines(side.spec, e.name), `the catalogs of "${e.name}"`));
     const tables = await paged(d, side, `the tables of "${e.name}"`, (o) => tableListLines(side.spec, e.name, o), tableEntries);
@@ -109,60 +117,69 @@ async function inventory(d: RunDeps, side: ClusterSide): Promise<Inventory> {
   return { dbs, detail };
 }
 
-async function checks(d: RunDeps, side: ClusterSide, dbName: string, items: CheckItem[]): Promise<ReturnType<typeof checkResults>> {
-  const out: ReturnType<typeof checkResults> = [];
-  for (let i = 0; i < items.length; i += PAGE) {
-    const batch = items.slice(i, i + PAGE);
-    out.push(...checkResults(await call(d, side, checkLines(side.spec, dbName, batch), `the rows of "${dbName}"`), batch));
+/** Items grouped into calls: at most {@link PAGE} each, and a table of {@link BIG_TABLE_BYTES} or more alone (one long pass is one call). */
+function batchesOf(items: Array<{ item: CheckItem; bytes: number }>): CheckItem[][] {
+  const out: CheckItem[][] = [];
+  let cur: CheckItem[] = [];
+  for (const { item, bytes } of items) {
+    if (bytes >= BIG_TABLE_BYTES) {
+      if (cur.length > 0) out.push(cur);
+      out.push([item]);
+      cur = [];
+      continue;
+    }
+    cur.push(item);
+    if (cur.length >= PAGE) {
+      out.push(cur);
+      cur = [];
+    }
   }
+  if (cur.length > 0) out.push(cur);
   return out;
 }
 
-export interface CheckOptions {
-  /** Tables below this size are hashed completely, larger ones by sample (default {@link CHECKSUM_FULL_BELOW_BYTES}; tests lower it). */
-  fullBelowBytes?: number;
+async function checks(d: RunDeps, side: ClusterSide, dbName: string, items: Array<{ item: CheckItem; bytes: number }>): Promise<ReturnType<typeof checkResults>> {
+  const out: ReturnType<typeof checkResults> = [];
+  for (const batch of batchesOf(items)) out.push(...checkResults(await call(d, side, checkLines(side.spec, dbName, batch), `the rows of "${dbName}"`), batch));
+  return out;
 }
 
 /**
  * Read both clusters completely and compare them, database by database. The caller has fenced the writers. A cluster that cannot be read
- * completely (a failed call, cut-off or malformed output, a database that refuses connections) ends the move; a difference is returned for
- * the caller to act on. The source's table sizes decide, once, which tables are hashed completely and which by sample; the copy is asked
- * the same questions.
+ * completely (a failed call, cut-off or malformed output, a database that refuses connections, a template database of the user's) ends the
+ * move; a difference is returned for the caller to act on. Every row of every table is hashed on both sides (the two clusters at the same
+ * time): nothing is sampled, so a pass means every row matched.
  */
-export async function checkClusterConsistency(d: RunDeps, source: ClusterSide, copy: ClusterSide, opts: CheckOptions = {}): Promise<ProjectMoveConsistencyDb[]> {
-  const limit = opts.fullBelowBytes ?? CHECKSUM_FULL_BELOW_BYTES;
+export async function checkClusterConsistency(d: RunDeps, source: ClusterSide, copy: ClusterSide): Promise<ProjectMoveConsistencyDb[]> {
   const [si, ci] = await Promise.all([inventory(d, source), inventory(d, copy)]);
   const sourceDbs = [...si.detail.keys()];
   if (sourceDbs.length === 0) throw fail("the source reported no database to compare");
 
-  const factsOf = async (side: ClusterSide, inv: Inventory, dbName: string, plan: Map<string, CheckItem> | null): Promise<{ facts: DbFacts; items: Map<string, CheckItem> } | null> => {
+  /** The copy is asked only about what it has AND the source has: a table only one side has is a "missing" the comparison names. */
+  const factsOf = async (side: ClusterSide, inv: Inventory, dbName: string, only: Set<string> | null): Promise<DbFacts | null> => {
     const det = inv.detail.get(dbName);
     if (!det) return null;
     const tables = new Map(det.tables.map((t) => [`${t.schema}\u0000${t.rel}`, t]));
     const seqs = new Map(det.seqs.map((q) => [`${q.schema}\u0000${q.rel}`, q]));
-    const items = new Map<string, CheckItem>();
-    for (const [k, t] of tables) {
-      const asked = plan?.get(k);
-      items.set(k, asked ?? { kind: "table", schema: t.schema, rel: t.rel, mode: t.bytes < limit ? "full" : "sampled", pk: t.pk });
-    }
-    for (const [k, q] of seqs) items.set(`S${k}`, { kind: "seq", schema: q.schema, rel: q.rel });
-    // the copy is asked only about what it has, with the mode the source chose
-    const wanted = [...items.entries()].filter(([k]) => (plan ? plan.has(k) : true));
-    const list = wanted.map(([, it]) => it);
-    const res = await checks(d, side, dbName, list);
+    const wanted: Array<{ key: string; item: CheckItem; bytes: number }> = [];
+    for (const [k, t] of tables) if (!only || only.has(k)) wanted.push({ key: k, item: { kind: "table", schema: t.schema, rel: t.rel }, bytes: t.bytes });
+    for (const [k, q] of seqs) if (!only || only.has(`S${k}`)) wanted.push({ key: `S${k}`, item: { kind: "seq", schema: q.schema, rel: q.rel }, bytes: 0 });
+    const res = await checks(d, side, dbName, wanted);
     const tc = new Map<string, TableCheck>();
     const sq = new Map<string, SeqState>();
-    wanted.forEach(([k, it], i) => (it.kind === "seq" ? sq.set(k.slice(1), res[i] as SeqState) : tc.set(k, res[i] as TableCheck))); // (by kind, never by the key: a schema may be named "S…")
-    return { facts: { name: dbName, schema: det.schema, extensions: det.extensions, tables, seqs, checks: tc, seqStates: sq }, items };
+    wanted.forEach((w, i) => (w.item.kind === "seq" ? sq.set(w.key.slice(1), res[i] as SeqState) : tc.set(w.key, res[i] as TableCheck))); // (by kind, never by the key: a schema may be named "S…")
+    return { name: dbName, schema: det.schema, extensions: det.extensions, tables, seqs, checks: tc, seqStates: sq };
   };
 
   const source$ = new Map<string, DbFacts>();
   const copy$ = new Map<string, DbFacts>();
   for (const name of sourceDbs) {
-    const s = await factsOf(source, si, name, null);
-    const c = await factsOf(copy, ci, name, s!.items);
-    source$.set(name, s!.facts);
-    if (c) copy$.set(name, c.facts);
+    // what the source has is known from its inventory: both sides are hashed at once
+    const sdet = si.detail.get(name)!;
+    const known = new Set<string>([...sdet.tables.map((t) => `${t.schema}\u0000${t.rel}`), ...sdet.seqs.map((q) => `S${q.schema}\u0000${q.rel}`)]);
+    const [s, c] = await Promise.all([factsOf(source, si, name, null), factsOf(copy, ci, name, known)]);
+    source$.set(name, s!);
+    if (c) copy$.set(name, c);
   }
   return compareClusters(source$, copy$);
 }
@@ -172,13 +189,13 @@ export async function readClusterExtensions(d: RunDeps, side: ClusterSide): Prom
   const dbs = await paged(d, side, "the database list", (o) => dbListLines(side.spec, o), dbEntries);
   const out = new Map<string, ExtEntry[]>();
   for (const e of dbs) {
-    if (e.template || !e.allowConn) continue;
+    if (BUILT_IN_TEMPLATES.has(e.name) || !e.allowConn) continue;
     out.set(e.name, catalogOf(await call(d, side, catalogLines(side.spec, e.name), `the catalogs of "${e.name}"`)).extensions);
   }
   return out;
 }
 
-/** Every database of a cluster (templates left out), so a caller can see which ones cannot be inspected. */
+/** Every database of a cluster except the two the server makes itself, so a caller can see which ones cannot be inspected or are templates of the user's. */
 export async function listClusterDatabases(d: RunDeps, side: ClusterSide): Promise<DbEntry[]> {
-  return (await paged(d, side, "the database list", (o) => dbListLines(side.spec, o), dbEntries)).filter((e) => !e.template);
+  return (await paged(d, side, "the database list", (o) => dbListLines(side.spec, o), dbEntries)).filter((e) => !BUILT_IN_TEMPLATES.has(e.name));
 }

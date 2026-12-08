@@ -75,7 +75,8 @@
     "db_port_conflict": "{ref}: it publishes port {codes}, which is taken on the new server. Choose below what to do with it.",
     "db_port_invalid": "{ref}: port {codes} cannot be used on the new server (it is taken, out of range, or another database keeps it). Choose another.",
     "db_extension_version_differs": "{ref}: the new image would install its extensions at other versions than the ones in use ({codes}), because a restore creates the image's default version. Update them on the old database, or move with the image it runs.",
-    "db_not_inspectable": "{ref}: a database of its cluster does not accept connections ({codes}), so its data cannot be verified. Allow connections to it, or remove it."
+    "db_not_inspectable": "{ref}: a database of its cluster does not accept connections ({codes}), so its data cannot be verified. Allow connections to it, or remove it.",
+    "db_template_database": "{ref}: its cluster holds a template database ({codes}). A backup does not carry template databases, so it would not reach the new server. Turn it into a plain database or remove it before moving."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -177,6 +178,7 @@
     "consistencyTitle": "Data check",
     "consistency": {
       "ok": "{database}: the schema, every extension's version, every sequence and every table match: {full} tables checked completely, {sampled} large tables checked by sample (their row counts are exact).",
+      "okAll": "{database}: the schema, every extension's version, every sequence and every row of every table match ({full} tables checked row by row).",
       "missing": "{database}: this database is not on the new server.",
       "schema_differs": "{database}: the schema or an extension's version differs.",
       "data_differs": "{database}: the data differs.",

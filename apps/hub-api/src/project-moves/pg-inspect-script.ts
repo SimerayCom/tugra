@@ -14,10 +14,11 @@ import { dbContainerName, type DbSpec } from "../databases/database-script";
  *   TUGRA_X <hex name> <hex version> <hex schema>
  *   TUGRA_TTOTAL <n> / TUGRA_T <hex schema> <hex table> <r|m> <bytes> <hex pk columns, comma-joined | ->
  *   TUGRA_QTOTAL <n> / TUGRA_Q <hex schema> <hex sequence>
- *   TUGRA_R <hex schema> <hex table> <exact rows> <full|sampled> <checksum>      one per table asked for
+ *   TUGRA_R <hex schema> <hex table> <exact rows> full <checksum>            one per table asked for (every row is hashed)
  *   TUGRA_S <hex schema> <hex sequence> <last_value> <is_called 0|1>             one per sequence asked for
  *
- * Planner estimates are never read: the gate uses exact counts and content checksums only.
+ * Planner estimates are never read: the gate uses exact counts and a checksum of EVERY row, never a sample. A table whose rows were not all
+ * compared is not "verified": the gate has no such state.
  */
 
 const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
@@ -26,15 +27,12 @@ const hex = (v: string): string => Buffer.from(v, "utf8").toString("hex");
 const unhex = (h: string): string => Buffer.from(h, "hex").toString("utf8");
 
 /**
- * Tables whose data (heap and TOAST) is below this size are hashed row by row, completely. Hashing every row costs about one pass of
- * the table through the CPU (a few hundred MiB per second on one core), and the databases are write-fenced while it runs, so every
- * second of it is downtime: 1 GiB bounds a table's share at tens of seconds. Larger tables get their exact row count, a checksum of a
- * hash-selected 1/{@link SAMPLE_BUCKETS} of all rows, and the checksum of the first and last {@link SAMPLE_PK_ROWS} rows by primary key; the
- * report labels them "sampled".
+ * Every table is hashed row by row, completely: the count and the sum of a 64-bit hash of every row's text, computed by the database in one
+ * pass over the table (a streaming aggregate: constant memory, no row leaves the server). A sample could pass a changed row; the databases are
+ * write-fenced while this runs, so its cost is downtime, and that is the price of not guessing. Both clusters are hashed at the same time, and
+ * a table of {@link BIG_TABLE_BYTES} or more is asked on its own, so no call is one long silence over many tables.
  */
-export const CHECKSUM_FULL_BELOW_BYTES = 1024 ** 3;
-export const SAMPLE_BUCKETS = 64;
-export const SAMPLE_PK_ROWS = 5000;
+export const BIG_TABLE_BYTES = 1024 ** 3;
 /** Records per call: a list line is at most about 330 bytes, so a page stays far below the agent's 64 KiB. */
 export const PAGE = 100;
 /** The agent's marker for output it cut. */
@@ -145,9 +143,7 @@ export function sequenceListLines(db: DbSpec, dbName: string, offset: number, li
   );
 }
 
-export type CheckItem =
-  | { kind: "table"; schema: string; rel: string; mode: "full" | "sampled"; pk: string[] }
-  | { kind: "seq"; schema: string; rel: string };
+export type CheckItem = { kind: "table"; schema: string; rel: string } | { kind: "seq"; schema: string; rel: string };
 
 const rowHash = `('x' || substr(md5(tugra_row::text), 1, 16))::bit(64)::bigint::numeric`;
 
@@ -155,18 +151,7 @@ function checkSql(it: CheckItem): string {
   const q = `${qi(it.schema)}.${qi(it.rel)}`;
   const id = `${hex(it.schema)} ${hex(it.rel)}`;
   if (it.kind === "seq") return `select 'TUGRA_S ${id} ' || last_value || ' ' || is_called::int from ${q};`;
-  if (it.mode === "full") return `select 'TUGRA_R ${id} ' || count(*) || ' full ' || coalesce(sum(h), 0) from (select ${rowHash} as h from ${q} tugra_row) s;`;
-  const sum = (from: string): string => `(select coalesce(sum(h), 0) from (select ${rowHash} as h ${from}) x)`;
-  const parts = [
-    sum(`from ${q} tugra_row where (hashtextextended(tugra_row::text, 0) & ${SAMPLE_BUCKETS - 1}) = 0`),
-    ...(it.pk.length > 0
-      ? [
-          sum(`from (select * from ${q} order by ${it.pk.map(qi).join(", ")} limit ${SAMPLE_PK_ROWS}) tugra_row`),
-          sum(`from (select * from ${q} order by ${it.pk.map((c) => `${qi(c)} desc`).join(", ")} limit ${SAMPLE_PK_ROWS}) tugra_row`),
-        ]
-      : []),
-  ];
-  return `select 'TUGRA_R ${id} ' || (select count(*) from ${q}) || ' sampled ' || md5(concat_ws('|', ${parts.join(", ")}));`;
+  return `select 'TUGRA_R ${id} ' || count(*) || ' full ' || coalesce(sum(h), 0) from (select ${rowHash} as h from ${q} tugra_row) s;`;
 }
 
 /** Exact counts and checksums for the tables asked for, and the position of the sequences asked for; one line each, in order. */
@@ -189,7 +174,7 @@ const FORMATS: Record<string, RegExp> = {
   TUGRA_T: new RegExp(`^TUGRA_T ${H} ${H} ([rm]) (\\d+) ((?:[0-9a-f]{2})+(?:,(?:[0-9a-f]{2})+)*|-)$`),
   TUGRA_QTOTAL: /^TUGRA_QTOTAL (\d+)$/,
   TUGRA_Q: new RegExp(`^TUGRA_Q ${H} ${H}$`),
-  TUGRA_R: new RegExp(`^TUGRA_R ${H} ${H} (\\d+) (full|sampled) (-?\\d+|[0-9a-f]{32})$`),
+  TUGRA_R: new RegExp(`^TUGRA_R ${H} ${H} (\\d+) (full) (-?\\d+)$`),
   TUGRA_S: new RegExp(`^TUGRA_S ${H} ${H} (-?\\d+) ([01])$`),
   TUGRA_END: /^TUGRA_END (\d+)$/,
 };
@@ -232,7 +217,7 @@ export interface DbEntry { name: string; allowConn: boolean; template: boolean }
 export interface ExtEntry { name: string; version: string; schema: string }
 export interface TableEntry { schema: string; rel: string; kind: "r" | "m"; bytes: number; pk: string[] }
 export interface SeqEntry { schema: string; rel: string }
-export interface TableCheck { count: number; mode: "full" | "sampled"; checksum: string }
+export interface TableCheck { count: number; mode: "full"; checksum: string }
 export interface SeqState { last: string; called: boolean }
 
 export const dbEntries = (p: Page): DbEntry[] => p.records.filter((r) => r[0] === "TUGRA_D").map((r) => ({ name: unhex(r[1]), allowConn: r[2] === "1", template: r[3] === "1" }));
@@ -254,8 +239,8 @@ export function checkResults(p: Page, items: CheckItem[]): Array<TableCheck | Se
       if (r[0] !== "TUGRA_S") throw new InspectProtocolError("a sequence was answered as a table");
       return { last: r[3], called: r[4] === "1" } as SeqState;
     }
-    if (r[0] !== "TUGRA_R" || r[4] !== it.mode) throw new InspectProtocolError("a table was answered as another kind");
-    return { count: Number(r[3]), mode: it.mode, checksum: r[5] } as TableCheck;
+    if (r[0] !== "TUGRA_R" || r[4] !== "full") throw new InspectProtocolError("a table was answered as another kind");
+    return { count: Number(r[3]), mode: "full", checksum: r[5] } as TableCheck;
   });
 }
 

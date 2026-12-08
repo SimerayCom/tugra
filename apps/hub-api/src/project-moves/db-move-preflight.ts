@@ -95,7 +95,11 @@ export class DbMovePreflightService {
       const side = { serverId: sourceServerId, spec: this.runner.toSpec(row) };
       const deps = { agentWs: this.agentWs };
       // a database that refuses connections cannot be inspected, so the move could not prove its data: it is said now, not at the comparison
-      const refusing = (await listClusterDatabases(deps, side)).filter((e) => !e.allowConn).map((e) => e.name);
+      const listed = await listClusterDatabases(deps, side);
+      // a template database somebody made is data like any other, and a backup does not carry it: the move says so now, not at the comparison
+      const templates = listed.filter((e) => e.template).map((e) => e.name);
+      if (templates.length > 0) out.blockers.push({ code: "db_template_database", ref: d.name, codes: templates });
+      const refusing = listed.filter((e) => !e.template && !e.allowConn).map((e) => e.name);
       if (refusing.length > 0) out.blockers.push({ code: "db_not_inspectable", ref: d.name, codes: refusing });
       const wanted = wantedExtensions(await readClusterExtensions(deps, side));
       if (wanted.length === 0) return; // plpgsql only: every image has it

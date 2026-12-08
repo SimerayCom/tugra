@@ -44,16 +44,17 @@ describe("names survive as hex", () => {
 
 describe("checkResults answers each item, in order", () => {
   const items: CheckItem[] = [
-    { kind: "table", schema: "public", rel: "a", mode: "full", pk: ["id"] },
+    { kind: "table", schema: "public", rel: "a" },
     { kind: "seq", schema: "public", rel: "s" },
   ];
   const ok = `TUGRA_R ${h("public")} ${h("a")} 5 full 123\nTUGRA_S ${h("public")} ${h("s")} 7 1\nTUGRA_END 2\n`;
   it("reads a good answer", () => {
     expect(checkResults(readPage(ok), items)).toEqual([{ count: 5, mode: "full", checksum: "123" }, { last: "7", called: true }]);
   });
-  it("an answer for another item, another kind, another mode or another number of items is an error", () => {
+  it("an answer for another item, another kind or another number of items is an error; one that says it was sampled is no answer at all", () => {
     expect(() => checkResults(readPage(`TUGRA_R ${h("public")} ${h("b")} 5 full 1\nTUGRA_S ${h("public")} ${h("s")} 7 1\nTUGRA_END 2\n`), items)).toThrow(/another item/);
-    expect(() => checkResults(readPage(`TUGRA_R ${h("public")} ${h("a")} 5 sampled ${"a".repeat(32)}\nTUGRA_S ${h("public")} ${h("s")} 7 1\nTUGRA_END 2\n`), items)).toThrow(/another kind/);
+    expect(() => readPage(`TUGRA_R ${h("public")} ${h("a")} 5 sampled ${"a".repeat(32)}\nTUGRA_S ${h("public")} ${h("s")} 7 1\nTUGRA_END 2\n`)).toThrow(/malformed TUGRA_R/);
+    expect(() => checkResults(readPage(`TUGRA_S ${h("public")} ${h("a")} 5 1\nTUGRA_S ${h("public")} ${h("s")} 7 1\nTUGRA_END 2\n`), items)).toThrow(/another kind/);
     expect(() => checkResults(readPage(`TUGRA_R ${h("public")} ${h("a")} 5 full 1\nTUGRA_END 1\n`), items)).toThrow(/another number/);
   });
 });

@@ -3,10 +3,10 @@ import type { TableCheck, TableEntry } from "./pg-inspect-script";
 
 const key = (schema: string, rel: string): string => `${schema}\u0000${rel}`;
 const entry = (rel: string, schema = "public"): TableEntry => ({ schema, rel, kind: "r", bytes: 10, pk: ["id"] });
-const chk = (count: number, checksum = "c", mode: "full" | "sampled" = "full"): TableCheck => ({ count, mode, checksum });
+const chk = (count: number, checksum = "c"): TableCheck => ({ count, mode: "full", checksum });
 
 /** A database with the given tables ({name: [rows, checksum]}) and nothing else, unless overridden. */
-function db(tables: Record<string, [number, string?, ("full" | "sampled")?]> = { a: [10, "c1"] }, over: Partial<DbFacts> = {}): DbFacts {
+function db(tables: Record<string, [number, string?]> = { a: [10, "c1"] }, over: Partial<DbFacts> = {}): DbFacts {
   const entries = Object.keys(tables).map((t) => entry(t));
   return {
     name: "app",
@@ -14,7 +14,7 @@ function db(tables: Record<string, [number, string?, ("full" | "sampled")?]> = {
     extensions: [{ name: "plpgsql", version: "1.0", schema: "pg_catalog" }],
     tables: new Map(entries.map((t) => [key(t.schema, t.rel), t])),
     seqs: new Map(),
-    checks: new Map(Object.entries(tables).map(([t, [n, c, m]]) => [key("public", t), chk(n, c ?? "c", m ?? "full")])),
+    checks: new Map(Object.entries(tables).map(([t, [n, c]]) => [key("public", t), chk(n, c ?? "c")])),
     seqStates: new Map(),
     ...over,
   };
@@ -22,8 +22,8 @@ function db(tables: Record<string, [number, string?, ("full" | "sampled")?]> = {
 const one = (s: DbFacts, c?: DbFacts) => compareClusters(new Map([[s.name, s]]), new Map(c ? [[c.name, c]] : []))[0];
 
 describe("compareClusters: the gate has no tolerance", () => {
-  it("equal catalogs, counts and checksums are ok, with the totals the report shows", () => {
-    expect(one(db({ a: [10, "x"], b: [5, "y", "sampled"] }), db({ a: [10, "x"], b: [5, "y", "sampled"] }))).toEqual({ database: "app", state: "ok", tablesFull: 1, tablesSampled: 1, rows: 15, tables: [] });
+  it("equal catalogs, counts and checksums are ok, with the totals the report shows: every table was hashed completely, none by sample", () => {
+    expect(one(db({ a: [10, "x"], b: [5, "y"] }), db({ a: [10, "x"], b: [5, "y"] }))).toEqual({ database: "app", state: "ok", tablesFull: 2, tablesSampled: 0, rows: 15, tables: [] });
   });
 
   it("81 rows of 100 is a difference, however large the table: there is no estimate and no tolerance", () => {
@@ -41,10 +41,6 @@ describe("compareClusters: the gate has no tolerance", () => {
     const r = one(db({ a: [10, "c1"] }), db({ a: [10, "c2"] }));
     expect(r.state).toBe("data_differs");
     expect(r.tables).toEqual([{ table: "public.a", kind: "content", source: "10", copy: "10", sampled: false }]);
-  });
-
-  it("a sampled table says so when it differs", () => {
-    expect(one(db({ a: [10, "c1", "sampled"] }), db({ a: [10, "c2", "sampled"] })).tables[0]).toMatchObject({ kind: "content", sampled: true });
   });
 
   it("a database the copy lacks is missing", () => {
@@ -100,12 +96,12 @@ describe("compareClusters: the gate has no tolerance", () => {
 });
 
 describe("describeConsistency", () => {
-  it("one line with the first differences, their counts and the sampled label; never a value", () => {
+  it("one line with the first differences and their counts; never a value", () => {
     const line = describeConsistency([
-      { database: "app", state: "data_differs", tablesFull: 1, tablesSampled: 1, rows: 3, tables: [{ table: "public.orders", kind: "count", source: "120", copy: "119", sampled: false }, { table: "public.big", kind: "content", source: "9", copy: "9", sampled: true }] },
+      { database: "app", state: "data_differs", tablesFull: 2, tablesSampled: 0, rows: 3, tables: [{ table: "public.orders", kind: "count", source: "120", copy: "119", sampled: false }, { table: "public.big", kind: "content", source: "9", copy: "9", sampled: false }] },
       { database: "x", state: "missing", tablesFull: 0, tablesSampled: 0, rows: 0, tables: [] },
     ]);
-    expect(line).toBe("app: the data differs (public.orders rows 120 vs 119, public.big content 9 vs 9 (sampled)); x: not on the copy");
+    expect(line).toBe("app: the data differs (public.orders rows 120 vs 119, public.big content 9 vs 9); x: not on the copy");
     expect(describeConsistency([])).toBe("");
   });
 });

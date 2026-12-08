@@ -29,7 +29,7 @@ export function ProjectMoveDbReport({ report }: { report: ProjectMoveReport }) {
                 <li key={`${c.itemRef}:${d.database}`} style={li} data-testid={`project-move-consistency-${c.itemRef}-${d.database}`}>
                   <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <Badge tone={d.state === "ok" ? "ok" : "danger"}>{d.state === "ok" ? "OK" : "!"}</Badge>
-                    <span>{t(`projectMove.db.consistency.${d.state}`, { database: d.database, full: d.tablesFull, sampled: d.tablesSampled })}</span>
+                    <span>{t(`projectMove.db.consistency.${d.state === "ok" && d.tablesSampled === 0 ? "okAll" : d.state}`, { database: d.database, full: d.tablesFull, sampled: d.tablesSampled })}</span>
                   </span>
                   {d.tables.map((x) => (
                     <span key={`${x.kind}:${x.table}`} style={dim} className="mono">

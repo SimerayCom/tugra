@@ -77,6 +77,13 @@ describe("ProjectMoveDbReport: point-in-time recovery", () => {
     expect(bad).toContain("public.seq: sequence at 5 on the old, 9 on the new");
   });
 
+  it("a check that compared every row says so (no table was checked by sample)", () => {
+    show({ consistency: [{ itemRef: "d1", name: "main-db", databases: [{ database: "app", state: "ok", tablesFull: 12, tablesSampled: 0, rows: 500, tables: [] }] }] });
+    const text = screen.getByTestId("project-move-consistency-d1-app").textContent!;
+    expect(text).toContain("every row of every table match (12 tables checked row by row)");
+    expect(text).not.toContain("by sample");
+  });
+
   it("a missing database and a schema difference are said in words", () => {
     show({ consistency: [{ itemRef: "d1", name: "x", databases: [{ database: "a", state: "missing", tablesFull: 0, tablesSampled: 0, rows: 0, tables: [] }, { database: "b", state: "schema_differs", tablesFull: 1, tablesSampled: 0, rows: 0, tables: [{ table: "vector", kind: "extension", source: "0.7.0@public", copy: "0.8.0@public", sampled: false }] }] }] });
     expect(screen.getByTestId("project-move-consistency-d1-a").textContent).toContain("not on the new server");

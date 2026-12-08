@@ -5,8 +5,6 @@ import { describePg, type PgLab } from "./testing/pg-lab";
 
 const spec = (container: string): DbSpec => ({ id: container.replace("tugra_db_", ""), engine: "POSTGRES", image: "postgres:16-alpine", port: 5432, credentials: { username: "tugra", password: "pw-never-printed", database: "app" } });
 const side = (c: string) => ({ serverId: `server-${c}`, spec: spec(c) });
-/** Small enough that the 3000-row table is sampled and the 50-row one is hashed completely. */
-const FULL_BELOW = 100_000;
 
 const APP_SQL = `
   create table small(id int primary key, v text);
@@ -46,7 +44,7 @@ describePg("the consistency gate against a real Postgres", (lab) => {
   const deps = (wrap?: (out: string) => string): RunDeps => ({
     agentWs: { sendCommand: async (_s: string, cmd: string) => { const r = lab().bash(cmd); return { exitCode: r.status ?? 1, output: wrap ? wrap(r.stdout) : r.stdout }; } },
   });
-  const run = (c: string, src = "tugra_db_src", d = deps()) => checkClusterConsistency(d, side(src), side(c), { fullBelowBytes: FULL_BELOW });
+  const run = (c: string, src = "tugra_db_src", d = deps()) => checkClusterConsistency(d, side(src), side(c));
   /** A fresh faithful copy of the shared source, one per test that changes it. */
   let n = 0;
   const copyOf = (): string => {
@@ -62,12 +60,12 @@ describePg("the consistency gate against a real Postgres", (lab) => {
     build(lab(), "tugra_db_src", "tugra_db_copy");
   }, 120_000);
 
-  it("a faithful copy of a cluster with odd names passes in every database, hashing small tables completely and big ones by sample", async () => {
+  it("a faithful copy of a cluster with odd names passes in every database, and every table was hashed completely (none by sample)", async () => {
     const res = await run("tugra_db_copy");
     expect(res.map((r) => [r.database, r.state])).toEqual([["app", "ok"], ["crm", "ok"], ["my db", "ok"], ["postgres", "ok"]]);
     const app = res.find((r) => r.database === "app")!;
-    expect(app.tablesSampled).toBeGreaterThanOrEqual(1);
-    expect(app.tablesFull).toBeGreaterThanOrEqual(3);
+    expect(app.tablesSampled).toBe(0);
+    expect(app.tablesFull).toBe(5);
     expect(app.rows).toBe(50 + 3000 + 5 + 2 + 1);
   });
 
@@ -85,14 +83,25 @@ describePg("the consistency gate against a real Postgres", (lab) => {
     expect((await run(c)).find((x) => x.database === "my db")!.tables).toEqual([{ table: "public.k", kind: "content", source: "2", copy: "2", sampled: false }]);
   }, 60_000);
 
-  it("a big, sampled table: a lost row is a count difference (counts are always exact), a changed early row is a content difference, both labelled sampled", async () => {
+  it("a lost row and a changed row in the middle of a big table are both caught, whatever the table's size (nothing is sampled)", async () => {
+    lab().sql("tugra_db_src", "app", "create table huge(id int primary key, v text); insert into huge select g, 'row' || g from generate_series(1, 30000) g");
     const c = copyOf();
-    lab().sql(c, "app", "delete from big where id = 2999");
-    expect((await run(c)).find((x) => x.database === "app")!.tables).toEqual([{ table: "public.big", kind: "count", source: "3000", copy: "2999", sampled: true }]);
-    const d = copyOf();
-    lab().sql(d, "app", "update big set v = 'changed' where id = 1");
-    expect((await run(d)).find((x) => x.database === "app")!.tables).toEqual([{ table: "public.big", kind: "content", source: "3000", copy: "3000", sampled: true }]);
-  }, 90_000);
+    expect((await run(c)).find((x) => x.database === "app")!.state).toBe("ok");
+    lab().sql(c, "app", "update huge set v = 'changed' where id = 15000"); // far from the first and the last rows by key
+    expect((await run(c)).find((x) => x.database === "app")!.tables).toEqual([{ table: "public.huge", kind: "content", source: "30000", copy: "30000", sampled: false }]);
+    lab().sql(c, "app", "update huge set v = 'row15000' where id = 15000; delete from huge where id = 17777");
+    expect((await run(c)).find((x) => x.database === "app")!.tables).toEqual([{ table: "public.huge", kind: "count", source: "30000", copy: "29999", sampled: false }]);
+    lab().sql("tugra_db_src", "app", "drop table huge");
+  }, 120_000);
+
+  it("a template database somebody made is part of the cluster: it blocks the move instead of being skipped (the two built-in ones are not)", async () => {
+    lab().sql("tugra_db_src", "postgres", `create database tpl is_template true`);
+    lab().sql("tugra_db_src", "tpl", "create table seeded(id int); insert into seeded values (1), (2)");
+    await expect(run("tugra_db_copy")).rejects.toMatchObject({ code: "db_consistency_failed", detail: expect.stringContaining('"tpl" is a template database') });
+    lab().sql("tugra_db_src", "postgres", `alter database tpl is_template false`);
+    lab().sql("tugra_db_src", "postgres", `drop database tpl`);
+    expect((await run("tugra_db_copy")).every((r) => r.state === "ok")).toBe(true);
+  }, 60_000);
 
   it("a sequence at another position is caught", async () => {
     const c = copyOf();
@@ -144,7 +153,8 @@ describePg("the consistency gate against a real Postgres", (lab) => {
     const res = await run("tugra_db_wide2", "tugra_db_wide");
     const app = res.find((r) => r.database === "app")!;
     expect(app.state).toBe("ok");
-    expect(app.tablesFull + app.tablesSampled).toBe(250);
+    expect(app.tablesFull).toBe(250);
+    expect(app.tablesSampled).toBe(0);
     // one table of the 250 changed on the copy: found, though it sits on the third page
     lab().sql("tugra_db_wide2", "app", `update "table number 249 with a long enough name to matter a little" set v = 'x'`);
     expect((await run("tugra_db_wide2", "tugra_db_wide")).find((r) => r.database === "app")!.tables[0]).toMatchObject({ kind: "content", table: "public.table number 249 with a long enough name to matter a little" });

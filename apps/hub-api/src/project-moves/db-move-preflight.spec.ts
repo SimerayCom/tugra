@@ -7,9 +7,9 @@ const h = (x: string): string => Buffer.from(x, "utf8").toString("hex");
 const HASH = "a".repeat(32);
 
 /** What the source cluster answers to the inspect protocol: its databases, and each one's extensions (name, version, schema). */
-interface Cluster { dbs: Array<{ name: string; allowConn?: boolean }>; exts: Record<string, Array<[string, string, string]>> }
+interface Cluster { dbs: Array<{ name: string; allowConn?: boolean; template?: boolean }>; exts: Record<string, Array<[string, string, string]>> }
 const answer = (cmd: string, c: Cluster): string => {
-  if (cmd.includes("TUGRA_DBTOTAL")) return `TUGRA_DBTOTAL ${c.dbs.length}\n${c.dbs.map((x) => `TUGRA_D ${h(x.name)} ${x.allowConn === false ? 0 : 1} 0`).join("\n")}\nTUGRA_END ${c.dbs.length}\n`;
+  if (cmd.includes("TUGRA_DBTOTAL")) return `TUGRA_DBTOTAL ${c.dbs.length}\n${c.dbs.map((x) => `TUGRA_D ${h(x.name)} ${x.allowConn === false ? 0 : 1} ${x.template ? 1 : 0}`).join("\n")}\nTUGRA_END ${c.dbs.length}\n`;
   const m = /-d '([^']*)'/.exec(cmd);
   const e = (m && c.exts[m[1]]) || [];
   return `TUGRA_C ${HASH}\n${e.map(([n, v, s]) => `TUGRA_X ${h(n)} ${h(v)} ${h(s)}`).join("\n")}\nTUGRA_END ${e.length + 1}\n`;
@@ -62,6 +62,14 @@ describe("DbMovePreflightService: extensions are checked by name, version and sc
     const c: Cluster = { dbs: [{ name: "app" }, { name: "sealed", allowConn: false }], exts: { app: [] } };
     const r = await run(make({ cluster: c }).svc);
     expect(r.blockers).toEqual([{ code: "db_not_inspectable", ref: "main", codes: ["sealed"] }]);
+  });
+
+  it("a template database somebody made blocks, with its name (a backup would not carry it); the server's own two do not", async () => {
+    const c: Cluster = { dbs: [{ name: "app" }, { name: "template0", allowConn: false, template: true }, { name: "template1", template: true }, { name: "tpl_customers", template: true }], exts: { app: [] } };
+    const r = await run(make({ cluster: c }).svc);
+    expect(r.blockers).toEqual([{ code: "db_template_database", ref: "main", codes: ["tpl_customers"] }]);
+    const own: Cluster = { dbs: [{ name: "app" }, { name: "template0", allowConn: false, template: true }, { name: "template1", template: true }], exts: { app: [] } };
+    expect((await run(make({ cluster: own }).svc)).blockers).toEqual([]);
   });
 
   it("a database with only plpgsql never touches the target", async () => {

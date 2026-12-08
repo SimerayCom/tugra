@@ -766,6 +766,7 @@ export const PROJECT_MOVE_BLOCKERS = [
   "db_extension_unavailable",
   "db_extension_version_differs",
   "db_not_inspectable",
+  "db_template_database",
   "db_port_conflict",
   "db_port_invalid",
 ] as const;

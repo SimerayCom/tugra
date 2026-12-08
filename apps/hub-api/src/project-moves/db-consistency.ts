@@ -4,9 +4,9 @@ import type { ExtEntry, SeqEntry, SeqState, TableCheck, TableEntry } from "./pg-
 /**
  * Does a Postgres copy hold what its source held? (pure; the facts come from the strict readers of pg-inspect-script.ts, read on both
  * clusters while the writers are fenced.) Every database of the cluster is compared, and for each: the catalogs' hash, every extension's
- * version and schema, the same set of tables with the exact row count of each and a content checksum of each (complete below the size
- * threshold, by sample above it), and every sequence's position. There is no tolerance and no estimate: any difference fails the move
- * before anything is cut over.
+ * version and schema, the same set of tables with the exact row count of each and a checksum of EVERY row of each, and every sequence's
+ * position. There is no tolerance, no estimate and no sample: any difference fails the move before anything is cut over, and a pass means
+ * every row of every table matched (`tablesSampled` stays in the report's shape for the plans stored by an earlier version, and is always 0).
  */
 
 /** At most this many differences are named in one database's result. */
@@ -26,13 +26,12 @@ const label = (schema: string, rel: string): string => `${schema}.${rel}`;
 const extText = (e: ExtEntry | undefined): string | null => (e ? `${e.version}@${e.schema}` : null);
 
 function compareDb(s: DbFacts, c: DbFacts | undefined): ProjectMoveConsistencyDb {
-  const mode = (t: TableEntry): "full" | "sampled" | undefined => s.checks.get(keyOf(t))?.mode;
   const keyOf = (t: { schema: string; rel: string }): string => `${t.schema}\u0000${t.rel}`;
   const tables = [...s.tables.values()];
   const base = {
     database: s.name,
-    tablesFull: tables.filter((t) => mode(t) === "full").length,
-    tablesSampled: tables.filter((t) => mode(t) === "sampled").length,
+    tablesFull: tables.filter((t) => s.checks.get(keyOf(t))?.mode === "full").length,
+    tablesSampled: 0,
     rows: tables.reduce((n, t) => n + (s.checks.get(keyOf(t))?.count ?? 0), 0),
   };
   if (!c) return { ...base, state: "missing", tables: [] };
@@ -65,9 +64,9 @@ function compareDb(s: DbFacts, c: DbFacts | undefined): ProjectMoveConsistencyDb
     } else if (!a || !b) {
       add({ table: label(t.schema, t.rel), kind: "missing", source: a ? String(a.count) : null, copy: b ? String(b.count) : null, sampled: false }); // never read: not a pass
     } else if (a.count !== b.count) {
-      add({ table: label(t.schema, t.rel), kind: "count", source: String(a.count), copy: String(b.count), sampled: a.mode === "sampled" });
+      add({ table: label(t.schema, t.rel), kind: "count", source: String(a.count), copy: String(b.count), sampled: false });
     } else if (a.checksum !== b.checksum) {
-      add({ table: label(t.schema, t.rel), kind: "content", source: String(a.count), copy: String(b.count), sampled: a.mode === "sampled" });
+      add({ table: label(t.schema, t.rel), kind: "content", source: String(a.count), copy: String(b.count), sampled: false });
     }
   }
 
@@ -104,7 +103,7 @@ export function describeConsistency(dbs: ProjectMoveConsistencyDb[]): string {
     .slice(0, 3)
     .map((d) => {
       if (d.state === "missing") return `${d.database}: not on the copy`;
-      const t = d.tables.slice(0, 3).map((x) => `${x.table} ${KIND_WORD[x.kind]} ${x.source ?? "-"} vs ${x.copy ?? "-"}${x.sampled ? " (sampled)" : ""}`).join(", ");
+      const t = d.tables.slice(0, 3).map((x) => `${x.table} ${KIND_WORD[x.kind]} ${x.source ?? "-"} vs ${x.copy ?? "-"}`).join(", ");
       return `${d.database}: ${d.state === "schema_differs" ? "the schema differs" : "the data differs"}${t ? ` (${t})` : ""}`;
     })
     .join("; ");
