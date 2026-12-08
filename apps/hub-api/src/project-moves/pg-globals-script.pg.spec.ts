@@ -17,25 +17,26 @@ describePg("the cluster's roles travel with a copy, against a real Postgres", (l
   beforeAll(() => {
     store = mkdtempSync(join(tmpdir(), "globals-"));
     lab().start("tugra_db_src");
-    lab().sql("tugra_db_src", "postgres", "create role app_user login password 'app-secret'; create role reader nologin; grant reader to app_user; create role \"odd.name\" login; alter role app_user set search_path = app");
-    lab().start("tugra_db_copy");
+    lab().sql("tugra_db_src", "postgres", "create role app_user login password 'app-secret'; create role reader nologin; grant reader to app_user; create role \"odd.name\" login; create role \"two words\" nologin; create role \"line\nbreak\" nologin; alter role app_user set search_path = app");
+    // the copy logs every statement, like a cluster configured for auditing
+    lab().start("tugra_db_copy", { args: ["-c", "log_statement=all", "-c", "log_min_error_statement=error"] });
     // the globals object a backup stores beside the main one: pg_dumpall -g | gzip
     mkdirSync(join(store, "src", `${FILE}.d`), { recursive: true });
-    const r = lab().bash(`pg_dumpall -h '${lab().socketOf("tugra_db_src")}' -p 5432 -U tugra -g -l app | gzip > '${join(store, "src", `${FILE}.d`, "globals.sql.gz")}'`);
+    const r = lab().bash(`pg_dumpall -h '${lab().socketOf("tugra_db_src")}' -p ${lab().portOf("tugra_db_src")} -U tugra -g -l app | gzip > '${join(store, "src", `${FILE}.d`, "globals.sql.gz")}'`);
     expect(r.status).toBe(0);
   }, 90_000);
   afterAll(() => rmSync(store, { recursive: true, force: true }));
 
   it("lists the roles of a cluster without the built-in pg_ ones", () => {
     const r = lab().bash(roleListLines(spec("src")).join("\n"));
-    expect(parseRoles(r.stdout)).toEqual(["app_user", "odd.name", "reader", "tugra"]);
+    expect(parseRoles(r.stdout)?.sort()).toEqual(["app_user", "line\nbreak", "odd.name", "reader", "tugra", "two words"]);
   });
 
   it("applies every role but the login: attributes, password hash, membership and per-role settings", () => {
     const r = lab().bash(local(applyGlobalsLines(spec("copy"), "src", FILE, LOCAL_DEST)));
     expect(r.stderr).toBe("");
     expect(parseGlobals(r.stdout)).toEqual({ errors: 0 });
-    expect(parseRoles(lab().bash(roleListLines(spec("copy")).join("\n")).stdout)).toEqual(["app_user", "odd.name", "reader", "tugra"]);
+    expect(parseRoles(lab().bash(roleListLines(spec("copy")).join("\n")).stdout)?.sort()).toEqual(["app_user", "line\nbreak", "odd.name", "reader", "tugra", "two words"]);
     expect(lab().sql("tugra_db_copy", "postgres", "select rolcanlogin from pg_roles where rolname = 'app_user'")).toBe("t\n");
     expect(lab().sql("tugra_db_copy", "postgres", "select count(*) from pg_auth_members m join pg_roles r on r.oid = m.roleid where r.rolname = 'reader'")).toBe("1\n");
     // the password hash came over: the copy's role has the source's verifier, not an empty one
@@ -67,6 +68,20 @@ describePg("the cluster's roles travel with a copy, against a real Postgres", (l
     expect(parseGlobals(r.stdout)).toEqual({ errors: 1 });
     expect(lab().sql("tugra_db_copy", "postgres", "select count(*) from pg_roles where rolname = 'ok_role'")).toBe("1\n"); // the rest still applied
   });
+
+  it("the replay writes no password verifier to the server log, though the cluster logs every statement (and does when the same SQL is replayed plainly)", () => {
+    const verifier = lab().sql("tugra_db_src", "postgres", "select rolpassword from pg_authid where rolname = 'app_user'").trim();
+    expect(verifier).toMatch(/^SCRAM-SHA-256\$/);
+    const salt = verifier.split("$")[1].split(":")[1];
+    // a fresh copy cluster, so the log holds only this replay
+    lab().start("tugra_db_quiet", { args: ["-c", "log_statement=all", "-c", "log_min_error_statement=error"] });
+    lab().bash(local(applyGlobalsLines(spec("quiet"), "src", FILE, LOCAL_DEST)));
+    expect(lab().logOf("tugra_db_quiet")).not.toContain(salt);
+    // the control: the same stored statements replayed without the quieting do reach the log, so the check above can fail
+    lab().start("tugra_db_loud", { args: ["-c", "log_statement=all", "-c", "log_min_error_statement=error"] });
+    lab().bash(`gunzip -c '${join(store, "src", `${FILE}.d`, "globals.sql.gz")}' | grep -v 'ROLE tugra' | psql -X -q -h '${lab().socketOf("tugra_db_loud")}' -p ${lab().portOf("tugra_db_loud")} -U tugra -d postgres >/dev/null 2>&1`);
+    expect(lab().logOf("tugra_db_loud")).toContain(salt);
+  }, 60_000);
 
   it("never prints the password", () => {
     const r = lab().bash(local(applyGlobalsLines(spec("copy"), "src", FILE, LOCAL_DEST)));

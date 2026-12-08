@@ -1,31 +1,47 @@
 import { dbContainerName, type DbSpec } from "../databases/database-script";
 
 /**
- * What a project move reads out of a Postgres cluster to prove a copy holds what its source held (pure: shell lines and a parser, no I/O).
- * The script runs on the host of ONE cluster (source or copy) and prints, for every database of the cluster:
+ * What a project move reads out of a Postgres cluster to prove a copy holds what its source held (pure: shell lines and strict parsers).
  *
- *   TUGRA_DB <db> tables=<n> schema=<md5> exact=<n> exactsum=<md5> est=<n>
- *   TUGRA_EXT <db> <extension> <version>
- *   TUGRA_EST <db> <schema.table> <rows>      one per table at or above the size threshold (the planner's estimate, after an ANALYZE)
- *   TUGRA_ROW <db> <schema.table> <rows>      detail mode only: every table below the threshold, counted exactly
+ * The cluster is read in small calls, because the agent returns at most 64 KiB of a command's output and cuts the rest: a list is paged,
+ * every call ends with `TUGRA_END <records>`, and a reply without that line, with another count, or with a line that is not exactly
+ * one of the formats below is rejected as a whole. Free text (database, schema, table, column and extension names) is carried as hex, so
+ * a name with spaces, quotes or newlines survives; nothing is ever split on whitespace inside a name.
  *
- * `schema` is a hash over the catalogs (columns, constraints, indexes, views, routines, triggers, enums, sequences, policies, extension
- * names): owners, privileges and OIDs stay out of it, because a restore with --no-owner --no-acl changes those on purpose. Tables below the
- * threshold are counted exactly (`exactsum` hashes the sorted `table=count` lines); tables at or above it are estimated from the planner's
- * statistics and labelled so. The output never carries a row's value.
+ *   TUGRA_DBTOTAL <n>                           all databases of the cluster, templates included
+ *   TUGRA_D <hex name> <allowconn 0|1> <template 0|1>
+ *   TUGRA_C <catalog hash>                      one database's catalogs (see SCHEMA_HASH_SQL); the extensions follow:
+ *   TUGRA_X <hex name> <hex version> <hex schema>
+ *   TUGRA_TTOTAL <n> / TUGRA_T <hex schema> <hex table> <r|m> <bytes> <hex pk columns, comma-joined | ->
+ *   TUGRA_QTOTAL <n> / TUGRA_Q <hex schema> <hex sequence>
+ *   TUGRA_R <hex schema> <hex table> <exact rows> <full|sampled> <checksum>      one per table asked for
+ *   TUGRA_S <hex schema> <hex sequence> <last_value> <is_called 0|1>             one per sequence asked for
+ *
+ * Planner estimates are never read: the gate uses exact counts and content checksums only.
  */
 
 const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
+const qi = (v: string): string => `"${v.replaceAll('"', '""')}"`;
+const hex = (v: string): string => Buffer.from(v, "utf8").toString("hex");
+const unhex = (h: string): string => Buffer.from(h, "hex").toString("utf8");
 
-/** Tables smaller than this are counted exactly; larger ones are estimated (and said so). */
-export const EXACT_COUNT_BELOW_BYTES = 512 * 1024 * 1024;
-/** A table estimate may differ this much between source and copy (the planner samples). */
-export const ESTIMATE_TOLERANCE = 0.2;
-/** …and at least this many rows before the tolerance counts (a tiny table's estimate is noise). */
-export const ESTIMATE_FLOOR_ROWS = 1000;
-/** How many estimated tables / detail rows one database prints (the agent's output is capped). */
-const MAX_EST = 150;
-const MAX_ROWS = 400;
+/**
+ * Tables whose data (heap and TOAST) is below this size are hashed row by row, completely. Hashing every row costs about one pass of
+ * the table through the CPU (a few hundred MiB per second on one core), and the databases are write-fenced while it runs, so every
+ * second of it is downtime: 1 GiB bounds a table's share at tens of seconds. Larger tables get their exact row count, a checksum of a
+ * hash-selected 1/{@link SAMPLE_BUCKETS} of all rows, and the checksum of the first and last {@link SAMPLE_PK_ROWS} rows by primary key; the
+ * report labels them "sampled".
+ */
+export const CHECKSUM_FULL_BELOW_BYTES = 1024 ** 3;
+export const SAMPLE_BUCKETS = 64;
+export const SAMPLE_PK_ROWS = 5000;
+/** Records per call: a list line is at most about 330 bytes, so a page stays far below the agent's 64 KiB. */
+export const PAGE = 100;
+/** The agent's marker for output it cut. */
+export const AGENT_TRUNCATED = "…(truncated)";
+
+/** How row text is written must not depend on the cluster's own settings. */
+const SESSION = `set datestyle = 'ISO, MDY'; set timezone = 'UTC'; set extra_float_digits = 3; set bytea_output = 'hex'; set intervalstyle = 'postgres'; set lc_monetary = 'C'; set statement_timeout = 0; set default_transaction_read_only = off;`;
 
 const USER_REL = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg_toast%' and n.nspname not like 'pg_temp%'`;
 
@@ -62,79 +78,185 @@ select md5(coalesce(string_agg(md5(l), '' order by md5(l)), '')) from (
   select 'ext ' || extname from pg_extension
 ) x`;
 
-/** The user tables a count is made of: ordinary tables (a partition is one; its parent is not, so no row counts twice) and materialized views. */
-const COUNTED = `from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'm') and c.relpersistence <> 't' and ${USER_REL}`;
+const HEX = `encode(convert_to(%s::text, 'UTF8'), 'hex')`;
+const hx = (expr: string): string => HEX.replace("%s", expr);
 
-/** The SQL one database runs (psql, one session: the counts go through a temporary table). */
-function inspectSql(exactBelow: number, detail: boolean): string {
-  return `
-create temp table tugra_cnt(t text, c bigint);
-select format('insert into tugra_cnt select %L, count(*) from %I.%I', quote_ident(n.nspname) || '.' || quote_ident(c.relname), n.nspname, c.relname) ${COUNTED} and pg_relation_size(c.oid) < ${exactBelow} \\gexec
-select format('analyze %I.%I', n.nspname, c.relname) ${COUNTED} and pg_relation_size(c.oid) >= ${exactBelow} \\gexec
-create temp table tugra_est as select quote_ident(n.nspname) || '.' || quote_ident(c.relname) as t, greatest(c.reltuples, 0)::bigint as c ${COUNTED} and pg_relation_size(c.oid) >= ${exactBelow};
-select 'TUGRA_DB ' || current_database() || ' tables=' || ((select count(*) from tugra_cnt) + (select count(*) from tugra_est)) || ' schema=' || (${SCHEMA_HASH_SQL.trim()}) || ' exact=' || (select count(*) from tugra_cnt) || ' exactsum=' || (select md5(coalesce(string_agg(t || '=' || c, ',' order by md5(t)), '')) from tugra_cnt) || ' est=' || (select count(*) from tugra_est);
-select 'TUGRA_EXT ' || current_database() || ' ' || extname || ' ' || extversion from pg_extension order by extname;
-select 'TUGRA_EST ' || current_database() || ' ' || t || ' ' || c from (select * from tugra_est order by c desc, t limit ${MAX_EST}) x order by t;
-${detail ? `select 'TUGRA_ROW ' || current_database() || ' ' || t || ' ' || c from (select * from tugra_cnt order by t limit ${MAX_ROWS}) x;` : ""}
-`.trimStart();
+/** `<sql>` run in one psql session on database `dbName` of the cluster, through the container. */
+function runSql(db: DbSpec, dbName: string, sql: string): string[] {
+  const cmd = `docker exec -i -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} psql -X -q -At -v ON_ERROR_STOP=1 -U ${shq(db.credentials.username)} -d ${shq(dbName)} -f -`;
+  return ["set -o pipefail", `printf '%s\n' ${shq(`${SESSION}\n${sql}`)} | ${cmd}`];
 }
 
-/** psql inside the cluster's container, as its own login. */
-const psql = (db: DbSpec, args: string, stdin = false): string =>
-  `docker exec${stdin ? " -i" : ""} -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} psql -X -q -At -v ON_ERROR_STOP=1 -U ${shq(db.credentials.username)} ${args}`;
+const END = (countSql: string): string => `select 'TUGRA_END ' || (${countSql});`;
 
-const NAME_GUARD = `case "$__d" in ''|*[!A-Za-z0-9_.-]*) echo "TUGRA_BAD_DB_NAME" >&2; exit 4;; esac`;
+/** One page of the cluster's databases (all of them, templates and those that refuse connections included). */
+export function dbListLines(db: DbSpec, offset: number, limit = PAGE): string[] {
+  return runSql(
+    db,
+    db.credentials.database,
+    [
+      `select 'TUGRA_DBTOTAL ' || count(*) from pg_database;`,
+      `select 'TUGRA_D ' || ${hx("datname")} || ' ' || datallowconn::int || ' ' || datistemplate::int from (select * from pg_database order by datname offset ${offset} limit ${limit}) d;`,
+      END(`select count(*) from (select 1 from pg_database order by datname offset ${offset} limit ${limit}) x`),
+    ].join("\n"),
+  );
+}
 
-/** Lines that print the facts above for every database of the cluster (templates left out). Read-only apart from the planner statistics. */
-export function pgInspectLines(db: DbSpec, opts: { exactBelow?: number; detail?: boolean } = {}): string[] {
-  const sql = inspectSql(opts.exactBelow ?? EXACT_COUNT_BELOW_BYTES, opts.detail === true);
-  return [
-    `__sql=${shq(sql)}`,
-    // a cluster that cannot be listed or read is an error, never an empty answer ("no database" would read as "everything is missing")
-    `__dbs=$(${psql(db, `-d ${shq(db.credentials.database)} -c ${shq("select datname from pg_database where not datistemplate and datallowconn order by 1")}`)}) || { echo "TUGRA_UNREADABLE: the databases of the cluster could not be listed" >&2; exit 3; }`,
-    `[ -n "$__dbs" ] || { echo "TUGRA_UNREADABLE: the cluster lists no database" >&2; exit 3; }`,
-    `for __d in $__dbs; do`,
-    `  ${NAME_GUARD}`,
-    `  printf '%s\\n' "$__sql" | ${psql(db, `-d "$__d" -f -`, true)} || { echo "TUGRA_UNREADABLE: $__d could not be read" >&2; exit 3; }`,
-    `done`,
+/** One database's catalog hash and its extensions with version and schema. */
+export function catalogLines(db: DbSpec, dbName: string): string[] {
+  return runSql(
+    db,
+    dbName,
+    [
+      `select 'TUGRA_C ' || (${SCHEMA_HASH_SQL.trim()});`,
+      `select 'TUGRA_X ' || ${hx("extname")} || ' ' || ${hx("extversion")} || ' ' || ${hx("nspname")} from pg_extension e join pg_namespace n on n.oid = e.extnamespace order by extname;`,
+      END(`1 + (select count(*) from pg_extension)`),
+    ].join("\n"),
+  );
+}
+
+const TABLES = `from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind in ('r', 'm') and c.relpersistence <> 't' and ${USER_REL}`;
+
+/** One page of a database's user tables (partitions count, their parents do not) with size and primary key columns. */
+export function tableListLines(db: DbSpec, dbName: string, offset: number, limit = PAGE): string[] {
+  const pk = `(select string_agg(${hx("a.attname")}, ',' order by array_position(i.indkey::int2[], a.attnum)) from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey) where i.indrelid = c.oid and i.indisprimary)`;
+  return runSql(
+    db,
+    dbName,
+    [
+      `select 'TUGRA_TTOTAL ' || count(*) ${TABLES};`,
+      `select 'TUGRA_T ' || ${hx("t.nspname")} || ' ' || ${hx("t.relname")} || ' ' || t.relkind::text || ' ' || t.bytes || ' ' || coalesce(t.pk, '-') from (select n.nspname, c.relname, c.relkind, pg_table_size(c.oid) as bytes, ${pk} as pk ${TABLES} order by n.nspname, c.relname offset ${offset} limit ${limit}) t;`,
+      END(`select count(*) from (select 1 ${TABLES} order by n.nspname, c.relname offset ${offset} limit ${limit}) x`),
+    ].join("\n"),
+  );
+}
+
+/** One page of a database's sequences. */
+export function sequenceListLines(db: DbSpec, dbName: string, offset: number, limit = PAGE): string[] {
+  const W = `from pg_sequences where schemaname not in ('pg_catalog', 'information_schema')`;
+  return runSql(
+    db,
+    dbName,
+    [
+      `select 'TUGRA_QTOTAL ' || count(*) ${W};`,
+      `select 'TUGRA_Q ' || ${hx("schemaname")} || ' ' || ${hx("sequencename")} from (select schemaname, sequencename ${W} order by schemaname, sequencename offset ${offset} limit ${limit}) q;`,
+      END(`select count(*) from (select 1 ${W} order by schemaname, sequencename offset ${offset} limit ${limit}) x`),
+    ].join("\n"),
+  );
+}
+
+export type CheckItem =
+  | { kind: "table"; schema: string; rel: string; mode: "full" | "sampled"; pk: string[] }
+  | { kind: "seq"; schema: string; rel: string };
+
+const rowHash = `('x' || substr(md5(tugra_row::text), 1, 16))::bit(64)::bigint::numeric`;
+
+function checkSql(it: CheckItem): string {
+  const q = `${qi(it.schema)}.${qi(it.rel)}`;
+  const id = `${hex(it.schema)} ${hex(it.rel)}`;
+  if (it.kind === "seq") return `select 'TUGRA_S ${id} ' || last_value || ' ' || is_called::int from ${q};`;
+  if (it.mode === "full") return `select 'TUGRA_R ${id} ' || count(*) || ' full ' || coalesce(sum(h), 0) from (select ${rowHash} as h from ${q} tugra_row) s;`;
+  const sum = (from: string): string => `(select coalesce(sum(h), 0) from (select ${rowHash} as h ${from}) x)`;
+  const parts = [
+    sum(`from ${q} tugra_row where (hashtextextended(tugra_row::text, 0) & ${SAMPLE_BUCKETS - 1}) = 0`),
+    ...(it.pk.length > 0
+      ? [
+          sum(`from (select * from ${q} order by ${it.pk.map(qi).join(", ")} limit ${SAMPLE_PK_ROWS}) tugra_row`),
+          sum(`from (select * from ${q} order by ${it.pk.map((c) => `${qi(c)} desc`).join(", ")} limit ${SAMPLE_PK_ROWS}) tugra_row`),
+        ]
+      : []),
   ];
+  return `select 'TUGRA_R ${id} ' || (select count(*) from ${q}) || ' sampled ' || md5(concat_ws('|', ${parts.join(", ")}));`;
+}
+
+/** Exact counts and checksums for the tables asked for, and the position of the sequences asked for; one line each, in order. */
+export function checkLines(db: DbSpec, dbName: string, items: CheckItem[]): string[] {
+  return runSql(db, dbName, [...items.map(checkSql), `select 'TUGRA_END ${items.length}';`].join("\n"));
 }
 
 // ───────────────────────────── reading the output ─────────────────────────────
 
-export interface InspectedDb {
-  name: string;
-  tables: number;
-  schema: string;
-  exact: number;
-  exactSum: string;
-  /** How many tables are at or above the size threshold (only the largest few are listed in `est`). */
-  estCount: number;
-  /** Table -> estimated rows (tables at or above the size threshold). */
-  est: Record<string, number>;
-  /** Table -> exact rows (detail mode only). */
-  rows: Record<string, number>;
-  extensions: Array<{ name: string; version: string }>;
+/** A reply that cannot be trusted: truncated, with a missing or wrong end line, or with a record that is not exactly one of the formats. */
+export class InspectProtocolError extends Error {}
+
+const H = "((?:[0-9a-f]{2})*)";
+const FORMATS: Record<string, RegExp> = {
+  TUGRA_DBTOTAL: /^TUGRA_DBTOTAL (\d+)$/,
+  TUGRA_D: new RegExp(`^TUGRA_D ${H} ([01]) ([01])$`),
+  TUGRA_C: /^TUGRA_C ([0-9a-f]{32})$/,
+  TUGRA_X: new RegExp(`^TUGRA_X ${H} ${H} ${H}$`),
+  TUGRA_TTOTAL: /^TUGRA_TTOTAL (\d+)$/,
+  TUGRA_T: new RegExp(`^TUGRA_T ${H} ${H} ([rm]) (\\d+) ((?:[0-9a-f]{2})+(?:,(?:[0-9a-f]{2})+)*|-)$`),
+  TUGRA_QTOTAL: /^TUGRA_QTOTAL (\d+)$/,
+  TUGRA_Q: new RegExp(`^TUGRA_Q ${H} ${H}$`),
+  TUGRA_R: new RegExp(`^TUGRA_R ${H} ${H} (\\d+) (full|sampled) (-?\\d+|[0-9a-f]{32})$`),
+  TUGRA_S: new RegExp(`^TUGRA_S ${H} ${H} (-?\\d+) ([01])$`),
+  TUGRA_END: /^TUGRA_END (\d+)$/,
+};
+const TOTALS = new Set(["TUGRA_DBTOTAL", "TUGRA_TTOTAL", "TUGRA_QTOTAL"]);
+
+export interface Page {
+  /** The count the cluster says it holds (for a listing), else null. */
+  total: number | null;
+  /** The records of the call, each as [kind, ...fields]. */
+  records: string[][];
 }
 
-/** Parse the output of {@link pgInspectLines}. Lines of any other kind are ignored; a cluster that printed none yields no databases. */
-export function parseInspect(output: string): Record<string, InspectedDb> {
-  const out: Record<string, InspectedDb> = {};
-  const db = (name: string): InspectedDb => (out[name] ??= { name, tables: 0, schema: "", exact: 0, exactSum: "", estCount: 0, est: {}, rows: {}, extensions: [] });
+/**
+ * Validate one call's whole output and return its records. Lines that do not start with `TUGRA_` (psql notices) are ignored; every line
+ * that does must match its format, and the last one must be `TUGRA_END n` with n equal to the number of records read.
+ */
+export function readPage(output: string): Page {
+  if (output.includes(AGENT_TRUNCATED)) throw new InspectProtocolError("the reply was cut off by the agent's output limit");
+  let total: number | null = null;
+  let end: number | null = null;
+  const records: string[][] = [];
   for (const raw of output.split("\n")) {
-    const line = raw.trim();
-    const p = line.split(" ");
-    if (p[0] === "TUGRA_DB" && p.length >= 7) {
-      const kv = Object.fromEntries(p.slice(2).map((x) => x.split("=") as [string, string]));
-      const d = db(p[1]);
-      d.tables = Number(kv.tables);
-      d.schema = kv.schema ?? "";
-      d.exact = Number(kv.exact);
-      d.exactSum = kv.exactsum ?? "";
-      d.estCount = Number(kv.est ?? 0);
-    } else if (p[0] === "TUGRA_EXT" && p.length >= 4) db(p[1]).extensions.push({ name: p[2], version: p[3] });
-    else if (p[0] === "TUGRA_EST" && p.length >= 4) db(p[1]).est[p[2]] = Number(p[3]);
-    else if (p[0] === "TUGRA_ROW" && p.length >= 4) db(p[1]).rows[p[2]] = Number(p[3]);
+    const line = raw.replace(/\r$/, "");
+    if (!line.startsWith("TUGRA_")) continue;
+    if (end !== null) throw new InspectProtocolError("records after the end line");
+    const kind = line.split(" ")[0];
+    const re = FORMATS[kind];
+    const m = re?.exec(line);
+    if (!m) throw new InspectProtocolError(`a malformed ${kind in FORMATS ? kind : "TUGRA_"} record`);
+    if (TOTALS.has(kind)) total = Number(m[1]);
+    else if (kind === "TUGRA_END") end = Number(m[1]);
+    else records.push([kind, ...m.slice(1)]);
   }
-  return out;
+  if (end === null) throw new InspectProtocolError("the reply has no end line");
+  if (end !== records.length) throw new InspectProtocolError(`the reply holds ${records.length} records, its end line says ${end}`);
+  return { total, records };
 }
+
+export interface DbEntry { name: string; allowConn: boolean; template: boolean }
+export interface ExtEntry { name: string; version: string; schema: string }
+export interface TableEntry { schema: string; rel: string; kind: "r" | "m"; bytes: number; pk: string[] }
+export interface SeqEntry { schema: string; rel: string }
+export interface TableCheck { count: number; mode: "full" | "sampled"; checksum: string }
+export interface SeqState { last: string; called: boolean }
+
+export const dbEntries = (p: Page): DbEntry[] => p.records.filter((r) => r[0] === "TUGRA_D").map((r) => ({ name: unhex(r[1]), allowConn: r[2] === "1", template: r[3] === "1" }));
+export const tableEntries = (p: Page): TableEntry[] =>
+  p.records.filter((r) => r[0] === "TUGRA_T").map((r) => ({ schema: unhex(r[1]), rel: unhex(r[2]), kind: r[3] as "r" | "m", bytes: Number(r[4]), pk: r[5] === "-" ? [] : r[5].split(",").map(unhex) }));
+export const seqEntries = (p: Page): SeqEntry[] => p.records.filter((r) => r[0] === "TUGRA_Q").map((r) => ({ schema: unhex(r[1]), rel: unhex(r[2]) }));
+export function catalogOf(p: Page): { hash: string; extensions: ExtEntry[] } {
+  const c = p.records.filter((r) => r[0] === "TUGRA_C");
+  if (c.length !== 1) throw new InspectProtocolError("the catalog hash is missing or repeated");
+  return { hash: c[0][1], extensions: p.records.filter((r) => r[0] === "TUGRA_X").map((r) => ({ name: unhex(r[1]), version: unhex(r[2]), schema: unhex(r[3]) })) };
+}
+/** The answers to a check call, in the order of the items asked; an answer for another item, or a missing one, is an error. */
+export function checkResults(p: Page, items: CheckItem[]): Array<TableCheck | SeqState> {
+  if (p.records.length !== items.length) throw new InspectProtocolError("the check answered for another number of items");
+  return p.records.map((r, i) => {
+    const it = items[i];
+    if (r[1] !== hex(it.schema) || r[2] !== hex(it.rel)) throw new InspectProtocolError("the check answered for another item");
+    if (it.kind === "seq") {
+      if (r[0] !== "TUGRA_S") throw new InspectProtocolError("a sequence was answered as a table");
+      return { last: r[3], called: r[4] === "1" } as SeqState;
+    }
+    if (r[0] !== "TUGRA_R" || r[4] !== it.mode) throw new InspectProtocolError("a table was answered as another kind");
+    return { count: Number(r[3]), mode: it.mode, checksum: r[5] } as TableCheck;
+  });
+}
+
+export const tableKey = (schema: string, rel: string): string => `${hex(schema)}.${hex(rel)}`;

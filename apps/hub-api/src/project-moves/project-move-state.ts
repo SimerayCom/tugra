@@ -1,5 +1,6 @@
 import type { ProjectMoveConsistencyDb, ProjectMoveItemProgress, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
+import type { SourceJobs } from "./db-move-jobs";
 
 /**
  * What a project move remembers between steps (`ProjectMove.plan`, JSON). Ids, names and fixed stages only: no env value, no credential, no
@@ -26,6 +27,13 @@ export interface StoredDb {
   hostPort?: number | null;
   /** The source database's own published port, kept so an undo of a never-deployed database can put it back. */
   hostPortSrc?: number | null;
+  /**
+   * The write fence (see pg-fence-script.ts) on the source and on the copy. `pending` is recorded BEFORE the fence is raised or lifted, so a
+   * crash in between still tells both rollbacks to lift it; `on` once it holds; `off` once it is lifted.
+   */
+  fence?: { source?: "pending" | "on" | "off"; target?: "pending" | "on" | "off" };
+  /** The source's backup, drill and base-backup settings as they were before the move touched them: both rollbacks put them back. */
+  jobs?: SourceJobs;
   /** How far the dump or restore this database is waiting on has come (bytes that moved); cleared when the step is done. */
   progress?: ProjectMoveItemProgress;
   /** What the copy needed beyond its data (see {@link DbPost}); each step records itself so a restart resumes where it stopped. */
@@ -55,6 +63,13 @@ export interface DbPost {
   appsStepsDone?: boolean;
   /** The source had point-in-time recovery on: its fate on the copy. */
   pitr?: DbPostPitr;
+  /** What became of the source's jobs at the handover (see db-move-jobs.ts): `moved` = the copy holds them and the source's are off. */
+  jobsHandOver?: { moved: boolean; reasons: Array<"backup_not_set" | "verify_not_set" | "base_not_set"> };
+  /** A rollback put the source's jobs and fence back (never repeated). */
+  sourceReleased?: boolean;
+  /** The roles were applied to the copy BEFORE its data (what the source has besides the login, and how many statements failed). */
+  rolesApplied?: { extra: string[]; errors: number };
+  rolesAppliedDone?: boolean;
   /** The roles step ran (also when there was nothing to report). */
   rolesDone?: boolean;
   /** The cluster's roles on the copy (set when the source has roles besides the login). */

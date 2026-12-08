@@ -77,10 +77,10 @@ describe("enablePitrOnCopy", () => {
 describe("anchorPitrOnCopy", () => {
   const scheduled = row({ baseBackupEnabled: true, baseBackupCron: "0 4 * * *" });
 
-  it("takes a fresh base backup of the copy, carries the schedule and turns the source's off", async () => {
+  it("takes a fresh base backup of the copy and carries the schedule; the source's schedule is left for the handover (it goes off only once the copy is shown to hold it)", async () => {
     const { d, calls } = deps({ src: scheduled });
     expect(await anchorPitrOnCopy(d, ctx, { state: "active" })).toEqual({ state: "active", anchored: true, baseBackup: "taken", baseSchedule: "carried" });
-    expect(calls).toEqual(["base:copy1", "sched:copy1:true", "sched:src1:false"]);
+    expect(calls).toEqual(["base:copy1", "sched:copy1:true"]);
   });
 
   it("an interval schedule is carried as an interval", async () => {
@@ -107,10 +107,10 @@ describe("anchorPitrOnCopy", () => {
     expect(await anchorPitrOnCopy(d, ctx, { state: "active" })).toMatchObject({ baseBackup: "taken", baseSchedule: "not_set" });
   });
 
-  it("recovery that never came on: no base backup, no schedule on the copy; the source's schedule still goes off", async () => {
+  it("recovery that never came on: no base backup and no schedule on the copy, and nothing is switched off on the source", async () => {
     const { d, calls } = deps({ src: scheduled });
     expect(await anchorPitrOnCopy(d, ctx, { state: "not_enabled", reason: "enable_failed" })).toEqual({ state: "not_enabled", reason: "enable_failed", anchored: true, baseBackup: "skipped", baseSchedule: "not_set" });
-    expect(calls).toEqual(["sched:src1:false"]);
+    expect(calls).toEqual([]);
   });
 
   it("anchored once: a second call changes nothing", async () => {

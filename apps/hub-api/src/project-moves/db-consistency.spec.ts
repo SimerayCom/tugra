@@ -1,90 +1,111 @@
-import { compareClusters, consistencyOk, databasesNeedingDetail, describeConsistency, estimatesAgree } from "./db-consistency";
-import { parseInspect, type InspectedDb } from "./pg-inspect-script";
+import { compareClusters, consistencyOk, describeConsistency, type DbFacts } from "./db-consistency";
+import type { TableCheck, TableEntry } from "./pg-inspect-script";
 
-const db = (o: Partial<InspectedDb> = {}): InspectedDb => ({ name: "app", tables: 3, schema: "s1", exact: 2, exactSum: "e1", estCount: 1, est: { "public.big": 1_000_000 }, rows: {}, extensions: [], ...o });
-const one = (s: InspectedDb, c?: InspectedDb, detail = false) => compareClusters({ [s.name]: s }, c ? { [c.name]: c } : {}, detail)[0];
+const key = (schema: string, rel: string): string => `${schema}\u0000${rel}`;
+const entry = (rel: string, schema = "public"): TableEntry => ({ schema, rel, kind: "r", bytes: 10, pk: ["id"] });
+const chk = (count: number, checksum = "c", mode: "full" | "sampled" = "full"): TableCheck => ({ count, mode, checksum });
 
-describe("estimatesAgree", () => {
-  it("a tiny table's estimate is noise; above the floor the tolerance counts", () => {
-    expect(estimatesAgree(10, 900)).toBe(true);
-    expect(estimatesAgree(1_000_000, 850_000)).toBe(true);
-    expect(estimatesAgree(1_000_000, 700_000)).toBe(false);
-    expect(estimatesAgree(5_000, 0)).toBe(false);
+/** A database with the given tables ({name: [rows, checksum]}) and nothing else, unless overridden. */
+function db(tables: Record<string, [number, string?, ("full" | "sampled")?]> = { a: [10, "c1"] }, over: Partial<DbFacts> = {}): DbFacts {
+  const entries = Object.keys(tables).map((t) => entry(t));
+  return {
+    name: "app",
+    schema: "s1",
+    extensions: [{ name: "plpgsql", version: "1.0", schema: "pg_catalog" }],
+    tables: new Map(entries.map((t) => [key(t.schema, t.rel), t])),
+    seqs: new Map(),
+    checks: new Map(Object.entries(tables).map(([t, [n, c, m]]) => [key("public", t), chk(n, c ?? "c", m ?? "full")])),
+    seqStates: new Map(),
+    ...over,
+  };
+}
+const one = (s: DbFacts, c?: DbFacts) => compareClusters(new Map([[s.name, s]]), new Map(c ? [[c.name, c]] : []))[0];
+
+describe("compareClusters: the gate has no tolerance", () => {
+  it("equal catalogs, counts and checksums are ok, with the totals the report shows", () => {
+    expect(one(db({ a: [10, "x"], b: [5, "y", "sampled"] }), db({ a: [10, "x"], b: [5, "y", "sampled"] }))).toEqual({ database: "app", state: "ok", tablesFull: 1, tablesSampled: 1, rows: 15, tables: [] });
   });
-});
 
-describe("compareClusters", () => {
-  it("equal catalogs, equal exact sums and agreeing estimates are ok", () => {
-    expect(one(db(), db())).toEqual({ database: "app", state: "ok", tablesExact: 2, tablesEstimated: 1, tables: [] });
+  it("81 rows of 100 is a difference, however large the table: there is no estimate and no tolerance", () => {
+    const r = one(db({ big: [100_000_000, "c"] }), db({ big: [81_000_000, "c"] }));
+    expect(r.state).toBe("data_differs");
+    expect(r.tables).toEqual([{ table: "public.big", kind: "count", source: "100000000", copy: "81000000", sampled: false }]);
   });
+
+  it("one row more or fewer on a table that shares the others' counts is a difference", () => {
+    expect(one(db({ a: [10, "c"] }), db({ a: [9, "c"] })).state).toBe("data_differs");
+    expect(one(db({ a: [10, "c"] }), db({ a: [11, "c"] })).state).toBe("data_differs");
+  });
+
+  it("the same counts with another checksum (a changed value, or one row swapped for another) is a content difference", () => {
+    const r = one(db({ a: [10, "c1"] }), db({ a: [10, "c2"] }));
+    expect(r.state).toBe("data_differs");
+    expect(r.tables).toEqual([{ table: "public.a", kind: "content", source: "10", copy: "10", sampled: false }]);
+  });
+
+  it("a sampled table says so when it differs", () => {
+    expect(one(db({ a: [10, "c1", "sampled"] }), db({ a: [10, "c2", "sampled"] })).tables[0]).toMatchObject({ kind: "content", sampled: true });
+  });
+
   it("a database the copy lacks is missing", () => {
     expect(one(db(), undefined).state).toBe("missing");
   });
-  it("a different catalog hash is a schema difference, whatever the rows", () => {
-    expect(one(db(), db({ schema: "s2" })).state).toBe("schema_differs");
+
+  it("a table on one side only is named, never ignored", () => {
+    const r = one(db({ a: [1, "c"], gone: [2, "c"] }), db({ a: [1, "c"] }));
+    expect(r.tables).toEqual([{ table: "public.gone", kind: "missing", source: "2", copy: null, sampled: false }]);
+    const extra = one(db({ a: [1, "c"] }), db({ a: [1, "c"], extra: [2, "c"] }));
+    expect(extra.tables).toEqual([{ table: "public.extra", kind: "missing", source: null, copy: "2", sampled: false }]);
   });
-  it("an estimated table off by more than the tolerance names the table and says estimated", () => {
-    expect(one(db(), db({ est: { "public.big": 400_000 } }))).toMatchObject({ state: "rows_differ", tables: [{ table: "public.big", source: 1_000_000, copy: 400_000, estimated: true }] });
+
+  it("a table that was never read on the copy is not a pass", () => {
+    const copy = db({ a: [1, "c"] });
+    copy.checks.clear();
+    expect(one(db({ a: [1, "c"] }), copy).state).toBe("data_differs");
   });
-  it("different exact sums without the detail pass: the difference stands, unnamed", () => {
-    expect(one(db(), db({ exactSum: "e2" }))).toMatchObject({ state: "rows_differ", tables: [] });
+
+  it("a different catalog hash is a schema difference", () => {
+    expect(one(db(), db(undefined, { schema: "s2" })).state).toBe("schema_differs");
   });
-  it("with the detail pass the differing table is named with both counts", () => {
-    const s = db({ rows: { "public.a": 10, "public.b": 5 } });
-    const c = db({ exactSum: "e2", rows: { "public.a": 10, "public.b": 4 } });
-    expect(one(s, c, true)).toMatchObject({ state: "rows_differ", tables: [{ table: "public.b", source: 5, copy: 4, estimated: false }] });
+
+  it("an extension at another version, or in another schema, is a schema difference named with both values", () => {
+    const a = db(undefined, { extensions: [{ name: "vector", version: "0.7.0", schema: "public" }] });
+    const b = db(undefined, { extensions: [{ name: "vector", version: "0.8.0", schema: "public" }] });
+    expect(one(a, b)).toMatchObject({ state: "schema_differs", tables: [{ table: "vector", kind: "extension", source: "0.7.0@public", copy: "0.8.0@public" }] });
+    const c = db(undefined, { extensions: [{ name: "vector", version: "0.7.0", schema: "extensions" }] });
+    expect(one(a, c).state).toBe("schema_differs");
+    expect(one(a, db(undefined, { extensions: [] })).tables[0]).toMatchObject({ source: "0.7.0@public", copy: null });
   });
-  it("a table that is above the threshold on the source only (bloat) and agrees in rows is not a difference", () => {
-    const s = db({ exact: 1, exactSum: "e1", estCount: 2, est: { "public.big": 1_000_000, "public.fat": 20_000 }, rows: { "public.a": 10 } });
-    const c = db({ exact: 2, exactSum: "e2", estCount: 1, est: { "public.big": 1_000_000 }, rows: { "public.a": 10, "public.fat": 20_100 } });
-    expect(one(s, c, true).state).toBe("ok");
+
+  it("a sequence at another position, or that is not called on one side only, is a difference", () => {
+    const q = { schema: "public", rel: "s" };
+    const withSeq = (last: string, called: boolean) => db(undefined, { seqs: new Map([[key("public", "s"), q]]), seqStates: new Map([[key("public", "s"), { last, called }]]) });
+    expect(one(withSeq("5", true), withSeq("5", true)).state).toBe("ok");
+    expect(one(withSeq("5", true), withSeq("4", true))).toMatchObject({ state: "data_differs", tables: [{ table: "public.s", kind: "sequence", source: "5", copy: "4" }] });
+    expect(one(withSeq("1", false), withSeq("1", true)).tables[0]).toMatchObject({ kind: "sequence", source: "1 (not called)", copy: "1" });
   });
-  it("…and one that lost rows is", () => {
-    const s = db({ exact: 1, exactSum: "e1", estCount: 2, est: { "public.big": 1_000_000, "public.fat": 20_000 }, rows: { "public.a": 10 } });
-    const c = db({ exact: 2, exactSum: "e2", estCount: 1, est: { "public.big": 1_000_000 }, rows: { "public.a": 10, "public.fat": 100 } });
-    expect(one(s, c, true)).toMatchObject({ state: "rows_differ", tables: [{ table: "public.fat", source: 20_000, copy: 100, estimated: true }] });
+
+  it("names at most 20 differences", () => {
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`t${i}`, [1, "c"] as [number, string]]));
+    const other = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`t${i}`, [2, "c"] as [number, string]]));
+    expect(one(db(many), db(other)).tables).toHaveLength(20);
   });
-  it("a table on one side only is named", () => {
-    const s = db({ rows: { "public.a": 1, "public.gone": 2 }, exact: 2 });
-    const c = db({ exactSum: "e2", rows: { "public.a": 1 }, exact: 1 });
-    expect(one(s, c, true).tables).toEqual([{ table: "public.gone", source: 2, copy: null, estimated: false }]);
-  });
-  it("names at most 20 tables", () => {
-    const rows = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`public.t${i}`, i]));
-    const c = db({ exactSum: "e2", exact: 30, rows: Object.fromEntries(Object.keys(rows).map((k) => [k, 999])) });
-    expect(one(db({ exact: 30, rows }), c, true).tables).toHaveLength(20);
-  });
-  it("every database of the cluster is compared, in name order", () => {
-    const res = compareClusters({ b: db({ name: "b" }), a: db({ name: "a" }) }, { a: db({ name: "a" }), b: db({ name: "b", schema: "x" }) }, false);
+
+  it("every database of the cluster is compared, in name order; nothing compared is not a pass", () => {
+    const res = compareClusters(new Map([["b", db(undefined, { name: "b" })], ["a", db(undefined, { name: "a" })]]), new Map([["a", db(undefined, { name: "a" })], ["b", db(undefined, { name: "b", schema: "x" })]]));
     expect(res.map((r) => [r.database, r.state])).toEqual([["a", "ok"], ["b", "schema_differs"]]);
     expect(consistencyOk(res)).toBe(false);
-    expect(consistencyOk([])).toBe(false); // nothing compared is not a pass
-  });
-});
-
-describe("databasesNeedingDetail", () => {
-  it("lists only the databases whose exact counts differ", () => {
-    const s = { a: db({ name: "a" }), b: db({ name: "b" }), c: db({ name: "c" }) };
-    const c = { a: db({ name: "a" }), b: db({ name: "b", exactSum: "zz" }) };
-    expect(databasesNeedingDetail(s, c)).toEqual(["b"]);
+    expect(consistencyOk([])).toBe(false);
   });
 });
 
 describe("describeConsistency", () => {
-  it("one line with the first tables and their counts; never a value", () => {
+  it("one line with the first differences, their counts and the sampled label; never a value", () => {
     const line = describeConsistency([
-      { database: "app", state: "rows_differ", tablesExact: 1, tablesEstimated: 1, tables: [{ table: "public.orders", source: 120, copy: 119, estimated: false }, { table: "public.big", source: 9, copy: null, estimated: true }] },
-      { database: "x", state: "missing", tablesExact: 0, tablesEstimated: 0, tables: [] },
+      { database: "app", state: "data_differs", tablesFull: 1, tablesSampled: 1, rows: 3, tables: [{ table: "public.orders", kind: "count", source: "120", copy: "119", sampled: false }, { table: "public.big", kind: "content", source: "9", copy: "9", sampled: true }] },
+      { database: "x", state: "missing", tablesFull: 0, tablesSampled: 0, rows: 0, tables: [] },
     ]);
-    expect(line).toBe("app: rows differ (public.orders 120 vs 119, public.big 9 vs - (estimated)); x: not on the copy");
+    expect(line).toBe("app: the data differs (public.orders rows 120 vs 119, public.big content 9 vs 9 (sampled)); x: not on the copy");
     expect(describeConsistency([])).toBe("");
-  });
-});
-
-describe("parseInspect", () => {
-  it("reads the lines of one cluster and ignores noise", () => {
-    const out = parseInspect(["WARN something", "TUGRA_DB app tables=3 schema=ab exact=2 exactsum=cd est=1", "TUGRA_EXT app plpgsql 1.0", "TUGRA_EST app public.big 40000", "TUGRA_ROW app public.small 50", ""].join("\n"));
-    expect(out.app).toEqual({ name: "app", tables: 3, schema: "ab", exact: 2, exactSum: "cd", estCount: 1, est: { "public.big": 40000 }, rows: { "public.small": 50 }, extensions: [{ name: "plpgsql", version: "1.0" }] });
-    expect(parseInspect("nothing here")).toEqual({});
   });
 });

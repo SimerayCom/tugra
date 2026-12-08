@@ -3,16 +3,27 @@ import { DOCKER_ROOT, MOVE_STAGING_ROOT } from "../app-moves/app-move-scripts";
 import { DbMovePreflightService, type PreflightDb } from "./db-move-preflight";
 
 const d = (o: Partial<PreflightDb> = {}): PreflightDb => ({ id: "d1", name: "main", engine: "POSTGRES", status: "RUNNING", image: "pgvector/pgvector:pg16", ...o });
-const SRC_OUT = "TUGRA_IMG sha256:aaa\nTUGRA_EXT app vector 0.7.0 public\nTUGRA_EXT app pg_trgm 1.6 public\n";
-const tgt = (id: string, avail: string[]) => `TUGRA_IMG ${id}\n${avail.map((a) => `TUGRA_AVAIL ${a}`).join("\n")}\n`;
+const h = (x: string): string => Buffer.from(x, "utf8").toString("hex");
+const HASH = "a".repeat(32);
 
-function make(o: { src?: { exitCode?: number; output: string } | Error; target?: { exitCode?: number; output: string } | Error; image?: string | null } = {}) {
+/** What the source cluster answers to the inspect protocol: its databases, and each one's extensions (name, version, schema). */
+interface Cluster { dbs: Array<{ name: string; allowConn?: boolean }>; exts: Record<string, Array<[string, string, string]>> }
+const answer = (cmd: string, c: Cluster): string => {
+  if (cmd.includes("TUGRA_DBTOTAL")) return `TUGRA_DBTOTAL ${c.dbs.length}\n${c.dbs.map((x) => `TUGRA_D ${h(x.name)} ${x.allowConn === false ? 0 : 1} 0`).join("\n")}\nTUGRA_END ${c.dbs.length}\n`;
+  const m = /-d '([^']*)'/.exec(cmd);
+  const e = (m && c.exts[m[1]]) || [];
+  return `TUGRA_C ${HASH}\n${e.map(([n, v, s]) => `TUGRA_X ${h(n)} ${h(v)} ${h(s)}`).join("\n")}\nTUGRA_END ${e.length + 1}\n`;
+};
+const shipped = (...e: Array<[string, string, string?]>) => `TUGRA_IMG sha256:bbb\n${e.map(([n, v, s]) => `TUGRA_AVAIL ${n} ${v} ${s ?? "-"}`).join("\n")}\n`;
+const VECTOR: Cluster = { dbs: [{ name: "app" }, { name: "postgres" }], exts: { app: [["plpgsql", "1.0", "pg_catalog"], ["vector", "0.7.0", "public"], ["pg_trgm", "1.6", "public"]] } };
+
+function make(o: { cluster?: Cluster; src?: { exitCode?: number; output?: string } | Error; target?: { exitCode?: number; output: string } | Error; image?: string | null } = {}) {
   const calls: string[] = [];
-  const reply = (r: { exitCode?: number; output: string } | Error | undefined) => (r instanceof Error ? Promise.reject(r) : Promise.resolve({ exitCode: r?.exitCode ?? 0, output: r?.output ?? "" }));
+  const reply = (r: { exitCode?: number; output?: string } | Error | undefined, fallback: string) => (r instanceof Error ? Promise.reject(r) : Promise.resolve({ exitCode: r?.exitCode ?? 0, output: r?.output ?? fallback }));
   const agentWs = {
-    sendCommand: jest.fn(async (serverId: string) => {
+    sendCommand: jest.fn(async (serverId: string, cmd: string) => {
       calls.push(serverId);
-      return serverId === "s1" ? reply(o.src ?? { output: SRC_OUT }) : reply(o.target ?? { output: tgt("sha256:aaa", []) });
+      return serverId === "s1" ? reply(o.src, answer(cmd, o.cluster ?? VECTOR)) : reply(o.target, shipped(["vector", "0.7.0"], ["pg_trgm", "1.6"]));
     }),
   };
   const prisma = { database: { findUnique: jest.fn(async () => ({ id: "d1", image: o.image === undefined ? "pgvector/pgvector:pg16" : o.image })) } };
@@ -21,28 +32,48 @@ function make(o: { src?: { exitCode?: number; output: string } | Error; target?:
 }
 const run = (svc: DbMovePreflightService, dbs: PreflightDb[] = [d()]) => svc.check({ dbs, sourceServerId: "s1", targetServerId: "s2" });
 
-describe("DbMovePreflightService: extensions", () => {
-  it("the same image on the target: the extensions are there by construction", async () => {
-    const { svc } = make();
-    expect(await run(svc)).toEqual({ blockers: [], warnings: [], dbPorts: [] });
+describe("DbMovePreflightService: extensions are checked by name, version and schema against the target's image", () => {
+  it("an image that ships every extension at the installed version passes", async () => {
+    expect(await run(make().svc)).toEqual({ blockers: [], warnings: [], dbPorts: [] });
   });
 
-  it("another image that ships every extension passes; one that lacks pgvector blocks, naming it", async () => {
-    expect(await run(make({ target: { output: tgt("sha256:bbb", ["vector", "pg_trgm", "plpgsql"]) } }).svc)).toEqual({ blockers: [], warnings: [], dbPorts: [] });
-    const r = await run(make({ target: { output: tgt("sha256:bbb", ["pg_trgm", "plpgsql"]) } }).svc);
+  it("an image without pgvector blocks, naming it", async () => {
+    const r = await run(make({ target: { output: shipped(["pg_trgm", "1.6"]) } }).svc);
     expect(r.blockers).toEqual([{ code: "db_extension_unavailable", ref: "main", codes: ["vector"] }]);
   });
 
-  it("a database with only plpgsql never touches the target", async () => {
-    const { svc, calls } = make({ src: { output: "TUGRA_IMG sha256:aaa\n" } });
-    expect(await run(svc)).toEqual({ blockers: [], warnings: [], dbPorts: [] });
-    expect(calls).toEqual(["s1"]);
+  it("an image that ships pgvector but at another default version blocks (a restore would install THAT version), naming installed and default", async () => {
+    const r = await run(make({ target: { output: shipped(["vector", "0.8.0"], ["pg_trgm", "1.6"]) } }).svc);
+    expect(r.blockers).toEqual([{ code: "db_extension_version_differs", ref: "main", codes: ["vector 0.7.0>0.8.0"] }]);
   });
 
-  it("a local image is the same image on the target (it is carried): nothing is asked", async () => {
+  it("an extension that fixes its schema to another one blocks", async () => {
+    const r = await run(make({ target: { output: shipped(["vector", "0.7.0", "extensions"], ["pg_trgm", "1.6"]) } }).svc);
+    expect(r.blockers).toEqual([{ code: "db_extension_version_differs", ref: "main", codes: ["vector in public>extensions"] }]);
+  });
+
+  it("every database of the cluster counts, not only the main one", async () => {
+    const c: Cluster = { dbs: [{ name: "app" }, { name: "crm" }], exts: { app: [], crm: [["postgis", "3.4.2", "public"]] } };
+    const r = await run(make({ cluster: c, target: { output: shipped(["pg_trgm", "1.6"]) } }).svc);
+    expect(r.blockers).toEqual([{ code: "db_extension_unavailable", ref: "main", codes: ["postgis"] }]);
+  });
+
+  it("a database that refuses connections cannot be inspected: it blocks, with its name", async () => {
+    const c: Cluster = { dbs: [{ name: "app" }, { name: "sealed", allowConn: false }], exts: { app: [] } };
+    const r = await run(make({ cluster: c }).svc);
+    expect(r.blockers).toEqual([{ code: "db_not_inspectable", ref: "main", codes: ["sealed"] }]);
+  });
+
+  it("a database with only plpgsql never touches the target", async () => {
+    const { svc, calls } = make({ cluster: { dbs: [{ name: "app" }], exts: { app: [["plpgsql", "1.0", "pg_catalog"]] } } });
+    expect(await run(svc)).toEqual({ blockers: [], warnings: [], dbPorts: [] });
+    expect(calls.every((c) => c === "s1")).toBe(true);
+  });
+
+  it("a local image is the same image on the target (it is carried): the target is not asked", async () => {
     const { svc, calls } = make();
     expect(await run(svc, [d({ image: "localhost/tugra-exact/database-abc:0123456789ab" })])).toEqual({ blockers: [], warnings: [], dbPorts: [] });
-    expect(calls).toEqual([]);
+    expect(calls.every((c) => c === "s1")).toBe(true);
   });
 
   it("other engines and databases that are not running are left alone", async () => {
@@ -51,8 +82,9 @@ describe("DbMovePreflightService: extensions", () => {
     expect(calls).toEqual([]);
   });
 
-  it("a probe that gives no answer is said as 'unverified', never a silent pass and never a block", async () => {
+  it("a probe that gives no answer, or an unreadable reply, is said as 'unverified', never a silent pass and never a block", async () => {
     expect((await run(make({ src: { exitCode: 3, output: "" } }).svc)).warnings).toEqual([{ code: "db_extensions_unverified", ref: "main" }]);
+    expect((await run(make({ src: { output: "TUGRA_DBTOTAL 1\nTUGRA_D zz 1 0\nTUGRA_END 1\n" } }).svc)).warnings).toEqual([{ code: "db_extensions_unverified", ref: "main" }]);
     expect((await run(make({ target: { exitCode: 5, output: "" } }).svc)).warnings).toEqual([{ code: "db_extensions_unverified", ref: "main" }]);
     expect((await run(make({ target: new Error("boom") }).svc)).warnings).toEqual([{ code: "db_extensions_unverified", ref: "main" }]);
     expect((await run(make({ image: null }).svc)).warnings).toEqual([{ code: "db_extensions_unverified", ref: "main" }]);
@@ -73,7 +105,7 @@ describe("DbMovePreflightService: published host ports", () => {
           if (o.listening instanceof Error) throw o.listening;
           return o.listening === "unreadable" ? { exitCode: 1, output: "" } : { exitCode: 0, output: probe(o.listening ?? []) };
         }
-        return { exitCode: 0, output: SRC_OUT };
+        return { exitCode: 0, output: "" };
       }),
     };
     const prisma = {

@@ -5,6 +5,9 @@
  * seconds and hands the number on. Bytes are bytes that moved; a total is given only where it is known exactly. No percentage is invented.
  */
 
+import { backupPath } from "../backups/backup-script";
+import { MC_INSTALL, mcHostEnv, mcTarget, type DestinationSpec } from "../backups/destination";
+
 const plain = (v: string): string => v.replace(/[^A-Za-z0-9_.-]/g, "_");
 
 /**
@@ -17,6 +20,23 @@ export function progressProbeLines(nsId: string): string[] {
     `for __f in /tmp/tugra-xfer.${plain(nsId)}.*.progress; do [ -f "$__f" ] || continue; __n=$(tr '\\r' '\\n' < "$__f" 2>/dev/null | awk '/records out/ { tot += last; last = 0; next } /^ *[0-9]+ bytes/ { last = $1 } END { print tot + last }'); __sum=$((__sum + \${__n:-0})); done`,
     `echo "TUGRA_XFER_BYTES $__sum"`,
   ];
+}
+
+/**
+ * Lines that print `TUGRA_MAIN_SIZE <bytes>`: the size of a backup's MAIN object only. The restore's byte counter meters that object
+ * (the cluster's other databases, stored beside it, are not metered by the restore script), so this, and not the backup's whole stored
+ * size, is the total it can honestly be shown against.
+ */
+export function mainObjectSizeLines(dest: DestinationSpec, nsId: string, filename: string): string[] {
+  if (dest.type === "S3" && dest.s3) {
+    return [MC_INSTALL, `__n=$(${mcHostEnv(dest.s3)} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+')`, `echo "TUGRA_MAIN_SIZE \${__n:--}"`];
+  }
+  return [`echo "TUGRA_MAIN_SIZE $(stat -c %s '${backupPath(nsId, filename).replaceAll("'", "'\\''")}' 2>/dev/null || echo -)"`];
+}
+
+export function parseMainSize(output: string): number | null {
+  const m = /TUGRA_MAIN_SIZE (\d+)/.exec(output);
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null;
 }
 
 export function parseProgress(output: string): number | null {

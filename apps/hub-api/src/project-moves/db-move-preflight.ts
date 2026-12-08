@@ -8,7 +8,8 @@ import { MOVE_TIMEOUTS, buildMoveProbeScript, parseMoveProbe } from "../app-move
 import { collectReservedPorts } from "../app-moves/move-preflight";
 import { judgePorts, type DbPortChoice, type DbPortInfo } from "./db-move-ports";
 import type { Plan, PlanBlocker } from "./project-move-plan";
-import { judgeExtensions, parseSourceExtensions, parseTargetImage, sourceExtensionLines, targetImageLines, wantedNames } from "./pg-extensions-script";
+import { listClusterDatabases, readClusterExtensions } from "./db-consistency-run";
+import { judgeExtensions, parseTargetImage, targetImageLines, wantedExtensions } from "./pg-extensions-script";
 
 /** What the preflight needs of a moving database (its row's own columns). */
 export interface PreflightDb {
@@ -87,22 +88,25 @@ export class DbMovePreflightService {
   }
 
   private async extensions(d: PreflightDb, sourceServerId: string, targetServerId: string, out: DbPreflightResult): Promise<void> {
-    // a local image travels with the move: the copy runs exactly the source's image
-    if (localImageRefsIn(d.image).length > 0) return;
     const unverified = () => void out.warnings.push({ code: "db_extensions_unverified", ref: d.name });
     try {
       const row = await this.prisma.database.findUnique({ where: { id: d.id } });
       if (!row) return;
-      const spec = this.runner.toSpec(row);
-      const s = await this.agentWs.sendCommand(sourceServerId, sourceExtensionLines(spec).join("\n"), "database", SOURCE_TIMEOUT_MS);
-      if (s.exitCode !== 0) return unverified();
-      const src = parseSourceExtensions(s.output);
-      if (wantedNames(src).length === 0) return; // plpgsql only: every image has it
+      const side = { serverId: sourceServerId, spec: this.runner.toSpec(row) };
+      const deps = { agentWs: this.agentWs };
+      // a database that refuses connections cannot be inspected, so the move could not prove its data: it is said now, not at the comparison
+      const refusing = (await listClusterDatabases(deps, side)).filter((e) => !e.allowConn).map((e) => e.name);
+      if (refusing.length > 0) out.blockers.push({ code: "db_not_inspectable", ref: d.name, codes: refusing });
+      const wanted = wantedExtensions(await readClusterExtensions(deps, side));
+      if (wanted.length === 0) return; // plpgsql only: every image has it
+      // a local image travels with the move: the copy runs exactly the source's image, and the restore step checks the running copy
+      if (localImageRefsIn(d.image).length > 0) return;
       if (!row.image) return unverified();
       const t = await this.agentWs.sendCommand(targetServerId, targetImageLines(row.image).join("\n"), "database", TARGET_TIMEOUT_MS);
       if (t.exitCode !== 0) return unverified();
-      const verdict = judgeExtensions(src, parseTargetImage(t.output));
-      if (!verdict.ok) out.blockers.push({ code: "db_extension_unavailable", ref: d.name, codes: verdict.missing });
+      const verdict = judgeExtensions(wanted, parseTargetImage(t.output).shipped);
+      if (verdict.missing.length > 0) out.blockers.push({ code: "db_extension_unavailable", ref: d.name, codes: verdict.missing });
+      if (verdict.differs.length > 0) out.blockers.push({ code: "db_extension_version_differs", ref: d.name, codes: verdict.differs });
     } catch (e) {
       if (!(e instanceof AgentOfflineException)) unverified(); // an offline agent is already a blocker of its own
     }

@@ -4,10 +4,13 @@ import { ImageCarryError } from "../image-carry/image-carry.service";
 import { MoveAbort } from "../app-moves/app-move-runner.service";
 import { parsePlan, type StoredPlan } from "./project-move-state";
 import { DbMoveService } from "./db-move.service";
+import { DbMoveFailure } from "./db-consistency-run";
+import type { ProjectMoveConsistencyDb } from "@tugra/shared";
 
 const CANARY = "pw-canary-7c1e";
-/** What the inspect script prints for a cluster with one small database. */
-const ALIKE = "TUGRA_DB app tables=1 schema=aaaa exact=1 exactsum=bbbb est=0\nTUGRA_EXT app plpgsql 1.0\n";
+/** What the comparison of a cluster with one small database answers when nothing differs. */
+const hexOf = (x: string): string => Buffer.from(x, "utf8").toString("hex");
+const ALIKE_DBS = [{ database: "app", state: "ok" as const, tablesFull: 1, tablesSampled: 0, rows: 3, tables: [] }];
 type Row = Record<string, unknown>;
 
 interface World {
@@ -37,7 +40,7 @@ interface Opts {
   appMovePhase?: Record<string, string>;
   /** Make the target app not run after the move, so the verification fails. */
   appStaysStopped?: boolean;
-  items?: "linked" | "plain" | "config-only";
+  items?: "linked" | "plain" | "config-only" | "dbonly";
   cancel?: boolean;
   plan?: Partial<StoredPlan>;
   ownerId?: string | null;
@@ -53,13 +56,19 @@ interface Opts {
   /** The source database's backup settings. */
   dbBackups?: Row;
   /** Run the runner with the database extras (point-in-time recovery on the copy), and how those steps behave. */
-  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean; /** What the inspect script prints on a server (default: both sides alike); detail = the second pass. */ inspect?: (serverId: string, detail: boolean) => { exitCode?: number; output: string };
+  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean; /** What the comparison of the two clusters answers (default: nothing differs); an Error is thrown as the comparison's own failure. */ consistency?: () => ProjectMoveConsistencyDb[] | Error;
     /** The extensions the source's main database has (name version schema), and how creating them on the copy goes. */
     exts?: string[];
     createExt?: { exitCode: number; output: string };
     /** The cluster's roles per server (login included), and what applying the stored globals answers. */
     roles?: (serverId: string) => string[];
     globals?: { exitCode: number; output: string };
+    /** The fence script of this side fails (exit 6). */
+    fenceFails?: "source" | "target";
+    /** `databases.rename` fails (the step that sets the source aside). */
+    renameFails?: boolean;
+    /** Moving a never-deployed database to another server clears its port and THEN fails (the window between the two writes of the real one). */
+    moveFailsAfterClearing?: boolean;
     /** The dump and the restore take this long (ms) and the byte counter reads these values, one per look. */
     slow?: { ms: number; bytes: number[] };
   };
@@ -78,13 +87,14 @@ function make(o: Opts = {}) {
     { kind: "application", refId: "a1", name: "web", childId: null, phase: "pending", tempAddress: null },
     { kind: "application", refId: "a2", name: "worker", childId: null, phase: "pending", tempAddress: null },
   ];
+  if (kind === "dbonly") items.splice(1, 2);
   const plan: StoredPlan = {
     v: 1,
     acks: {} as never,
     repointDns: false,
     confirmName: "proj",
     dbs: { d1: { stage: "pending", configOnly: kind === "config-only", oldName: "main" } },
-    apps: { a1: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+    apps: kind === "dbonly" ? {} : { a1: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
     frozen: [],
     targetIp: "5.6.7.8",
     warnings: [],
@@ -133,13 +143,18 @@ function make(o: Opts = {}) {
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
     sendCommand: jest.fn(async (serverId: string, cmd: string) => {
-      if (cmd.includes("TUGRA_DB")) {
-        w.calls.push(`inspect:${serverId}${cmd.includes("TUGRA_ROW") ? ":detail" : ""}`);
-        const r: { exitCode?: number; output: string } = (o.extras?.inspect ?? (() => ({ output: ALIKE })))(serverId, cmd.includes("TUGRA_ROW"));
-        return { exitCode: r.exitCode ?? 0, output: r.output };
+      if (cmd.includes("tugra-move-fence")) {
+        const un = cmd.includes("TUGRA_UNFENCED");
+        w.calls.push(`${un ? "unfence" : "fence"}:${serverId}`);
+        if (!un && ((o.extras?.fenceFails === "source" && serverId === "s1") || (o.extras?.fenceFails === "target" && serverId === "s2"))) return { exitCode: 6, output: `TUGRA_FENCE_BUSY 2 ${CANARY}` };
+        return { exitCode: 0, output: un ? "TUGRA_UNFENCED\n" : "TUGRA_FENCED\n" };
       }
+      if (cmd.includes("TUGRA_MAIN_SIZE")) return { exitCode: 0, output: "TUGRA_MAIN_SIZE 1000" };
       if (cmd.includes("TUGRA_XFER_BYTES")) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${o.extras?.slow?.bytes.shift() ?? 0}` };
-      if (cmd.includes("TUGRA_ROLE ")) return { exitCode: 0, output: (o.extras?.roles?.(serverId) ?? []).map((r) => `TUGRA_ROLE ${r}`).join("\n") };
+      if (cmd.includes("TUGRA_ROLE ")) {
+        const names = o.extras?.roles?.(serverId) ?? [];
+        return { exitCode: 0, output: `${names.map((r) => `TUGRA_ROLE ${hexOf(r)}`).join("\n")}\nTUGRA_ROLES ${names.length}\n` };
+      }
       if (cmd.includes("TUGRA_GLOBALS")) {
         w.calls.push(`globals:${serverId}`);
         return o.extras?.globals ?? { exitCode: 0, output: "TUGRA_GLOBALS errors=0" };
@@ -148,7 +163,12 @@ function make(o: Opts = {}) {
         w.calls.push(`ext.create:${serverId}`);
         return o.extras?.createExt ?? { exitCode: 0, output: "TUGRA_EXT_READY 1" };
       }
-      if (cmd.includes("TUGRA_IMG")) return { exitCode: 0, output: `TUGRA_IMG sha256:a\n${(o.extras?.exts ?? []).map((e) => `TUGRA_EXT app ${e}`).join("\n")}\n` };
+      // the inspect protocol (database list, one database's catalog), as far as the extension step reads it: one database "app" with the extensions the test names
+      if (cmd.includes("TUGRA_DBTOTAL")) return { exitCode: 0, output: `TUGRA_DBTOTAL 1\nTUGRA_D ${hexOf("app")} 1 0\nTUGRA_END 1\n` };
+      if (cmd.includes("TUGRA_C ")) {
+        const xs = (o.extras?.exts ?? []).map((e) => e.split(" "));
+        return { exitCode: 0, output: `TUGRA_C ${"a".repeat(32)}\n${xs.map(([n, v, sc]) => `TUGRA_X ${hexOf(n)} ${hexOf(v)} ${hexOf(sc)}`).join("\n")}\nTUGRA_END ${xs.length + 1}\n` };
+      }
       return { exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" };
     }),
     isCapabilityGranted: jest.fn(async () => !o.extras?.noCapability),
@@ -186,17 +206,29 @@ function make(o: Opts = {}) {
       return { id: nid };
     }),
     // moving a database to another server clears its published port, as the real one does
-    moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; w.dbs.get(id)!.hostPort = null; }),
+    moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; w.dbs.get(id)!.hostPort = null; if (o.extras?.moveFailsAfterClearing && server === "s2") throw new Error("the hub failed after the row moved"); }),
     provision: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.provision:${id}`); w.provisionedPort.set(id, w.dbs.get(id)!.hostPort); const s = o.failProvision ? "FAILED" : "RUNNING"; w.dbs.get(id)!.status = s; return { status: s }; }),
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.stop:${id}`); w.dbs.get(id)!.status = "STOPPED"; }),
-    rename: jest.fn(async (_u: string, id: string, name: string) => { w.calls.push(`db.rename:${id}`); w.dbs.get(id)!.name = name; }),
+    rename: jest.fn(async (_u: string, id: string, name: string) => { w.calls.push(`db.rename:${id}`); if (o.extras?.renameFails && name.includes("before move")) throw new Error("rename failed"); w.dbs.get(id)!.name = name; }),
     remove: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.remove:${id}`); w.dbs.delete(id); }),
   };
   const backups = {
-    setSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`schedule:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}:${cfg.retention}:${cfg.destinationId}` : "off"}`)),
-    setVerifySchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`verify:${id}:${cfg.enabled ? `on:${cfg.cron}` : "off"}`)),
+    setSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => {
+      w.calls.push(`schedule:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}:${cfg.retention}:${cfg.destinationId}` : "off"}`);
+      const r = w.dbs.get(id);
+      if (r) Object.assign(r, { backupEnabled: cfg.enabled, ...(cfg.enabled ? { backupCron: cfg.cron ?? null, backupIntervalHours: cfg.intervalHours ?? null, backupRetention: cfg.retention, backupDestinationId: cfg.destinationId ?? null } : {}) });
+    }),
+    setVerifySchedule: jest.fn(async (_u: string, id: string, cfg: Row) => {
+      w.calls.push(`verify:${id}:${cfg.enabled ? `on:${cfg.cron}` : "off"}`);
+      const r = w.dbs.get(id);
+      if (r) Object.assign(r, { verifyEnabled: cfg.enabled, ...(cfg.enabled ? { verifyCron: cfg.cron ?? null, verifyIntervalHours: cfg.intervalHours ?? null } : {}) });
+    }),
     baseBackupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`basebackup:${id}`); return { status: o.extras?.baseFails ? "FAILED" : "SUCCESS" }; }),
-    setBaseBackupSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`basesched:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}` : "off"}`)),
+    setBaseBackupSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => {
+      w.calls.push(`basesched:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}` : "off"}`);
+      const r = w.dbs.get(id);
+      if (r) Object.assign(r, { baseBackupEnabled: cfg.enabled, ...(cfg.enabled ? { baseBackupCron: cfg.cron ?? null, baseBackupIntervalHours: cfg.intervalHours ?? null } : {}) });
+    }),
     backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); if (o.extras?.slow) await new Promise((r) => setTimeout(r, o.extras!.slow!.ms)); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
     restoreTo: jest.fn(async (_u: string, src: string, _b: string, tgt: string) => {
       w.calls.push(`restore:${src}->${tgt}`);
@@ -234,6 +266,15 @@ function make(o: Opts = {}) {
   const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }), destinationSpecById: async () => ({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null }, encryption: { enabled: false, key: "" } }) } as never) : undefined;
   const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
   svc.pollMs = 0;
+  if (dbx) {
+    // the comparison's own protocol is tested against a real Postgres (pg-inspect-script.pg.spec.ts); the runner is tested with its answer
+    dbx.checkConsistency = async (_d, source, copy) => {
+      w.calls.push(`inspect:${source.serverId}`, `inspect:${copy.serverId}`);
+      const r = o.extras?.consistency?.() ?? ALIKE_DBS;
+      if (r instanceof Error) throw r;
+      return r;
+    };
+  }
   if (dbx) dbx.progressEveryMs = 5;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr };
 }
@@ -954,7 +995,7 @@ describe("ProjectMoveRunnerService: point-in-time recovery follows a Postgres co
 
 describe("ProjectMoveRunnerService: the copy is compared with its source before anything is cut over", () => {
   const pg = { engine: "POSTGRES" };
-  const out = (db: string, exact: string, schema = "aaaa", extra = "") => `TUGRA_DB ${db} tables=1 schema=${schema} exact=1 exactsum=${exact} est=0\n${extra}`;
+  const differs = (over: Partial<ProjectMoveConsistencyDb> = {}): ProjectMoveConsistencyDb[] => [{ database: "app", state: "data_differs", tablesFull: 1, tablesSampled: 0, rows: 120, tables: [{ table: "public.orders", kind: "count", source: "120", copy: "119", sampled: false }], ...over }];
 
   it("a matching copy passes: the comparison sits in the report as a green check, per database, and the move continues", async () => {
     const { svc, w } = make({ dbBackups: pg, extras: {} });
@@ -965,12 +1006,11 @@ describe("ProjectMoveRunnerService: the copy is compared with its source before 
     expect(w.calls.filter((c) => c.startsWith("inspect:"))).toEqual(["inspect:s1", "inspect:s2"]);
     const r = planOf(w).report!;
     expect(r.checks).toContainEqual({ code: "db_consistent", itemRef: "d1", name: "main", ok: true });
-    expect(r.consistency).toEqual([{ itemRef: "d1", name: "main", databases: [{ database: "app", state: "ok", tablesExact: 1, tablesEstimated: 0, tables: [] }] }]);
+    expect(r.consistency).toEqual([{ itemRef: "d1", name: "main", databases: ALIKE_DBS }]);
   });
 
-  it("a copy with different rows stops the move BEFORE any app moves: the move rolls back, the source stays authoritative, the words say which table", async () => {
-    const detail = (serverId: string) => out("app", serverId === "s1" ? "sum-a" : "sum-b", "aaaa", `TUGRA_ROW app public.orders ${serverId === "s1" ? 120 : 119}\n`);
-    const { svc, w } = make({ dbBackups: pg, extras: { inspect: (serverId, d) => (d ? { output: detail(serverId) } : { output: out("app", serverId === "s1" ? "sum-a" : "sum-b") }) } });
+  it("a copy with different data stops the move BEFORE any app moves: the move rolls back, the source stays authoritative, the words say which table", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { consistency: () => differs() } });
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("db_consistency_failed");
@@ -978,26 +1018,36 @@ describe("ProjectMoveRunnerService: the copy is compared with its source before 
     expect(w.dbs.has("d1copy")).toBe(false); // the copy was removed, the source untouched
     expect(w.dbs.get("d1")).toMatchObject({ status: "RUNNING" });
     const plan = planOf(w);
-    expect(plan.failureInfo).toEqual({ app: "main", detail: expect.stringContaining("public.orders 120 vs 119") });
+    expect(plan.failureInfo).toEqual({ app: "main", detail: expect.stringContaining("public.orders rows 120 vs 119") });
     // the report of the move that stopped carries what differed
     expect(plan.report?.checks).toEqual([{ code: "db_consistent", itemRef: "d1", name: "main", ok: false }]);
-    expect(plan.report?.consistency?.[0].databases[0]).toMatchObject({ database: "app", state: "rows_differ", tables: [{ table: "public.orders", source: 120, copy: 119, estimated: false }] });
+    expect(plan.report?.consistency?.[0].databases[0]).toMatchObject({ database: "app", state: "data_differs", tables: [{ table: "public.orders", kind: "count", source: "120", copy: "119", sampled: false }] });
   });
 
   it("a different schema stops the move too", async () => {
-    const { svc, w } = make({ dbBackups: pg, extras: { inspect: (serverId) => ({ output: out("app", "same", serverId === "s1" ? "schema-1" : "schema-2") }) } });
+    const { svc, w } = make({ dbBackups: pg, extras: { consistency: () => differs({ state: "schema_differs", tables: [] }) } });
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(planOf(w).failureInfo?.detail).toContain("the schema differs");
   });
 
   it("a cluster that cannot be read stops the move with the reason (never a silent pass)", async () => {
-    const { svc, w } = make({ dbBackups: pg, extras: { inspect: (serverId) => (serverId === "s2" ? { exitCode: 3, output: `TUGRA_UNREADABLE: app could not be read pw ${CANARY}` } : { output: ALIKE }) } });
+    const { svc, w } = make({ dbBackups: pg, extras: { consistency: () => new DbMoveFailure("db_consistency_failed", "the tables of \"app\" could not be read: the reply was cut off by the agent's output limit") } });
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("db_consistency_failed");
     expect(planOf(w).failureInfo?.detail).toContain("could not be read");
-    expect(JSON.stringify(planOf(w))).not.toContain(CANARY);
+  });
+
+  it("a database row that vanishes during the move fails the comparison (it is not 'nothing to compare')", async () => {
+    const { svc, w, prisma } = make({ dbBackups: pg, extras: {} });
+    const real = prisma.database.findUnique;
+    let calls = 0;
+    (prisma.database as { findUnique: unknown }).findUnique = jest.fn(async (a: { where: { id: string } }) => (a.where.id === "d1copy" && ++calls > 2 && w.calls.includes("restore:d1->d1copy") ? null : real(a as never)));
+    // the comparison step reads both rows; the copy's row is gone by then
+    (svc as unknown as { dbx: { checkConsistency: unknown } }).dbx.checkConsistency = jest.fn();
+    await svc.run("pm1");
+    expect(w.move.phase).not.toBe("COMPLETED");
   });
 
   it("point-in-time recovery is switched on only after the comparison passed", async () => {
@@ -1005,7 +1055,7 @@ describe("ProjectMoveRunnerService: the copy is compared with its source before 
     const ok = make({ dbBackups: withPitr, extras: {} });
     await ok.svc.run("pm1");
     expect(inOrder(ok.w, "inspect:s2", "pitr.enable:d1copy")).toBe(true);
-    const bad = make({ dbBackups: withPitr, extras: { inspect: (serverId) => ({ output: out("app", serverId === "s1" ? "a" : "b") }) } });
+    const bad = make({ dbBackups: withPitr, extras: { consistency: () => differs() } });
     await bad.svc.run("pm1");
     expect(bad.w.calls.some((c) => c.startsWith("pitr.enable"))).toBe(false);
   });
@@ -1051,11 +1101,12 @@ describe("ProjectMoveRunnerService: the cluster's roles travel with the copy", (
   const pg = { engine: "POSTGRES" };
   const both = (serverId: string) => (serverId === "s2" ? ["tugra", "app_user", "reader"] : ["tugra", "app_user", "reader"]);
 
-  it("applies the stored roles on the target after the restore, checks both clusters hold the same roles, and says so in the report", async () => {
+  it("applies the stored roles on the target BEFORE the restore, checks after it that both clusters hold the same roles, and says so in the report", async () => {
     const { svc, w } = make({ dbBackups: pg, extras: { roles: both } });
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
-    expect(inOrder(w, "restore:d1->d1copy", "globals:s2")).toBe(true);
+    // the roles come BEFORE the restore: a database object that names a role (a policy, a grant) needs it to exist
+    expect(inOrder(w, "globals:s2", "restore:d1->d1copy")).toBe(true);
     expect(planOf(w).report?.roles).toEqual([{ itemRef: "d1", name: "main", state: "applied", missing: [], errors: 0 }]);
   });
 
@@ -1134,7 +1185,7 @@ describe("ProjectMoveRunnerService: a dump and a restore show how many bytes hav
     expect(s.filter((x) => x.phase === "backing_up").map((x) => x.progress)[0]).toEqual({ step: "backup", bytes: 100, total: null });
     const restoring = s.filter((x) => x.phase === "restoring").map((x) => x.progress as { step: string; bytes: number; total: number | null });
     expect(restoring.length).toBeGreaterThan(0);
-    expect(restoring.every((p) => p.step === "restore" && p.total === 1000)).toBe(true);
+    expect(restoring.every((p) => p.step === "restore" && p.total === 1000 && (p as { scope?: string }).scope === "main_database")).toBe(true);
     // bytes only grow, and never past the total
     const bytes = restoring.map((p) => p.bytes);
     expect([...bytes].sort((a, b) => a - b)).toEqual(bytes);
@@ -1171,5 +1222,151 @@ describe("ProjectMoveRunnerService: a Postgres with an extra volume is compared 
     expect(w.move.phase).toBe("COMPLETED");
     expect(inOrder(w, "restore:d1->d1copy", "inspect:s1", "inspect:s2", "db.stop:d1", "carry:tugra_dbv_d1copy_wal", "db.provision:d1copy", "pitr.enable:d1copy")).toBe(true);
     expect(planOf(w).report?.checks).toContainEqual({ code: "db_consistent", itemRef: "d1", name: "main", ok: true });
+  });
+});
+
+describe("ProjectMoveRunnerService: no client can write to the source, or reach an unverified copy", () => {
+  const pg = { engine: "POSTGRES" };
+
+  it("the copy is fenced the moment it runs, the source before its final dump, the copy opens only after the comparison passed, and the source stays fenced through cutover", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "db.provision:d1copy", "fence:s2", "app.stop:a1", "fence:s1", "backup:d1", "restore:d1->d1copy", "inspect:s1", "unfence:s2", "link.remove:a1:l1", "appmove.start:a1", "db.stop:d1")).toBe(true);
+    // the source is never opened again by a move that completed: it is the set-aside safety copy, and it refuses writers
+    expect(w.calls.filter((c) => c === "unfence:s1")).toEqual([]);
+    expect(w.calls.filter((c) => c === "fence:s1")).toHaveLength(1);
+    expect(planOf(w).dbs.d1.fence).toEqual({ source: "on", target: "off" });
+  });
+
+  it("a fence that does not hold stops the move BEFORE the dump, says why (without the password), and the rollback lifts what was raised", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { fenceFails: "source" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls.some((c) => c.startsWith("backup:") || c.startsWith("restore:") || c.startsWith("appmove.start"))).toBe(false);
+    expect(planOf(w).failureInfo?.detail).toContain("could not be fenced");
+    expect(JSON.stringify(planOf(w))).not.toContain(CANARY);
+    // the source was marked pending before the script ran, so the rollback lifts it (and the copy's)
+    expect(w.calls).toContain("unfence:s1");
+    expect(w.dbs.has("d1copy")).toBe(false);
+  });
+
+  it("a copy whose fence does not hold ends the move before anything is stopped or dumped", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { fenceFails: "target" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls.some((c) => c.startsWith("app.stop") || c.startsWith("backup:"))).toBe(false);
+  });
+
+  it("a comparison that fails rolls back with the source's fence lifted (nothing is left refusing its clients)", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { consistency: () => new DbMoveFailure("db_consistency_failed", "public.orders rows 120 vs 119") } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(inOrder(w, "fence:s1", "inspect:s1", "unfence:s1", "db.remove:d1copy")).toBe(true);
+    expect(planOf(w).dbs.d1.fence?.source).toBe("off");
+  });
+});
+
+describe("ProjectMoveRunnerService: a rollback gives the source its backup jobs back", () => {
+  const jobs = { engine: "POSTGRES", backupEnabled: true, backupCron: "0 3 * * *", backupRetention: 30, backupDestinationId: "dest1", verifyEnabled: true, verifyCron: "0 5 * * 0", baseBackupEnabled: false };
+
+  it("the handover switches the source's jobs off only after the copy holds them, and says so in the report", async () => {
+    const { svc, w } = make({ dbBackups: jobs, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "schedule:d1copy:on:0 3 * * *:30:dest1", "verify:d1copy:on:0 5 * * 0", "schedule:d1:off", "verify:d1:off", "db.stop:d1")).toBe(true);
+    expect(planOf(w).report?.jobs).toEqual([{ itemRef: "d1", name: "main", state: "moved", reasons: [] }]);
+  });
+
+  it("a job the copy does not end up holding keeps the source's jobs ON, and the report says which", async () => {
+    const { svc, w } = make({ dbBackups: { ...jobs, baseBackupEnabled: true, baseBackupCron: "0 4 * * *", pitrEnabled: true, pitrEnabledAt: new Date() }, extras: { enableFails: "archiving never started" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.calls.some((c) => c === "schedule:d1:off" || c === "verify:d1:off" || c === "basesched:d1:off")).toBe(false);
+    expect(w.dbs.get("d1")).toMatchObject({ backupEnabled: true, verifyEnabled: true, baseBackupEnabled: true });
+    expect(planOf(w).report?.jobs).toEqual([{ itemRef: "d1", name: "main", state: "kept_on_source", reasons: ["base_not_set"] }]);
+  });
+
+  /** The move ended FAILED after the source's jobs were handed over and the database was set aside; the owner presses "undo". */
+  function afterHandOver() {
+    const t = make({
+      dbBackups: jobs,
+      extras: {},
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1", "a2"],
+        dbs: {
+          d1: {
+            stage: "source_stopped", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", setAside: true,
+            fence: { source: "on", target: "off" },
+            jobs: { backup: { enabled: true, intervalHours: null, cron: "0 3 * * *", retention: 30, retentionDays: null, maxSizeGb: null, destinationId: "dest1" }, verify: { on: true, enabled: true, intervalHours: null, cron: "0 5 * * 0" }, base: { enabled: false, intervalHours: null, cron: null } },
+            post: { jobsHandOver: { moved: true, reasons: [] } },
+          },
+        },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+        },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+    });
+    const { w } = t;
+    w.apps.get("a1")!.serverId = "s2";
+    w.apps.get("a2")!.status = "STOPPED";
+    // what the handover left behind: the source is stopped, renamed, its jobs off; the copy runs and holds them
+    Object.assign(w.dbs.get("d1")!, { status: "STOPPED", name: "main (before move pm1)", backupEnabled: false, verifyEnabled: false });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "POSTGRES" });
+    w.links.length = 0;
+    w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    return t;
+  }
+
+  it("the owner's undo starts the source, lifts its fence and puts its backup schedule and drill back as they were, before the copy goes", async () => {
+    const { svc, w } = afterHandOver();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(inOrder(w, "unfence:s1", "schedule:d1:on:0 3 * * *:30:dest1", "db.remove:d1copy")).toBe(true);
+    expect(w.calls).toContain("verify:d1:on:0 5 * * 0");
+    expect(w.dbs.get("d1")).toMatchObject({ status: "RUNNING", name: "main", backupEnabled: true, backupCron: "0 3 * * *", verifyEnabled: true });
+    expect(planOf(w).dbs.d1.fence?.source).toBe("off");
+  });
+
+  it("an undo that cannot put the jobs back FAILS (rollback_incomplete) and keeps the copy: it never ends done with the source unprotected", async () => {
+    const t = afterHandOver();
+    t.backups.setSchedule.mockImplementation(async () => { throw new Error("scheduler down"); });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    expect(t.w.move.failureReason).toBe("rollback_incomplete");
+    expect(t.w.dbs.has("d1copy")).toBe(true);
+  });
+
+  it("a project with only a database does not read as 'nothing moved' once the database was set aside: a failure then leaves the copy, never removes the only running database", async () => {
+    const { svc, w } = make({ items: "dbonly", dbBackups: jobs, extras: { renameFails: true } });
+    await svc.run("pm1");
+    // the source was stopped and its jobs handed over, then setting it aside failed: the copy is the live database now
+    expect(w.move.phase).toBe("FAILED");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect(w.calls).not.toContain("db.remove:d1copy");
+  });
+});
+
+describe("ProjectMoveRunnerService: a never-deployed database keeps its server and port through a failure at any point", () => {
+  it("the intent is stored before the row moves: a failure after the move cleared the port is rolled back to the old server and the old port", async () => {
+    const { svc, w } = make({ items: "config-only", dbBackups: { hostPort: 5432 }, plan: { dbs: { d1: { stage: "pending", configOnly: true, oldName: "main", hostPort: 20002, hostPortSrc: 5432 } } }, extras: { moveFailsAfterClearing: true } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.dbs.get("d1")).toMatchObject({ serverId: "s1", hostPort: 5432 });
+  });
+
+  it("a retry after a restart finds the row already on the target and only writes the port", async () => {
+    const { svc, w, databases } = make({ items: "config-only", dbBackups: { hostPort: 5432 }, plan: { dbs: { d1: { stage: "pending", configOnly: true, oldName: "main", targetDbId: "d1", hostPort: 20002, hostPortSrc: 5432 } } }, extras: {} });
+    w.dbs.get("d1")!.serverId = "s2";
+    w.dbs.get("d1")!.hostPort = null;
+    await svc.run("pm1");
+    expect(databases.moveToServer).not.toHaveBeenCalledWith("u1", "d1", "s2");
+    expect(w.dbs.get("d1")).toMatchObject({ serverId: "s2", hostPort: 20002 });
   });
 });

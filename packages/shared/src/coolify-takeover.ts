@@ -764,6 +764,8 @@ export const PROJECT_MOVE_BLOCKERS = [
   "image_unavailable",
   "db_used_outside",
   "db_extension_unavailable",
+  "db_extension_version_differs",
+  "db_not_inspectable",
   "db_port_conflict",
   "db_port_invalid",
 ] as const;
@@ -779,6 +781,7 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_restore_failed",
   "db_consistency_failed",
   "db_extension_failed",
+  "db_fence_failed",
   "db_volume_failed",
   "image_carry_failed",
   "prebuild_failed",
@@ -813,8 +816,10 @@ export interface ProjectMoveItemView {
 export interface ProjectMoveItemProgress {
   step: "backup" | "restore";
   bytes: number;
-  /** Known only for a restore (the size of the stored backup); a dump has no known total, so no percentage is ever shown for it. */
+  /** Known only for a restore (the size of the backup's main object); a dump has no known total, so no percentage is ever shown for it. */
   total: number | null;
+  /** `main_database`: the counter meters the main database's object only; the cluster's other databases are restored after it, unmetered. */
+  scope?: "main_database";
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
@@ -855,25 +860,32 @@ export interface ProjectMovePitrResult {
   detail?: string;
 }
 
-/** One table whose rows differ between a database and its copy. `estimated`: both counts are planner estimates (a table above the size threshold). */
+/**
+ * One thing that differs between a database and its copy. `kind`: `count` (the table's exact row counts differ), `content` (equal counts, different
+ * checksum: a value changed or rows were swapped), `missing` (the table or sequence exists on one side only), `sequence` (a sequence stands at another
+ * position), `extension` (another version or schema). `source` and `copy` are the two values as text (a count, a position, `1.2@public`), null where
+ * the side has none. `sampled`: the table is above the size threshold, so its checksum covers a sample of its rows (its count is still exact).
+ */
 export interface ProjectMoveTableDiff {
   table: string;
-  source: number | null;
-  copy: number | null;
-  estimated: boolean;
+  kind: "count" | "content" | "missing" | "sequence" | "extension";
+  source: string | null;
+  copy: string | null;
+  sampled: boolean;
 }
 
 /**
- * The comparison of ONE database of a cluster with its copy, read after the restore and before anything is cut over. `state`: `ok`;
- * `missing` (the copy lacks the database); `schema_differs` (the catalogs' hash differs: a column, constraint, index, view, routine, trigger,
- * enum, sequence, policy or extension is not the same); `rows_differ` (a table's rows differ, named in `tables`; `tables` is empty when
- * there were too many tables to name each one). Tables below the size threshold are counted exactly; above it they are estimates and say so.
+ * The comparison of ONE database of a cluster with its copy, made while the writers are fenced and before anything is cut over. `state`: `ok`;
+ * `missing` (the copy lacks the database); `schema_differs` (the catalogs' hash or an extension's version or schema differs); `data_differs` (a table's
+ * rows, a sequence's position or a table's presence differs, named in `tables`; at most 20 are listed). Every table is counted exactly and checksummed:
+ * completely when it is below the size threshold (`tablesFull`), by sample above it (`tablesSampled`). `rows` is the exact total on the source.
  */
 export interface ProjectMoveConsistencyDb {
   database: string;
-  state: "ok" | "missing" | "schema_differs" | "rows_differ";
-  tablesExact: number;
-  tablesEstimated: number;
+  state: "ok" | "missing" | "schema_differs" | "data_differs";
+  tablesFull: number;
+  tablesSampled: number;
+  rows: number;
   tables: ProjectMoveTableDiff[];
 }
 
@@ -896,6 +908,18 @@ export interface ProjectMoveRolesResult {
   errors: number;
 }
 
+/**
+ * What became of a Postgres database's scheduled jobs (backups, restore-verify drill, base backups) at the handover. `moved`: the copy holds every
+ * job the source had (read back from its row) and the source's were switched off. `kept_on_source`: something is not on the copy, so the source's
+ * stay on (nothing is left without backups); `reasons` names what is missing there.
+ */
+export interface ProjectMoveJobsResult {
+  itemRef: string;
+  name: string;
+  state: "moved" | "kept_on_source";
+  reasons: Array<"backup_not_set" | "verify_not_set" | "base_not_set">;
+}
+
 export interface ProjectMoveReport {
   checks: ProjectMoveCheck[];
   dns: ProjectMoveDnsStep[];
@@ -906,6 +930,8 @@ export interface ProjectMoveReport {
   pitr?: ProjectMovePitrResult[];
   /** One entry per Postgres database whose cluster has roles besides the login. */
   roles?: ProjectMoveRolesResult[];
+  /** One entry per Postgres database that had scheduled jobs on the source. */
+  jobs?: ProjectMoveJobsResult[];
 }
 
 export interface ProjectMoveRequest {

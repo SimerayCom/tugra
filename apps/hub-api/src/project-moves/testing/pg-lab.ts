@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,8 +9,16 @@ import { join } from "node:path";
  * under real bash against a real server, exactly as they would inside the database container.
  */
 
-/** The directory of the Postgres binaries on this machine (initdb, pg_ctl, psql, pg_dump, pg_restore), or null. */
+/**
+ * The directory of the Postgres binaries on this machine (initdb, pg_ctl, psql, pg_dump, pg_restore), or null. `TUGRA_PG_BIN` names it
+ * explicitly (CI installs a pinned version and sets it); a value that does not hold the binaries is an error, never a silent fallback.
+ */
 export function findPgBin(): string | null {
+  const pinned = process.env.TUGRA_PG_BIN;
+  if (pinned) {
+    if (!existsSync(join(pinned, "initdb")) || !existsSync(join(pinned, "psql"))) throw new Error(`TUGRA_PG_BIN=${pinned} does not hold initdb and psql`);
+    return pinned;
+  }
   const cands: string[] = [];
   const onPath = spawnSync("sh", ["-c", "command -v initdb"], { encoding: "utf8" }).stdout.trim();
   if (onPath) cands.push(onPath.replace(/\/initdb$/, ""));
@@ -24,15 +32,30 @@ export function findPgBin(): string | null {
 export interface Cluster {
   dir: string;
   socket: string;
+  /** The port the postmaster listens on (the unix socket file is named after it too). */
+  port: number;
   stop(): void;
 }
+
+export interface StartOptions {
+  database?: string;
+  /** Also listen on 127.0.0.1 (trust auth), so a client can connect over TCP the way an app does. */
+  tcp?: boolean;
+  /** Extra postmaster settings, e.g. `["-c", "log_statement=all"]`. */
+  args?: string[];
+}
+
+/** The agent returns at most this much output of a command (agent/internal/exec/exec.go), the head of it, then a marker. */
+export const AGENT_OUTPUT_CAP = 64 * 1024;
+export const AGENT_TRUNCATED_MARK = "\n…(truncated)";
 
 export class PgLab {
   readonly bin: string;
   readonly root: string;
   private readonly clusters: Cluster[] = [];
-  /** container name -> socket directory of its cluster */
-  private readonly containers = new Map<string, string>();
+  /** container name -> socket directory and port of its cluster */
+  private readonly containers = new Map<string, { socket: string; port: number }>();
+  private nextPort = 41000 + (process.pid % 1000) * 8;
   readonly env: NodeJS.ProcessEnv;
 
   constructor(bin: string) {
@@ -42,7 +65,10 @@ export class PgLab {
   }
 
   /** Start a cluster whose login is `tugra` (trust auth, socket only) and make `container` stand for it. */
-  start(container: string, database = "app"): Cluster {
+  start(container: string, databaseOrOpts: string | StartOptions = "app"): Cluster {
+    const o: StartOptions = typeof databaseOrOpts === "string" ? { database: databaseOrOpts } : databaseOrOpts;
+    const database = o.database ?? "app";
+    const port = this.nextPort++;
     const dir = join(this.root, container);
     const socket = join(dir, "sock");
     mkdirSync(socket, { recursive: true });
@@ -51,10 +77,10 @@ export class PgLab {
       if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`);
     };
     run("initdb", ["-D", join(dir, "data"), "-U", "tugra", "--auth=trust"]);
-    run("pg_ctl", ["-D", join(dir, "data"), "-w", "-o", `-p 5432 -k ${socket} -c listen_addresses=`, "-l", join(dir, "log"), "start"]);
-    const c: Cluster = { dir, socket, stop: () => void spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-m", "immediate", "stop"], { env: this.env }) };
+    run("pg_ctl", ["-D", join(dir, "data"), "-w", "-o", `-p ${port} -k ${socket} -c listen_addresses=${o.tcp ? "127.0.0.1" : ""} ${(o.args ?? []).join(" ")}`, "-l", join(dir, "log"), "start"]);
+    const c: Cluster = { dir, socket, port, stop: () => void spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-m", "immediate", "stop"], { env: this.env }) };
     this.clusters.push(c);
-    this.containers.set(container, socket);
+    this.containers.set(container, { socket, port });
     this.sql(container, "postgres", `create database "${database}"`);
     this.installDocker();
     return c;
@@ -63,7 +89,7 @@ export class PgLab {
   private installDocker(): void {
     const bin = join(this.root, "bin");
     mkdirSync(bin, { recursive: true });
-    const cases = [...this.containers].map(([name, sock]) => `  ${name}) export PGHOST='${sock}' PGPORT=5432 ;;`).join("\n");
+    const cases = [...this.containers].map(([name, c]) => `  ${name}) export PGHOST='${c.socket}' PGPORT=${c.port} ;;`).join("\n");
     const script = `#!/bin/bash
 # fake docker: \`docker exec [-i] [-e K=V]... <container> <command...>\` runs the command against the cluster the container stands for
 [ "$1" = exec ] || { echo "fake docker: $*" >&2; exit 1; }; shift
@@ -87,13 +113,29 @@ exec "$@"
 
   /** The socket directory of the cluster a container name stands for (for tools the specs run themselves, like pg_dumpall). */
   socketOf(container: string): string {
-    return this.containers.get(container)!;
+    return this.containers.get(container)!.socket;
+  }
+
+  portOf(container: string): number {
+    return this.containers.get(container)!.port;
+  }
+
+  /** The server log of a container's cluster (what Postgres wrote: statements, errors). */
+  logOf(container: string): string {
+    return readFileSync(join(this.root, container, "log"), "utf8");
+  }
+
+  /** Restart a container's cluster (same data, same port). */
+  restart(container: string): void {
+    const dir = join(this.root, container);
+    const r = spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-w", "-m", "fast", "-l", join(dir, "log"), "restart"], { encoding: "utf8", env: this.env });
+    if (r.status !== 0) throw new Error(`restart failed: ${r.stderr}`);
   }
 
   /** Run SQL in a database of a container's cluster (psql, ON_ERROR_STOP); returns its stdout. */
   sql(container: string, database: string, sql: string): string {
-    const sock = this.containers.get(container)!;
-    const r = spawnSync(join(this.bin, "psql"), ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-h", sock, "-p", "5432", "-U", "tugra", "-d", database, "-c", sql], { encoding: "utf8", env: this.env });
+    const c = this.containers.get(container)!;
+    const r = spawnSync(join(this.bin, "psql"), ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-h", c.socket, "-p", String(c.port), "-U", "tugra", "-d", database, "-c", sql], { encoding: "utf8", env: this.env });
     if (r.status !== 0) throw new Error(`psql: ${r.stderr}`);
     return r.stdout;
   }
@@ -102,14 +144,34 @@ exec "$@"
   copyDatabase(from: string, to: string, database: string): void {
     const a = this.containers.get(from)!;
     const b = this.containers.get(to)!;
-    const r = spawnSync("bash", ["-c", `set -o pipefail; pg_dump -h '${a}' -p 5432 -U tugra -Fc -Z0 --no-owner --no-acl '${database}' | pg_restore -h '${b}' -p 5432 -U tugra --no-owner --clean --if-exists --single-transaction -d '${database}'`], { encoding: "utf8", env: this.env });
+    const r = spawnSync("bash", ["-c", `set -o pipefail; pg_dump -h '${a.socket}' -p ${a.port} -U tugra -Fc -Z0 --no-owner --no-acl '${database}' | pg_restore -h '${b.socket}' -p ${b.port} -U tugra --no-owner --clean --if-exists --single-transaction -d '${database}'`], { encoding: "utf8", env: this.env });
     if (r.status !== 0) throw new Error(`copy failed: ${r.stderr}`);
   }
 
-  /** Run a hub-built script with bash, with the fake docker first on the PATH. */
-  bash(script: string, timeoutMs = 120_000): { status: number | null; stdout: string; stderr: string } {
-    const r = spawnSync("bash", ["-s"], { input: script, encoding: "utf8", env: this.env, timeout: timeoutMs });
-    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  /**
+   * Run a hub-built script with bash, with the fake docker first on the PATH. Like the agent, it hands back stdout and stderr combined
+   * in one capped string: the head of at most {@link AGENT_OUTPUT_CAP} bytes, then a truncation marker. A script that prints more than the
+   * agent would return is therefore cut here exactly as it would be in production (`stdout` carries the capped text, `stderr` is empty).
+   * `uncapped` keeps the old split streams for the specs that read a script's own stderr.
+   */
+  bash(script: string, timeoutMs = 120_000, uncapped = false): { status: number | null; stdout: string; stderr: string } {
+    if (uncapped) {
+      const r = spawnSync("bash", ["-s"], { input: script, encoding: "utf8", env: this.env, timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024 });
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+    }
+    const r = spawnSync("bash", ["-s"], { input: script, env: this.env, timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024 });
+    const all = Buffer.concat([r.stdout ?? Buffer.alloc(0), r.stderr ?? Buffer.alloc(0)]);
+    const out = all.length > AGENT_OUTPUT_CAP ? `${all.subarray(0, AGENT_OUTPUT_CAP).toString("utf8")}${AGENT_TRUNCATED_MARK}` : all.toString("utf8");
+    return { status: r.status, stdout: out, stderr: "" };
+  }
+
+  /** Start a long-running shell command in the background (a writer client); `stop()` ends it. */
+  spawnBackground(script: string): { stop(): void; output(): string } {
+    const child = spawn("bash", ["-c", script], { env: this.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    let out = "";
+    child.stdout?.on("data", (d) => (out += d));
+    child.stderr?.on("data", (d) => (out += d));
+    return { stop: () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } }, output: () => out };
   }
 
   stop(): void {

@@ -86,8 +86,9 @@ export async function enablePitrOnCopy(d: PitrDeps, ctx: PitrCtx): Promise<DbPos
 }
 
 /**
- * After the apps are on the target: take the fresh base backup that anchors the copy's recovery, carry the source's base backup schedule,
- * and turn the source's schedule off (it is set aside and stopped; a schedule on it only fails every night). Idempotent through `anchored`.
+ * After the apps are on the target: take the fresh base backup that anchors the copy's recovery
+ * and carry the source's base backup schedule. The source's own schedule is NOT switched off here: that happens at the handover, once the copy
+ * is shown to hold it (db-move-jobs.ts). Idempotent through `anchored`.
  */
 export async function anchorPitrOnCopy(d: PitrDeps, ctx: PitrCtx, cur: DbPostPitr): Promise<DbPostPitr> {
   if (cur.anchored) return cur;
@@ -110,6 +111,5 @@ export async function anchorPitrOnCopy(d: PitrDeps, ctx: PitrCtx, cur: DbPostPit
       }
     }
   }
-  if (hadSchedule) await d.backups.setBaseBackupSchedule(ctx.actor, ctx.srcId, { enabled: false }).catch(() => undefined);
   return out;
 }

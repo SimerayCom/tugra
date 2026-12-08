@@ -19,18 +19,32 @@ const ROLE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/;
 const psql = (db: DbSpec, args: string, stdin = false): string =>
   `docker exec${stdin ? " -i" : ""} -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} psql -X -q -At -U ${shq(db.credentials.username)} ${args}`;
 
-/** The role names of a cluster (the built-in `pg_*` roles are left out), one `TUGRA_ROLE <name>` line each. */
+/**
+ * The role names of a cluster (the built-in `pg_*` roles are left out), one `TUGRA_ROLE <hex name>` line each and `TUGRA_ROLES <n>` last. Names
+ * travel as hex, so a role named with spaces, quotes or a newline comes back exactly, and the count line tells a complete list from one the
+ * agent's output limit cut.
+ */
 export function roleListLines(db: DbSpec): string[] {
-  const q = `select 'TUGRA_ROLE ' || rolname from pg_roles where rolname !~ '^pg_' order by 1`;
+  const hex = `encode(convert_to(rolname::text, 'UTF8'), 'hex')`;
+  const q = `select 'TUGRA_ROLE ' || ${hex} from pg_roles where rolname !~ '^pg_' order by 1; select 'TUGRA_ROLES ' || count(*) from pg_roles where rolname !~ '^pg_';`;
   return [`${psql(db, `-v ON_ERROR_STOP=1 -d ${shq(db.credentials.database)} -c ${shq(q)}`)} || { echo "TUGRA_UNREADABLE" >&2; exit 3; }`];
 }
 
-export function parseRoles(output: string): string[] {
-  return output
-    .split("\n")
-    .map((l) => l.trim().split(" "))
-    .filter((p) => p[0] === "TUGRA_ROLE" && p[1])
-    .map((p) => p[1]);
+/** The role names of a complete answer; null for one that is cut off, malformed or whose count does not match. */
+export function parseRoles(output: string): string[] | null {
+  if (output.includes("…(truncated)")) return null;
+  const names: string[] = [];
+  let count: number | null = null;
+  for (const raw of output.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("TUGRA_ROLE")) continue;
+    const r = /^TUGRA_ROLE ((?:[0-9a-f]{2})+)$/.exec(line);
+    const c = /^TUGRA_ROLES (\d+)$/.exec(line);
+    if (r) names.push(Buffer.from(r[1], "hex").toString("utf8"));
+    else if (c) count = Number(c[1]);
+    else return null;
+  }
+  return count === names.length ? names : null;
 }
 
 /**
@@ -59,10 +73,13 @@ export function applyGlobalsLines(copy: DbSpec, storageDbId: string, filename: s
   const decode = `${source}${dest.encryption.enabled ? ` | ${GPG_DECRYPT}` : ""} | gunzip`;
   // the login's own CREATE / ALTER ROLE lines (any quoting), nothing else
   const drop = ROLE_NAME.test(login) ? `grep -v -E ${shq(`^(CREATE|ALTER) ROLE "?${login.replace(/[.\-]/g, "\\$&")}"?( |;)`)}` : `cat`;
+  // the replay session keeps its statements out of the server log: `ALTER ROLE … PASSWORD '<verifier>'` would otherwise be logged by a cluster
+  // that sets log_statement, and again, in full, by the error log of a statement that fails
+  const quiet = `printf 'set log_statement = none;\\nset log_min_duration_statement = -1;\\nset log_min_error_statement = panic;\\nset log_statement_stats = off;\\nset pg_stat_statements.track = none;\\n'`;
   lines.push(
     `${exists} || { echo "TUGRA_GLOBALS none"; exit 0; }`,
-    // what fails for another reason than "already exists" is counted (a tablespace line, a grant to a role that is not there); the text is never kept
-    `__err=$(set +e; ${decode} | ${drop} | ${psql(copy, `-v ON_ERROR_STOP=0 -d postgres -f -`, true)} 2>&1 >/dev/null | grep 'ERROR:' | grep -vc 'already exists' || true)`,
+    // what fails for another reason than "already exists" is counted, one per error block (a name with a newline makes a two-line message); the text is never kept
+    `__err=$(set +e; { ${quiet}; ${decode} | ${drop}; } | ${psql(copy, `-v ON_ERROR_STOP=0 -d postgres -f -`, true)} 2>&1 >/dev/null | awk '/ERROR:/ { if (open && !ok) n++; open = 1; ok = 0 } /already exists/ { ok = 1 } END { if (open && !ok) n++; print n + 0 }' || true)`,
     `echo "TUGRA_GLOBALS errors=\${__err:-0}"`,
   );
   return lines;
