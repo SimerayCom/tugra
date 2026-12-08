@@ -246,15 +246,24 @@ export interface StallWatchOpts {
  */
 export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_POLL_SEC, opts: StallWatchOpts = {}): string[] {
   const f = shq(file);
-  const kill = (why: string) => `echo "TUGRA_STALLED: ${why}" >&2; for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c"; done; exit 0`;
+  const kill = (why: string) => `__stop ${shq(why)}`;
   const checks = opts.restore?.checks ?? XFER_DEAD_CHECKS;
   const alive = opts.restore?.alive ? `${opts.restore.alive}` : "false";
   return [
     `if dd if=/dev/null of=/dev/null status=progress 2>/dev/null; then TUGRA_XFER="dd bs=64k status=progress"; else TUGRA_XFER=cat; fi; export TUGRA_XFER`,
     `: > ${f}`,
     `if [ "$TUGRA_XFER" != cat ]; then`,
+    // the watcher needs pgrep and ps (procps): without them it can neither see the byte counter nor find anything to stop, and a watcher that cannot
+    // see would let a stuck run go on while looking as if it were watched. Say so and stop before anything starts.
+    `  command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1 || { echo "TUGRA: pgrep and ps (procps) are not installed on this host, so the transfer watcher cannot run; upgrade the agent image" >&2; exit 6; }`,
+    // A watcher that gives up on a run must make the SCRIPT end non-zero, whatever it can or cannot stop: the hub judges a run by the script's own exit
+    // code. USR2 makes the script exit 124 as soon as its foreground command returns; the children are stopped (TERM, then KILL); and a script that
+    // is still there ten seconds later is killed outright (137).
+    `  trap 'exit 124' USR2`,
     `  ( set +e +o pipefail`,
-    `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c"; done; kill -TERM "$1" 2>/dev/null; }`,
+    `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c"; done; kill -"\${2:-TERM}" "$1" 2>/dev/null; }`,
+    `    __kids() { for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c" "$1"; done; }`,
+    `    __stop() { echo "TUGRA_STALLED: $1" >&2; kill -USR2 $$ 2>/dev/null; __kids TERM; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; __kids KILL; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; kill -KILL $$ 2>/dev/null; exit 0; }`,
     // a transfer is judged only while one is running: a restore goes quiet after its last byte (pg_restore builds the indexes, minutes to hours
     // on a big table) and between the databases of a cluster, and that is not a stall. `dd` is the byte-counting stage.
     `    __dd() { pgrep -P "$1" -x dd >/dev/null 2>&1 && return 0; for __c in $(pgrep -P "$1" 2>/dev/null); do __dd "$__c" && return 0; done; return 1; }`,

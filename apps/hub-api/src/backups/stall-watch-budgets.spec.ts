@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { XFER_DEAD_CHECKS, XFER_FIRST_BYTE_SEC, XFER_STALL_SEC, XFER_TAIL_SEC, buildBackupScript, buildDumpUploadScript, buildRestoreScript, stallWatchLines, type StallWatchOpts } from "./backup-script";
@@ -122,6 +122,43 @@ describe("the stall watcher's phase budgets", () => {
     it("a Postgres backup's cluster restore script and its dump script share the same watcher shape", () => {
       const pg = { id: "db1", engine: "POSTGRES", image: "postgres:16", port: 5432, credentials: { username: "tugra", password: "pw", database: "app" } } as never;
       expect(buildBackupScript(pg, "f.dump.gz", LOCAL_DEST)).toContain("TUGRA_STALLED");
+    });
+  });
+
+  describe("a watcher that cannot see, and a watcher that gives up", () => {
+    const which = (n: string) => spawnSync("which", [n], { encoding: "utf8" }).stdout.trim();
+    const scriptOf = (body: string[], opts: StallWatchOpts) => {
+      const file = join(dir, "x.progress");
+      return [...stallWatchLines(file, 900, 1, opts), "set -e", "set -o pipefail", ...body, "echo DONE"].join("\n");
+    };
+
+    it("without pgrep/ps (procps) the script stops before it starts anything, and says what is missing", () => {
+      // a PATH that holds the tools a script needs up to that point, and no pgrep, no ps
+      for (const n of ["dd", "sleep", "cat", "tr", "grep", "tail", "wc", "sed", "head", "rm"]) symlinkSync(which(n), join(dir, "bin", n));
+      const r = spawnSync(which("bash"), ["-s"], { input: scriptOf([`touch ${dir}/started`], { firstByteSec: 60 }), encoding: "utf8", timeout: 30_000, env: { PATH: join(dir, "bin") } });
+      expect(r.status).toBe(6);
+      expect(r.stderr).toContain("pgrep and ps (procps) are not installed");
+      expect(r.stdout).not.toContain("DONE");
+      expect(existsSync(join(dir, "started"))).toBe(false);
+    });
+
+    it("a watchdog that gives up ends the script non-zero even when it cannot find a single process to stop", () => {
+      // a pgrep that sees nothing: no children to stop, no counter to find
+      writeFileSync(join(dir, "bin", "pgrep"), "#!/bin/bash\nexit 1\n");
+      chmodSync(join(dir, "bin", "pgrep"), 0o755);
+      const t0 = Date.now();
+      const r = spawnSync("bash", ["-s"], { input: scriptOf([`sleep 18`], { firstByteSec: 3 }), encoding: "utf8", timeout: 60_000, env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` } });
+      expect(r.stderr).toContain("TUGRA_STALLED: no byte was moved within 3s of the start");
+      expect(r.stdout).not.toContain("DONE"); // the run did not go on as if nothing happened
+      expect(r.status ?? 137).not.toBe(0);
+      expect((Date.now() - t0) / 1000).toBeLessThan(40);
+    });
+
+    it("…and a watchdog that can stop the children ends the script with 124, not 0", () => {
+      const r = spawnSync("bash", ["-s"], { input: scriptOf([`sleep 40`], { firstByteSec: 3 }), encoding: "utf8", timeout: 60_000 });
+      expect(r.stderr).toContain("TUGRA_STALLED");
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain("DONE");
     });
   });
 });
