@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -239,4 +240,59 @@ func processGone(pid int) bool {
 	s := string(b)
 	i := strings.LastIndex(s, ")")
 	return i >= 0 && len(s) > i+2 && s[i+2] == 'Z'
+}
+
+// The process group is signalled only while its leader is unreaped: after Wait the numeric ID is free for an unrelated group.
+// Sessions that end by themselves and sessions closed concurrently must never see a group signal after Wait returned.
+func TestGroupSignalNeverFollowsTheLeadersReaping(t *testing.T) {
+	var late, signals atomic.Int32
+	old := killGroup
+	killGroup = func(s *Session, pgid int) {
+		signals.Add(1)
+		if s.waited.Load() {
+			late.Add(1)
+		}
+		old(s, pgid)
+	}
+	t.Cleanup(func() { killGroup = old })
+
+	const n = 24
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		exited := make(chan struct{})
+		var once sync.Once
+		s, err := Start("", 80, 24, func([]byte) {}, func(int) { once.Do(func() { close(exited) }) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sid, err := syscall.Getsid(s.cmd.Process.Pid); err != nil || sid != s.cmd.Process.Pid {
+			t.Fatalf("the shell is not its own session leader (sid=%d err=%v)", sid, err)
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			switch i % 3 {
+			case 0: // the shell ends by itself
+				_ = s.Input([]byte("exit\n"))
+			case 1: // closed from outside while running
+				s.Close()
+			default: // both at once
+				_ = s.Input([]byte("exit\n"))
+				s.Close()
+			}
+			select {
+			case <-exited:
+			case <-time.After(5 * time.Second):
+				t.Errorf("session %d never reported its exit", i)
+			}
+			s.Close() // closing again after the exit must stay harmless and signal nothing
+		}(i)
+	}
+	wg.Wait()
+	if late.Load() != 0 {
+		t.Fatalf("%d of %d group signals were sent after the leader had been reaped (PID reuse hazard)", late.Load(), signals.Load())
+	}
+	if signals.Load() == 0 {
+		t.Fatal("no group signal was observed at all: the test proves nothing")
+	}
 }

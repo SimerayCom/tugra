@@ -67,8 +67,13 @@ type Session struct {
 	cmd        *exec.Cmd
 	closeOnce  sync.Once
 	reapOnce   sync.Once
-	exitCode   int
-	helper     string // host-shell helper container to remove on Close ("" = none)
+	// sigMu owns the right to signal the shell's process group: nobody may signal it once the leader has been reaped, because
+	// its numeric ID is then free to be reused by an unrelated group.
+	sigMu    sync.Mutex
+	reaped   bool
+	waited   atomic.Bool // set the moment cmd.Wait has returned (tests assert no signal follows it)
+	exitCode int
+	helper   string // host-shell helper container to remove on Close ("" = none)
 }
 
 // Start launches a shell on a PTY. target=="" runs a host shell; otherwise it
@@ -99,8 +104,17 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 	if err != nil {
 		return nil, err
 	}
+	// Reads and writes on the master must be cancellable (see pollable). If that cannot be set up there is no safe fallback:
+	// stop the child and give the master back instead of starting a session that could pin its goroutines for good.
+	cancellable, err := pollable(ptmx)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = ptmx.Close()
+		return nil, fmt.Errorf("terminal: cannot make the PTY cancellable: %w", err)
+	}
 
-	s := &Session{ptmx: pollable(ptmx), cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{}), outputDone: make(chan struct{})}
+	s := &Session{ptmx: cancellable, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{}), outputDone: make(chan struct{})}
 	go s.inputLoop()
 	go func() {
 		defer close(s.outputDone)
@@ -195,12 +209,10 @@ func (s *Session) Close() { s.teardown() }
 func (s *Session) teardown() {
 	s.closeOnce.Do(func() {
 		close(s.closed)
+		// The shell is a session leader (pty.Start sets Setsid): signal its whole process group, so what it started in that
+		// group goes too, then the shell itself.
+		s.signalGroup()
 		if p := s.cmd.Process; p != nil {
-			// The shell is a session leader (pty.Start): signal its whole process group, so what it started in that group
-			// goes too, then the shell itself.
-			if p.Pid > 0 {
-				_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
-			}
 			_ = p.Kill()
 		}
 		// A descendant may still hold the slave open (a background job that ignores the hangup): wake any read or write
@@ -218,10 +230,32 @@ func (s *Session) teardown() {
 	})
 }
 
-// reap waits for the process exactly once and caches its exit code.
+// killGroup signals a process group. A variable so a test can observe WHEN signals are sent.
+var killGroup = func(s *Session, pgid int) { _ = syscall.Kill(-pgid, syscall.SIGKILL) }
+
+// signalGroup kills the shell's process group — only while the leader has not been reaped. The group ID is the leader's
+// PID, which stays reserved until Wait reaps it; afterwards it may belong to an unrelated group, and a signal would hit that.
+func (s *Session) signalGroup() {
+	s.sigMu.Lock()
+	defer s.sigMu.Unlock()
+	if s.reaped {
+		return
+	}
+	if p := s.cmd.Process; p != nil && p.Pid > 0 {
+		killGroup(s, p.Pid)
+	}
+}
+
+// reap waits for the process exactly once and caches its exit code. The group is signalled FIRST, while the leader is still
+// unreaped, and from the moment it is marked reaped no teardown signals anything again.
 func (s *Session) reap() int {
 	s.reapOnce.Do(func() {
+		s.signalGroup()
+		s.sigMu.Lock()
+		s.reaped = true
+		s.sigMu.Unlock()
 		err := s.cmd.Wait()
+		s.waited.Store(true)
 		if err == nil {
 			s.exitCode = 0
 		} else if ee, ok := err.(*exec.ExitError); ok {
@@ -242,25 +276,24 @@ func clampSize(v, fallback int) uint16 {
 
 // pollable returns the PTY master registered with the runtime poller, so a read or write blocked on it can be cancelled
 // (SetDeadline) and Close wakes it. The pty library calls Fd() while opening, which leaves the master in blocking mode, where
-// neither works: a descendant that keeps the slave open would then pin the goroutines for good.
-func pollable(f *os.File) *os.File {
-	fd, err := syscall.Dup(int(f.Fd()))
+// neither works: a descendant that keeps the slave open would then pin the goroutines for good. There is no blocking
+// fallback: any step that fails is an error, and f is left for the caller to close.
+func pollable(f *os.File) (*os.File, error) {
+	fd, err := dupCloexec(int(f.Fd()))
 	if err != nil {
-		return f
+		return nil, err
 	}
-	syscall.CloseOnExec(fd)
 	if err := syscall.SetNonblock(fd, true); err != nil {
 		_ = syscall.Close(fd)
-		return f
+		return nil, err
 	}
 	nf := os.NewFile(uintptr(fd), f.Name())
-	if err := nf.SetDeadline(time.Time{}); err != nil { // not registered with the poller on this platform: stay blocking
-		_ = syscall.SetNonblock(fd, false)
+	if err := nf.SetDeadline(time.Time{}); err != nil { // the poller refused the descriptor
 		_ = nf.Close()
-		return f
+		return nil, err
 	}
 	_ = f.Close()
-	return nf
+	return nf, nil
 }
 
 // setWinsize is pty.Setsize without f.Fd(), which would put the poller-registered master back into blocking mode.
