@@ -107,7 +107,7 @@ describe("the restart helper's trace (why a recreate did not happen)", () => {
   it("a failing pull carries a FIXED class, never raw text (a stray detail= line is ignored); the first error wins", () => {
     expect(parseRefreshOutput(4, "TUGRA_STEP diag=disk_full\nTUGRA_STEP error=pull-updater\n")).toMatchObject({ ok: false, error: "pull-updater", detail: "no space left on the disk" });
     expect(parseRefreshOutput(4, "TUGRA_STEP diag=unknown\nTUGRA_STEP error=pull-updater\n").detail).toBe("an error the hub does not recognise");
-    expect(parseRefreshOutput(4, "TUGRA_STEP error=version-mismatch:ghcr.io/x/y:0.1.0-beta.1\nTUGRA_STEP error=pull-updater\n").error).toMatch(/^version-mismatch/);
+    expect(parseRefreshOutput(4, "TUGRA_STEP error=version-mismatch\nTUGRA_STEP error=pull-updater\n").error).toBe("version-mismatch");
     const leaked = parseRefreshOutput(4, "TUGRA_STEP diag=unknown\nTUGRA_STEP detail=Error https://u:pw-1234567@r.example TOKEN=abcd1234 password: tiny\nTUGRA_STEP error=pull-updater\n");
     expect(JSON.stringify(leaked)).not.toMatch(/pw-1234567|abcd1234|tiny/);
   });
@@ -115,7 +115,7 @@ describe("the restart helper's trace (why a recreate did not happen)", () => {
   it("maps each refresh error to a machine reason", () => {
     expect(reasonOfRefresh({ error: "pull-updater" })).toBe("pull_failed");
     expect(reasonOfRefresh({ error: "pull-agent" })).toBe("pull_failed");
-    expect(reasonOfRefresh({ error: "version-mismatch:r:1" })).toBe("version_mismatch");
+    expect(reasonOfRefresh({ error: "version-mismatch" })).toBe("version_mismatch");
     expect(reasonOfRefresh({ error: "no-updater-container" })).toBe("no_updater_container");
     expect(reasonOfRefresh({ error: "no-checkout-path" })).toBe("no_checkout_path");
     expect(reasonOfRefresh({ error: "helper-start" })).toBe("helper_start_failed");
@@ -271,9 +271,10 @@ exit 0
     });
 
     it("a pulled image whose version label is another release aborts BEFORE anything is started", () => {
-      const { calls, res } = exec(basePlan, { SHIM_LABEL: "0.1.0-beta.18" });
+      const { calls, res, r } = exec(basePlan, { SHIM_LABEL: "0.1.0-beta.18" });
       expect(res.ok).toBe(false);
-      expect(res.error).toMatch(/version-mismatch/);
+      expect(res.error).toBe("version-mismatch");
+      expect(r.stdout).not.toMatch(/0\.1\.0-beta\.18|ghcr\.io/); // the label text never leaves the script
       expect(calls.some((c) => c.startsWith("docker run"))).toBe(false);
       expect(calls.some((c) => c.startsWith("docker tag "))).toBe(false);
     });

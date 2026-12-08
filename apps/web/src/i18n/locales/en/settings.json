@@ -195,6 +195,7 @@
   "updateInProgress": "An update is already in progress.",
   "updateUnconfigured": "Automatic updates aren't configured on this instance.",
   "updateNotifyOnly": "This is a minor/major release — review the changelog, then use your installer to upgrade.",
+  "updateUpdaterNotReady": "The update helper has not confirmed it can take the host lock yet, so no update was started. Refresh the update helper first; it announces itself within a minute.",
   "updateNeedsIntermediate": "This release can't be skipped to directly — upgrade to an intermediate version first.",
   "noticeInfo": "Notice",
   "noticeWarning": "Warning",

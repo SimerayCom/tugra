@@ -127,6 +127,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return Number(r) === 1;
   }
 
+  /** The server's connection list (CLIENT LIST text). */
+  async clientList(): Promise<string> {
+    return String(await this.redis.client("LIST"));
+  }
+
   /** Seconds a key has left (-1 no expiry, -2 absent). */
   async ttl(key: string): Promise<number> {
     return this.redis.ttl(key);

@@ -302,7 +302,7 @@ export function buildRefreshScript(plan: RefreshPlan): string {
     `  if [ -n "$d" ]; then`,
     `    pout="$(docker pull "$repo@sha256:$d" 2>&1)" || { note "$pout"; return 1; }`,
     `    have="$(docker image inspect -f '{{index .Config.Labels "${VERSION_LABEL}"}}' "$repo@sha256:$d" 2>/dev/null | tr -d '[:space:]')"`,
-    `    [ "\${have#v}" = "\${VERSION#v}" ] || { echo "TUGRA_STEP error=version-mismatch:$repo:\${have:-none}"; return 1; }`,
+    `    [ "\${have#v}" = "\${VERSION#v}" ] || { echo "TUGRA_STEP error=version-mismatch"; return 1; }`, // a fixed code: the image's own label text never leaves the script
     `    id="$(docker image inspect -f '{{.Id}}' "$repo@sha256:$d" 2>/dev/null | tr -d '[:space:]')"`,
     `    [ -n "$id" ] && docker tag "$id" "$repo:$VERSION"`,
     `  else`,

@@ -119,7 +119,7 @@ export const ApplyUpdateInputSchema = z.object({ force: z.boolean().optional() }
 export type ApplyUpdateInput = z.infer<typeof ApplyUpdateInputSchema>;
 
 export const UpdateApplyResultSchema = z.object({
-  status: z.enum(["started", "up-to-date", "in-progress", "unconfigured", "error", "notify-only", "needs-intermediate", "held"]),
+  status: z.enum(["started", "up-to-date", "in-progress", "unconfigured", "error", "notify-only", "needs-intermediate", "held", "updater-not-ready"]),
   targetVersion: z.string().nullable(),
   /** `held`: the work that is in flight (the manual route answers 409 `migration-active` with it). */
   inFlight: z.array(InFlightItemSchema).optional(),

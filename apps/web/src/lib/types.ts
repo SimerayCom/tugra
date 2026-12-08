@@ -391,7 +391,7 @@ export interface InstanceUpdaterRefreshResult {
 
 /** Result of POST /instance/update (starting the updater). `started` = queued for the sidecar. */
 export interface InstanceUpdateApply {
-  status: "started" | "up-to-date" | "in-progress" | "unconfigured" | "error" | "notify-only" | "needs-intermediate" | "held";
+  status: "started" | "up-to-date" | "in-progress" | "unconfigured" | "error" | "notify-only" | "needs-intermediate" | "held" | "updater-not-ready";
   targetVersion: string | null;
   /** `started` with force: the work that was updated through. */
   overridden?: InFlightItem[];

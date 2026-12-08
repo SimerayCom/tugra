@@ -61,6 +61,12 @@ describe("update helper refresh strings", () => {
     for (const c of codes) expect(card, c).toContain(`"${c}"`);
   });
 
+  it("every apply status the hub can answer maps to a sentence (the new `updater-not-ready` included)", () => {
+    const hook = readFileSync(path.resolve(__dirname, "../hooks/useUpdateStream.ts"), "utf8");
+    expect(hook).toContain('"updater-not-ready": "settings.updateUpdaterNotReady"');
+    expect(typeof dict["updateUpdaterNotReady"]).toBe("string");
+  });
+
   it("the card's own keys exist, the failure copy no longer sends the owner to install.sh, and nothing shows a percentage", () => {
     for (const k of ["updaterRefreshBtn", "updaterStepPreparing", "updaterStepRestarting", "updaterAttemptsRetry", "updaterAttemptsGaveUp", "updaterDetail", "updaterFailed"]) expect(typeof dict[k], k).toBe("string");
     expect(JSON.stringify(Object.entries(dict).filter(([k]) => k.startsWith("updater")))).not.toContain("install.sh");

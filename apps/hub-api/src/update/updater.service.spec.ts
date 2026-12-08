@@ -9,7 +9,8 @@ function redisStub(lockAcquired = true) {
   const set = jest.fn().mockResolvedValue(undefined);
   const firstInWindow = jest.fn().mockResolvedValue(lockAcquired);
   const acquireLease = firstInWindow;
-  const get = jest.fn().mockResolvedValue(null);
+  // a watcher that validated the host lock announces itself under this key
+  const get = jest.fn(async (k: string): Promise<string | null> => (k === "instance:update:watcher" ? '{"lock":true}' : null));
   const svc = { firstInWindow, acquireLease, set, get, client: { lpush } } as unknown as RedisService;
   return { svc, lpush, set, firstInWindow: acquireLease, get };
 }
@@ -31,6 +32,23 @@ beforeEach(() => {
 afterEach(() => {
   if (savedVersion === undefined) delete process.env.TUGRA_VERSION;
   else process.env.TUGRA_VERSION = savedVersion;
+});
+
+describe("UpdaterService.requestUpdate: admission only for a lock-capable watcher", () => {
+  const ok: LatestEntryResult = { status: "ok", channel: "stable", entry: { version: "1.2.4" } };
+  it("nothing is queued (and no lease taken) while no watcher has confirmed it can take the host lock; the answer says so", async () => {
+    const r = redisStub();
+    r.get.mockImplementation(async () => null); // no announcement: an older updater, or one whose flock does not work
+    const svc = new UpdaterService(r.svc, updateStub(ok), noWork);
+    expect(await svc.requestUpdate({ actor: "u1", auto: false })).toEqual({ status: "updater-not-ready", targetVersion: "1.2.4" });
+    expect(r.lpush).not.toHaveBeenCalled();
+    expect(r.firstInWindow).not.toHaveBeenCalled();
+  });
+  it("it queues once the watcher announces itself", async () => {
+    const r = redisStub();
+    const svc = new UpdaterService(r.svc, updateStub(ok), noWork);
+    expect((await svc.requestUpdate({ actor: "u1", auto: false })).status).toBe("started");
+  });
 });
 
 describe("UpdaterService.requestUpdate", () => {

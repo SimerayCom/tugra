@@ -17,6 +17,8 @@ export const UPDATE_STATUS_KEY = "instance:update:status";
 const LOCK_KEY = UPDATE_LOCK_KEY;
 const STATUS_KEY = UPDATE_STATUS_KEY;
 export const UPDATE_QUEUE_KEY = "instance:update:queue";
+/** Written by a watcher that has VALIDATED the host stack lock here (scripts/update.sh announce_watcher); expires on its own. An update is queued only while it is present. */
+export const UPDATE_WATCHER_KEY = "instance:update:watcher";
 const QUEUE_KEY = UPDATE_QUEUE_KEY;
 /** Written by the sidecar (no TTL) when .env names a release newer than the one the containers run; see HalfUpdateView. */
 export const UPDATE_HALF_STATE_KEY = "instance:update:half_state";
@@ -170,6 +172,10 @@ export class UpdaterService {
     // a forced update still never cuts a server's switch or a freeze in half: those are named, and the update waits for them
     const critical = running.filter((i) => i.critical === true);
     if (critical.length > 0) return { status: "held", targetVersion: latest, inFlight: critical };
+
+    // Nothing is queued for a watcher that has not confirmed it can take the host stack lock (an older updater, or one whose flock
+    // does not work): it would update unlocked. It is refreshed first (StackConvergeService) and announces itself when it is ready.
+    if (!(await this.redis.get(UPDATE_WATCHER_KEY))) return { status: "updater-not-ready", targetVersion: latest };
 
     // Take the lock LAST so a rejected request never leaves one behind. The TTL is a backstop if the sidecar dies.
     const lockToken = `update:${randomUUID()}`;

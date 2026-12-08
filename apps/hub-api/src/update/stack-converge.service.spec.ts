@@ -74,6 +74,15 @@ class FakeRedis {
     this.data.delete(k);
     return true;
   });
+  /** What CLIENT LIST says: by default an idle old watcher is parked in BLPOP on its queue. */
+  parked = true;
+  clientListFails = false;
+  queueLen = 0;
+  clientList = jest.fn(async () => {
+    if (this.clientListFails) throw new Error("CLIENT disabled");
+    return `id=1 addr=1.2.3.4:5 cmd=client flags=N\nid=2 addr=1.2.3.4:6 cmd=${this.parked ? "blpop" : "get"} flags=${this.parked ? "b" : "N"}\n`;
+  });
+  client = { llen: jest.fn(async () => this.queueLen) };
   ttl = jest.fn(async (k: string) => {
     const e = this.live(k);
     if (!e) return -2;
@@ -837,7 +846,7 @@ describe("a stopped or missing service never becomes `current` (item 3)", () => 
     at(VERIFY_WINDOW_MS + 5000 + BACKOFF_MS[0] + 1000);
     expect(await r.svc.reconcile()).toBe("scheduled");
     expect(r.refreshCommands()).toHaveLength(sent + 1);
-    expect(r.record()).toMatchObject({ phase: "restarting", services: ["tugra-updater"] });
+    expect(r.record()).toMatchObject({ phase: "restarting", services: expect.arrayContaining(["tugra-updater"]) });
     // the helper's compose up started it
     recreated(r.world);
     (r.prisma.server.findFirst as jest.Mock).mockResolvedValue({ id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] });
@@ -893,26 +902,35 @@ describe("the beta.89 transition: nothing is touched while the old updater may s
     expect(await done.svc.reconcile()).toBe("scheduled");
   });
 
-  it("a watcher that never announced lock-aware code (its job status is only minutes old) is waited for; one that announces it is not", async () => {
-    const fresh = JSON.stringify({ phase: "done", targetVersion: OWN, error: null });
-    const old = rig({ init: { [UPDATE_STATUS_KEY]: fresh } });
-    old.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 30_000; // written 30 s ago (the status keeps its 1 h TTL)
-    expect(await old.svc.reconcile()).toBe("waiting");
-    expect(old.refreshCommands()).toHaveLength(0);
-    expect(await old.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
-    // once that status is older than the quiet window, the old updater is considered idle
-    at(6 * 60_000);
-    old.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 6 * 60_000;
-    expect(await old.svc.reconcile()).toBe("scheduled");
-    // a lock-aware watcher announces itself: no waiting at all
-    const aware = rig({ init: { [UPDATE_STATUS_KEY]: fresh, [WATCHER_KEY]: '{"lock":true}' } });
-    aware.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 30_000;
+  it("a watcher that never announced the lock is waited for until it is PROVEN idle: parked in BLPOP on an empty queue (status age proves nothing)", async () => {
+    // a job that ended long ago does not make a busy watcher idle: no parked BLPOP means it is working
+    const busy = rig({ init: { [UPDATE_STATUS_KEY]: JSON.stringify({ phase: "done", targetVersion: OWN, error: null }) } });
+    busy.redis.parked = false;
+    busy.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 10_000; // an hour old
+    expect(await busy.svc.reconcile()).toBe("waiting");
+    expect(busy.refreshCommands()).toHaveLength(0);
+    expect(await busy.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
+    // a job that finished seconds ago but whose watcher is parked again IS idle
+    const idle = rig({ init: { [UPDATE_STATUS_KEY]: JSON.stringify({ phase: "done", targetVersion: OWN, error: null }) } });
+    idle.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 5_000;
+    expect(await idle.svc.reconcile()).toBe("scheduled");
+    // parked but something is queued, or Redis will not say: not proven
+    const queued = rig();
+    queued.redis.queueLen = 1;
+    expect(await queued.svc.reconcile()).toBe("waiting");
+    const unknown = rig();
+    unknown.redis.clientListFails = true;
+    expect(await unknown.svc.reconcile()).toBe("waiting");
+    // a lock-aware watcher announces itself: no evidence needed
+    const aware = rig({ init: { [WATCHER_KEY]: '{"lock":true}' } });
+    aware.redis.parked = false;
     expect(await aware.svc.reconcile()).toBe("scheduled");
   });
 
-  it("the owner's button is unavailable with the same reason while the old updater is finishing", async () => {
-    const r = rig({ init: { [UPDATE_STATUS_KEY]: JSON.stringify({ phase: "done", targetVersion: OWN, error: null }) } });
-    r.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 10_000;
+  it("the owner's refresh waits with the same reason while the old updater is not proven idle", async () => {
+    const r = rig();
+    r.redis.parked = false;
+    await r.svc.reconcile(); // learn that the helper lags (and why nothing starts)
     expect(await r.svc.refreshNow()).toBe("unavailable");
     expect(await r.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
     expect(r.refreshCommands()).toHaveLength(0);
@@ -1009,5 +1027,48 @@ describe("adoption after a Redis loss uses the helper's own labels (item 7)", ()
     expect(await other.svc.reconcile()).toBe("scheduled"); // a normal attempt: the foreign helper is not ours to adopt
     const bare = rig({ world: newWorld({ helperLines: `TUGRA_PROBE helper=${HID}:abcdef0123456789:running:0\n` }) });
     expect(await bare.svc.reconcile()).toBe("scheduled");
+  });
+});
+
+
+describe("round 3", () => {
+  it("a retry does NOT drop an unresolved agent when its digest is unavailable and the updater can be refreshed: the agent stays under verification", async () => {
+    // both lag; the manifest has no agent digest for this platform: only the updater can be refreshed now
+    const r = rig({ entry: { status: "ok", channel: "beta", entry: { version: OWN, imageDigests: { updater: U }, hostFilesDigest: H, agentSha256: { arm64: A_ARM } } }, world: newWorld({ refreshOut: "TUGRA_STEP container=" + HID + "\nTUGRA_STEP scheduled=tugra-updater\n" }) });
+    expect(await r.svc.reconcile()).toBe("scheduled");
+    expect(r.refreshCommands()[0]).not.toContain('pull_release "$AGENT_REPO"');
+    expect(r.record()).toMatchObject({ phase: "restarting", services: expect.arrayContaining(["tugra-updater", "agent"]) });
+    // the updater comes up on the release; the agent is still behind: NOT current
+    r.world.updater = { present: true, running: true, version: OWN };
+    at(VERIFY_AFTER_MS + 1000);
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.record()).not.toBeNull();
+    expect(await r.svc.view()).not.toMatchObject({ state: "current" });
+    // a later retry that still has no digest keeps it too
+    at(VERIFY_AFTER_MS + 1000 + BACKOFF_MS[0] + 5000);
+    await r.svc.reconcile();
+    expect(r.record()).toMatchObject({ services: expect.arrayContaining(["agent"]) });
+  });
+
+  it("Redis loss during a retry keeps the attempt budget: a durable row for this release with a COUNT but no phase is restored", async () => {
+    const r = rig();
+    r.world.db = { target: OWN, attempts: 3, phase: null, reason: null, nextAt: null, gen: 4 };
+    await r.svc.reconcile();
+    // the pass sees attempts=3 (not a fresh budget): its next failure is attempt 4
+    r.world.refreshExit = 4;
+    r.world.refreshOut = "TUGRA_STEP error=pull-updater\n";
+    r.redis.data.delete(CONVERGE_RECORD_KEY);
+    at(10 * 3600_000);
+    await r.svc.reconcile();
+    expect(r.record()).toMatchObject({ phase: "failed", attempts: 4 });
+    expect(r.world.db).toMatchObject({ attempts: 4, phase: "failed" });
+  });
+
+  it("a version-mismatch failure stores no image label text", async () => {
+    const r = rig({ world: newWorld({ refreshExit: 4, refreshOut: "TUGRA_STEP error=version-mismatch\n" }) });
+    await r.svc.reconcile();
+    expect(JSON.stringify([r.record(), await r.svc.view()])).toContain("version_mismatch");
+    expect((await r.svc.view()).detail).toBe("version-mismatch"); // the fixed code, never the image's label or repository
+    expect(r.record().detail).toBe("version-mismatch");
   });
 });

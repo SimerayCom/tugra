@@ -7,7 +7,7 @@ import { RedisService } from "../redis/redis.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { hubComposeProject } from "../hub-backup/hub-backup-script";
 import { UpdateService } from "./update.service";
-import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_STATUS_KEY, mapHalfState, mapStatus } from "./updater.service";
+import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_QUEUE_KEY, UPDATE_STATUS_KEY, UPDATE_WATCHER_KEY, mapHalfState, mapStatus } from "./updater.service";
 import type { UpdaterView } from "./dto";
 import {
   buildProbeScript,
@@ -70,10 +70,7 @@ const INTERVAL_MS = 10 * 60_000;
 const VIEW_GRACE_MS = 60_000;
 const IN_FLIGHT_PHASES = new Set(["queued", "pulling", "recreating"]);
 /** An updater that announces it runs the lock-aware script writes this key (scripts/update.sh announce_watcher). */
-export const WATCHER_KEY = "instance:update:watcher";
-/** The status key is written with this TTL (updater.service); one younger than the window below means a job just ended. */
-const STATUS_TTL_S = 3600;
-const OLD_WATCHER_QUIET_S = 5 * 60;
+export const WATCHER_KEY = UPDATE_WATCHER_KEY;
 
 export type ConvergeOutcome =
   | "disabled"
@@ -400,10 +397,24 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     // prune, its own helper launch). Nothing is touched until that old updater is quiet; a lock-aware watcher needs no such wait.
     if (probe?.legacyHelper && ["running", "created", "restarting"].includes(probe.legacyHelper)) return "waiting_for_old_updater";
     if (!(await this.redis.get(WATCHER_KEY))) {
-      const left = await this.redis.ttl(UPDATE_STATUS_KEY).catch(() => -2);
-      if (left > STATUS_TTL_S - OLD_WATCHER_QUIET_S) return "waiting_for_old_updater";
+      // An updater that has not announced the host lock is an OLDER one. How long ago its last job ended proves nothing about whether it is
+      // idle now; the evidence is that it is parked in BLPOP on its queue (a blocked client of the queue in CLIENT LIST) with nothing
+      // queued - a busy watcher is not blocked there. Anything short of that, or a Redis that will not say, waits.
+      if (!(await this.oldWatcherIdle())) return "waiting_for_old_updater";
     }
     return null;
+  }
+
+  /** An older watcher is idle when it waits in BLPOP on the update queue and the queue is empty. */
+  private async oldWatcherIdle(): Promise<boolean> {
+    try {
+      const list = await this.redis.clientList();
+      const parked = list.split("\n").some((l) => /\bcmd=blpop\b/.test(l) && /\bflags=\w*b/.test(l));
+      if (!parked) return false;
+      return (await this.redis.client.llen(UPDATE_QUEUE_KEY)) === 0;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -547,7 +558,9 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         // The host files are applied for a lagging updater only: that is the install whose checkout predates them.
         hostFilesDigest: refreshUpdater ? entry?.hostFilesDigest : undefined,
       };
-      rec = { ...rec, services: plannedServices(refresh) };
+      // The record keeps EVERY unresolved target, not only the ones this attempt can refresh: an agent that lags but has no signed digest
+      // for this platform (while the updater can be refreshed) stays under verification, so the retry cannot drop it and call the stack current.
+      rec = { ...rec, services: [...new Set([...forced, ...plannedServices(decision), ...plannedServices(refresh)])] };
       let res;
       try {
         const r = await this.agentWs.sendCommand(local.id, buildRefreshScript(refresh), "deploy", REFRESH_TIMEOUT_MS);
@@ -571,7 +584,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
       scheduled = true;
       // The helper is running and holds the host lock now: the update lease stays until a probe has given its verdict.
       await this.redis.renewLease(UPDATE_LOCK_KEY, leaseTok, HELPER_LEASE_S).catch(() => undefined);
-      rec = markRestarting(rec, Date.now(), res.hostFiles === "failed" ? `the release's compose and scripts were not applied${res.hostFilesDetail ? `: ${res.hostFilesDetail}` : ""}` : null, { containerId: res.container, services: res.scheduled });
+      rec = markRestarting(rec, Date.now(), res.hostFiles === "failed" ? `the release's compose and scripts were not applied${res.hostFilesDetail ? `: ${res.hostFilesDetail}` : ""}` : null, { containerId: res.container, services: rec.services });
       await this.writeRecord(rec);
       this.logger.log(`refreshing ${plannedServices(refresh).join(" + ")} to ${own} through the local agent${res.hostFiles ? ` (host files: ${res.hostFiles})` : ""}`);
       await this.audit.log({
@@ -706,9 +719,12 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     const dur = row && row.target === own ? row : null;
     let mine = rec && rec.target === own ? rec : null;
     if (mine && dur) mine = { ...mine, attempts: dur.attempts };
-    if (!mine && !rec && dur && (dur.phase === "failed" || dur.phase === "gave_up")) {
+    // Redis lost the record: the durable row restores the BUDGET for any row of this release - a terminal failure as such, and a row that
+    // only has a count (a retry was under way and cleared the phase) as an idle record that still carries its attempts.
+    if (!mine && !rec && dur && (dur.attempts > 0 || dur.phase === "failed" || dur.phase === "gave_up")) {
       const reason = (CONVERGE_REASONS as readonly string[]).includes(dur.reason ?? "") ? (dur.reason as ConvergeReason) : null;
-      mine = { ...freshRecord(own, Date.now(), false), startedAt: null, attempts: dur.attempts, phase: dur.phase as ConvergePhase, reason, nextAttemptAt: dur.nextAt ? dur.nextAt.toISOString() : null };
+      const terminal = dur.phase === "failed" || dur.phase === "gave_up";
+      mine = { ...freshRecord(own, Date.now(), false), startedAt: null, attempts: dur.attempts, phase: terminal ? (dur.phase as ConvergePhase) : "idle", reason: terminal ? reason : null, nextAttemptAt: terminal && dur.nextAt ? dur.nextAt.toISOString() : null };
     }
     this.rowKey = row ? this.durableKey(row.phase === "failed" || row.phase === "gave_up" ? "durable" : row.attempts > 0 ? "budget" : "none", row) : "";
     return { rec: mine, raw, gen };
