@@ -20,7 +20,12 @@ import { composeEnv } from "./compose-env";
 
 // A lifecycle command carries the hub's explicit dotenv (falling back to /dev/null for an app deployed before it was always written).
 const ENVF_PRE = 'TUGRA_ENVF=/etc/tugra/compose/abc/.env; [ -f "$TUGRA_ENVF" ] || TUGRA_ENVF=/dev/null';
-const op = (sub: string): string => `${ENVF_PRE}\n${composeEnv()}docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml --env-file "$TUGRA_ENVF" ${sub}`;
+const opCmd = (sub: string): string => `${composeEnv()}docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml --env-file "$TUGRA_ENVF" ${sub}`;
+// A file-driven lifecycle command runs ONLY against a validated artifact (marker = the file's sha256); otherwise it acts on the
+// stack's Docker objects by their Compose labels. Both branches are in every lifecycle script.
+const GATE = `if [ -f '/etc/tugra/compose/abc/.validated' ] && [ -f '/etc/tugra/compose/abc/docker-compose.yml' ] && [ "$(sha256sum '/etc/tugra/compose/abc/docker-compose.yml' 2>/dev/null | cut -d' ' -f1)" = "$(cat '/etc/tugra/compose/abc/.validated' 2>/dev/null)" ]; then`;
+const LABELS = "docker ps -aq --filter label=com.docker.compose.project=tugra_abc --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc'";
+const op = (sub: string): string => `${ENVF_PRE}\n${GATE}\n  ${opCmd(sub)}`;
 
 const base: AppSpec = {
   id: "abc",
@@ -40,11 +45,11 @@ describe("compose-script", () => {
   it("writes the compose file and brings the stack up under a project", () => {
     const s = buildComposeUpScript(base);
     expect(s).toContain("mkdir -p /etc/tugra/compose/abc");
-    expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.yml");
-    expect(s).toContain("docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans");
-    expect(s).toContain("docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml --env-file /etc/tugra/compose/abc/.env ps");
+    expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.next.yml"); // written beside the active artifact, published only after the deploy succeeded
+    expect(s).toContain("docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans");
+    expect(s).toContain("docker compose -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env ps");
     // the base64 decodes back to the compose YAML
-    const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.yml/);
+    const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.next\.yml/);
     expect(m).toBeTruthy();
     // the agent is sent the hub-resolved EFFECTIVE model of the tenant compose (same content, nothing left to interpolate)
     expect(parseYaml(Buffer.from(m![1], "base64").toString())).toEqual(parseYaml(base.composeFile as string));
@@ -78,7 +83,7 @@ describe("compose-script", () => {
     // override file is written and layered with a second -f, before the user file's -f
     expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.tugra.yml");
     expect(s).toContain(
-      "docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans",
+      "docker compose --progress plain -p tugra_abc -f /etc/tugra/compose/abc/docker-compose.next.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans",
     );
     // the override YAML targets the web service with the proxy network + Traefik labels
     const m = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.tugra\.yml/);
@@ -205,8 +210,7 @@ describe("compose-script", () => {
   });
 
   it("stop uses compose stop; down removes volumes + the dir", () => {
-    expect(buildComposeStopScript(base)).toBe(
-      op("stop"),
+    expect(buildComposeStopScript(base)).toContain(op("stop"),
     );
     const down = buildComposeDownScript(base, { volumes: true });
     expect(down).toContain("down -v");
@@ -218,11 +222,9 @@ describe("compose-script", () => {
   });
 
   it("start/restart manage the whole compose stack", () => {
-    expect(buildComposeStartScript(base)).toBe(
-      op("start"),
+    expect(buildComposeStartScript(base)).toContain(op("start"),
     );
-    expect(buildComposeRestartScript(base)).toBe(
-      op("restart"),
+    expect(buildComposeRestartScript(base)).toContain(op("restart"),
     );
   });
 
@@ -241,8 +243,7 @@ describe("compose-script", () => {
   });
 
   it("buildLogsScript: compose stack vs single container, with tail clamp", () => {
-    expect(buildLogsScript(base, 50)).toBe(
-      op("logs --no-color --tail 50 2>&1"),
+    expect(buildLogsScript(base, 50)).toContain(op("logs --no-color --tail 50 2>&1"),
     );
     const img: AppSpec = { ...base, source: "IMAGE", composeFile: undefined };
     expect(buildLogsScript(img, 50)).toBe("docker logs --tail 50 tugra_abc 2>&1");
@@ -377,17 +378,22 @@ describe("lifecycle ops target the right compose file (pasted vs git)", () => {
   });
 
   it("a git-compose app targets the clone path + removes the git working dir on down", () => {
-    expect(buildComposeStopScript(git)).toContain('-f "$TUGRA_CF" --env-file "$TUGRA_ENVF" stop');
-    expect(buildComposeStartScript(git)).toContain('-f "$TUGRA_CF" --env-file "$TUGRA_ENVF" start');
-    expect(buildComposeRestartScript(git)).toContain('-f "$TUGRA_CF" --env-file "$TUGRA_ENVF" restart');
-    expect(buildLogsScript(git)).toContain('-f "$TUGRA_CF" --env-file "$TUGRA_ENVF" logs');
-    expect(buildComposeDownScript(git)).toContain('-f "$TUGRA_CF" --env-file "$TUGRA_ENVF" down');
+    expect(buildComposeStopScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" stop');
+    expect(buildComposeStartScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" start');
+    expect(buildComposeRestartScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" restart');
+    expect(buildLogsScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" logs');
+    expect(buildComposeDownScript(git)).toContain('-f /etc/tugra/compose-git/abc/rendered.yml --env-file "$TUGRA_ENVF" down');
     expect(buildComposeDownScript(git)).toContain("rm -rf /etc/tugra/compose-git/abc");
     // containers are still listed by project label (no compose file needed), unchanged for both
     expect(buildContainersScript(git)).toContain("label=com.docker.compose.project=tugra_abc");
     // a git stack runs and is managed from the hub-validated render in the agent-owned dir, falling back to the source file
     // only for a stack deployed before that existed
-    expect(buildComposeStopScript(git)).toContain(`TUGRA_CF=/etc/tugra/compose-git/abc/rendered.yml; [ -f "$TUGRA_CF" ] || TUGRA_CF=/etc/tugra/compose-git/abc/src/deploy/stack.yaml`);
+    // ...and ONLY while the stored render still hashes to the marker the last validated deploy wrote; a stack without one
+    // (deployed before this existed) is acted on by its Compose labels, never by reading the repository's own file
+    const stop = buildComposeStopScript(git);
+    expect(stop).toContain("[ -f '/etc/tugra/compose-git/abc/.validated' ] && [ -f '/etc/tugra/compose-git/abc/rendered.yml' ]");
+    expect(stop).toContain("docker ps -aq --filter label=com.docker.compose.project=tugra_abc");
+    expect(stop).not.toContain("src/deploy/stack.yaml");
   });
 });
 
@@ -443,9 +449,9 @@ describe("compose-script — per-variable env flags", () => {
         down: buildComposeDownScript(app, { volumes: true }),
       };
       for (const [name, script] of Object.entries(scripts)) {
-        const composeLines = script.split("\n").filter((l) => l.includes("docker compose"));
+        const composeLines = script.split("\n").filter((l) => l.includes("docker compose")).map((l) => l.replace(/^ {2}/, ""));
         expect(composeLines.length).toBeGreaterThan(0);
-        for (const l of composeLines) expect(l.startsWith(composeEnv(prefix))).toBe(true);
+        for (const l of composeLines.filter((x) => /docker compose -p/.test(x))) expect(l.startsWith(composeEnv(prefix))).toBe(true);
         expect(script).toContain("TUGRA_ML_0=$(printf %s ");
         expect(script).not.toContain("RAWSECRET");
         expect(`${name}:${script.includes("pa$$word")}`).toBe(`${name}:false`);
@@ -460,18 +466,18 @@ describe("compose-script — per-variable env flags", () => {
 
   it("lifecycle scripts are byte-identical for an app without flags (and for flags that ride no shell)", () => {
     const plain: AppSpec = { ...base, env: { A: "1" } };
-    expect(buildComposeStopScript(plain)).toBe(op("stop"));
+    expect(buildComposeStopScript(plain)).toContain(op("stop"));
     expect(buildComposeStopScript({ ...plain, envMeta: {} })).toBe(buildComposeStopScript(plain));
     expect(buildComposeRestartScript({ ...plain, envMeta: { A: { buildTime: true } } })).toBe(buildComposeRestartScript(plain));
-    expect(buildLogsScript(plain, 50)).toBe(op("logs --no-color --tail 50 2>&1"));
+    expect(buildLogsScript(plain, 50)).toContain(op("logs --no-color --tail 50 2>&1"));
     expect(buildComposeDownScript(plain)).not.toContain("TUGRA_ML");
-    expect(buildComposeUpScript(plain)).toContain("-f /etc/tugra/compose/abc/docker-compose.yml --env-file /etc/tugra/compose/abc/.env ps");
+    expect(buildComposeUpScript(plain)).toContain("-f /etc/tugra/compose/abc/docker-compose.next.yml --env-file /etc/tugra/compose/abc/.env ps");
     expect(buildComposeUpScript(plain)).not.toContain("TUGRA_ML");
   });
 
   it("a lifecycle script never throws for an env that cannot be planned (stop / down must not depend on it)", () => {
     const broken: AppSpec = { ...base, env: { DOCKER_HOST: "x" }, envMeta: { DOCKER_HOST: { literal: true } } };
-    expect(buildComposeStopScript(broken)).toBe(op("stop"));
+    expect(buildComposeStopScript(broken)).toContain(op("stop"));
     expect(buildComposeDownScript(broken)).toContain("down");
   });
 

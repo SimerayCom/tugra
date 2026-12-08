@@ -153,7 +153,7 @@ describe("compose override default restart", () => {
   it("the up script writes + layers the override for a plain app (no domain, no mounts) whose template sets no restart", () => {
     const s = buildComposeUpScript(app(bare));
     expect(s).toContain("base64 -d > /etc/tugra/compose/abc/docker-compose.tugra.yml");
-    expect(s).toContain("-f /etc/tugra/compose/abc/docker-compose.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans");
+    expect(s).toContain("-f /etc/tugra/compose/abc/docker-compose.next.yml -f /etc/tugra/compose/abc/docker-compose.tugra.yml --env-file /etc/tugra/compose/abc/.env up -d --remove-orphans");
     expect(overrideOf(s)).toContain("restart: unless-stopped");
   });
 
@@ -179,7 +179,7 @@ describe("git-compose default restart (decided from the validated rendered stack
     const doc = parseYaml(overrideOf(s, "override.yml")) as { services: Record<string, { restart: string }> };
     expect(Object.keys(doc.services)).toEqual(["api", "web"]);
     expect(doc.services.api.restart).toBe("unless-stopped");
-    expect(s).toContain("-f '/etc/tugra/compose-git/abc/rendered.yml' -f /etc/tugra/compose-git/abc/override.yml --env-file /etc/tugra/compose-git/abc/.env up -d --build --force-recreate");
+    expect(s).toContain("-f '/etc/tugra/compose-git/abc/rendered.next.yml' -f /etc/tugra/compose-git/abc/override.yml --env-file /etc/tugra/compose-git/abc/.env up -d --build --force-recreate");
     expect(s).toContain("-f /etc/tugra/compose-git/abc/override.yml --env-file /etc/tugra/compose-git/abc/.env ps");
   });
 

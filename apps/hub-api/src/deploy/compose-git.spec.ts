@@ -89,9 +89,9 @@ describe("buildComposeGitUpScript", () => {
 
   it("brings the stack up building from the clone, recreating, removing orphans", () => {
     // `up` runs against the hub-validated render stored in the agent-owned dir, NOT the repository's own compose file
-    expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${E}/rendered.yml' --env-file ${E}/.env up -d --build --force-recreate --remove-orphans`);
-    expect(s).toContain(`printf '%s\\n' "$TUGRA_RENDERED" > '${E}/rendered.yml'`);
-    expect(s.indexOf("compose digest mismatch")).toBeLessThan(s.indexOf(`> '${E}/rendered.yml'`)); // stored only after the sha lock passed
+    expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${E}/rendered.next.yml' --env-file ${E}/.env up -d --build --force-recreate --remove-orphans`);
+    expect(s).toContain(`printf '%s\\n' "$TUGRA_RENDERED" > '${E}/rendered.next.yml'`);
+    expect(s.indexOf("compose digest mismatch")).toBeLessThan(s.indexOf(`> '${E}/rendered.next.yml'`)); // stored only after the sha lock passed
     expect(s).not.toContain(`docker compose --progress plain -p tugra_abc -f '${CLONE}/docker-compose.yml'`);
     expect(s).toContain("ps");
   });
@@ -193,9 +193,9 @@ describe("compose-git — per-variable env flags", () => {
     const up = buildComposeGitUpScript(flagged, "a".repeat(64));
     const ps = up.split("\n").filter((l) => l.includes(" ps") && l.includes("docker compose") && !l.includes("--progress"));
     expect(ps).toHaveLength(1);
-    expect(ps[0]).toBe(`${composeEnv('env PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" ')}docker compose -p tugra_abc -f '${E}/rendered.yml' --env-file ${E}/.env ps`);
+    expect(ps[0]).toBe(`${composeEnv('env PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" ')}docker compose -p tugra_abc -f '${E}/rendered.next.yml' --env-file ${E}/.env ps`);
     const plain = buildComposeGitUpScript({ ...base, env: { A: "1" } }, "a".repeat(64));
-    expect(plain).toContain(`docker compose -p tugra_abc -f '${E}/rendered.yml' --env-file ${E}/.env ps`);
+    expect(plain).toContain(`docker compose -p tugra_abc -f '${E}/rendered.next.yml' --env-file ${E}/.env ps`);
   });
 
   it("when every variable moved out of .env the git-compose .env is rewritten EMPTY (never removed, always passed)", () => {

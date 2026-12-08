@@ -114,10 +114,14 @@ const HELPER_FLAGS =
  */
 export function adoptedComposeCmd(a: ComposeAdopt, sub: string): string {
   const files = a.files.map((f) => `-f ${shq(f.path)}`).join(" ");
+  // The project's dotenv is passed EXPLICITLY (its own `<workingDir>/.env` when it exists, else nothing): Compose never goes
+  // looking for one, and a COMPOSE_* setting cannot be discovered from a file the command did not name. The check runs in the
+  // helper, which is the only place that sees the host's files.
+  const inner = 'wd=$1; shift; f="$wd/.env"; [ -f "$f" ] || f=/dev/null; exec docker compose --env-file "$f" --project-directory "$wd" "$@"';
   return [
     `docker run ${HELPER_FLAGS} \\`,
     `  -v /var/run/docker.sock:/var/run/docker.sock ${mountArgs(a)} -w ${shq(a.workingDir)} \\`,
-    `  --entrypoint docker "$IMG" compose --project-directory ${shq(a.workingDir)} -p ${shq(a.project)} ${files} ${sub}`,
+    `  --entrypoint sh "$IMG" -c ${shq(inner)} sh ${shq(a.workingDir)} -p ${shq(a.project)} ${files} ${sub}`,
   ].join("\n");
 }
 

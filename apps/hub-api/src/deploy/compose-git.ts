@@ -27,7 +27,8 @@ import {
   type AppSpec,
 } from "./deploy-script";
 import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
-import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile, composeRenderedPath } from "./compose-script";
+import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile, composeArtifact } from "./compose-script";
+import { publishArtifactSteps } from "./lifecycle-script";
 import { composeRestartServices } from "./compose-restart";
 import { composeEnv, trustedDotenv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
@@ -159,7 +160,8 @@ export function buildComposeGitUpScript(
 ): string {
   const { lines, envArg, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app);
   const proj = composeProject(app);
-  const file = composeRenderedPath(app);
+  const art = composeArtifact(app);
+  const file = art.next; // published (renamed into place + hashed) only after the deploy succeeded
   const rows = app.serviceDomains ?? [];
   // The repo's YAML is on the agent, not the hub: the default restart policy is decided from the RENDERED stack the hub
   // validated (the sha lock below guarantees it is what runs). Absent (a bare unit-test call) → nothing injected.
@@ -195,6 +197,7 @@ export function buildComposeGitUpScript(
     `${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}ps`,
   );
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
+  lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");
   if (fits || hooks) assertScriptFits(script);
   return script;

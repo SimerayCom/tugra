@@ -25,6 +25,7 @@ import {
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { networkGrantSteps } from "./network-grant-script";
 import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
+import { artifactGate, gatedLifecycle, labelLifecycleSteps, publishArtifactSteps, type LifecycleOp } from "./lifecycle-script";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
 import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
@@ -322,12 +323,13 @@ export function composeRenderedPath(app: { id: string }): string {
 /** The compose file a lifecycle command (stop / start / restart / logs / down) runs against, as a shell word, with the
  *  line that selects it. A git stack runs from the VALIDATED render the last deploy stored in the agent-owned dir, never
  *  from the checkout; a stack deployed before that existed falls back to the source file until its next deploy. */
-export function composeOpFileSel(app: AppSpec): { pre: string[]; file: string } {
-  if (!isGitCompose(app)) return { pre: [], file: composeFilePath(app) };
-  return {
-    pre: [`TUGRA_CF=${composeRenderedPath(app)}; [ -f "$TUGRA_CF" ] || TUGRA_CF=${composeOpFile(app)}`],
-    file: '"$TUGRA_CF"',
-  };
+export function composeArtifact(app: AppSpec): { file: string; next: string; marker: string; workingDir: string | null } {
+  if (isGitCompose(app)) {
+    const d = composeGitDir(app);
+    return { file: composeRenderedPath(app), next: `${d}/rendered.next.yml`, marker: `${d}/.validated`, workingDir: null };
+  }
+  const d = composeDir(app);
+  return { file: composeFilePath(app), next: `${d}/docker-compose.next.yml`, marker: `${d}/.validated`, workingDir: d };
 }
 export function composeOpFile(app: AppSpec): string {
   return isGitCompose(app) ? `${composeGitCloneDir(app)}/${(app.composePath as string).replace(/^\/+/, "")}` : composeFilePath(app);
@@ -375,7 +377,10 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const adopted = adoptedCompose(app);
   if (adopted) return buildAdoptedComposeUpScript(adopted, noCache);
   const dir = composeDir(app);
-  const file = composeFilePath(app);
+  // The new artifact is written beside the active one and only PUBLISHED (renamed into place, hash recorded) after the deploy
+  // succeeded: a failed deploy leaves the previous artifact - what stop / down act on - exactly as it was.
+  const art = composeArtifact(app);
+  const file = art.next;
   const proj = composeProject(app);
   const env = app.env && typeof app.env === "object" ? app.env : {};
   // What the agent is to run. EVERY stored compose that is about to run (deploy, redeploy and rollback all end up here) is
@@ -473,6 +478,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     `${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}ps`,
   );
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
+  lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");
   if (plan.shell.length > 0 || hooks) assertScriptFits(script);
   return script;
@@ -500,28 +506,29 @@ function composeOpEnv(app: AppSpec): { pre: string[]; prefix: string } {
 }
 
 /** `<prelude>\n<prefix>docker compose -p P -f F <sub>`; just the command when there is nothing to carry. */
-function composeOpScript(app: AppSpec, sub: string, after = ""): string {
+function composeOpScript(app: AppSpec, sub: string, after = "", op: LifecycleOp): string {
   const adopted = adoptedCompose(app);
   if (adopted) return adoptedComposeScript(adopted, `${sub}${after}`);
   const { pre, prefix } = composeOpEnv(app);
   const envf = opEnvFile(composeOpEnvPath(app));
-  const sel = composeOpFileSel(app);
-  const cmd = `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${sel.file} ${envf.arg}${sub}${after}`;
-  const script = [...pre, envf.pre, ...sel.pre, cmd].join("\n");
+  const art = composeArtifact(app);
+  const cmd = `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${sub}${after}`;
+  // Only a VALIDATED artifact is read; otherwise the stack's Docker objects are acted on by their Compose labels.
+  const script = [...pre, envf.pre, ...gatedLifecycle(artifactGate(art.file, art.marker), cmd, labelLifecycleSteps(composeProject(app), art.workingDir, op))].join("\n");
   assertScriptFits(script);
   return script;
 }
 
 export function buildComposeStopScript(app: AppSpec): string {
-  return composeOpScript(app, "stop");
+  return composeOpScript(app, "stop", "", { kind: "stop" });
 }
 
 export function buildComposeStartScript(app: AppSpec): string {
-  return composeOpScript(app, "start");
+  return composeOpScript(app, "start", "", { kind: "start" });
 }
 
 export function buildComposeRestartScript(app: AppSpec): string {
-  return composeOpScript(app, "restart");
+  return composeOpScript(app, "restart", "", { kind: "restart" });
 }
 
 export interface ContainerInfo {
@@ -555,7 +562,7 @@ export function parseContainers(output: string): ContainerInfo[] {
 export function buildLogsScript(app: AppSpec, tail = 200): string {
   const n = Math.max(1, Math.min(2000, Math.floor(tail)));
   if (app.source === "COMPOSE") {
-    return composeOpScript(app, `logs --no-color --tail ${n}`, " 2>&1");
+    return composeOpScript(app, `logs --no-color --tail ${n}`, " 2>&1", { kind: "logs", tail: n });
   }
   return `docker logs --tail ${n} ${containerName(app)} 2>&1`;
 }
@@ -570,12 +577,17 @@ export function buildComposeDownScript(
   const vol = opts.volumes ? " -v" : "";
   const { pre, prefix } = composeOpEnv(app);
   const envf = opEnvFile(composeOpEnvPath(app));
-  const sel = composeOpFileSel(app);
+  const art = composeArtifact(app);
+  // `down -v` removes volumes: it must only ever act on a VALIDATED artifact, or - for a stack that has none - on the stack's
+  // own Docker objects found by their Compose labels (never on whatever file is on disk).
   return [
     ...pre,
     envf.pre,
-    ...sel.pre,
-    `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${sel.file} ${envf.arg}down${vol} 2>/dev/null || true`,
+    ...gatedLifecycle(
+      artifactGate(art.file, art.marker),
+      `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down${vol} 2>/dev/null || true`,
+      labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes }),
+    ),
     `rm -rf ${composeOpDir(app)} 2>/dev/null || true`,
   ].join("\n");
 }

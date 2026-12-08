@@ -49,7 +49,7 @@ describe("composeHookPlan", () => {
 describe("pasted compose up script with hooks", () => {
   const s = buildComposeUpScript(hooked);
   const lines = s.split("\n");
-  const FILE = "/etc/tugra/compose/abc/docker-compose.yml";
+  const FILE = "/etc/tugra/compose/abc/docker-compose.next.yml";
 
   it("orders: pre-hook (pull, rm, run) BEFORE up; logout and ps, then the post-hook", () => {
     const run = idx(lines, "run --rm");
@@ -88,7 +88,13 @@ describe("pasted compose up script with hooks", () => {
 
   it("has the exact post-hook fragment and it never fails the deploy", () => {
     const i = lines.indexOf('echo "TUGRA_POSTDEPLOY: running"');
-    expect(lines.slice(i)).toEqual([
+    // the new artifact is PUBLISHED (renamed into place + hashed) as the very last step, only after everything above succeeded
+    expect(lines.slice(-3)).toEqual([
+      "mv -f '/etc/tugra/compose/abc/docker-compose.next.yml' '/etc/tugra/compose/abc/docker-compose.yml'",
+      "sha256sum '/etc/tugra/compose/abc/docker-compose.yml' | cut -d' ' -f1 > '/etc/tugra/compose/abc/.validated'",
+      "chmod 600 '/etc/tugra/compose/abc/.validated'",
+    ]);
+    expect(lines.slice(i, -3)).toEqual([
       'echo "TUGRA_POSTDEPLOY: running"',
       "TUGRA_CID=; TUGRA_I=0",
       "while [ $TUGRA_I -lt 30 ]; do",
@@ -98,7 +104,7 @@ describe("pasted compose up script with hooks", () => {
       "done",
       `if [ -n "$TUGRA_CID" ]; then ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env exec -T 'api' sh -c 'npm run warm' && echo "TUGRA_POSTDEPLOY: ok" || echo "TUGRA_POSTDEPLOY: failed (ignored)"; else echo "TUGRA_POSTDEPLOY: failed (service not ready, ignored)"; fi`,
     ]);
-    expect(lines[lines.length - 1]).not.toMatch(/exit/);
+    expect(lines.slice(i, -3).at(-1)).not.toMatch(/exit/);
   });
 
   it("with only a post hook there is no pre-hook step (and vice versa)", () => {
@@ -204,7 +210,7 @@ describe("git compose up script with hooks", () => {
     ];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(order.every((i) => i >= 0)).toBe(true);
-    expect(s).toContain(`-f '/etc/tugra/compose-git/abc/rendered.yml' --env-file /etc/tugra/compose-git/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
+    expect(s).toContain(`-f '/etc/tugra/compose-git/abc/rendered.next.yml' --env-file /etc/tugra/compose-git/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
   });
 
   it("carries the override file and env-file (even though ps only does with a prefix) on every hook call", () => {

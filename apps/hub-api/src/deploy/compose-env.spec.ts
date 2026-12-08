@@ -133,8 +133,18 @@ describe("every compose invocation runs without the agent's environment", () => 
     expect(up.env.DOCKER_HOST).toBe("unix:///var/run/docker.sock");
   });
 
+  // A validated artifact on the agent: the active file plus the marker holding its sha256 (what a successful deploy leaves).
+  const publishValidated = () => {
+    const d = join(tmp, "etc-tugra", "compose", "abc");
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "docker-compose.yml"), "services:\n  web:\n    image: nginx\n");
+    const sum = spawnSync("shasum", ["-a", "256", join(d, "docker-compose.yml")], { encoding: "utf8" }).stdout.split(" ")[0];
+    writeFileSync(join(d, ".validated"), sum);
+  };
+
   it("down, stop, start, restart and logs", () => {
     for (const script of [buildComposeDownScript(base, { volumes: true }), buildComposeStopScript(base), buildComposeStartScript(base), buildComposeRestartScript(base), buildLogsScript(base, 50)]) {
+      publishValidated(); // (`down` removes the app's folder, artifact included)
       rmSync(join(tmp, "compose.log"), { force: true });
       expect(run(script).status).toBe(0);
       const c = calls();
@@ -146,6 +156,7 @@ describe("every compose invocation runs without the agent's environment", () => 
   it("a plain app (no multiline variables) is scrubbed too", () => {
     const plain: AppSpec = { ...base, env: { A: "1" }, envMeta: {} };
     for (const script of [buildComposeUpScript(plain), buildComposeDownScript(plain), buildComposeStopScript(plain)]) {
+      publishValidated();
       rmSync(join(tmp, "compose.log"), { force: true });
       expect(run(script).status).toBe(0);
       expectScrubbed(calls());

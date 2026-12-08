@@ -211,7 +211,7 @@ describe("template provenance: the exceptions hang on the hub's own record, neve
 
   it("template composes are resolved and escaped like any other (the agent gets the resolved model)", () => {
     const s = buildComposeUpScript(app({ composeFile: "services:\n  web:\n    image: nginx:${TAG:-1}\n    environment:\n      A: \"${A}\"\n", env: { TAG: "2", A: "x$y" }, composeExceptions: [] }));
-    const b64 = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.yml/)![1];
+    const b64 = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.next\.yml/)![1];
     const doc = parse(Buffer.from(b64, "base64").toString()) as { services: { web: { image: string; environment: { A: string } } } };
     expect(doc.services.web.image).toBe("nginx:2");
     expect(doc.services.web.environment.A).toBe("x$$y");
