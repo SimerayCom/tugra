@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,6 +22,7 @@ type outbox struct {
 	ch    chan any
 	abort func(error) // records the cause and aborts the socket
 	done  chan struct{}
+	open  atomic.Int64 // replies queued or being written (not yet fully handed to the socket)
 }
 
 func newOutbox(abort func(error)) *outbox {
@@ -29,10 +31,12 @@ func newOutbox(abort func(error)) *outbox {
 
 // put queues a reply without ever blocking. When the queue is full the session is ended with a recorded cause.
 func (o *outbox) put(v any) error {
+	o.open.Add(1)
 	select {
 	case o.ch <- v:
 		return nil
 	default:
+		o.open.Add(-1)
 		o.abort(errOutboxFull)
 		return errOutboxFull
 	}
@@ -47,23 +51,16 @@ func (o *outbox) run(ctx context.Context, send func(any) error) {
 			return
 		case v := <-o.ch:
 			_ = send(v) // a failing write already ended the socket and recorded why
+			o.open.Add(-1)
 		}
 	}
 }
 
-// drain waits (bounded) until everything queued has been handed to the socket: replies that were asked for just before the
-// session ends — notably the endpoint-state reply that precedes a move to a new primary — still go out.
-func (o *outbox) drain(s *sender, timeout time.Duration) {
+// drain waits (bounded) until every queued reply has been handed to the socket: replies asked for just before the session
+// ends — notably the endpoint-state reply that precedes a move to a new primary — still go out.
+func (o *outbox) drain(timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
-	for len(o.ch) > 0 && time.Now().Before(deadline) {
+	for o.open.Load() > 0 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
-	}
-	// The writer may be in the middle of the last one: taking the write slot waits for it.
-	t := time.NewTimer(time.Until(deadline))
-	defer t.Stop()
-	select {
-	case s.sem <- struct{}{}:
-		<-s.sem
-	case <-t.C:
 	}
 }

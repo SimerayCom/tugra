@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -11,9 +12,25 @@ import (
 	"time"
 )
 
-// outputHas reports whether a complete output line (not echoed command text) equals want.
+var csiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+// outputLines is what the terminal would show, line by line: escape sequences (a bash with bracketed paste, as on Debian,
+// writes ESC[?2004l before a command's output) are removed and a carriage return rewinds to the start of the line. A
+// line therefore equals a command's real output, never the echoed command text.
+func outputLines(c *collector) []string {
+	var lines []string
+	for _, l := range strings.Split(csiRe.ReplaceAllString(c.string(), ""), "\n") {
+		if i := strings.LastIndex(strings.TrimRight(l, "\r"), "\r"); i >= 0 {
+			l = l[i+1:]
+		}
+		lines = append(lines, strings.TrimRight(l, "\r"))
+	}
+	return lines
+}
+
+// outputHas reports whether a complete output line equals want.
 func outputHas(c *collector, want string) bool {
-	for _, l := range strings.Split(strings.ReplaceAll(c.string(), "\r", ""), "\n") {
+	for _, l := range outputLines(c) {
 		if l == want {
 			return true
 		}
@@ -89,7 +106,7 @@ func TestInputIsDeliveredInOrder(t *testing.T) {
 	}
 	waitFor(t, func() bool { return outputHas(out, "REC-33") })
 	var recs []string
-	for _, l := range strings.Split(strings.ReplaceAll(out.string(), "\r", ""), "\n") {
+	for _, l := range outputLines(out) {
 		if strings.HasPrefix(l, "REC-") && !strings.Contains(l, "$") {
 			recs = append(recs, l)
 		}
@@ -195,7 +212,7 @@ func TestCloseKillsTheShellsProcessGroup(t *testing.T) {
 	}
 	var pid int
 	waitFor(t, func() bool {
-		for _, l := range strings.Split(strings.ReplaceAll(out.string(), "\r", ""), "\n") {
+		for _, l := range outputLines(out) {
 			if n, _ := fmt.Sscanf(l, "BGPID-%d-42", &pid); n == 1 && strings.HasSuffix(l, "-42") {
 				return true
 			}
@@ -206,5 +223,20 @@ func TestCloseKillsTheShellsProcessGroup(t *testing.T) {
 		t.Fatalf("the background job %d is not running before Close: %v", pid, err)
 	}
 	s.Close()
-	waitFor(t, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
+	waitFor(t, func() bool { return processGone(pid) })
+}
+
+// processGone reports whether pid no longer runs. A zombie counts as gone: where nothing reaps orphans (PID 1 of a bare
+// container), the killed job stays a zombie, which is dead for every purpose that matters here.
+func processGone(pid int) bool {
+	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		return true
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	s := string(b)
+	i := strings.LastIndex(s, ")")
+	return i >= 0 && len(s) > i+2 && s[i+2] == 'Z'
 }

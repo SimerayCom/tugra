@@ -659,7 +659,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// bounded: an inline handler that ignores cancellation must not keep the agent from reconnecting forever.
 	defer func() {
 		if live.deadErr() == nil {
-			ob.drain(snd, 2*time.Second)
+			ob.drain(2 * time.Second)
 		}
 		cancelSess()
 		if live.deadErr() != nil {
