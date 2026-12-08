@@ -142,7 +142,8 @@ describe("MongoDB move (rows 18 and 19)", () => {
     expect(s).toContain("mongodump --config");
     expect(s).toContain('--username "$1" --authenticationDatabase admin --archive');
     expect(s).not.toContain("--password"); // the password is in the environment of docker exec, in a 0600 file inside the container
-    expect(s).toContain("TUGRA_DB_PW='mongo-secret-pw' docker exec -e TUGRA_DB_PW");
+    expect(s).toContain("export TUGRA_DB_PW='mongo-secret-pw'");
+    expect(s).toContain("docker exec -e TUGRA_DB_PW tugra_db_m1 sh -c");
     expect(s).not.toContain("--db "); // no database named: every database, admin (the users) included
   });
 

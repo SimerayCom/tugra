@@ -152,6 +152,15 @@ export const MONGO_STAGED_RESTORE_BODY = [
   String.raw`printf "%s\n" "$out" | grep -E "^TUGRA_MONGO_STAGE_DONE [0-9]+$" || { echo "TUGRA_MONGO_STAGE_ERROR switch"; exit 1; }`,
 ].join("\n");
 
+/** Wait for mongod and its root user. `assign`: the password is put in the environment of this command (a restore); false = the script has exported it already. */
+export function mongoReadyLoop(container: string, user: string, assign: boolean, password = ""): string {
+  const pre = assign ? `${DB_PW_ENV}=${shq(password)} ` : "";
+  return (
+    `i=0; until ${pre}docker exec -e ${DB_PW_ENV} ${container} sh -c ${shq(MONGO_SHELL_BODY)} tugra-ready ${shq(user)} exact 1 ${shq(MONGO_PING_JS)} >/dev/null 2>&1; ` +
+    `do i=$((i+1)); [ $i -ge 60 ] && { echo "tugra: mongo not ready" >&2; exit 1; }; sleep 1; done`
+  );
+}
+
 /** The lines of a move's MongoDB restore: wait for the server and its root user, then restore the archive (`decoded`) into staging and switch it in. */
 export function mongoStagedRestoreLines(container: string, user: string, password: string, decoded: string, runId: string): string[] {
   if (!/^[A-Za-z0-9_.@+-]{1,80}$/.test(user) || !/^[0-9a-f]{8,16}$/.test(runId) || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(container)) throw new Error("invalid MongoDB restore input");

@@ -65,6 +65,33 @@ describe("backup-script", () => {
     });
   });
 
+  describe("no password on any host argument list (r2 H5)", () => {
+    const PW = "S3cr3t-pw-1234";
+    const withPw = (engine: DbEngine): DbSpec => ({ ...spec(engine), credentials: { username: "tugra", password: PW, database: "appdb" } });
+    for (const engine of ["MYSQL", "MARIADB", "MONGO", "REDIS", "KEYDB", "DRAGONFLY"] as DbEngine[]) {
+      for (const [label, dest] of [["S3", s3Dest], ["S3+gpg", s3Encrypted], ["local", LOCAL_DEST]] as const) {
+        it(`${engine} to ${label}: the password is only ever exported or an assignment prefix, never inside bash -c or after docker -e`, () => {
+          const s = buildBackupScript(withPw(engine), "t.gz", dest);
+          for (const line of s.split("\n")) {
+            if (!line.includes(PW)) continue;
+            const q = `'${PW}'`;
+            const ok = line.startsWith(`export `) || /^[A-Z_]+='S3cr3t-pw-1234' docker exec -e [A-Z_]+ /.test(line);
+            expect({ line: line.slice(0, 120), ok }).toEqual({ line: line.slice(0, 120), ok: true });
+            expect(line).not.toMatch(/bash -o pipefail -c/);
+            expect(line).not.toMatch(new RegExp(`-e [A-Z_]+=['"]?${PW}`));
+            void q;
+          }
+          expect(s).not.toMatch(new RegExp(`(bash|sh) [^\\n]*-c '[^\\n]*${PW}`));
+        });
+      }
+    }
+    it("the Redis ACL producer after an S3 dump names the variable only", () => {
+      const s = buildBackupScript(withPw("REDIS"), "t.rdb.gz", s3Dest);
+      expect(s).toContain("export REDISCLI_AUTH=");
+      expect(s.split("\n").filter((l) => l.includes("ACL") && l.includes(PW))).toEqual([]);
+    });
+  });
+
   describe("buildDumpUploadScript — atomicLocal", () => {
     it("is byte-identical to today when the option is off (LOCAL writes straight to the final path)", () => {
       const plain = buildDumpUploadScript("cat /x", "db1/wal", "seg.gz", LOCAL_DEST);
@@ -121,7 +148,7 @@ describe("backup-script", () => {
       expect(s).not.toContain("redis-cli -e"); // the Dragonfly build can exit 0 with -e → don't rely on it
       expect(s).toContain('[ "$r" = OK ]'); // snapshot read ONLY when SAVE replied OK
       expect(s).toContain("cat /data/tugra_backup.rdb");
-      expect(s).toContain("REDISCLI_AUTH=pw");
+      expect(s).toContain("export REDISCLI_AUTH='pw'");
       expect(s).not.toContain("redis-cli -a"); // password never on redis-cli's own argv
     });
 
@@ -131,7 +158,8 @@ describe("backup-script", () => {
         expect(s).toContain(`r=$(${cli} --no-auth-warning SAVE 2>&1)`); // reply captured…
         expect(s).toContain('if [ "$r" = OK ]'); // …and the dump is read ONLY when SAVE replied OK
         expect(s).toContain("cat /data/dump.rdb");
-        expect(s).toContain("REDISCLI_AUTH='pw' docker exec -e REDISCLI_AUTH"); // password from the environment, not an argument of docker
+        expect(s).toContain("export REDISCLI_AUTH='pw'"); // the password is exported by the (private) script…
+        expect(s).toContain("docker exec -e REDISCLI_AUTH tugra_db_db1 sh -c"); // …and docker is given the NAME only
         expect(s).not.toContain(`${cli} -a`); // never on the cli's own argv (host `ps`)
         expect(s).not.toContain("SAVE >/dev/null 2>&1 && cat"); // the old silent-stale-dump chain is gone
       }
@@ -464,7 +492,7 @@ describe("backup-script", () => {
       expect(r).toContain("mariadb -u'tugra' --protocol=TCP -h127.0.0.1 'appdb'");
       // the restore waits for the (possibly just-created) server before piping the dump in
       expect(r).toContain('SELECT 1');
-      expect(r.indexOf("SELECT 1")).toBeLessThan(r.indexOf("gunzip | docker exec"));
+      expect(r.indexOf("SELECT 1")).toBeLessThan(r.indexOf("docker exec -i -e MYSQL_PWD"));
     });
 
     it("KeyDB dumps via keydb-cli SAVE + rdb", () => {

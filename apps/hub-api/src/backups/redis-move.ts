@@ -41,7 +41,8 @@ export function redisAclDumpCommand(db: DbSpec): string {
     `*"unknown command"*|*"unknown subcommand"*) echo ${shq(REDIS_ACL_UNSUPPORTED)} ;; ` +
     `*) echo ${shq(REDIS_ACL_UNAVAILABLE)} ;; ` +
     `esac`;
-  return `REDISCLI_AUTH=${shq(db.credentials.password)} docker exec -e REDISCLI_AUTH ${dbContainerName(db)} sh -c ${shq(body)}`;
+  // REDISCLI_AUTH is exported by the backup script (dumpEnvLines): the S3 upload runs this inside `bash -c`, whose arguments must hold no password
+  return `docker exec -e REDISCLI_AUTH ${dbContainerName(db)} sh -c ${shq(body)}`;
 }
 
 /** The lines a Redis / KeyDB backup adds after its snapshot: the ACL object, then the size line of everything stored. */

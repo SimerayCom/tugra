@@ -28,7 +28,7 @@ import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, p
 import { companionDecode, companionObject } from "./companion-object";
 import { MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
 import { randomBytes } from "node:crypto";
-import { mongoStagedRestoreLines } from "./mongo-move";
+import { mongoReadyLoop, mongoStagedRestoreLines } from "./mongo-move";
 import { REDIS_ACL_OBJECT, redisAclBackupAfterLines, redisAclRestoreLines } from "./redis-move";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
@@ -83,7 +83,7 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
         // a restore into a server with its own GTID history rejects) only from MySQL 5.6, --no-tablespaces only from 5.7.31 / 8.0.21; an older client
         // keeps the arguments it always had. --default-character-set=utf8mb4: mysqldump 5.7 reads in utf8 (3 bytes) and turns every emoji into "?".
         const body = 'h=$(mysqldump --help 2>/dev/null); f=; case "$h" in *--set-gtid-purged*) f="$f --set-gtid-purged=OFF";; esac; case "$h" in *--no-tablespaces*) f="$f --no-tablespaces";; esac; exec mysqldump --single-transaction --quick --routines --events --triggers $f -u"$1" --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 "$2"';
-        return `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} sh -c ${shq(body)} tugra-dump ${shq(username)} ${shq(database)}`;
+        return `docker exec -e MYSQL_PWD ${name} sh -c ${shq(body)} tugra-dump ${shq(username)} ${shq(database)}`; // MYSQL_PWD: exported by the script (see dumpEnvLines)
       }
       // --single-transaction: consistent InnoDB snapshot without locking tables;
       // --quick: stream rows (don't buffer whole tables in RAM); --no-tablespaces:
@@ -93,12 +93,13 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // container, which made the client connect to the wrong/missing socket and
       // the dump fail with an empty/garbage result.
       // (the importer's source host: its client may be anything, so no option beyond the original ones and the character set)
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
+      return `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MARIADB":
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
+      if (opts.own) return `docker exec -e MYSQL_PWD ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
+      return `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MONGO":
       // Tugra's own backup never puts the password on an argument: it reaches a 0600 config file inside the container (importer/safe-db-scripts.ts)
-      if (opts.own) return `${DB_PW_ENV}=${shq(password)} docker exec -e ${DB_PW_ENV} ${name} sh -c ${shq(MONGO_DUMP_BODY)} tugra-mongo ${shq(username)}`;
+      if (opts.own) return `docker exec -e ${DB_PW_ENV} ${name} sh -c ${shq(MONGO_DUMP_BODY)} tugra-mongo ${shq(username)}`;
       return `docker exec ${name} mongodump --username ${shq(username)} --password ${shq(password)} --authenticationDatabase admin --archive`;
     case "REDIS":
     case "KEYDB": {
@@ -107,7 +108,7 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // looks successful. Capture SAVE's reply and read the file ONLY when it is exactly "OK" (the Dragonfly
       // pattern). Password via the REDISCLI_AUTH env so it never lands on the cli's argv (visible in host `ps`).
       const cli = engine === "KEYDB" ? "keydb-cli" : "redis-cli";
-      const auth = opts.own ? `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH` : `docker exec -e ${shq(`REDISCLI_AUTH=${password}`)}`;
+      const auth = opts.own ? `docker exec -e REDISCLI_AUTH` : `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH`;
       return `${auth} ${name} sh -c ${shq(
         `r=$(${cli} --no-auth-warning SAVE 2>&1); if [ "$r" = OK ]; then cat /data/dump.rdb; else echo "${engine} SAVE failed: $r" >&2; exit 1; fi`,
       )}`;
@@ -118,7 +119,7 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // image exits 0 even on a command error with `-e`, so it can't be trusted to signal a failed SAVE.
       // Instead capture the reply and require it to be exactly "OK" — only then is the snapshot read. Password
       // via REDISCLI_AUTH env so it never hits redis-cli's argv. rc-preserving: cleanup rm never masks the exit.
-      return `docker exec -e ${shq(`REDISCLI_AUTH=${password}`)} ${name} sh -c ${shq(
+      return `${opts.own ? "" : `REDISCLI_AUTH=${shq(password)} `}docker exec -e REDISCLI_AUTH ${name} sh -c ${shq(
         'rm -f /data/tugra_backup.rdb; r=$(redis-cli --no-auth-warning SAVE RDB tugra_backup 2>&1); if [ "$r" = OK ]; then cat /data/tugra_backup.rdb; rc=0; else echo "dragonfly SAVE failed: $r" >&2; rc=1; fi; rm -f /data/tugra_backup.rdb; exit $rc',
       )}`;
     case "CLICKHOUSE": {
@@ -145,6 +146,19 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
   }
 }
 
+/**
+ * The lines that put a Tugra backup's credential into the ENVIRONMENT of the script (the agent runs it from a private file): the dump command
+ * and every producer that follows (the accounts, the ACL list) name the variable only, so no password is in the argument list of a docker client,
+ * of `bash -c` (the S3 upload runs the whole pipeline inside one) or of anything else on the host.
+ */
+export function dumpEnvLines(engine: DbEngine, creds: DbCredentials): string[] {
+  const v = shq(creds.password);
+  if (engine === "MYSQL" || engine === "MARIADB") return [`export MYSQL_PWD=${v}`];
+  if (engine === "MONGO") return [`export ${DB_PW_ENV}=${v}`];
+  if (engine === "REDIS" || engine === "KEYDB" || engine === "DRAGONFLY") return [`export REDISCLI_AUTH=${v}`];
+  return [];
+}
+
 /** A managed Tugra database's dump command — the DbSpec-shaped wrapper over {@link dumpDbToStdout}. */
 function dumpToStdout(db: DbSpec): string {
   return dumpDbToStdout(db.engine, dbContainerName(db), db.credentials, { own: true });
@@ -159,7 +173,7 @@ function dumpToStdout(db: DbSpec): string {
  * by first-boot init). ClickHouse embeds its own SELECT 1 wait inside the dump/restore command, so it
  * returns null here.
  */
-export function readinessPrelude(engine: DbEngine, name: string, creds: DbCredentials): string | null {
+export function readinessPrelude(engine: DbEngine, name: string, creds: DbCredentials, opts: { /** the password is already exported by the script (own backups): no password on any argument */ env?: boolean } = {}): string | null {
   const { username, password, database } = creds;
   switch (engine) {
     case "MYSQL":
@@ -170,7 +184,7 @@ export function readinessPrelude(engine: DbEngine, name: string, creds: DbCreden
       const wait =
         `i=0; until ${client} -u${u} --protocol=TCP -h127.0.0.1 -e "SELECT 1" ${db} >/dev/null 2>&1; ` +
         `do i=$((i+1)); [ $i -ge 60 ] && { echo "tugra: ${client} not ready" >&2; exit 1; }; sleep 1; done`;
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} sh -c ${shq(wait)}`;
+      return opts.env ? `docker exec -e MYSQL_PWD ${name} sh -c ${shq(wait)}` : `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} sh -c ${shq(wait)}`;
     }
     case "POSTGRES": {
       // Wait until the role AND the target DB exist and accept connections — first-boot initdb creates them a
@@ -185,6 +199,7 @@ export function readinessPrelude(engine: DbEngine, name: string, creds: DbCreden
       return `docker exec -e PGPASSWORD=${shq(password)} ${name} sh -c ${shq(wait)}`;
     }
     case "MONGO": {
+      if (opts.env) return mongoReadyLoop(name, username, false);
       // Wait until mongod is up and first-boot init has created the root user, so mongorestore's auth does not
       // race startup. Try mongosh (Mongo 5+) then the legacy mongo shell (Mongo 4) — one ships beside
       // mongorestore in each image era.
@@ -322,7 +337,8 @@ export function buildDumpUploadScript(
 }
 
 export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec): string {
-  const prelude = readinessPrelude(db.engine, dbContainerName(db), db.credentials);
+  const envLines = dumpEnvLines(db.engine, db.credentials);
+  const prelude = [...envLines, readinessPrelude(db.engine, dbContainerName(db), db.credentials, { env: envLines.length > 0 })].filter((l): l is string => !!l).join("\n") || null;
   // a Postgres backup takes the whole cluster: every other database and the roles go beside the main object (see pg-cluster.ts)
   // a MySQL / MariaDB backup stores its accounts and grants beside the main object (see mysql-move.ts)
   const after =
@@ -572,7 +588,7 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
       // R37: --binary-mode turns off every client command of the dump (`\!` / `system` run a shell in the container) except DELIMITER and
       // charset, in MySQL and MariaDB alike. A mysqldump / mariadb-dump file needs none of them, so its restore is unchanged.
       const clientMode = opts.importMode ? " --binary-mode" : "";
-      lines.push(`${decoded} | docker exec -i -e MYSQL_PWD=${shq(password)} ${name} ${client}${clientMode} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
+      lines.push(`${decoded} | MYSQL_PWD=${shq(password)} docker exec -i -e MYSQL_PWD ${name} ${client}${clientMode} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
       break;
     }
     case "MONGO": {
@@ -606,7 +622,7 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
         '{ rm -f /data/tugra_restore.rdb; echo "tugra: bad rdb signature" >&2; exit 1; }; ' +
         "r=$(redis-cli --no-auth-warning DFLY LOAD /data/tugra_restore.rdb 2>&1); rm -f /data/tugra_restore.rdb; " +
         '[ "$r" = OK ] || { echo "dragonfly DFLY LOAD failed: $r" >&2; exit 1; }';
-      lines.push(`${decoded} | docker exec -i -e ${shq(`REDISCLI_AUTH=${password}`)} ${name} sh -c ${shq(inner)}`);
+      lines.push(`${decoded} | REDISCLI_AUTH=${shq(password)} docker exec -i -e REDISCLI_AUTH ${name} sh -c ${shq(inner)}`);
       break;
     }
     case "CLICKHOUSE": {
