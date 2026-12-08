@@ -52,6 +52,21 @@ export class DbMoveService {
   }
 
   /**
+   * The copy's published host port, as the owner settled it in the preview (the source's, another, or none). The copy's row starts without
+   * one (a database moved to another server loses its port), so the settled value is written here, before the copy is started.
+   */
+  async applyPort(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+    if (st.hostPort === undefined) return;
+    await this.prisma.database.update({ where: { id: ctx.copyId }, data: { hostPort: st.hostPort } });
+  }
+
+  /** An undo of a never-deployed database moves its row back, which clears the published port again: the source's own comes back. */
+  async restorePort(databaseId: string, st: StoredDb): Promise<void> {
+    if (st.hostPortSrc === undefined) return;
+    await this.prisma.database.update({ where: { id: databaseId }, data: { hostPort: st.hostPortSrc } });
+  }
+
+  /**
    * Before the data is restored: the extensions the source's main database has (pgvector, PostGIS…) must be available in the copy's image
    * and are created in the copy first, so they exist before any data or object that uses them. One that is not available stops the move
    * with its name (everything still on the source). The cluster's other databases get theirs from their own dumps.

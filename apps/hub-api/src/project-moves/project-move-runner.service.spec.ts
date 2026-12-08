@@ -18,6 +18,8 @@ interface World {
   appMoves: Map<string, Row>;
   restores: Array<{ databaseId: string; status: string }>;
   calls: string[];
+  /** The published host port each database had when it was started. */
+  provisionedPort: Map<string, unknown>;
   audits: Array<{ action: string; meta?: Record<string, unknown> }>;
 }
 
@@ -62,7 +64,7 @@ interface Opts {
 }
 
 function make(o: Opts = {}) {
-  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], audits: [] };
+  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], provisionedPort: new Map(), audits: [] };
   const kind = o.items ?? "linked";
   w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [], image: o.appImage });
   w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [], composeFile: o.a2Compose });
@@ -180,8 +182,9 @@ function make(o: Opts = {}) {
       w.dbs.set(nid, { id: nid, name: i.name, status: "NEW", serverId: w.dbs.get(id)!.serverId, image: w.dbs.get(id)!.image, engine: w.dbs.get(id)!.engine });
       return { id: nid };
     }),
-    moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; }),
-    provision: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.provision:${id}`); const s = o.failProvision ? "FAILED" : "RUNNING"; w.dbs.get(id)!.status = s; return { status: s }; }),
+    // moving a database to another server clears its published port, as the real one does
+    moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; w.dbs.get(id)!.hostPort = null; }),
+    provision: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.provision:${id}`); w.provisionedPort.set(id, w.dbs.get(id)!.hostPort); const s = o.failProvision ? "FAILED" : "RUNNING"; w.dbs.get(id)!.status = s; return { status: s }; }),
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.stop:${id}`); w.dbs.get(id)!.status = "STOPPED"; }),
     rename: jest.fn(async (_u: string, id: string, name: string) => { w.calls.push(`db.rename:${id}`); w.dbs.get(id)!.name = name; }),
     remove: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.remove:${id}`); w.dbs.delete(id); }),
@@ -1069,6 +1072,46 @@ describe("ProjectMoveRunnerService: the cluster's roles travel with the copy", (
     await svc.run("pm1");
     expect(w.calls.some((c) => c.startsWith("globals:"))).toBe(false);
     expect(planOf(w).report?.roles).toBeUndefined();
+  });
+});
+
+describe("ProjectMoveRunnerService: a database's published host port is settled by the owner, never dropped silently", () => {
+  const withPort = (hostPort: number | null | undefined, extra: Partial<StoredPlan["dbs"][string]> = {}) => ({ dbs: { d1: { stage: "pending" as const, configOnly: false, oldName: "main", ...(hostPort === undefined ? {} : { hostPort, hostPortSrc: 5432 }), ...extra } } });
+  const src = { hostPort: 5432 };
+
+  it("the copy is started with the port the plan settled: kept, another one, or none", async () => {
+    for (const [settled, want] of [[5432, 5432], [20001, 20001], [null, null]] as const) {
+      const { svc, w } = make({ dbBackups: src, plan: withPort(settled), extras: {} });
+      await svc.run("pm1");
+      expect(w.move.phase).toBe("COMPLETED");
+      expect(w.provisionedPort.get("d1copy")).toBe(want);
+    }
+  });
+
+  it("the port is written after the database was moved (which clears it) and before it starts", async () => {
+    const { svc, w } = make({ dbBackups: src, plan: withPort(5432), extras: {} });
+    await svc.run("pm1");
+    expect(inOrder(w, "db.moveToServer:d1copy:s2", "db.provision:d1copy")).toBe(true);
+    expect(w.dbs.get("d1copy")!.hostPort).toBe(5432);
+  });
+
+  it("a database that publishes no port gets none written", async () => {
+    const { svc, w, prisma } = make({ plan: withPort(undefined), extras: {} });
+    await svc.run("pm1");
+    expect(w.provisionedPort.get("d1copy")).toBeNull();
+    expect((prisma.database.update as jest.Mock).mock.calls.some((c) => "hostPort" in (c[0] as { data: Row }).data)).toBe(false);
+  });
+
+  it("a never-deployed database keeps its port through the move, and gets it back when the move is undone", async () => {
+    const { svc, w } = make({ items: "config-only", dbBackups: src, plan: withPort(20002, { configOnly: true }), extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.dbs.get("d1")!.hostPort).toBe(20002);
+    // an app of the move fails and rolls back: the row goes back to the source server with its own port
+    const bad = make({ items: "config-only", dbBackups: src, plan: withPort(20002, { configOnly: true }), appMovePhase: { a1: "FAILED" }, extras: {} });
+    await bad.svc.run("pm1");
+    expect(bad.w.move.phase).toBe("ROLLED_BACK");
+    expect(bad.w.dbs.get("d1")).toMatchObject({ serverId: "s1", hostPort: 5432 });
   });
 });
 

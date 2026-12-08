@@ -71,7 +71,9 @@
     "project_move_active": "This project already has a move running.",
     "image_unavailable": "{ref}: its image exists only on the old server and cannot be read there, so the new server could not run the identical image.",
     "db_used_outside": "{ref} uses a database of this project in its own variables but is not part of the project: it would lose the database when the old copy is set aside. Move it with the project or point it elsewhere first.",
-    "db_extension_unavailable": "{ref}: the image the new database will run does not ship the extension(s) it uses: {codes}. Run the same image on both servers, or one that has them, before moving."
+    "db_extension_unavailable": "{ref}: the image the new database will run does not ship the extension(s) it uses: {codes}. Run the same image on both servers, or one that has them, before moving.",
+    "db_port_conflict": "{ref}: it publishes port {codes}, which is taken on the new server. Choose below what to do with it.",
+    "db_port_invalid": "{ref}: port {codes} cannot be used on the new server (it is taken, out of range, or another database keeps it). Choose another."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -82,7 +84,11 @@
     "image_carried": "{ref}: its image exists only on the old server, so it is copied to the new server first (exactly the same image, never a new download). A large image takes a while.",
     "db_reached_by_address": "{ref} reaches a database by the old server's address. That address changes with the move: switch it to the database's name first.",
     "env_unreadable": "{ref}: its variables could not be read, so it could not be checked for the databases it uses.",
-    "db_extensions_unverified": "{ref}: its extensions could not be checked against the new server's image. A missing one would stop the move at the restore, before anything is switched."
+    "db_extensions_unverified": "{ref}: its extensions could not be checked against the new server's image. A missing one would stop the move at the restore, before anything is switched.",
+    "db_port_kept": "{ref}: its published port stays the same on the new server.",
+    "db_port_changed": "{ref}: it will publish the port you chose instead. Tools that connect from outside must use the new port.",
+    "db_port_internal": "{ref}: it will publish no port on the new server (reachable only from apps on that server's network). Tools that connect from outside will not reach it.",
+    "db_ports_unverified": "The ports in use on the new server could not be listed. A port that is taken there but unknown to Tugra would fail the new database's start; nothing would be switched."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -184,5 +190,14 @@
       "errors": "{errors} statements failed while the roles were applied.",
       "grants": "Privileges on tables and other objects are not part of a backup: check the roles' grants."
     }
+  },
+  "ports": {
+    "title": "A published port is taken on the new server",
+    "taken": "publishes port {port}, which is taken on the new server.",
+    "choose": "What to do with the port of {name}",
+    "pick": "Choose…",
+    "useOther": "Publish port {port} instead",
+    "internal": "Publish no port (internal only)",
+    "hint": "Nothing is changed until you choose. Tools that connect from outside need the new port, or reach it only from inside."
   }
 }

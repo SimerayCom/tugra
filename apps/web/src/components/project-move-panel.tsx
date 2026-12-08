@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
-import { api, type ProjectMovePreviewView } from "../lib/api";
+import { api, type ProjectMoveDbPortChoice, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
 import { formatDateTime } from "../lib/format-time";
@@ -11,6 +11,7 @@ import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
 import { useConfirm } from "./confirm";
 import { ProjectMoveDbReport } from "./project-move-db-report";
+import { ProjectMoveDbPorts } from "./project-move-db-ports";
 
 const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "warn", ROLLED_BACK: "muted", FAILED: "danger" } as const;
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
@@ -144,6 +145,8 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   // the acknowledgements the operator ticked, and every one the hub has asked for on this target (the hub stops listing a ticked one, the box must stay)
   const [ticked, setTicked] = useState<Partial<Record<AppMoveAck, boolean>>>({});
   const [asked, setAsked] = useState<AckItem[]>([]);
+  // what the operator chose for a database's published host port that is taken on the new server (the hub never decides it)
+  const [dbPorts, setDbPorts] = useState<Record<string, ProjectMoveDbPortChoice | undefined>>({});
   // the last answer stays on screen while the next check runs (a tick re-checks; the list must not flicker away)
   const [shown, setShown] = useState<ProjectMovePreviewView | null>(null);
   const remember = (blockers: ProjectMovePreviewView["blockers"]) => {
@@ -163,9 +166,14 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     refetchInterval: (q) => (moveIsActive(q.state.data?.[0]) ? 3000 : false),
   });
   const last = moves.data?.[0] ?? null;
-  const body = { projectId, targetServerId: target, acknowledge: ackBody(ticked) };
+  const chosenPorts = Object.fromEntries(Object.entries(dbPorts).filter((e): e is [string, ProjectMoveDbPortChoice] => !!e[1]));
+  const portsBody = Object.keys(chosenPorts).length ? { dbPorts: chosenPorts } : {};
+  const body = { projectId, targetServerId: target, acknowledge: ackBody(ticked), ...portsBody };
   const preview = useMutation({
-    mutationFn: (acknowledge: Record<string, boolean>) => api.projectMovePreview({ projectId, targetServerId: target, acknowledge }),
+    mutationFn: (v: { acknowledge: Record<string, boolean>; dbPorts?: Record<string, ProjectMoveDbPortChoice> }) => {
+      const ports = v.dbPorts ?? chosenPorts;
+      return api.projectMovePreview({ projectId, targetServerId: target, acknowledge: v.acknowledge, ...(Object.keys(ports).length ? { dbPorts: ports } : {}) });
+    },
     onSuccess: (r) => {
       setStartBlockers(null);
       setShown(r);
@@ -193,10 +201,15 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   const { hard: blockers } = splitAckBlockers(startBlockers ?? p?.blockers ?? []);
   const askedAcks = MOVE_ACKS.map((d) => asked.find((a) => a.ack === d.ack)).filter((a): a is AckItem => !!a);
   const unticked = askedAcks.some((a) => ticked[a.ack] !== true);
+  const choosePort = (databaseId: string, choice: ProjectMoveDbPortChoice | undefined) => {
+    const next = { ...dbPorts, [databaseId]: choice };
+    setDbPorts(next);
+    preview.mutate({ acknowledge: ackBody(ticked), dbPorts: Object.fromEntries(Object.entries(next).filter((e): e is [string, ProjectMoveDbPortChoice] => !!e[1])) });
+  };
   const toggleAck = (ack: AppMoveAck, on: boolean) => {
     const next = { ...ticked, [ack]: on };
     setTicked(next);
-    preview.mutate(ackBody(next));
+    preview.mutate({ acknowledge: ackBody(next) });
   };
   const running = moveIsActive(last);
   const err = preview.error ?? (startBlockers ? null : start.error) ?? cancel.error ?? rollback.error ?? purge.error;
@@ -258,10 +271,10 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
         <div style={{ marginTop: last ? 14 : 0, display: "grid", gap: 10 }}>
           <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
             <span>{t("projectMove.target")}</span>
-            <Select value={target} onChange={(v) => { setTarget(v); preview.reset(); setStartBlockers(null); setTicked({}); setAsked([]); setShown(null); }} ariaLabel={t("projectMove.target")} placeholder={t("projectMove.pickTarget")} options={options.map((s) => ({ value: s.id, label: s.name }))} />
+            <Select value={target} onChange={(v) => { setTarget(v); preview.reset(); setStartBlockers(null); setTicked({}); setAsked([]); setDbPorts({}); setShown(null); }} ariaLabel={t("projectMove.target")} placeholder={t("projectMove.pickTarget")} options={options.map((s) => ({ value: s.id, label: s.name }))} />
           </label>
           {servers.isFetching && !servers.data && <Working text={t("projectMove.loadingServers")} />}
-          <Btn variant="ghost" disabled={!target} loading={preview.isPending} onClick={() => preview.mutate(ackBody(ticked))} style={{ minHeight: 44 }}>
+          <Btn variant="ghost" disabled={!target} loading={preview.isPending} onClick={() => preview.mutate({ acknowledge: ackBody(ticked) })} style={{ minHeight: 44 }}>
             {preview.isPending ? t("projectMove.previewing") : t("projectMove.preview")}
           </Btn>
 
@@ -282,6 +295,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
                   <Blockers blockers={blockers} />
                 </>
               )}
+              <ProjectMoveDbPorts ports={p.dbPorts ?? []} choices={dbPorts} busy={preview.isPending || start.isPending} onChange={choosePort} />
               {askedAcks.length > 0 && <Acknowledgements items={askedAcks} ticked={ticked} busy={preview.isPending || start.isPending} onToggle={toggleAck} />}
               {blockers.length === 0 && !unticked && <p style={note("var(--c-g)")}>{t("projectMove.noBlockers")}</p>}
               {p.warnings.length > 0 && (

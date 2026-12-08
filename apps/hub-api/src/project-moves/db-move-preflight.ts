@@ -4,6 +4,9 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { AgentOfflineException } from "../agent-gateway/agent-offline.exception";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { localImageRefsIn } from "../image-carry/image-carry.service";
+import { MOVE_TIMEOUTS, buildMoveProbeScript, parseMoveProbe } from "../app-moves/app-move-scripts";
+import { collectReservedPorts } from "../app-moves/move-preflight";
+import { judgePorts, type DbPortChoice, type DbPortInfo } from "./db-move-ports";
 import type { Plan, PlanBlocker } from "./project-move-plan";
 import { judgeExtensions, parseSourceExtensions, parseTargetImage, sourceExtensionLines, targetImageLines, wantedNames } from "./pg-extensions-script";
 
@@ -14,11 +17,15 @@ export interface PreflightDb {
   engine: string;
   status: string;
   image: string | null;
+  /** The host port the database publishes on the source server (null = internal only). */
+  hostPort?: number | null;
 }
 
 export interface DbPreflightResult {
   blockers: PlanBlocker[];
   warnings: Plan["warnings"];
+  /** One entry per database that publishes a host port: its conflict, a free port to suggest, what was chosen, what the copy will publish. */
+  dbPorts: DbPortInfo[];
 }
 
 const SOURCE_TIMEOUT_MS = 60_000;
@@ -38,13 +45,45 @@ export class DbMovePreflightService {
     private readonly runner: BackupRunnerService,
   ) {}
 
-  async check(i: { dbs: PreflightDb[]; sourceServerId: string; targetServerId: string }): Promise<DbPreflightResult> {
-    const out: DbPreflightResult = { blockers: [], warnings: [] };
+  async check(i: { dbs: PreflightDb[]; sourceServerId: string; targetServerId: string; appIds?: string[]; choices?: Record<string, DbPortChoice | undefined> }): Promise<DbPreflightResult> {
+    const out: DbPreflightResult = { blockers: [], warnings: [], dbPorts: [] };
     for (const d of i.dbs) {
       if (d.engine !== "POSTGRES" || d.status !== "RUNNING") continue;
       await this.extensions(d, i.sourceServerId, i.targetServerId, out);
     }
+    await this.ports(i, out);
     return out;
+  }
+
+  /**
+   * A database that publishes a host port keeps it on the target unless that port is taken there (by a database, an app, a project app that
+   * moves along, or anything listening: asked of the target itself, read-only). A conflict stops the move until the owner chooses another
+   * port or internal-only; the choice is the owner's, never made silently.
+   */
+  private async ports(i: { dbs: PreflightDb[]; targetServerId: string; appIds?: string[]; choices?: Record<string, DbPortChoice | undefined> }, out: DbPreflightResult): Promise<void> {
+    const published = i.dbs.filter((d) => typeof d.hostPort === "number");
+    if (published.length === 0) return;
+    const [targetApps, targetDbs, moving] = await Promise.all([
+      this.prisma.application.findMany({ where: { serverId: i.targetServerId }, select: { id: true, hostPort: true, portMappings: true, extraPorts: true } }),
+      this.prisma.database.findMany({ where: { serverId: i.targetServerId }, select: { hostPort: true } }),
+      i.appIds?.length ? this.prisma.application.findMany({ where: { id: { in: i.appIds } }, select: { id: true, hostPort: true, portMappings: true, extraPorts: true } }) : Promise.resolve([]),
+    ]);
+    const taken = collectReservedPorts(targetApps, targetDbs, "");
+    // what actually listens on the target: ports nothing in Tugra knows about (best effort; an unreadable list adds nothing and is said)
+    try {
+      const r = await this.agentWs.sendCommand(i.targetServerId, buildMoveProbeScript({ dockerVolumes: [] }), "backup", MOVE_TIMEOUTS.probe);
+      const probe = r.exitCode === 0 ? parseMoveProbe(r.output, { dockerVolumes: [] }) : null;
+      if (probe) for (const p of probe.ports) taken.add(p);
+      else out.warnings.push({ code: "db_ports_unverified" });
+    } catch (e) {
+      if (!(e instanceof AgentOfflineException)) out.warnings.push({ code: "db_ports_unverified" });
+    }
+    const appPorts = collectReservedPorts(moving, [], "");
+    const range = { min: Number(process.env.TUGRA_HOSTPORT_MIN ?? 20000), max: Number(process.env.TUGRA_HOSTPORT_MAX ?? 45000) };
+    const v = judgePorts({ dbs: published.map((d) => ({ id: d.id, name: d.name, hostPort: d.hostPort ?? null })), taken, appPorts, choices: i.choices ?? {}, range });
+    out.blockers.push(...v.blockers);
+    out.warnings.push(...v.warnings);
+    out.dbPorts.push(...v.infos);
   }
 
   private async extensions(d: PreflightDb, sourceServerId: string, targetServerId: string, out: DbPreflightResult): Promise<void> {

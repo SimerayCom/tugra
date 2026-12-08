@@ -22,6 +22,10 @@ export interface StoredDb {
   volumesDone?: string[];
   /** The source database was stopped early so its extra volumes could be copied as they are: a rollback starts it again. */
   sourceStopped?: boolean;
+  /** The host port the copy publishes on the target (the source's, one the owner chose, or null = internal only); absent = the database publishes none. */
+  hostPort?: number | null;
+  /** The source database's own published port, kept so an undo of a never-deployed database can put it back. */
+  hostPortSrc?: number | null;
   /** What the copy needed beyond its data (see {@link DbPost}); each step records itself so a restart resumes where it stopped. */
   post?: DbPost;
 }

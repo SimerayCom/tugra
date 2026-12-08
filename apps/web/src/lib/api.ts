@@ -358,6 +358,19 @@ export interface ProjectMoveBody {
   targetServerId: string;
   sourceServerId?: string;
   acknowledge: Record<string, boolean>;
+  /** Per database id: what to do with its published host port on the new server (absent = keep the same port when it is free). */
+  dbPorts?: Record<string, ProjectMoveDbPortChoice>;
+}
+export type ProjectMoveDbPortChoice = { mode: "keep" } | { mode: "internal" } | { mode: "port"; port: number };
+/** A database that publishes a host port: is it taken on the new server, a free one to suggest, and what will be published. */
+export interface ProjectMoveDbPort {
+  databaseId: string;
+  name: string;
+  port: number;
+  conflict: boolean;
+  suggestedPort: number | null;
+  choice: "keep" | "internal" | "port";
+  final: number | null;
 }
 export interface ProjectMovePreviewView {
   projectName: string;
@@ -366,6 +379,7 @@ export interface ProjectMovePreviewView {
   items: Array<{ kind: "application" | "database" | "service"; refId: string; name: string; configOnly: boolean }>;
   blockers: Array<{ code: string; ref?: string; codes?: string[] }>;
   warnings: Array<{ code: string; ref?: string }>;
+  dbPorts?: ProjectMoveDbPort[];
 }
 
 export class ApiError extends Error {

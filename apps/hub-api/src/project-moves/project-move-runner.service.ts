@@ -204,6 +204,8 @@ export class ProjectMoveRunnerService {
       try {
         if (st.configOnly) {
           await this.databases.moveToServer(row.actorId, it.refId, row.targetServerId);
+          // moving a never-deployed database clears its published port: it gets the one the owner settled
+          if (this.dbx) await this.dbx.applyPort({ ...dbCtx(it, st), copyId: it.refId }, st);
           st.targetDbId = it.refId;
           st.stage = "source_stopped";
         } else {
@@ -218,6 +220,8 @@ export class ProjectMoveRunnerService {
           const cur = await this.prisma.database.findUnique({ where: { id: copyId }, select: { status: true, image: true } });
           if (cur?.status === "NEW") {
             await this.databases.moveToServer(row.actorId, copyId, row.targetServerId);
+            // the copy publishes the source's host port, or the one the owner chose, or none: never decided here silently
+            if (this.dbx) await this.dbx.applyPort(dbCtx(it, st), st);
             // the copy runs the image of the source, never a re-resolved tag: a local one has to be on the target first
             await carryImages(localImageRefsIn(cur.image));
             const view = await this.databases.provision(row.actorId, copyId);
@@ -623,6 +627,7 @@ export class ProjectMoveRunnerService {
       if (!st.targetDbId) continue;
       if (st.configOnly) {
         await this.databases.moveToServer(row.actorId, sourceId, row.sourceServerId).catch(() => undefined);
+        await this.dbx?.restorePort(sourceId, st).catch(() => undefined); // moving it cleared its published port
       } else {
         // The source database was stopped early so its extra volumes could be copied: it runs again before the copy goes.
         if (st.sourceStopped && !st.setAside) await this.databases.provision(row.actorId, sourceId);
@@ -791,6 +796,7 @@ export class ProjectMoveRunnerService {
         if (d.stage === "copy_removed") continue;
         if (st.configOnly) {
           await this.databases.moveToServer(actor, sourceId, row.sourceServerId).catch(() => undefined);
+          await this.dbx?.restorePort(sourceId, st).catch(() => undefined);
         } else {
           const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
           if (exists) await this.databases.remove(actor, st.targetDbId, { keepVolume: false });
