@@ -25,7 +25,7 @@ import {
   type S3Config,
 } from "./destination";
 import { BOUND_FN, boundedRun } from "./bounded-run";
-import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgRestoreAliveCommand } from "./pg-cluster";
+import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgClusterRestorePreflightLines, pgRestoreAliveCommand, clusterManifestName } from "./pg-cluster";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
 
@@ -428,7 +428,9 @@ export function buildRestoreScript(
         : [];
   // after its last byte a restore (pg_restore building indexes) may run for hours: it is kept while it is provably alive (see StallWatchOpts)
   const alive = db.engine === "POSTGRES" ? pgRestoreAliveCommand(db) : null;
-  return [...stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, { firstByteSec: XFER_FIRST_BYTE_SEC, restore: { alive } }), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
+  // a Postgres cluster's sidecars are checked against its manifest BEFORE the main restore touches the target (see pgClusterRestorePreflightLines)
+  const preflight = db.engine === "POSTGRES" ? pgClusterRestorePreflightLines(storageDbId, filename, dest) : [];
+  return [...stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, { firstByteSec: XFER_FIRST_BYTE_SEC, restore: { alive } }), ...preflight, restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
 }
 
 /** The command that streams ONE stored object (S3 `mc cat` with creds in the MC_HOST env, or a LOCAL `cat`) to
@@ -702,9 +704,10 @@ export function buildDeleteBackupScript(
     return [
       `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, dbId, filename)} 2>/dev/null || true`,
       `${mcHostEnv(dest.s3)} mc rm --recursive --force ${mcTarget(dest.s3, dbId, clusterDir(filename))}/ 2>/dev/null || true`,
+      `${mcHostEnv(dest.s3)} mc rm ${mcTarget(dest.s3, dbId, clusterManifestName(filename, dest))} 2>/dev/null || true`,
     ].join("\n");
   }
-  return `rm -f ${backupPath(dbId, filename)} 2>/dev/null || true\nrm -rf ${backupPath(dbId, clusterDir(filename))} 2>/dev/null || true`;
+  return `rm -f ${backupPath(dbId, filename)} ${backupPath(dbId, clusterManifestName(filename, dest))} 2>/dev/null || true\nrm -rf ${backupPath(dbId, clusterDir(filename))} 2>/dev/null || true`;
 }
 
 /**

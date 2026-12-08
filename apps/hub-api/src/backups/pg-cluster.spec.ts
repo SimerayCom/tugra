@@ -44,19 +44,31 @@ describe("a Postgres backup covers the whole cluster", () => {
     expect(parseSize('{"status":"success","size":529}')).toBe(529n);
   });
 
-  it("a restore loads every database stored beside the main one, creating a missing one, and never applies the roles", () => {
+  it("a restore loads every database its manifest lists, creating a missing one, and never applies the roles", () => {
     const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1");
+    expect(s).toContain("mc cat tdest/bk/tugra/db1/t.dump.gz.gpg.manifest.gpg");
     expect(s).toContain("mc ls tdest/bk/tugra/db1/t.dump.gz.gpg.d/");
-    expect(s).toContain(`__d="\${__f%.dump.gz.gpg}"`);
+    expect(s).toContain("for __d in $__mdbs; do");
+    expect(s).toContain(`__f="$__d.dump.gz.gpg"`);
     expect(s).toContain(`CREATE DATABASE \\"$__d\\"`);
     expect(s).toContain(`pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d "$__d"`);
-    expect(s).not.toContain("globals.sql");
+    expect(s).not.toContain("globals.sql.gz.gpg | gunzip"); // the roles are checked to be there, never loaded
     expect(s).not.toContain("TUGRA_VERIFY_MISMATCH"); // only the drill compares
+  });
+
+  it("the manifest and the folder are checked BEFORE the main restore touches the target", () => {
+    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1");
+    const check = s.indexOf("tugra-cluster-backup 1");
+    const main = s.indexOf("pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d 'verifydb'");
+    expect(check).toBeGreaterThan(0);
+    expect(main).toBeGreaterThan(check);
   });
 
   it("deleting a backup removes what is stored beside it too", () => {
     expect(buildDeleteBackupScript("db1", "t.dump.gz.gpg", s3)).toContain(`mc rm --recursive --force tdest/bk/tugra/db1/${clusterDir("t.dump.gz.gpg")}/`);
+    expect(buildDeleteBackupScript("db1", "t.dump.gz.gpg", s3)).toContain("mc rm tdest/bk/tugra/db1/t.dump.gz.gpg.manifest.gpg");
     expect(buildDeleteBackupScript("db1", "t.dump.gz", LOCAL_DEST)).toContain("rm -rf /etc/tugra/backups/db1/t.dump.gz.d");
+    expect(buildDeleteBackupScript("db1", "t.dump.gz", LOCAL_DEST)).toContain("/etc/tugra/backups/db1/t.dump.gz.manifest");
   });
 });
 

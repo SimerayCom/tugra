@@ -27,6 +27,17 @@ const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 /** The folder (S3 prefix / local directory) beside a backup's main object that holds the cluster's other databases. */
 export const clusterDir = (filename: string): string => `${filename}.d`;
 
+/**
+ * The manifest of a cluster backup, stored beside the main object (NOT inside `<file>.d/`, so that losing the folder cannot take it along): the list of
+ * what the backup holds, written after everything in it was stored. Without it a restore cannot tell a backup whose sidecars were lost from one written
+ * before sidecars existed.
+ *   line 1  `tugra-cluster-backup 1` (the format version)
+ *   then    `db <name>` for each database stored in `<file>.d/<name>.dump.gz[.gpg]`, and `globals` for `<file>.d/globals.sql.gz[.gpg]`.
+ * It is encrypted like the rest when the destination encrypts (database names are data too).
+ */
+export const CLUSTER_MANIFEST_HEADER = "tugra-cluster-backup 1";
+export const clusterManifestName = (filename: string, dest: DestinationSpec): string => `${filename}.manifest${dest.encryption.enabled ? ".gpg" : ""}`;
+
 /** Suffix of one database's dump in that folder. */
 const dumpSuffix = (dest: DestinationSpec): string => `.dump.gz${dest.encryption.enabled ? ".gpg" : ""}`;
 
@@ -79,6 +90,11 @@ const sqlLit = (v: string): string => `'${v.replaceAll("'", "''")}'`;
 
 const NAME_GUARD = `case "$__d" in ''|*[!A-Za-z0-9_.-]*) echo "TUGRA: a database name the backup cannot carry: $__d" >&2; exit 4;; esac`;
 
+/** The manifest text in `__man` (exported for the sub-shell that uploads it): the header, every database that was stored, the globals. */
+function manifestLines(): string[] {
+  return [`__man=$(printf '%s\\n' ${shq(CLUSTER_MANIFEST_HEADER)}; for __d in $__dbs; do printf 'db %s\\n' "$__d"; done; printf 'globals\\n')`, `export __man`];
+}
+
 /**
  * Lines that dump every other database and the globals beside `filename`, then print `TUGRA_BACKUP_SIZE <bytes>`: the main object and
  * everything beside it. `xfer` is the byte-counting stage of the main dump (see backup-script.ts), reused so a stall anywhere stops the run.
@@ -105,6 +121,9 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       ...boundedRun(`${env} bash -o pipefail -c ${shq(`${dump} | mc --quiet pipe ${dir}/"$__d"${dumpSuffix(dest)}`)}`, { quiet: true }),
       `done`,
       ...boundedRun(`${env} bash -o pipefail -c ${shq(`${globals} | mc --quiet pipe ${dir}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`)}`, { quiet: true }),
+      // the manifest comes last: a backup that failed half way has none, and a restore refuses a folder without one
+      ...manifestLines(),
+      ...boundedRun(`${env} bash -o pipefail -c ${shq(`printf '%s\\n' "$__man"${enc} | mc --quiet pipe ${mcTarget(dest.s3, nsId, clusterManifestName(filename, dest))}`)}`, { quiet: true }),
     );
   } else {
     const main = `/etc/tugra/backups/${nsId}/${filename}`;
@@ -117,6 +136,8 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       ...boundedRun(`{ ${dump} > ${shq(dir)}/"$__d"${dumpSuffix(dest)}; }`, { quiet: true }),
       `done`,
       ...boundedRun(`{ ${globals} > ${shq(dir)}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}; }`, { quiet: true }),
+      ...manifestLines(),
+      ...boundedRun(`{ printf '%s\\n' "$__man"${enc} > ${shq(`${main}.manifest${dest.encryption.enabled ? ".gpg" : ""}`)}; }`, { quiet: true }),
     );
   }
   // ONE size record, after everything is stored: the main object and all of the sidecars
@@ -125,8 +146,70 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
 }
 
 /**
- * Lines that restore every database beside the backup's main object into `target` (created first when the cluster lacks it). The main
- * database is restored by the caller. Nothing beside it (an older backup) is a no-op.
+ * The checks that run BEFORE anything of a restore touches the target, and leave the databases to restore in `__mdbs`. They read the folder the backup
+ * lives in and its manifest (see {@link CLUSTER_MANIFEST_HEADER}):
+ *   - no manifest and no `<file>.d`: a genuine legacy backup (written before clusters were backed up), restored main-only as it always was;
+ *   - a manifest: every database it lists, and the globals, must be in `<file>.d/`, or the restore aborts untouched;
+ *   - a `<file>.d` without a manifest (a half-written backup, a lost manifest), or a manifest without its folder: abort.
+ * A listing or a read that FAILS is never read as "nothing there": it aborts (exit 4) with the reason. Every call has its own 30 s.
+ */
+export function pgClusterRestorePreflightLines(storageDbId: string, filename: string, dest: DestinationSpec): string[] {
+  const suffix = dumpSuffix(dest);
+  const globalsName = `globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`;
+  const manifest = clusterManifestName(filename, dest);
+  const abort = (what: string) => `{ echo "TUGRA: ${what}; the restore stops before it touches the target" >&2; exit 4; }`;
+  const lines: string[] = [`set -e`, `set -o pipefail`, `command -v timeout >/dev/null 2>&1 && __t30="timeout 30" || __t30=""`, `__mdbs=""`];
+  const key = gpgKeyExport(dest);
+  if (key) lines.push(key);
+  const dec = dest.encryption.enabled ? ` | ${GPG_DEC}` : "";
+  let present: string[]; // sets __hasd / __hasm
+  let readManifest: string;
+  let listSidecars: string;
+  if (dest.type === "S3" && dest.s3) {
+    const env = mcHostEnv(dest.s3);
+    const dir = mcTarget(dest.s3, storageDbId, clusterDir(filename));
+    const parent = mcTarget(dest.s3, storageDbId, "").replace(/\/+$/, "");
+    present = [
+      `__par=$(${env} $__t30 mc ls ${parent}/ 2>&1) || ${abort("could not list the folder the backup is stored in")}`,
+      // present = an EXACT name in the parent's listing, with or without the trailing slash (how a listing prints a prefix is not ours to depend on)
+      `__names=$(printf '%s\\n' "$__par" | awk 'NF{print $NF}' | sed 's#/$##')`,
+    ];
+    readManifest = `${env} $__t30 mc cat ${mcTarget(dest.s3, storageDbId, manifest)}${dec}`;
+    listSidecars = `__fs=$(${env} $__t30 mc ls ${dir}/ 2>&1) || ${abort("could not list the databases stored beside the backup")}; __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}' | sed 's#/$##')`;
+  } else {
+    const root = `/etc/tugra/backups/${storageDbId}`;
+    present = [`__names=$(ls -1 ${shq(root)} 2>/dev/null) || ${abort("could not list the folder the backup is stored in")}`];
+    readManifest = `cat ${shq(`${root}/${manifest}`)}${dec}`;
+    listSidecars = `__fs=$(ls -1 ${shq(`${root}/${clusterDir(filename)}`)}) || ${abort("could not list the databases stored beside the backup")}`;
+  }
+  lines.push(
+    ...present,
+    `__hasd=0; __hasm=0`,
+    `printf '%s\\n' "$__names" | grep -Fx ${shq(clusterDir(filename))} >/dev/null && __hasd=1`,
+    `printf '%s\\n' "$__names" | grep -Fx ${shq(manifest)} >/dev/null && __hasm=1`,
+    `if [ "$__hasm" = 0 ] && [ "$__hasd" = 0 ]; then`,
+    `  :`, // a legacy backup: its main database alone
+    `elif [ "$__hasm" = 0 ]; then`,
+    `  ${abort("the folder stored beside the backup has no manifest, so what it should hold is unknown")}`,
+    `else`,
+    `  __man=$(${readManifest}) || ${abort("could not read the backup's manifest")}`,
+    `  [ "$(printf '%s\\n' "$__man" | head -n 1)" = ${shq(CLUSTER_MANIFEST_HEADER)} ] || ${abort("the backup's manifest is of an unknown format")}`,
+    `  [ "$__hasd" = 1 ] || ${abort("the backup's manifest lists databases but the folder stored beside the backup is gone")}`,
+    `  ${listSidecars}`,
+    `  printf '%s\\n' "$__fs" | grep -Fx ${shq(globalsName)} >/dev/null || ${abort("the roles (globals) are missing beside the backup")}`,
+    `  __mdbs=$(printf '%s\\n' "$__man" | awk '$1 == "db" { print $2 }')`,
+    `  for __d in $__mdbs; do`,
+    `    ${NAME_GUARD}`,
+    `    printf '%s\\n' "$__fs" | grep -Fx "$__d${suffix}" >/dev/null || { echo "TUGRA: the dump of database $__d is missing beside the backup; the restore stops before it touches the target" >&2; exit 4; }`,
+    `  done`,
+    `fi`,
+  );
+  return lines;
+}
+
+/**
+ * Lines that restore every database the manifest listed (see {@link pgClusterRestorePreflightLines}, which must have run first and left them in
+ * `__mdbs`) into `target`, each created first when the cluster lacks it. The main database is restored by the caller. The roles are never applied.
  */
 export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec, xfer: string | null = null): string[] {
   const user = shq(target.credentials.username);
@@ -138,44 +221,13 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
   const lines: string[] = [];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
-  let source: string;
-  const abort = (what: string) => `{ echo "TUGRA: could not ${what}; restoring the main database alone would leave the cluster incomplete" >&2; exit 4; }`;
-  // THE LISTING IS CHECKED, and "this backup has no sidecars" is told apart from "the listing failed": a backup written before clusters were backed up
-  // up has no `<file>.d/` and restores its main database alone; a listing that fails (denied, interrupted, unreachable) must never read as that, or a
-  // restore would report success with the other databases missing. Existence comes from the parent folder's own successful listing, not from
-  // parsing an error message.
-  if (dest.type === "S3" && dest.s3) {
-    const env = mcHostEnv(dest.s3);
-    const dir = mcTarget(dest.s3, storageDbId, clusterDir(filename));
-    const parent = mcTarget(dest.s3, storageDbId, "").replace(/\/+$/, "");
-    source = `${env} mc cat ${dir}/"$__f"`;
-    lines.push(
-      `__fs=""`,
-      `__par=$(${env} mc ls ${parent}/ 2>&1) || ${abort("list the folder the backup is stored in")}`,
-      // the sidecar folder is present when the parent's listing holds `<file>.d` as an EXACT name, with or without the trailing slash (how a listing
-      // prints a prefix is not ours to depend on); a longer name that merely contains it is another object
-      `if printf '%s\\n' "$__par" | awk '{print $NF}' | sed 's#/$##' | grep -Fx ${shq(clusterDir(filename))} >/dev/null; then`,
-      `  __fs=$(${env} mc ls ${dir}/ 2>&1) || ${abort("list the databases stored beside the backup")}`,
-      `  __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}')`,
-      // it exists but nothing came back: that is not an old backup (those have no such folder), so restoring the main database alone would lose data
-      `  [ -n "$__fs" ] || ${abort("find any database in the folder stored beside the backup (it exists but is empty)")}`,
-      `fi`,
-    );
-  } else {
-    const dir = `/etc/tugra/backups/${storageDbId}/${clusterDir(filename)}`;
-    source = `cat ${shq(dir)}/"$__f"`;
-    lines.push(
-      `__fs=""`,
-      `if [ -d ${shq(dir)} ]; then`,
-      `  __fs=$(ls -1 ${shq(dir)}) || ${abort("list the databases stored beside the backup")}`,
-      `  [ -n "$__fs" ] || ${abort("find any database in the folder stored beside the backup (it exists but is empty)")}`,
-      `fi`,
-    );
-  }
+  const source =
+    dest.type === "S3" && dest.s3
+      ? `${mcHostEnv(dest.s3)} mc cat ${mcTarget(dest.s3, storageDbId, clusterDir(filename))}/"$__f"`
+      : `cat ${shq(`/etc/tugra/backups/${storageDbId}/${clusterDir(filename)}`)}/"$__f"`;
   lines.push(
-    `for __f in $__fs; do`,
-    `  case "$__f" in *${suffix}) ;; *) continue;; esac`,
-    `  __d="\${__f%${suffix}}"`,
+    `for __d in $__mdbs; do`,
+    `  __f="$__d${suffix}"`,
     `  ${NAME_GUARD}`,
     `  [ "$(${exists})" = 1 ] || ${create}`,
     // the byte-counting stage of the main restore (see backup-script.ts): the other databases' bytes are counted and watched too
