@@ -96,6 +96,7 @@
     "timeout": "A step took too long.",
     "cancelled": "The move was cancelled.",
     "unexpected": "Something unexpected stopped the move.",
+    "freeze_failed": "An app or database that writes to the data being copied could not be proven stopped (it may have started again). Nothing was moved for the items that had not moved yet. Try again.",
     "storage_quota": "The backup storage is full or over its quota, so the database could not be uploaded. Nothing was changed for the apps that had not moved yet. Free space or raise the quota, then run the move again.",
     "storage_refused": "The backup storage refused the upload (access denied, a wrong key or a missing bucket). Nothing was changed for the apps that had not moved yet. Fix the storage's access, then run the move again.",
     "storage_timeout": "The upload to the backup storage timed out, stalled or could not reach the storage, even after several tries. Nothing was changed for the apps that had not moved yet. Check the storage and the server's connection, then run the move again.",

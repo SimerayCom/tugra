@@ -286,6 +286,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         await this.stopSource(run, id);
         await this.transfer(run, id);
       }
+      if (!cheap) await this.assertFence(run, id); // the last look before the switch
       await this.cutover(run, id);
     } catch (e) {
       let abort = this.asAbort(e, cheap ? "PRECHECK" : (await this.load(id)).phase);
@@ -581,6 +582,24 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   }
 
   /**
+   * The write fence of the source: the app is proven stopped NOW. A source that rebooted (or whose agent dropped) can bring the app back
+   * up by itself (a restart policy), and then everything packed or copied before that is a stale snapshot: the move never goes on to apply
+   * or cut over with it - it stops and rolls back. Checked after every reconnect, before each apply and before the cutover.
+   */
+  private async assertFence(run: MoveRun, id: string): Promise<void> {
+    const move = await this.load(id);
+    let r: { exitCode: number; output: string };
+    try {
+      r = await this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(move.appId), "deploy", 60_000);
+    } catch (e) {
+      throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "TRANSFERRING");
+    }
+    if (r.exitCode !== 0 || !hasMarker(r.output, "TUGRA_VX_QUIESCED")) {
+      throw new MoveAbort("source_restarted", "TRANSFERRING", "the app is running on the source again: the data copied so far may be stale");
+    }
+  }
+
+  /**
    * A step that is safe to run twice (a read, a stop, a repack, a part the target overwrites): when an agent drops while it runs, wait for
    * the agent and run it again, a bounded number of times. When the agent does not come back the original error surfaces and the
    * caller rolls the move back. Never used for a step that changes the target's data in place (prepare, apply).
@@ -592,6 +611,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       } catch (e) {
         if (!this.offline(e) || drops >= MAX_AGENT_DROPS) throw e;
         if (!(await this.waitForAgents(run, id, phase, servers))) throw e;
+        // the source may have rebooted and started the app again while the agent was away
+        if (phase === "TRANSFERRING") await this.assertFence(run, id);
         this.note(run, "continuing the step after the agent reconnected");
       }
     }
@@ -609,6 +630,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       try {
         r = await this.idempotent(run, id, "STOPPING_SOURCE", [move.sourceServerId], () => this.cmd(run, move.sourceServerId, life.stop, "deploy", life.timeoutMs));
       } catch (e) {
+        if (e instanceof MoveAbort) throw e;
         throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_failed", "STOPPING_SOURCE");
       }
       if (r.exitCode !== 0) throw new MoveAbort("stop_failed", "STOPPING_SOURCE", scrubMoveOutput(r.output).slice(-200));
@@ -618,6 +640,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         const r = await this.idempotent(run, id, "STOPPING_SOURCE", [move.sourceServerId], () => this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(app.id), "deploy", 60_000));
         return r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
       } catch (e) {
+        if (e instanceof MoveAbort) throw e;
         throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "STOPPING_SOURCE");
       }
     };
@@ -659,6 +682,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
           // a pack starts from an empty staging dir: running it again after a dropped agent is safe
           r = await this.idempotent(run, id, "TRANSFERRING", [src], () => this.cmd(run, src, buildMovePackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", MOVE_TIMEOUTS.pack(size)));
         } catch (e) {
+          if (e instanceof MoveAbort) throw e;
           throw new MoveAbort(this.offline(e) ? "agent_offline" : "pack_failed", "TRANSFERRING");
         }
         const packed = r.exitCode === 0 ? parseMovePacked(r.output) : null;
@@ -674,6 +698,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         try {
           st = await this.idempotent(run, id, "TRANSFERRING", [src], () => this.cmd(run, src, buildMovePartStatScript(id, i, p), "backup", MOVE_TIMEOUTS.stat));
         } catch (e) {
+          if (e instanceof MoveAbort) throw e;
           throw new MoveAbort(this.offline(e) ? "agent_offline" : "part_stat_failed", "TRANSFERRING");
         }
         const info = st.exitCode === 0 ? parseMovePart(st.output) : null;
@@ -687,8 +712,10 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       vols[i] = { ...vols[i], state: "TRANSFERRED" };
       await this.setVolumes(id, vols);
 
-      // 3. apply on the target (verify -> snapshot -> wipe -> extract -> count)
+      // 3. apply on the target (verify -> snapshot -> wipe -> extract -> count). The source must STILL be stopped: a copy of a source that
+      //    ran again in between is stale and is never applied.
       await this.checkpoint(run, id, "TRANSFERRING");
+      await this.assertFence(run, id);
       let ap: { exitCode: number; output: string };
       try {
         ap = await this.cmd(
@@ -756,7 +783,11 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         beforeAttempt: () => this.checkpoint(run, id, "TRANSFERRING"),
         onHandle: (h) => run.handles.add(h),
         isCancelled: () => run.cancelled,
-        waitForAgents: () => this.waitForAgents(run, id, "TRANSFERRING", [src, dst]),
+        waitForAgents: async () => {
+          if (!(await this.waitForAgents(run, id, "TRANSFERRING", [src, dst]))) return false;
+          await this.assertFence(run, id);
+          return true;
+        },
         onFailure: (f) => this.note(run, `part ${part} of volume ${idx} failed (attempt ${f.attempt}${f.stalled ? ", stalled" : ""}): ${f.detail}`),
       },
     );

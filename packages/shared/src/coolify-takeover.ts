@@ -778,6 +778,7 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "storage_quota",
   "storage_refused",
   "storage_timeout",
+  "freeze_failed",
   "db_volume_failed",
   "image_carry_failed",
   "transfer_stalled",

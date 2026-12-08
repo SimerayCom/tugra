@@ -55,6 +55,7 @@
       "pack_failed": "the volume could not be packed on the old server",
       "part_stat_failed": "a transfer part could not be measured",
       "transfer_failed": "a part of the data could not be transferred",
+      "source_restarted": "the app started again on the old server while its data was being copied, so the copy could be stale",
       "transfer_stalled": "the transfer stalled: no data moved between the servers for two minutes, even after retries",
       "size_mismatch": "a transferred part had the wrong size",
       "sha_mismatch": "a transferred part failed its checksum",

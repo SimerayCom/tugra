@@ -1390,6 +1390,7 @@
   "moveErr_pack_failed": "The data could not be packed on the current server.",
   "moveErr_part_stat_failed": "A part of the data could not be measured.",
   "moveErr_transfer_failed": "A part of the data could not be transferred.",
+  "moveErr_source_restarted": "The app started again on the original server while its data was being copied (a restart of the server or of the app), so the copy could have missed its newest writes. The move was stopped and rolled back; nothing was changed on the new server. Try again.",
   "moveErr_transfer_stalled": "The transfer stalled: no data moved between the servers for two minutes, even after several retries. Nothing was changed; try again when the connection between the hub and the servers is healthy.",
   "moveErr_size_mismatch": "A transferred part arrived with the wrong size.",
   "moveErr_sha_mismatch": "A transferred part failed its checksum.",

@@ -18,7 +18,8 @@ import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-volume-carry.service";
-import { dbExtraVolumeName } from "../databases/database-script";
+import { dbContainerName, dbExtraVolumeName } from "../databases/database-script";
+import { hasMarker } from "../app-moves/app-move-scripts";
 import { classifyStorageFailure, isRetryableStorageFailure } from "./storage-failure";
 import { ImageCarryError, ImageCarryService, imageIdx, localImageRefsIn } from "../image-carry/image-carry.service";
 
@@ -98,6 +99,43 @@ export class ProjectMoveRunnerService {
         await this.onError(row, e);
       }
     }
+  }
+
+  /** The app has nothing running on this server right now (its stop is PROVEN, not just asked for). */
+  private async writerQuiet(serverId: string, appId: string): Promise<boolean> {
+    try {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(appId)) throw new StepError("unexpected");
+      const r = await this.agentWs.sendCommand(serverId, `[ -z "$(docker ps -q --filter 'name=^/tugra_${appId}')" ] && echo TUGRA_VX_QUIESCED || { echo TUGRA_VX_RUNNING; exit 1; }`, "deploy", 60_000);
+      return r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
+    } catch (e) {
+      if (e instanceof AgentOfflineException || e instanceof StepError) throw e;
+      throw new StepError("agent_offline");
+    }
+  }
+
+  private async freezeFailed(plan: StoredPlan, name: string, save: () => Promise<void>): Promise<never> {
+    plan.failureInfo = { app: name, detail: "freeze: it could not be proven stopped, so its data is not copied" };
+    await save();
+    throw new StepError("freeze_failed");
+  }
+
+  /**
+   * Stop a database and PROVE it: the stop must reach the agent (a transport failure is an error, never a recorded STOPPED - the plain stop
+   * swallows it) and a second look must find the container gone. A database copied or set aside while it still runs is two truths.
+   */
+  private async stopDatabaseVerified(row: ProjectMove, dbId: string, serverId: string, name: string, plan: StoredPlan, save: () => Promise<void>): Promise<void> {
+    try {
+      await this.databases.stop(row.actorId, dbId, { graceSec: 60 });
+      const r = await this.agentWs.sendCommand(serverId, `[ -z "$(docker ps -q --filter 'name=^/${dbContainerName({ id: dbId })}$')" ] && echo TUGRA_VX_QUIESCED`, "database", 60_000);
+      if (r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED")) return;
+    } catch (e) {
+      if (e instanceof AgentOfflineException) throw e;
+      if (e instanceof StepError) throw e;
+      throw new StepError("agent_offline");
+    }
+    plan.failureInfo = { app: name, detail: "freeze: the database could not be proven stopped, so its data is not copied" };
+    await save();
+    throw new StepError("freeze_failed");
   }
 
   private isAgentDrop(e: unknown): boolean {
@@ -275,16 +313,33 @@ export class ProjectMoveRunnerService {
       await save();
     }
 
-    // 2. Freeze the writers: the running apps that use a database being copied stop, so the copy is the whole truth.
+    // 2. Freeze the writers: the running apps that use a database being copied stop, so the copy is the whole truth. Every pass proves it
+    //    again (an app that restarted behind our back - a restart policy after a reboot - is stopped again), because a recorded "frozen"
+    //    says only that a stop was asked for. A copy taken before such a restart is stale: it is taken again.
     const copying = new Set(Object.entries(plan.dbs).filter(([, d]) => !d.configOnly).map(([id]) => id));
     if (copying.size) {
       const used = await this.prisma.appDatabaseLink.findMany({ where: { appId: { in: appItems.map((a) => a.refId) }, databaseId: { in: [...copying] } }, select: { appId: true } });
-      for (const appId of new Set(used.map((u) => u.appId))) {
-        if (plan.frozen.includes(appId)) continue;
-        const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true } });
-        if (app?.status !== "RUNNING") continue;
+      let restarted = false;
+      for (const appId of new Set([...used.map((u) => u.appId), ...plan.frozen])) {
+        const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true, serverId: true } });
+        if (!app || app.serverId !== row.sourceServerId) continue; // already moved: its own move stopped it
+        const wasFrozen = plan.frozen.includes(appId);
+        if (app.status !== "RUNNING" && !wasFrozen) continue; // never ran
+        if (wasFrozen && (await this.writerQuiet(row.sourceServerId, appId))) continue;
+        if (wasFrozen) restarted = true;
         await this.apps.stop(row.actorId, appId);
-        plan.frozen.push(appId);
+        if (!wasFrozen) plan.frozen.push(appId);
+        await save();
+        if (!(await this.writerQuiet(row.sourceServerId, appId))) await this.freezeFailed(plan, it_name(appItems, appId), save);
+      }
+      if (restarted) {
+        // a writer ran again after (part of) the data was copied: what was copied is stale
+        for (const d of Object.values(plan.dbs)) {
+          if (d.configOnly || (d.stage !== "backed_up" && d.stage !== "restored")) continue;
+          d.stage = "provisioned";
+          delete d.backupId;
+          d.volumesDone = [];
+        }
         await save();
       }
     }
@@ -328,13 +383,15 @@ export class ProjectMoveRunnerService {
         continue;
       }
       try {
+        // The intent is recorded before the stop (a restart in between still knows to start the database again on rollback), but the stop
+        // itself is proven on EVERY pass: a database that came back after a reboot must never be copied while it runs.
         if (!st.sourceStopped) {
-          st.sourceStopped = true; // recorded before the stop: a restart in between still knows to start it again on rollback
+          st.sourceStopped = true;
           await save();
-          await this.databases.stop(row.actorId, it.refId);
         }
+        await this.stopDatabaseVerified(row, it.refId, row.sourceServerId, it.name, plan, save);
         const copy = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { status: true } });
-        if (copy?.status === "RUNNING") await this.databases.stop(row.actorId, st.targetDbId);
+        if (copy?.status === "RUNNING") await this.stopDatabaseVerified(row, st.targetDbId, row.targetServerId, it.name, plan, save);
         for (const v of vols) {
           const idx = volIdx++;
           if (done.has(v.name)) continue;
@@ -432,7 +489,7 @@ export class ProjectMoveRunnerService {
       if (!st || st.configOnly || st.stage !== "restored") continue;
       // the copy takes over the backup schedule (it is now the database the apps use); the set-aside source stops being backed up
       if (st.targetDbId) await this.handOverBackups(row, it.refId, st.targetDbId);
-      await this.databases.stop(row.actorId, it.refId);
+      await this.stopDatabaseVerified(row, it.refId, row.sourceServerId, it.name, plan, save);
       await this.databases.rename(row.actorId, it.refId, `${st.oldName} (before move ${row.id.slice(-6)})`.slice(0, 120));
       st.setAside = true;
       st.stage = "source_stopped";
@@ -983,6 +1040,10 @@ function tempAddressOf(plan: unknown): string | null {
 }
 
 /** An error's words on one short line (the end, where the reason usually is). */
+function it_name(items: ProjectMoveItemView[], appId: string): string {
+  return items.find((i) => i.refId === appId)?.name ?? appId;
+}
+
 function oneLine(s: string): string {
   return s.replace(/\s+/g, " ").trim().slice(-400);
 }

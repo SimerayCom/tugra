@@ -125,6 +125,7 @@ export const APP_MOVE_FAILURE_REASONS = [
   "part_stat_failed",
   "transfer_failed",
   "transfer_stalled",
+  "source_restarted",
   "size_mismatch",
   "sha_mismatch",
   "apply_aborted",

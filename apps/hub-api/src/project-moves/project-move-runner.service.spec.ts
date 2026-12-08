@@ -114,7 +114,10 @@ function make(o: Opts = {}) {
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
-    sendCommand: jest.fn(async () => ({ exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" })),
+    sendCommand: jest.fn(async (_server: string, script: string) =>
+      // the proof that a writer / database is stopped (a second look after the stop); everything else is the storage reachability probe
+      script.includes("TUGRA_VX_QUIESCED") ? { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" } : { exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" },
+    ),
   };
   const apps = {
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.stop:${id}`); w.apps.get(id)!.status = "STOPPED"; }),
@@ -1072,5 +1075,92 @@ describe("ProjectMoveRunnerService: a rollback that does not finish says what is
     await t.svc.run("pm1");
     expect(t.w.move.phase).toBe("ROLLED_BACK");
     expect((t.w.move.plan as { rollbackRemaining?: unknown }).rollbackRemaining).toBeUndefined();
+  });
+});
+
+describe("ProjectMoveRunnerService: the write fence of the source (finding 3)", () => {
+  const stopped = (t: ReturnType<typeof make>) => t.w.apps.get("a1")!.status === "STOPPED";
+
+  it("a database that cannot be reached when it is stopped is NOT recorded as stopped, and its extra volumes are never copied", async () => {
+    const t = make({ extraVolumes: VOLS });
+    const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
+    t.svc.agentWaitMs = 20;
+    t.databases.stop.mockImplementation(async (_u: string, id: string) => {
+      t.w.calls.push(`db.stop:${id}`);
+      if (id === "d1") throw new AgentOfflineException(); // the transport failed: nothing was stopped, nothing may be recorded
+      t.w.dbs.get(id)!.status = "STOPPED";
+    });
+    await t.svc.run("pm1");
+    expect(t.w.calls.some((c) => c.startsWith("carry:"))).toBe(false);
+    expect(t.w.dbs.get("d1")!.status).toBe("RUNNING");
+    expect(t.databases.stop).toHaveBeenCalledWith("u1", "d1", { graceSec: 60 }); // the strict form: a delivery failure is an error
+    expect(t.w.move.failureReason).toBe("agent_offline");
+  });
+
+  it("a database whose stop was acknowledged but whose container is still running is not trusted: freeze_failed, nothing copied", async () => {
+    const t = make({ extraVolumes: VOLS });
+    t.agentWs.sendCommand.mockImplementation(async (_s: string, script: string) =>
+      script.includes("tugra_db_d1$") ? { exitCode: 0, output: "" } : script.includes("TUGRA_VX_QUIESCED") ? { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" } : { exitCode: 0, output: "TUGRA_REACH 403" },
+    );
+    await t.svc.run("pm1");
+    expect(t.w.calls.some((c) => c.startsWith("carry:"))).toBe(false);
+    expect(t.w.move.failureReason).toBe("freeze_failed");
+    expect((t.w.move.plan as { failureInfo?: { detail: string } }).failureInfo!.detail).toContain("could not be proven stopped");
+  });
+
+  it("the old database is only set aside (renamed, recorded) after its stop was PROVEN", async () => {
+    const t = make();
+    t.agentWs.sendCommand.mockImplementation(async (_s: string, script: string) =>
+      script.includes("tugra_db_d1$") ? { exitCode: 0, output: "" } : script.includes("TUGRA_VX_QUIESCED") ? { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" } : { exitCode: 0, output: "TUGRA_REACH 403" },
+    );
+    await t.svc.run("pm1");
+    expect(t.w.calls).not.toContain("db.rename:d1");
+    expect((t.w.move.plan as { dbs: Record<string, { setAside?: boolean }> }).dbs.d1.setAside).toBeFalsy();
+  });
+
+  it("a writer that was frozen on an earlier pass but runs AGAIN (rebooted, restart policy) is stopped again, and the data copied before is taken again", async () => {
+    const t = make({
+      plan: {
+        frozen: ["a1"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } },
+      },
+      moveRow: { phase: "MOVING" },
+    });
+    t.w.apps.get("a1")!.status = "STOPPED";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    let looks = 0;
+    t.agentWs.sendCommand.mockImplementation(async (_s: string, script: string) => {
+      if (script.includes("tugra_a1")) return looks++ === 0 ? { exitCode: 1, output: "TUGRA_VX_RUNNING\n" } : { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" };
+      return script.includes("TUGRA_VX_QUIESCED") ? { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" } : { exitCode: 0, output: "TUGRA_REACH 403" };
+    });
+    await t.svc.run("pm1");
+    expect(t.w.calls).toContain("app.stop:a1"); // stopped again
+    const iStop = t.w.calls.indexOf("app.stop:a1");
+    expect(t.w.calls.indexOf("backup:d1")).toBeGreaterThan(iStop); // the old backup was NOT trusted: a new one is taken
+    expect(t.w.calls.indexOf("restore:d1->d1copy")).toBeGreaterThan(t.w.calls.indexOf("backup:d1"));
+    expect(t.w.calls.indexOf("appmove.start:a1")).toBeGreaterThan(t.w.calls.indexOf("restore:d1->d1copy"));
+    void stopped;
+  });
+
+  it("a frozen writer that is still stopped on a later pass is left alone (no second stop, no second backup)", async () => {
+    const t = make({
+      plan: { frozen: ["a1"], dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } } },
+      moveRow: { phase: "MOVING" },
+    });
+    t.w.apps.get("a1")!.status = "STOPPED";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    await t.svc.run("pm1");
+    expect(t.w.calls).not.toContain("app.stop:a1");
+    expect(t.w.calls).not.toContain("backup:d1");
+  });
+
+  it("a writer that cannot be stopped again ends the move (freeze_failed) before anything more is copied", async () => {
+    const t = make({ plan: { frozen: ["a1"], dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } } }, moveRow: { phase: "MOVING" } });
+    t.w.apps.get("a1")!.status = "STOPPED";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.agentWs.sendCommand.mockImplementation(async (_s: string, script: string) => (script.includes("tugra_a1") ? { exitCode: 1, output: "TUGRA_VX_RUNNING\n" } : { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" }));
+    await t.svc.run("pm1");
+    expect(t.w.move.failureReason).toBe("freeze_failed");
+    expect(t.w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
   });
 });
