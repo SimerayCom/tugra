@@ -1157,6 +1157,8 @@ export interface Monitor {
   status: MonitorStatus;
   intervalSec: number;
   retries: number;
+  /** Consecutive good checks before a DOWN monitor counts as recovered (1..10). */
+  recoveryChecks?: number;
   timeoutMs: number;
   resendEvery: number;
   enabled: boolean;

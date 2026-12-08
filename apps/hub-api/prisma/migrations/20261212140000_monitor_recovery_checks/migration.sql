@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Monitor" ADD COLUMN "recoveryChecks" INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE "Monitor" ADD COLUMN "recoverCount" INTEGER NOT NULL DEFAULT 0;

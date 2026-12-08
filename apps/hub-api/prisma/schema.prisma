@@ -1021,9 +1021,11 @@ model Monitor {
   retries        Int                 @default(1)
   timeoutMs      Int                 @default(10000)
   resendEvery    Int                 @default(0) // re-notify every N consecutive down beats (0 = off)
+  recoveryChecks Int                 @default(2) // consecutive good checks required before a DOWN monitor is UP again (1..10)
   status         MonitorStatus       @default(PENDING)
   failCount      Int                 @default(0) // consecutive failures (for retry → DOWN)
   downCount      Int                 @default(0) // consecutive down beats (for resend)
+  recoverCount   Int                 @default(0) // consecutive good checks while DOWN (for recoveryChecks)
   enabled        Boolean             @default(true)
   // Auto-created uptime monitor for an app's domain (auto=true, appId set).
   appId          String?

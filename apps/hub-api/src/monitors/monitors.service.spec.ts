@@ -38,6 +38,7 @@ const monitor = {
   thresholdPct: null,
   intervalSec: 30,
   retries: 1,
+  recoveryChecks: 2,
   timeoutMs: 10000,
   resendEvery: 0,
   status: "PENDING",
@@ -107,6 +108,15 @@ describe("MonitorsService.update", () => {
     expect(update.mock.calls[0][0].data).toMatchObject({ thresholdValue: 6 });
     await expect(svc.update("u1", "m1", { thresholdPct: 50 })).rejects.toBeInstanceOf(BadRequestException);
     expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores recoveryChecks on update and returns it in the view", async () => {
+    const update = jest.fn().mockResolvedValue({ ...monitor, recoveryChecks: 5 });
+    const prisma = { monitor: { findUnique: jest.fn().mockResolvedValue(monitor), update } } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined), teamRole: jest.fn().mockResolvedValue(Role.OWNER) } as unknown as TeamAccessService;
+    const view = await make(prisma, access, { schedule: jest.fn(), unschedule: jest.fn() }).update("u1", "m1", { recoveryChecks: 5 });
+    expect(update.mock.calls[0][0].data).toMatchObject({ recoveryChecks: 5 });
+    expect(view.recoveryChecks).toBe(5);
   });
 
   it("re-schedules when the interval changes", async () => {
@@ -316,6 +326,21 @@ describe("MonitorsService.createForServer / removeForServer", () => {
     expect(unschedule).toHaveBeenCalledWith("auto-s1");
     expect(unschedule).toHaveBeenCalledWith("user-m2");
     expect(deleteMany).toHaveBeenCalledWith({ where: { serverId: "s1" } });
+  });
+});
+
+describe("MonitorsService.create — recovery", () => {
+  it("defaults recoveryChecks to 2 and honours an explicit value", async () => {
+    const create = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...monitor, ...data, id: "new", teamId: "t1" }));
+    const prisma = {
+      monitor: { create }, monitorChannel: { createMany: jest.fn() }, server: { findFirst: jest.fn() }, notificationChannel: { findMany: jest.fn() },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn() } as unknown as TeamAccessService;
+    const svc = make(prisma, access, { schedule: jest.fn() } as Partial<MonitorSchedulerService>);
+    await svc.create("u1", { name: "a", type: "HTTP", target: "https://example.com", teamId: "t1" });
+    expect(create.mock.calls[0][0].data.recoveryChecks).toBe(2);
+    await svc.create("u1", { name: "b", type: "HTTP", target: "https://example.com", teamId: "t1", recoveryChecks: 4 });
+    expect(create.mock.calls[1][0].data.recoveryChecks).toBe(4);
   });
 });
 

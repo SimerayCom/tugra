@@ -95,3 +95,10 @@ export const METRIC_NAME_KEY = {
 } as const satisfies Record<MetricKind, string>;
 /** " MB/s" / "%" / "" — the unit as it follows a number. */
 export const unitSuffix = (unit: string): string => (unit === "" ? "" : unit === "%" ? "%" : ` ${unit}`);
+
+/** Form text -> recovery checks sent to the hub: a whole number 1..10, default 2 when empty or not a number. */
+export function clampRecoveryChecks(text: string): number {
+  const n = Math.round(Number(text));
+  if (!text.trim() || !Number.isFinite(n)) return 2;
+  return Math.min(10, Math.max(1, n));
+}

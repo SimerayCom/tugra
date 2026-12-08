@@ -60,6 +60,8 @@ export const CreateMonitorSchema = z
     teamId: z.string().min(1),
     intervalSec: z.number().int().min(10).optional(),
     retries: z.number().int().min(0).optional(),
+    /** Consecutive good checks that confirm a recovery (DOWN → UP); default 2. */
+    recoveryChecks: z.number().int().min(1).max(10).optional(),
     timeoutMs: z.number().int().min(1000).optional(),
     resendEvery: z.number().int().min(0).optional(),
     channelIds: z.array(z.string()).optional(),
@@ -84,6 +86,7 @@ export const UpdateMonitorSchema = z.object({
   name: z.string().min(1).optional(),
   intervalSec: z.number().int().min(10).optional(),
   retries: z.number().int().min(0).optional(),
+  recoveryChecks: z.number().int().min(1).max(10).optional(),
   timeoutMs: z.number().int().min(1000).optional(),
   resendEvery: z.number().int().min(0).optional(),
   /** New limit of a metric monitor: thresholdPct for DISK/CPU/MEM, thresholdValue for the rest. */

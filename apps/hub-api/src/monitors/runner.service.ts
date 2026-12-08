@@ -3,7 +3,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { applyUpsideDown, checkers, isPctMetric, metricCheckResult, type HttpOptions, type MetricKind } from "./checkers";
-import { nextState } from "./transition";
+import { DEFAULT_RECOVERY_CHECKS, nextState } from "./transition";
 import { StatusSubscribersService } from "../status-page/status-subscribers.service";
 
 export interface CheckOutcome {
@@ -92,9 +92,9 @@ export class MonitorRunnerService {
       if (m.upsideDown) r = applyUpsideDown(r);
     }
     const t = nextState(
-      { status: m.status, failCount: m.failCount, downCount: m.downCount },
+      { status: m.status, failCount: m.failCount, downCount: m.downCount, recoverCount: m.recoverCount ?? 0 },
       r.up,
-      { retries: m.retries, resendEvery: m.resendEvery },
+      { retries: m.retries, resendEvery: m.resendEvery, recoveryChecks: m.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS },
     );
 
     await this.prisma.heartbeat.create({
@@ -109,7 +109,7 @@ export class MonitorRunnerService {
     });
     await this.prisma.monitor.update({
       where: { id: m.id },
-      data: { status: t.status, failCount: t.failCount, downCount: t.downCount },
+      data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount },
     });
 
     if (t.important) {

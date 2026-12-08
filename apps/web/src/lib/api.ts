@@ -1547,6 +1547,7 @@ export const api = {
     channelIds?: string[];
     intervalSec?: number;
     retries?: number;
+    recoveryChecks?: number;
     timeoutMs?: number;
   }) {
     return apiFetch<Monitor>("/monitors", {
@@ -1560,6 +1561,7 @@ export const api = {
       name?: string;
       intervalSec?: number;
       retries?: number;
+      recoveryChecks?: number;
       timeoutMs?: number;
       resendEvery?: number;
       thresholdPct?: number;
