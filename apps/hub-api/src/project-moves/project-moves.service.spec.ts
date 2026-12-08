@@ -18,6 +18,8 @@ interface Opts {
   linkCounts?: Record<string, number>;
   due?: Row[];
   childActive?: boolean;
+  /** What the probes of MySQL / MariaDB, MongoDB and Redis / KeyDB databases find (default: nothing). */
+  otherDbs?: { blockers: Array<{ code: string; ref?: string }>; warnings: Array<{ code: string; ref?: string }> };
   /** What the image assessment answers (default: nothing local, never asked). */
   assess?: Array<{ ref: string; state: "present" | "carry" | "unavailable"; sizeBytes: number | null; reason?: string }>;
 }
@@ -81,8 +83,9 @@ function make(o: Opts = {}) {
   const databases = { remove: jest.fn(async () => undefined) };
   const runner = { run: jest.fn(async () => undefined) };
   const images = { assess: jest.fn(async () => o.assess ?? []) };
-  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never);
-  return { svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move };
+  const otherDbs = { assess: jest.fn(async (_i: unknown) => o.otherDbs ?? { blockers: [], warnings: [] }) };
+  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never, undefined, otherDbs as never);
+  return { svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move, otherDbs };
 }
 
 const PREVIEW = { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never;
@@ -91,6 +94,37 @@ const START = { ...(PREVIEW as object), repointDns: false, retainDays: 7, confir
 const LOCAL = "localhost/tugra-exact/database-ckx1abc:0123456789ab";
 const LOCAL_SVC = "localhost/tugra-exact/service-ckx2abc:aaaaaaaaaaaa";
 const localDb = { id: "d1", name: "main", engine: "POSTGRES", serverId: "s1", status: "RUNNING", backupDestinationId: "dest", volumes: null, pitrEnabled: false, image: LOCAL };
+
+describe("ProjectMovesService.preview: MySQL / MariaDB, MongoDB and Redis / KeyDB databases (rows 14 to 26)", () => {
+  it("asks the probes about the running databases of the source server, with the owner's acknowledgements, and adds what they find", async () => {
+    const t = make({ otherDbs: { blockers: [{ code: "db_replica_set", ref: "main" }], warnings: [{ code: "db_extra_schemas", ref: "main" }] } });
+    const p = await t.svc.preview("u1", { ...(PREVIEW as object), acknowledge: { mongoReplicaSet: true } } as never);
+    expect(t.otherDbs.assess).toHaveBeenCalledWith({ databaseIds: ["d1"], serverId: "s1", online: true, acknowledge: { mongoReplicaSet: true } });
+    expect(p.blockers).toContainEqual({ code: "db_replica_set", ref: "main" });
+    expect(p.warnings).toContainEqual({ code: "db_extra_schemas", ref: "main" });
+  });
+
+  it("start refuses a move the probes block (a replica set nobody accepted), before anything is created", async () => {
+    const t = make({ otherDbs: { blockers: [{ code: "db_replica_set", ref: "main" }], warnings: [] } });
+    await expect(t.svc.start("u1", START)).rejects.toBeInstanceOf(ConflictException);
+    expect(t.created).toEqual([]);
+  });
+
+  it("a warning they raise travels with the move into its report", async () => {
+    const t = make({ otherDbs: { blockers: [], warnings: [{ code: "db_replica_set_single_node", ref: "main" }] } });
+    await t.svc.start("u1", START);
+    expect((t.created[0].plan as { warnings: string[] }).warnings).toContain("db_replica_set_single_node:main");
+  });
+
+  it("an offline agent is told to the probes (they send nothing), a move to the same server is not probed at all", async () => {
+    const off = make({ online: { s2: false } });
+    await off.svc.preview("u1", PREVIEW);
+    expect(off.otherDbs.assess).toHaveBeenCalledWith(expect.objectContaining({ online: false }));
+    const same = make();
+    await same.svc.preview("u1", { ...(PREVIEW as object), targetServerId: "s1" } as never);
+    expect(same.otherDbs.assess).not.toHaveBeenCalled();
+  });
+});
 
 describe("ProjectMovesService.preview: local images", () => {
   it("a database on a local image the target lacks is a warning with its size, and the agents were asked read-only", async () => {

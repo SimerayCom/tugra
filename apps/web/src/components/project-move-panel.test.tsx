@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
-import { APP_MOVE_ACKS, APP_MOVE_ACK_BLOCKERS, type ProjectMoveView } from "@tugra/shared";
+import { APP_MOVE_ACKS, APP_MOVE_ACK_BLOCKERS, PROJECT_MOVE_ACKS, PROJECT_MOVE_ACK_BLOCKERS, type ProjectMoveView } from "@tugra/shared";
 import en from "../i18n/locales/en";
 import { MOVE_ACKS } from "../lib/project-server-move";
 import { I18nProvider } from "../i18n/provider";
@@ -253,15 +253,38 @@ describe("ProjectMovePanel: acknowledgements", () => {
     expect(startBtn().disabled).toBe(true);
   });
 
+  it("a MongoDB replica set asks for its own OK; ticking it re-checks with the acknowledgement and the warning that stays says what happens", async () => {
+    const previewApi = vi.spyOn(api, "projectMovePreview")
+      .mockResolvedValueOnce(preview({ blockers: [{ code: "db_replica_set", ref: "shop-mongo" }] }))
+      .mockResolvedValue(preview({ warnings: [{ code: "db_replica_set_single_node", ref: "shop-mongo" }] }));
+    show();
+    await check();
+    const box = await screen.findByRole("checkbox", { name: "I understand the MongoDB replica set becomes a single node on the new server." });
+    expect(screen.getByText("Concerns: shop-mongo")).toBeTruthy();
+    expect(screen.queryByText("Nothing stops this move.")).toBeNull();
+    fireEvent.click(box);
+    await waitFor(() => expect(previewApi).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: { mongoReplicaSet: true } }));
+    expect(await screen.findByText("shop-mongo is a replica set and becomes a single node on the new server: its member list and set name are not carried.")).toBeTruthy();
+  });
+
+  it("a copy that would run an older server than the source stops the move, with no box to tick", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview({ blockers: [{ code: "db_version_downgrade", ref: "shop-mongo" }] }));
+    show();
+    await check();
+    expect(await screen.findByText(/The copy would run an older server than the one that made the data/)).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /I understand|I allow/ })).toBeNull();
+    expect(startBtn().disabled).toBe(true);
+  });
+
   it("every acknowledgement the hub can ask for has its checkbox line and its explanation in the English files", () => {
     const lookup = (k: string): unknown => k.split(".").reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), en);
-    expect(MOVE_ACKS.map((a) => a.ack).sort()).toEqual([...APP_MOVE_ACKS].sort());
+    expect(MOVE_ACKS.map((a) => a.ack).sort()).toEqual([...APP_MOVE_ACKS, ...PROJECT_MOVE_ACKS].sort());
     for (const a of MOVE_ACKS) {
       expect(typeof lookup(a.label), a.label).toBe("string");
       expect(typeof lookup(a.text), a.text).toBe("string");
     }
     // each acknowledgeable blocker code maps to exactly one of them
-    expect(Object.values(APP_MOVE_ACK_BLOCKERS).every((k) => MOVE_ACKS.some((a) => a.ack === k))).toBe(true);
+    expect([...Object.values(APP_MOVE_ACK_BLOCKERS), ...Object.values(PROJECT_MOVE_ACK_BLOCKERS)].every((k) => MOVE_ACKS.some((a) => a.ack === k))).toBe(true);
   });
 });
 

@@ -1,5 +1,5 @@
-import type { AppMoveAck, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
-import { APP_MOVE_ACK_BLOCKERS } from "@tugra/shared/dist/app-move";
+import type { AppMoveAck, ProjectMoveAck, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
+import { APP_MOVE_ACK_BLOCKERS, PROJECT_MOVE_ACK_BLOCKERS } from "@tugra/shared/dist/app-move";
 import { ApiError, type ProjectMovePreviewView } from "./api";
 
 const TERMINAL: readonly ProjectMovePhase[] = ["COMPLETED", "ROLLED_BACK", "FAILED"];
@@ -46,7 +46,10 @@ export function soleServerName(resources: ReadonlyArray<{ serverName: string | n
 }
 
 /** Every acknowledgement an app move can ask for, in the order the panel lists them: the locale line the checkbox says, and the line that explains the consequence. */
-export const MOVE_ACKS: ReadonlyArray<{ ack: AppMoveAck; label: string; text: string }> = [
+/** Every acknowledgement a project move can ask for: its apps' (their own preflight) and its own (the plan). */
+export type MoveAckKey = AppMoveAck | ProjectMoveAck;
+
+export const MOVE_ACKS: ReadonlyArray<{ ack: MoveAckKey; label: string; text: string }> = [
   { ack: "domainChanges", label: "apps.moveAckDomainChanges", text: "apps.moveBlocker_domain_changes" },
   { ack: "hostPortChanged", label: "apps.moveAckHostPortChanged", text: "apps.moveBlocker_host_port_changed" },
   { ack: "hostMounts", label: "apps.moveAckHostMounts", text: "apps.moveBlocker_host_mounts" },
@@ -54,11 +57,14 @@ export const MOVE_ACKS: ReadonlyArray<{ ack: AppMoveAck; label: string; text: st
   { ack: "dropPrivilegedOptions", label: "apps.moveAckDropPrivileged", text: "apps.moveBlocker_privileged_options" },
   { ack: "dropGpus", label: "apps.moveAckDropGpus", text: "apps.moveBlocker_gpus_unavailable" },
   { ack: "resetCpuset", label: "apps.moveAckResetCpuset", text: "apps.moveBlocker_cpuset_exceeds" },
+  // a project move only: raised by the plan itself (a database), not by an app's preflight
+  { ack: "mongoReplicaSet", label: "projectMove.ackMongoReplicaSet", text: "projectMove.blocker.db_replica_set" },
 ];
+
 
 /** One acknowledgement the hub asked for, with the apps it concerns. */
 export interface AckItem {
-  ack: AppMoveAck;
+  ack: MoveAckKey;
   apps: string[];
 }
 
@@ -68,9 +74,14 @@ export interface AckItem {
  * blockers that really stop the move (an `app_preflight_failed` that carried only acknowledgeable codes disappears from the latter).
  */
 export function splitAckBlockers(blockers: ProjectMovePreviewView["blockers"]): { hard: ProjectMovePreviewView["blockers"]; acks: AckItem[] } {
-  const byAck = new Map<AppMoveAck, Set<string>>();
+  const byAck = new Map<MoveAckKey, Set<string>>();
   const hard: ProjectMovePreviewView["blockers"] = [];
   for (const b of blockers) {
+    if (b.code in PROJECT_MOVE_ACK_BLOCKERS) {
+      const ack = PROJECT_MOVE_ACK_BLOCKERS[b.code as keyof typeof PROJECT_MOVE_ACK_BLOCKERS];
+      byAck.set(ack, (byAck.get(ack) ?? new Set()).add(b.ref ?? ""));
+      continue;
+    }
     if (b.code !== "app_preflight_failed") {
       hard.push(b);
       continue;
@@ -89,6 +100,6 @@ export function splitAckBlockers(blockers: ProjectMovePreviewView["blockers"]): 
 }
 
 /** The ticked acknowledgements as the hub takes them (`{ domainChanges: true }`); nothing ticked is `{}`. */
-export function ackBody(ticked: Partial<Record<AppMoveAck, boolean>>): Record<string, boolean> {
+export function ackBody(ticked: Partial<Record<MoveAckKey, boolean>>): Record<string, boolean> {
   return Object.fromEntries(Object.entries(ticked).filter(([, v]) => v === true)) as Record<string, boolean>;
 }

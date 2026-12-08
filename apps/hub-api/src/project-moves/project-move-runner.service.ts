@@ -15,6 +15,7 @@ import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupsService } from "../backups/backups.service";
 import { OtherDbConsistencyService, mismatchDetail } from "./db-consistency-other";
+import { OtherDbCopyService } from "./db-copy-other";
 import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
@@ -67,6 +68,7 @@ export class ProjectMoveRunnerService {
     private readonly images: ImageCarryService,
     @Optional() private readonly appMoveRunner?: AppMoveRunnerService,
     @Optional() private readonly otherConsistency?: OtherDbConsistencyService,
+    @Optional() private readonly otherCopy?: OtherDbCopyService,
   ) {}
 
   private sleep(ms: number): Promise<void> {
@@ -210,6 +212,7 @@ export class ProjectMoveRunnerService {
             st.targetDbId = copy.id;
             st.stage = "created";
             await save();
+            await this.otherCopy?.standaloneCopy(row.actorId, copy.id); // a replica-set member's copy becomes the single node the move promised
           }
           const copyId = st.targetDbId!;
           const cur = await this.prisma.database.findUnique({ where: { id: copyId }, select: { status: true, image: true } });

@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AppMoveAck, ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
+import type { ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
-import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
+import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
 import { formatDateTime } from "../lib/format-time";
 import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
@@ -31,7 +31,7 @@ function Blockers({ blockers }: { blockers: ProjectMovePreviewView["blockers"] }
 }
 
 /** What the operator can accept to go on, one checkbox each with the plain consequence under it. Ticking one re-checks the move. */
-function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[]; ticked: Partial<Record<AppMoveAck, boolean>>; busy: boolean; onToggle: (ack: AppMoveAck, on: boolean) => void }) {
+function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[]; ticked: Partial<Record<MoveAckKey, boolean>>; busy: boolean; onToggle: (ack: MoveAckKey, on: boolean) => void }) {
   const t = useT();
   return (
     <div data-testid="project-move-acks" style={{ marginTop: 10 }}>
@@ -150,7 +150,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   const [retainDays, setRetainDays] = useState(7);
   const [startBlockers, setStartBlockers] = useState<ProjectMovePreviewView["blockers"] | null>(null);
   // the acknowledgements the operator ticked, and every one the hub has asked for on this target (the hub stops listing a ticked one, the box must stay)
-  const [ticked, setTicked] = useState<Partial<Record<AppMoveAck, boolean>>>({});
+  const [ticked, setTicked] = useState<Partial<Record<MoveAckKey, boolean>>>({});
   const [asked, setAsked] = useState<AckItem[]>([]);
   // the last answer stays on screen while the next check runs (a tick re-checks; the list must not flicker away)
   const [shown, setShown] = useState<ProjectMovePreviewView | null>(null);
@@ -201,7 +201,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   const { hard: blockers } = splitAckBlockers(startBlockers ?? p?.blockers ?? []);
   const askedAcks = MOVE_ACKS.map((d) => asked.find((a) => a.ack === d.ack)).filter((a): a is AckItem => !!a);
   const unticked = askedAcks.some((a) => ticked[a.ack] !== true);
-  const toggleAck = (ack: AppMoveAck, on: boolean) => {
+  const toggleAck = (ack: MoveAckKey, on: boolean) => {
     const next = { ...ticked, [ack]: on };
     setTicked(next);
     preview.mutate(ackBody(next));

@@ -70,7 +70,9 @@
     "app_move_active": "An app already has a move running.",
     "project_move_active": "This project already has a move running.",
     "image_unavailable": "{ref}: its image exists only on the old server and cannot be read there, so the new server could not run the identical image.",
-    "db_used_outside": "{ref} uses a database of this project in its own variables but is not part of the project: it would lose the database when the old copy is set aside. Move it with the project or point it elsewhere first."
+    "db_used_outside": "{ref} uses a database of this project in its own variables but is not part of the project: it would lose the database when the old copy is set aside. Move it with the project or point it elsewhere first.",
+    "db_replica_set": "A MongoDB replica set moves to ONE node: the member list and the set name are not carried, and an app that connects with replicaSet= must drop it.",
+    "db_version_downgrade": "The copy would run an older server than the one that made the data, so the data may not load. Pin the image to the version it runs now first."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -80,7 +82,12 @@
     "db_extra_volumes_carried": "{ref}: its extra volumes are copied with it while it is stopped for a short time.",
     "image_carried": "{ref}: its image exists only on the old server, so it is copied to the new server first (exactly the same image, never a new download). A large image takes a while.",
     "db_reached_by_address": "{ref} reaches a database by the old server's address. That address changes with the move: switch it to the database's name first.",
-    "env_unreadable": "{ref}: its variables could not be read, so it could not be checked for the databases it uses."
+    "env_unreadable": "{ref}: its variables could not be read, so it could not be checked for the databases it uses.",
+    "db_replica_set_single_node": "{ref} is a replica set and becomes a single node on the new server: its member list and set name are not carried.",
+    "db_source_secondary": "{ref} is a replica-set member that is not the primary: its data may lag the primary.",
+    "db_extra_schemas": "{ref}: the server holds other databases besides the one this record names. Only the named one moves.",
+    "db_accounts_unreadable": "{ref}: its accounts could not be read (the root login of the container did not work), so its users and grants are not carried.",
+    "db_probe_unavailable": "{ref}: the running database could not be asked about its version, replica set and accounts. The move can go on; its copy is checked after the restore."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -147,5 +154,6 @@
   "purged": "Removed {removed}, kept {kept}",
   "none": "No move yet. Nothing changes until you start one.",
   "dnsWait": "Leave DNS as it is until the move is verified: the old server keeps serving until then.",
-  "retry": "Try again"
+  "retry": "Try again",
+  "ackMongoReplicaSet": "I understand the MongoDB replica set becomes a single node on the new server."
 }

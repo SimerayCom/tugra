@@ -763,10 +763,14 @@ export const PROJECT_MOVE_BLOCKERS = [
   "project_move_active",
   "image_unavailable",
   "db_used_outside",
+  /** A MongoDB replica set moves to one node: the owner has to accept it (`acknowledge.mongoReplicaSet`). */
+  "db_replica_set",
+  /** The copy would run an older server than the source (a dump of a newer server may not load). */
+  "db_version_downgrade",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
-export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable"] as const;
+export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "db_replica_set_single_node", "db_source_secondary", "db_extra_schemas", "db_accounts_unreadable", "db_probe_unavailable"] as const;
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [

@@ -47,6 +47,8 @@ interface Opts {
   prebuild?: { failApp?: string };
   /** The source database's backup settings. */
   dbBackups?: Row;
+  /** Give the runner the step that makes a replica-set member's copy a standalone. */
+  copyPrep?: boolean;
   /** What the comparison of the restored copy with the source finds (absent = the engine has no such check). */
   consistency?: "ok" | "estimated" | "mismatch" | "unavailable" | "throws";
 }
@@ -205,7 +207,8 @@ function make(o: Opts = {}) {
         }),
       }
     : undefined;
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, otherConsistency as never);
+  const otherCopy = o.copyPrep ? { standaloneCopy: jest.fn(async (_u: string, id: string) => void w.calls.push(`copy.standalone:${id}`)) } : undefined;
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, otherConsistency as never, otherCopy as never);
   svc.pollMs = 0;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, otherConsistency };
 }
@@ -336,6 +339,23 @@ describe("ProjectMoveRunnerService: the restored copy is compared with the sourc
     const { svc, w } = make({ consistency: "estimated" });
     await svc.run("pm1");
     expect(JSON.stringify([w.move.plan, w.move.items, w.audits])).not.toContain(CANARY);
+  });
+});
+
+describe("ProjectMoveRunnerService: a replica-set member's copy is a standalone (row 19)", () => {
+  it("the copy's config is made standalone right after it is created, before it is moved to the target and started", async () => {
+    const { svc, w } = make({ copyPrep: true });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(increasing(order(w, "db.clone:d1", "copy.standalone:d1copy", "db.moveToServer:d1copy:s2", "db.provision:d1copy", "restore:d1->d1copy"))).toBe(true);
+  });
+
+  it("a config that cannot be changed fails the copy step like any copy that does not come up", async () => {
+    const { svc, w } = make({ copyPrep: true });
+    (svc as unknown as { otherCopy: { standaloneCopy: jest.Mock } }).otherCopy.standaloneCopy.mockRejectedValueOnce(new Error("no"));
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_copy_failed");
   });
 });
 

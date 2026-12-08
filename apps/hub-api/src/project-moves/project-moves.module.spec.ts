@@ -15,6 +15,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { ProjectMovesController } from "./project-moves.controller";
 import { ProjectMovesModule } from "./project-moves.module";
 import { OtherDbConsistencyService } from "./db-consistency-other";
+import { OtherDbCopyService } from "./db-copy-other";
+import { OtherDbPreflightService } from "./db-move-preflight-other";
 import { ProjectMoveRecoveryService } from "./project-move-recovery.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { ProjectMovesService } from "./project-moves.service";
@@ -32,9 +34,12 @@ describe("ProjectMovesModule dependency graph", () => {
     expect(mod.get(ProjectMovesService)).toBeInstanceOf(ProjectMovesService);
     expect(mod.get(ProjectMoveRunnerService)).toBeInstanceOf(ProjectMoveRunnerService);
     expect(mod.get(ProjectMoveRecoveryService)).toBeInstanceOf(ProjectMoveRecoveryService);
-    // the comparison of a restored MySQL / MariaDB, MongoDB or Redis / KeyDB copy is wired into the move
+    // the checks of MySQL / MariaDB, MongoDB and Redis / KeyDB databases are wired into the move
+    expect(mod.get(OtherDbPreflightService)).toBeInstanceOf(OtherDbPreflightService);
     expect(mod.get(OtherDbConsistencyService)).toBeInstanceOf(OtherDbConsistencyService);
+    expect(mod.get(OtherDbCopyService)).toBeInstanceOf(OtherDbCopyService);
     expect((mod.get(ProjectMoveRunnerService) as unknown as { otherConsistency?: unknown }).otherConsistency).toBeInstanceOf(OtherDbConsistencyService);
+    expect((mod.get(ProjectMovesService) as unknown as { otherDbs?: unknown }).otherDbs).toBeInstanceOf(OtherDbPreflightService);
     await mod.close();
   });
 

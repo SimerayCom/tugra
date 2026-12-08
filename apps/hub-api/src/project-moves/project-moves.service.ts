@@ -11,6 +11,7 @@ import { dbContainerName, supportsBackup, type DbEngine } from "../databases/dat
 import { CryptoService } from "../crypto/crypto.service";
 import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanImage } from "./project-move-plan";
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
+import { OtherDbPreflightService } from "./db-move-preflight-other";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
@@ -45,6 +46,7 @@ export class ProjectMovesService {
     private readonly runner: ProjectMoveRunnerService,
     private readonly images: ImageCarryService,
     @Optional() private readonly crypto?: CryptoService,
+    @Optional() private readonly otherDbs?: OtherDbPreflightService,
   ) {}
 
   /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
@@ -188,6 +190,12 @@ export class ProjectMovesService {
         plan.blockers.push(...refs.blockers);
         plan.warnings.push(...refs.warnings);
       }
+    }
+    // MongoDB replica set, server versions, MySQL schemas and accounts: asked of each running source database (read-only)
+    if (this.otherDbs && source.serverId && source.serverId !== target.id) {
+      const extra = await this.otherDbs.assess({ databaseIds: dbIds, serverId: source.serverId, online: bothOnline, acknowledge: input.acknowledge });
+      plan.blockers.push(...extra.blockers);
+      plan.warnings.push(...extra.warnings);
     }
     return { ...plan, projectName: project.name, targetServerId: target.id };
   }

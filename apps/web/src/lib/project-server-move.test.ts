@@ -75,6 +75,13 @@ describe("splitAckBlockers / ackBody", () => {
     expect(r.acks).toEqual([{ ack: "hostMounts", apps: ["web"] }]);
   });
 
+  it("a replica set the plan itself raised is an acknowledgement for the owner to tick, named by the database it concerns", () => {
+    const r = splitAckBlockers([{ code: "db_replica_set", ref: "shop-mongo" }, { code: "db_replica_set", ref: "logs-mongo" }, { code: "db_version_downgrade", ref: "shop-mongo" }, b("web", ["host_mounts"])]);
+    expect(r.hard).toEqual([{ code: "db_version_downgrade", ref: "shop-mongo" }]); // a downgrade is no one's to accept
+    expect(Object.fromEntries(r.acks.map((a) => [a.ack, a.apps]))).toEqual({ mongoReplicaSet: ["shop-mongo", "logs-mongo"], hostMounts: ["web"] });
+    expect(ackBody({ mongoReplicaSet: true })).toEqual({ mongoReplicaSet: true });
+  });
+
   it("sends only what is ticked", () => {
     expect(ackBody({})).toEqual({});
     expect(ackBody({ domainChanges: true, hostMounts: false, dropGpus: true })).toEqual({ domainChanges: true, dropGpus: true });

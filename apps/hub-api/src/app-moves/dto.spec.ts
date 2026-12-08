@@ -2,7 +2,7 @@ import { AppMoveViewSchema, MoveAckSchema, MoveAppPreflightSchema, StartAppMoveS
 
 describe("app move DTOs", () => {
   it("MoveAckSchema defaults every ack to false and is strict", () => {
-    expect(MoveAckSchema.parse({})).toEqual({ hostMounts: false, externalVolumes: false, dropPrivilegedOptions: false, dropGpus: false, resetCpuset: false, hostPortChanged: false, domainChanges: false });
+    expect(MoveAckSchema.parse({})).toEqual({ hostMounts: false, externalVolumes: false, dropPrivilegedOptions: false, dropGpus: false, resetCpuset: false, hostPortChanged: false, domainChanges: false, mongoReplicaSet: false });
     expect(MoveAckSchema.safeParse({ hostMounts: true, sneaky: true }).success).toBe(false);
     expect(MoveAckSchema.safeParse({ hostMounts: "yes" }).success).toBe(false);
   });
