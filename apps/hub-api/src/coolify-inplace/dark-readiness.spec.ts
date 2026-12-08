@@ -349,3 +349,30 @@ describe("a probe that runs past its limit", () => {
     expect(r).toMatchObject({ hosts: { [HOST]: { state: expect.stringMatching(/pending|not_ready/) } } });
   });
 });
+
+describe("a read that comes after the deadline is never used", () => {
+  it("a just-ready refresh that arrives late is not applied: it cannot turn a mismatch into a pass", async () => {
+    const pageB = page("page B");
+    let t = 0;
+    let looks = 0;
+    const prober: DarkProber = {
+      now: () => t,
+      async candidate(hosts): Promise<ProbeBatch> {
+        looks += 1;
+        t += 1_000;
+        return { hosts: Object.fromEntries(hosts.map((h) => [h, looks === 1 ? BAD_GATEWAY : pageB])) };
+      },
+      async baseline(hosts): Promise<ProbeBatch> {
+        t += 500_000; // the live site was read, but long after the call's time was up
+        return { hosts: Object.fromEntries(hosts.map((h) => [h, pageB])) };
+      },
+      async sleep(ms) {
+        t += ms;
+      },
+    };
+    // the yardstick before was page A; the copy answers page B once it is up; only a refresh that came too late says the live site is B too
+    const r = await compareWhenReady(prober, [HOST], { [HOST]: LIVE });
+    expect(r).toMatchObject({ hosts: { [HOST]: { state: "pending" } } });
+    expect(JSON.stringify(r)).not.toContain('"state":"same"');
+  });
+});

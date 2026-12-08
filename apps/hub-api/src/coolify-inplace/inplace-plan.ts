@@ -91,6 +91,8 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   issues: TakeoverIssueCode[];
   /** What Coolify's proxy answered for each domain before the switch (the yardstick of every later check). */
   baseline: Record<string, ProbeResult>;
+  /** When each host of `baseline` was last read (ISO): a test that has to go on over several calls reuses what it read recently instead of reading it all again. */
+  baselineAt?: Record<string, string>;
   /** Serial of the fallback certificate per domain, once it was installed (hex), and when it started to be served. */
   fallbackSerial: Record<string, string | null>;
   fallbackAt: Record<string, string>;

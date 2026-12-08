@@ -504,6 +504,22 @@ describe("CUTOVER of an in-place run", () => {
     const late = ctxOf({ now: new Date("2026-11-26T10:10:00Z"), step: { compensation: { inPlaceSwapAt: "2026-11-26T10:00:00Z" } } });
     await expect(s.cut.act(late.ctx, await obsOf(s, late))).rejects.toMatchObject({ code: "cutover.inplace-host-not-verified", params: { hosts: ["api.example.com"] }, retryable: true });
   });
+  it("a takeover swapped before routes were told apart, with two paths on one hostname, does not complete even though every domain reads as passed", async () => {
+    const { r, s } = await ready();
+    const amb = <T extends { items: Array<{ name: string; domains: Array<{ host: string; path?: string }> }> }>(st: T): T => ({
+      ...st,
+      items: st.items.map((i) => (i.name === "api" ? { ...i, domains: i.domains.map((d) => ({ ...d, host: "web.example.com" })) } : i.name === "web" ? { ...i, domains: i.domains.map((d) => ({ ...d, path: "/shop" })) } : i)),
+    });
+    const verify = r.svc.runVerify.bind(r.svc);
+    const state = r.svc.runState.bind(r.svc);
+    jest.spyOn(r.svc, "runVerify").mockImplementation(async (...a: Parameters<typeof verify>) => amb(await verify(...a)) as never);
+    jest.spyOn(r.svc, "runState").mockImplementation(async (...a: Parameters<typeof state>) => {
+      const st = await state(...a);
+      return st ? (amb(st) as never) : null;
+    });
+    const c = ctxOf();
+    await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-route-ambiguous", retryable: true });
+  });
   it("a step whose ports were found lost does not complete, whatever its domains passed before", async () => {
     const { r, s } = await ready();
     // the first pass leaves the takeover SWAPPED with every domain passed; the timer then finds Coolify's proxy back on the ports (`swap_lost`)

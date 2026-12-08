@@ -285,6 +285,8 @@ export const TAKEOVER_FAILURE_CODES = [
   "swap_error",
   "swap_interrupted",
   "swap_lost",
+  // a hostname is served at more than one path: one look per hostname cannot stand for each route, so no domain is credited and the step does not complete
+  "route_ambiguous",
   "database_persistence_differs",
   // a Coolify container recorded at the test is gone or was replaced (a new deploy): it is never taken as stopped, the takeover is tested again
   "exclusive_gone",
@@ -476,7 +478,7 @@ export interface TakeoverItemView {
   ready?: "pending" | "ok" | "failed";
   issues?: TakeoverIssueCode[];
   /** `path`: the path the domain is routed at (Coolify's `Host && PathPrefix`), probed instead of `/`; absent = the host root. */
-  domains: Array<{ host: string; path?: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck; finalCheckInfo?: TakeoverDomainCheck }>;
+  domains: Array<{ host: string; path?: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck; finalCheckInfo?: TakeoverDomainCheck; passedAt?: string }>;
 }
 
 /** A takeover of one server. Secret-free. `giveBackAvailable` stays true until the cleanup lane removes Coolify's leftovers. */

@@ -140,6 +140,7 @@
     "swap_error": "Something went wrong inside the switch. Everything was put back.",
     "swap_interrupted": "The hub restarted while the ports were being handed over. Give the server back to Coolify to put everything as it was.",
     "swap_lost": "Tugra's proxy no longer holds ports 80 and 443, or Coolify's proxy runs again. Give the server back to Coolify, or stop Coolify's proxy and check again.",
+    "route_ambiguous": "A domain is served at more than one path, and each path cannot be checked yet. Nothing is counted as verified. Give the server back to Coolify.",
     "exclusive_gone": "Coolify replaced one of its containers since the test (a new deploy or a restart), so it was not taken as stopped. Everything was put back. Plan the takeover again.",
     "volume_in_use": "Another container still writes to the data Tugra was about to start on, so nothing was started on it. Everything was put back.",
     "guard_failed": "Tugra could not put its guard on the server, so Coolify could have started a second copy. Everything was put back. Check that the server's agent is up to date.",

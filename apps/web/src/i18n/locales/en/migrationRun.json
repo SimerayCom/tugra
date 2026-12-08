@@ -1710,6 +1710,7 @@
     "cutover_inplace-service-verify-failed": "A database inside a service did not look the same after Tugra took it over. Everything was put back.",
     "cutover_inplace-swap-error": "Something went wrong inside the switch. Everything was put back.",
     "cutover_inplace-swap-interrupted-restart": "The hub restarted while the ports were being handed over. Press Give back to put Coolify back as it was. Then, on the campaign page, press Make a new run for this server, or Leave it on Coolify and go on.",
+    "cutover_inplace-route-ambiguous": "A domain is served at more than one path, and Tugra cannot check each path yet, so nothing is counted as verified. Undo to put Coolify back.",
     "cutover_inplace-swap-lost": "Tugra's proxy no longer holds ports 80 and 443, or Coolify's proxy runs again. Undo to put Coolify back, or stop Coolify's proxy and retry.",
     "deploy-dark_inplace-box-blocked": "{why} Nothing was stopped or changed on the server. Fix it, then try again.",
     "deploy-dark_inplace-volume-pin": "The data of {app} could not be protected from Coolify's cleanup, so Tugra does not run on it. Check that the server's agent is up to date, then try again.",

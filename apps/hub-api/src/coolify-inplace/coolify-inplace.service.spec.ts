@@ -354,6 +354,61 @@ describe("test", () => {
     expect(d.tempCheck).toBe("pending");
     await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested" } });
   });
+  it("a takeover left TESTING by an older hub (no completed-test mark) counts as untested: its flags stand for no finished test", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    delete (t.rows.get(p.id)!.rollback as { testDone?: boolean }).testDone; // the shape an older hub wrote
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested" } });
+    await t.svc.test(ACTOR, p.id);
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+  });
+  it("a baseline read that comes after the call's deadline is not used: the test is inconclusive and nothing passes", async () => {
+    const t = build();
+    const p = await plan(t);
+    const exec = t.box.exec.bind(t.box);
+    let slow = true;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      const r = await exec(s, c, ...rest);
+      if (slow && c.includes("TUGRA_IP_PROBE") && c.includes("IP=127.0.0.1")) {
+        slow = false;
+        t.box.clock = new Date(t.box.clock.getTime() + 200_000); // the first read of Coolify took far past its limit
+      }
+      return r;
+    };
+    const v = await t.svc.test(ACTOR, p.id);
+    expect(v.failureCode).toBe("probe_unavailable");
+    expect(v.items[0].domains[0].tempCheck).toBe("pending");
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested" } });
+  });
+  it("a healthy fleet whose probes take longer than one call's budget gets through call by call: the gate opens", async () => {
+    const fleet: BoxApp[] = Array.from({ length: 25 }, (_, k) => ({ appId: `appf${k}`, itemRef: `app:s1:f${k}uuid`, name: `f${k}`, host: `f${k}.example.com`, ctrId: (k + 1).toString(16).padStart(4, "0").repeat(16), ctrName: `f${k}uuid-20261125T101010`, image: `f${k}uuid:aaa111` }));
+    const t = build({ apps: fleet });
+    const p = await plan(t);
+    const exec = t.box.exec.bind(t.box);
+    // every probe command of 10 hosts takes 15 s of the world's clock, and is stopped at the time it was given
+    t.box.exec = async (s: string, c: string, timeoutMs?: number, ...rest: never[]) => {
+      if (!c.includes("TUGRA_IP_PROBE")) return exec(s, c, timeoutMs as never, ...rest);
+      const cost = 15_000;
+      if (timeoutMs !== undefined && cost > timeoutMs) {
+        t.box.clock = new Date(t.box.clock.getTime() + timeoutMs);
+        return { exitCode: 124, output: "" };
+      }
+      t.box.clock = new Date(t.box.clock.getTime() + cost);
+      return exec(s, c, timeoutMs as never, ...rest);
+    };
+    const first = await t.svc.test(ACTOR, p.id);
+    const settled = (v: typeof first) => v.items.flatMap((i) => i.domains).filter((d) => d.tempCheck === "ok").length;
+    expect(settled(first)).toBeGreaterThan(0);
+    expect(settled(first)).toBeLessThan(25); // one call's budget does not cover the fleet
+    let calls = 1;
+    while (!(await runState(t, p.id)).gate.ok && calls < 5) {
+      await t.svc.test(ACTOR, p.id);
+      calls += 1;
+    }
+    expect((await runState(t, p.id)).gate).toEqual({ ok: true });
+    expect(calls).toBeLessThanOrEqual(3);
+  });
   it("the swap itself requires a conclusive latest test, whatever an earlier pass left on the domains", async () => {
     const t = build();
     const p = await plan(t);
@@ -1775,6 +1830,33 @@ describe("an answer is credited only while Tugra's proxy is seen holding the por
     const v = await t.svc.verify(ACTOR, p.id);
     expect(v.items.find((i) => i.itemRef === data.itemRef)?.domains[0].finalCheck).toBe("pending");
     expect(v.failureCode ?? null).toBeNull(); // not a loss either: not proven
+  });
+  it("a SWAPPED row whose domains all passed and whose certificates are done is not verified once the proxies cannot be read: the invalidation is written down", async () => {
+    const t = build();
+    const v = await swapOk(t);
+    await t.svc.verify(ACTOR, v.id);
+    t.rows.get(v.id)!.status = "SWAPPED"; // the shape the guided run reads: switched, every domain passed, every certificate done
+    expect((await runState(t, v.id)).verified).toBe(true);
+    const exec = t.box.exec.bind(t.box);
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => (c.includes("TUGRA_SWAP_STATUS_END") ? { exitCode: 0, output: "garbage" } : exec(s, c, ...rest));
+    await t.svc.verify(ACTOR, v.id);
+    expect((await runState(t, v.id)).verified).toBe(false);
+    const saved = (t.rows.get(v.id)!.items as Array<{ domains: Array<{ finalCheck: string }> }>).flatMap((i) => i.domains);
+    expect(saved.every((d) => d.finalCheck === "pending")).toBe(true);
+  });
+  it("a takeover swapped before routes were told apart, with two paths on one hostname, is not credited and says why", async () => {
+    const t = build();
+    const v = await swapOk(t);
+    const row = t.rows.get(v.id)!;
+    const items = row.items as Array<{ domains: Array<{ host: string; path?: string; finalCheck: string }> }>;
+    items[1].domains[0].host = items[0].domains[0].host; // the older hub let both routes through, on the one look it made of the hostname
+    items[0].domains[0].path = "/shop";
+    row.status = "SWAPPED";
+    row.failureCode = null;
+    const after = await t.svc.verify(ACTOR, v.id);
+    expect(after.failureCode).toBe("route_ambiguous");
+    expect((await runState(t, v.id)).verified).toBe(false);
+    expect((t.rows.get(v.id)!.items as typeof items).flatMap((i) => i.domains).every((d) => d.finalCheck === "pending")).toBe(true);
   });
   it("a takeover whose ports were found lost is not verified, whatever its domains passed before", async () => {
     const t = build();

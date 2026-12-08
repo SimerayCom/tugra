@@ -131,10 +131,16 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     ...(s.baseline ? { baseline: s.baseline } : {}),
     ...(s.candidate ? { candidate: s.candidate } : {}),
   });
+  let overdue = false;
   /** Read the live site again for these hosts; only a healthy answer replaces the yardstick (one missing altogether takes any answer that has a status). */
   const refreshBaseline = async (list: string[]): Promise<DarkFail | null> => {
     if (list.length === 0 || remaining() < DARK_MIN_LOOK_MS) return null;
     const again = await prober.baseline(list, remaining());
+    // a read that came after the deadline is not used: a yardstick that arrives late must not turn a mismatch into a pass
+    if (remaining() < 0) {
+      overdue = true;
+      return null;
+    }
     if ("fail" in again) return again.fail === "unreadable" ? null : again.fail;
     for (const h of list) {
       const s = st.get(h)!;
@@ -156,6 +162,10 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     const missing = hosts.filter((h) => !st.get(h)!.baseline);
     const fail = await refreshBaseline([...missing]);
     if (fail) return { fail };
+    if (overdue) {
+      finish();
+      return { hosts: Object.fromEntries(hosts.map((h) => [h, st.get(h)!.done as DarkHostOutcome])) };
+    }
     for (const h of missing) {
       const s = st.get(h)!;
       if (!s.baseline) s.done = outcome(s, "pending", "no_answer");
@@ -174,7 +184,7 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
       const fail = await refreshBaseline(todo.filter((h) => st.get(h)!.mismatches > 0 || !usable(st.get(h)!)));
       if (fail) return { fail };
       refresh = false;
-      if (remaining() < DARK_MIN_LOOK_MS) break;
+      if (overdue || remaining() < DARK_MIN_LOOK_MS) break;
     }
     const look = await prober.candidate(todo, remaining());
     // a verdict that comes after the deadline is not taken: the lock was held long enough, and what is left is picked up by the next call
@@ -208,6 +218,7 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     }
     const fail = await refreshBaseline(justReady);
     if (fail) return { fail };
+    if (overdue) break;
     for (const h of todo) {
       const s = st.get(h)!;
       if (!s.ready || !look.hosts[h] || !usable(s)) continue;

@@ -18,6 +18,7 @@ import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResu
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { approvalValid, chk, iso, webhookRepointChecks } from "./run-cutover-logic";
 import { CutoverWorld, type GitWebhookApp, type SwapRow } from "./cutover-world.service";
+import { ambiguousRoute } from "../../../coolify-inplace/inplace-plan";
 import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, dbFailureParams, dbLoginBlock, dbSpecBlock, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, activeRefs, afterSwapFindings, isCleanPutBack, planDrift, refusalOf, staleWorkers } from "../inplace/inplace-run-logic";
 
 /** What this step reads of CUTOVER's observation (the handler's own type extends it). */
@@ -301,7 +302,9 @@ export class InPlaceCutover {
     if (st.status === "GIVEN_BACK" || st.status === "FAILED") await this.reholdSettings(ctx);
     const found = afterSwapFindings(st);
     // the ports were found lost: nothing below completes the step, whatever the domains passed before (Coolify's proxy may be serving them)
-    if (st.failureCode === "swap_lost") throw new StepFailure(CUTOVER_FAILURE.swap_lost, dbFailureParams(st), true);
+    if (st.failureCode === "swap_lost" || st.failureCode === "route_ambiguous") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
+    // a takeover made before routes were told apart may serve one hostname at two paths: its passes stood for one look per hostname, so it does not complete
+    if (ambiguousRoute(st.items.map((i) => ({ state: (i.skipped ? "skipped" : "prepared") as "skipped" | "prepared", itemRef: i.itemRef, domains: i.domains })))) throw new StepFailure(CUTOVER_FAILURE.route_ambiguous, dbFailureParams(st), true);
     // the freeze ends only when every active host has passed its check through Tugra's own proxy: one still pending is not served yet
     const notPassed = st.status === "SWAPPED" || st.status === "VERIFIED" ? found.unverified : found.checkFailed;
     if (notPassed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
