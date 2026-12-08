@@ -99,6 +99,42 @@ describe("ProjectMovePanel: before a move", () => {
     expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("the findings behind an app's blocker are shown one by one with their own numbers and names", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue({
+      ...PREVIEW,
+      blockers: [
+        { code: "app_preflight_failed", ref: "web", codes: ["previews_exist", "no_tool"], items: [{ code: "previews_exist", details: { prs: [4, 9], count: 2 } }, { code: "no_tool", details: { server: "new-box", side: "target", tools: ["gunzip", "awk"] } }] },
+        { code: "host_check_failed", ref: "new-box", items: [{ code: "docker_too_old", details: { server: "new-box", version: "19.3.0", minVersion: "20.10.0" } }] },
+        { code: "target_disk_insufficient", ref: "new-box", details: { needBytes: 12 * 1024 ** 3, freeBytes: 512 * 1024 ** 2, area: "docker" } },
+      ],
+    });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await screen.findByText("This cannot start yet");
+    expect(screen.getByText(/has 2 preview deployment\(s\) \(pull requests 4, 9\)/)).toBeTruthy();
+    expect(screen.getByText("new-box is missing tools the move needs: gunzip, awk. Install them on that server.")).toBeTruthy();
+    expect(screen.getByText("Docker on new-box is 19.3.0; a move needs 20.10.0 or newer.")).toBeTruthy();
+    expect(screen.getByText("The target does not have enough free disk for the whole project: it needs 12 GiB and 512 MiB is free.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a swarm service and an image that is built again are said in the preview, not hidden", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue({
+      ...PREVIEW,
+      warnings: [
+        { code: "swarm_service_not_moved", ref: "svc" },
+        { code: "app_notice", ref: "web", items: [{ code: "image_will_be_built", details: { reason: "not_running", commit: "abc1234" } }] },
+      ],
+    });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await screen.findByText("Nothing stops this move.");
+    expect(screen.getByText("svc is a swarm service: its cluster decides where it runs, so it is not moved and stays where it is.")).toBeTruthy();
+    expect(screen.getByText("web: No container of the app is running, so the new server builds it from the repository (commit abc1234).")).toBeTruthy();
+  });
+
   it("starting needs the project's name typed, then sends the choices", async () => {
     vi.spyOn(api, "projectMovePreview").mockResolvedValue(PREVIEW);
     const start = vi.spyOn(api, "projectMoveStart").mockResolvedValue({ moveId: "m1", phase: "QUEUED" });

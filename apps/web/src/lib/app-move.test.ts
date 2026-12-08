@@ -81,6 +81,26 @@ describe("targetChoices readiness", () => {
   });
 });
 
+describe("preflight finding texts", () => {
+  const t = (k: string, v?: Record<string, string | number>) => ((apps as unknown as Record<string, string>)[k.replace("apps.", "")] ?? k).replace(/\{(\w+)\}/g, (_m, n: string) => String(v?.[n] ?? `{${n}}`));
+  const text = (kind: "Blocker" | "Warn", code: string, details: Record<string, unknown>) => codeText(t, kind, code, "", detailVars(details));
+
+  it("a number named fooBytes also reads as foo, in text (disk, image and version findings show real sizes)", () => {
+    expect(detailVars({ needBytes: 12 * 1024 ** 3, freeBytes: 512 * 1024 ** 2, server: "alpha" })).toEqual({ needBytes: 12 * 1024 ** 3, need: "12 GiB", freeBytes: 512 * 1024 ** 2, free: "512 MiB", server: "alpha" });
+    expect(text("Blocker", "disk_insufficient", { server: "alpha", area: "docker", needBytes: 12 * 1024 ** 3, freeBytes: 512 * 1024 ** 2 })).toBe("alpha does not have enough free disk space for the move: it needs 12 GiB there and 512 MiB is free.");
+    expect(text("Blocker", "image_too_large", { sizeBytes: 41 * 1024 ** 3, maxBytes: 40 * 1024 ** 3 })).toContain("41 GiB");
+  });
+
+  it("a reason picks its own wording when there is one, else the plain text", () => {
+    expect(text("Blocker", "target_unreachable", { server: "s2", target: "hub", curlExit: 28, reason: "timeout" })).toContain("stateless firewall");
+    expect(text("Blocker", "target_unreachable", { server: "s2", target: "hub", curlExit: 99, reason: "other" })).toBe("s2 could not reach hub (curl exit 99).");
+    expect(text("Blocker", "image_not_pullable", { image: "minio/minio:x", reason: "auth", sourceHasCopy: "true" })).toContain("free MinIO images");
+    expect(text("Warn", "image_will_be_built", { reason: "not_running", commit: "abc" })).toContain("No container of the app is running");
+    expect(text("Blocker", "agent_version_too_old", { server: "s1", version: "0.1.0-beta.70", minVersion: "0.1.0-beta.78" })).toBe("The agent on s1 is 0.1.0-beta.70; a move needs 0.1.0-beta.78 or newer. Update it (Servers, Update agent).");
+    expect(text("Blocker", "no_tool", { server: "s2", tools: ["gunzip", "awk"] })).toBe("s2 is missing tools the move needs: gunzip, awk. Install them on that server.");
+  });
+});
+
 describe("misc helpers", () => {
   it("fmtSeconds / pollInterval / volumeProgress", () => {
     expect(fmtSeconds(45)).toBe("45s");

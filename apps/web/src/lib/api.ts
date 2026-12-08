@@ -364,8 +364,9 @@ export interface ProjectMovePreviewView {
   sourceServerId: string | null;
   targetServerId: string;
   items: Array<{ kind: "application" | "database" | "service"; refId: string; name: string; configOnly: boolean }>;
-  blockers: Array<{ code: string; ref?: string; codes?: string[] }>;
-  warnings: Array<{ code: string; ref?: string }>;
+  /** `items` carries the findings behind `app_preflight_failed` / `host_check_failed` with their parameters; `details` the figures of a disk blocker. */
+  blockers: Array<{ code: string; ref?: string; codes?: string[]; items?: Array<{ code: string; details?: Record<string, unknown> }>; details?: Record<string, unknown> }>;
+  warnings: Array<{ code: string; ref?: string; items?: Array<{ code: string; details?: Record<string, unknown> }> }>;
 }
 
 export class ApiError extends Error {

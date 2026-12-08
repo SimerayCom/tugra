@@ -1,4 +1,5 @@
 import { serverBlock } from "./cta-readiness";
+import { formatBytes } from "./import";
 import type { AppMove, AppMovePhase, MoveAckKey, MoveAcks, MovePreflightResult, ServerView } from "./types";
 
 /** Phases in which the move is over (the banner stops polling, the lock is released). */
@@ -110,15 +111,22 @@ export function pollInterval(failureCount: number): number {
 /** apps.json key for a blocker/warning/failure code; falls back to the server's own message when we have no key. */
 export function codeText(t: (k: string, v?: Record<string, string | number>) => string, kind: "Blocker" | "Warn" | "Err", code: string, fallback = "", vars: Record<string, string | number> = {}): string {
   const key = `apps.move${kind}_${code}`;
+  // A finding can have a wording per reason (`moveBlocker_target_unreachable_timeout`): used when it exists, else the plain one.
+  const reason = typeof vars.reason === "string" && /^[a-z0-9_]+$/.test(vars.reason) ? `${key}_${vars.reason}` : null;
+  const specific = reason ? t(reason, vars) : null;
+  if (reason && specific !== reason) return specific as string;
   const text = t(key, vars);
   return text === key ? fallback || code : text;
 }
 
-/** Flatten a details bag to the {param} values the translated strings use (arrays joined). */
+/** Flatten a details bag to the {param} values the translated strings use (arrays joined). A number named `fooBytes` also gets `foo`: its size as text ("12 GiB"). */
 export function detailVars(details: Record<string, unknown> | undefined): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(details ?? {})) {
-    if (typeof v === "number" || typeof v === "string") out[k] = v;
+    if (typeof v === "number" || typeof v === "string") {
+      out[k] = v;
+      if (typeof v === "number" && k.length > 5 && k.endsWith("Bytes")) out[k.slice(0, -5)] = formatBytes(v);
+    }
     else if (Array.isArray(v)) out[k] = v.join(", ");
   }
   return out;
