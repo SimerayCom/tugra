@@ -974,7 +974,7 @@ handle_job() {
   # entering a rollback: only this parent stops it, after the group is gone. A job that was stopped is recorded from HERE.
   local sd wd pid grace="${UPDATE_KILL_GRACE_S:-10}"
   prev="$(env_get TUGRA_VERSION)"
-  sd="$(mktemp -d 2>/dev/null || echo /tmp/tugra-job.$$)"; mkdir -p "$sd"
+  sd="${TMPDIR:-/tmp}/tugra-job.$$.${RANDOM:-0}"; mkdir -p "$sd"
   set -m
   (
     do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
