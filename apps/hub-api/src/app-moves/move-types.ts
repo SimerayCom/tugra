@@ -19,6 +19,12 @@ export interface StoredVolume {
    *  data it wiped (exit 70, or a timeout / lost agent whose outcome is unknown). Automatic cleanup never removes it;
    *  only an explicit purge-source does. Absent / false = the snapshot is safe to remove. */
   rollbackKept?: boolean;
+  /** The sender's size and sha256 of every part, by part number: the apply checks the parts it reads against them before the wipe. */
+  manifest?: Array<{ size: number; sha256: string }>;
+  /** The destination held an unexpired archive of an earlier move and the apply replaced it: its snapshot (the previous generation) is HELD
+   *  until `priorArchiveUntil` (that archive's own deadline) or until the owner disposes of it. */
+  priorArchiveKept?: boolean;
+  priorArchiveUntil?: string | null;
 }
 
 export interface MoveWarning {

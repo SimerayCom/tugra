@@ -95,6 +95,8 @@ interface MoveRun {
   reqs: Map<string, { serverId: string; reqId: string }>;
   log: string[];
   heartbeat?: NodeJS.Timeout;
+  /** Restore ids whose snapshot must NOT be removed by this run's cleanup even if the flag could not be written (the outcome is uncertain). */
+  keptIds?: Set<string>;
 }
 
 /**
@@ -351,9 +353,17 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     }
     const created = r.exitCode === 0 ? parseMovePrepare(r.output, toPrepare.map((v) => v.dockerName)) : null;
     if (!created) throw new MoveAbort("prepare_failed", "PRECHECK", scrubMoveOutput(r.output).slice(-200));
+    // a volume that already existed here is an archive of an earlier move of this app: remember until when that archive is wanted
+    const prior = await this.prisma.appMove
+      .findFirst({ where: { appId: move.appId, id: { not: id }, phase: "COMPLETED", sourcePurgedAt: null, sourceServerId: move.targetServerId }, orderBy: { createdAt: "desc" }, select: { archiveUntil: true } })
+      .catch(() => null);
     await this.setVolumes(
       id,
-      vols.map((v) => (v.state === "PENDING" ? { ...v, createdOnTarget: created[v.dockerName] === true, archiveOverwritten: created[v.dockerName] === false } : v)),
+      vols.map((v) =>
+        v.state === "PENDING"
+          ? { ...v, createdOnTarget: created[v.dockerName] === true, archiveOverwritten: created[v.dockerName] === false, ...(created[v.dockerName] === false ? { priorArchiveUntil: prior?.archiveUntil ? new Date(prior.archiveUntil).toISOString() : null } : {}) }
+          : v,
+      ),
     );
     await this.flushLog(run);
   }
@@ -687,7 +697,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         }
         const packed = r.exitCode === 0 ? parseMovePacked(r.output) : null;
         if (!packed) throw new MoveAbort("pack_failed", "TRANSFERRING", scrubMoveOutput(r.output).slice(-200));
-        vols[i] = { ...vol, state: "PACKED", parts: packed.parts, partsDone: 0, bytesDone: 0, entries: packed.entries };
+        vols[i] = { ...vol, state: "PACKED", parts: packed.parts, partsDone: 0, bytesDone: 0, entries: packed.entries, manifest: [] };
         await this.setVolumes(id, vols);
       }
 
@@ -706,7 +716,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         await this.transferPart(run, id, i, p, info, src, dst);
         // freed ONLY after both ends succeeded; a failed drop is harmless (cleanup removes the staging dir)
         await this.cmd(run, src, buildMoveSourcePartDropScript(id, i, p), "backup", MOVE_TIMEOUTS.drop).catch(() => undefined);
-        vols[i] = { ...vols[i], partsDone: p + 1, bytesDone: vols[i].bytesDone + info.size };
+        const manifest = [...(vols[i].manifest ?? [])];
+        manifest[p] = { size: info.size, sha256: info.sha256 };
+        vols[i] = { ...vols[i], partsDone: p + 1, bytesDone: vols[i].bytesDone + info.size, manifest };
         await this.setVolumes(id, vols);
       }
       vols[i] = { ...vols[i], state: "TRANSFERRED" };
@@ -721,7 +733,17 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         ap = await this.cmd(
           run,
           dst,
-          buildMoveApplyScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, restoreId: `${id}_${i}`, expectedEntries: vols[i].entries ?? 0 }),
+          buildMoveApplyScript({
+            moveId: id,
+            idx: i,
+            dockerVolume: vol.dockerName,
+            restoreId: `${id}_${i}`,
+            expectedEntries: vols[i].entries ?? 0,
+            // the sender's own sizes and hashes: nothing but these exact parts is read, and all are checked before the wipe
+            ...(vols[i].manifest && vols[i].manifest!.length === vols[i].parts ? { parts: vols[i].manifest } : {}),
+            // an archive of an earlier move is replaced: its snapshot is HELD through the verification and the durable record below
+            ...(vol.archiveOverwritten ? { hold: true } : {}),
+          }),
           "backup",
           MOVE_TIMEOUTS.apply(size),
         );
@@ -739,8 +761,12 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       }
       const entries = parseMoveApplyOk(ap.output);
       if (entries == null || entries !== vols[i].entries) throw new MoveAbort("entry_count_mismatch", "TRANSFERRING");
-      vols[i] = { ...vols[i], state: "APPLIED" };
+      // The apply is verified (the script compared the count while the snapshot was still held). Record it - and, for an archive the apply
+      // replaced, that its previous generation is kept - in ONE durable write; the snapshot is never released by this move.
+      if (vol.archiveOverwritten) (run.keptIds ??= new Set()).add(`${id}_${i}`); // even if this write fails, no cleanup may remove it
+      vols[i] = { ...vols[i], state: "APPLIED", ...(vol.archiveOverwritten ? { priorArchiveKept: true } : {}) };
       await this.setVolumes(id, vols);
+      if (vol.archiveOverwritten) await this.warn(id, "prior_archive_kept", { volume: vol.name, snapshot: `tugra_restore_rb_${id}_${i}`, until: vols[i].priorArchiveUntil ?? null }).catch(() => undefined);
       this.note(run, `volume ${vol.name} applied (${entries} entries)`);
       await this.flushLog(run);
     }
@@ -758,8 +784,10 @@ export class AppMoveRunnerService implements OnModuleDestroy {
 
   /** Flag the apply rollback snapshot of volume `i` as kept (automatic cleanup never removes it) and say so. */
   private async keepSnapshot(run: MoveRun, id: string, vols: StoredVolume[], i: number): Promise<void> {
+    // Whatever happens to the write below, THIS run's cleanup must not remove the snapshot: the outcome of the apply is uncertain.
+    (run.keptIds ??= new Set()).add(`${id}_${i}`);
     vols[i] = { ...vols[i], rollbackKept: true };
-    await this.setVolumes(id, vols).catch(() => undefined);
+    await this.setVolumes(id, vols); // a failed write is an error, never silently dropped: the flag is what protects the snapshot after a restart
     await this.warn(id, "apply_snapshot_kept", { volume: vols[i].name, snapshot: `tugra_restore_rb_${id}_${i}` }).catch(() => undefined);
     this.note(run, `apply rollback snapshot of volume ${vols[i].name} kept for manual recovery`);
   }
@@ -1239,6 +1267,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (this.agentWs.isOnline(move.targetServerId)) {
       try {
         const lo = targetLeftovers(move);
+        lo.removeRollbackFor = lo.removeRollbackFor.filter((x) => !run.keptIds?.has(x));
         const r = await this.cmd(run, move.targetServerId, buildMoveCleanupScript(move.id, lo), "backup", MOVE_TIMEOUTS.prepare);
         const parsed = parseMoveVolResults(r.output, [...lo.removeVolumes, ...lo.removeRollbackFor.map((x) => `tugra_restore_rb_${x}`)]);
         targetDone = r.exitCode === 0 && parsed.complete && parsed.leftover.length === 0;

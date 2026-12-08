@@ -116,7 +116,17 @@ export type WipeExtractInput =
        *  stops reading at the end-of-archive marker, so under `pipefail` an upstream SIGPIPE (141) would turn a VALID
        *  archive into "invalid archive". Absent/false = byte-identical to every existing caller. */
       drain?: boolean;
+      /**
+       * Opt-in (the app and project moves): the rollback snapshot is HELD. It is made once and marked complete, an earlier snapshot of the
+       * same restore id that is complete is REUSED (a replayed apply never snapshots a half-wiped volume over the original), a successful
+       * extract does NOT remove it, and the caller releases it only after its own checks and its own durable record
+       * (see buildMoveSnapshotReleaseScript). Absent/false = byte-identical to every existing caller.
+       */
+      hold?: boolean;
     };
+
+/** The file that marks a held snapshot as complete (written last, never restored back into a volume). */
+export const SNAPSHOT_COMPLETE_MARKER = ".tugra_snapshot_complete";
 
 export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlags: string, input: WipeExtractInput = { kind: "tmp" }): string[] {
   const img = BACKUP_HELPER_IMAGE;
@@ -139,6 +149,8 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
   const rb = `tugra_restore_rb_${restoreId}`;
   const vol = shq(dockerVolume);
   const rbq = shq(rb);
+  const hold = input.kind === "stream" && input.hold === true;
+  const restoreCmd = `cd /data && find . -mindepth 1 -delete; cp -a /src/. /data/${hold ? `; rm -f /data/${SNAPSHOT_COMPLETE_MARKER}` : ""}`;
   // Exit-code contract the hub reads (robust to the agent's output cap — the hub keys off the code, not an
   // end-of-output marker): 0 = success; 72 = aborted BEFORE the wipe (live data intact); 71 = extract
   // failed, rolled back from the snapshot (live data intact); 70 = extract AND rollback failed, snapshot
@@ -154,13 +166,27 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
     `if LC_ALL=C grep -Eq '^/|(^|/)[.][.](/|$)' "$TMP.list"; then echo "unsafe archive entry" >&2; exit 72; fi`,
     // 4. SNAPSHOT the live volume (labelled for discovery/cleanup) so a failed/interrupted extract rolls
     //    back. A snapshot failure (e.g. disk full) → exit 72 with data intact; clean up any partial snapshot.
-    `docker volume create --label tugra.restore-rb=${shq(restoreId)} ${rbq} >/dev/null || { echo "snapshot volume create failed" >&2; exit 72; }`,
-    `docker run --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'cp -a /src/. /dst/' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
+    ...(hold
+      ? [
+          // a COMPLETE snapshot from an earlier run of this very operation is the original: keep it. An incomplete one was never followed
+          // by a wipe (the wipe waits for the marker), so the volume is intact and the snapshot is made again.
+          `if docker volume inspect ${rbq} >/dev/null 2>&1; then`,
+          `  if docker run --rm -v ${rbq}:/src:ro ${img} test -e /src/${SNAPSHOT_COMPLETE_MARKER}; then echo TUGRA_VX_SNAPSHOT_REUSED; else docker volume rm ${rbq} >/dev/null 2>&1 || { echo "stale snapshot cannot be removed" >&2; exit 72; }; fi`,
+          `fi`,
+          `if ! docker volume inspect ${rbq} >/dev/null 2>&1; then`,
+          `  docker volume create --label tugra.restore-rb=${shq(restoreId)} ${rbq} >/dev/null || { echo "snapshot volume create failed" >&2; exit 72; }`,
+          `  docker run --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'cp -a /src/. /dst/ && : > /dst/${SNAPSHOT_COMPLETE_MARKER}' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
+          `fi`,
+        ]
+      : [
+          `docker volume create --label tugra.restore-rb=${shq(restoreId)} ${rbq} >/dev/null || { echo "snapshot volume create failed" >&2; exit 72; }`,
+          `docker run --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'cp -a /src/. /dst/' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
+        ]),
     // 5. Extract the validated archive into the live volume; on failure restore from the snapshot.
     extractIf(vol),
-    `  docker volume rm ${rbq} >/dev/null 2>&1 || true`,
+    ...(hold ? [] : [`  docker volume rm ${rbq} >/dev/null 2>&1 || true`]),
     `  echo TUGRA_RESTORE_OK`,
-    `elif docker run --rm -v ${rbq}:/src:ro -v ${vol}:/data ${img} sh -c 'cd /data && find . -mindepth 1 -delete; cp -a /src/. /data/'; then`,
+    `elif docker run --rm -v ${rbq}:/src:ro -v ${vol}:/data ${img} sh -c '${restoreCmd}'; then`,
     `  docker volume rm ${rbq} >/dev/null 2>&1 || true`,
     `  echo TUGRA_RESTORE_FAILED_ROLLED_BACK >&2; exit 71`,
     `else`,

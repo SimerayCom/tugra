@@ -7,7 +7,7 @@
 import { Prisma, type AppMove } from "@prisma/client";
 import { parseRemaining } from "@tugra/shared";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
-import { MOVE_TIMEOUTS, buildMoveArchivePurgeScript, buildMoveCleanupScript, isValidDockerName, parseMoveVolResults } from "./app-move-scripts";
+import { MOVE_TIMEOUTS, buildMoveArchivePurgeScript, buildMoveCleanupScript, buildMoveSnapshotReleaseScript, isValidDockerName, parseMoveVolResults } from "./app-move-scripts";
 import { asArray, type StoredVolume } from "./move-types";
 
 /** What the purge needs from the world. PrismaService / AgentWsServer satisfy it structurally. */
@@ -47,7 +47,7 @@ export function targetLeftovers(move: Pick<AppMove, "id" | "volumes">, opts: { i
   const vols = asArray<StoredVolume>(move.volumes);
   return {
     removeVolumes: vols.filter((v) => v && v.state !== "SKIPPED" && !v.archiveOverwritten && isValidDockerName(v.dockerName)).map((v) => v.dockerName),
-    removeRollbackFor: vols.map((v, i) => (v && v.state !== "SKIPPED" && (opts.includeKept || !v.rollbackKept) ? `${move.id}_${i}` : null)).filter((x): x is string => !!x),
+    removeRollbackFor: vols.map((v, i) => (v && v.state !== "SKIPPED" && (opts.includeKept || (!v.rollbackKept && !v.priorArchiveKept)) ? `${move.id}_${i}` : null)).filter((x): x is string => !!x),
   };
 }
 
@@ -146,6 +146,44 @@ export async function retryTargetCleanup(deps: ArchiveDeps, move: AppMove, opts:
     }
     await deps.prisma.appMove.update({ where: { id: move.id }, data });
     return "purged";
+  } catch {
+    return "failed";
+  }
+}
+
+/** The volumes of a move whose apply replaced an earlier archive and whose previous generation is still held on the target. */
+export function priorArchivesHeld(move: Pick<AppMove, "volumes">): { index: number; until: Date | null }[] {
+  return asArray<StoredVolume>(move.volumes)
+    .map((v, index) => (v && v.priorArchiveKept ? { index, until: v.priorArchiveUntil ? new Date(v.priorArchiveUntil) : null } : null))
+    .filter((x): x is { index: number; until: Date | null } => !!x);
+}
+
+/**
+ * Release the held previous generation of an archive this move replaced (see StoredVolume.priorArchiveKept). Automatically only once that
+ * archive's own deadline has passed (`until` - an archive with no recorded deadline is only ever released on request); `force` is the owner's
+ * explicit disposal. Never touches anything else on the target; label-checked in-script.
+ */
+export async function releasePriorArchives(deps: ArchiveDeps, move: AppMove, opts: { force: boolean; now?: Date }): Promise<"none" | "waiting" | "offline" | "released" | "failed"> {
+  const held = priorArchivesHeld(move);
+  if (held.length === 0) return "none";
+  const now = opts.now ?? new Date();
+  const due = held.filter((h) => opts.force || (h.until && h.until.getTime() < now.getTime()));
+  if (due.length === 0) return "waiting";
+  if (!deps.agentWs.isOnline(move.targetServerId)) return "offline";
+  try {
+    const gone: number[] = [];
+    for (const h of due) {
+      const id = `${move.id}_${h.index}`;
+      const r = await deps.agentWs.sendCommand(move.targetServerId, buildMoveSnapshotReleaseScript(id), "backup", MOVE_TIMEOUTS.prepare);
+      const parsed = parseMoveVolResults(r.output, [`tugra_restore_rb_${id}`], "TUGRA_VX_RELEASE_DONE");
+      if (r.exitCode !== 0 || !parsed.complete || parsed.leftover.length) return "failed";
+      gone.push(h.index);
+    }
+    const volumes = asArray<StoredVolume>(move.volumes).map((v, i) => (gone.includes(i) ? { ...v, priorArchiveKept: false } : v));
+    const stillHeld = priorArchivesHeld({ volumes } as never).length > 0;
+    const warnings = stillHeld ? move.warnings : asArray<{ code?: string }>(move.warnings).filter((w) => w?.code !== "prior_archive_kept");
+    await deps.prisma.appMove.update({ where: { id: move.id }, data: { volumes: volumes as unknown as Prisma.InputJsonValue, warnings: warnings as unknown as Prisma.InputJsonValue } });
+    return "released";
   } catch {
     return "failed";
   }

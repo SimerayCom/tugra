@@ -9,7 +9,7 @@ import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { MovePreflightService } from "./move-preflight.service";
 import { AppMoveRunnerService } from "./app-move-runner.service";
-import { hasKeptSnapshots, purgeMoveSource, retryTargetCleanup, type PurgeOutcome } from "./app-move-archive";
+import { hasKeptSnapshots, priorArchivesHeld, purgeMoveSource, releasePriorArchives, retryTargetCleanup, type PurgeOutcome } from "./app-move-archive";
 import { asArray, type StoredVolume } from "./move-types";
 import type { AppMoveView, MoveAppPreflightInput, MoveAppPreflightResult, StartAppMoveInput } from "./dto";
 
@@ -173,9 +173,13 @@ export class AppMovesService {
     };
     let outcome: PurgeOutcome | null = null;
     if (m.phase === "COMPLETED") {
-      if (m.sourcePurgedAt) throw this.conflict("nothing_to_purge", "the archive was already removed");
-      outcome = await purgeMoveSource(deps, m, { stampWhenLive: false });
-      if (outcome !== "purged" && outcome !== "nothing") fail(outcome);
+      if (m.sourcePurgedAt && priorArchivesHeld(m).length === 0) throw this.conflict("nothing_to_purge", "the archive was already removed");
+      if (!m.sourcePurgedAt) {
+        outcome = await purgeMoveSource(deps, m, { stampWhenLive: false });
+        if (outcome !== "purged" && outcome !== "nothing") fail(outcome);
+      }
+      // the owner's explicit disposal also lets go of the older generation this move replaced on the new server (best effort: it stays listed until it is gone)
+      if (priorArchivesHeld(m).length) await releasePriorArchives(deps, m, { force: true });
     } else if (m.phase === "ROLLED_BACK" || m.phase === "FAILED") {
       if (m.targetPurgedAt && !hasKeptSnapshots(m) && (m.phase === "ROLLED_BACK" || m.sourcePurgedAt)) throw this.conflict("nothing_to_purge", "nothing is left to remove");
       // An explicit purge also removes the apply rollback snapshots that automatic cleanup keeps. The guard inside

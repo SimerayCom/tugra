@@ -546,13 +546,14 @@ describe("part stat / send / recv / drop", () => {
         "set -e",
         "set -o pipefail",
         'O="$TUGRA_HUB_ORIGIN"; [ -n "$O" ] || { echo "no hub origin" >&2; exit 64; }',
-        `D=${D0}; umask 077; mkdir -p "$D"; F="$D/p.00007"; rm -f "$F.tmp"`,
+        // every attempt has its OWN temp file; a late attempt never replaces a part that already holds the verified bytes
+        `D=${D0}; umask 077; mkdir -p "$D"; F="$D/p.00007"; T=$(mktemp "$D/p.00007.tmp.XXXXXX")`,
         ...CRED,
-        `trap 'rm -f "$F.tmp" "$K"' EXIT`,
-        `curl -fsS --no-buffer --max-time 840 -K "$K" -o "$F.tmp"`,
-        '[ "$(stat -c %s "$F.tmp")" = "1000" ] || { echo "size mismatch" >&2; exit 65; }',
-        `[ "$(sha256sum "$F.tmp" | cut -d' ' -f1)" = "${SHA}" ] || { echo "sha mismatch" >&2; exit 66; }`,
-        'mv "$F.tmp" "$F"; echo TUGRA_VX_RECV_OK',
+        `trap 'rm -f "$T" "$K"' EXIT`,
+        `curl -fsS --no-buffer --max-time 840 -K "$K" -o "$T"`,
+        '[ "$(stat -c %s "$T")" = "1000" ] || { echo "size mismatch" >&2; exit 65; }',
+        `[ "$(sha256sum "$T" | cut -d' ' -f1)" = "${SHA}" ] || { echo "sha mismatch" >&2; exit 66; }`,
+        `if [ -f "$F" ] && [ "$(sha256sum "$F" | cut -d' ' -f1)" = "${SHA}" ]; then rm -f "$T"; else mv -f "$T" "$F"; fi; echo TUGRA_VX_RECV_OK`,
       ].join("\n"),
     );
   });

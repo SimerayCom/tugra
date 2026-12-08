@@ -5,7 +5,7 @@
  * a shell unquoted. Only the markers documented per builder are parsed; exit codes are authoritative.
  */
 import { randomBytes } from "node:crypto";
-import { BACKUP_HELPER_IMAGE, safeWipeExtract } from "../volume-backups/volume-backup-script";
+import { BACKUP_HELPER_IMAGE, SNAPSHOT_COMPLETE_MARKER, safeWipeExtract } from "../volume-backups/volume-backup-script";
 import { scrubRunOutput } from "../backups/backup-script";
 
 /** Staging root on BOTH hosts (same /etc/tugra tree the volume backups use). */
@@ -499,13 +499,16 @@ export function buildMoveRecvScript(i: RecvInput): string {
     "set -e",
     "set -o pipefail",
     'O="$TUGRA_HUB_ORIGIN"; [ -n "$O" ] || { echo "no hub origin" >&2; exit 64; }',
-    `D=${dir}; umask 077; mkdir -p "$D"; F="$D/${name}"; rm -f "$F.tmp"`,
+    // EVERY attempt writes its own temp file: an older attempt that is still unwinding after a disconnect can never unlink or overwrite
+    // the file of the attempt that replaced it (a shared "$F.tmp" let it).
+    `D=${dir}; umask 077; mkdir -p "$D"; F="$D/${name}"; T=$(mktemp "$D/${name}.tmp.XXXXXX")`,
     ...cred.setup,
-    `trap 'rm -f "$F.tmp" "$K"' EXIT`,
-    `curl -fsS --no-buffer --max-time ${secs} ${cred.arg} -o "$F.tmp"`,
-    `[ "$(stat -c %s "$F.tmp")" = "${assertSize(i.size)}" ] || { echo "size mismatch" >&2; exit 65; }`,
-    `[ "$(sha256sum "$F.tmp" | cut -d' ' -f1)" = "${assertSha256(i.sha256)}" ] || { echo "sha mismatch" >&2; exit 66; }`,
-    'mv "$F.tmp" "$F"; echo TUGRA_VX_RECV_OK',
+    `trap 'rm -f "$T" "$K"' EXIT`,
+    `curl -fsS --no-buffer --max-time ${secs} ${cred.arg} -o "$T"`,
+    `[ "$(stat -c %s "$T")" = "${assertSize(i.size)}" ] || { echo "size mismatch" >&2; exit 65; }`,
+    `[ "$(sha256sum "$T" | cut -d' ' -f1)" = "${assertSha256(i.sha256)}" ] || { echo "sha mismatch" >&2; exit 66; }`,
+    // Published only after the checks, and a late publisher never replaces a part that already holds exactly the verified bytes.
+    `if [ -f "$F" ] && [ "$(sha256sum "$F" | cut -d' ' -f1)" = "${i.sha256}" ]; then rm -f "$T"; else mv -f "$T" "$F"; fi; echo TUGRA_VX_RECV_OK`,
   ].join("\n");
 }
 
@@ -525,6 +528,17 @@ export interface ApplyInput {
   dockerVolume: string;
   restoreId: string;
   expectedEntries: number;
+  /**
+   * The exact parts, in order, with the size and sha256 the sender measured. The apply checks every one BEFORE the wipe and reads only
+   * these files (never a `p.*` wildcard, which also matches temp files). Absent = the legacy wildcard (nothing to compare against).
+   */
+  parts?: ReadonlyArray<{ size: number; sha256: string }>;
+  /**
+   * HOLD the rollback snapshot (the volume held data worth keeping, e.g. an earlier move's archive): it is not removed when the extract
+   * succeeds, a count mismatch restores it (exit 68), a replay of this same restore id reuses it, and the caller releases it
+   * (buildMoveSnapshotReleaseScript) only after its own durable record. Absent = the snapshot is removed on success.
+   */
+  hold?: boolean;
 }
 
 /**
@@ -539,16 +553,55 @@ export function buildMoveApplyScript(i: ApplyInput): string {
   const dir = volDir(i.moveId, i.idx);
   if (typeof i.restoreId !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(i.restoreId)) throw new Error("invalid restore id");
   assertSize(i.expectedEntries);
+  const rid = i.restoreId;
+  const root = moveDir(i.moveId);
+  const marker = `${root}/applied.${rid}`;
+  const lock = `${root}/apply.${rid}.lock`;
   return [
     "set -e",
     "set -o pipefail",
     "TMP=$(mktemp)",
-    `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
+    ...(i.hold
+      ? [
+          // ONE apply per operation at a time, and a replay of one that already took effect is recognised, never run twice.
+          `mkdir -p ${root}; LK=${lock}`,
+          `if ! mkdir "$LK" 2>/dev/null; then OP=$(cat "$LK/pid" 2>/dev/null || true); if [ -n "$OP" ] && kill -0 "$OP" 2>/dev/null; then echo "an earlier apply of this operation is still running" >&2; exit 73; fi; rm -rf "$LK"; mkdir "$LK" || exit 73; fi`,
+          'echo $$ > "$LK/pid"',
+          `trap 'rm -f "$TMP" "$TMP.list" "$M"; rm -rf "$LK"' EXIT`,
+          `if [ -e ${shq(marker)} ]; then`,
+          `  E=$(docker run --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')`,
+          `  [ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`,
+          `  echo TUGRA_VX_ALREADY_APPLIED; echo "TUGRA_VX_SNAPSHOT_HELD tugra_restore_rb_${rid}"; echo "TUGRA_VX_APPLY_OK entries=$E"; rm -rf ${dir}; exit 0`,
+          `fi`,
+        ]
+      : [`trap 'rm -f "$TMP" "$TMP.list"' EXIT`]),
     // glob order is lexical = part order (5-digit suffixes)
-    `vx_stream() { cat ${dir}/p.* | gunzip; }`,
-    ...safeWipeExtract(i.dockerVolume, i.restoreId, "", { kind: "stream", fn: "vx_stream" }),
+    ...(i.parts
+      ? [
+          // the manifest: name size sha256 per part, in order. Verified in full BEFORE anything is wiped.
+          'M=$(mktemp)',
+          ...(i.hold ? [] : [`trap 'rm -f "$TMP" "$TMP.list" "$M"' EXIT`]),
+          `cat > "$M" <<'TUGRA_MANIFEST'`,
+          ...i.parts.map((p, n) => `${String(assertPart(n)).padStart(5, "0")} ${assertSize(p.size)} ${assertSha256(p.sha256)}`),
+          "TUGRA_MANIFEST",
+          `while read -r n sz h; do f=${dir}/p.$n; [ -f "$f" ] && [ "$(stat -c %s "$f")" = "$sz" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$h" ] || { echo "part $n failed verification" >&2; exit 72; }; done < "$M"`,
+          `vx_stream() { while read -r n _ _; do cat ${dir}/p.$n; done < "$M" | gunzip; }`,
+        ]
+      : [`vx_stream() { cat ${dir}/p.* | gunzip; }`]),
+    ...safeWipeExtract(i.dockerVolume, i.restoreId, "", { kind: "stream", fn: "vx_stream", ...(i.hold ? { hold: true } : {}) }),
     `E=$(docker run --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')`,
-    `[ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`,
+    ...(i.hold
+      ? [
+          // verified BEFORE the held snapshot goes: a wrong count puts the original back (68), and only a failed put-back is 70
+          `if [ "$E" != "${i.expectedEntries}" ]; then`,
+          `  echo "entry count mismatch" >&2`,
+          `  if docker run --rm -v ${shq(`tugra_restore_rb_${i.restoreId}`)}:/src:ro -v ${vol}:/data ${IMG} sh -c 'cd /data && find . -mindepth 1 -delete; cp -a /src/. /data/; rm -f /data/${SNAPSHOT_COMPLETE_MARKER}'; then docker volume rm ${shq(`tugra_restore_rb_${i.restoreId}`)} >/dev/null 2>&1 || true; exit 68; fi`,
+          `  echo "TUGRA_RESTORE_RECOVERY_REQUIRED rollback=tugra_restore_rb_${i.restoreId}" >&2; exit 70`,
+          `fi`,
+          `: > ${shq(marker)}`, // the apply took effect and was verified: a replay recognises it
+          `echo "TUGRA_VX_SNAPSHOT_HELD tugra_restore_rb_${i.restoreId}"`,
+        ]
+      : [`[ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`]),
     'echo "TUGRA_VX_APPLY_OK entries=$E"',
     `rm -rf ${dir}`,
   ].join("\n");
@@ -596,18 +649,36 @@ export function buildMoveCleanupScript(moveId: string, input: CleanupInput = {})
   return lines.join("\n");
 }
 
+/**
+ * (target) Release a HELD rollback snapshot (see ApplyInput.hold), label-checked like the cleanup. Sent only after the caller recorded the
+ * apply as done and verified. Per-volume markers like cleanup's, ending in TUGRA_VX_RELEASE_DONE (it is not a staging cleanup).
+ */
+export function buildMoveSnapshotReleaseScript(restoreId: string): string {
+  if (!/^[A-Za-z0-9_]{1,80}$/.test(restoreId)) throw new Error("invalid restore id");
+  const name = `tugra_restore_rb_${restoreId}`;
+  const q = shq(name);
+  return [
+    "set +e",
+    `if docker volume inspect ${q} >/dev/null 2>&1; then`,
+    `  lb=$(docker volume inspect -f '{{index .Labels "tugra.restore-rb"}}' ${q} 2>/dev/null)`,
+    `  if [ "$lb" = ${shq(restoreId)} ]; then if docker volume rm ${q} >/dev/null 2>&1; then echo "TUGRA_VX_VOL ${name} removed"; else echo "TUGRA_VX_VOL ${name} kept"; fi; else echo "TUGRA_VX_VOL ${name} skipped"; fi`,
+    `else echo "TUGRA_VX_VOL ${name} absent"; fi`,
+    "echo TUGRA_VX_RELEASE_DONE",
+  ].join("\n");
+}
+
 const VOL_RESULT_RE = /^TUGRA_VX_VOL (\S+) (removed|kept|skipped|absent)$/;
 
 /**
  * Parse a cleanup/purge output. `leftover` = the volumes docker refused to remove (in use) or whose result is missing;
  * the caller stamps its "purged" timestamp only when `complete` (the end marker is there) and nothing is left over.
  */
-export function parseMoveVolResults(output: string, expected: string[]): { complete: boolean; leftover: string[] } {
+export function parseMoveVolResults(output: string, expected: string[], endMarker = "TUGRA_VX_CLEANUP_DONE"): { complete: boolean; leftover: string[] } {
   const seen: Record<string, string> = {};
   let done = false;
   for (const raw of (output ?? "").split("\n")) {
     const line = raw.replace(/\r$/, "");
-    if (line === "TUGRA_VX_CLEANUP_DONE") done = true;
+    if (line === endMarker) done = true;
     const m = VOL_RESULT_RE.exec(line);
     if (m) seen[m[1]] = m[2];
   }

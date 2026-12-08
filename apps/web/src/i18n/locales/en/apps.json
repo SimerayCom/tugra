@@ -1380,6 +1380,7 @@
   "moveRollbackStep_staging": "On {server}, delete the move's temporary folder {name}:",
   "moveRollbackStep_db_copy": "Remove the database copy {name} on {server} (its page, Remove) once the original database runs again.",
   "moveRollbackStep_db_source": "Start the original database {name} on {server} again (its page, Start) and give it back its name.",
+  "moveWarn_prior_archive_kept": "The new server held an older, stopped copy of this app's data (from an earlier move). It was replaced by this move, and the older copy ({snapshot}) is kept until its own removal date. Use Remove old copy now if you are sure you do not need it.",
   "moveErr_preflight_changed": "The situation changed after the move was planned. Run the checks again.",
   "moveErr_cancelled": "The move was cancelled.",
   "moveErr_agent_offline": "A server's agent went offline during the move.",

@@ -2,7 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, Optional }
 import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
-import { purgeMoveSource, retryTargetCleanup } from "./app-move-archive";
+import { purgeMoveSource, releasePriorArchives, retryTargetCleanup } from "./app-move-archive";
 
 const HOURLY_MS = 3600 * 1000;
 /** The safety copy is announced this long before it is removed. */
@@ -44,6 +44,12 @@ export class AppMoveArchiveSweeper implements OnApplicationBootstrap, OnModuleDe
     for (const id of await this.remind(now)) out[id] = "reminder";
     const due = await this.prisma.appMove.findMany({ where: { phase: "COMPLETED", sourcePurgedAt: null, archiveUntil: { lt: now } } });
     for (const m of due) out[m.id] = `archive:${await purgeMoveSource(deps, m, { stampWhenLive: true })}`;
+    // the previous generation of an archive a move replaced: released only once THAT archive's own deadline has passed
+    const held = await this.prisma.appMove.findMany({ where: { phase: "COMPLETED", warnings: { array_contains: [{ code: "prior_archive_kept" }] } } });
+    for (const m of held) {
+      const r = await releasePriorArchives(deps, m, { force: false, now });
+      if (r !== "none") out[`${m.id}:prior`] = `prior:${r}`;
+    }
     const leftovers = await this.prisma.appMove.findMany({ where: { phase: "ROLLED_BACK", targetPurgedAt: null } });
     for (const m of leftovers) out[m.id] = `target:${await retryTargetCleanup(deps, m)}`;
     return out;
