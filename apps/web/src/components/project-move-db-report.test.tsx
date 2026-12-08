@@ -43,30 +43,45 @@ describe("ProjectMoveDbReport: point-in-time recovery", () => {
     expect(screen.queryByTestId("project-move-db-report")).toBeNull();
   });
 
-  it("shows each database's data check: ok with the counts, and a mismatch with the tables and their counts, estimated ones labelled", () => {
+  it("shows each database's data check: ok with the totals, and a mismatch with each difference and its sampled label", () => {
     show({
       consistency: [
         {
           itemRef: "d1",
           name: "main-db",
           databases: [
-            { database: "app", state: "ok", tablesExact: 12, tablesEstimated: 2, tables: [] },
-            { database: "sidecar", state: "rows_differ", tablesExact: 3, tablesEstimated: 1, tables: [{ table: "public.orders", source: 120, copy: 119, estimated: false }, { table: "public.events", source: 9000000, copy: null, estimated: true }] },
+            { database: "app", state: "ok", tablesFull: 12, tablesSampled: 2, rows: 500, tables: [] },
+            {
+              database: "sidecar",
+              state: "data_differs",
+              tablesFull: 3,
+              tablesSampled: 1,
+              rows: 20,
+              tables: [
+                { table: "public.orders", kind: "count", source: "120", copy: "119", sampled: false },
+                { table: "public.events", kind: "content", source: "9000000", copy: "9000000", sampled: true },
+                { table: "public.gone", kind: "missing", source: "4", copy: null, sampled: false },
+                { table: "public.seq", kind: "sequence", source: "5", copy: "9", sampled: false },
+              ],
+            },
           ],
         },
       ],
     });
-    expect(screen.getByTestId("project-move-consistency-d1-app").textContent).toContain("the schema and every table match (12 tables counted exactly, 2 large tables compared by estimate)");
+    expect(screen.getByTestId("project-move-consistency-d1-app").textContent).toContain("12 tables checked completely, 2 large tables checked by sample (their row counts are exact)");
     const bad = screen.getByTestId("project-move-consistency-d1-sidecar").textContent!;
-    expect(bad).toContain("sidecar: the rows differ.");
+    expect(bad).toContain("sidecar: the data differs.");
     expect(bad).toContain("public.orders: 120 rows on the old, 119 on the new");
-    expect(bad).toContain("public.events: about 9000000 rows on the old, about none on the new (estimated: the table is large)");
+    expect(bad).toContain("public.events: the same number of rows, but their content differs (checked by sample)");
+    expect(bad).toContain("public.gone: not on the new server (4 rows on the old)");
+    expect(bad).toContain("public.seq: sequence at 5 on the old, 9 on the new");
   });
 
   it("a missing database and a schema difference are said in words", () => {
-    show({ consistency: [{ itemRef: "d1", name: "x", databases: [{ database: "a", state: "missing", tablesExact: 0, tablesEstimated: 0, tables: [] }, { database: "b", state: "schema_differs", tablesExact: 1, tablesEstimated: 0, tables: [] }] }] });
+    show({ consistency: [{ itemRef: "d1", name: "x", databases: [{ database: "a", state: "missing", tablesFull: 0, tablesSampled: 0, rows: 0, tables: [] }, { database: "b", state: "schema_differs", tablesFull: 1, tablesSampled: 0, rows: 0, tables: [{ table: "vector", kind: "extension", source: "0.7.0@public", copy: "0.8.0@public", sampled: false }] }] }] });
     expect(screen.getByTestId("project-move-consistency-d1-a").textContent).toContain("not on the new server");
-    expect(screen.getByTestId("project-move-consistency-d1-b").textContent).toContain("the schema differs");
+    expect(screen.getByTestId("project-move-consistency-d1-b").textContent).toContain("the schema or an extension's version differs");
+    expect(screen.getByTestId("project-move-consistency-d1-b").textContent).toContain("Extension vector: 0.7.0@public on the old, 0.8.0@public on the new");
   });
 
   it("says which roles are missing on the new database, and that privileges are not part of a backup", () => {
@@ -82,5 +97,11 @@ describe("ProjectMoveDbReport: point-in-time recovery", () => {
     show({ roles: [{ itemRef: "d1", name: "main-db", state: "applied", missing: [], errors: 0 }] });
     expect(screen.getByTestId("project-move-roles-d1").textContent).toContain("every role of the old database server is on the new one");
     expect(screen.getByTestId("project-move-roles-d1").textContent).not.toContain("Missing:");
+  });
+
+  it("says whether the copy holds the source's backup jobs, and which are missing when the source keeps its own", () => {
+    show({ jobs: [{ itemRef: "d1", name: "main-db", state: "kept_on_source", reasons: ["backup_not_set", "base_not_set"] }, { itemRef: "d2", name: "other", state: "moved", reasons: [] }] });
+    expect(screen.getByTestId("project-move-jobs-d1").textContent).toContain("the old database keeps its own: backup schedule, base backup schedule");
+    expect(screen.getByTestId("project-move-jobs-d2").textContent).toContain("the new database holds its backup schedule");
   });
 });

@@ -16,8 +16,8 @@ export function ProjectMoveDbReport({ report }: { report: ProjectMoveReport }) {
   const pitr = report.pitr ?? [];
   const consistency = report.consistency ?? [];
   const roles = report.roles ?? [];
-  if (pitr.length === 0 && consistency.length === 0 && roles.length === 0) return null;
-  const rows = (n: number | null) => (n === null ? t("projectMove.db.consistency.none") : String(n));
+  const jobs = report.jobs ?? [];
+  if (pitr.length === 0 && consistency.length === 0 && roles.length === 0 && jobs.length === 0) return null;
   return (
     <div data-testid="project-move-db-report">
       {consistency.length > 0 && (
@@ -29,10 +29,13 @@ export function ProjectMoveDbReport({ report }: { report: ProjectMoveReport }) {
                 <li key={`${c.itemRef}:${d.database}`} style={li} data-testid={`project-move-consistency-${c.itemRef}-${d.database}`}>
                   <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <Badge tone={d.state === "ok" ? "ok" : "danger"}>{d.state === "ok" ? "OK" : "!"}</Badge>
-                    <span>{t(`projectMove.db.consistency.${d.state}`, { database: d.database, exact: d.tablesExact, estimated: d.tablesEstimated })}</span>
+                    <span>{t(`projectMove.db.consistency.${d.state}`, { database: d.database, full: d.tablesFull, sampled: d.tablesSampled })}</span>
                   </span>
                   {d.tables.map((x) => (
-                    <span key={x.table} style={dim} className="mono">{t(x.estimated ? "projectMove.db.consistency.rowsEstimated" : "projectMove.db.consistency.rowsExact", { table: x.table, source: rows(x.source), copy: rows(x.copy) })}</span>
+                    <span key={`${x.kind}:${x.table}`} style={dim} className="mono">
+                      {t(`projectMove.db.consistency.diff.${x.kind === "missing" ? (x.copy === null ? "missingNew" : "missingOld") : x.kind}`, { table: x.table, source: x.source ?? "", copy: x.copy ?? "" })}
+                      {x.sampled ? t("projectMove.db.consistency.diff.sampled") : ""}
+                    </span>
                   ))}
                 </li>
               )),
@@ -53,6 +56,21 @@ export function ProjectMoveDbReport({ report }: { report: ProjectMoveReport }) {
                 {r.missing.length > 0 && <span style={dim} className="mono">{t("projectMove.db.roles.missing", { names: r.missing.join(", ") })}</span>}
                 {r.errors > 0 && <span style={dim}>{t("projectMove.db.roles.errors", { errors: r.errors })}</span>}
                 {r.state !== "none" && <span style={dim}>{t("projectMove.db.roles.grants")}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {jobs.length > 0 && (
+        <>
+          <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.db.jobsTitle")}</h4>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {jobs.map((j) => (
+              <li key={j.itemRef} style={li} data-testid={`project-move-jobs-${j.itemRef}`}>
+                <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Badge tone={j.state === "moved" ? "ok" : "warn"}>{j.state === "moved" ? "OK" : "!"}</Badge>
+                  <span>{t(`projectMove.db.jobs.${j.state}`, { name: j.name, reasons: j.reasons.map((r) => t(`projectMove.db.jobs.reason.${r}`)).join(", ") })}</span>
+                </span>
               </li>
             ))}
           </ul>

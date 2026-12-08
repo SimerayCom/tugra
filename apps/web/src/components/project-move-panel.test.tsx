@@ -513,7 +513,7 @@ describe("ProjectMovePanel: a published database port that is taken on the new s
 });
 
 describe("ProjectMovePanel: a database's dump and restore show their bytes", () => {
-  const moving = (progress: { step: "backup" | "restore"; bytes: number; total: number | null }, phase: string) =>
+  const moving = (progress: { step: "backup" | "restore"; bytes: number; total: number | null; scope?: "main_database" }, phase: string) =>
     move({ items: [{ kind: "database", refId: "d1", name: "main-db", childId: "c", phase, tempAddress: null, progress }, { kind: "application", refId: "a1", name: "web", childId: null, phase: "pending", tempAddress: null }] });
 
   it("a dump shows the bytes written so far and never a percentage", async () => {
@@ -523,10 +523,10 @@ describe("ProjectMovePanel: a database's dump and restore show their bytes", () 
     expect(screen.getByTestId("project-move-progress-d1").textContent).not.toContain("%");
   });
 
-  it("a restore shows the bytes of the stored size", async () => {
-    vi.spyOn(api, "projectMoveList").mockResolvedValue([moving({ step: "restore", bytes: 512 * 1024 ** 2, total: 2 * 1024 ** 3 }, "restoring")]);
+  it("a restore shows the bytes of the main object and says the other databases of the cluster follow", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([moving({ step: "restore", bytes: 512 * 1024 ** 2, total: 2 * 1024 ** 3, scope: "main_database" }, "restoring")]);
     show();
-    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("512 MiB of 2.0 GiB loaded");
+    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("Main database: 512 MiB of 2.0 GiB loaded; the cluster's other databases follow");
   });
 
   it("an item without progress shows none", async () => {

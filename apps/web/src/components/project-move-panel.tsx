@@ -84,8 +84,8 @@ function Progress({ move }: { move: ProjectMoveView }) {
                 {i.progress.step === "backup"
                   ? t("projectMove.progress.backup", { bytes: formatBytes(i.progress.bytes) })
                   : i.progress.total !== null
-                    ? t("projectMove.progress.restore", { bytes: formatBytes(i.progress.bytes), total: formatBytes(i.progress.total) })
-                    : t("projectMove.progress.restoreNoTotal", { bytes: formatBytes(i.progress.bytes) })}
+                    ? t(i.progress.scope === "main_database" ? "projectMove.progress.restoreMain" : "projectMove.progress.restore", { bytes: formatBytes(i.progress.bytes), total: formatBytes(i.progress.total) })
+                    : t(i.progress.scope === "main_database" ? "projectMove.progress.restoreMainNoTotal" : "projectMove.progress.restoreNoTotal", { bytes: formatBytes(i.progress.bytes) })}
               </span>
             )}
           </li>
