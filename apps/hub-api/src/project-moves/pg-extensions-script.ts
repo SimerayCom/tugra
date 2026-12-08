@@ -95,12 +95,6 @@ export function judgeExtensions(wanted: ExtEntry[], shipped: Map<string, Shipped
   return { ok: missing.length === 0 && differs.length === 0, missing: [...new Set(missing)], differs: [...new Set(differs)] };
 }
 
-/** The statement that creates one extension where the source had it, at its version (the default schema needs no clause). */
-const createSql = (e: ExtEntry): string =>
-  e.schema === "public" || e.schema === "pg_catalog"
-    ? `create extension if not exists "${e.name}" version '${e.version}'`
-    : `create schema if not exists "${e.schema}"; create extension if not exists "${e.name}" with schema "${e.schema}" version '${e.version}'`;
-
 /**
  * On the COPY (running, empty), before any data is restored: every extension of the whole cluster must be available at exactly the version the
  * source has installed (missing: exit 6 and its name; another default version: exit 9), then the main database gets its own, in their schemas,
@@ -119,7 +113,26 @@ export function createExtensionsLines(copy: DbSpec, wantedAll: ExtEntry[], mainD
       (e) =>
         `printf '%s\\n' "$__have" | grep -qx ${shq(`${e.name} ${e.version}`)} || { if printf '%s\\n' "$__have" | grep -q ${shq(`^${e.name} `)}; then echo "TUGRA_EXT_VERSION ${e.name}" >&2; exit 9; else echo "TUGRA_EXT_MISSING ${e.name}" >&2; exit 6; fi; }`,
     ),
-    ...mainDb.map((e) => `${psql(copy, `${main} -c ${shq(createSql(e))}`)} >/dev/null || { echo "TUGRA_EXT_FAILED ${e.name}" >&2; exit 7; }`),
+    // An extension may need another one (pgrouting needs postgis; a name that sorts first does not come first): each pass creates what it can,
+    // what failed is tried again after the others, and a pass that creates nothing ends it, naming the first one left.
+    ...(mainDb.length === 0
+      ? []
+      : [
+          `__todo="${mainDb.map((e) => `${e.name}|${e.schema}|${e.version}`).join(" ")}"`,
+          `__pass=0`,
+          `while [ -n "$__todo" ] && [ $__pass -lt ${mainDb.length} ]; do`,
+          `  __left=""`,
+          `  for __e in $__todo; do`,
+          `    __n=\${__e%%|*}; __r=\${__e#*|}; __s=\${__r%%|*}; __v=\${__r#*|}`,
+          `    __sql="create extension if not exists \\"$__n\\" version '$__v'"`,
+          `    [ "$__s" = public ] || [ "$__s" = pg_catalog ] || __sql="create schema if not exists \\"$__s\\"; create extension if not exists \\"$__n\\" with schema \\"$__s\\" version '$__v'"`,
+          `    ${psql(copy, `${main} -c "$__sql"`)} >/dev/null 2>&1 || __left="$__left $__e"`,
+          `  done`,
+          `  [ "$__left" = " $__todo" ] || [ "$__left" = "$__todo" ] && break`,
+          `  __todo=\${__left# }; __pass=$((__pass+1))`,
+          `done`,
+          `[ -z "$__todo" ] || { echo "TUGRA_EXT_FAILED \${__todo%%|*}" >&2; exit 7; }`,
+        ]),
     `echo "TUGRA_EXT_READY ${mainDb.length}"`,
   ];
 }

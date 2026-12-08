@@ -9,23 +9,37 @@ const row = (o: Partial<JobRow> = {}): JobRow => ({
 const OFF = { backupEnabled: false, backupCron: null, verifyEnabled: false, verifyCron: null, baseBackupEnabled: false, baseBackupCron: null };
 
 /** Two rows in memory and a BackupsService that writes to them the way the real one does (an `on` schedule sets the columns, `enabled: false` clears the flag). */
-function world(o: { copyRefuses?: Array<"backup" | "verify" | "base">; srcFails?: boolean } = {}) {
+function world(o: { copyRefuses?: Array<"backup" | "verify" | "base">; srcFails?: boolean; queueRefuses?: string[] } = {}) {
   const rows: Record<string, JobRow> = { src: row(), copy: row({ ...OFF }) };
   const calls: string[] = [];
+  /** What is armed in the queue: the repeatable jobs by `family:id`. A schedule that is on arms one, one that is off removes it. */
+  const queue = new Map<string, Array<{ pattern: string | null; every: number | null }>>();
+  for (const [id, r] of Object.entries(rows)) {
+    if (r.backupEnabled) queue.set(`backup:${id}`, [{ pattern: r.backupCron, every: r.backupIntervalHours ? r.backupIntervalHours * 3_600_000 : null }]);
+    if (r.verifyEnabled) queue.set(`verify:${id}`, [{ pattern: r.verifyCron, every: null }]);
+    if (r.baseBackupEnabled) queue.set(`base:${id}`, [{ pattern: r.baseBackupCron, every: null }]);
+  }
   const apply = (id: string, kind: "backup" | "verify" | "base", cfg: Record<string, unknown>) => {
     calls.push(`${kind}:${id}:${cfg.enabled ? "on" : "off"}`);
+    // the row is written first, the queue second (as the real service does): a queue that refuses leaves the row alone
+    const arm = () => {
+      if (cfg.enabled && o.queueRefuses?.includes(`${kind}:${id}`)) throw new Error("the queue is down");
+      if (cfg.enabled) queue.set(`${kind}:${id}`, [{ pattern: (cfg.cron as string | undefined) ?? null, every: cfg.intervalHours ? Number(cfg.intervalHours) * 3_600_000 : null }]);
+      else queue.delete(`${kind}:${id}`);
+    };
     if (id === "copy" && o.copyRefuses?.includes(kind) && cfg.enabled) throw new Error("refused");
     if (id === "src" && o.srcFails && cfg.enabled) throw new Error("refused");
     const r = rows[id];
     if (kind === "backup") Object.assign(r, { backupEnabled: cfg.enabled, ...(cfg.enabled ? { backupCron: cfg.cron ?? null, backupIntervalHours: cfg.intervalHours ?? null, backupRetention: cfg.retention ?? r.backupRetention, backupDestinationId: cfg.destinationId ?? null } : {}) });
     if (kind === "verify") Object.assign(r, { verifyEnabled: cfg.enabled, ...(cfg.enabled ? { verifyCron: cfg.cron ?? null, verifyIntervalHours: cfg.intervalHours ?? null } : {}) });
     if (kind === "base") Object.assign(r, { baseBackupEnabled: cfg.enabled, ...(cfg.enabled ? { baseBackupCron: cfg.cron ?? null, baseBackupIntervalHours: cfg.intervalHours ?? null } : {}) });
+    arm();
   };
   const deps: JobsDeps = {
     prisma: { database: { findUnique: async ({ where }) => (rows[where.id] ? { ...rows[where.id] } : null) } },
-    backups: { setSchedule: async (_u, id, cfg) => apply(id, "backup", cfg), setVerifySchedule: async (_u, id, cfg) => apply(id, "verify", cfg), setBaseBackupSchedule: async (_u, id, cfg) => apply(id, "base", cfg) },
+    backups: { setSchedule: async (_u, id, cfg) => apply(id, "backup", cfg), setVerifySchedule: async (_u, id, cfg) => apply(id, "verify", cfg), setBaseBackupSchedule: async (_u, id, cfg) => apply(id, "base", cfg), repeatablesOf: async (id, family) => queue.get(`${family}:${id}`) ?? [] },
   };
-  return { rows, calls, deps };
+  return { rows, calls, deps, queue };
 }
 
 describe("handOverJobs: the source's jobs go off only once the copy is shown to hold them", () => {
@@ -106,5 +120,62 @@ describe("restoreSourceJobs: both rollbacks put the source's jobs back, and prov
     const w = world();
     delete (w.rows as Record<string, unknown>).src;
     await expect(restoreSourceJobs(w.deps, "u1", "src", snapshotOf(row()))).rejects.toThrow(/gone/);
+  });
+});
+
+describe("the queue, not just the row: a schedule is only a job once it is armed", () => {
+  it("a copy whose row was written but whose job the queue refused does NOT take the source's jobs off (the old check read only the row)", async () => {
+    const w = world({ queueRefuses: ["backup:copy"] });
+    w.rows.copy.baseBackupEnabled = true;
+    w.rows.copy.baseBackupCron = "0 4 * * *";
+    w.queue.set("base:copy", [{ pattern: "0 4 * * *", every: null }]);
+    const r = await handOverJobs(w.deps, "u1", "src", "copy", snapshotOf(w.rows.src));
+    expect(w.rows.copy.backupEnabled).toBe(true); // the row says scheduled
+    expect(r).toEqual({ moved: false, reasons: ["backup_not_set"] });
+    expect(w.queue.get("backup:src")).toBeDefined(); // the source still backs up
+    expect(w.rows.src.backupEnabled).toBe(true);
+  });
+
+  it("a job the queue refused the first time is armed again once, and then the handover goes through", async () => {
+    const w = world();
+    w.rows.copy.baseBackupEnabled = true;
+    w.rows.copy.baseBackupCron = "0 4 * * *";
+    w.queue.set("base:copy", [{ pattern: "0 4 * * *", every: null }]);
+    let first = true;
+    const set = w.deps.backups.setSchedule;
+    w.deps.backups.setSchedule = async (u, id, cfg) => {
+      await set(u, id, cfg);
+      if (first && id === "copy" && cfg.enabled) { first = false; w.queue.delete("backup:copy"); throw new Error("the queue hiccuped"); }
+    };
+    expect(await handOverJobs(w.deps, "u1", "src", "copy", snapshotOf(w.rows.src))).toEqual({ moved: true, reasons: [] });
+    expect(w.queue.get("backup:copy")).toEqual([{ pattern: "0 3 * * *", every: null }]);
+    expect(w.queue.has("backup:src")).toBe(false);
+  });
+
+  it("an armed job that does not carry the row's schedule is not held either", async () => {
+    const w = world({ queueRefuses: ["verify:copy"] });
+    w.rows.copy.baseBackupEnabled = true;
+    w.rows.copy.baseBackupCron = "0 4 * * *";
+    w.queue.set("base:copy", [{ pattern: "0 4 * * *", every: null }]);
+    w.queue.set("verify:copy", [{ pattern: "0 1 * * *", every: null }]); // a leftover with another time
+    expect(await handOverJobs(w.deps, "u1", "src", "copy", snapshotOf(w.rows.src))).toEqual({ moved: false, reasons: ["verify_not_set"] });
+  });
+
+  it("a rollback whose source row already matches still arms the job that is missing from the queue, and fails when it cannot", async () => {
+    const w = world();
+    const snap = snapshotOf(w.rows.src);
+    w.queue.delete("backup:src"); // the row says scheduled, the queue lost it
+    await restoreSourceJobs(w.deps, "u1", "src", snap);
+    expect(w.queue.get("backup:src")).toEqual([{ pattern: "0 3 * * *", every: null }]);
+    const down = world({ queueRefuses: ["backup:src"] });
+    const s2 = snapshotOf(down.rows.src);
+    down.queue.delete("backup:src");
+    await expect(restoreSourceJobs(down.deps, "u1", "src", s2)).rejects.toThrow();
+    // a setter that returns quietly while the queue stays empty is caught by reading the queue
+    const quiet = world();
+    const s3 = snapshotOf(quiet.rows.src);
+    quiet.queue.delete("verify:src");
+    quiet.deps.backups.setVerifySchedule = async () => undefined;
+    await expect(restoreSourceJobs(quiet.deps, "u1", "src", s3)).rejects.toThrow(/verify/);
   });
 });

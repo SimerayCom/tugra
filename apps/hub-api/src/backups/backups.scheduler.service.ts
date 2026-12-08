@@ -267,4 +267,15 @@ export class BackupSchedulerService implements OnApplicationBootstrap {
       }
     }
   }
+
+  /**
+   * The repeatable jobs one database has in the queue RIGHT NOW for one family (what actually fires, not what its row says), or null when the
+   * queues are off (tests). A project move reads it to prove that a schedule it wrote on a row is also armed.
+   */
+  async repeatables(databaseId: string, family: "backup" | "verify" | "base"): Promise<Array<{ pattern: string | null; every: number | null }> | null> {
+    const q = family === "base" ? this.baseQueue : this.queue;
+    if (!q) return null;
+    const reps = await q.getRepeatableJobs();
+    return reps.filter((r) => r.name === `${family}:${databaseId}`).map((r) => ({ pattern: r.pattern ?? null, every: r.every ? Number(r.every) : null }));
+  }
 }

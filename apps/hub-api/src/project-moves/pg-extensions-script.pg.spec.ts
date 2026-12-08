@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DbSpec } from "../databases/database-script";
@@ -59,6 +59,55 @@ describePg("extensions across a copy, against a real Postgres", (lab) => {
     const res = await checkClusterConsistency(deps(), side("good"), side("ok"));
     expect(res.find((x) => x.database === "app")!.state).toBe("ok"); // versions, schemas, the gin index over pg_trgm and the data are all there
   }, 90_000);
+
+  describe("an extension that needs another one (pgrouting needs postgis: the name that sorts first is not the one that has to come first)", () => {
+    /** A psql that refuses to create `citext` unless `pg_trgm` exists (the rule a real prerequisite makes), or never lets `pg_trgm` be created. */
+    const shimDir = (rule: "needs" | "never"): string => {
+      const dir = mkdtempSync(join(tmpdir(), "shim-"));
+      const real = require("node:child_process").spawnSync("bash", ["-c", "command -v psql"], { encoding: "utf8", env: lab().env }).stdout.trim();
+      const body =
+        rule === "needs"
+          ? `case "$*" in *'create extension if not exists "citext"'*) have=$(${real} -X -q -At -h "$PGHOST" -p "$PGPORT" -U tugra -d app -c "select count(*) from pg_extension where extname = 'pg_trgm'"); [ "$have" = 1 ] || { echo 'ERROR: required extension "pg_trgm" is not installed' >&2; exit 1; };; esac`
+          : `case "$*" in *'create extension if not exists "pg_trgm"'*) echo 'ERROR: boom' >&2; exit 1;; esac`;
+      writeFileSync(join(dir, "psql"), `#!/bin/bash\n${body}\nexec ${real} "$@"\n`);
+      chmodSync(join(dir, "psql"), 0o755);
+      return dir;
+    };
+    const wantedBoth = (c: string) => {
+      const v = (n: string) => lab().sql(c, "app", `select default_version from pg_available_extensions where name = '${n}'`).trim();
+      return [
+        { name: "citext", version: v("citext"), schema: "public" },
+        { name: "pg_trgm", version: v("pg_trgm"), schema: "public" },
+      ];
+    };
+
+    it("is created after what it needs, in a later pass", () => {
+      lab().start("tugra_db_ord");
+      const dir = shimDir("needs");
+      try {
+        const w = wantedBoth("tugra_db_ord");
+        const r = lab().bash(`export PATH='${dir}':$PATH\n${createExtensionsLines(spec("ord"), w, w).join("\n")}`);
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain("TUGRA_EXT_READY 2");
+        expect(lab().sql("tugra_db_ord", "app", "select extname from pg_extension where extname in ('citext', 'pg_trgm') order by 1").trim().split("\n")).toEqual(["citext", "pg_trgm"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("one that can never be created ends it with exit 7 and its name, after a bounded number of passes", () => {
+      lab().start("tugra_db_ord2");
+      const dir = shimDir("never");
+      try {
+        const w = wantedBoth("tugra_db_ord2");
+        const r = lab().bash(`export PATH='${dir}':$PATH\n${createExtensionsLines(spec("ord2"), w, w).join("\n")}`);
+        expect(r.status).toBe(7);
+        expect(r.stdout).toContain("TUGRA_EXT_FAILED pg_trgm");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
 
   it("running it again changes nothing", async () => {
     const wanted = wantedExtensions(await read("tugra_db_good"));
