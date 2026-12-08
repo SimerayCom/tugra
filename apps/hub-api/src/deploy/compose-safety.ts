@@ -168,13 +168,19 @@ function hasInterpolation(s: string): boolean {
 /** Service `env_file` of a PASTED compose: string, list of strings or `{path}` entries. A relative path stays in
  *  the Tugra compose dir (it holds this app's own `.env`); an absolute host path must not be a sensitive one, a
  *  `..` traversal or an interpolation (which could point anywhere at deploy time). */
-function checkEnvFile(v: unknown): void {
+function checkEnvFile(v: unknown, dataRoot?: string | null): void {
   for (const e of toArray(v)) {
     const path = typeof e === "string" ? e : e && typeof e === "object" ? (e as { path?: unknown }).path : null;
     if (typeof path !== "string") continue;
     if (hasInterpolation(path)) violate("env_file path uses variable interpolation");
     const p = posix.normalize(path.trim().replace(/\/{2,}/g, "/"));
     if (p.startsWith("..") || p.includes("/../")) violate(`env_file outside the compose directory (${path})`);
+    // Deploy time: an env file is read by Compose on the agent, so it follows the bind rule: inside the app's own folder only
+    // (that folder lives under /etc/tugra, which the sensitive-path rule below would otherwise refuse).
+    if (dataRoot && posix.isAbsolute(p)) {
+      if (!isUnderRoot(p, dataRoot)) violate(`env_file outside the app's data folder (${path})`);
+      continue;
+    }
     if (posix.isAbsolute(p) && isSensitivePath(p)) violate(`env_file from sensitive host path ${path}`);
   }
 }
@@ -458,7 +464,7 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
     }
     // `label_file` / `env_file` read a host file the label/volume gates never see (a rendered git stack inlines both).
     if (svc.label_file != null) violate("label_file (labels read from a host file)");
-    checkEnvFile(svc.env_file);
+    checkEnvFile(svc.env_file, opts.dataRoot);
   }
   if (typeof svc.container_name === "string" && RESERVED_CONTAINER_NAME.test(svc.container_name)) {
     violate(`container_name "${svc.container_name}" (the tugra-/tugra_ prefix is reserved for Tugra-managed containers)`);

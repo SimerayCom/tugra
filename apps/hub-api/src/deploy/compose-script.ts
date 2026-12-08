@@ -24,6 +24,7 @@ import {
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { networkGrantSteps } from "./network-grant-script";
+import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
 import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
@@ -446,6 +447,9 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     `chmod 600 ${envPath}`,
   );
   lines.push(...mlPrelude(plan.shell));
+  // The agent re-checks, where the files are, every bind source and env file under the app's data folder: no symbolic link
+  // on the way, and the real path stays inside the folder (the hub's own check is lexical and cannot see a symlink).
+  lines.push(...bindGuardSteps(dir, guardPathsOf(composeText, dir)));
   // Private registry: log in (isolated config) before pulling, log out after.
   lines.push(...registryLoginPrelude(app.registryAuth));
   const envArg = `--env-file ${envPath} `;
