@@ -13,6 +13,7 @@ const facts = (over: Partial<ReportFacts> = {}): ReportFacts => ({
   warnings: [],
   ...over,
 });
+const failingChecks = (r: ReturnType<typeof buildReport>) => r.checks.filter((c) => !c.ok).map((c) => `${c.code}:${c.name}`);
 const failing = (f: ReportFacts) => buildReport(f).checks.filter((c) => !c.ok).map((c) => `${c.code}:${c.name}`);
 
 describe("buildReport", () => {
@@ -69,5 +70,18 @@ describe("buildReport", () => {
     ]);
     // recovery that is not on does not fail the move: the data is there
     expect(reportOk(r)).toBe(true);
+  });
+
+  it("a Postgres copy that was compared has a db_consistent check and its comparison in the report", () => {
+    const ok = [{ database: "app", state: "ok" as const, tablesExact: 2, tablesEstimated: 0, tables: [] }];
+    const r = buildReport(facts({ dbs: [db({ post: { consistency: ok } })] }));
+    expect(r.checks).toContainEqual({ code: "db_consistent", itemRef: "d1", name: "main", ok: true });
+    expect(r.consistency).toEqual([{ itemRef: "d1", name: "main", databases: ok }]);
+    // a database that was not compared (another engine) has neither
+    expect(buildReport(facts()).checks.some((c) => c.code === "db_consistent")).toBe(false);
+    expect(buildReport(facts()).consistency).toBeUndefined();
+    // a database that does not match fails the report
+    const bad = buildReport(facts({ dbs: [db({ post: { consistency: [{ ...ok[0], state: "rows_differ" as const }] } })] }));
+    expect(failingChecks(bad)).toEqual(["db_consistent:main"]);
   });
 });

@@ -774,6 +774,7 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_copy_failed",
   "db_backup_failed",
   "db_restore_failed",
+  "db_consistency_failed",
   "db_volume_failed",
   "image_carry_failed",
   "prebuild_failed",
@@ -804,7 +805,7 @@ export interface ProjectMoveItemView {
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
-export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept"] as const;
+export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "db_consistent"] as const;
 export type ProjectMoveCheckCode = (typeof PROJECT_MOVE_CHECK_CODES)[number];
 export interface ProjectMoveCheck {
   code: ProjectMoveCheckCode;
@@ -841,10 +842,40 @@ export interface ProjectMovePitrResult {
   detail?: string;
 }
 
+/** One table whose rows differ between a database and its copy. `estimated`: both counts are planner estimates (a table above the size threshold). */
+export interface ProjectMoveTableDiff {
+  table: string;
+  source: number | null;
+  copy: number | null;
+  estimated: boolean;
+}
+
+/**
+ * The comparison of ONE database of a cluster with its copy, read after the restore and before anything is cut over. `state`: `ok`;
+ * `missing` (the copy lacks the database); `schema_differs` (the catalogs' hash differs: a column, constraint, index, view, routine, trigger,
+ * enum, sequence, policy or extension is not the same); `rows_differ` (a table's rows differ, named in `tables`; `tables` is empty when
+ * there were too many tables to name each one). Tables below the size threshold are counted exactly; above it they are estimates and say so.
+ */
+export interface ProjectMoveConsistencyDb {
+  database: string;
+  state: "ok" | "missing" | "schema_differs" | "rows_differ";
+  tablesExact: number;
+  tablesEstimated: number;
+  tables: ProjectMoveTableDiff[];
+}
+
+export interface ProjectMoveConsistency {
+  itemRef: string;
+  name: string;
+  databases: ProjectMoveConsistencyDb[];
+}
+
 export interface ProjectMoveReport {
   checks: ProjectMoveCheck[];
   dns: ProjectMoveDnsStep[];
   warnings: string[];
+  /** Per Postgres database moved by a copy: every database of the cluster, compared with its source. */
+  consistency?: ProjectMoveConsistency[];
   /** One entry per Postgres database that had point-in-time recovery on the source. */
   pitr?: ProjectMovePitrResult[];
 }

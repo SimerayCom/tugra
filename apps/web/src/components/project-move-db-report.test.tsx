@@ -42,4 +42,30 @@ describe("ProjectMoveDbReport: point-in-time recovery", () => {
     show({});
     expect(screen.queryByTestId("project-move-db-report")).toBeNull();
   });
+
+  it("shows each database's data check: ok with the counts, and a mismatch with the tables and their counts, estimated ones labelled", () => {
+    show({
+      consistency: [
+        {
+          itemRef: "d1",
+          name: "main-db",
+          databases: [
+            { database: "app", state: "ok", tablesExact: 12, tablesEstimated: 2, tables: [] },
+            { database: "sidecar", state: "rows_differ", tablesExact: 3, tablesEstimated: 1, tables: [{ table: "public.orders", source: 120, copy: 119, estimated: false }, { table: "public.events", source: 9000000, copy: null, estimated: true }] },
+          ],
+        },
+      ],
+    });
+    expect(screen.getByTestId("project-move-consistency-d1-app").textContent).toContain("the schema and every table match (12 tables counted exactly, 2 large tables compared by estimate)");
+    const bad = screen.getByTestId("project-move-consistency-d1-sidecar").textContent!;
+    expect(bad).toContain("sidecar: the rows differ.");
+    expect(bad).toContain("public.orders: 120 rows on the old, 119 on the new");
+    expect(bad).toContain("public.events: about 9000000 rows on the old, about none on the new (estimated: the table is large)");
+  });
+
+  it("a missing database and a schema difference are said in words", () => {
+    show({ consistency: [{ itemRef: "d1", name: "x", databases: [{ database: "a", state: "missing", tablesExact: 0, tablesEstimated: 0, tables: [] }, { database: "b", state: "schema_differs", tablesExact: 1, tablesEstimated: 0, tables: [] }] }] });
+    expect(screen.getByTestId("project-move-consistency-d1-a").textContent).toContain("not on the new server");
+    expect(screen.getByTestId("project-move-consistency-d1-b").textContent).toContain("the schema differs");
+  });
 });

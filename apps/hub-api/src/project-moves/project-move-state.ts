@@ -1,4 +1,4 @@
-import type { ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveConsistencyDb, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
 
 /**
@@ -45,6 +45,8 @@ export interface DbPost {
   appsStepsDone?: boolean;
   /** The source had point-in-time recovery on: its fate on the copy. */
   pitr?: DbPostPitr;
+  /** The copy's databases compared with the source's (every database of the cluster); set only when they all matched. */
+  consistency?: ProjectMoveConsistencyDb[];
 }
 
 /**

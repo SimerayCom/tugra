@@ -100,7 +100,8 @@
     "image_carry_failed": "An image that exists only on the old server could not be copied to the new one. Nothing was changed there.",
     "prebuild_failed": "An app's image could not be built for the commit it runs. Nothing was stopped: every app still runs on the old server. The move's details say which app and why (for example, the build ran out of memory).",
     "rolled_back_by_owner": "You undid this move. The apps are back on the old server.",
-    "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed."
+    "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed.",
+    "db_consistency_failed": "The new database does not hold what the old one holds (or could not be read), so the move stopped before anything was switched. The old server is untouched. The report says what differs."
   },
   "check": {
     "app_running": "The app is running on the new server",
@@ -108,7 +109,8 @@
     "db_restored": "The data was restored",
     "db_relinked": "The apps are linked to the new database",
     "source_stopped": "The old database is stopped",
-    "safety_copy_kept": "The old copy is kept as a safety copy"
+    "safety_copy_kept": "The old copy is kept as a safety copy",
+    "db_consistent": "The new database holds what the old one held"
   },
   "report": {
     "title": "Report",
@@ -159,6 +161,16 @@
         "no_destination": "The database had no backup storage. Choose one on its Backups page, then press Enable PITR under Point-in-time recovery.",
         "enable_failed": "Turning it on failed: {detail}. Open the database, go to Point-in-time recovery and press Enable PITR to try again."
       }
+    },
+    "consistencyTitle": "Data check",
+    "consistency": {
+      "ok": "{database}: the schema and every table match ({exact} tables counted exactly, {estimated} large tables compared by estimate).",
+      "missing": "{database}: this database is not on the new server.",
+      "schema_differs": "{database}: the schema differs (columns, indexes, constraints, views, routines or extensions).",
+      "rows_differ": "{database}: the rows differ.",
+      "rowsExact": "{table}: {source} rows on the old, {copy} on the new",
+      "rowsEstimated": "{table}: about {source} rows on the old, about {copy} on the new (estimated: the table is large)",
+      "none": "none"
     }
   }
 }

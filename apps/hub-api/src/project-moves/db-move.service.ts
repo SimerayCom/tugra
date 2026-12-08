@@ -1,10 +1,13 @@
 import { Injectable } from "@nestjs/common";
+import type { ProjectMoveConsistencyDb } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { BackupsService } from "../backups/backups.service";
 import { PitrService } from "../backups/pitr.service";
+import { checkClusterConsistency, DbMoveFailure } from "./db-consistency-run";
+import { consistencyOk, describeConsistency, toConsistency } from "./db-consistency";
 import { anchorPitrOnCopy, enablePitrOnCopy, type PitrCtx, type PitrDeps } from "./db-pitr-reenable";
 import type { StoredDb } from "./project-move-state";
 
@@ -45,13 +48,32 @@ export class DbMoveService {
     };
   }
 
-  /** Right after the data is restored, before any app is connected. Mutates `st`; the caller saves the plan. */
+  /**
+   * Right after the data is restored, before any app is connected. Mutates `st`; the caller saves the plan. A Postgres copy is first compared
+   * with its source (every database of the cluster: schema and rows); a difference throws {@link DbMoveFailure}, which stops the move while
+   * everything is still on the source.
+   */
   async afterRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
     const post = (st.post ??= {});
     if (post.restoreStepsDone) return;
+    if (!post.consistency) post.consistency = await this.compare(ctx);
     const pitr = await enablePitrOnCopy(this.pitrDeps(), ctx);
     if (pitr) post.pitr = pitr;
     post.restoreStepsDone = true;
+  }
+
+  /** Source and copy read and compared; a mismatch is a failure carrying the comparison. Other engines have nothing to compare here. */
+  private async compare(ctx: DbMoveCtx): Promise<ProjectMoveConsistencyDb[] | undefined> {
+    const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
+    if (!src || !copy || src.engine !== "POSTGRES") return undefined;
+    const dbs = await checkClusterConsistency(
+      { agentWs: this.agentWs },
+      { serverId: ctx.sourceServerId, spec: this.runner.toSpec(src) },
+      { serverId: ctx.targetServerId, spec: this.runner.toSpec(copy) },
+    );
+    await this.audit.log({ actor: ctx.actor, action: "project.move.consistency", target: ctx.copyId, meta: { moveId: ctx.moveId, ok: consistencyOk(dbs), databases: dbs.length } }).catch(() => undefined);
+    if (!consistencyOk(dbs)) throw new DbMoveFailure("db_consistency_failed", describeConsistency(dbs), toConsistency(ctx.srcId, ctx.name, dbs));
+    return dbs;
   }
 
   /** After the apps are on the target (no app waits for a base backup). Mutates `st`; the caller saves the plan. */

@@ -1,4 +1,4 @@
-import type { ProjectMoveCheck, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveReport } from "@tugra/shared";
 import type { DbPost } from "./project-move-state";
 
 /**
@@ -51,6 +51,8 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
     add("db_running", d.sourceId, d.name, d.target?.serverId === f.targetServerId && up);
     if (!d.configOnly) {
       add("db_restored", d.sourceId, d.name, d.restoreOk);
+      // a Postgres copy was compared with its source after the restore (a mismatch stopped the move before this report was built)
+      if (d.post?.consistency) add("db_consistent", d.sourceId, d.name, d.post.consistency.every((c) => c.state === "ok"));
       add("db_relinked", d.sourceId, d.name, d.relinked);
       add("source_stopped", d.sourceId, d.name, d.source?.status === "STOPPED");
       if (f.retainDays > 0) add("safety_copy_kept", d.sourceId, d.name, d.setAside && d.source !== null);
@@ -71,7 +73,8 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
     const p = d.post?.pitr;
     return p ? [{ itemRef: d.sourceId, name: d.name, state: p.state, baseBackup: p.baseBackup ?? "skipped", baseSchedule: p.baseSchedule ?? "none", ...(p.reason ? { reason: p.reason } : {}), ...(p.detail ? { detail: p.detail } : {}) }] : [];
   });
-  return { checks, dns, warnings: f.warnings, ...(pitr.length ? { pitr } : {}) };
+  const consistency: ProjectMoveConsistency[] = f.dbs.flatMap((d) => (d.post?.consistency ? [{ itemRef: d.sourceId, name: d.name, databases: d.post.consistency }] : []));
+  return { checks, dns, warnings: f.warnings, ...(pitr.length ? { pitr } : {}), ...(consistency.length ? { consistency } : {}) };
 }
 
 export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok);

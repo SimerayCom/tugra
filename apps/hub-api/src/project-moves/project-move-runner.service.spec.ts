@@ -6,6 +6,8 @@ import { parsePlan, type StoredPlan } from "./project-move-state";
 import { DbMoveService } from "./db-move.service";
 
 const CANARY = "pw-canary-7c1e";
+/** What the inspect script prints for a cluster with one small database. */
+const ALIKE = "TUGRA_DB app tables=1 schema=aaaa exact=1 exactsum=bbbb est=0\nTUGRA_EXT app plpgsql 1.0\n";
 type Row = Record<string, unknown>;
 
 interface World {
@@ -49,7 +51,7 @@ interface Opts {
   /** The source database's backup settings. */
   dbBackups?: Row;
   /** Run the runner with the database extras (point-in-time recovery on the copy), and how those steps behave. */
-  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean };
+  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean; /** What the inspect script prints on a server (default: both sides alike); detail = the second pass. */ inspect?: (serverId: string, detail: boolean) => { exitCode?: number; output: string } };
 }
 
 function make(o: Opts = {}) {
@@ -118,7 +120,14 @@ function make(o: Opts = {}) {
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
-    sendCommand: jest.fn(async () => ({ exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" })),
+    sendCommand: jest.fn(async (serverId: string, cmd: string) => {
+      if (cmd.includes("TUGRA_DB")) {
+        w.calls.push(`inspect:${serverId}${cmd.includes("TUGRA_ROW") ? ":detail" : ""}`);
+        const r: { exitCode?: number; output: string } = (o.extras?.inspect ?? (() => ({ output: ALIKE })))(serverId, cmd.includes("TUGRA_ROW"));
+        return { exitCode: r.exitCode ?? 0, output: r.output };
+      }
+      return { exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" };
+    }),
     isCapabilityGranted: jest.fn(async () => !o.extras?.noCapability),
   };
   const apps = {
@@ -150,7 +159,7 @@ function make(o: Opts = {}) {
     clone: jest.fn(async (_u: string, id: string, i: { name: string }) => {
       w.calls.push(`db.clone:${id}`);
       const nid = "d1copy";
-      w.dbs.set(nid, { id: nid, name: i.name, status: "NEW", serverId: w.dbs.get(id)!.serverId, image: w.dbs.get(id)!.image });
+      w.dbs.set(nid, { id: nid, name: i.name, status: "NEW", serverId: w.dbs.get(id)!.serverId, image: w.dbs.get(id)!.image, engine: w.dbs.get(id)!.engine });
       return { id: nid };
     }),
     moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; }),
@@ -197,7 +206,7 @@ function make(o: Opts = {}) {
       Object.assign(w.dbs.get(id)!, { pitrEnabled: true, pitrEnabledAt: new Date() });
     }),
   };
-  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: () => ({ credentials: { password: CANARY } }) } as never) : undefined;
+  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }) } as never) : undefined;
   const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
   svc.pollMs = 0;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr };
@@ -914,5 +923,64 @@ describe("ProjectMoveRunnerService: point-in-time recovery follows a Postgres co
     await svc.run("pm1");
     expect(pitr.enable).toHaveBeenCalledTimes(1);
     expect(w.calls.filter((c) => c.startsWith("basebackup:")).length).toBe(1);
+  });
+});
+
+describe("ProjectMoveRunnerService: the copy is compared with its source before anything is cut over", () => {
+  const pg = { engine: "POSTGRES" };
+  const out = (db: string, exact: string, schema = "aaaa", extra = "") => `TUGRA_DB ${db} tables=1 schema=${schema} exact=1 exactsum=${exact} est=0\n${extra}`;
+
+  it("a matching copy passes: the comparison sits in the report as a green check, per database, and the move continues", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    // the comparison happens after the restore and before the first app is touched
+    expect(inOrder(w, "restore:d1->d1copy", "inspect:s1", "link.remove:a1:l1", "appmove.start:a1")).toBe(true);
+    expect(w.calls.filter((c) => c.startsWith("inspect:"))).toEqual(["inspect:s1", "inspect:s2"]);
+    const r = planOf(w).report!;
+    expect(r.checks).toContainEqual({ code: "db_consistent", itemRef: "d1", name: "main", ok: true });
+    expect(r.consistency).toEqual([{ itemRef: "d1", name: "main", databases: [{ database: "app", state: "ok", tablesExact: 1, tablesEstimated: 0, tables: [] }] }]);
+  });
+
+  it("a copy with different rows stops the move BEFORE any app moves: the move rolls back, the source stays authoritative, the words say which table", async () => {
+    const detail = (serverId: string) => out("app", serverId === "s1" ? "sum-a" : "sum-b", "aaaa", `TUGRA_ROW app public.orders ${serverId === "s1" ? 120 : 119}\n`);
+    const { svc, w } = make({ dbBackups: pg, extras: { inspect: (serverId, d) => (d ? { output: detail(serverId) } : { output: out("app", serverId === "s1" ? "sum-a" : "sum-b") }) } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_consistency_failed");
+    expect(w.calls.some((c) => c.startsWith("appmove.start") || c.startsWith("link.remove"))).toBe(false);
+    expect(w.dbs.has("d1copy")).toBe(false); // the copy was removed, the source untouched
+    expect(w.dbs.get("d1")).toMatchObject({ status: "RUNNING" });
+    const plan = planOf(w);
+    expect(plan.failureInfo).toEqual({ app: "main", detail: expect.stringContaining("public.orders 120 vs 119") });
+    // the report of the move that stopped carries what differed
+    expect(plan.report?.checks).toEqual([{ code: "db_consistent", itemRef: "d1", name: "main", ok: false }]);
+    expect(plan.report?.consistency?.[0].databases[0]).toMatchObject({ database: "app", state: "rows_differ", tables: [{ table: "public.orders", source: 120, copy: 119, estimated: false }] });
+  });
+
+  it("a different schema stops the move too", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { inspect: (serverId) => ({ output: out("app", "same", serverId === "s1" ? "schema-1" : "schema-2") }) } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(planOf(w).failureInfo?.detail).toContain("the schema differs");
+  });
+
+  it("a cluster that cannot be read stops the move with the reason (never a silent pass)", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { inspect: (serverId) => (serverId === "s2" ? { exitCode: 3, output: `TUGRA_UNREADABLE: app could not be read pw ${CANARY}` } : { output: ALIKE }) } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_consistency_failed");
+    expect(planOf(w).failureInfo?.detail).toContain("could not be read");
+    expect(JSON.stringify(planOf(w))).not.toContain(CANARY);
+  });
+
+  it("point-in-time recovery is switched on only after the comparison passed", async () => {
+    const withPitr = { engine: "POSTGRES", pitrEnabled: true, pitrEnabledAt: new Date(), backupDestinationId: "dest1" };
+    const ok = make({ dbBackups: withPitr, extras: {} });
+    await ok.svc.run("pm1");
+    expect(inOrder(ok.w, "inspect:s2", "pitr.enable:d1copy")).toBe(true);
+    const bad = make({ dbBackups: withPitr, extras: { inspect: (serverId) => ({ output: out("app", serverId === "s1" ? "a" : "b") }) } });
+    await bad.svc.run("pm1");
+    expect(bad.w.calls.some((c) => c.startsWith("pitr.enable"))).toBe(false);
   });
 });

@@ -21,6 +21,7 @@ import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-
 import { dbExtraVolumeName } from "../databases/database-script";
 import { ImageCarryError, ImageCarryService, imageIdx, localImageRefsIn } from "../image-carry/image-carry.service";
 import { DbMoveService, type DbMoveCtx } from "./db-move.service";
+import { DbMoveFailure } from "./db-consistency-run";
 
 /** A step that failed for a reason the owner can read: the code is one of PROJECT_MOVE_FAILURE_CODES, never a message. */
 export class StepError extends Error {
@@ -327,7 +328,16 @@ export class ProjectMoveRunnerService {
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!this.dbx || !st || st.configOnly || st.stage !== "restored" || !st.targetDbId) continue;
-      await this.dbx.afterRestore(dbCtx(it, st), st);
+      try {
+        await this.dbx.afterRestore(dbCtx(it, st), st);
+      } catch (e) {
+        if (!(e instanceof DbMoveFailure)) throw e;
+        // the copy does not hold what the source holds (or could not be read): the move stops here, everything still on the source, and says what differs
+        plan.failureInfo = { app: it.name, detail: e.detail };
+        if (e.consistency) plan.report = { checks: [{ code: "db_consistent", itemRef: it.refId, name: it.name, ok: false }], dns: [], warnings: plan.warnings, consistency: [e.consistency] };
+        await save();
+        throw new StepError(e.code);
+      }
       await save();
     }
 
