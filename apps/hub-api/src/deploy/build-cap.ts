@@ -18,9 +18,11 @@ import { onHostNamespaces } from "../common/host-exec";
  * BuildKit puts the steps at `/sys/fs/cgroup/<parent>/buildkit` literally. A dash-free name gives both the same directory (checked on
  * Docker 29 / cgroup v2 / systemd driver, as is the per-build child and its `memory.peak`).
  *
- *  - Out of memory: when the build FAILED, the build cgroup's `memory.events` is read (`oom_kill` / `oom`): a build the kernel killed for
- *    memory says so in the deploy log (with the cap and the peak) and prints `TUGRA_FAILURE=build_oom`, which the hub keeps on the
- *    deployment as `failureReason`. The exit code of the build is passed on untouched.
+ *  - Out of memory: when the build FAILED, the build's own cgroup `memory.events` is read. `oom_kill` above zero (the kernel killed a step
+ *    of THIS build) says so in the deploy log (this build's peak, the shared build limit of the host) and prints
+ *    `TUGRA_FAILURE=build_oom:<nonce>`, which the hub keeps on the deployment as `failureReason`; `oom` alone (the limit was hit, no
+ *    kill recorded here) only says "hit its memory limit". The marker carries a per-deploy nonce the build cannot know, so build
+ *    output cannot forge it. The exit code of the build is passed on untouched, and the diagnostic never stops the cleanup or the exit.
  *
  * Fail-open for the cap and the measure: on a box where they cannot be set (cgroup v1, the cgroupfs driver, no systemd, the helper cannot
  * enter the host) the build runs as before and the log says why. The disk check stops a build only when it really read the free space.
@@ -37,6 +39,8 @@ export const DEFAULT_BUILD_DISK_BYTES = 5 * 1024 ** 3;
 /** The log line of a build the kernel killed for memory (the numbers, when known, go between the two halves). */
 const OOM_LOG_LEAD = "TUGRA: the build ran out of memory";
 const OOM_LOG_TAIL = "; move the build to a build server or free memory";
+/** The log line of a build that hit its memory limit with no kill recorded for it. */
+const LIMIT_LOG_LEAD = "TUGRA: the build hit its memory limit";
 /** Why a deploy failed, as the deploy log says it with `TUGRA_FAILURE=<reason>`; anything else in a log is ignored. */
 export const FAILURE_REASONS = ["build_oom"] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
@@ -44,10 +48,18 @@ export type FailureReason = (typeof FAILURE_REASONS)[number];
 /** A per-build cgroup left behind (a failed or killed build) is removed once it is this old and idle. */
 const STALE_CG_MIN = 360;
 
-/** The per-build cgroup name: `b` + the build's version, letters and digits only (a cuid, `carry-<id>`, a move's version). */
-export function buildCgroupName(version: string): string {
-  const v = version.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 48);
-  return `b${v || "x"}`;
+/** A per-deploy marker nonce / uniqueness suffix: lower-case hex, 16 to 64 characters. */
+const NONCE_RE = /^[0-9a-f]{16,64}$/;
+export const isMarkNonce = (n: unknown): n is string => typeof n === "string" && NONCE_RE.test(n);
+
+/**
+ * The per-build cgroup name: `b` + the build's version, letters and digits only (a cuid, `carry-<id>`, a move's version), then `uniq`
+ * (12 hex of the invocation's own nonce) when given, so two builds that share a version (every early build is `prebuild`) never share a cgroup.
+ */
+export function buildCgroupName(version: string, uniq?: string): string {
+  const suffix = isMarkNonce(uniq) ? uniq.slice(0, 12) : "";
+  const v = version.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, suffix ? 34 : 48);
+  return `b${v || "x"}${suffix}`;
 }
 
 /** What the host runs before a build: print the free space of Docker's data root, then cap the slice. Markers only, never a value. */
@@ -104,30 +116,39 @@ const helperB64 = (script: string): string => Buffer.from(onHostNamespaces(scrip
 
 /**
  * `tugra_build_failed`, defined before the build and called by {@link buildFailedTail} when `docker build` exits non-zero: with no
- * cap on this box it does nothing; with one it reads the build cgroup's memory counters through the host helper and, when the kernel
- * killed the build for memory (`oom_kill` or `oom` above zero), says so in the log and prints `TUGRA_FAILURE=build_oom`.
+ * cap on this box it does nothing; with one it reads THIS build's cgroup counters through the host helper.
+ *  - `oom_kill` above zero: the kernel killed a step of this build. The log says it ran out of memory (this build's peak, the SHARED build
+ *    limit of the host: other builds can move it) and `TUGRA_FAILURE=build_oom:<nonce>` is printed (only with a nonce).
+ *  - `oom` above zero without a kill: the limit was hit, nothing says a step was killed. The log says only that; no reason is recorded.
+ * Every command in it is best-effort: it always returns 0 and never touches the build's exit code.
  */
-function buildFailedFunction(cg: string): string[] {
+function buildFailedFunction(cg: string, nonce?: string): string[] {
   const helper = helperB64(buildMemoryHostScript(cg));
   return [
     "tugra_build_failed() {",
     `  [ -n "$TUGRA_CGP" ] || return 0`,
     `  TUGRA_MEM=$(printf %s '${helper}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_BUILD_MEM //p' | head -n 1) || true`,
     `  tugra_mf() { printf %s "$TUGRA_MEM" | sed -n "s/.*$1=\\([0-9]*\\).*/\\1/p" | head -n 1; }`,
-    `  TUGRA_OK=$(tugra_mf oom_kill); TUGRA_OO=$(tugra_mf oom); TUGRA_MX=$(tugra_mf max); TUGRA_PK=$(tugra_mf peak)`,
-    `  if [ "\${TUGRA_OK:-0}" -gt 0 ] || [ "\${TUGRA_OO:-0}" -gt 0 ]; then`,
-    `    TUGRA_D=""; [ -z "$TUGRA_MX" ] || TUGRA_D="limit $((TUGRA_MX / 1048576)) MiB"; [ -z "$TUGRA_PK" ] || TUGRA_D="\${TUGRA_D:+$TUGRA_D, }peak $((TUGRA_PK / 1048576)) MiB"`,
+    `  TUGRA_OK=$(tugra_mf oom_kill) || true; TUGRA_OO=$(tugra_mf oom) || true; TUGRA_MX=$(tugra_mf max) || true; TUGRA_PK=$(tugra_mf peak) || true`,
+    `  TUGRA_D=""; [ -z "$TUGRA_PK" ] || TUGRA_D="peak $((TUGRA_PK / 1048576)) MiB"; [ -z "$TUGRA_MX" ] || TUGRA_D="\${TUGRA_D:+$TUGRA_D, }shared build limit $((TUGRA_MX / 1048576)) MiB"`,
+    `  if [ "\${TUGRA_OK:-0}" -gt 0 ]; then`,
     `    echo "${OOM_LOG_LEAD}\${TUGRA_D:+ ($TUGRA_D)}${OOM_LOG_TAIL}"`,
-    `    echo "TUGRA_FAILURE=build_oom"`,
+    ...(isMarkNonce(nonce) ? [`    echo "TUGRA_FAILURE=build_oom:${nonce}"`] : []),
+    `  elif [ "\${TUGRA_OO:-0}" -gt 0 ]; then`,
+    `    echo "${LIMIT_LOG_LEAD}\${TUGRA_D:+ ($TUGRA_D)}${OOM_LOG_TAIL}"`,
     "  fi",
     "  return 0",
     "}",
   ];
 }
 
-/** Appended to the `docker build` line, with the build's own cleanup (a shell command list, or none): the deploy's exit code stays the build's exit code. */
+/**
+ * Appended to the `docker build` line, with the build's own cleanup (a shell command list, or none). The build's exit status is saved
+ * first, the cleanup runs BEFORE the diagnostic (a stalled helper never delays it), both are best-effort (`|| true`: under `set -e` a
+ * failing `rm` or helper must not replace the status), and the deploy always exits with the saved build status.
+ */
 export function buildFailedTail(cleanup = ""): string {
-  return ` || { rc=$?; tugra_build_failed; ${cleanup ? `${cleanup}; ` : ""}exit $rc; }`;
+  return ` || { rc=$?; ${cleanup ? `{ ${cleanup}; } || true; ` : ""}tugra_build_failed || true; exit $rc; }`;
 }
 
 /**
@@ -135,9 +156,9 @@ export function buildFailedTail(cleanup = ""): string {
  * when it stays short), and set `$TUGRA_CGP` to the `--cgroup-parent` flag (with a trailing space) or to "". The host helper travels
  * base64 (piped to bash), so none of its text (its own `docker run`, `docker rm -f`, labels) shows up as a line of the deploy script.
  */
-export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT_BUILD_DISK_BYTES): string[] {
+export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT_BUILD_DISK_BYTES, nonce?: string, uniq: string | undefined = nonce): string[] {
   const need = Math.max(1, Math.round(diskNeedBytes));
-  const cg = buildCgroupName(version);
+  const cg = buildCgroupName(version, uniq);
   const guard = `printf %s '${helperB64(buildGuardHostScript())}' | base64 -d | bash 2>&1`;
   const disk = `printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_DISK avail=\\([0-9]*\\).*/\\1/p' | head -n 1`;
   const gib = (v: string) => `$(tugra_gb ${v})`;
@@ -147,13 +168,13 @@ export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT
     `TUGRA_DA=$(${disk})`,
     `if [ -n "$TUGRA_DA" ] && [ "$TUGRA_DA" -lt ${need} ]; then echo "TUGRA: low disk: ${gib('"$TUGRA_DA"')} GB free, the build needs ~${gib(String(need))} GB; removing the unused build cache and untagged images (no volumes, no containers, no tagged images)"; docker builder prune -af >/dev/null 2>&1 || true; docker image prune -f >/dev/null 2>&1 || true; TUGRA_BC=$(${guard}) || true; TUGRA_DA=$(${disk}); if [ -n "$TUGRA_DA" ] && [ "$TUGRA_DA" -lt ${need} ]; then echo "TUGRA: not enough disk space to build: needs ~${gib(String(need))} GB, ${gib('"$TUGRA_DA"')} GB free after cleanup. Free some space on the server and deploy again."; exit 1; fi; echo "TUGRA: ${gib('"$TUGRA_DA"')} GB free after cleanup"; fi`,
     `case "$TUGRA_BC" in *"TUGRA_BUILDCAP ok max="*) TUGRA_CGP="--cgroup-parent=${BUILD_SLICE}/${cg} "; TUGRA_BM=$(printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_BUILDCAP ok max=\\([0-9]*\\).*/\\1/p' | head -n 1); echo "TUGRA: build memory capped at $((\${TUGRA_BM:-0} / 1048576)) MiB, low CPU and disk priority" ;; *) echo "TUGRA: build limits not applied ($(printf %s "$TUGRA_BC" | grep -oE 'TUGRA_BUILDCAP skip=[a-z0-9-]*|TUGRA_HOST_UNAVAILABLE reason=[a-z-]*' | head -n 1))" ;; esac`,
-    ...buildFailedFunction(cg),
+    ...buildFailedFunction(cg, nonce),
   ];
 }
 
 /** The deploy-script lines AFTER a successful `docker build` of `tag`: print the build's peak memory and the image size as markers. */
-export function buildMeasureSteps(version: string, tag: string): string[] {
-  const cg = buildCgroupName(version);
+export function buildMeasureSteps(version: string, tag: string, nonce?: string): string[] {
+  const cg = buildCgroupName(version, nonce);
   return [
     `if [ -n "$TUGRA_CGP" ]; then TUGRA_PK=$(printf %s '${helperB64(buildPeakHostScript(cg))}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_PEAK \\([0-9]*\\)$/\\1/p' | head -n 1) || true; [ -z "$TUGRA_PK" ] || echo "TUGRA_BUILD_PEAK=$TUGRA_PK"; fi`,
     `TUGRA_IB=$(docker image inspect -f '{{.Size}}' ${tag} 2>/dev/null || true); case "$TUGRA_IB" in ''|*[!0-9]*) ;; *) echo "TUGRA_IMAGE_BYTES=$TUGRA_IB" ;; esac`,
@@ -180,11 +201,15 @@ export function parseImageBytes(output: string): number | null {
   return lastNumber(/^TUGRA_IMAGE_BYTES=(\d{1,15})\s*$/, output ?? "");
 }
 
-/** The failure reason a deploy's output names (the LAST `TUGRA_FAILURE=` line with a known reason), or null. */
-export function parseFailureReason(output: string): FailureReason | null {
+/**
+ * The failure reason a deploy's output names: the LAST `TUGRA_FAILURE=<reason>:<nonce>` line whose reason is known AND whose nonce is
+ * this deploy's own. A line without the nonce (a build printing its own) is ignored; with no nonce to check there is no answer.
+ */
+export function parseFailureReason(output: string, nonce: string | null | undefined): FailureReason | null {
+  if (!isMarkNonce(nonce)) return null;
   let last: FailureReason | null = null;
-  for (const m of (output ?? "").matchAll(/^TUGRA_FAILURE=([a-z_]{1,32})\s*$/gm)) {
-    if ((FAILURE_REASONS as readonly string[]).includes(m[1])) last = m[1] as FailureReason;
+  for (const m of (output ?? "").matchAll(/^TUGRA_FAILURE=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/gm)) {
+    if (m[2] === nonce && (FAILURE_REASONS as readonly string[]).includes(m[1])) last = m[1] as FailureReason;
   }
   return last;
 }
@@ -193,7 +218,7 @@ export function parseFailureReason(output: string): FailureReason | null {
  * The deploy log of a failed deploy with its reason in it. The agent keeps only the head of a long build's output, so the line the host
  * printed at the END can be missing from the stored log while the live stream saw it: add the plain line (no numbers) then.
  */
-export function withFailureNote(output: string, reason: FailureReason | null): string {
-  if (reason !== "build_oom" || parseFailureReason(output) === reason) return output;
-  return `${output}\n${OOM_LOG_LEAD}${OOM_LOG_TAIL}\nTUGRA_FAILURE=build_oom`;
+export function withFailureNote(output: string, reason: FailureReason | null, nonce: string | null | undefined): string {
+  if (reason !== "build_oom" || !isMarkNonce(nonce) || parseFailureReason(output, nonce) === reason) return output;
+  return `${output}\n${OOM_LOG_LEAD}${OOM_LOG_TAIL}\nTUGRA_FAILURE=build_oom:${nonce}`;
 }

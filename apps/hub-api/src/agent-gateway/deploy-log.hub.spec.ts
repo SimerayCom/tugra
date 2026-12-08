@@ -107,15 +107,24 @@ describe("DeployLogHub", () => {
     expect(hub.marks("a").buildPeakBytes).toBeNull();
   });
 
-  it("reads the out-of-memory reason from the live stream (a known reason, on its own line, the last one wins)", () => {
+  it("reads the out-of-memory reason from the live stream when it carries the deploy's nonce (split across chunks, past the replay cap, the last one wins)", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
     const hub = new DeployLogHub();
-    hub.begin("a");
+    hub.begin("a", NONCE);
     hub.push("a", "x".repeat(70 * 1024) + "\n");
-    hub.push("a", "TUGRA: the build ran out of memory (limit 1 MiB, peak 1 MiB)\nTUGRA_FAIL");
-    hub.push("a", "URE=build_oom\r\n");
+    hub.push("a", `TUGRA: the build ran out of memory (peak 1 MiB)\nTUGRA_FAIL`);
+    hub.push("a", `URE=build_oom:${NONCE}\r\n`);
     expect(hub.marks("a").failureReason).toBe("build_oom");
-    hub.begin("b");
-    hub.push("b", "TUGRA_FAILURE=unknown_thing\necho TUGRA_FAILURE=build_oom\n");
+  });
+
+  it("ignores a failure marker a build printed: no nonce, another nonce, or no nonce known to the stream", () => {
+    const NONCE = "0123456789abcdef0123456789abcdef";
+    const hub = new DeployLogHub();
+    hub.begin("b", NONCE);
+    hub.push("b", `TUGRA_FAILURE=build_oom\nTUGRA_FAILURE=build_oom:${"f".repeat(32)}\nTUGRA_FAILURE=unknown_thing:${NONCE}\necho TUGRA_FAILURE=build_oom:${NONCE}\n`);
     expect(hub.marks("b").failureReason ?? null).toBeNull();
+    hub.begin("c"); // a stream with no nonce reads no reason at all
+    hub.push("c", `TUGRA_FAILURE=build_oom:${NONCE}\n`);
+    expect(hub.marks("c").failureReason ?? null).toBeNull();
   });
 });

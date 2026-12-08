@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
-import { FAILURE_REASONS, type FailureReason } from "../deploy/build-cap";
+import { FAILURE_REASONS, isMarkNonce, type FailureReason } from "../deploy/build-cap";
 
 /** A live build-log event for a deployment. */
 export type DeployLogEvent =
@@ -28,6 +28,8 @@ interface DeployStream {
   /** The build guard's measurements (build-cap.ts), from the LAST marker line seen in the live stream: the agent's own result keeps
    *  only the head of a long build's output, the stream has all of it. */
   marks: DeployBuildMarks;
+  /** This deploy's marker nonce: a `TUGRA_FAILURE=` line counts only with it (build output cannot know it). */
+  nonce: string | null;
 }
 
 /** What the build guard measured during a deploy (null = not seen). */
@@ -39,7 +41,7 @@ export interface DeployBuildMarks {
 }
 
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
-const FAILURE_RE = /^TUGRA_FAILURE=([a-z_]{1,32})\s*$/;
+const FAILURE_RE = /^TUGRA_FAILURE=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
 const TAIL_MAX = 256;
 
 /**
@@ -53,8 +55,8 @@ const TAIL_MAX = 256;
 export class DeployLogHub {
   private readonly streams = new Map<string, DeployStream>();
 
-  /** Start (or restart) a stream for an app's deploy. */
-  begin(appId: string): void {
+  /** Start (or restart) a stream for an app's deploy. `nonce` is the deploy's marker nonce (without one no failure reason is read). */
+  begin(appId: string, nonce?: string | null): void {
     this.dispose(appId);
     this.streams.set(appId, {
       buffer: [],
@@ -64,6 +66,7 @@ export class DeployLogHub {
       done: false,
       tail: "",
       marks: { buildPeakBytes: null, imageBytes: null },
+      nonce: isMarkNonce(nonce) ? nonce : null,
     });
   }
 
@@ -81,7 +84,7 @@ export class DeployLogHub {
       const clean = line.replace(/\r$/, "");
       const f = FAILURE_RE.exec(clean);
       if (f) {
-        if ((FAILURE_REASONS as readonly string[]).includes(f[1])) s.marks.failureReason = f[1] as FailureReason;
+        if (s.nonce !== null && f[2] === s.nonce && (FAILURE_REASONS as readonly string[]).includes(f[1])) s.marks.failureReason = f[1] as FailureReason;
         continue;
       }
       const m = MARK_RE.exec(clean);

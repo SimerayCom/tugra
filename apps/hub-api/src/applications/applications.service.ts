@@ -11,7 +11,7 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { Observable } from "rxjs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import * as bcrypt from "bcryptjs";
 import { ModuleRef } from "@nestjs/core";
 import { z } from "zod";
@@ -174,7 +174,7 @@ import { cpusetMax } from "./dto";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
-import { parseBuildPeak, parseFailureReason, parseImageBytes, withFailureNote, type FailureReason } from "../deploy/build-cap";
+import { isMarkNonce, parseBuildPeak, parseFailureReason, parseImageBytes, withFailureNote, type FailureReason } from "../deploy/build-cap";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -1431,6 +1431,7 @@ export class ApplicationsService {
     assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
+    spec.markNonce = randomBytes(16).toString("hex"); // its own build cgroup: two early builds never share the `prebuild` version's
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
@@ -2195,9 +2196,9 @@ export class ApplicationsService {
    * Why a deploy failed, when its output says so (`TUGRA_FAILURE=`): from the live stream (the agent's own result keeps only the head of
    * a long build's output), else from the output. null for a deploy that did not fail.
    */
-  private failureOf(appId: string, ok: boolean, output: string): FailureReason | null {
-    if (ok) return null;
-    return this.deployLogs.marks?.(appId)?.failureReason ?? parseFailureReason(output);
+  private failureOf(appId: string, ok: boolean, output: string, nonce: string | null | undefined): FailureReason | null {
+    if (ok || !isMarkNonce(nonce)) return null;
+    return this.deployLogs.marks?.(appId)?.failureReason ?? parseFailureReason(output, nonce);
   }
 
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
@@ -2459,7 +2460,9 @@ export class ApplicationsService {
    *  (starts the next QUEUED deploy), so deploys for one app run one-at-a-time, FIFO. */
   private async executeDeploy(dep: Deployment, app: Application, actor: string, noCacheRequested: boolean) {
     const noCache = noCacheRequested || app.disableBuildCache; // the persistent setting ORs with the per-deploy rebuild
-    this.deployLogs.begin(app.id);
+    // The nonce the deploy script's trusted markers carry (TUGRA_TREE, TUGRA_FAILURE): build output cannot know it, so it cannot forge them.
+    const markNonce = randomBytes(16).toString("hex");
+    this.deployLogs.begin(app.id, markNonce);
     // Was the app live before this deploy, and did we get as far as sending the deploy command? Used so a
     // failure BEFORE the container swap (a build/render/validate step — the live container/stack was never
     // touched) leaves a still-serving app RUNNING instead of flipping it to FAILED.
@@ -2488,6 +2491,7 @@ export class ApplicationsService {
       // Swarm apps route through the cluster's swarm-mode Traefik (Phase B), not the per-server classic proxy.
       if ((app.domain || serviceDomains.length > 0) && !app.clusterId && (!isCompose || composeRoutable)) await this.proxy.ensureProxy(app.serverId);
       const spec = this.toSpec(app);
+      spec.markNonce = markNonce;
       // The disk the build guard asks for: twice this app's last image (build-cap.ts). Read here, not in toSpec (one query per deploy).
       if (!isCompose && app.source === "GIT") spec.buildDiskNeedBytes = await this.buildDiskNeed(app.id);
       // App move: build the commit the app ran before the move, never the branch head (per-deploy; the app row is untouched).
@@ -2585,6 +2589,7 @@ export class ApplicationsService {
                 wasRunning,
                 postDeploy: false,
                 buildLogHead: buildLog ? buildLog.slice(0, BUILD_LOG_HEAD_BYTES) : null,
+                markNonce,
               };
               const { count } = await this.prisma.deployment.updateMany({
                 where: { id: dep.id, status: "RUNNING", ownerId: this.lease.bootId },
@@ -2605,13 +2610,13 @@ export class ApplicationsService {
         const ok = sd.exitCode === 0;
         const rolledBack = sd.exitCode === 3; // Swarm's native --update-failure-action rollback restored the previous live spec
         const sc = app.source === "GIT" ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
-        const swarmFailure = this.failureOf(app.id, ok, sd.output);
+        const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce);
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-            logs: withFailureNote(sd.output.slice(0, 65536), swarmFailure),
+            logs: withFailureNote(sd.output.slice(0, 65536), swarmFailure, markNonce),
             exitCode: sd.exitCode,
             failureReason: swarmFailure,
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
@@ -2619,7 +2624,7 @@ export class ApplicationsService {
             imageDigest: ok ? sd.digest : null,
             commitSha: sc?.sha ?? null,
             commitMessage: sc?.message ?? null,
-            treeSha: sc ? parseTree(sd.output) : null,
+            treeSha: sc ? parseTree(sd.output, markNonce) : null,
             ...this.finishStamp(dep),
           },
         });
@@ -2769,6 +2774,7 @@ export class ApplicationsService {
                   wasRunning,
                   postDeploy: !isCompose && !!spec.postDeployCommand?.trim(),
                   buildLogHead: buildLog ? buildLog.slice(0, BUILD_LOG_HEAD_BYTES) : null,
+                markNonce,
                 };
                 const { count } = await this.prisma.deployment.updateMany({
                   where: { id: dep.id, status: "RUNNING", ownerId: this.lease.bootId },
@@ -2834,14 +2840,14 @@ export class ApplicationsService {
       // GIT (and git-compose) deploys echo the deployed commit right after the clone; gate on those so a
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = app.source === "GIT" || isGitCompose ? parseCommit(combinedOutput) : null;
-      const failure = this.failureOf(app.id, ok, combinedOutput);
+      const failure = this.failureOf(app.id, ok, combinedOutput, markNonce);
       await this.prisma.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: withFailureNote(combinedOutput.slice(0, 65536), failure),
+          logs: withFailureNote(combinedOutput.slice(0, 65536), failure, markNonce),
           exitCode: code,
           failureReason: failure,
           // Compose stacks are multi-image → no single rollback tag; a rolled-back
@@ -2855,7 +2861,7 @@ export class ApplicationsService {
           imageDigest: ok && !isCompose ? parseImageDigest(combinedOutput) : null,
           commitSha: cc?.sha ?? null,
           commitMessage: cc?.message ?? null,
-          treeSha: cc ? parseTree(combinedOutput) : null,
+          treeSha: cc ? parseTree(combinedOutput, markNonce) : null,
           // what the build guard measured (live stream: the agent's own result keeps only the head of a long build): sizes the next build
           ...this.buildMarksData(app.id, combinedOutput),
           ...this.finishStamp(dep),
@@ -2943,12 +2949,12 @@ export class ApplicationsService {
         this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
         await this.audit.log({ actor, action: "app.deploy.cancel", target: app.id });
       } else {
-        const failure = this.failureOf(app.id, false, e instanceof Error ? e.message : "");
+        const failure = this.failureOf(app.id, false, e instanceof Error ? e.message : "", markNonce);
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: "FAILED",
-            logs: withFailureNote(e instanceof Error ? e.message : "failed", failure),
+            logs: withFailureNote(e instanceof Error ? e.message : "failed", failure, markNonce),
             failureReason: failure,
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
@@ -3021,13 +3027,13 @@ export class ApplicationsService {
     }
     const { ok, rolledBack } = decideDeployOutcome(result.exitCode, plan);
     const cc = plan.gitSourced ? parseCommit(output) : null;
-    const failure = this.failureOf(app.id, ok, output);
+    const failure = this.failureOf(app.id, ok, output, plan.markNonce);
     const { count } = await this.prisma.deployment.updateMany({
       where: ownerGuard,
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: withFailureNote(output, failure),
+        logs: withFailureNote(output, failure, plan.markNonce),
         exitCode: result.exitCode,
         failureReason: failure,
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
@@ -3035,7 +3041,7 @@ export class ApplicationsService {
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
         commitSha: cc?.sha ?? null,
         commitMessage: cc?.message ?? null,
-        treeSha: cc ? parseTree(output) : null,
+        treeSha: cc ? parseTree(output, plan.markNonce) : null,
         ...this.finishStamp(dep),
         ...clear,
       },

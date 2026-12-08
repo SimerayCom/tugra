@@ -472,26 +472,33 @@ describe("digest pin", () => {
 });
 
 describe("tree marker (a push of the tree that already runs is not rebuilt)", () => {
-  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", buildType: "DOCKERFILE" };
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", buildType: "DOCKERFILE", markNonce: NONCE };
   const T40 = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d";
 
-  it("a GIT build echoes the tree of the clone right after the commit, before the build; an IMAGE deploy emits none", () => {
+  it("a GIT build echoes the tree of the clone with the deploy's nonce right after the commit, before the build; an IMAGE deploy emits none", () => {
     const s = buildRunScript(git, "v1", true);
     expect(s).toContain("rev-parse 'HEAD^{tree}' 2>/dev/null || true");
-    expect(s).toContain('echo "TUGRA_TREE=$TUGRA_TR"');
+    expect(s).toContain(`echo "TUGRA_TREE=$TUGRA_TR:${NONCE}"`);
     expect(s.indexOf("TUGRA_COMMIT_MSG_B64=$TUGRA_CM")).toBeLessThan(s.indexOf("TUGRA_TREE="));
     expect(s.indexOf("TUGRA_TREE=")).toBeLessThan(s.indexOf("docker build"));
     expect(buildRunScript(base, "v1", true)).not.toContain("TUGRA_TREE");
     expect(buildRunScript(git, "old1", false)).not.toContain("TUGRA_TREE");
+    // no nonce on the spec: no marker the hub could trust, so none is printed
+    expect(buildRunScript({ ...git, markNonce: undefined }, "v1", true)).not.toContain("TUGRA_TREE");
   });
 
-  it("parseTree takes the first anchored 40 or 64 hex line and nothing else", () => {
-    expect(parseTree(`TUGRA_COMMIT=${T40}\nTUGRA_TREE=${T40}\nbuild\nTUGRA_TREE=${"f".repeat(40)}`)).toBe(T40);
-    expect(parseTree(`TUGRA_TREE=${"a".repeat(64)}`)).toBe("a".repeat(64));
-    expect(parseTree("TUGRA_TREE=\n")).toBeNull();
-    expect(parseTree("TUGRA_TREE=abc123\n")).toBeNull();
-    expect(parseTree(`echo TUGRA_TREE=${T40}`)).toBeNull();
-    expect(parseTree("")).toBeNull();
+  it("parseTree takes the first 40 or 64 hex line that carries THIS deploy's nonce, and nothing else", () => {
+    expect(parseTree(`TUGRA_COMMIT=${T40}\nTUGRA_TREE=${T40}:${NONCE}\nbuild\nTUGRA_TREE=${"f".repeat(40)}:${NONCE}`, NONCE)).toBe(T40);
+    expect(parseTree(`TUGRA_TREE=${"a".repeat(64)}:${NONCE}`, NONCE)).toBe("a".repeat(64));
+    expect(parseTree(`TUGRA_TREE=${T40}\n`, NONCE)).toBeNull(); // no nonce: forged
+    expect(parseTree(`TUGRA_TREE=${T40}:${"1".repeat(32)}\n`, NONCE)).toBeNull(); // another deploy's
+    expect(parseTree(`TUGRA_TREE=${"b".repeat(40)}\nTUGRA_TREE=${T40}:${NONCE}`, NONCE)).toBe(T40); // a forged line first does not win
+    expect(parseTree(`TUGRA_TREE=:${NONCE}\n`, NONCE)).toBeNull();
+    expect(parseTree(`TUGRA_TREE=abc123:${NONCE}\n`, NONCE)).toBeNull();
+    expect(parseTree(`echo TUGRA_TREE=${T40}:${NONCE}`, NONCE)).toBeNull();
+    expect(parseTree(`TUGRA_TREE=${T40}:${NONCE}`, undefined)).toBeNull();
+    expect(parseTree("", NONCE)).toBeNull();
   });
 
   it("the clone step prints the real tree of the cloned commit (git run for real on a local repository)", () => {
@@ -511,16 +518,16 @@ describe("tree marker (a push of the tree that already runs is not rebuilt)", ()
       };
       const r1 = clone(join(work, "c1"));
       expect(r1.status).toBe(0);
-      expect(parseTree(r1.stdout)).toBe(tree1);
+      expect(parseTree(r1.stdout, NONCE)).toBe(tree1);
       // a second commit with the same files (an empty commit): another commit, the same tree
       git2(["commit", "-q", "--allow-empty", "-m", "two"]);
       const r2 = clone(join(work, "c2"));
       expect(parseCommit(r2.stdout)?.sha).not.toBe(parseCommit(r1.stdout)?.sha);
-      expect(parseTree(r2.stdout)).toBe(tree1);
+      expect(parseTree(r2.stdout, NONCE)).toBe(tree1);
       // a real change: another tree
       writeFileSync(join(repo, "a.txt"), "changed\n");
       git2(["commit", "-q", "-am", "three"]);
-      expect(parseTree(clone(join(work, "c3")).stdout)).not.toBe(tree1);
+      expect(parseTree(clone(join(work, "c3")).stdout, NONCE)).not.toBe(tree1);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
@@ -3433,7 +3440,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
     const AP = IP.replace(/\.Dockerfile$/, ".args.Dockerfile");
     expect(s).toContain(`awk '{ print } toupper($1) == "FROM" { printf "ARG A\\n" }' '${IP}' > '${AP}'`);
     const build = lines.find((l) => l.startsWith("docker build "));
-    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; tugra_build_failed; rm -f '${IP}' '${AP}'; exit $rc; }`);
+    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; { rm -f '${IP}' '${AP}'; } || true; tugra_build_failed || true; exit $rc; }`);
     expect(lines[lines.indexOf(build as string) + 1]).toBe(`rm -f '${IP}' '${AP}'`); // after a successful build
     expect(s).not.toContain("docker/Dockerfile"); // the repo path is not used while inline is active
     expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD}\n`)); // the sibling is not the clone dir

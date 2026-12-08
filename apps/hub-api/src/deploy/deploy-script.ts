@@ -4,7 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
-import { buildFailedTail, buildGuardSteps, buildMeasureSteps } from "./build-cap";
+import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce } from "./build-cap";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
@@ -78,6 +78,9 @@ export interface AppSpec {
    *  `tugra_<id>:<version>`, from commit `sha`). The deploy retags it as its own version instead of cloning and
    *  building again; when that tag is gone it builds the pinned commit as usual. Never persisted on the app row. */
   prebuilt?: { version: string; sha: string; message?: string | null } | null;
+  /** A per-deploy random hex nonce (hub-made, never persisted on the app): the markers a deploy script prints for the hub to trust
+   *  (`TUGRA_TREE=`, `TUGRA_FAILURE=`) carry it, so build output cannot forge them; it also keeps a build's cgroup name unique. */
+  markNonce?: string | null;
   /** The disk a build of this app needs (twice its last image, at least 5 GiB; build-cap.ts). Unset → the default. Never persisted. */
   buildDiskNeedBytes?: number | null;
   /** Init + update git submodules after clone/pin. undefined/false -> none (byte-identical). */
@@ -553,13 +556,17 @@ export function parseCommit(output: string): { sha: string; message: string | nu
 }
 
 /**
- * The git tree id of the deployed commit from a GIT deploy's output (the `TUGRA_TREE=` line gitCloneSteps echoes right after the clone,
- * before any build output: the FIRST anchored hex match wins, as for the commit). null when absent or not 40/64 hex. CALLERS must gate on
- * the same sources as {@link parseCommit}: no other deploy emits a real marker.
+ * The git tree id of the deployed commit from a GIT deploy's output: the `TUGRA_TREE=<tree>:<nonce>` line gitCloneSteps echoes right
+ * after the clone, before any build output. Only a line carrying THIS deploy's nonce counts (the first such line), the tree must be 40
+ * or 64 hex. null when absent, forged (no or another nonce) or when there is no nonce to check. CALLERS must gate on the same sources as
+ * {@link parseCommit}: no other deploy emits a real marker.
  */
-export function parseTree(output: string): string | null {
-  const m = /^TUGRA_TREE=([0-9a-f]{40}|[0-9a-f]{64})\s*$/m.exec(output ?? "");
-  return m ? m[1] : null;
+export function parseTree(output: string, nonce: string | null | undefined): string | null {
+  if (!isMarkNonce(nonce)) return null;
+  for (const m of (output ?? "").matchAll(/^TUGRA_TREE=([0-9a-f]{40}|[0-9a-f]{64}):([0-9a-f]{16,64})\s*$/gm)) {
+    if (m[2] === nonce) return m[1];
+  }
+  return null;
 }
 
 /** The registry reference the built image is pushed to:
@@ -1140,8 +1147,9 @@ esac
     `TUGRA_CM=$(git -C ${dir} log -1 --format=%s 2>/dev/null | head -c 300 | base64 | tr -d '\\n' || true)`,
     `echo "TUGRA_COMMIT_MSG_B64=$TUGRA_CM"`,
     // the tree of that commit: what a later push is compared with to tell "same code, new commit" from a real change
-    `TUGRA_TR=$(git -C ${dir} rev-parse 'HEAD^{tree}' 2>/dev/null || true)`,
-    `echo "TUGRA_TREE=$TUGRA_TR"`,
+    ...(isMarkNonce(app.markNonce)
+      ? [`TUGRA_TR=$(git -C ${dir} rev-parse 'HEAD^{tree}' 2>/dev/null || true)`, `echo "TUGRA_TREE=$TUGRA_TR:${app.markNonce}"`]
+      : []),
   );
   return steps;
 }
@@ -1149,6 +1157,8 @@ esac
 /** Build the prep steps (clone+build, or pull) that produce `tugra_<appId>:<version>`. */
 function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
   const tag = runTag(app, version);
+  // The build's own cgroup: unique per deploy (the nonce), else per app, so two builds sharing a version (every early build) never share one.
+  const cgUniq = isMarkNonce(app.markNonce) ? app.markNonce : createHash("sha256").update(app.id).digest("hex").slice(0, 16);
   // App move: the image was built on this host before the freeze. Retag it (no clone, no build in the downtime window);
   // if it is gone, fall back to the normal build of the same pinned commit. Hex-validated sha, base64 subject.
   if (app.prebuilt && app.source === "GIT" && !app.registryPull && /^[0-9a-fA-F]{7,64}$/.test(app.prebuilt.sha)) {
@@ -1290,11 +1300,11 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...injNote,
         ...inlineWrite,
         ...argWrite,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq),
         `${buildKit}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
-      steps.push(...buildMeasureSteps(version, tag));
+      steps.push(...buildMeasureSteps(version, tag, cgUniq));
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');
@@ -1308,9 +1318,9 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `rm -f ${base}/Dockerfile.tugra ${base}/tugra-nginx.conf`,
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq),
         `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}${buildFailedTail()}`,
-        ...buildMeasureSteps(version, tag),
+        ...buildMeasureSteps(version, tag, cgUniq),
       );
     } else if (app.buildType === "RAILPACK") {
       // Railpack (Railway's modern builder) — builds an OCI image via BuildKit.

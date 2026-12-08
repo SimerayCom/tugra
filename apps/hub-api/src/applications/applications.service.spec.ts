@@ -377,7 +377,7 @@ describe("ApplicationsService", () => {
       expect.objectContaining({ data: { status: "RUNNING" } }),
     );
     // live log stream: begin → push(chunk) → finish(SUCCESS)
-    expect(deployLogs.begin).toHaveBeenCalledWith("app1");
+    expect(deployLogs.begin).toHaveBeenCalledWith("app1", expect.stringMatching(/^[0-9a-f]{32}$/)); // with the deploy's marker nonce
     expect(deployLogs.push).toHaveBeenCalledWith("app1", "building…\n");
     expect(deployLogs.finish).toHaveBeenCalledWith(
       "app1",
@@ -550,78 +550,79 @@ describe("ApplicationsService", () => {
     expect(appUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
   });
 
+  /** A deploy whose agent answers with `output(nonce)`: the nonce is the one the hub gave this deploy (DeployLogHub.begin's second argument). */
+  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null) {
+    const deployLogs = makeDeployLogs();
+    const depUpdate = jest.fn().mockResolvedValue({});
+    const nonceNow = () => (deployLogs.begin as jest.Mock).mock.calls.at(-1)?.[1] as string;
+    const sendCommand = jest.fn().mockImplementation(async (_s: string, script: string) => answer(nonceNow(), script));
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(appRow), update: jest.fn().mockResolvedValue({}) },
+      deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(prior) },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    await make(prisma, access, { sendCommand } as unknown as AgentWsServer, deployLogs).deploy("u1", "app1");
+    const data = (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
+    return { data, sendCommand, deployLogs, nonce: nonceNow() };
+  }
+
   describe("the tree of a deployed commit", () => {
     const T = "e".repeat(40);
     const C = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d";
     const gitApp = { ...app, source: "GIT", gitUrl: "https://github.com/x/y.git", gitBranch: "main", buildType: "DOCKERFILE" };
-    const run = async (output: string, exitCode: number, prior: unknown = null) => {
-      const depUpdate = jest.fn().mockResolvedValue({});
-      const sendCommand = jest.fn().mockResolvedValue({ exitCode, output });
-      const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue(gitApp), update: jest.fn().mockResolvedValue({}) },
-        deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(prior) },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
-      } as unknown as PrismaService;
-      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-      await make(prisma, access, { sendCommand } as unknown as AgentWsServer).deploy("u1", "app1");
-      return { data: (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data, sendCommand };
-    };
 
-    it("is recorded on the deployment next to its commit", async () => {
-      const { data } = await run(`cloning\nTUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}\nbuilt`, 0);
+    it("is recorded on the deployment next to its commit, from the line that carries the deploy's nonce", async () => {
+      const { data } = await deployWith(gitApp, (n) => ({ exitCode: 0, output: `cloning\nTUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}:${n}\nbuilt` }));
       expect(data).toMatchObject({ status: "SUCCESS", commitSha: C, treeSha: T });
     });
 
-    it("is null when the deploy did not print one", async () => {
-      const { data } = await run(`TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\n`, 0);
-      expect(data).toMatchObject({ commitSha: C, treeSha: null });
+    it("is null when the deploy did not print one, or when the line is a build's own (no nonce)", async () => {
+      expect((await deployWith(gitApp, () => ({ exitCode: 0, output: `TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\n` }))).data).toMatchObject({ commitSha: C, treeSha: null });
+      expect((await deployWith(gitApp, () => ({ exitCode: 0, output: `TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}\n` }))).data).toMatchObject({ treeSha: null });
+    });
+
+    it("hands the script the nonce its tree line must carry", async () => {
+      const { sendCommand, nonce } = await deployWith(gitApp, () => ({ exitCode: 0, output: "" }));
+      expect(nonce).toMatch(/^[0-9a-f]{32}$/);
+      expect(String(sendCommand.mock.calls[0][1])).toContain(`TUGRA_TREE=$TUGRA_TR:${nonce}`);
     });
 
     it("a manual deploy never looks at it: the build runs even when the running deployment has the same tree", async () => {
-      const { data, sendCommand } = await run(`TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}\n`, 0, { id: "d0", status: "SUCCESS", treeSha: T, imageTag: "tugra_app1:d0" });
+      const { data, sendCommand } = await deployWith(gitApp, (n) => ({ exitCode: 0, output: `TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}:${n}\n` }), { id: "d0", status: "SUCCESS", treeSha: T, imageTag: "tugra_app1:d0" });
       expect(sendCommand).toHaveBeenCalled();
       expect(data).toMatchObject({ status: "SUCCESS", treeSha: T });
     });
   });
 
   describe("a build the kernel killed for memory", () => {
-    const failedBuild = async (output: string, exitCode: number) => {
-      const depUpdate = jest.fn().mockResolvedValue({});
-      const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}) },
-        deployment: {
-          create: jest.fn().mockResolvedValue({ id: "d1" }),
-          update: depUpdate,
-          findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
-          findFirst: jest.fn().mockResolvedValue(null),
-        },
-        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
-      } as unknown as PrismaService;
-      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-      const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode, output }) } as unknown as AgentWsServer;
-      await make(prisma, access, agentWs).deploy("u1", "app1");
-      return (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
-    };
+    const line = "TUGRA: the build ran out of memory (peak 2047 MiB, shared build limit 2048 MiB); move the build to a build server or free memory";
 
     it("records failureReason build_oom on the failed deployment, and the log keeps the host's line", async () => {
-      const line = "TUGRA: the build ran out of memory (limit 2048 MiB, peak 2047 MiB); move the build to a build server or free memory";
-      const data = await failedBuild(`step 3/9\nKilled\n${line}\nTUGRA_FAILURE=build_oom\n`, 137);
+      const { data } = await deployWith(app, (n) => ({ exitCode: 137, output: `step 3/9\nKilled\n${line}\nTUGRA_FAILURE=build_oom:${n}\n` }));
       expect(data).toMatchObject({ status: "FAILED", exitCode: 137, failureReason: "build_oom" });
       expect(String(data.logs)).toContain(line);
     });
 
     it("records no reason for an ordinary build failure", async () => {
-      const data = await failedBuild("npm ERR! build failed\n", 1);
+      const { data } = await deployWith(app, () => ({ exitCode: 1, output: "npm ERR! build failed\n" }));
       expect(data).toMatchObject({ status: "FAILED", exitCode: 1, failureReason: null });
     });
 
     it("a success never carries a reason, even if the output printed the marker", async () => {
-      const data = await failedBuild("TUGRA_FAILURE=build_oom\n", 0);
+      const { data } = await deployWith(app, (n) => ({ exitCode: 0, output: `TUGRA_FAILURE=build_oom:${n}\n` }));
       expect(data).toMatchObject({ status: "SUCCESS", failureReason: null });
+    });
+
+    it("a build that prints the marker itself and then fails for another reason does not set the reason", async () => {
+      const { data } = await deployWith(app, () => ({ exitCode: 1, output: `TUGRA_FAILURE=build_oom\nTUGRA_FAILURE=build_oom:${"a".repeat(32)}\nnpm ERR! boom\n` }));
+      expect(data).toMatchObject({ status: "FAILED", failureReason: null });
+      expect(String(data.logs)).not.toContain("the build ran out of memory; move");
     });
 
     it("reads the reason from the live stream when the agent's result lost the end of a long build's output", async () => {
       const deployLogs = new DeployLogHub();
+      const begin = jest.spyOn(deployLogs, "begin");
       const depUpdate = jest.fn().mockResolvedValue({});
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}) },
@@ -631,7 +632,8 @@ describe("ApplicationsService", () => {
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const agentWs = {
         sendCommand: jest.fn().mockImplementation(async (_s: string, _c: string, _k: string, _t: number, onChunk?: (c: string) => void) => {
-          onChunk?.("TUGRA: the build ran out of memory (limit 1 MiB, peak 1 MiB); move the build to a build server or free memory\nTUGRA_FAILURE=build_oom\n");
+          const nonce = begin.mock.calls.at(-1)?.[1] as string;
+          onChunk?.(`${line}\nTUGRA_FAILURE=build_oom:${nonce}\n`);
           return { exitCode: 137, output: "only the head of the build" };
         }),
       } as unknown as AgentWsServer;
@@ -639,6 +641,16 @@ describe("ApplicationsService", () => {
       const data = (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
       expect(data.failureReason).toBe("build_oom");
       expect(String(data.logs)).toContain("the build ran out of memory");
+    });
+
+    it("a build on a separate build server that was killed for memory fails the deploy with the reason (split-build failure path)", async () => {
+      const splitApp = { ...app, source: "GIT", gitUrl: "https://github.com/x/y.git", gitBranch: "main", buildType: "DOCKERFILE", buildServerId: "b1", serverId: "s1", pushToRegistry: false };
+      const { data, sendCommand } = await deployWith(splitApp, (_n, script) => {
+        const nonce = /TUGRA_FAILURE=build_oom:([0-9a-f]{32})/.exec(script)?.[1] ?? "none";
+        return { exitCode: 137, output: `Killed\n${line}\nTUGRA_FAILURE=build_oom:${nonce}\n` };
+      });
+      expect(String(sendCommand.mock.calls[0][1])).toContain("docker build");
+      expect(data).toMatchObject({ status: "FAILED", failureReason: "build_oom" });
     });
   });
 

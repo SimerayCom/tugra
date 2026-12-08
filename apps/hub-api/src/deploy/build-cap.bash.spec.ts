@@ -33,11 +33,12 @@ d("build guard (real bash + stub docker)", () => {
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  const run = (env: Record<string, string>, need = 5 * GIB, after: string[] = []) => {
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const run = (env: Record<string, string>, need = 5 * GIB, after: string[] = [], nonce?: string) => {
     const cnt = join(dir, `cnt-${Math.random()}`);
     const log = join(dir, `log-${Math.random()}`);
     writeFileSync(log, "");
-    const script = ["set -e", ...buildGuardSteps("cmx1abc", need), 'echo "CGP=[$TUGRA_CGP]"', ...after].join("\n");
+    const script = ["set -e", ...buildGuardSteps("cmx1abc", need, nonce), 'echo "CGP=[$TUGRA_CGP]"', ...after].join("\n");
     const r = spawnSync("bash", ["-c", script], { env: { PATH: `${dir}:${process.env.PATH}`, TUGRA_AGENT_IMAGE: "agent:1", CNT: cnt, LOG: log, ...env }, encoding: "utf8" });
     return { code: r.status, out: r.stdout + r.stderr, log: readFileSync(log, "utf8") };
   };
@@ -97,38 +98,43 @@ d("build guard (real bash + stub docker)", () => {
 
   describe("a build that ran out of memory says so", () => {
     const memLine = (kill: number, oom: number) => `TUGRA_BUILD_MEM oom_kill=${kill} oom=${oom} max=${2 * GIB} peak=${2 * GIB - 4096}`;
-    /** The guard, then a build that fails with `code` (the stub `false`/exit), with the same tail the deploy script puts after docker build. */
-    const failing = (drun: string, code = 137, cleanup = "") =>
-      run({ DRUNS: `${ok(50 * GIB)};${drun}` }, 5 * GIB, [`( exit ${code} )${buildFailedTail(cleanup)}`]);
+    /** The guard (with the deploy's nonce), then a build that fails with `code`, with the same tail the deploy script puts after docker build. */
+    const failing = (drun: string, code = 137, cleanup = "", env: Record<string, string> = {}, buildOutput = "") =>
+      run({ DRUNS: `${ok(50 * GIB)};${drun}`, ...env }, 5 * GIB, [`( ${buildOutput ? `printf '%b\\n' ${JSON.stringify(buildOutput)}; ` : ""}exit ${code} )${buildFailedTail(cleanup)}`], NONCE);
 
-    it("names the limit and the peak, prints the machine-readable reason and keeps the build's exit code", () => {
+    it("names this build's peak and the SHARED limit, prints the nonce-carrying reason and keeps the build's exit code", () => {
       const r = failing(memLine(3, 1));
       expect(r.code).toBe(137);
-      expect(r.out).toContain("TUGRA: the build ran out of memory (limit 2048 MiB, peak 2047 MiB); move the build to a build server or free memory");
-      expect(parseFailureReason(r.out)).toBe("build_oom");
+      expect(r.out).toContain("TUGRA: the build ran out of memory (peak 2047 MiB, shared build limit 2048 MiB); move the build to a build server or free memory");
+      expect(r.out).toContain(`TUGRA_FAILURE=build_oom:${NONCE}`);
+      expect(parseFailureReason(r.out, NONCE)).toBe("build_oom");
     });
 
-    it("counts the `oom` counter alone (an allocation that failed under the cap) as out of memory", () => {
+    it("does not claim a kill for the `oom` counter alone: it says the limit was hit and records no reason", () => {
       const r = failing(memLine(0, 2));
       expect(r.code).toBe(137);
-      expect(parseFailureReason(r.out)).toBe("build_oom");
+      expect(r.out).toContain("TUGRA: the build hit its memory limit (peak 2047 MiB, shared build limit 2048 MiB); move the build to a build server or free memory");
+      expect(r.out).not.toContain("ran out of memory");
+      expect(r.out).not.toContain("TUGRA_FAILURE");
+      expect(parseFailureReason(r.out, NONCE)).toBeNull();
     });
 
     it("says nothing about memory when the counters are zero, and still fails with the build's own code", () => {
       const r = failing(memLine(0, 0), 2);
       expect(r.code).toBe(2);
+      expect(r.out).not.toContain("memory limit");
       expect(r.out).not.toContain("ran out of memory");
-      expect(parseFailureReason(r.out)).toBeNull();
+      expect(parseFailureReason(r.out, NONCE)).toBeNull();
     });
 
     it("is fail-open: no cap on this box, or a helper that cannot read, leaves the failure exactly as it was", () => {
-      const noCap = run({ DRUNS: `TUGRA_DISK avail=${50 * GIB} TUGRA_BUILDCAP skip=docker-cgroups` }, 5 * GIB, [`( exit 137 )${buildFailedTail()}`]);
+      const noCap = run({ DRUNS: `TUGRA_DISK avail=${50 * GIB} TUGRA_BUILDCAP skip=docker-cgroups` }, 5 * GIB, [`( exit 137 )${buildFailedTail()}`], NONCE);
       expect(noCap.code).toBe(137);
       expect(noCap.out).not.toContain("ran out of memory");
       const blind = failing("TUGRA_HOST_UNAVAILABLE reason=not-host-pid");
       expect(blind.code).toBe(137);
       expect(blind.out).not.toContain("ran out of memory");
-      expect(parseFailureReason(blind.out)).toBeNull();
+      expect(parseFailureReason(blind.out, NONCE)).toBeNull();
     });
 
     it("leaves out the numbers it could not read", () => {
@@ -136,16 +142,60 @@ d("build guard (real bash + stub docker)", () => {
       expect(r.out).toContain("TUGRA: the build ran out of memory; move the build to a build server or free memory");
     });
 
-    it("runs the build's own cleanup after the check and before it exits", () => {
+    it("runs the build's own cleanup BEFORE the check, so a stalled helper never delays it", () => {
       const r = failing(memLine(1, 0), 137, 'echo "CLEANED"');
       expect(r.code).toBe(137);
-      expect(r.out.indexOf("ran out of memory")).toBeLessThan(r.out.indexOf("CLEANED"));
+      expect(r.out.indexOf("CLEANED")).toBeGreaterThan(-1);
+      expect(r.out.indexOf("CLEANED")).toBeLessThan(r.out.indexOf("ran out of memory"));
+    });
+
+    it("keeps the build's exit code when the cleanup fails (a failing `rm` under set -e)", () => {
+      const rmDir = mkdtempSync(join(dir, "rm-"));
+      writeFileSync(join(rmDir, "rm"), '#!/bin/bash\necho "RM-FAILED"; exit 1\n');
+      chmodSync(join(rmDir, "rm"), 0o755);
+      const r = failing(memLine(1, 0), 137, "rm -f /tmp/x.Dockerfile", { PATH: `${rmDir}:${dir}:${process.env.PATH}` });
+      expect(r.code).toBe(137);
+      expect(r.out).toContain("RM-FAILED");
+      expect(r.out).toContain("ran out of memory"); // the diagnostic still ran after the failed cleanup
+    });
+
+    it("keeps the build's exit code when the diagnostic itself fails", () => {
+      const r = failing("TUGRA_BUILD_MEM oom_kill=1 oom=0 max=2147483648 peak=1", 137, "", { DRUNS: `${ok(50 * GIB)};` });
+      expect(r.code).toBe(137);
     });
 
     it("the success path prints nothing of it", () => {
-      const r = run({ DRUNS: ok(50 * GIB) }, 5 * GIB, [`true${buildFailedTail()}`]);
+      const r = run({ DRUNS: ok(50 * GIB) }, 5 * GIB, [`true${buildFailedTail()}`], NONCE);
       expect(r.code).toBe(0);
       expect(r.out).not.toContain("ran out of memory");
+    });
+
+    it("a build that prints the marker itself (no nonce, or another deploy's) does not set a reason, even when it then fails for another reason", () => {
+      const forged = "TUGRA_FAILURE=build_oom";
+      const other = `TUGRA_FAILURE=build_oom:${"f".repeat(32)}`;
+      const r = failing(memLine(0, 0), 2, "", {}, `${forged}\n${other}`);
+      expect(r.code).toBe(2);
+      expect(r.out).toContain(forged);
+      expect(parseFailureReason(r.out, NONCE)).toBeNull();
+      // and without a nonce on the script the host prints no marker at all
+      const bare = run({ DRUNS: `${ok(50 * GIB)};${memLine(2, 0)}` }, 5 * GIB, [`( exit 137 )${buildFailedTail()}`]);
+      expect(bare.out).toContain("ran out of memory");
+      expect(bare.out).not.toContain("TUGRA_FAILURE");
+    });
+
+    it("every build invocation gets its own cgroup: the same version with another nonce (or app) is another name", () => {
+      const a = buildGuardSteps("prebuild", 5 * GIB, undefined, "a".repeat(32)).join("\n");
+      const b = buildGuardSteps("prebuild", 5 * GIB, undefined, "b".repeat(32)).join("\n");
+      expect(a).toContain(`${BUILD_SLICE}/bprebuild${"a".repeat(12)}`);
+      expect(b).toContain(`${BUILD_SLICE}/bprebuild${"b".repeat(12)}`);
+      expect(buildCgroupName("prebuild", "a".repeat(32))).not.toBe(buildCgroupName("prebuild", "b".repeat(32)));
+      expect(buildCgroupName("prebuild")).toBe("bprebuild");
+      expect(buildCgroupName("x".repeat(80), "a".repeat(32)).length).toBeLessThanOrEqual(49);
+      const spec = { id: "appA", name: "w", image: null, port: 3000, env: {}, domain: null, source: "GIT", gitUrl: "https://g/x.git", gitBranch: "main", buildType: "DOCKERFILE" } as unknown as AppSpec;
+      const cgOf = (sp: AppSpec) => /--cgroup-parent=\S+\/(b\S+) /.exec(buildRunScript(sp, "prebuild"))?.[1];
+      expect(cgOf({ ...spec, markNonce: "a".repeat(32) })).toBe(`bprebuild${"a".repeat(12)}`);
+      expect(cgOf({ ...spec, markNonce: "a".repeat(32) })).not.toBe(cgOf({ ...spec, markNonce: "b".repeat(32) }));
+      expect(cgOf(spec)).not.toBe(cgOf({ ...spec, id: "appB" })); // no nonce: still one cgroup per app
     });
 
     describe("the host script, on a cgroup directory it can read", () => {
@@ -183,20 +233,25 @@ d("build guard (real bash + stub docker)", () => {
       });
     });
 
-    it("parses only a known reason, the last one, on its own line", () => {
-      expect(parseFailureReason("noise\nTUGRA_FAILURE=build_oom\n")).toBe("build_oom");
-      expect(parseFailureReason("TUGRA_FAILURE=nope\n")).toBeNull();
-      expect(parseFailureReason("x TUGRA_FAILURE=build_oom")).toBeNull();
-      expect(parseFailureReason("")).toBeNull();
+    it("parses only a known reason with THIS deploy's nonce, the last one, on its own line", () => {
+      expect(parseFailureReason(`noise\nTUGRA_FAILURE=build_oom:${NONCE}\n`, NONCE)).toBe("build_oom");
+      expect(parseFailureReason("TUGRA_FAILURE=build_oom\n", NONCE)).toBeNull();
+      expect(parseFailureReason(`TUGRA_FAILURE=build_oom:${"1".repeat(32)}\n`, NONCE)).toBeNull();
+      expect(parseFailureReason(`TUGRA_FAILURE=nope:${NONCE}\n`, NONCE)).toBeNull();
+      expect(parseFailureReason(`x TUGRA_FAILURE=build_oom:${NONCE}`, NONCE)).toBeNull();
+      expect(parseFailureReason(`TUGRA_FAILURE=build_oom:${NONCE}\n`, undefined)).toBeNull(); // nothing to check against
+      expect(parseFailureReason(`TUGRA_FAILURE=build_oom:${NONCE}\n`, "short")).toBeNull();
+      expect(parseFailureReason("", NONCE)).toBeNull();
     });
 
     it("adds the plain line to a stored log that lost the host's one (a long build keeps only its head), never twice", () => {
-      const cut = withFailureNote("head of a long build", "build_oom");
+      const cut = withFailureNote("head of a long build", "build_oom", NONCE);
       expect(cut).toContain("the build ran out of memory; move the build to a build server or free memory");
-      expect(parseFailureReason(cut)).toBe("build_oom");
-      const full = "x\nTUGRA: the build ran out of memory (limit 1 MiB, peak 1 MiB); move the build to a build server or free memory\nTUGRA_FAILURE=build_oom";
-      expect(withFailureNote(full, "build_oom")).toBe(full);
-      expect(withFailureNote("plain", null)).toBe("plain");
+      expect(parseFailureReason(cut, NONCE)).toBe("build_oom");
+      const full = `x\nTUGRA: the build ran out of memory (peak 1 MiB, shared build limit 1 MiB); move the build to a build server or free memory\nTUGRA_FAILURE=build_oom:${NONCE}`;
+      expect(withFailureNote(full, "build_oom", NONCE)).toBe(full);
+      expect(withFailureNote("plain", null, NONCE)).toBe("plain");
+      expect(withFailureNote("plain", "build_oom", undefined)).toBe("plain");
     });
   });
 
@@ -220,11 +275,11 @@ d("build guard (real bash + stub docker)", () => {
     expect(st).toMatch(/docker build \$TUGRA_CGP/);
     expect(spawnSync("bash", ["-n", "-c", df]).status).toBe(0);
     // a failed build runs the out-of-memory check, then leaves with the build's own exit code
-    expect(df).toMatch(/docker build \$TUGRA_CGP.* \|\| \{ rc=\$\?; tugra_build_failed; exit \$rc; \}/);
-    expect(st).toMatch(/docker build \$TUGRA_CGP.* \|\| \{ rc=\$\?; tugra_build_failed; exit \$rc; \}/);
+    expect(df).toMatch(/docker build \$TUGRA_CGP.* \|\| \{ rc=\$\?; tugra_build_failed \|\| true; exit \$rc; \}/);
+    expect(st).toMatch(/docker build \$TUGRA_CGP.* \|\| \{ rc=\$\?; tugra_build_failed \|\| true; exit \$rc; \}/);
     expect(df.indexOf("tugra_build_failed() {")).toBeLessThan(df.indexOf("docker build $TUGRA_CGP"));
     const inline = buildRunScript({ ...base, buildType: "DOCKERFILE", inlineDockerfile: "FROM scratch" } as AppSpec, "v1");
-    expect(inline).toMatch(/\|\| \{ rc=\$\?; tugra_build_failed; rm -f [^;]+; exit \$rc; \}/);
+    expect(inline).toMatch(/\|\| \{ rc=\$\?; \{ rm -f [^;]+; \} \|\| true; tugra_build_failed \|\| true; exit \$rc; \}/);
     expect(spawnSync("bash", ["-n", "-c", inline]).status).toBe(0);
     expect(spawnSync("bash", ["-n", "-c", st]).status).toBe(0);
   });
