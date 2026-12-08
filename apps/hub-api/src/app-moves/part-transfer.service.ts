@@ -124,7 +124,8 @@ export class PartTransferService {
     // let the relay's own verdict settle (its failure reaches `done` in the same tick the pipe died)
     await Promise.resolve();
     const stalled = relayFailure?.message === "relay idle timeout";
-    const timedOut = [send, recv].some((r) => r.status === "rejected" && /timed out/i.test(r.reason instanceof Error ? r.reason.message : String(r.reason)));
+    // curl's own --max-time normally fires BEFORE the agent's kill timer and ends the command with exit 28: that is a timeout too
+    const timedOut = sendExit === 28 || recvExit === 28 || [send, recv].some((r) => r.status === "rejected" && /timed out/i.test(r.reason instanceof Error ? r.reason.message : String(r.reason)));
     const agentOffline = [send, recv].some((r) => r.status === "rejected" && /offline|disconnect|not connected/i.test(r.reason instanceof Error ? r.reason.message : String(r.reason)));
     reg.cancel(new Error("part transfer failed"));
     const why = (side: string, r: PromiseSettledResult<{ exitCode: number; output: string }>): string =>

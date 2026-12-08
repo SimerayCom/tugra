@@ -100,7 +100,10 @@ function make(o: Opts = {}) {
       }),
       count: jest.fn(async ({ where }: { where: { appId?: string; databaseId?: string } }) => w.links.filter((l) => (!where.appId || l.appId === where.appId) && (!where.databaseId || l.databaseId === where.databaseId)).length),
     },
-    appMove: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.appMoves.get(where.id) ? { ...w.appMoves.get(where.id) } : null)) },
+    appMove: {
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.appMoves.get(where.id) ? { ...w.appMoves.get(where.id) } : null)),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Row }) => void Object.assign(w.appMoves.get(where.id) ?? {}, data)),
+    },
     database: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.dbs.get(where.id) ? { ...w.dbs.get(where.id) } : null)),
       // the access check: every database keeps its backups in one S3 storage unless a test says it has none
@@ -1300,6 +1303,83 @@ describe("ProjectMoveRunnerService: a destructive step is never replayed with an
       expect(t.backups.restoreTo).not.toHaveBeenCalled(); // and nothing is restored over the restored source
       expect(t.w.move.phase).toBe("ROLLED_BACK");
     });
+  });
+});
+
+describe("ProjectMoveRunnerService: one absolute freeze deadline and the project owns its apps' archives (findings 6 and 7)", () => {
+  it("the writers' freeze gets ONE absolute deadline when the copy begins, kept in the plan", async () => {
+    const t = make();
+    t.svc.freezeBudgetMs = 60_000;
+    const before = Date.now();
+    await t.svc.run("pm1");
+    const until = new Date(planOf(t.w).freezeUntil!).getTime();
+    expect(until).toBeGreaterThanOrEqual(before + 60_000);
+    expect(until).toBeLessThanOrEqual(Date.now() + 60_000);
+  });
+
+  it("a backup that fails for a reason a wait could heal is NOT tried again once the freeze deadline has passed: the move rolls back with `timeout`", async () => {
+    const t = make();
+    t.svc.freezeBudgetMs = 5;
+    t.backups.backupNow.mockImplementation(async (_u: string, id: string) => {
+      t.w.calls.push(`backup:${id}`);
+      await new Promise((r) => setTimeout(r, 20));
+      return { id: "b1", status: "FAILED", errorTail: "curl: (28) Operation timed out" };
+    });
+    await t.svc.run("pm1");
+    expect(t.w.calls.filter((c) => c === "backup:d1")).toHaveLength(1);
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "timeout" });
+    expect(t.w.calls).toContain("app.start:a1"); // the writers run again
+  });
+
+  it("a backup that is still running when the deadline comes (the command's own timer is 24 h) is given up on: the writers are not held for it", async () => {
+    const t = make();
+    t.svc.freezeBudgetMs = 30;
+    t.backups.backupNow.mockImplementation(() => new Promise(() => undefined));
+    const t0 = Date.now();
+    await t.svc.run("pm1");
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "timeout" });
+    expect(t.w.calls).toContain("app.start:a1");
+  });
+
+  it("waiting for a dropped agent never outlasts the freeze deadline either", async () => {
+    const t = make();
+    const { AgentOfflineException } = await import("../agent-gateway/agent-offline.exception");
+    let down = false;
+    t.agentWs.isOnline.mockImplementation(() => !down);
+    t.svc.agentWaitMs = 60_000; // would wait a minute...
+    t.svc.freezeBudgetMs = 30; // ...but the freeze is over in 30 ms
+    t.backups.backupNow.mockImplementation(async () => {
+      down = true;
+      throw new AgentOfflineException();
+    });
+    const t0 = Date.now();
+    await t.svc.run("pm1");
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(t.w.move.failureReason).toBe("agent_offline");
+  });
+
+  it("every volume carry is handed the freeze deadline, so none of its parts can run past it", async () => {
+    const t = make({ extraVolumes: VOLS });
+    const carry = (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry;
+    await t.svc.run("pm1");
+    const calls = carry.mock.calls.map((c) => c[0] as { deadlineMs?: number });
+    expect(calls).toHaveLength(2);
+    expect(calls.every((c) => c.deadlineMs === new Date(planOf(t.w).freezeUntil!).getTime())).toBe(true);
+  });
+
+  it("every app move the project starts is marked as the project's child (its archive is the project's to keep, announce and purge)", async () => {
+    const t = make();
+    await t.svc.run("pm1");
+    expect(t.w.appMoves.get("mv-a1")).toMatchObject({ parentId: "pm1" });
+    expect(t.w.appMoves.get("mv-a2")).toMatchObject({ parentId: "pm1" });
+  });
+
+  it("a mark that cannot be written does not stop the move (the archive then simply follows its own deadline, as before)", async () => {
+    const t = make();
+    t.prisma.appMove.update.mockRejectedValue(new Error("db"));
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("COMPLETED");
   });
 });
 

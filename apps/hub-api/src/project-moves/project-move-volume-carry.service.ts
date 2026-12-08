@@ -38,7 +38,9 @@ export class VolumeCarryError extends Error {
       /** The apply was sent and what came back says nothing (a timeout, a command error): the target volume may be wiped, partly or whole. NEVER replayed blind. */
       | "apply_unknown"
       /** An earlier run of this same apply is still working on the target. */
-      | "apply_busy",
+      | "apply_busy"
+      /** The writers' freeze deadline came before the copy finished. */
+      | "deadline",
   ) {
     super(reason);
   }
@@ -64,6 +66,8 @@ export interface CarryInput {
    * snapshot is kept (the carry is then replayed from the record the caller has).
    */
   onApplied?: () => Promise<void>;
+  /** The absolute moment (epoch ms) the writers' freeze must be over: no part attempt may run past it. */
+  deadlineMs?: number;
 }
 
 /**
@@ -169,8 +173,8 @@ export class ProjectMoveVolumeCarryService {
     const out = await transferPartResilient(
       this.transfers,
       { moveId: i.moveId, idx: i.idx, part, size: info.size, sha256: info.sha256, srcServerId: i.srcServerId, dstServerId: i.dstServerId },
-      { sleep: (ms) => this.sleep(ms), backoffMs: this.retryBackoffMs, backoffMaxMs: this.retryBackoffMaxMs, busyBackoffMs: this.busyWaitMs, busyBackoffMaxMs: Math.max(this.busyWaitMs, 15_000) },
+      { sleep: (ms) => this.sleep(ms), backoffMs: this.retryBackoffMs, backoffMaxMs: this.retryBackoffMaxMs, busyBackoffMs: this.busyWaitMs, busyBackoffMaxMs: Math.max(this.busyWaitMs, 15_000), ...(i.deadlineMs !== undefined ? { deadlineMs: i.deadlineMs } : {}) },
     );
-    if (!out.ok) throw new VolumeCarryError(out.reason === "stalled" ? "transfer_stalled" : out.reason === "agent_offline" ? "agent_offline" : "transfer_failed");
+    if (!out.ok) throw new VolumeCarryError(out.reason === "stalled" ? "transfer_stalled" : out.reason === "agent_offline" ? "agent_offline" : out.reason === "deadline" ? "deadline" : "transfer_failed");
   }
 }

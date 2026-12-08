@@ -60,6 +60,8 @@ export class ProjectMoveRunnerService {
   pollMs = POLL_MS;
   /** How long a step waits for a dropped (or rebooting) agent to come back before the move rolls back / fails as it always did. */
   agentWaitMs = 10 * 60_000;
+  /** How long the writers may stay frozen in all: ONE absolute deadline (`plan.freezeUntil`) over every command, retry and reconnect of the copy. */
+  freezeBudgetMs = 6 * 3600_000;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -130,6 +132,7 @@ export class ProjectMoveRunnerService {
     await this.carry.carry({
       moveId,
       ...i,
+      ...(plan.freezeUntil ? { deadlineMs: new Date(plan.freezeUntil).getTime() } : {}),
       opId: ops[key],
       onApplied: async () => {
         await done();
@@ -140,10 +143,23 @@ export class ProjectMoveRunnerService {
     delete ops[key];
   }
 
+  /**
+   * The project move OWNS the retention of the archive an app move of it leaves: the app move is marked as its child, so its own sweeper
+   * neither purges nor announces that archive - the project's outcome and deadline decide (see AppMoveArchiveSweeper).
+   */
+  private async adoptChild(childId: string, parentId: string): Promise<void> {
+    try {
+      await this.prisma.appMove.update({ where: { id: childId }, data: { parentId } });
+    } catch (e) {
+      this.log.warn(`could not mark app move ${childId} as a child of its project move (${e instanceof Error ? e.constructor.name : "unknown"})`);
+    }
+  }
+
   /** What a failed volume carry means for the move. An apply of unknown outcome is never retried blind: the move stops there. */
   private carryFailure(e: VolumeCarryError): StepError {
     if (e.reason === "agent_offline" || e.reason === "apply_busy") return new StepError("agent_offline");
     if (e.reason === "transfer_stalled") return new StepError("transfer_stalled");
+    if (e.reason === "deadline") return new StepError("timeout");
     return new StepError("db_volume_failed");
   }
 
@@ -162,7 +178,8 @@ export class ProjectMoveRunnerService {
 
   /** Wait (bounded) until nothing on the host is still running a command against this database's container. */
   private async hostRestoreQuiet(row: ProjectMove, serverId: string, dbId: string): Promise<void> {
-    const until = Date.now() + this.agentWaitMs;
+    const frozenUntil = parsePlan((await this.load(row.id))?.plan).freezeUntil;
+    const until = Math.min(Date.now() + this.agentWaitMs, frozenUntil ? new Date(frozenUntil).getTime() : Infinity);
     const script = `if ps -eo args 2>/dev/null | grep -F 'docker exec' | grep -F -- '${dbContainerName({ id: dbId })}' | grep -v grep >/dev/null; then echo TUGRA_VX_RUNNING; exit 1; else echo TUGRA_VX_QUIESCED; fi`;
     for (;;) {
       let quiet = false;
@@ -218,7 +235,8 @@ export class ProjectMoveRunnerService {
     const fresh = await this.load(row.id);
     if (!fresh || !["MOVING", "VERIFYING", "ROLLING_BACK"].includes(fresh.phase)) return false;
     const both = (): boolean => this.agentWs.isOnline(fresh.sourceServerId) && this.agentWs.isOnline(fresh.targetServerId);
-    const until = Date.now() + this.agentWaitMs;
+    const frozenUntil = parsePlan(fresh.plan).freezeUntil;
+    const until = Math.min(Date.now() + this.agentWaitMs, frozenUntil ? new Date(frozenUntil).getTime() : Infinity);
     let waited = false;
     while (!both()) {
       if (!waited) {
@@ -385,6 +403,10 @@ export class ProjectMoveRunnerService {
     //    says only that a stop was asked for. A copy taken before such a restart is stale: it is taken again.
     const copying = new Set(Object.entries(plan.dbs).filter(([, d]) => !d.configOnly).map(([id]) => id));
     if (copying.size) {
+      if (!plan.freezeUntil) {
+        plan.freezeUntil = new Date(Date.now() + this.freezeBudgetMs).toISOString();
+        await save();
+      }
       const used = await this.prisma.appDatabaseLink.findMany({ where: { appId: { in: appItems.map((a) => a.refId) }, databaseId: { in: [...copying] } }, select: { appId: true } });
       let restarted = false;
       for (const appId of new Set([...used.map((u) => u.appId), ...plan.frozen])) {
@@ -525,6 +547,7 @@ export class ProjectMoveRunnerService {
             throw this.wrap(e, "app_move_failed");
           });
         st.moveId = started.moveId;
+        await this.adoptChild(started.moveId, row.id);
         st.stage = "moving";
         await save();
       }
@@ -728,13 +751,18 @@ export class ProjectMoveRunnerService {
       throw new StepError(code);
     };
     const where = await this.storageName(it.refId);
+    // the freeze is ONE absolute deadline: no attempt starts after it, and one that is under way when it comes is given up on (the backup
+    // command keeps its own 24 h timer, which is far past the point where the writers should have been running again)
+    const until = plan.freezeUntil ? new Date(plan.freezeUntil).getTime() : Infinity;
     for (let attempt = 1; ; attempt++) {
+      if (Date.now() >= until) await fail("timeout", "backup: the writers have been stopped for longer than the move may take, so it is given up");
       let tail = "";
       try {
-        const b = await this.backups.backupNow(row.actorId, it.refId);
+        const b = await this.beforeFreezeEnds(until, this.backups.backupNow(row.actorId, it.refId));
         if (b.status === "SUCCESS") return b;
         tail = (b as { errorTail?: string | null }).errorTail ?? b.status;
       } catch (e) {
+        if (e instanceof StepError) throw e; // the freeze deadline
         if (e instanceof AgentOfflineException) throw new StepError("agent_offline");
         tail = e instanceof Error ? e.message : "";
       }
@@ -749,6 +777,23 @@ export class ProjectMoveRunnerService {
         await fail("db_backup_failed", oneLine(`backup: ${tail || "the backup could not run"}`));
       }
       await this.sleep(this.pollMs * 2 ** (attempt - 1));
+    }
+  }
+
+  /** The promise's result, or a StepError("timeout") when the absolute freeze deadline comes first (the timer never outlives the call). */
+  private async beforeFreezeEnds<T>(untilMs: number, p: Promise<T>): Promise<T> {
+    if (!Number.isFinite(untilMs)) return p;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        p,
+        new Promise<never>((_, rej) => {
+          timer = setTimeout(() => rej(new StepError("timeout")), Math.max(0, untilMs - Date.now()));
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      p.catch(() => undefined); // a backup abandoned at the deadline may still fail later: nobody is waiting for it
     }
   }
 
@@ -998,6 +1043,7 @@ export class ProjectMoveRunnerService {
           if (app.serverId === row.targetServerId) {
             const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name });
             u.moveId = started.moveId;
+            await this.adoptChild(started.moveId, row.id);
             u.stage = "moving";
             await save();
           } else {

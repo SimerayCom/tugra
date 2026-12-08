@@ -121,6 +121,13 @@ describe("PartTransferService", () => {
     expect(plain).not.toHaveProperty("timedOut");
   });
 
+  it("curl's own --max-time (exit 28), which fires before the agent's kill timer, is a timeout: both exits are normal command results, not rejections", async () => {
+    const send = await make({ onSend: async (server) => (server === "s1" ? { exitCode: 28, output: "curl: (28) Operation timed out" } : { exitCode: 18, output: "" }) }).svc.transfer(req);
+    expect(send).toMatchObject({ ok: false, sendExit: 28, timedOut: true });
+    const recv = await make({ onSend: async (server) => (server === "s2" ? { exitCode: 28, output: "curl: (28) Operation timed out" } : { exitCode: 0, output: "TUGRA_VX_SEND_OK\n" }) }).svc.transfer(req);
+    expect(recv).toMatchObject({ ok: false, recvExit: 28, timedOut: true });
+  });
+
   it("a part retried with a bigger budget passes it to BOTH agent commands (curl --max-time and the agent's kill timer)", async () => {
     const t = make();
     await t.svc.transfer({ ...req, maxTimeSec: 1680, timeoutMs: 1_740_000 });

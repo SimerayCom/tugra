@@ -81,4 +81,61 @@ describe("transferPartResilient", () => {
       { attempt: 2, detail: "two", stalled: false, willRetry: true },
     ]);
   });
+
+  it("a stalled link and a corrupt part spend SEPARATE budgets: three stalls then two bad checksums still get through (the stalls did not use up the checksum tries)", async () => {
+    const t = run([bad({ stalled: true }), bad({ stalled: true }), bad({ stalled: true }), bad({ recvExit: 66 }), bad({ recvExit: 66 }), good]);
+    expect(await t.promise).toEqual({ ok: true, attempts: 6 });
+    const three = run([bad({ recvExit: 66 }), bad({ recvExit: 66 }), bad({ recvExit: 66 }), good]);
+    expect(await three.promise).toMatchObject({ ok: false, reason: "sha_mismatch" }); // but the integrity budget is still three
+  });
+
+  it("curl's own timeout (exit 28, flagged timedOut by the transfer) counts as a transient failure like a stall", async () => {
+    const t = run(Array(10).fill(bad({ sendExit: 28, recvExit: 28, timedOut: true })));
+    expect(await t.promise).toMatchObject({ ok: false, attempts: TRANSIENT_PART_ATTEMPTS });
+  });
+
+  describe("one absolute deadline (the writers are frozen the whole time)", () => {
+    it("every attempt's time budget is cut to what is left before the deadline, the first attempt included", async () => {
+      const t = run([bad({ timedOut: true }), good], { deadlineMs: Date.now() + 120_000 });
+      await t.promise;
+      // 120 s left, minus the agent's margin: ~60 s of curl; the default 840 s would have outlived the deadline
+      expect(t.calls[0].maxTimeSec).toBeLessThanOrEqual(60);
+      expect(t.calls[0].maxTimeSec).toBeGreaterThanOrEqual(30);
+      expect(t.calls[0].timeoutMs).toBeLessThanOrEqual(120_000);
+      expect(t.calls[1].timeoutMs).toBeLessThanOrEqual(120_000);
+    });
+
+    it("no attempt starts that cannot finish in what is left: the part fails with the reason `deadline`, nothing is sent", async () => {
+      const t = run([good], { deadlineMs: Date.now() + 80_000 }); // less than the margin + the shortest curl budget
+      expect(await t.promise).toMatchObject({ ok: false, reason: "deadline" });
+      expect(t.transfers.transfer).not.toHaveBeenCalled();
+    });
+
+    it("a retry that would run past the deadline is not made", async () => {
+      let nowOffset = 0;
+      const realNow = Date.now;
+      jest.spyOn(Date, "now").mockImplementation(() => realNow() + nowOffset);
+      try {
+        const t = run([bad({ timedOut: true }), good], { deadlineMs: realNow() + 200_000, sleep: async () => void (nowOffset += 150_000) });
+        expect(await t.promise).toMatchObject({ ok: false, reason: "deadline" });
+        expect(t.transfers.transfer).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+
+    it("a part may not take longer in all than its own total budget, whatever the number of attempts left", async () => {
+      let nowOffset = 0;
+      const realNow = Date.now;
+      jest.spyOn(Date, "now").mockImplementation(() => realNow() + nowOffset);
+      try {
+        const t = run([bad({ stalled: true }), bad({ stalled: true }), good], { maxTotalMs: 300_000, sleep: async () => void (nowOffset += 280_000) });
+        expect(await t.promise).toMatchObject({ ok: false, reason: "stalled" });
+        expect(t.transfers.transfer).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.restoreAllMocks();
+      }
+    });
+  });
 });
+

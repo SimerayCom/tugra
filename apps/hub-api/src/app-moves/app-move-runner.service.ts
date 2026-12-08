@@ -798,6 +798,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * the target confirmed (`partsDone`), so a retry - or a resumed move - only ever repeats THIS part.
    */
   private async transferPart(run: MoveRun, id: string, idx: number, part: number, info: { size: number; sha256: string }, src: string, dst: string): Promise<void> {
+    // the writers are stopped for as long as this takes: no attempt may run past the move's deadline (in flight either: its budget is cut to what is left)
+    const dl = (await this.prisma.appMove.findUnique({ where: { id }, select: { deadlineAt: true } }))?.deadlineAt;
     const out = await transferPartResilient(
       this.transfers,
       { moveId: id, idx, part, size: info.size, sha256: info.sha256, srcServerId: src, dstServerId: dst },
@@ -808,6 +810,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         busyBackoffMs: this.timing.busyBackoffMs,
         busyBackoffMaxMs: this.timing.busyBackoffMaxMs,
         busyMaxWaitMs: 12 * HOUR_MS, // the move's own deadline ends a wait that never frees
+        ...(dl ? { deadlineMs: dl.getTime() } : {}),
         beforeAttempt: () => this.checkpoint(run, id, "TRANSFERRING"),
         onHandle: (h) => run.handles.add(h),
         isCancelled: () => run.cancelled,
@@ -822,6 +825,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     run.handles.clear();
     if (out.ok) return;
     if (run.cancelled) throw new MoveAbort("cancelled", "TRANSFERRING");
+    if (out.reason === "deadline") throw new MoveAbort("deadline_exceeded", "TRANSFERRING", out.detail);
     const reason: AppMoveFailureReason = out.reason === "agent_offline" ? "agent_offline" : out.reason === "stalled" ? "transfer_stalled" : out.reason === "sha_mismatch" ? "sha_mismatch" : out.reason === "size_mismatch" ? "size_mismatch" : "transfer_failed";
     throw new MoveAbort(reason, "TRANSFERRING", out.detail);
   }

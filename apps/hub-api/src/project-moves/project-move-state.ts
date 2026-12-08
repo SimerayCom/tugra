@@ -68,6 +68,8 @@ export interface StoredPlan {
   rollbackRemaining?: RollbackRemainingItem[];
   /** Volume carries in flight: volume index -> the operation id of its apply (written before the first dispatch, dropped once recorded). */
   carryOps?: Record<string, string>;
+  /** The ABSOLUTE moment (ISO) the writers' freeze must be over: every command, retry and reconnect of the copy runs inside it. */
+  freezeUntil?: string;
   /** The owner asked for the undo of a failed move (the runner then runs the full rollback, not the automatic one). */
   ownerRollback?: boolean;
   undo?: UndoState;
@@ -98,6 +100,7 @@ export function parsePlan(v: unknown): StoredPlan {
     safetyPurged: o.safetyPurged === true,
     ...(typeof o.safetyRemindedAt === "string" ? { safetyRemindedAt: o.safetyRemindedAt } : {}),
     ...(o.carryOps && typeof o.carryOps === "object" ? { carryOps: o.carryOps } : {}),
+    ...(typeof o.freezeUntil === "string" ? { freezeUntil: o.freezeUntil } : {}),
     ...(Array.isArray(o.rollbackRemaining) ? { rollbackRemaining: parseRemaining(o.rollbackRemaining) } : {}),
     ownerRollback: o.ownerRollback === true,
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),
