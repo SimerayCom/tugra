@@ -12,6 +12,7 @@ export const MoveAckSchema = z
     hostPortChanged: z.boolean().default(false), // plain hostPort busy on target -> reallocated
     domainChanges: z.boolean().default(false), // magic domain changes/dropped, or custom domain DNS must be repointed
     mongoReplicaSet: z.boolean().default(false), // project move: a MongoDB replica set is moved to one node
+    mysqlOrphanDefiners: z.boolean().default(false), // project move: objects of a definer nobody has belong to the application login
   })
   .strict();
 export type MoveAckInput = z.infer<typeof MoveAckSchema>;

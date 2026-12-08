@@ -767,10 +767,16 @@ export const PROJECT_MOVE_BLOCKERS = [
   "db_replica_set",
   /** The copy would run an older server than the source (a dump of a newer server may not load). */
   "db_version_downgrade",
+  /** Objects of a MySQL / MariaDB database are defined by an account that does not exist; the owner has to say who they belong to (`acknowledge.mysqlOrphanDefiners`). */
+  "db_definer_missing",
+  /** The accounts or ACL users of a database cannot be read, so they could not be carried. */
+  "db_accounts_unreadable",
+  /** The write fence needs a server that can hold one (Redis 6.2 or later). */
+  "db_cannot_fence",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
-export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "db_replica_set_single_node", "db_source_secondary", "db_extra_schemas", "db_accounts_unreadable", "db_probe_unavailable"] as const;
+export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "db_replica_set_single_node", "db_source_secondary", "db_extra_schemas", "db_definer_remapped", "db_probe_unavailable"] as const;
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [
@@ -780,6 +786,10 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_restore_failed",
   /** The restored copy does not hold what the source holds (row counts, schema, accounts): found before any app moved. */
   "db_data_mismatch",
+  /** The source database could not be fenced against writes, so nothing was copied. */
+  "db_fence_failed",
+  /** The copy's real server version could not be established or is older than the source's. */
+  "db_version_blocked",
   "db_volume_failed",
   "image_carry_failed",
   "prebuild_failed",

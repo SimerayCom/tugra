@@ -72,7 +72,10 @@
     "image_unavailable": "{ref}: its image exists only on the old server and cannot be read there, so the new server could not run the identical image.",
     "db_used_outside": "{ref} uses a database of this project in its own variables but is not part of the project: it would lose the database when the old copy is set aside. Move it with the project or point it elsewhere first.",
     "db_replica_set": "A MongoDB replica set moves to ONE node: the member list and the set name are not carried, and an app that connects with replicaSet= must drop it.",
-    "db_version_downgrade": "The copy would run an older server than the one that made the data, so the data may not load. Pin the image to the version it runs now first."
+    "db_version_downgrade": "The copy would run an older server than the one that made the data, so the data may not load. Pin the image to the version it runs now first.",
+    "db_definer_missing": "Some views, routines, triggers or events are defined by an account that does not exist, not even on the old server. Accept that they now belong to the database's own application login (never to an administrator), or fix their definer first.",
+    "db_accounts_unreadable": "The accounts or users of a database cannot be read (the administrator login of its container does not work), so they could not be carried. Fix the login first.",
+    "db_cannot_fence": "A database cannot be locked against writes while it is copied (Redis needs version 6.2 or later), so its data could not be moved safely."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -86,8 +89,8 @@
     "db_replica_set_single_node": "{ref} is a replica set and becomes a single node on the new server: its member list and set name are not carried.",
     "db_source_secondary": "{ref} is a replica-set member that is not the primary: its data may lag the primary.",
     "db_extra_schemas": "{ref}: the server holds other databases besides the one this record names. Only the named one moves.",
-    "db_accounts_unreadable": "{ref}: its accounts could not be read (the root login of the container did not work), so its users and grants are not carried.",
-    "db_probe_unavailable": "{ref}: the running database could not be asked about its version, replica set and accounts. The move can go on; its copy is checked after the restore."
+    "db_probe_unavailable": "{ref}: the running database could not be asked about its version, replica set and accounts. The move can go on; its copy is checked after the restore.",
+    "db_definer_remapped": "{ref}: objects of an account that does not exist now belong to the database's application login."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -108,7 +111,9 @@
     "prebuild_failed": "An app's image could not be built for the commit it runs. Nothing was stopped: every app still runs on the old server. The move's details say which app and why (for example, the build ran out of memory).",
     "rolled_back_by_owner": "You undid this move. The apps are back on the old server.",
     "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed.",
-    "db_data_mismatch": "The restored copy of a database does not hold what the source holds. Nothing was moved: every app still runs on the old server. The move's details say what differs."
+    "db_data_mismatch": "The restored copy of a database does not hold what the source holds. Nothing was moved: every app still runs on the old server. The move's details say what differs.",
+    "db_fence_failed": "A database could not be locked against writes while its data was copied, so nothing was moved: every app still runs on the old server.",
+    "db_version_blocked": "The copy of a database runs a server that is older than the old one's, or its version could not be established, so nothing was restored. Nothing was moved."
   },
   "check": {
     "app_running": "The app is running on the new server",
@@ -159,5 +164,6 @@
   "itemBytes": {
     "backup": "Backed up so far: {size}",
     "restore": "Restored so far: {size}"
-  }
+  },
+  "ackMysqlOrphanDefiners": "I understand objects defined by an account that does not exist will belong to the database's application login."
 }

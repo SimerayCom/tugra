@@ -61734,6 +61734,10 @@
                       "mongoReplicaSet": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "mysqlOrphanDefiners": {
+                        "default": false,
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -62123,6 +62127,10 @@
                         "type": "boolean"
                       },
                       "mongoReplicaSet": {
+                        "default": false,
+                        "type": "boolean"
+                      },
+                      "mysqlOrphanDefiners": {
                         "default": false,
                         "type": "boolean"
                       }
@@ -84633,6 +84641,10 @@
                       "mongoReplicaSet": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "mysqlOrphanDefiners": {
+                        "default": false,
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false
@@ -84771,6 +84783,10 @@
                         "type": "boolean"
                       },
                       "mongoReplicaSet": {
+                        "default": false,
+                        "type": "boolean"
+                      },
+                      "mysqlOrphanDefiners": {
                         "default": false,
                         "type": "boolean"
                       }

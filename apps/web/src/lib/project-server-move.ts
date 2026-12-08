@@ -59,6 +59,7 @@ export const MOVE_ACKS: ReadonlyArray<{ ack: MoveAckKey; label: string; text: st
   { ack: "resetCpuset", label: "apps.moveAckResetCpuset", text: "apps.moveBlocker_cpuset_exceeds" },
   // a project move only: raised by the plan itself (a database), not by an app's preflight
   { ack: "mongoReplicaSet", label: "projectMove.ackMongoReplicaSet", text: "projectMove.blocker.db_replica_set" },
+  { ack: "mysqlOrphanDefiners", label: "projectMove.ackMysqlOrphanDefiners", text: "projectMove.blocker.db_definer_missing" },
 ];
 
 
