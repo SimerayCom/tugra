@@ -462,4 +462,8 @@ export class InPlaceWorldService implements InPlaceWorld {
   now(): Date {
     return new Date();
   }
+
+  mono(): number {
+    return performance.now();
+  }
 }

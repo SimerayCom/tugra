@@ -295,4 +295,6 @@ export interface InPlaceWorld {
   notify?(teamId: string, event: string, ctx: Record<string, unknown>): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): Date;
+  /** A monotonic clock in ms (it never jumps with the system time): every deadline of a call is measured on it, never on `now()`. */
+  mono(): number;
 }

@@ -162,6 +162,17 @@ describe("swapGate", () => {
     expect(swapGate([item({ itemRef: "a", domains: at("x.example.com", "/shop") }), item({ itemRef: "b", domains: at("x.example.com", "/shop") })])).toEqual({ ok: true });
     expect(swapGate([item({ itemRef: "a", domains: at("x.example.com", "/shop") }), item({ itemRef: "b", domains: at("y.example.com", "/admin") })])).toEqual({ ok: true });
   });
+  it("with the clock given, a pass older than its window does not stand, and every routed domain (an app that starts at the switch included) needs a usable reading of Coolify", () => {
+    const now = new Date("2026-12-08T10:00:00Z");
+    const pass = (minutesAgo: number) => [{ host: "a.example.com", tempCheck: "ok" as const, finalCheck: "pending" as const, cert: "pending" as const, passedAt: new Date(now.getTime() - minutesAgo * 60_000).toISOString() }];
+    const read = { "a.example.com": probe(200) };
+    expect(swapGate([item({ itemRef: "a", domains: pass(2), baseline: read })], null, now)).toEqual({ ok: true });
+    expect(swapGate([item({ itemRef: "a", domains: pass(11), baseline: read })], null, now)).toMatchObject({ ok: false, code: "not_tested", host: "a.example.com" });
+    expect(swapGate([item({ itemRef: "a", domains: [{ ...pass(2)[0], passedAt: undefined }], baseline: read })], null, now)).toMatchObject({ ok: false, code: "not_tested" });
+    expect(swapGate([item({ itemRef: "a", exclusive: true, domains: pass(2), baseline: {} })], null, now)).toMatchObject({ ok: false, code: "no_baseline", host: "a.example.com" });
+    expect(swapGate([item({ itemRef: "a", exclusive: true, domains: pass(2), baseline: { "a.example.com": { ...probe(200), status2: 502 } } })], null, now)).toMatchObject({ ok: false, code: "no_baseline" });
+    expect(swapGate([item({ itemRef: "a", exclusive: true, domains: pass(2), baseline: { "a.example.com": probe(503) } })], null, now)).toEqual({ ok: true }); // a broken answer is a reading too
+  });
   it("an unfinished test or one that could not be made leaves nothing standing", () => {
     expect(swapGate([item({ itemRef: "a" })], "test_open")).toMatchObject({ ok: false, code: "not_tested", itemRef: "a" });
     expect(swapGate([item({ itemRef: "a" })], "probe_unavailable")).toMatchObject({ ok: false, code: "not_tested" });

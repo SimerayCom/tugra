@@ -406,7 +406,7 @@ export const CERT_BATCH = 5;
 
 // ───────────────────────────── gates ─────────────────────────────
 
-export type SwapGate = { ok: true } | { ok: false; code: "no_items" | "not_tested" | "test_failed" | "item_not_ready" | "route_ambiguous"; itemRef?: string; host?: string };
+export type SwapGate = { ok: true } | { ok: false; code: "no_items" | "not_tested" | "test_failed" | "item_not_ready" | "route_ambiguous" | "no_baseline"; itemRef?: string; host?: string };
 
 /**
  * A hostname that is routed at more than one path across the takeover's domains (or at a path in one app and at its root in another). The test
@@ -432,7 +432,13 @@ export function ambiguousRoute(items: readonly Pick<TakeoverItem, "state" | "ite
  * temporary check. Apps that share data with Coolify's copy cannot run alongside, so their domains are checked right after the switch
  * instead (and "give back" is the answer to a failure there); they never block here for lack of a test, only for a prepared failure.
  */
-export function swapGate(items: readonly TakeoverItem[], latest: string | null = null): SwapGate {
+/** How long what a test settled (a domain that passed, a yardstick that was read) is good for: a pass older than this does not authorize the switch. */
+export const EVIDENCE_FRESH_MS = 10 * 60_000;
+
+/** Is Coolify's answer for this host read and fit to compare with (both of its fetches agree)? A broken answer is a reading too. */
+export const hasBaseline = (i: Pick<TakeoverItem, "baseline">, host: string): boolean => !!i.baseline[host] && pairOk(i.baseline[host]);
+
+export function swapGate(items: readonly TakeoverItem[], latest: string | null = null, now?: Date): SwapGate {
   const active = items.filter((i) => i.state !== "skipped");
   if (active.length === 0) return { ok: false, code: "no_items" };
   const route = ambiguousRoute(items);
@@ -447,10 +453,14 @@ export function swapGate(items: readonly TakeoverItem[], latest: string | null =
   }
   for (const i of active) {
     if (i.state !== "prepared") return { ok: false, code: "item_not_ready", itemRef: i.itemRef };
+    // every routed domain, an app that starts at the switch included, needs Coolify's answer read before the switch: the check after it holds the copy to it
+    if (now) for (const d of i.domains) if (!hasBaseline(i, d.host)) return { ok: false, code: "no_baseline", itemRef: i.itemRef, host: d.host };
     if (i.exclusive || i.afterSwitch) continue;
     for (const d of i.domains) {
       if (d.tempCheck === "failed") return { ok: false, code: "test_failed", itemRef: i.itemRef, host: d.host };
       if (d.tempCheck !== "ok") return { ok: false, code: "not_tested", itemRef: i.itemRef, host: d.host };
+      // a pass is good for a while: one produced longer ago than that (the owner came back late) is tested again, whatever the flag says
+      if (now && !(d.passedAt && now.getTime() - Date.parse(d.passedAt) < EVIDENCE_FRESH_MS)) return { ok: false, code: "not_tested", itemRef: i.itemRef, host: d.host };
     }
   }
   return { ok: true };

@@ -174,7 +174,9 @@ export class InPlaceCutover {
     // was being compared when the step stopped (not tested yet, a failed try) is compared the next time too: the swap never rests on an unchecked plan.
     const stale = st.status === "TESTING" && staleWorkers(st).length > 0;
     const driftPending = ctx.step.compensation?.inPlaceDriftPending === true && st.status === "TESTING";
-    if (((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") || stale || driftPending) {
+    // the passes of the dark test expire: the owner's go-ahead may come long after them, and the swap then asks for the test again (against the same reviewed plan)
+    const retest = st.status === "TESTING" && !st.gate.ok && st.gate.code === "not_tested";
+    if (((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") || stale || driftPending || retest) {
       const verify = ctx.stepState("VERIFY");
       if (verify.status !== "PASSED") throw new StepFailure("cutover.verify-not-passed", {}, false);
       // the owner's "Try again" is the go-ahead for the same reviewed plan (the drift check below refuses any other): an approval that stood when the first
@@ -302,7 +304,7 @@ export class InPlaceCutover {
     if (st.status === "GIVEN_BACK" || st.status === "FAILED") await this.reholdSettings(ctx);
     const found = afterSwapFindings(st);
     // the ports were found lost: nothing below completes the step, whatever the domains passed before (Coolify's proxy may be serving them)
-    if (st.failureCode === "swap_lost" || st.failureCode === "route_ambiguous") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
+    if (st.failureCode === "swap_lost" || st.failureCode === "route_ambiguous" || st.failureCode === "baseline_missing") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
     // a takeover made before routes were told apart may serve one hostname at two paths: its passes stood for one look per hostname, so it does not complete
     if (ambiguousRoute(st.items.map((i) => ({ state: (i.skipped ? "skipped" : "prepared") as "skipped" | "prepared", itemRef: i.itemRef, domains: i.domains })))) throw new StepFailure(CUTOVER_FAILURE.route_ambiguous, dbFailureParams(st), true);
     // the freeze ends only when every active host has passed its check through Tugra's own proxy: one still pending is not served yet

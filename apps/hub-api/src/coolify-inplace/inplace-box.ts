@@ -1469,6 +1469,10 @@ export class Box implements InPlaceWorld {
     this.sleeps += 1;
     this.clock = new Date(this.clock.getTime() + 5_000);
   }
+  /** The test world's monotonic clock moves with its clock (a sleep or a slow command), so a deadline can be proved on it. */
+  mono(): number {
+    return this.clock.getTime();
+  }
   now(): Date {
     return this.clock;
   }

@@ -85,6 +85,8 @@ const swapRun = async (t: ReturnType<typeof build>) => {
   await t.svc.runSwap(ACTOR, "run1");
   return (await t.svc.runView(ACTOR, "run1")).id;
 };
+/** `n` plain apps on their own hostnames (the apps of a large fleet). */
+const fleetApps = (n: number, from = 0): BoxApp[] => Array.from({ length: n }, (_, k) => ({ appId: `appf${from + k}`, itemRef: `app:s1:f${from + k}uuid`, name: `f${from + k}`, host: `f${from + k}.example.com`, ctrId: (from + k + 1).toString(16).padStart(4, "0").repeat(16), ctrName: `f${from + k}uuid-20261125T101010`, image: `f${from + k}uuid:aaa111` }));
 /** What the guided run reads of the takeover (the gate and whether it counts as verified). */
 const runState = async (t: ReturnType<typeof build>, id: string) => {
   const x = t.svc as unknown as { rowOf(id: string): Promise<unknown>; stateOf(r: unknown): { gate: { ok: boolean; code?: string; host?: string }; verified: boolean; failureCode: string | null } };
@@ -408,6 +410,82 @@ describe("test", () => {
     }
     expect((await runState(t, p.id)).gate).toEqual({ ok: true });
     expect(calls).toBeLessThanOrEqual(3);
+  });
+  it("a pass that is older than its window does not authorize the switch: the owner who comes back late tests again", async () => {
+    const t = build();
+    const p = await plan(t);
+    expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
+    t.box.clock = new Date(t.box.clock.getTime() + 11 * 60_000); // the go-ahead comes eleven minutes after the pass
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested", host: "web.example.com" } });
+    expect((await runState(t, p.id)).gate).toMatchObject({ ok: false, code: "not_tested" });
+    await t.svc.test(ACTOR, p.id);
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+  });
+  it("a pass that is restored from an earlier call is not restored when Coolify's own answer changed in this call", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    // the row as a call that ran out of time leaves it: web passed five minutes ago, its yardstick was read fifteen minutes ago
+    const row = t.rows.get(p.id)!;
+    const items = row.items as Array<{ domains: Array<{ tempCheck: string; passedAt?: string }>; baselineAt?: Record<string, string> }>;
+    items[0].domains[0].passedAt = new Date(t.box.clock.getTime() - 5 * 60_000).toISOString();
+    items[0].baselineAt = { "web.example.com": new Date(t.box.clock.getTime() - 15 * 60_000).toISOString() };
+    (row.rollback as { testPartial?: boolean }).testPartial = true;
+    t.box.coolifyPage.set("web.example.com", "page B"); // the live site changed since: the old pass was made against another page
+    const d = (await t.svc.test(ACTOR, p.id)).items[0].domains[0];
+    expect(d.tempCheck).toBe("pending");
+    expect(d.check).toMatchObject({ reason: "content_differs" });
+  });
+  it("an app that starts at the switch needs its Coolify answer read before the switch too: without it, or with an answer whose two fetches disagree, the swap is refused", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const items = t.rows.get(p.id)!.items as Array<{ baseline: Record<string, unknown> }>;
+    const kept = items[1].baseline["api.example.com"];
+    items[1].baseline = {}; // the exclusive app (api) was never read
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_no_baseline", host: "api.example.com" } });
+    items[1].baseline = { "api.example.com": { ...(kept as object), status: 200, status2: 502 } }; // read, but the second fetch failed
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_no_baseline", host: "api.example.com" } });
+    items[1].baseline = { "api.example.com": kept };
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+  });
+  it("a Coolify read that ran out of time before it reached an app that starts at the switch does not count as complete: the next call reads what is missing", async () => {
+    const t = build({ apps: [...fleetApps(10), data] });
+    const p = await plan(t);
+    const exec = t.box.exec.bind(t.box);
+    let killed = false;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      if (!killed && c.includes("TUGRA_IP_PROBE") && c.includes("IP=127.0.0.1") && c.includes("api.example.com")) {
+        killed = true; // the second chunk of the first read (the one with api) is stopped at its limit
+        return { exitCode: 124, output: "" };
+      }
+      return exec(s, c, ...rest);
+    };
+    await t.svc.test(ACTOR, p.id);
+    expect((await runState(t, p.id)).gate).toMatchObject({ ok: false, code: "no_baseline", host: "api.example.com" });
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_no_baseline" } });
+    await t.svc.test(ACTOR, p.id); // goes on from what was read
+    expect((await runState(t, p.id)).gate).toEqual({ ok: true });
+  });
+  it("deadlines are on the monotonic clock: the system's time jumping during a call does not cut it short", async () => {
+    const t = build();
+    const p = await plan(t);
+    let m = 0;
+    t.box.mono = () => m;
+    t.box.sleep = async () => {
+      m += 5_000;
+      t.box.clock = new Date(t.box.clock.getTime() + 5_000);
+    };
+    const exec = t.box.exec.bind(t.box);
+    let jumped = false;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      if (!jumped && c.includes("tugra-proxy") && c.includes("TUGRA_IP_PROBE")) {
+        jumped = true;
+        t.box.clock = new Date(t.box.clock.getTime() + 3_600_000); // the wall clock jumps an hour forward
+      }
+      return exec(s, c, ...rest);
+    };
+    expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
   });
   it("the swap itself requires a conclusive latest test, whatever an earlier pass left on the domains", async () => {
     const t = build();
@@ -1857,6 +1935,62 @@ describe("an answer is credited only while Tugra's proxy is seen holding the por
     expect(after.failureCode).toBe("route_ambiguous");
     expect((await runState(t, v.id)).verified).toBe(false);
     expect((t.rows.get(v.id)!.items as typeof items).flatMap((i) => i.domains).every((d) => d.finalCheck === "pending")).toBe(true);
+  });
+  it("a VERIFIED row whose checks are taken back by an unreadable proxy is SWAPPED again, so the run asks for the verification and the timer makes it", async () => {
+    const t = build();
+    const v = await swapOk(t);
+    await t.svc.verify(ACTOR, v.id);
+    expect(t.rows.get(v.id)!.status).toBe("VERIFIED");
+    const exec = t.box.exec.bind(t.box);
+    let unreadable = true;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => (unreadable && c.includes("TUGRA_SWAP_STATUS_END") ? { exitCode: 0, output: "garbage" } : exec(s, c, ...rest));
+    await t.svc.sweepFallbacks();
+    await t.svc.verify(ACTOR, v.id);
+    expect(t.rows.get(v.id)!.status).toBe("SWAPPED");
+    unreadable = false;
+    await t.svc.sweepFallbacks(); // the timer works on a SWAPPED row again and makes the verification
+    expect(t.rows.get(v.id)!.status).toBe("VERIFIED");
+  });
+  it("a takeover swapped before every routed domain was read first has no reading to compare an app with: it says so and does not complete", async () => {
+    const t = build();
+    const v = await swapOk(t);
+    const row = t.rows.get(v.id)!;
+    (row.items as Array<{ baseline: Record<string, unknown> }>)[1].baseline = {};
+    row.status = "SWAPPED";
+    row.failureCode = null;
+    const after = await t.svc.verify(ACTOR, v.id);
+    expect(after.failureCode).toBe("baseline_missing");
+    expect((await runState(t, v.id)).verified).toBe(false);
+  });
+  it("the check after the switch goes on from what it settled: a fleet whose probes outlast one pass is verified pass by pass", async () => {
+    const t = build({ apps: fleetApps(25) });
+    const p = await plan(t);
+    const exec = t.box.exec.bind(t.box);
+    // dark probes are quick; once Tugra owns the ports every command of 10 hosts takes 25 s and is stopped at the limit it was given
+    t.box.exec = async (s: string, c: string, timeoutMs?: number, ...rest: never[]) => {
+      if (!c.includes("TUGRA_IP_PROBE")) return exec(s, c, timeoutMs as never, ...rest);
+      const cost = t.box.tugraProxy.published ? 25_000 : 3_000;
+      if (timeoutMs !== undefined && cost > timeoutMs) {
+        t.box.clock = new Date(t.box.clock.getTime() + timeoutMs);
+        return { exitCode: 124, output: "" };
+      }
+      t.box.clock = new Date(t.box.clock.getTime() + cost);
+      return exec(s, c, timeoutMs as never, ...rest);
+    };
+    await t.svc.test(ACTOR, p.id);
+    expect((await runState(t, p.id)).gate).toEqual({ ok: true });
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    const okCount = (x: typeof v) => x.items.flatMap((i) => i.domains).filter((d) => d.finalCheck === "ok").length;
+    expect(okCount(v)).toBeGreaterThan(0);
+    expect(okCount(v)).toBeLessThan(25); // one pass does not cover the fleet
+    let passes = 0;
+    let cur = v;
+    while (okCount(cur) < 25 && passes < 5) {
+      cur = await t.svc.verify(ACTOR, p.id);
+      passes += 1;
+    }
+    expect(okCount(cur)).toBe(25);
+    expect(passes).toBeLessThanOrEqual(3);
   });
   it("a takeover whose ports were found lost is not verified, whatever its domains passed before", async () => {
     const t = build();
