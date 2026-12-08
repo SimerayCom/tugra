@@ -12,6 +12,7 @@ import { posix } from "node:path";
 import { z } from "zod";
 import { gitCloneSteps, shq, type AppSpec } from "./deploy-script";
 import { assertScriptFits } from "./env-render";
+import { composeEnv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
 import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER, symlinkGuardSteps } from "./compose-git";
 import { composeProject, isGitCompose } from "./compose-script";
@@ -53,7 +54,7 @@ export function buildComposePreviewScript(app: AppSpec): string {
     // Same variable + trap as secretsDirPrelude: gitCloneSteps APPENDS its own dir and re-installs this identical trap.
     'TUGRA_SEC_DIRS="$PV"',
     "trap 'rm -rf $TUGRA_SEC_DIRS' EXIT INT TERM HUP",
-    `docker compose config --help 2>&1 | grep -q -- '--no-interpolate' || { echo "${PREVIEW_UNSUPPORTED_MARKER}"; exit 2; }`,
+    `${composeEnv()}docker compose config --help 2>&1 | grep -q -- '--no-interpolate' || { echo "${PREVIEW_UNSUPPORTED_MARKER}"; exit 2; }`,
   ];
   const fail = `{ echo "${PREVIEW_ERR_MARKER}$(head -c 2000 "$PV/err" | base64 | tr -d '\\n')"; exit 1; }`;
   if (isGitCompose(app)) {
@@ -66,14 +67,14 @@ export function buildComposePreviewScript(app: AppSpec): string {
       // Same static pre-check as the deploy render: nothing is read by `config` before it passes. Its reason (a fixed
       // vocabulary) rides the same error marker as a compose error.
       ...renderGuardSteps('$CLONE', shq(`${clone}/${rel}`)).map((l, i) => (i === 1 ? `tugra_render_guard "$CLONE" ${shq(`${clone}/${rel}`)} >"$PV/err" 2>&1 || ${fail}` : l)),
-      `TUGRA_R=$(cd ${shq(posix.dirname(`${clone}/${rel}`))} && docker compose --project-directory ${shq(posix.dirname(`${clone}/${rel}`))} -p ${proj} -f ${shq(`${clone}/${rel}`)} config --no-interpolate 2>"$PV/err") || ${fail}`,
+      `TUGRA_R=$(cd ${shq(posix.dirname(`${clone}/${rel}`))} && ${composeEnv()}docker compose --project-directory ${shq(posix.dirname(`${clone}/${rel}`))} -p ${proj} -f ${shq(`${clone}/${rel}`)} config --no-interpolate 2>"$PV/err") || ${fail}`,
     );
   } else {
     lines.push(
       `printf %s ${shq(b64(app.composeFile ?? ""))} | base64 -d > "$PV/docker-compose.yml"`,
       // Defense in depth for a stored compose (the hub already gates its keys and env_file): nothing outside $PV is read.
       ...renderGuardSteps('$PV', '"$PV/docker-compose.yml"').map((l, i) => (i === 1 ? `tugra_render_guard "$PV" "$PV/docker-compose.yml" >"$PV/err" 2>&1 || ${fail}` : l)),
-      `TUGRA_R=$(docker compose -p ${proj} -f "$PV/docker-compose.yml" config --no-interpolate 2>"$PV/err") || ${fail}`,
+      `TUGRA_R=$(${composeEnv()}docker compose -p ${proj} -f "$PV/docker-compose.yml" config --no-interpolate 2>"$PV/err") || ${fail}`,
     );
   }
   lines.push(

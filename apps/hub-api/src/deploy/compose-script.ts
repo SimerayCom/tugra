@@ -24,6 +24,7 @@ import {
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { assertAllowedComposeKeys } from "./compose-safety";
+import { composeEnv } from "./compose-env";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
@@ -423,8 +424,8 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
-  if (noCache) lines.push(...composeRefreshSteps(`${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
-  const upCmd = `${mlPrefix(plan.shell)}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
+  if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
+  const upCmd = `${composeEnv(mlPrefix(plan.shell))}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.
@@ -432,7 +433,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     ...registryLogoutSteps(app.registryAuth),
     // `ps` interpolates the same config as `up`, so it carries the same prefix (a `${VAR:?}` or a flagged value in a
     // port / image would otherwise fail the final step of an otherwise successful deploy).
-    `${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}ps`,
+    `${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}ps`,
   );
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
   const script = lines.join("\n");
@@ -466,7 +467,7 @@ function composeOpScript(app: AppSpec, sub: string, after = ""): string {
   const adopted = adoptedCompose(app);
   if (adopted) return adoptedComposeScript(adopted, `${sub}${after}`);
   const { pre, prefix } = composeOpEnv(app);
-  const cmd = `${prefix}docker compose -p ${composeProject(app)} -f ${composeOpFile(app)} ${sub}${after}`;
+  const cmd = `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${composeOpFile(app)} ${sub}${after}`;
   if (pre.length === 0) return cmd;
   const script = [...pre, cmd].join("\n");
   assertScriptFits(script);
@@ -532,7 +533,7 @@ export function buildComposeDownScript(
   const { pre, prefix } = composeOpEnv(app);
   return [
     ...pre,
-    `${prefix}docker compose -p ${composeProject(app)} -f ${composeOpFile(app)} down${vol} 2>/dev/null || true`,
+    `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${composeOpFile(app)} down${vol} 2>/dev/null || true`,
     `rm -rf ${composeOpDir(app)} 2>/dev/null || true`,
   ].join("\n");
 }

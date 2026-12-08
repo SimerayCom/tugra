@@ -14,6 +14,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { TEMPLATES, templateMetaList } from "../templates/catalog";
 import type { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-git";
+import { composeEnv } from "../deploy/compose-env";
 
 // listDomains probes TLS over the network; stub it so the unit test stays offline.
 jest.mock("./ssl-probe", () => ({
@@ -8074,7 +8075,7 @@ describe("ApplicationsService — per-variable env flags", () => {
       for (const cmd of d.sent) {
         const composeLines = cmd.split("\n").filter((l) => l.includes("docker compose"));
         expect(composeLines.length).toBeGreaterThan(0);
-        for (const l of composeLines) expect(l.startsWith(prefix)).toBe(true);
+        for (const l of composeLines) expect(l.startsWith(composeEnv(prefix))).toBe(true);
         expect(cmd).toContain("TUGRA_ML_0=$(printf %s ");
         expect(cmd).not.toContain("RAWSECRET");
       }
@@ -8083,11 +8084,11 @@ describe("ApplicationsService — per-variable env flags", () => {
     it("an app without flags, and an app whose flagged env cannot be resolved, run the bare commands (stop / remove never depend on the env)", async () => {
       const plain = lifecycleDeps({ ...composeApp, envEnc: '{"A":"1"}', envMetaEnc: null });
       await plain.svc.stop("u1", "app1");
-      expect(plain.sent[0]).toBe("docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
+      expect(plain.sent[0]).toBe(composeEnv() + "docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
       const broken = lifecycleDeps({ ...composeApp, envMetaEnc: "garbage" });
       await broken.svc.stop("u1", "app1");
       await broken.svc.remove("u1", "app1");
-      expect(broken.sent[0]).toBe("docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
+      expect(broken.sent[0]).toBe(composeEnv() + "docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
       expect(broken.sent[1]).toContain("down");
     });
 

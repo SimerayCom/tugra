@@ -29,6 +29,7 @@ import {
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile } from "./compose-script";
 import { composeRestartServices } from "./compose-restart";
+import { composeEnv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
 import { composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 
@@ -103,12 +104,8 @@ function renderExpr(app: AppSpec, envArg: string, prefix: string): string {
   // The project directory is passed explicitly but is the SAME one compose derives by default (the compose file's own
   // directory): `up` runs without the flag, so the render must resolve relative paths exactly as `up` will.
   const dir = shq(posix.dirname(file));
-  // The render runs in a scrubbed environment: only PATH / HOME survive (plus the app's own multiline variables from
-  // `prefix`), so `${TUGRA_TOKEN}`-style references in the repo's compose cannot interpolate the agent's secrets.
-  const clean = 'env -i PATH="$PATH" HOME="${HOME:-/root}" ';
-  const run = prefix ? `${clean}${prefix.replace(/^env /, "")}` : clean;
   // (no parentheses: this is spliced into `$(...)`, and `$((` would open an arithmetic expansion; cd stays local to it)
-  return `cd ${dir} && ${run}docker compose --project-directory ${dir} -p ${proj} -f ${shq(file)} ${envArg}config 2>/dev/null`;
+  return `cd ${dir} && ${composeEnv(prefix)}docker compose --project-directory ${dir} -p ${proj} -f ${shq(file)} ${envArg}config 2>/dev/null`;
 }
 
 /**
@@ -168,13 +165,13 @@ export function buildComposeGitUpScript(
   const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache };
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
-  if (noCache) lines.push(...composeRefreshSteps(`${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
-  const upCmd = `${prefix}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
+  if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
+  const upCmd = `${composeEnv(prefix)}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
   lines.push(
     noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),
     // `ps` interpolates the same config as `up`: same prefix (and env file) when literal / multiline variables exist.
-    `${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${prefix ? envArg : ""}ps`,
+    `${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${prefix ? envArg : ""}ps`,
   );
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
   const script = lines.join("\n");
