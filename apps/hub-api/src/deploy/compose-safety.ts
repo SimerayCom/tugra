@@ -246,6 +246,7 @@ function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeO
   if (source === "/var/run/docker.sock" || source === "/run/docker.sock" || /(^|\/)docker\.sock$/.test(source)) {
     if (allow(`bind:${source}`)) return;
     violate("docker socket bind");
+    return; // report mode: the socket is ONE finding (the rule an exception names); do not also report it as an outside-the-data-folder host bind
   }
   if (gitCloneRoot) {
     // Rendered git-compose: a bind may only reach the stack's OWN checked-out files, i.e. a path inside the

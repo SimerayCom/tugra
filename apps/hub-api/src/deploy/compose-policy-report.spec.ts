@@ -17,6 +17,11 @@ describe("evaluateComposePolicy: every violation, classified (one engine for dep
     expect(v.every((x) => x.fix.length > 10 && x.field.length > 0)).toBe(true);
   });
 
+  it("a docker.sock bind is ONE finding (docker-socket), not also a host-bind: an exception that names it excuses exactly it", () => {
+    const v = evaluateComposePolicy(svc('    volumes:\n      - "/var/run/docker.sock:/var/run/docker.sock"'), deploy).map((x) => x.rule);
+    expect(v).toEqual(["docker-socket"]);
+  });
+
   it("critical = host or cross-tenant access; the rest are warnings", () => {
     const cases: [string, string][] = [
       [svc("    volumes:\n      - /var/run/docker.sock:/s"), "critical:docker-socket"],
