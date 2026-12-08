@@ -95,7 +95,7 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
  * Lines that restore every database beside the backup's main object into `target` (created first when the cluster lacks it). The main
  * database is restored by the caller. Nothing beside it (an older backup) is a no-op.
  */
-export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec): string[] {
+export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec, xfer: string | null = null): string[] {
   const user = shq(target.credentials.username);
   const suffix = dumpSuffix(dest);
   const dec = dest.encryption.enabled ? ` | ${GPG_DEC}` : "";
@@ -123,7 +123,8 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
     `  __d="\${__f%${suffix}}"`,
     `  ${NAME_GUARD}`,
     `  [ "$(${exists})" = 1 ] || ${create}`,
-    `  ${source}${dec} | gunzip | ${restore}`,
+    // the byte-counting stage of the main restore (see backup-script.ts): the other databases' bytes are counted and watched too
+    `  ${source}${xfer ? ` | ${xfer}` : ""}${dec} | gunzip | ${restore}`,
     `done`,
   );
   return lines;

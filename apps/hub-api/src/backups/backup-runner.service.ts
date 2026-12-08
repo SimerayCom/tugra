@@ -30,10 +30,11 @@ import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 
-// A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size.
-// This is only the outer ceiling for one that keeps trickling: a day.
-export const BACKUP_TIMEOUT_MS = 24 * 3_600_000;
-export const RESTORE_TIMEOUT_MS = 24 * 3_600_000;
+// A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size: a
+// multi-day transfer of a huge database is fine, a true stall is not. This is only the outer ceiling (two weeks, below the 2^31 ms a timer can
+// hold), there so that a script that hangs where no byte is counted (before the first byte, or in a stage after the last one) cannot hang forever.
+export const BACKUP_TIMEOUT_MS = 14 * 24 * 3_600_000;
+export const RESTORE_TIMEOUT_MS = 14 * 24 * 3_600_000;
 
 @Injectable()
 export class BackupRunnerService {

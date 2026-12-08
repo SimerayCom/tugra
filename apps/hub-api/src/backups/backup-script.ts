@@ -230,6 +230,9 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `if [ "$TUGRA_XFER" != cat ]; then`,
     `  ( set +e +o pipefail`,
     `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c"; done; kill -TERM "$1" 2>/dev/null; }`,
+    // a transfer is judged only while one is running: a restore goes quiet after its last byte (pg_restore builds the indexes, minutes to hours
+    // on a big table) and between the databases of a cluster, and that is not a stall. `dd` is the byte-counting stage.
+    `    __dd() { pgrep -P "$1" -x dd >/dev/null 2>&1 && return 0; for __c in $(pgrep -P "$1" 2>/dev/null); do __dd "$__c" && return 0; done; return 1; }`,
     `    __last=-1; __idle=0; __t=0`,
     // sleep holds no pipe of the run: the agent waits for the script's output to close, and a watcher's sleep outliving the script
     // would keep it open until the agent gives up on the run. The watcher itself still holds the run's output, so it looks for its
@@ -240,7 +243,7 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `      kill -0 $$ 2>/dev/null || exit 0`,
     `      __t=$((__t + 1)); [ "$__t" -ge ${pollSec} ] || continue; __t=0`,
     `      __cur=$(tr '\r' '\n' < ${f} 2>/dev/null | grep -Eo '^ *[0-9]+' | tail -n 1 | tr -d ' '); __cur=\${__cur:-0}`,
-    `      if [ "$__cur" != "$__last" ]; then __last=$__cur; __idle=0; else __idle=$((__idle + ${pollSec})); fi`,
+    `      if [ "$__cur" != "$__last" ]; then __last=$__cur; __idle=0; elif __dd $$; then __idle=$((__idle + ${pollSec})); else __idle=0; fi`,
     `      if [ "$__idle" -ge ${stallSec} ]; then echo "TUGRA_STALLED: no data moved for ${stallSec}s" >&2; for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c"; done; exit 0; fi`,
     `    done ) &`,
     `  TUGRA_WATCH=$!; disown "$TUGRA_WATCH" 2>/dev/null || true`,
@@ -343,7 +346,7 @@ export function buildRestoreScript(
   const watch = xferFile(storageDbId, filename);
   const cluster =
     db.engine === "POSTGRES"
-      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
+      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest, xferStage(watch)), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
       : (db.engine === "MYSQL" || db.engine === "MARIADB") && opts.verifyAgainst
         ? mysqlCompareLines(opts.verifyAgainst, db)
         : [];
