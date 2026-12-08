@@ -494,3 +494,30 @@ func TestSensitiveCommandDoesNotRunWithoutPrivateScriptFile(t *testing.T) {
 		t.Fatal("the non-sensitive command did not run")
 	}
 }
+
+// A request id that could carry the field separator is rejected before its signature is even checked, for a command, a cancel and a status query.
+func TestMalformedRequestIDIsRejected(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(t.TempDir()))
+	defer stop()
+	hc := h.nextConn()
+	dir := t.TempDir()
+	bad := "r1\necho evil"
+	// a command whose id is bad but whose signature is VALID over those exact bytes (the hub signing it would be the bug): still not run
+	cmd := "touch " + filepath.Join(dir, "ran")
+	hc.send(map[string]any{"type": "command", "reqId": bad, "command": cmd, "timeoutMs": 5000, "capability": "deploy", "sig": h.sign(protocol.CanonicalCommand(bad, cmd, 5000, "deploy"))})
+	hc.send(map[string]any{"type": "command_status", "reqId": bad, "sig": h.sign(protocol.CanonicalCommandStatus(bad))})
+	hc.send(map[string]any{"type": "command_cancel", "reqId": bad, "sig": h.sign(protocol.CanonicalCommandCancel(bad))})
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
+		t.Fatal("a command with a malformed request id ran")
+	}
+	if hc.count("command_result", bad) != 0 || hc.count("command_state", bad) != 0 {
+		t.Fatal("a malformed request id got an answer")
+	}
+	// a well-formed one still works
+	h.command(hc, "good-1", "echo ok", 5000, false)
+	if res := hc.waitFor(t, "command_result", "good-1", 0, 5*time.Second); res["exitCode"].(float64) != 0 {
+		t.Fatalf("a normal command must run: %v", res)
+	}
+}

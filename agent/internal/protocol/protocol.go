@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -593,6 +594,14 @@ func CanonicalHubProof(challenge, hubNonce string) string {
 func CanonicalCommand(reqID, command string, timeoutMs int, capability string) string {
 	return "cmd\n" + reqID + "\n" + command + "\n" + strconv.Itoa(timeoutMs) + "\n" + capability
 }
+
+// reqIDRe is the shape of a request id the hub signs (a UUID, or `dep-<id>`): a start of letters or digits, then letters, digits and `._:-`.
+// The id is a field of the signed bytes (`cmd\n<reqId>\n<command>…`), so it must not be able to carry the field separator: a newline in it would
+// shift the boundary between the id and the script without changing what was signed. Mirrors REQ_ID_RE in apps/hub-api agent-ws.server.ts.
+var reqIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+// ValidReqID reports whether id may be signed or verified as a request id.
+func ValidReqID(id string) bool { return reqIDRe.MatchString(id) }
 
 // CanonicalCommandSensitive mirrors @tugra/shared canonicalCommandSensitive: the signed bytes of a command marked sensitive (its own prefix).
 func CanonicalCommandSensitive(reqID, command string, timeoutMs int, capability string) string {

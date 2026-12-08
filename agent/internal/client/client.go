@@ -327,6 +327,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			}
 			switch m.Type {
 			case "command":
+				if !protocol.ValidReqID(m.ReqID) {
+					fmt.Fprintln(os.Stderr, "rejected command: malformed request id")
+					continue
+				}
 				if !protocol.VerifySig(hubPub, protocol.CanonicalCommandFor(m), m.Sig) {
 					fmt.Fprintln(os.Stderr, "rejected command: invalid or missing hub signature")
 					continue
@@ -400,7 +404,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case "command_cancel":
 				// Kill a running command's process group. Verified by the hub signature over the reqId; the
 				// command was already capability-gated when it started, so cancelling needs no extra grant.
-				if !protocol.VerifySig(hubPub, protocol.CanonicalCommandCancel(m.ReqID), m.Sig) {
+				if !protocol.ValidReqID(m.ReqID) || !protocol.VerifySig(hubPub, protocol.CanonicalCommandCancel(m.ReqID), m.Sig) {
 					fmt.Fprintln(os.Stderr, "rejected command_cancel: invalid or missing hub signature")
 					continue
 				}
@@ -408,7 +412,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case "command_status":
 				// Read-only journal lookup (cmd_journal_v1). Verified by the hub signature over the reqId; nothing is
 				// executed in response, so no capability check is needed. Answers on THIS connection.
-				if !protocol.VerifySig(hubPub, protocol.CanonicalCommandStatus(m.ReqID), m.Sig) {
+				if !protocol.ValidReqID(m.ReqID) || !protocol.VerifySig(hubPub, protocol.CanonicalCommandStatus(m.ReqID), m.Sig) {
 					fmt.Fprintln(os.Stderr, "rejected command_status: invalid or missing hub signature")
 					continue
 				}

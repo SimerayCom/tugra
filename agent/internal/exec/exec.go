@@ -106,6 +106,10 @@ func RunStreamingEnvSensitive(ctx context.Context, command string, timeout time.
 		}
 		return Result{ExitCode: -1, Output: msg}
 	} else {
+		// Deliberately open (a design decision, not an oversight): a command that is NOT marked sensitive (a plain frame, which is also all an
+		// older hub can send) keeps this fallback, because the cleanup that frees a full disk is such a command and must run where no temp
+		// file can be made. An older hub does not exist after an upgrade (hub and agents ship together); the hub never sends a script that
+		// carries secrets without the signed flag, and refuses to send one at all to an agent that cannot honour it.
 		fmt.Fprintln(os.Stderr, "warning: could not create a private script file; running a command with the script on the shell command line:", err.Error())
 	}
 	cmd := exec.CommandContext(c, shellBin, args...)

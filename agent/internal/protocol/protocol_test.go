@@ -484,3 +484,22 @@ func TestAgentAdvertisesSensitiveCommandFeature(t *testing.T) {
 	}
 	t.Fatalf("Features must advertise %s: %v", FeatureCmdSensitive, Features)
 }
+
+// A request id is a field of the signed bytes: only the shapes the hub uses (a UUID, `dep-<id>`) are accepted, never one that could carry the
+// field separator and shift the boundary between the id and the script.
+func TestValidReqID(t *testing.T) {
+	for _, ok := range []string{"dep-cmx0mjn8b0ekvq701vic02ysr", "3f2b8c1e-9d4a-4c55-8f0e-1a2b3c4d5e6f", "r1", "a.b:c_d-e"} {
+		if !ValidReqID(ok) {
+			t.Fatalf("%q must be a valid request id", ok)
+		}
+	}
+	for _, bad := range []string{"", "r1\necho evil", "r1\n", "\nr1", "a b", "-x", ".x", "r1;rm", "r1\r", "é", strings.Repeat("a", 129)} {
+		if ValidReqID(bad) {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+	// the boundary shift the check exists for: two different (id, script) pairs sign the SAME bytes, so the id must not be allowed to hold a newline
+	if CanonicalCommand("r1\necho evil", "x", 1, "deploy") != CanonicalCommand("r1", "echo evil\nx", 1, "deploy") {
+		t.Fatal("the canonical form is expected to be ambiguous without the id check")
+	}
+}
