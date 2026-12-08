@@ -7,11 +7,13 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/creack/pty"
@@ -42,8 +44,21 @@ func hostShellCommand(img, name string) *exec.Cmd {
 		"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sh", "-c", hostLogin)
 }
 
+// Input is queued, not written inline: a foreground process that stops reading stdin fills the PTY buffer and blocks
+// the write, which must never happen on the goroutine that serves the hub socket (it would stop answering pings).
+const (
+	maxQueuedInputChunks = 1024
+	maxQueuedInputBytes  = 8 << 20
+)
+
+// ErrInputQueueFull is returned by Input when the shell is not draining its stdin; the caller fails the session.
+var ErrInputQueueFull = errors.New("terminal input queue full: the shell is not reading its input")
+
 // Session is a single live PTY-backed shell.
 type Session struct {
+	in        chan []byte   // ordered stdin chunks, drained by inputLoop
+	inBytes   atomic.Int64  // bytes queued in `in`
+	closed    chan struct{} // closed by Close: stops inputLoop even while it is blocked on a full PTY
 	ptmx      *os.File
 	cmd       *exec.Cmd
 	closeOnce sync.Once
@@ -81,7 +96,8 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 		return nil, err
 	}
 
-	s := &Session{ptmx: ptmx, cmd: cmd, helper: helper}
+	s := &Session{ptmx: ptmx, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{})}
+	go s.inputLoop()
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
@@ -103,7 +119,49 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 	return s, nil
 }
 
-// Write sends stdin bytes to the shell.
+// Input queues stdin bytes for the shell and returns at once, in order with earlier chunks. It never blocks: when the
+// shell is not reading (the queue is full) it returns ErrInputQueueFull and the caller should end the session.
+func (s *Session) Input(p []byte) error {
+	if len(p) == 0 {
+		return nil
+	}
+	select {
+	case <-s.closed:
+		return os.ErrClosed
+	default:
+	}
+	if s.inBytes.Add(int64(len(p))) > maxQueuedInputBytes {
+		s.inBytes.Add(-int64(len(p)))
+		return ErrInputQueueFull
+	}
+	select {
+	case s.in <- p:
+		return nil
+	default:
+		s.inBytes.Add(-int64(len(p)))
+		return ErrInputQueueFull
+	}
+}
+
+// inputLoop is the only writer of queued input. A write blocked on a full PTY ends when Close kills the shell and closes
+// the PTY.
+func (s *Session) inputLoop() {
+	for {
+		select {
+		case <-s.closed:
+			return
+		case p := <-s.in:
+			_, err := s.ptmx.Write(p)
+			s.inBytes.Add(-int64(len(p)))
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// Write sends stdin bytes to the shell, blocking until the PTY accepts them (tests and direct callers; the hub socket
+// reader uses Input).
 func (s *Session) Write(p []byte) (int, error) {
 	return s.ptmx.Write(p)
 }
@@ -118,6 +176,7 @@ func (s *Session) Resize(cols, rows int) error {
 // no double Wait.
 func (s *Session) Close() {
 	s.closeOnce.Do(func() {
+		close(s.closed)
 		if s.cmd.Process != nil {
 			_ = s.cmd.Process.Kill()
 		}
