@@ -29,7 +29,7 @@ _stackcheck_image_of() {
 }
 
 stackcheck_verify() {
-  local repo="${1%/}" project="$2" version="${3#v}" envv cfg name svc img tag cid have
+  local repo="${1%/}" project="$2" version="${3#v}" envv cfg name svc img tag cid have imgs
   envv="$(grep '^TUGRA_VERSION=' "$repo/.env" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
   if [ "${envv#v}" != "$version" ]; then echo "TUGRA_STEP error=stack-mismatch:env"; return 1; fi
 
@@ -38,8 +38,10 @@ stackcheck_verify() {
   if [ -z "$cfg" ]; then echo "TUGRA_STEP error=stack-mismatch:compose"; return 1; fi
   name="$(printf '%s\n' "$cfg" | sed -n 's/^name:[[:space:]]*//p' | head -n1 | tr -d '[:space:]"')"
   if [ "$name" != "$project" ]; then echo "TUGRA_STEP error=stack-mismatch:project"; return 1; fi
-  # `config --images` is a second, independent reading of the same model: it must succeed and list something.
-  if [ -z "$(_stackcheck_compose "$repo" config --images 2>/dev/null)" ]; then echo "TUGRA_STEP error=stack-mismatch:compose"; return 1; fi
+  # `config --images` is a second, independent reading of the same model: its EXIT STATUS must be success and it must list
+  # something (partial output of a failing command counts for nothing).
+  imgs="$(_stackcheck_compose "$repo" config --images 2>/dev/null)" || imgs=""
+  if [ -z "$imgs" ]; then echo "TUGRA_STEP error=stack-mismatch:compose"; return 1; fi
 
   # EVERY required service names an image of this release (a digest pin after the tag is fine; the repository may be a mirror).
   for svc in hub-api web tugra-updater agent; do

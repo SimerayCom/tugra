@@ -145,6 +145,8 @@ case "$1" in
       *" pull hub-api web"*)
         if [ -n "$SHIM_LOCKFILE" ]; then ( exec 7>>"$SHIM_LOCKFILE"; flock -n 7 && echo free || echo held ) > "$SHIM_STATE.during"; fi
         [ -n "$SHIM_PULL_SLEEP" ] && sleep "$SHIM_PULL_SLEEP"
+        # a stubborn pull: it ignores TERM, keeps working, and leaves a grandchild that outlives any wrapper that is killed
+        if [ -n "$SHIM_PULL_STUBBORN" ]; then trap "" TERM; ( trap "" TERM; exec sleep "$SHIM_PULL_STUBBORN" ) & sleep "$SHIM_PULL_STUBBORN"; fi
         [ -n "$SHIM_WIPE_BACKUPS" ] && rm -rf "$SHIM_WIPE_BACKUPS"/host-files-*
         [ -n "$SHIM_PULL_FAIL" ] && exit 1; exit 0 ;;
       *" up -d --no-deps hub-api web"*)
@@ -818,7 +820,11 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
   it("the only way the updater container is (re)created is the one-shot refresh helper; hub-api/web/agent behaviour is unchanged", () => {
     const upLines = REAL_UPDATE.split("\n").filter((l) => /up -d/.test(l) && !l.trim().startsWith("#"));
     for (const l of upLines) expect(l).toMatch(/--no-deps (hub-api web|agent|tugra-updater)\b/);
-    expect(upLines.filter((l) => /tugra-updater/.test(l)).length).toBe(1); // inside the helper's `docker run -c '…'`
+    // update.sh itself never runs a recreate of the updater: it only starts the helper, whose library holds the one `compose up` (checked, under the lock)
+    expect(upLines.filter((l) => /tugra-updater/.test(l)).length).toBe(0);
+    const helperLib = readFileSync(join(SCRIPTS, "lib", "refreshhelper.sh"), "utf8").split("\n").filter((l) => /compose .* up -d/.test(l) && !l.trim().startsWith("#"));
+    expect(helperLib).toHaveLength(1);
+    expect(REAL_UPDATE).toContain("refreshhelper_run");
     expect(REAL_UPDATE).toContain("docker run -d --rm --name tugra-updater-refresh");
   });
 });
@@ -888,16 +894,60 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
     expect(freeNow(rig)).toBe(true);
   });
 
-  it("an OVERALL DEADLINE bounds the job: a stalled pull is terminated with its children (so it cannot resume mid-way), the job fails with a cause, and the lock is free", async () => {
+  it("an OVERALL DEADLINE stops the WHOLE job: it runs in its own process group, a pull that ignores TERM (and its grandchild) is KILLED, the parent records the failure, and the lock is free", async () => {
     const rig = makeRig();
     const digest = publish(rig, "0.2.0", unchangedFiles(rig));
     const t0 = Date.now();
-    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", SHIM_PULL_SLEEP: "60" });
+    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2", SHIM_PULL_STUBBORN: "4242" });
     expect(Date.now() - t0).toBeLessThan(40_000);
     expect(out).toContain("ran past its deadline");
     expect(finalStatus(log)).toContain('"phase":"failed"');
-    expect(freeNow(rig)).toBe(true); // the stalled pull's whole process tree is gone, so nothing still holds the descriptor
+    expect(finalStatus(log)).toContain("ran past its deadline");
+    expect(spawnSync("sh", ["-c", "ps -eo command | grep -c '[s]leep 4242'"], { encoding: "utf8" }).stdout.trim()).toBe("0"); // nothing survived, not even the re-parented grandchild
+    expect(freeNow(rig)).toBe(true);
   }, 90000);
+
+  it("a job that finishes within the deadline is unaffected, and the supervisor never outlives it (no stray sleeper holding the lock or the pipes)", () => {
+    const rig = makeRig();
+    const digest = publish(rig, "0.2.0", unchangedFiles(rig));
+    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "3000" });
+    expect(finalStatus(log)).toContain('"phase":"done"');
+    expect(freeNow(rig)).toBe(true);
+  });
+
+  it("an update NEVER proceeds without the host lock: a missing flock, an unopenable lock file or a failing flock each fail the job before anything is touched", () => {
+    const cases: Array<[string, Record<string, string>, (rig: Rig) => void]> = [
+      ["no flock", { STACKLOCK_FLOCK_BIN: "/nonexistent/flock" }, () => undefined],
+      ["lock file cannot be opened", {}, (rig) => mkdirSync(lockFile(rig), { recursive: true })],
+    ];
+    for (const [name, env, prep] of cases) {
+      const rig = makeRig();
+      prep(rig);
+      const { log, out } = run(rig, { targetVersion: "0.2.0" }, env);
+      expect(`${name}: ${finalStatus(log)}`).toContain('"phase":"failed"');
+      expect(`${name}: ${finalStatus(log)}`).toContain("cannot take the host stack lock");
+      expect(`${name}: ${out}`).toContain("cannot take the host stack lock");
+      expect(`${name}: ${log}`).not.toContain(" pull hub-api web");
+      expect(`${name}: ${log}`).not.toContain("pg_dump");
+    }
+  });
+
+  it("the watcher advertises lock support ONLY after validating the facility: with a broken flock the announcement is withdrawn instead", () => {
+    const good = run(makeRig(), { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1" });
+    expect(good.log).toMatch(/redis-cli .* SET instance:update:watcher \{"lock":true\} EX 180/);
+    const broken = run(makeRig(), { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1", STACKLOCK_FLOCK_BIN: "/nonexistent/flock" });
+    expect(broken.log).not.toMatch(/SET instance:update:watcher/);
+    expect(broken.log).toMatch(/redis-cli .* DEL instance:update:watcher/);
+  });
+
+  it("the self-refresh has NO unchecked fallback: without the helper libraries the updater is simply not refreshed", () => {
+    const rig = makeRig();
+    rmSync(join(rig.repo, "scripts", "lib", "refreshhelper.sh"));
+    const { log, out } = run(rig, {}, { SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0", SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" });
+    expect(log.split("\n").filter((l) => l.startsWith("docker run -d"))).toHaveLength(0);
+    expect(log).not.toMatch(/up -d --no-deps tugra-updater/);
+    expect(out).toMatch(/not refreshing the updater/);
+  });
 
   it("the update releases the Redis lease only with ITS token: the job's lockToken is compared, a job without one keeps the plain DEL", () => {
     const rig = makeRig();

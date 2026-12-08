@@ -144,7 +144,15 @@ release_lock() {
 # Tell the hub this watcher runs lock-aware code (lib/stacklock.sh): the hub only refreshes the update helper over a watcher it
 # knows holds the host lock. Re-announced every loop turn; the key expires on its own when this process is gone.
 WATCHER_KEY="instance:update:watcher"
-announce_watcher() { if declare -F stacklock_acquire >/dev/null 2>&1; then redis SET "$WATCHER_KEY" '{"lock":true}' EX 180 >/dev/null 2>&1 || true; fi; }
+# Only announced after the lock facility has been VALIDATED here (flock exists, a lock file can be opened and locked): the mere
+# presence of the library proves nothing. When it does not work the key is withdrawn, so the hub refuses to queue updates.
+announce_watcher() {
+  if declare -F stacklock_ready >/dev/null 2>&1 && stacklock_ready "$(stacklock_path "$REPO_DIR")"; then
+    redis SET "$WATCHER_KEY" '{"lock":true}' EX 180 >/dev/null 2>&1 || true
+  else
+    redis DEL "$WATCHER_KEY" >/dev/null 2>&1 || true
+  fi
+}
 
 # Dry-run switch for the snapshot library: a dedicated variable owned by THIS script (plain assignment, from our
 # own flag), so an inherited generic DRY in some other environment can never change snapshot behaviour.
@@ -500,11 +508,14 @@ refresh_updater_self() {
   project="${COMPOSE_PROJECT_NAME:-tugra}"
   version="$(env_get TUGRA_VERSION)"
   [ -f "$REPO_DIR/scripts/lib/refreshhelper.sh" ] && [ -f "$REPO_DIR/scripts/lib/stacklock.sh" ] && [ -f "$REPO_DIR/scripts/lib/stackcheck.sh" ] && hlib="$src/scripts/lib"
+  # Without the helper library (lock + consistency check) the updater is NOT refreshed: an unchecked `compose up` is never the fallback.
+  if [ -z "$hlib" ] || [ -z "$version" ]; then
+    log "warning: the lock/consistency libraries or the release version are missing — not refreshing the updater (re-run scripts/install.sh)"
+    return 0
+  fi
   local hcmd
   if [ -n "$hlib" ] && [ -n "$version" ]; then
     hcmd='. "$1/stacklock.sh"; . "$1/stackcheck.sh"; . "$1/refreshhelper.sh"; REFRESHHELPER_UPDATE="$2/scripts/update.sh" REFRESHHELPER_PRUNE="$2/scripts/update.sh" REFRESHHELPER_LOCK_WAIT=180 REFRESHHELPER_DELAY=5 refreshhelper_run "$2" "$3" "$4" "$5" "" tugra-updater'
-  else
-    hcmd='sleep 5 && exec docker compose --profile updater --project-directory "$2/deploy" --env-file "$2/.env" -f "$2/deploy/docker-compose.yml" up -d --no-deps tugra-updater'
   fi
   if docker run -d --rm --name tugra-updater-refresh \
       --label io.tugra.refresh=1 --label "io.tugra.project=$project" --label "io.tugra.attempt=update-$(date +%s)" --label "io.tugra.target=${version:-unknown}" --label io.tugra.services=tugra-updater \
@@ -927,33 +938,74 @@ handle_job() {
   agentArm64="$(job_field "$job" agentArm64Digest)"
   JOB_LOCK_TOKEN="$(job_field "$job" lockToken)"
   # One host-wide kernel lock (flock, lib/stacklock.sh) for everything that recreates the stack's services: this update and its
-  # rollback, and the detached refresh helper. It is dropped by the kernel when this process (and its children) are gone, however
-  # they end. A refresh that is still working makes the update wait a while, then fail with a cause.
-  local locked=0 rc wd="" lrc
-  if [ "$DRY" -ne 1 ] && declare -F stacklock_acquire >/dev/null 2>&1; then
-    stacklock_acquire "$(stacklock_path "$REPO_DIR")" "${STACKLOCK_WAIT:-180}"
-    lrc=$?
+  # rollback, and the detached refresh helper. An update NEVER proceeds without it: any failure to take it - busy, no flock, a lock
+  # file that cannot be opened - fails the job with a cause before anything is touched. The kernel drops it when this process and
+  # its children are gone, however they end.
+  local locked=0 rc lrc prev
+  if [ "$DRY" -ne 1 ]; then
+    if ! declare -F stacklock_acquire >/dev/null 2>&1; then
+      log "this updater has no host stack lock support — not starting this update"
+      fail_update "$target" "this update helper cannot take the host stack lock; nothing was changed"
+      return 0
+    fi
+    lrc=0
+    stacklock_acquire "$(stacklock_path "$REPO_DIR")" "${STACKLOCK_WAIT:-180}" || lrc=$?
     if [ "$lrc" -eq 1 ]; then
       log "another update or refresh holds the stack lock — not starting this update"
       fail_update "$target" "another refresh or update is still running on this host; try again in a few minutes"
       return 0
     fi
-    if [ "$lrc" -eq 0 ]; then locked=1; else log "warning: this updater cannot take the host stack lock (no flock) — updating without it"; fi
+    if [ "$lrc" -ne 0 ]; then
+      log "cannot take the host stack lock (flock missing or the lock file cannot be opened) — not starting this update"
+      fail_update "$target" "this update helper cannot take the host stack lock (flock or the lock file is unavailable); nothing was changed"
+      return 0
+    fi
+    locked=1
   fi
-  # An overall deadline for the whole job (snapshot, pulls, recreate, rollback): past it the job's processes are terminated, then
-  # killed, so a stalled pull can never resume in the middle of a later operation. The watchdog holds no lock descriptor itself.
-  if [ "$DRY" -ne 1 ]; then
-    DEADLINE_FLAG="$(mktemp 2>/dev/null || echo /tmp/tugra-deadline.$$)"; rm -f "$DEADLINE_FLAG"
-    # The watchdog holds no lock descriptor and none of this script's pipes (so it can never keep the lock or a caller's output open).
-    bash -c 'kids() { for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; kids "$c"; done; }; sleep "$2"; : > "$3"; for p in $(kids "$1"); do [ "$p" = "$$" ] || kill -TERM "$p" 2>/dev/null; done; sleep 10; for p in $(kids "$1"); do [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null; done' _ "$$" "${UPDATE_DEADLINE_S:-3600}" "$DEADLINE_FLAG" 9>&- </dev/null >/dev/null 2>&1 &
-    wd=$!
+  if [ "$DRY" -eq 1 ]; then
+    do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
+    rc=$?
+    JOB_LOCK_TOKEN=""
+    return "$rc"
   fi
-  do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
-  rc=$?
-  if [ -n "$wd" ]; then
-    pkill -P "$wd" 2>/dev/null || true; kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true
-    if [ -e "$DEADLINE_FLAG" ]; then log "the update ran past its deadline (${UPDATE_DEADLINE_S:-3600} s): its processes were stopped"; rm -f "$DEADLINE_FLAG"; fi
+  # The job runs in its OWN PROCESS GROUP (job control), and an external supervisor - its own group, no lock descriptor, none of
+  # this script's pipes - terminates then kills THAT GROUP once the overall deadline (snapshot, pulls, recreate, rollback) has
+  # passed. Nothing the job started can survive a re-parenting, and the job cannot cancel the supervisor by returning or by
+  # entering a rollback: only this parent stops it, after the group is gone. A job that was stopped is recorded from HERE.
+  local sd wd pid grace="${UPDATE_KILL_GRACE_S:-10}"
+  prev="$(env_get TUGRA_VERSION)"
+  sd="$(mktemp -d 2>/dev/null || echo /tmp/tugra-job.$$)"; mkdir -p "$sd"
+  set -m
+  (
+    do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
+    jrc=$?
+    printf '%s\n' "$RELOAD_SELF" > "$sd/reload"
+    exit "$jrc"
+  ) &
+  pid=$!
+  bash -c 'sleep "$2"; : > "$3"; kill -TERM -- "-$1" 2>/dev/null; sleep "$4"; kill -KILL -- "-$1" 2>/dev/null' _ "$pid" "${UPDATE_DEADLINE_S:-3600}" "$sd/deadline" "$grace" 9>&- </dev/null >/dev/null 2>&1 &
+  wd=$!
+  set +m
+  rc=0
+  wait "$pid" || rc=$? # (never let a stopped job end this script under errexit)
+  kill -KILL -- "-$wd" 2>/dev/null || kill "$wd" 2>/dev/null || true
+  wait "$wd" 2>/dev/null || true
+  kill -KILL -- "-$pid" 2>/dev/null || true # nothing of the job outlives it, however it ended
+  if [ -f "$sd/reload" ]; then RELOAD_SELF="$(cat "$sd/reload" 2>/dev/null || echo 0)"; fi
+  if [ "$rc" -ge 128 ] && [ -e "$sd/deadline" ]; then
+    log "the update ran past its deadline (${UPDATE_DEADLINE_S:-3600} s): its whole process group was stopped"
+    # Recovery status from the parent: if the stack is half-updated (the env names a release the containers are not running),
+    # that is manual recovery; otherwise the job is simply failed.
+    detect_half_state "$(env_get TUGRA_VERSION)"
+    if [ "$HALF_STATE" -eq 1 ]; then
+      set_recovery_required "$target" "${prev:-latest}" "" "" "" ""
+      release_lock
+    else
+      fail_update "$target" "the update ran past its deadline and was stopped; nothing it started is still running"
+    fi
+    rc=0
   fi
+  rm -rf "$sd"
   if [ "$locked" -eq 1 ]; then stacklock_release; fi
   JOB_LOCK_TOKEN=""
   return "$rc"

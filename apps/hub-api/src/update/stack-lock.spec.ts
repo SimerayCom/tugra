@@ -55,7 +55,7 @@ case "$1" in
   ps) case "$*" in *service=hub-api*) [ -n "$SHIM_NO_HUB" ] || echo hubcid ;; esac; exit 0 ;;
   compose)
     case "$*" in
-      *" config --images"*) [ -n "$SHIM_IMAGES_FAIL" ] && exit 1; printf '%b' "\${SHIM_IMAGES_LIST-x\\\\n}"; exit 0 ;;
+      *" config --images"*) [ -n "$SHIM_IMAGES_PARTIAL_FAIL" ] && { printf 'ghcr.io/simeraycom/tugra-hub:0.1.0-beta.20\\n'; exit 1; }; [ -n "$SHIM_IMAGES_FAIL" ] && exit 1; printf '%b' "\${SHIM_IMAGES_LIST-x\\\\n}"; exit 0 ;;
       *" config"*)
         [ -n "$SHIM_CONFIG_FAIL" ] && exit 1
         [ -n "$SHIM_CONFIG_EMPTY" ] && exit 0
@@ -150,6 +150,31 @@ describe("stacklock.sh (kernel flock)", () => {
     expect(sh(`${lib} stacklock_acquire "${lock}" 0`).rc).toBe(0);
   }, 30000);
 
+  it("the facility is validated, not assumed: a missing flock, a lock file that cannot be opened, or a flock that fails is an ERROR (2), never busy and never a silent pass", () => {
+    const lock = freshLock();
+    expect(sh(`${lib} stacklock_acquire "${lock}" 0`, { STACKLOCK_FLOCK_BIN: "/nonexistent/flock" }).rc).toBe(2);
+    expect(sh(`${lib} stacklock_ready "${lock}"`, { STACKLOCK_FLOCK_BIN: "/nonexistent/flock" }).rc).toBe(1);
+    // the lock path is a directory: it cannot be opened for writing
+    mkdirSync(lock, { recursive: true });
+    expect(sh(`${lib} stacklock_acquire "${lock}" 0`).rc).toBe(2);
+    // a flock that fails (any status but "busy") is the tool failing
+    const bad = join(dir, "badflock");
+    writeFileSync(bad, "#!/bin/sh\nexit 64\n", { mode: 0o755 });
+    expect(sh(`${lib} stacklock_acquire "${freshLock()}" 0`, { STACKLOCK_FLOCK_BIN: bad }).rc).toBe(2);
+    expect(sh(`${lib} stacklock_ready "${freshLock()}"`, { STACKLOCK_FLOCK_BIN: bad }).rc).toBe(1);
+  });
+
+  it("stacklock_ready proves the facility on a private probe file: it works while the REAL lock is held, and leaves nothing behind", async () => {
+    const lock = freshLock();
+    expect(sh(`${lib} stacklock_ready "${lock}"; echo rc=$?`).out).toContain("rc=0");
+    const h = await holder(lock);
+    expect(sh(`${lib} stacklock_ready "${lock}"; echo rc=$?`).out).toContain("rc=0");
+    process.kill(h.pid!, "SIGKILL");
+    await waitClosed(h);
+    const left = spawnSync("sh", ["-c", `ls "$(dirname "${lock}")" | grep -c ready || true`], { encoding: "utf8" }).stdout.trim();
+    expect(left).toBe("0");
+  });
+
   it("an abandoned lock FILE (left behind by anything, with any content) never strands a zero-wait caller", () => {
     const lock = freshLock();
     mkdirSync(join(lock, ".."), { recursive: true });
@@ -233,7 +258,7 @@ describe("stackcheck.sh (the install agrees on the release before anything is ch
   });
 
   it("NO FAIL-OPEN: a compose model that does not resolve, an empty one, or an empty/failing image list is a FAILURE", () => {
-    for (const env of [{ SHIM_CONFIG_FAIL: "1" }, { SHIM_CONFIG_EMPTY: "1" }, { SHIM_IMAGES_FAIL: "1" }, { SHIM_IMAGES_LIST: "" }] as Record<string, string>[]) {
+    for (const env of [{ SHIM_CONFIG_FAIL: "1" }, { SHIM_CONFIG_EMPTY: "1" }, { SHIM_IMAGES_FAIL: "1" }, { SHIM_IMAGES_LIST: "" }, { SHIM_IMAGES_PARTIAL_FAIL: "1" }] as Record<string, string>[]) {
       const v = verify(repo(), env);
       expect(v.rc).toBe(1);
       expect(v.out).toContain("error=stack-mismatch:compose");
