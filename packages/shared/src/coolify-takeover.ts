@@ -804,13 +804,17 @@ export interface ProjectMoveItemView {
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
-export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept"] as const;
+export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "env_integrity", "log_drains_moved", "monitor_target"] as const;
 export type ProjectMoveCheckCode = (typeof PROJECT_MOVE_CHECK_CODES)[number];
 export interface ProjectMoveCheck {
   code: ProjectMoveCheckCode;
   itemRef: string;
   name: string;
   ok: boolean;
+  /** Counts only (never a name or a value): the variables or drains before and after the move. */
+  detail?: { before: number; after: number };
+  /** `false`: the line is shown but a failing one does not stop the move from completing (log drains, monitors). */
+  blocking?: false;
 }
 
 /** A hostname the owner still has to point at the target (DNS was not repointed by the move). */

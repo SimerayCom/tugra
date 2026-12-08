@@ -59,4 +59,50 @@ describe("buildReport", () => {
     expect(r.dns.map((d) => d.hostname)).toEqual(["a.example.com", "b.example.com"]);
     expect(r.dns.every((d) => d.repointed)).toBe(true);
   });
+
+  describe("what the apps carry along (env integrity, log drains, monitors)", () => {
+    const base = { id: "a1", name: "web", serverId: "s2", status: "RUNNING", wasRunning: true, hostnames: [] as string[] };
+    const fp = (count: number, hash = "h") => ({ count, hash });
+    const one = (extra: Record<string, unknown>) => buildReport(facts({ dbs: [], apps: [{ ...base, ...extra }] }));
+    const codes = (r: ReturnType<typeof buildReport>) => r.checks.map((c) => c.code);
+
+    it("an app with the same variables before and after has a green env_integrity line that says the counts", () => {
+      const r = one({ envBefore: fp(12), envAfter: fp(12) });
+      expect(r.checks.find((c) => c.code === "env_integrity")).toEqual({ code: "env_integrity", itemRef: "a1", name: "web", ok: true, detail: { before: 12, after: 12 } });
+      expect(reportOk(r)).toBe(true);
+    });
+
+    it("a lost variable (fewer keys) or a different set of names fails the move's report", () => {
+      const lost = one({ envBefore: fp(12), envAfter: fp(11) });
+      expect(lost.checks.find((c) => c.code === "env_integrity")).toMatchObject({ ok: false, detail: { before: 12, after: 11 } });
+      expect(reportOk(lost)).toBe(false);
+      const renamed = one({ envBefore: fp(12, "a"), envAfter: fp(12, "b") });
+      expect(failing(facts({ dbs: [], apps: [{ ...base, envBefore: fp(12, "a"), envAfter: fp(12, "b") }] }))).toEqual(["env_integrity:web"]);
+      expect(reportOk(renamed)).toBe(false);
+    });
+
+    it("no line when either side could not be read (never a guess), and no values are ever in the check", () => {
+      expect(codes(one({ envBefore: fp(3), envAfter: null }))).not.toContain("env_integrity");
+      expect(codes(one({}))).not.toContain("env_integrity");
+      expect(JSON.stringify(one({ envBefore: fp(3), envAfter: fp(3) }))).not.toMatch(/value|secret/i);
+    });
+
+    it("log drains: every drain of the app now answers from the target; one left behind is said, but does not fail the move", () => {
+      const ok = one({ drainsTotal: 2, drainsOnTarget: 2 });
+      expect(ok.checks.find((c) => c.code === "log_drains_moved")).toMatchObject({ ok: true, detail: { before: 2, after: 2 } });
+      const bad = one({ drainsTotal: 2, drainsOnTarget: 1 });
+      expect(bad.checks.find((c) => c.code === "log_drains_moved")).toMatchObject({ ok: false, blocking: false });
+      expect(reportOk(bad)).toBe(true);
+      expect(codes(one({ drainsTotal: 0, drainsOnTarget: 0 }))).not.toContain("log_drains_moved");
+    });
+
+    it("monitors: the app's uptime monitor names the app's current address; a stale one is said, but does not fail the move", () => {
+      expect(one({ monitorPointsAtApp: true }).checks.find((c) => c.code === "monitor_target")).toMatchObject({ ok: true });
+      const bad = one({ monitorPointsAtApp: false });
+      expect(bad.checks.find((c) => c.code === "monitor_target")).toMatchObject({ ok: false, blocking: false });
+      expect(reportOk(bad)).toBe(true);
+      expect(codes(one({ monitorPointsAtApp: null }))).not.toContain("monitor_target");
+      expect(codes(one({}))).not.toContain("monitor_target");
+    });
+  });
 });

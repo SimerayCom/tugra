@@ -85,9 +85,10 @@ function Progress({ move }: { move: ProjectMoveView }) {
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {move.report.checks.map((c, idx) => (
               <li key={`${c.code}:${c.itemRef}:${idx}`} style={li}>
-                <Badge tone={c.ok ? "ok" : "danger"}>{c.ok ? "OK" : "!"}</Badge>
+                <Badge tone={c.ok ? "ok" : c.blocking === false ? "warn" : "danger"}>{c.ok ? "OK" : "!"}</Badge>
                 <span>{t(`projectMove.check.${c.code}`)}</span>
                 <strong>{c.name}</strong>
+                {c.detail && <span style={dim}>{t("projectMove.report.checkDetail", c.detail)}</span>}
               </li>
             ))}
           </ul>

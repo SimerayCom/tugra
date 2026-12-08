@@ -341,6 +341,32 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     await screen.findByText("Removed 1, kept 0");
   });
 
+  it("the report says the variable counts and flags a log drain left behind without calling the move failed", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({
+        phase: "COMPLETED",
+        report: {
+          checks: [
+            { code: "env_integrity", itemRef: "a1", name: "web", ok: true, detail: { before: 12, after: 12 } },
+            { code: "log_drains_moved", itemRef: "a1", name: "web", ok: false, blocking: false, detail: { before: 2, after: 1 } },
+            { code: "monitor_target", itemRef: "a1", name: "web", ok: true },
+          ],
+          dns: [],
+          warnings: [],
+        },
+      }),
+    ]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("All variables are on the new server")).toBeTruthy();
+    expect(screen.getByText("12 before, 12 after")).toBeTruthy();
+    expect(screen.getByText("2 before, 1 after")).toBeTruthy();
+    expect(screen.getByText("The app's log drains send from the new server")).toBeTruthy();
+    expect(screen.getByText("The uptime monitor watches the app's current address")).toBeTruthy();
+    const flagged = screen.getByText("The app's log drains send from the new server").closest("li")!;
+    expect(flagged.textContent).toContain("!");
+  });
+
   it("a failed move says why, in words, and a failed check is flagged", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "FAILED", failureCode: "verify_failed", report: { checks: [{ code: "app_running", itemRef: "a1", name: "web", ok: false }], dns: [], warnings: [] } })]);
     show();
