@@ -39,7 +39,7 @@ import { MailService } from "../mail/mail.service";
 import { UpdateService } from "../update/update.service";
 import { UpdaterService, isTerminalPhase } from "../update/updater.service";
 import { StackConvergeService } from "../update/stack-converge.service";
-import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultSchema, type ApplyUpdateInput } from "../update/dto";
+import { ApplyUpdateInputSchema, OwnerUpdateStatusViewSchema, UpdateApplyResultSchema, UpdaterRefreshResultSchema, type ApplyUpdateInput } from "../update/dto";
 import { TelemetryService } from "../telemetry/telemetry.service";
 import { ConfigService } from "@nestjs/config";
 import { AuthService } from "../auth/auth.service";
@@ -210,6 +210,21 @@ export class InstanceSettingsController {
       }
     }
     return res;
+  }
+
+  /**
+   * "Refresh the update helper": the same converge the hub runs by itself after an update (pull the release's helper image
+   * by its signed digest, apply the signed host files, recreate the helper through the local agent), started by the owner.
+   * Answers at once with what started (`started` | `in-progress` | `current` | `unavailable`); the progress, the outcome and
+   * the failure reason are in `updater` of GET /instance/update. Starts afresh: the automatic attempt count is reset.
+   */
+  @Post("update/updater/refresh")
+  @HttpCode(202)
+  @ApiZodResponse(UpdaterRefreshResultSchema, { status: 202 })
+  async refreshUpdater(@CurrentUser() user: AuthUser) {
+    const status = await this.converge.refreshNow();
+    if (status === "started") await this.audit.log({ actor: user.userId, action: "instance_update.updater_refresh", target: "singleton" });
+    return { status, updater: await this.converge.view() };
   }
 
   /**

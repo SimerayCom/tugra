@@ -363,13 +363,30 @@ export interface InstanceHalfUpdate {
 
 /**
  * The update helper's own release. `behind` = older than this hub (the hub then refreshes it itself after an update);
- * `state`: unknown (not probed / no sidecar) · current · behind · refreshing (just scheduled) · failed (did not converge).
+ * `state`: unknown (not probed / no sidecar) · current · behind (waiting, `reason` says on what when set) · refreshing
+ * (`step` says which part) · failed (`reason` + `detail`; `attempts` of `maxAttempts`, `nextAttemptAt` null = the hub gave up).
+ * The fields after `checkedAt` are optional: an older hub does not send them.
  */
 export interface InstanceUpdaterStatus {
   version: string | null;
   behind: boolean;
   state: "unknown" | "current" | "behind" | "refreshing" | "failed";
   checkedAt: string | null;
+  step?: "preparing" | "restarting" | null;
+  attempts?: number;
+  maxAttempts?: number;
+  /** Machine code of why the helper is not (yet) on the hub's release; null when nothing is wrong. */
+  reason?: string | null;
+  /** The last thing the failing command printed (plain text). */
+  detail?: string | null;
+  startedAt?: string | null;
+  nextAttemptAt?: string | null;
+}
+
+/** Result of POST /instance/update/updater/refresh. */
+export interface InstanceUpdaterRefreshResult {
+  status: "started" | "in-progress" | "current" | "unavailable";
+  updater: InstanceUpdaterStatus;
 }
 
 /** Result of POST /instance/update (starting the updater). `started` = queued for the sidecar. */

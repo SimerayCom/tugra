@@ -27,6 +27,7 @@ import type {
   PlacementConstraint,
   InstanceStatus,
   InstanceUpdateApply,
+  InstanceUpdaterRefreshResult,
   InstanceUpdateStatus,
   InstanceVersionSummary,
   HubHealth,
@@ -785,6 +786,11 @@ export const api = {
   // (body.inFlight lists the work) while something is running; `force` updates anyway.
   applyInstanceUpdate(force = false) {
     return apiFetch<InstanceUpdateApply>("/instance/update", { method: "POST", ...(force ? { body: JSON.stringify({ force: true }) } : {}) });
+  },
+  // Owner-only: refresh the update helper (tugra-updater) onto this hub's release. Answers at once; progress and the
+  // failure reason come back in `updater` of getInstanceUpdate().
+  refreshInstanceUpdater() {
+    return apiFetch<InstanceUpdaterRefreshResult>("/instance/update/updater/refresh", { method: "POST" });
   },
   // Public white-label branding (themes the login page pre-auth). No refresh-retry (unauthenticated).
   getBranding() {

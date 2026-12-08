@@ -126,18 +126,116 @@ describe("UpdatesCard", () => {
       expect(note.textContent).toContain("updates it by itself");
     });
 
-    it("while the refresh is scheduled it says Refreshing; when it did not converge it points at the installer", async () => {
+    it("while the refresh runs it says Refreshing with the hub's own step, no percentage and no refresh button", async () => {
       h.user = { isInstanceOwner: true };
-      withUpdater({ version: "0.1.0-beta.12", behind: true, state: "refreshing", checkedAt: null });
+      withUpdater({ version: "0.1.0-beta.12", behind: true, state: "refreshing", step: "preparing", startedAt: new Date(Date.now() - 5000).toISOString(), checkedAt: null });
       wrap();
       expect((await screen.findByTestId("updater-status")).textContent).toContain("Refreshing");
-      expect(screen.getByTestId("updater-notice").textContent).toContain("restarts in a few seconds");
+      expect(screen.getByTestId("updater-step").textContent).toContain("Pulling the new update helper");
+      expect(screen.getByTestId("updater-notice").textContent).not.toMatch(/\d+\s?%/);
+      expect(screen.queryByTestId("updater-refresh")).toBeNull();
       cleanup();
       qc.clear();
-      withUpdater({ version: "0.1.0-beta.12", behind: true, state: "failed", checkedAt: null });
+      withUpdater({ version: "0.1.0-beta.12", behind: true, state: "refreshing", step: "restarting", startedAt: new Date().toISOString(), checkedAt: null });
       wrap();
       await screen.findByTestId("updater-status");
-      expect(screen.getByTestId("updater-notice").textContent).toContain("Run scripts/install.sh on the server once");
+      expect(screen.getByTestId("updater-step").textContent).toContain("Restarting the update helper");
+    });
+
+    it("a failed refresh names the reason, the attempts and when the hub tries again - and no longer sends the owner to install.sh", async () => {
+      h.user = { isInstanceOwner: true };
+      withUpdater({
+        version: "0.1.0-beta.88",
+        behind: true,
+        state: "failed",
+        checkedAt: null,
+        attempts: 2,
+        maxAttempts: 5,
+        reason: "pull_failed",
+        detail: "no space left on device",
+        nextAttemptAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+      });
+      wrap();
+      const row = await screen.findByTestId("updater-status");
+      expect(row.textContent).toContain("Failed");
+      const note = screen.getByTestId("updater-notice");
+      expect(note.textContent).toContain("still runs 0.1.0-beta.88");
+      expect(note.textContent).toContain("could not be pulled");
+      expect(screen.getByTestId("updater-attempts").textContent).toContain("Attempt 2 of 5 failed. The hub tries again in about 30 min.");
+      expect(screen.getByTestId("updater-detail").textContent).toBe("no space left on device");
+      expect(document.body.textContent).not.toContain("install.sh");
+      expect(screen.getByRole("button", { name: "Refresh the update helper" })).toBeTruthy();
+    });
+
+    it("when the hub gave up it says so and the button is still there", async () => {
+      h.user = { isInstanceOwner: true };
+      withUpdater({ version: "0.1.0-beta.88", behind: true, state: "failed", checkedAt: null, attempts: 5, maxAttempts: 5, reason: "recreate_not_applied", detail: null, nextAttemptAt: null });
+      wrap();
+      await screen.findByTestId("updater-status");
+      expect(screen.getByTestId("updater-attempts").textContent).toContain("stopped after 5 attempts");
+      expect(screen.queryByTestId("updater-detail")).toBeNull();
+      expect(screen.getByTestId("updater-refresh")).toBeTruthy();
+    });
+
+    it("a lagging helper that cannot be refreshed yet says what it waits for", async () => {
+      h.user = { isInstanceOwner: true };
+      withUpdater({ version: "0.1.0-beta.88", behind: true, state: "behind", checkedAt: null, reason: "agent_offline" });
+      wrap();
+      await screen.findByTestId("updater-status");
+      expect(screen.getByTestId("updater-notice").textContent).toContain("the local agent is offline");
+    });
+
+    it("an unknown reason code from a newer hub still reads as a sentence", async () => {
+      h.user = { isInstanceOwner: true };
+      withUpdater({ version: "0.1.0-beta.88", behind: true, state: "failed", checkedAt: null, attempts: 1, maxAttempts: 5, reason: "something_new", nextAttemptAt: new Date(Date.now() + 600_000).toISOString() });
+      wrap();
+      await screen.findByTestId("updater-status");
+      expect(screen.getByTestId("updater-notice").textContent).toContain("the cause is not known");
+    });
+
+    it("'Refresh the update helper' starts the hub's refresh once and reloads the status; the button is not offered while an update runs or when current", async () => {
+      h.user = { isInstanceOwner: true };
+      withUpdater({ version: "0.1.0-beta.88", behind: true, state: "behind", checkedAt: null });
+      vi.spyOn(api, "refreshInstanceUpdater").mockResolvedValue({ status: "started", updater: { version: "0.1.0-beta.88", behind: true, state: "refreshing", step: "preparing", checkedAt: null } });
+      wrap();
+      const btn = await screen.findByRole("button", { name: "Refresh the update helper" });
+      fireEvent.click(btn);
+      await waitFor(() => expect(api.refreshInstanceUpdater).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(vi.mocked(api.getInstanceUpdate).mock.calls.length).toBeGreaterThan(1)); // status re-read
+      cleanup();
+      qc.clear();
+      withUpdater({ version: "0.1.0-beta.89", behind: false, state: "current", checkedAt: null });
+      wrap();
+      await screen.findByTestId("updater-status");
+      expect(screen.queryByTestId("updater-refresh")).toBeNull();
+    });
+
+    it("an unavailable refresh says why in a toast; a refresh that ends says the helper now runs the hub's release", async () => {
+      h.user = { isInstanceOwner: true };
+      const toasts: ToastInput[] = [];
+      const off = subscribeToast((t) => toasts.push(t));
+      try {
+        withUpdater({ version: "0.1.0-beta.88", behind: true, state: "behind", checkedAt: null });
+        vi.spyOn(api, "refreshInstanceUpdater").mockResolvedValue({ status: "unavailable", updater: { version: "0.1.0-beta.88", behind: true, state: "behind", checkedAt: null, reason: "no_capability" } });
+        wrap();
+        fireEvent.click(await screen.findByRole("button", { name: "Refresh the update helper" }));
+        await waitFor(() => expect(toasts).toHaveLength(1));
+        expect(toasts[0]).toMatchObject({ message: "The refresh could not start: the local agent does not have the deploy capability.", type: "error" });
+        cleanup();
+        qc.clear();
+        // refreshing -> current on the next poll
+        withUpdater({ version: "0.1.0-beta.88", behind: true, state: "refreshing", step: "restarting", startedAt: new Date().toISOString(), checkedAt: null });
+        wrap();
+        await screen.findByTestId("updater-step");
+        withUpdater({ version: "0.1.0-beta.89", behind: false, state: "current", checkedAt: null });
+        await act(async () => {
+          await qc.invalidateQueries({ queryKey: ["instanceUpdate"] });
+        });
+        await waitFor(() => expect(toasts.some((t) => t.message === "The update helper now runs 0.1.0-beta.89." && t.type === "success")).toBe(true));
+        expect(screen.queryByTestId("updater-notice")).toBeNull();
+      } finally {
+        off();
+      }
     });
   });
 

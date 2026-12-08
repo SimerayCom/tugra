@@ -5,6 +5,8 @@ import type { RedisService } from "../redis/redis.service";
 import type { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import type { LatestEntryResult, UpdateService } from "./update.service";
 import { UPDATE_LOCK_KEY, UPDATE_STATUS_KEY } from "./updater.service";
+import { CONVERGE_RECORD_KEY } from "./stack-converge.service";
+import { BACKOFF_MS, MAX_ATTEMPTS, VERIFY_AFTER_MS } from "./updater-converge-state";
 
 const U = "a".repeat(64);
 const A_AMD = "b".repeat(64);
@@ -13,15 +15,19 @@ const H = "c".repeat(64);
 const OWN = "0.1.0-beta.20";
 
 const savedVersion = process.env.TUGRA_VERSION;
+const T0 = Date.parse("2026-12-08T10:00:00Z");
+const at = (ms: number) => jest.setSystemTime(T0 + ms);
 beforeEach(() => {
   process.env.TUGRA_VERSION = OWN;
+  jest.useFakeTimers({ now: T0 });
 });
 afterEach(() => {
+  jest.useRealTimers();
   if (savedVersion === undefined) delete process.env.TUGRA_VERSION;
   else process.env.TUGRA_VERSION = savedVersion;
 });
 
-const probeOut = (version: string | null) => `TUGRA_PROBE updater=present\nTUGRA_PROBE version=${version ?? ""}\nTUGRA_PROBE image=ghcr.io/simeraycom/tugra-updater:${version ?? "latest"}\nTUGRA_PROBE running=true\n`;
+const probeOut = (version: string | null, helper = "") => `${helper}TUGRA_PROBE updater=present\nTUGRA_PROBE version=${version ?? ""}\nTUGRA_PROBE image=ghcr.io/simeraycom/tugra-updater:${version ?? "latest"}\nTUGRA_PROBE running=true\n`;
 
 interface Opts {
   configured?: boolean;
@@ -35,6 +41,8 @@ interface Opts {
   probeThrows?: boolean;
   redisInit?: Record<string, string>;
   onRefresh?: () => void;
+  /** Extra probe lines (what the restart helper left behind). */
+  helperLines?: string;
 }
 
 function rig(o: Opts = {}) {
@@ -67,7 +75,7 @@ function rig(o: Opts = {}) {
       if (!script.includes("TUGRA_PROBE")) o.onRefresh?.();
       if (script.includes("TUGRA_PROBE")) {
         if (o.probeThrows) throw new Error("agent offline");
-        return { exitCode: 0, output: o.updaterAbsent ? "TUGRA_PROBE updater=absent" : probeOut(o.updaterVersion === undefined ? "0.1.0-beta.17" : o.updaterVersion) };
+        return { exitCode: 0, output: o.updaterAbsent ? "TUGRA_PROBE updater=absent" : probeOut(o.updaterVersion === undefined ? "0.1.0-beta.17" : o.updaterVersion, o.helperLines) };
       }
       return { exitCode: o.refreshExit ?? 0, output: o.refreshOut ?? "TUGRA_STEP hostfiles=applied\nTUGRA_STEP scheduled=tugra-updater,agent\n" };
     }),
@@ -80,8 +88,12 @@ function rig(o: Opts = {}) {
   const update = { isConfigured: jest.fn().mockReturnValue(o.configured ?? true), isForcedOff: jest.fn().mockReturnValue(false), verifyLatestEntry: jest.fn().mockResolvedValue(entry) } as unknown as UpdateService;
   const audit = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   const svc = new StackConvergeService(prisma, audit, redis, agentWs, update);
+  const setProbe = (version: string | null, helperLines = "") => {
+    o.updaterVersion = version;
+    o.helperLines = helperLines;
+  };
   const refreshCommands = () => commands.filter((c) => !c.includes("TUGRA_PROBE"));
-  return { svc, redis, store, ttl, agentWs, audit, update, commands, refreshCommands, prisma };
+  return { svc, redis, store, ttl, agentWs, audit, update, commands, refreshCommands, prisma, setProbe };
 }
 
 describe("isBehind", () => {
@@ -117,17 +129,81 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(r.refreshCommands()[0]).not.toContain(A_AMD);
   });
 
-  it("ONCE PER RELEASE: a second pass (even after a restart of the hub, via the Redis marker) only probes", async () => {
+  it("a refresh that was only SCHEDULED is not a success: a pass inside the verify window waits, one after it still seeing the old helper counts it failed and waits out the backoff", async () => {
     const r = rig();
     expect(await r.svc.reconcile()).toBe("scheduled");
     r.store.delete(UPDATE_LOCK_KEY); // the lock window passed
-    expect(await r.svc.reconcile()).toBe("already-attempted");
+    at(30_000);
+    expect(await r.svc.reconcile()).toBe("waiting"); // the helper has not had time yet
     expect(r.refreshCommands()).toHaveLength(1);
-    expect(r.store.get("instance:update:stack-converge")).toBe(OWN);
-    // a fresh service instance (hub restart) sees the same marker
-    const again = new StackConvergeService({ server: { findFirst: async () => ({ id: "srv1", arch: "x86_64", agentVersion: "0.1.0-beta.18", capabilities: ["deploy"] }) } } as never, r.audit, r.redis, r.agentWs, r.update);
-    expect(await again.reconcile()).toBe("already-attempted");
+    at(VERIFY_AFTER_MS + 1000);
+    expect(await r.svc.reconcile()).toBe("waiting"); // judged failed (old helper still there), next attempt not due
     expect(r.refreshCommands()).toHaveLength(1);
+    const rec = JSON.parse(r.store.get(CONVERGE_RECORD_KEY) as string);
+    expect(rec).toMatchObject({ phase: "failed", attempts: 1, reason: "recreate_not_applied" });
+    expect(await r.svc.view()).toMatchObject({ state: "failed", attempts: 1, reason: "recreate_not_applied", maxAttempts: MAX_ATTEMPTS });
+  });
+
+  it("BOUNDED RETRY: each unconfirmed attempt is retried after its backoff, a helper's own error is the recorded reason, and after MAX_ATTEMPTS the hub gives up", async () => {
+    const r = rig();
+    let t = 0;
+    expect(await r.svc.reconcile()).toBe("scheduled");
+    for (let n = 1; n < MAX_ATTEMPTS; n++) {
+      t += VERIFY_AFTER_MS + 1000;
+      at(t);
+      r.setProbe("0.1.0-beta.17", "TUGRA_PROBE helper=exited\nTUGRA_PROBE helperexit=1\nTUGRA_PROBE helperlog=Error response from daemon: Conflict. container name is already in use\n");
+      r.store.delete(UPDATE_LOCK_KEY);
+      expect(await r.svc.reconcile()).toBe("waiting"); // judged failed
+      expect(JSON.parse(r.store.get(CONVERGE_RECORD_KEY) as string)).toMatchObject({ attempts: n, phase: "failed", reason: "helper_failed" });
+      r.setProbe("0.1.0-beta.17");
+      t += BACKOFF_MS[n - 1];
+      at(t);
+      expect(await r.svc.reconcile()).toBe("scheduled"); // the next attempt is due
+      expect(r.refreshCommands()).toHaveLength(n + 1);
+    }
+    t += VERIFY_AFTER_MS + 1000;
+    at(t);
+    r.store.delete(UPDATE_LOCK_KEY);
+    expect(await r.svc.reconcile()).toBe("gave-up");
+    const rec = JSON.parse(r.store.get(CONVERGE_RECORD_KEY) as string);
+    expect(rec).toMatchObject({ phase: "gave_up", attempts: MAX_ATTEMPTS, nextAttemptAt: null });
+    expect(await r.svc.view()).toMatchObject({ state: "failed", attempts: MAX_ATTEMPTS, nextAttemptAt: null });
+    // and it stays given up: no more refreshes however long it waits
+    at(t + 7 * 24 * 3600_000);
+    expect(await r.svc.reconcile()).toBe("gave-up");
+    expect(r.refreshCommands()).toHaveLength(MAX_ATTEMPTS);
+  });
+
+  it("the helper's last output survives the probe that removes it: a probe BEFORE the verify point keeps the trace for the verdict", async () => {
+    const r = rig();
+    await r.svc.reconcile();
+    r.store.delete(UPDATE_LOCK_KEY);
+    at(20_000);
+    r.setProbe("0.1.0-beta.17", "TUGRA_PROBE helper=exited\nTUGRA_PROBE helperexit=125\nTUGRA_PROBE helperlog=no such image\n");
+    await r.svc.reconcile(); // too early to judge, but it read (and the probe removed) the helper
+    r.setProbe("0.1.0-beta.17"); // the later probe finds no helper at all
+    at(VERIFY_AFTER_MS + 5000);
+    await r.svc.reconcile();
+    expect(JSON.parse(r.store.get(CONVERGE_RECORD_KEY) as string)).toMatchObject({ reason: "helper_failed", detail: "no such image" });
+  });
+
+  it("success is what a later probe sees: the new release drops the record and the panel says current", async () => {
+    const r = rig();
+    await r.svc.reconcile();
+    r.store.delete(UPDATE_LOCK_KEY);
+    at(VERIFY_AFTER_MS + 1000);
+    r.setProbe(OWN);
+    // the agent reconnected on the new release too
+    (r.prisma.server.findFirst as jest.Mock).mockResolvedValue({ id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] });
+    expect(await r.svc.reconcile()).toBe("current");
+    expect(r.store.has(CONVERGE_RECORD_KEY)).toBe(false);
+    expect(await r.svc.view()).toMatchObject({ version: OWN, behind: false, state: "current" });
+  });
+
+  it("a new hub release starts afresh: a record (even a given-up one) for the previous release is ignored", async () => {
+    const stale = { target: "0.1.0-beta.19", attempts: MAX_ATTEMPTS, phase: "gave_up", startedAt: null, scheduledAt: null, lastAttemptAt: null, nextAttemptAt: null, reason: "pull_failed", detail: null, helper: null, manual: false };
+    const r = rig({ redisInit: { [CONVERGE_RECORD_KEY]: JSON.stringify(stale) } });
+    expect(await r.svc.reconcile()).toBe("scheduled");
   });
 
   it("NEVER MID-JOB: an update that is queued/pulling/recreating, or a held update lock, blocks it (nothing but the probe is sent)", async () => {
@@ -172,16 +248,33 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(await r.svc.reconcile()).toBe("scheduled");
     const s = r.refreshCommands()[0];
     expect(s).toContain(`pull_release "$AGENT_REPO" '${A_AMD}'`);
-    expect(s).toMatch(/"\$VERSION" agent >/);
+    expect(s).toMatch(/"\$VERSION" agent 2>&1\)"/);
     expect(s).not.toContain("--apply-host-files");
   });
 
-  it("a refresh that does not start: failure, lock released, short retry marker, the panel says failed", async () => {
-    const r = rig({ refreshExit: 4, refreshOut: "TUGRA_STEP error=pull-updater\n" });
+  it("a refresh that does not start: failure with the command's own reason recorded, lock released, retried after the first backoff", async () => {
+    const r = rig({ refreshExit: 4, refreshOut: "TUGRA_STEP detail=no space left on device\nTUGRA_STEP error=pull-updater\n" });
     expect(await r.svc.reconcile()).toBe("failed");
     expect(r.store.has(UPDATE_LOCK_KEY)).toBe(false);
-    expect(r.ttl.get("instance:update:stack-converge")).toBe(6 * 3600);
-    expect(await r.svc.view()).toMatchObject({ version: "0.1.0-beta.17", behind: true, state: "failed" });
+    const v = await r.svc.view();
+    expect(v).toMatchObject({ version: "0.1.0-beta.17", behind: true, state: "failed", attempts: 1, reason: "pull_failed", detail: "no space left on device" });
+    expect(Date.parse(v.nextAttemptAt as string)).toBe(T0 + BACKOFF_MS[0]);
+    at(BACKOFF_MS[0] - 1000);
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.refreshCommands()).toHaveLength(1);
+    at(BACKOFF_MS[0] + 1000);
+    expect(await r.svc.reconcile()).toBe("failed"); // due again (the shim keeps failing)
+    expect(r.refreshCommands()).toHaveLength(2);
+  });
+
+  it("a pass where the agent throws is a counted failure with a recorded reason, never an exception", async () => {
+    const r = rig();
+    (r.agentWs.sendCommand as jest.Mock).mockImplementationOnce(async () => ({ exitCode: 0, output: probeOut("0.1.0-beta.17") })).mockImplementationOnce(async () => {
+      throw new Error("command timed out");
+    });
+    expect(await r.svc.reconcile()).toBe("failed");
+    expect(await r.svc.view()).toMatchObject({ state: "failed", attempts: 1, reason: "agent_error" });
+    expect(r.store.has(UPDATE_LOCK_KEY)).toBe(false);
   });
 
   it("the agent is only refreshed with a signed digest: a manifest for ANOTHER release gives the updater a plain-tag refresh and skips agent + host files", async () => {
@@ -191,7 +284,7 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(s).toContain(`pull_release "$UPD_REPO" ''`);
     expect(s).not.toContain("--apply-host-files");
     expect(s).not.toContain("pull_release \"$AGENT_REPO\"");
-    expect(s).toMatch(/"\$VERSION" tugra-updater >/);
+    expect(s).toMatch(/"\$VERSION" tugra-updater 2>&1\)"/);
   });
 
   it("an agent that lags with no digest for its platform (and a current updater) cannot be refreshed: no-digest, lock released", async () => {
@@ -237,47 +330,41 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
 });
 
 describe("StackConvergeService.view (what the panel shows)", () => {
-  it("unknown before any probe; behind after a probe that found an older helper; refreshing right after the refresh was scheduled", async () => {
+  it("unknown before any probe; refreshing right after the refresh was scheduled; behind with a waiting precondition says why", async () => {
     const r = rig({ probeThrows: true });
-    expect(await r.svc.view()).toEqual({ version: null, behind: false, state: "unknown", checkedAt: null });
+    expect(await r.svc.view()).toMatchObject({ version: null, behind: false, state: "unknown", checkedAt: null, step: null, reason: null, attempts: 0 });
     const ok = rig();
     await ok.svc.reconcile();
     const v = await ok.svc.view();
-    expect(v).toMatchObject({ version: "0.1.0-beta.17", behind: true, state: "refreshing" });
+    expect(v).toMatchObject({ version: "0.1.0-beta.17", behind: true, state: "refreshing", step: "restarting" });
     expect(typeof v.checkedAt).toBe("string");
-    // behind with no attempt yet (the once-per-release marker is the only thing holding it back)
-    const waiting = rig({ redisInit: { "instance:update:stack-converge": OWN } });
-    await waiting.svc.reconcile();
-    expect(await waiting.svc.view()).toMatchObject({ behind: true, state: "behind" });
+    // behind, then the agent drops: the panel names the cause instead of "the hub updates it by itself"
+    const off = rig({ online: false });
+    await off.svc.reconcile(); // nothing known yet: stays quiet
+    expect(await off.svc.view()).toMatchObject({ state: "unknown", reason: null });
+    const probed = rig();
+    await probed.svc.reconcile();
+    probed.store.delete(CONVERGE_RECORD_KEY);
+    (probed.agentWs.isOnline as jest.Mock).mockReturnValue(false);
+    await probed.svc.reconcile();
+    expect(await probed.svc.view()).toMatchObject({ behind: true, state: "behind", reason: "agent_offline" });
   });
 
-  it("a refresh that was scheduled long ago and the helper still lags is a failure, not an eternal 'refreshing'", async () => {
+  it("while the script runs the panel says 'preparing' (no percentages); a record that never finished is a failure, not an eternal 'refreshing'", async () => {
     const r = rig();
     await r.svc.reconcile();
-    const stored = JSON.parse(r.store.get("instance:update:updater-info") as string);
-    stored.scheduledAt = new Date(Date.now() - 30 * 60_000).toISOString();
-    r.store.set("instance:update:updater-info", JSON.stringify(stored));
-    expect(await r.svc.view()).toMatchObject({ behind: true, state: "failed" });
+    const rec = JSON.parse(r.store.get(CONVERGE_RECORD_KEY) as string);
+    r.store.set(CONVERGE_RECORD_KEY, JSON.stringify({ ...rec, phase: "running", scheduledAt: null, startedAt: new Date(T0).toISOString() }));
+    expect(await r.svc.view()).toMatchObject({ state: "refreshing", step: "preparing" });
+    at(15 * 60_000);
+    expect(await r.svc.view()).toMatchObject({ state: "failed", reason: "agent_error" });
   });
 
-  it("after the refreshing window it does not cry 'failed' until a probe taken AFTER the helper had time to restart still sees the old version", async () => {
+  it("a restart that nothing confirmed for minutes shows as failed with the helper's reason (the agent could not even be probed)", async () => {
     const r = rig();
     await r.svc.reconcile();
-    const stored = JSON.parse(r.store.get("instance:update:updater-info") as string);
-    // scheduled 15 min ago; the last probe is from BEFORE that (the one that found the lag)
-    stored.scheduledAt = new Date(Date.now() - 15 * 60_000).toISOString();
-    stored.checkedAt = new Date(Date.now() - 20 * 60_000).toISOString();
-    r.store.set("instance:update:updater-info", JSON.stringify(stored));
-    expect(await r.svc.view()).toMatchObject({ behind: true, state: "refreshing" });
-    // a probe from after the window that still sees the old helper is a real failure
-    stored.checkedAt = new Date(Date.now() - 2 * 60_000).toISOString();
-    r.store.set("instance:update:updater-info", JSON.stringify(stored));
-    expect(await r.svc.view()).toMatchObject({ behind: true, state: "failed" });
-    // and with no probe at all for over an hour the attempt counts as failed rather than "refreshing" forever
-    stored.scheduledAt = new Date(Date.now() - 3 * 3600_000).toISOString();
-    stored.checkedAt = new Date(Date.now() - 4 * 3600_000).toISOString();
-    r.store.set("instance:update:updater-info", JSON.stringify(stored));
-    expect(await r.svc.view()).toMatchObject({ behind: true, state: "failed" });
+    at(20 * 60_000);
+    expect(await r.svc.view()).toMatchObject({ behind: true, state: "failed", reason: "recreate_not_applied" });
   });
 
   it("becomes current once the helper reports the hub's release (old attempt state is dropped)", async () => {
@@ -285,7 +372,68 @@ describe("StackConvergeService.view (what the panel shows)", () => {
     await r.svc.reconcile();
     const next = rig({ updaterVersion: OWN, local: { id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] }, redisInit: Object.fromEntries(r.store) });
     await next.svc.reconcile();
-    const view = await next.svc.view();
-    expect(view).toMatchObject({ version: OWN, behind: false, state: "current" });
+    expect(await next.svc.view()).toMatchObject({ version: OWN, behind: false, state: "current" });
+  });
+});
+
+describe("StackConvergeService.refreshNow (the panel's one-click refresh)", () => {
+  it("starts the same converge at once, resets a given-up count and runs in the background", async () => {
+    const given = { target: OWN, attempts: MAX_ATTEMPTS, phase: "gave_up", startedAt: null, scheduledAt: null, lastAttemptAt: null, nextAttemptAt: null, reason: "pull_failed", detail: "boom", helper: null, manual: false };
+    const r = rig({ redisInit: { [CONVERGE_RECORD_KEY]: JSON.stringify(given) } });
+    expect(await r.svc.reconcile()).toBe("gave-up");
+    expect(r.refreshCommands()).toHaveLength(0);
+    expect(await r.svc.refreshNow()).toBe("started");
+    expect(JSON.parse(r.store.get(CONVERGE_RECORD_KEY) as string)).toMatchObject({ phase: "running", attempts: 0, manual: true }); // visible right away
+    expect(await r.svc.settled()).toBe("scheduled");
+    expect(r.refreshCommands()).toHaveLength(1);
+    expect(await r.svc.view()).toMatchObject({ state: "refreshing", step: "restarting", attempts: 0 });
+  });
+
+  it("ignores the backoff of an automatic retry and a failed manual run counts as attempt 1 again", async () => {
+    const r = rig({ refreshExit: 4, refreshOut: "TUGRA_STEP error=pull-updater\n" });
+    await r.svc.reconcile();
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(await r.svc.refreshNow()).toBe("started");
+    expect(await r.svc.settled()).toBe("failed");
+    expect(r.refreshCommands()).toHaveLength(2);
+    expect(await r.svc.view()).toMatchObject({ state: "failed", attempts: 1, reason: "pull_failed" });
+  });
+
+  it("works against a helper one release behind (it only needs the local agent, never the old updater)", async () => {
+    const r = rig({ updaterVersion: "0.1.0-beta.19" });
+    expect(await r.svc.refreshNow()).toBe("started");
+    expect(await r.svc.settled()).toBe("scheduled");
+    expect(r.refreshCommands()[0]).toContain(`VERSION='${OWN}'`);
+    expect(r.refreshCommands()[0]).toContain(`'${U}'`);
+  });
+
+  it("answers in-progress while a refresh runs or restarts, and current when the helper already is on the hub's release", async () => {
+    const r = rig();
+    await r.svc.reconcile(); // restarting
+    expect(await r.svc.refreshNow()).toBe("in-progress");
+    const cur = rig({ updaterVersion: OWN, local: { id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] } });
+    await cur.svc.reconcile(); // a fresh probe says current
+    expect(await cur.svc.refreshNow()).toBe("current");
+    expect(cur.refreshCommands()).toHaveLength(0);
+  });
+
+  it("is unavailable, with the reason recorded for the panel, when there is no way to reach docker", async () => {
+    const offline = rig({ online: false });
+    expect(await offline.svc.refreshNow()).toBe("unavailable");
+    expect(offline.agentWs.sendCommand).not.toHaveBeenCalled();
+    expect(await offline.svc.view()).toMatchObject({ reason: "agent_offline" });
+    const noCap = rig({ local: { id: "srv1", arch: "x86_64", agentVersion: "0.1.0-beta.18", capabilities: ["logs"] } });
+    expect(await noCap.svc.refreshNow()).toBe("unavailable");
+    expect(await noCap.svc.view()).toMatchObject({ reason: "no_capability" });
+    expect(await rig({ configured: false }).svc.refreshNow()).toBe("unavailable");
+  });
+
+  it("never mid-update: a running update turns the attempt into a waiting 'update_in_progress', not a failure", async () => {
+    const r = rig({ redisInit: { [UPDATE_STATUS_KEY]: JSON.stringify({ phase: "pulling", targetVersion: "0.1.0-beta.21", error: null }) } });
+    await r.svc.reconcile(); // learn that the helper lags
+    expect(await r.svc.refreshNow()).toBe("started");
+    expect(await r.svc.settled()).toBe("update-in-progress");
+    expect(await r.svc.view()).toMatchObject({ state: "behind", reason: "update_in_progress", attempts: 0 });
+    expect(r.refreshCommands()).toHaveLength(0);
   });
 });

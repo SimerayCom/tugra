@@ -2,7 +2,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildProbeScript, buildRefreshScript, decideConverge, parseProbeOutput, parseRefreshOutput, plannedServices, type RefreshPlan } from "./stack-converge-script";
+import { buildProbeScript, buildRefreshScript, decideConverge, parseProbeOutput, parseRefreshOutput, plannedServices, reasonOfRefresh, type RefreshPlan } from "./stack-converge-script";
 import { isBehind } from "./stack-converge.service";
 
 const BASH = execFileSync("sh", ["-c", "command -v bash"]).toString().trim();
@@ -33,12 +33,13 @@ describe("parseProbeOutput", () => {
       version: "0.1.0-beta.17",
       image: "ghcr.io/simeraycom/tugra-updater:0.1.0-beta.17",
       running: true,
+      helper: null,
     });
     expect(parseProbeOutput("TUGRA_PROBE updater=present\nTUGRA_PROBE version=<no value>\nTUGRA_PROBE image=ghcr.io/simeraycom/tugra-updater:0.1.0-beta.12\nTUGRA_PROBE running=false").version).toBe("0.1.0-beta.12");
     expect(parseProbeOutput("TUGRA_PROBE updater=present\nTUGRA_PROBE version=\nTUGRA_PROBE image=tugra-updater:latest").version).toBeNull();
     expect(parseProbeOutput("TUGRA_PROBE updater=present\nTUGRA_PROBE version=1.0.0; rm -rf /\nTUGRA_PROBE image=x").version).toBeNull();
-    expect(parseProbeOutput("TUGRA_PROBE updater=absent")).toEqual({ present: false, version: null, image: null, running: false });
-    expect(parseProbeOutput("docker: command not found")).toEqual({ present: false, version: null, image: null, running: false });
+    expect(parseProbeOutput("TUGRA_PROBE updater=absent")).toEqual({ present: false, version: null, image: null, running: false, helper: null });
+    expect(parseProbeOutput("docker: command not found")).toEqual({ present: false, version: null, image: null, running: false, helper: null });
   });
 });
 
@@ -70,11 +71,11 @@ describe("buildRefreshScript (the exact commands)", () => {
     expect(plannedServices(basePlan)).toEqual(["tugra-updater", "agent"]);
     expect(plannedServices({ refreshUpdater: false, refreshAgent: true })).toEqual(["agent"]);
     const s = buildRefreshScript(basePlan);
-    expect(s).toMatch(/docker run -d --rm --name tugra-updater-refresh .*up -d --no-deps "\$@" \|\| exit 1; bash \/opt\/tugra\/scripts\/update\.sh --prune-images "\$v" \|\| true' sh "\$SRC" "\$VERSION" tugra-updater agent /);
+    expect(s).toMatch(/docker run -d --name tugra-updater-refresh .*up -d --no-deps "\$@" \|\| exit 1; bash \/opt\/tugra\/scripts\/update\.sh --prune-images "\$v" \|\| true' sh "\$SRC" "\$VERSION" tugra-updater agent /);
     expect(s).not.toMatch(/compose (pull|down|stop|rm|kill|restart)/);
     expect(s).not.toMatch(/postgres|redis|hub-api/);
     const onlyAgent = buildRefreshScript({ ...basePlan, refreshUpdater: false });
-    expect(onlyAgent).toMatch(/sh "\$SRC" "\$VERSION" agent >/);
+    expect(onlyAgent).toMatch(/sh "\$SRC" "\$VERSION" agent 2>&1\)"/);
     expect(onlyAgent).not.toMatch(/"\$VERSION" tugra-updater/);
   });
 
@@ -85,7 +86,7 @@ describe("buildRefreshScript (the exact commands)", () => {
     expect(s).toContain("/opt/tugra/scripts/update.sh --apply-host-files \"$VERSION\" 'cccccccc");
     expect(s).toContain('-e TUGRA_REPO_DIR="$SRC"');
     expect(hf).toBeGreaterThan(s.indexOf("pull_release"));
-    expect(hf).toBeLessThan(s.indexOf("docker run -d --rm"));
+    expect(hf).toBeLessThan(s.indexOf("docker run -d --name"));
     expect(buildRefreshScript({ ...basePlan, hostFilesDigest: undefined })).not.toContain("--apply-host-files");
   });
 
@@ -115,7 +116,7 @@ case "$1" in
   inspect) case "$*" in *working_dir*) echo "\${SHIM_AGENT_WD-/srv/tugra/deploy}"; exit 0 ;; esac; echo "\${SHIM_SRC-/srv/tugra}"; exit 0 ;;
   pull) [ -n "$SHIM_PULL_FAIL" ] && exit 1; exit 0 ;;
   image) case "$*" in *"{{.Id}}"*) echo "sha256:imgid"; exit 0 ;; *) echo "\${SHIM_LABEL:-0.1.0-beta.20}"; exit 0 ;; esac ;;
-  run) case "$*" in *--apply-host-files*) [ -n "$SHIM_HF_FAIL" ] && exit 1 ;; esac; [ -n "$SHIM_HELPER_FAIL" ] && [[ "$*" == *"-d --rm"* ]] && exit 1; exit 0 ;;
+  run) case "$*" in *--apply-host-files*) [ -n "$SHIM_HF_FAIL" ] && exit 1 ;; esac; [ -n "$SHIM_HELPER_FAIL" ] && [[ "$*" == *"-d --name"* ]] && exit 1; exit 0 ;;
 esac
 exit 0
 `,
@@ -130,17 +131,17 @@ exit 0
 
     it("happy path: pulls by digest, tags, applies host files, schedules the helper for both services", () => {
       const { calls, res } = exec(basePlan);
-      expect(res).toEqual({ ok: true, scheduled: ["tugra-updater", "agent"], hostFiles: "applied", error: null });
+      expect(res).toEqual({ ok: true, scheduled: ["tugra-updater", "agent"], hostFiles: "applied", error: null, detail: null, hostFilesDetail: null });
       expect(calls).toContain(`docker pull ghcr.io/simeraycom/tugra-updater@sha256:${U}`);
       expect(calls).toContain(`docker pull ghcr.io/simeraycom/tugra-agent@sha256:${A}`);
       expect(calls).toContain("docker tag sha256:imgid ghcr.io/simeraycom/tugra-updater:0.1.0-beta.20");
       expect(calls).toContain("docker tag sha256:imgid ghcr.io/simeraycom/tugra-agent:0.1.0-beta.20");
       expect(calls.some((c) => c.includes("--entrypoint bash ghcr.io/simeraycom/tugra-updater:0.1.0-beta.20 /opt/tugra/scripts/update.sh --apply-host-files 0.1.0-beta.20 " + H))).toBe(true);
-      const helper = calls.find((c) => c.startsWith("docker run -d --rm --name tugra-updater-refresh")) as string;
+      const helper = calls.find((c) => c.startsWith("docker run -d --name tugra-updater-refresh")) as string;
       expect(helper).toContain("-v /srv/tugra:/srv/tugra");
       expect(helper).toMatch(/sh \/srv\/tugra 0\.1\.0-beta\.20 tugra-updater agent$/);
       // outside the helper's own command line the agent runs no compose, and stops/removes nothing but a stale helper
-      expect(calls.filter((c) => !c.startsWith("docker run -d --rm --name tugra-updater-refresh")).some((c) => /docker compose|docker (stop|restart|kill)|docker rm -f (?!tugra-updater-refresh)/.test(c))).toBe(false);
+      expect(calls.filter((c) => !c.startsWith("docker run -d --name tugra-updater-refresh")).some((c) => /docker compose|docker (stop|restart|kill)|docker rm -f (?!tugra-updater-refresh)/.test(c))).toBe(false);
       expect(calls.findIndex((c) => c.includes("--apply-host-files"))).toBeLessThan(calls.findIndex((c) => c.startsWith("docker run -d")));
     });
 
@@ -174,10 +175,10 @@ exit 0
     it("an AGENT-only lag on an install without an updater container is refreshed: the checkout comes from the agent's compose working-dir, the helper image is the release updater image", () => {
       const plan: RefreshPlan = { ...basePlan, refreshUpdater: false, hostFilesDigest: undefined };
       const { calls, res } = exec(plan, { SHIM_NO_UPDATER: "1", SHIM_AGENT_WD: "/opt/stack/deploy" });
-      expect(res).toEqual({ ok: true, scheduled: ["agent"], hostFiles: null, error: null });
+      expect(res).toEqual({ ok: true, scheduled: ["agent"], hostFiles: null, error: null, detail: null, hostFilesDetail: null });
       expect(calls).toContain(`docker pull ghcr.io/simeraycom/tugra-updater@sha256:${U}`);
       expect(calls).toContain(`docker pull ghcr.io/simeraycom/tugra-agent@sha256:${A}`);
-      const helper = calls.find((c) => c.startsWith("docker run -d --rm --name tugra-updater-refresh")) as string;
+      const helper = calls.find((c) => c.startsWith("docker run -d --name tugra-updater-refresh")) as string;
       expect(helper).toContain("-v /opt/stack:/opt/stack");
       expect(helper).toMatch(/sh \/opt\/stack 0\.1\.0-beta\.20 agent$/);
       // a working dir that is not <checkout>/deploy is refused rather than guessed
@@ -185,7 +186,7 @@ exit 0
     });
 
     it("the helper prunes old release images after the recreate, only for the version it brought up", () => {
-      const helper = exec(basePlan).calls.find((c) => c.startsWith("docker run -d --rm --name tugra-updater-refresh")) as string;
+      const helper = exec(basePlan).calls.find((c) => c.startsWith("docker run -d --name tugra-updater-refresh")) as string;
       expect(helper.indexOf("up -d --no-deps")).toBeGreaterThan(-1);
       expect(helper.indexOf("update.sh --prune-images")).toBeGreaterThan(helper.indexOf("up -d --no-deps"));
       expect(helper).toContain("-e ENV_FILE=/srv/tugra/.env");
@@ -195,6 +196,40 @@ exit 0
     it("a helper that cannot be started is a failure (nothing was recreated)", () => {
       expect(exec(basePlan, { SHIM_HELPER_FAIL: "1" }).res).toMatchObject({ ok: false, error: "helper-start" });
     });
+  });
+});
+
+describe("the restart helper's trace (why a recreate did not happen)", () => {
+  it("the probe reports the helper's status, exit code and last output, and removes it once it exited (it has no --rm)", () => {
+    const p = buildProbeScript("tugra");
+    expect(p).toContain("tugra-updater-refresh");
+    expect(p).toContain("docker logs --tail");
+    expect(p).toMatch(/exited\|dead\) docker rm "\$HID"/);
+    expect(p.indexOf("helperlog")).toBeLessThan(p.indexOf("updater=absent")); // wanted even when the updater container is gone
+    expect(buildRefreshScript(basePlan)).not.toMatch(/docker run -d --rm/);
+  });
+
+  it("parses it, keeps only plain characters and never lets a line forge a field", () => {
+    const out = "TUGRA_PROBE helper=exited\nTUGRA_PROBE helperexit=1\nTUGRA_PROBE helperlog=Error response from daemon: Conflict. name is already in use\nTUGRA_PROBE updater=present\nTUGRA_PROBE version=0.1.0-beta.17\nTUGRA_PROBE image=x\n";
+    expect(parseProbeOutput(out).helper).toEqual({ status: "exited", exitCode: 1, log: "Error response from daemon: Conflict. name is already in use" });
+    expect(parseProbeOutput("TUGRA_PROBE helper=running\nTUGRA_PROBE helperlog=$(id) `x`\n").helper).toEqual({ status: "running", exitCode: null, log: "" });
+    expect(parseProbeOutput("TUGRA_PROBE updater=absent").helper).toBeNull();
+  });
+
+  it("a failing pull carries what docker said, and the most specific error wins", () => {
+    expect(parseRefreshOutput(4, "TUGRA_STEP detail=no space left on device\nTUGRA_STEP error=pull-updater\n")).toMatchObject({ ok: false, error: "pull-updater", detail: "no space left on device" });
+    expect(parseRefreshOutput(4, "TUGRA_STEP error=version-mismatch:ghcr.io/x/y:0.1.0-beta.1\nTUGRA_STEP error=pull-updater\n").error).toMatch(/^version-mismatch/);
+    expect(parseRefreshOutput(0, "TUGRA_STEP hostfiles=failed\nTUGRA_STEP hfdetail=signature check failed\nTUGRA_STEP scheduled=agent\n")).toMatchObject({ ok: true, hostFiles: "failed", hostFilesDetail: "signature check failed" });
+  });
+
+  it("maps each refresh error to a machine reason", () => {
+    expect(reasonOfRefresh({ error: "pull-updater" })).toBe("pull_failed");
+    expect(reasonOfRefresh({ error: "pull-agent" })).toBe("pull_failed");
+    expect(reasonOfRefresh({ error: "version-mismatch:r:1" })).toBe("version_mismatch");
+    expect(reasonOfRefresh({ error: "no-updater-container" })).toBe("no_updater_container");
+    expect(reasonOfRefresh({ error: "no-checkout-path" })).toBe("no_checkout_path");
+    expect(reasonOfRefresh({ error: "helper-start" })).toBe("helper_start_failed");
+    expect(reasonOfRefresh({ error: "exit 1" })).toBe("agent_error");
   });
 });
 
