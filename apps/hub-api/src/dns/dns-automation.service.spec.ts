@@ -341,4 +341,10 @@ describe("DnsAutomationService.verify", () => {
     (prisma.domain.findFirst as jest.Mock).mockResolvedValueOnce(null);
     await expect(svc.verify("u1", "a1")).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it("credentialIdsFor lists the team's Cloudflare credentials, oldest first (the move tries each for a name it has no row for)", async () => {
+    const { svc, creds } = make({ credList: [{ id: "dcA", cfAccountId: null }, { id: "dcB", cfAccountId: "acc" }] });
+    await expect(svc.credentialIdsFor("t1")).resolves.toEqual(["dcA", "dcB"]);
+    expect(creds.cloudflareCredentialsForTeam).toHaveBeenCalledWith("t1");
+  });
 });

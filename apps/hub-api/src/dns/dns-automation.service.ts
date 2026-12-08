@@ -291,6 +291,11 @@ export class DnsAutomationService {
     }
   }
 
+  /** The ids of the team's Cloudflare credentials, oldest first (the move tries each for a name it has no row for). */
+  async credentialIdsFor(teamId: string): Promise<string[]> {
+    return (await this.creds.cloudflareCredentialsForTeam(teamId)).map((c) => c.id);
+  }
+
   /** Read-only: every record at the exact name (all types), normalised for the cutover planner. */
   async listRecordsFor(userId: string, credentialId: string, zoneId: string, hostname: string): Promise<ProviderRec[]> {
     const { token } = await this.creds.resolveToken(userId, credentialId);

@@ -6,6 +6,7 @@
  */
 import type { HostEvidence, HostLinkedBy, HostMatchStatus } from "./coolify-match";
 import type { CoolifySecretClass, UnreadableValue } from "./coolify-secrets";
+import type { MoveDnsOutcome, MoveDnsReason, MoveDnsRecord, MoveDomainCert, MoveDomainTemp } from "./app-move";
 
 // ── session transport (lane A) ─────────────────────────────────────────────────────────────────────
 
@@ -804,7 +805,7 @@ export interface ProjectMoveItemView {
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
-export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept"] as const;
+export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "dns_repointed"] as const;
 export type ProjectMoveCheckCode = (typeof PROJECT_MOVE_CHECK_CODES)[number];
 export interface ProjectMoveCheck {
   code: ProjectMoveCheckCode;
@@ -818,6 +819,15 @@ export interface ProjectMoveDnsStep {
   hostname: string;
   targetIp: string | null;
   repointed: boolean;
+  /** What happened to the name (absent on a report written before domains were tracked). */
+  outcome?: MoveDnsOutcome;
+  reason?: MoveDnsReason;
+  /** The records to change (or that were changed): type, name, old value, new value. */
+  records?: MoveDnsRecord[];
+  /** The name pointed at the new server before the move finished. */
+  early?: boolean;
+  temp?: MoveDomainTemp;
+  cert?: MoveDomainCert;
 }
 
 export interface ProjectMoveReport {

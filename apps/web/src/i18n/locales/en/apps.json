@@ -1473,5 +1473,12 @@
     "whitespace": "spaces around the key or at the end of the value are kept as part of it"
   },
   "sinceDeploy": "Since last deploy",
-  "downloadLogHint": "The whole log for the chosen time range; a long one downloads compressed (.log.gz)"
+  "downloadLogHint": "The whole log for the chosen time range; a long one downloads compressed (.log.gz)",
+  "moveWarn_dns_switched_early": "These names already pointed at the new server before the move finished: {hostnames}.",
+  "moveWarn_dns_points_at_target": "The move did not finish, but these names still point at the new server: {hostnames}. Point them back at the old server.",
+  "moveWarn_dns_repointed_back": "These names were pointed back at the old server: {hostnames}.",
+  "moveWarn_dns_repoint_back_failed": "These names could not be pointed back at the old server: {hostnames}. Do it by hand.",
+  "moveWarn_cert_pending": "No certificate yet for: {hostnames}. Tugra asks again with growing pauses; the project move report shows each name.",
+  "moveWarn_cert_failed": "A certificate could not be issued for: {hostnames}.",
+  "moveWarn_temp_check_differs": "The new server answers differently from the old one for: {hostnames}."
 }

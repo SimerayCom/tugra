@@ -21,6 +21,26 @@ export class DnsLookupService {
     return this.safe(() => dns.resolveCname(hostname));
   }
 
+  /** The CAA values (`flags tag "value"`) in force at `hostname`: the nearest name (itself, then its parents) that has any. */
+  async resolveCaa(hostname: string): Promise<string[]> {
+    const labels = hostname.split(".");
+    for (let i = 0; i <= labels.length - 2; i++) {
+      const rows = await this.caaRows(labels.slice(i).join("."));
+      if (rows.length) return rows.map((r) => `${r.critical ?? 0} ${r.issue !== undefined ? "issue" : r.issuewild !== undefined ? "issuewild" : "iodef"} "${r.issue ?? r.issuewild ?? r.iodef ?? ""}"`);
+    }
+    return [];
+  }
+
+  protected async caaRows(name: string): Promise<Array<{ critical?: number; issue?: string; issuewild?: string; iodef?: string }>> {
+    try {
+      return await dns.resolveCaa(name);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOTFOUND" || code === "ENODATA" || code === "NXDOMAIN") return [];
+      throw e;
+    }
+  }
+
   /** A/AAAA answers with their TTL as the (caching) system resolver reports it. NOTE the TTL decays in the cache —
    *  use {@link resolveAuthoritative} when the real configured TTL matters. */
   async resolveWithTtl(hostname: string, type: "A" | "AAAA"): Promise<Array<{ address: string; ttl: number }>> {

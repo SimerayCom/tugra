@@ -1,4 +1,4 @@
-jest.mock("node:dns", () => ({ promises: { resolve4: jest.fn(), resolve6: jest.fn(), resolveCname: jest.fn(), resolveNs: jest.fn(), Resolver: jest.fn() } }));
+jest.mock("node:dns", () => ({ promises: { resolve4: jest.fn(), resolve6: jest.fn(), resolveCname: jest.fn(), resolveNs: jest.fn(), resolveCaa: jest.fn(), Resolver: jest.fn() } }));
 import { promises as dns } from "node:dns";
 import { DnsLookupService } from "./dns-lookup.service";
 
@@ -80,5 +80,16 @@ describe("DnsLookupService cutover lookups", () => {
   it("resolvePublic asks 1.1.1.1, 8.8.8.8 and 9.9.9.9; a resolver that fails counts as 'not seen yet'", async () => {
     fakeResolvers({ "1.1.1.1": ["203.0.113.7"], "8.8.8.8": errno("ETIMEOUT"), "9.9.9.9": ["198.51.100.1"] });
     await expect(svc.resolvePublic("a.com", "A")).resolves.toEqual({ "1.1.1.1": ["203.0.113.7"], "8.8.8.8": [], "9.9.9.9": ["198.51.100.1"] });
+  });
+
+  it("resolveCaa reads the nearest name that has any CAA record, in the form the CAA check understands", async () => {
+    (mockDns.resolveCaa as jest.Mock).mockRejectedValueOnce(errno("ENODATA")).mockResolvedValueOnce([{ critical: 0, issue: "letsencrypt.org" }]);
+    await expect(svc.resolveCaa("app.example.com")).resolves.toEqual(['0 issue "letsencrypt.org"']);
+    expect(mockDns.resolveCaa).toHaveBeenNthCalledWith(1, "app.example.com");
+    expect(mockDns.resolveCaa).toHaveBeenNthCalledWith(2, "example.com");
+    (mockDns.resolveCaa as jest.Mock).mockRejectedValue(errno("ENOTFOUND"));
+    await expect(svc.resolveCaa("a.example.com")).resolves.toEqual([]);
+    (mockDns.resolveCaa as jest.Mock).mockRejectedValue(errno("SERVFAIL"));
+    await expect(svc.resolveCaa("a.example.com")).rejects.toThrow();
   });
 });
