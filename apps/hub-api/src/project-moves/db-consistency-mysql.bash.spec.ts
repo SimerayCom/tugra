@@ -19,12 +19,21 @@ for a in "$@"; do
   [ "$prev" = -e ] && q="$a"; prev="$a"
 done
 echo "$q" >> "$LAB/queries.log"
-rootq() { case "$q" in *"FROM mysql.user"*|"SHOW GRANTS"*) return 0;; esac; return 1; }
+rootq() { case "$q" in *"FROM mysql."*|"SHOW GRANTS"*|*"table_schema = 'mysql'"*) return 0;; esac; return 1; }
 if rootq; then want=root; else want=app; fi
 if [ "$user" != "$want" ]; then echo "ERROR 1045 (28000): Access denied for user '$user'@'localhost' (using password: YES)" >&2; exit 1; fi
 [ -n "$WRONG_PASSWORD" ] && [ "$want" = app ] && [ "$MYSQL_PWD" != "app-secret-pw" ] && { echo "ERROR 1045 (28000): Access denied" >&2; exit 1; }
 [ -f "$LAB/fail.query" ] && case "$q" in *"$(cat "$LAB/fail.query")"*) echo "ERROR 1146 (42S02): Table doesn't exist" >&2; exit 1;; esac
+[ -f "$LAB/fail.grants" ] && case "$q" in "SHOW GRANTS"*) echo "ERROR 1141 (42000): There is no such grant" >&2; exit 1;; esac
 case "$q" in
+  *"table_schema = 'information_schema' AND table_name = 'CHECK_CONSTRAINTS'"*) [ -f "$LAB/no-checks" ] && echo 0 || echo 1 ;;
+  *"table_schema = 'mysql' AND table_name = "*) t=\${q##*table_name = \'}; t=\${t%%\'*}; [ -f "$LAB/no.$t" ] && echo 0 || echo 1 ;;
+  *"FROM information_schema.check_constraints"*) cat "$LAB/schema.checks" ;;
+  *"FROM information_schema.key_column_usage"*) cat "$LAB/schema.foreign_keys" ;;
+  *"is_role = 'Y'"*) cat "$LAB/roles.txt" ;;
+  *"FROM mysql.roles_mapping"*) cat "$LAB/rolemap.tsv" ;;
+  *"default_role <> ''"*) cat "$LAB/defaultroles.tsv" ;;
+  *"FROM mysql.default_roles"*) cat "$LAB/mysql.defaultroles.tsv" ;;
   *"FROM information_schema.tables"*) cat "$LAB/tables.txt" ;;
   *"GROUP_CONCAT(CONCAT(CHAR(96)"*) t=\${q#*table_name = \\'}; t=\${t%%\\'*}; [ -f "$LAB/pk.$t" ] && cat "$LAB/pk.$t" || echo NULL ;;
   *"FROM information_schema.columns WHERE table_schema = 'appdb' AND table_name"*) t=\${q#*table_name = \\'}; t=\${t%%\\'*}; cat "$LAB/nc.$t" ;;
@@ -58,7 +67,14 @@ function populate(lab: Lab) {
   lab.write("schema.routines", "PROCEDURE\tp\t\tBEGIN SELECT 1; END\tNO\tCONTAINS SQL\tDEFINER\n");
   lab.write("schema.triggers", "trg\torders\tBEFORE\tINSERT\tROW\tSET NEW.id = 1\n");
   lab.write("schema.events", "");
-  lab.write("definers.tsv", "view\tv_orders\tapp@%\nroutine\tp\tapp@%\ntrigger\ttrg\tapp@%\n");
+  lab.write("schema.foreign_keys", "orders\torders_fk\t1\tcustomer\tappdb\tcustomers\tid\tCASCADE\tRESTRICT\n");
+  lab.write("schema.checks", "orders_chk\t(`qty` > 0)\n");
+  lab.write("roles.txt", "'reader'@''\n");
+  lab.write(grantsFile("'reader'@''"), "GRANT SELECT ON `appdb`.* TO `reader`\n");
+  lab.write("rolemap.tsv", "reports\t10.%\treader\tN\n");
+  lab.write("defaultroles.tsv", "'reports'@'10.%'\treader\n");
+  lab.write("mysql.defaultroles.tsv", "'reports'@'10.%'\t'reader'@'%'\n");
+  lab.write("definers.tsv", "view\tv_orders\tapp@%\nroutine\tPROCEDURE:p\tapp@%\ntrigger\ttrg\tapp@%\n");
   lab.write("known.txt", "app@%\nreports@10.%\nroot@localhost\n");
   lab.write("accounts.tsv", "'app'@'%'\tcaching_sha2_password\tHASHA\n'reports'@'10.%'\tmysql_native_password\tHASHR\n");
   lab.write(grantsFile("'app'@'%'"), "GRANT ALL PRIVILEGES ON `appdb`.* TO `app`@`%`\n");
@@ -172,6 +188,76 @@ describe("MySQL / MariaDB consistency check (row 20), the scripts run for real",
     // an account that does exist on the source must not change hands, whatever the owner accepted
     src.write("definers.tsv", "view\tv_orders\treports@10.%\nroutine\tp\tapp@%\ntrigger\ttrg\tapp@%\n");
     expect(both("MYSQL", { orphanTo: "app@%" }).out.ok).toBe(false);
+  });
+
+  it("r2: foreign keys and check constraints are part of the schema; a server without check constraints has none on either side", () => {
+    dst.write("schema.foreign_keys", "orders\torders_fk\t1\tcustomer\tappdb\tcustomers\tid\tNO ACTION\tRESTRICT\n");
+    expect(both().out.mismatches).toEqual(["the foreign_keys of the copy differ from the source's"]);
+    populate(dst);
+    dst.write("schema.checks", "orders_chk\t(`qty` >= 0)\n");
+    expect(both().out.mismatches).toEqual(["the checks of the copy differ from the source's"]);
+    populate(dst);
+    dst.write("schema.checks", "");
+    expect(both().out.ok).toBe(false); // a check constraint that was lost
+    populate(dst);
+    src.write("no-checks", "");
+    dst.write("no-checks", "");
+    expect(both().out.ok).toBe(true); // MySQL 5.7: no such table on either side; what the unread files hold is not asked
+    // a server that HAS the table and cannot read it fails the script
+    const other = makeLab();
+    try {
+      populate(other);
+      other.write("fail.query", "FROM information_schema.check_constraints");
+      expect(other.run(mysqlInventoryCommand(spec("MYSQL", "src1"))).status).not.toBe(0);
+    } finally {
+      other.cleanup();
+    }
+  });
+
+  it("r2: a routine is told by its type as well as its name; a name printed twice is a mismatch, not the last one that won", () => {
+    src.write("definers.tsv", "routine\tPROCEDURE:p\tapp@%\nroutine\tFUNCTION:p\treports@10.%\n");
+    dst.write("definers.tsv", "routine\tPROCEDURE:p\treports@10.%\nroutine\tFUNCTION:p\tapp@%\n");
+    expect(both().out.mismatches).toEqual(["routine PROCEDURE:p: defined by app@% on the source, by reports@10.% on the copy", "routine FUNCTION:p: defined by reports@10.% on the source, by app@% on the copy"]);
+    populate(src);
+    populate(dst);
+    dst.write("definers.tsv", "view\tv_orders\tapp@%\nview\tv_orders\tapp@%\nroutine\tPROCEDURE:p\tapp@%\ntrigger\ttrg\tapp@%\n");
+    expect(both().out.mismatches).toContain("view v_orders is listed twice by the copy");
+  });
+
+  it("r2 #7: a SHOW GRANTS that fails stops the inventory (it never hashes an error as if it were the grants), for logins and roles alike", () => {
+    src.write("fail.grants", "");
+    const r = src.run(mysqlInventoryCommand(spec("MYSQL", "src1")));
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_FP_ERROR: grants");
+    expect(r.stdout).not.toContain("TUGRA_FP_DONE");
+    const m = src.run(mysqlInventoryCommand(spec("MARIADB", "src1")));
+    expect(m.status).not.toBe(0);
+  });
+
+  it("r2: MariaDB roles, who holds them and each login's default role are compared with the accounts", () => {
+    const base = both("MARIADB");
+    expect(base.out.mismatches).toEqual([]);
+    expect(base.a.inv.stdout).toMatch(/TUGRA_FP\tU\trole:'reader'@''\t[0-9a-f]{64}/);
+    dst.write(grantsFile("'reader'@''"), "GRANT SELECT, DELETE ON `appdb`.* TO `reader`\n");
+    expect(both("MARIADB").out.mismatches).toEqual(["account role:'reader'@'': its password, plugin or grants differ on the copy"]);
+    populate(dst);
+    dst.write("roles.txt", "");
+    expect(both("MARIADB").out.mismatches).toEqual(["account role:'reader'@'' is missing on the copy"]);
+    populate(dst);
+    dst.write("rolemap.tsv", "reports\t10.%\treader\tY\n");
+    expect(both("MARIADB").out.mismatches).toEqual(["the rolemap of the copy differ from the source's"]);
+    populate(dst);
+    dst.write("defaultroles.tsv", "");
+    expect(both("MARIADB").out.mismatches).toEqual(["the defaultroles of the copy differ from the source's"]);
+  });
+
+  it("r2: MySQL 8's default roles are compared; a server without the table has the digest of nothing on both sides", () => {
+    dst.write("mysql.defaultroles.tsv", "");
+    expect(both("MYSQL").out.mismatches).toEqual(["the defaultroles of the copy differ from the source's"]);
+    populate(dst);
+    src.write("no.default_roles", "");
+    dst.write("no.default_roles", "");
+    expect(both("MYSQL").out.ok).toBe(true);
   });
 
   it("an account that is missing, or whose password, plugin or grants differ, fails", () => {

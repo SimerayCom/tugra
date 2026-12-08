@@ -19,7 +19,7 @@ function make(engine: string, replies: Reply[]) {
   return { svc: new OtherDbConsistencyService(prisma as never, { sendCommand } as never, crypto as never), sendCommand };
 }
 
-const inv = (...tables: string[]) => [...tables.map((t) => `TUGRA_FP\tT\t${t}`), "TUGRA_FP\tH\tcolumns\ta", "TUGRA_FP\tH\tindexes\ta", "TUGRA_FP\tH\tviews\ta", "TUGRA_FP\tH\troutines\ta", "TUGRA_FP\tH\ttriggers\ta", "TUGRA_FP\tH\tevents\ta", "TUGRA_FP\tK\tapp@%", "TUGRA_FP\tN\tusers\tok", "TUGRA_FP\tU\t'app'@'%'\tu1", "TUGRA_FP_DONE", ""].join("\n");
+const inv = (...tables: string[]) => [...tables.map((t) => `TUGRA_FP\tT\t${t}`), "TUGRA_FP\tH\tcolumns\ta", "TUGRA_FP\tH\tindexes\ta", "TUGRA_FP\tH\tviews\ta", "TUGRA_FP\tH\troutines\ta", "TUGRA_FP\tH\ttriggers\ta", "TUGRA_FP\tH\tevents\ta", "TUGRA_FP\tH\tforeign_keys\ta", "TUGRA_FP\tH\tchecks\ta", "TUGRA_FP\tH\trolemap\ta", "TUGRA_FP\tH\tdefaultroles\ta", "TUGRA_FP\tK\tapp@%", "TUGRA_FP\tN\tusers\tok", "TUGRA_FP\tU\t'app'@'%'\tu1", "TUGRA_FP_DONE", ""].join("\n");
 const rows = (n: number, d = "dg") => `TUGRA_FP\tC\torders\t${n}\t${d}\nTUGRA_FP_DONE\n`;
 const ok = (output: string): Reply => ({ exitCode: 0, output });
 

@@ -24,6 +24,8 @@ const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 export const REDIS_ACL_OBJECT = "acl.txt";
 /** The server has no ACL commands (Redis before 6): nothing to carry. */
 export const REDIS_ACL_UNSUPPORTED = "-- TUGRA-ACL-UNSUPPORTED";
+/** The server has no user but the default one: an EMPTY object is never taken for it (a producer that failed or was cut short prints nothing). */
+export const REDIS_ACL_NONE = "-- TUGRA-ACL-NONE";
 /** The ACL list could not be read: nothing to carry (a backup is never failed for it). */
 export const REDIS_ACL_UNAVAILABLE = "-- TUGRA-ACL-UNAVAILABLE";
 /** A user name the carry handles (a name outside it fails the backup loudly rather than being skipped). */
@@ -37,7 +39,7 @@ export function redisAclDumpCommand(db: DbSpec): string {
   const body =
     `r=$(${cli} --no-auth-warning ACL LIST 2>&1); ` +
     `case "$r" in ` +
-    `"user "*) printf '%s\\n' "$r" | grep -v '^user default ' || true ;; ` +
+    `"user "*) o=$(printf '%s\\n' "$r" | grep -v '^user default ' || true); if [ -n "$o" ]; then printf '%s\\n' "$o"; else echo ${shq(REDIS_ACL_NONE)}; fi ;; ` +
     `*"unknown command"*|*"unknown subcommand"*) echo ${shq(REDIS_ACL_UNSUPPORTED)} ;; ` +
     `*) echo ${shq(REDIS_ACL_UNAVAILABLE)} ;; ` +
     `esac`;
@@ -70,7 +72,7 @@ export function redisAclRestoreLines(db: DbSpec, o: { users: CompanionObject; us
   return [
     `if ! ${o.users.exists}; then echo "TUGRA_REDIS_ACL_FAILED: absent" >&2; exit 1; fi`,
     `__acl=$(${o.usersDecode})`,
-    `case "$__acl" in ${shq(REDIS_ACL_UNSUPPORTED)}*) __acl="";; ${shq(REDIS_ACL_UNAVAILABLE)}*|"") echo "TUGRA_REDIS_ACL_FAILED: unavailable" >&2; exit 1;; esac`,
+    `case "$__acl" in ${shq(REDIS_ACL_UNSUPPORTED)}*|${shq(REDIS_ACL_NONE)}*) __acl="";; ${shq(REDIS_ACL_UNAVAILABLE)}*|"") echo "TUGRA_REDIS_ACL_FAILED: unavailable" >&2; exit 1;; esac`,
     `if [ -n "$__acl" ]; then`,
     // a function, not an inline block: older bash cannot parse a `case` inside `$( )`
     `  __acl_cmds() { ${TO_COMMANDS}; }`,

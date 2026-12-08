@@ -25,13 +25,17 @@ const systemList = MYSQL_SYSTEM_USERS.map((u) => `'${u}'`).join(",");
 /** Tables read per command: 100 lines of about 150 bytes stay near 15 KiB, a quarter of the agent's output cap. */
 export const TABLES_PER_READ = 100;
 /** The parts of the schema that are digested, each of which must be present on both sides. */
-export const MYSQL_SCHEMA_GROUPS = ["columns", "indexes", "views", "routines", "triggers", "events"] as const;
+export const MYSQL_SCHEMA_GROUPS = ["columns", "indexes", "views", "routines", "triggers", "events", "foreign_keys", "checks"] as const;
+/** Digests of the server's role machinery (who has which role, which roles a login starts with), compared with the accounts. */
+export const MYSQL_ACCOUNT_GROUPS = ["rolemap", "defaultroles"] as const;
 
 export interface MysqlInventory {
   tables: string[];
   badNames: string[];
   hashes: Map<string, string>;
   definers: Map<string, string>;
+  /** Keys that were printed twice (a table, a group, an object or an account named twice): an answer that contradicts itself is no answer. */
+  duplicates: string[];
   /** Every account of the server as `user@host`, system accounts too (who could be a definer). */
   accounts: Set<string>;
   /** account -> digest; null when the accounts could not be read. */
@@ -54,6 +58,31 @@ function prelude(db: string): string[] {
   ];
 }
 
+/**
+ * The role machinery, inside the `users are readable` branch: MariaDB's roles (accounts with is_role = 'Y', their grants digested like a login's),
+ * who holds which role and each login's default role; MySQL 8's default roles (its roles are accounts, and their membership is in SHOW GRANTS).
+ * A table the server does not have is the digest of nothing; one it has must answer.
+ */
+function accountExtras(engine: "MYSQL" | "MARIADB"): string[] {
+  const has = (table: string) => `[ "$(r -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'mysql' AND table_name = '${table}'")" = 1 ]`;
+  const group = (name: string, table: string, query: string) =>
+    `  if ${has(table)}; then o=$(r -e "${query}") || fail ${name}; else o=""; fi; x=$(printf '%s\\n' "$o" | h); printf 'TUGRA_FP\\tH\\t${name}\\t%s\\n' "$x"`;
+  if (engine === "MARIADB") {
+    return [
+      `  ro=$(r -e "SELECT CONCAT(QUOTE(user), CHAR(64), QUOTE(host)) FROM mysql.user WHERE is_role = 'Y' AND user NOT IN (${systemList}) ORDER BY user, host") || fail roles`,
+      `  while IFS= read -r x; do [ -n "$x" ] || continue; g=$(r -e "SHOW GRANTS FOR $x" 2>/dev/null) || fail grants; g=$(printf '%s\\n' "$g" | sort | h); printf 'TUGRA_FP\\tU\\trole:%s\\t%s\\n' "$x" "$g"; done <<TUGRA_EOF`,
+      `$ro`,
+      `TUGRA_EOF`,
+      group("rolemap", "roles_mapping", "SELECT user, host, role, admin_option FROM mysql.roles_mapping ORDER BY user, host, role"),
+      `  o=$(r -e "SELECT CONCAT(QUOTE(user), CHAR(64), QUOTE(host)), default_role FROM mysql.user WHERE is_role = 'N' AND user <> '' AND default_role <> '' ORDER BY user, host") || fail defaultroles; x=$(printf '%s\\n' "$o" | h); printf 'TUGRA_FP\\tH\\tdefaultroles\\t%s\\n' "$x"`,
+    ];
+  }
+  return [
+    `  printf 'TUGRA_FP\\tH\\trolemap\\t%s\\n' "$(printf '' | h)"`, // MySQL: a role's members are in their SHOW GRANTS, already part of every account's digest
+    group("defaultroles", "default_roles", "SELECT CONCAT(QUOTE(user), CHAR(64), QUOTE(host)), CONCAT(QUOTE(default_role_user), CHAR(64), QUOTE(default_role_host)) FROM mysql.default_roles ORDER BY user, host, default_role_user, default_role_host"),
+  ];
+}
+
 /** `$1` database, `$2` the application login (its password is MYSQL_PWD in the environment of `docker exec`). */
 export function mysqlInventoryBody(engine: "MYSQL" | "MARIADB", db: string): string {
   if (!PLAIN_DB.test(db)) throw new Error("the database name cannot be checked");
@@ -64,27 +93,38 @@ export function mysqlInventoryBody(engine: "MYSQL" | "MARIADB", db: string): str
     views: `SELECT table_name, view_definition, check_option, is_updatable, security_type FROM information_schema.views WHERE ${inDb("table_schema")} ORDER BY table_name`,
     routines: `SELECT routine_type, routine_name, IFNULL(data_type, ''), IFNULL(routine_definition, ''), is_deterministic, sql_data_access, security_type FROM information_schema.routines WHERE ${inDb("routine_schema")} ORDER BY routine_type, routine_name`,
     triggers: `SELECT trigger_name, event_object_table, action_timing, event_manipulation, action_orientation, action_statement FROM information_schema.triggers WHERE ${inDb("trigger_schema")} ORDER BY trigger_name`,
+    foreign_keys: `SELECT k.table_name, k.constraint_name, k.ordinal_position, k.column_name, IFNULL(k.referenced_table_schema, ''), IFNULL(k.referenced_table_name, ''), IFNULL(k.referenced_column_name, ''), r.update_rule, r.delete_rule FROM information_schema.key_column_usage k JOIN information_schema.referential_constraints r ON r.constraint_schema = k.constraint_schema AND r.constraint_name = k.constraint_name AND r.table_name = k.table_name WHERE ${inDb("k.table_schema")} AND k.referenced_table_name IS NOT NULL ORDER BY k.table_name, k.constraint_name, k.ordinal_position`,
+    checks: "", // read below: only a server that has check constraints can be asked
     events: `SELECT event_name, status, on_completion, IFNULL(event_definition, ''), IFNULL(interval_value, ''), IFNULL(interval_field, ''), event_type FROM information_schema.events WHERE ${inDb("event_schema")} ORDER BY event_name`,
   };
+  // a routine is a PROCEDURE or a FUNCTION: both may carry one name, so the type is part of who it is
   const definers = [
     `SELECT 'view', table_name, definer FROM information_schema.views WHERE ${inDb("table_schema")}`,
-    `SELECT 'routine', routine_name, definer FROM information_schema.routines WHERE ${inDb("routine_schema")}`,
+    `SELECT 'routine', CONCAT(routine_type, ':', routine_name), definer FROM information_schema.routines WHERE ${inDb("routine_schema")}`,
     `SELECT 'trigger', trigger_name, definer FROM information_schema.triggers WHERE ${inDb("trigger_schema")}`,
     `SELECT 'event', event_name, definer FROM information_schema.events WHERE ${inDb("event_schema")}`,
   ].join(" UNION ALL ");
   // MySQL keeps the hash in authentication_string and shows no hash in a grant; MariaDB's GRANT USAGE line carries it, so its grants are
   // digested whole. Either way the digest is made in the container: nothing secret is ever printed.
-  const grants = `r -e "SHOW GRANTS FOR $x" 2>/dev/null | sort | h`;
   return [
     ...prelude(db),
     `t=$(a -e "SELECT table_name FROM information_schema.tables WHERE ${inDb("table_schema")} AND table_type = 'BASE TABLE' ORDER BY table_name") || fail tables`,
     `printf '%s\\n' "$t" | while IFS= read -r n; do [ -n "$n" ] || continue; case "$n" in *[!A-Za-z0-9_$-]*) printf 'TUGRA_FP\\tB\\t%s\\n' "$n";; *) printf 'TUGRA_FP\\tT\\t%s\\n' "$n";; esac; done`,
-    ...MYSQL_SCHEMA_GROUPS.map((g) => `o=$(a -e "${groups[g]}") || fail ${g}; x=$(printf '%s\\n' "$o" | h); printf 'TUGRA_FP\\tH\\t${g}\\t%s\\n' "$x"`),
+    ...MYSQL_SCHEMA_GROUPS.map((g) =>
+      g === "checks"
+        ? // check constraints exist from MySQL 8.0.16 and MariaDB 10.2.1: a server without the table has none (the digest of nothing); one that has it must answer
+          `if [ "$(a -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'information_schema' AND table_name = 'CHECK_CONSTRAINTS'")" = 1 ]; then o=$(a -e "SELECT constraint_name, check_clause FROM information_schema.check_constraints WHERE ${inDb("constraint_schema")} ORDER BY constraint_name") || fail checks; else o=""; fi; x=$(printf '%s\\n' "$o" | h); printf 'TUGRA_FP\\tH\\tchecks\\t%s\\n' "$x"`
+        : `o=$(a -e "${groups[g]}") || fail ${g}; x=$(printf '%s\\n' "$o" | h); printf 'TUGRA_FP\\tH\\t${g}\\t%s\\n' "$x"`,
+    ),
     `o=$(a -e "${definers}") || fail definers; printf '%s\\n' "$o" | while IFS="$T" read -r k n d; do [ -n "$k" ] && printf 'TUGRA_FP\\tD\\t%s\\t%s\\t%s\\n' "$k" "$n" "$d"; done`,
     `k=$(r -e "SELECT CONCAT(user, CHAR(64), host) FROM mysql.user" 2>/dev/null) && printf '%s\\n' "$k" | while IFS= read -r x; do [ -n "$x" ] && printf 'TUGRA_FP\\tK\\t%s\\n' "$x"; done`,
     `if u=$(r -e "SELECT CONCAT(QUOTE(user), CHAR(64), QUOTE(host)), IFNULL(plugin, ''), IFNULL(authentication_string, '') FROM mysql.user WHERE user <> '' AND user NOT IN (${systemList})${engine === "MARIADB" ? " AND is_role = 'N'" : ""} ORDER BY user, host" 2>/dev/null); then`,
     `  printf 'TUGRA_FP\\tN\\tusers\\tok\\n'`,
-    `  printf '%s\\n' "$u" | while IFS="$T" read -r x pl au; do [ -n "$x" ] || continue; g=$(${grants}); printf 'TUGRA_FP\\tU\\t%s\\t%s\\n' "$x" "$(printf '%s|%s|%s' "$pl" "$au" "$g" | h)"; done`,
+    // no pipe into the loop: a failure inside it must end THIS script (a subshell's exit would let it print its end marker over a half answer)
+    `  while IFS="$T" read -r x pl au; do [ -n "$x" ] || continue; g=$(r -e "SHOW GRANTS FOR $x" 2>/dev/null) || fail grants; g=$(printf '%s\\n' "$g" | sort | h); printf 'TUGRA_FP\\tU\\t%s\\t%s\\n' "$x" "$(printf '%s|%s|%s' "$pl" "$au" "$g" | h)"; done <<TUGRA_EOF`,
+    `$u`,
+    `TUGRA_EOF`,
+    ...accountExtras(engine),
     `else printf 'TUGRA_FP\\tN\\tusers\\tno\\n'; fi`,
     `echo ${FP_DONE}`,
   ].join("\n");
@@ -127,16 +167,27 @@ export function mysqlDigestCommand(db: DbSpec, tables: string[]): string {
 }
 
 export function parseMysqlInventory(output: string): MysqlInventory {
-  const inv: MysqlInventory = { tables: [], badNames: [], hashes: new Map(), definers: new Map(), accounts: new Set(), users: null, done: output.includes(FP_DONE) };
+  const inv: MysqlInventory = { tables: [], badNames: [], hashes: new Map(), definers: new Map(), duplicates: [], accounts: new Set(), users: null, done: output.includes(FP_DONE) };
   let usersOk = false;
   for (const f of fingerprintLines(output)) {
-    if (f[0] === "T" && f.length >= 2) inv.tables.push(f[1]);
-    else if (f[0] === "B" && f.length >= 2) inv.badNames.push(plainName(f[1]));
-    else if (f[0] === "H" && f.length >= 3) inv.hashes.set(f[1], f[2]);
-    else if (f[0] === "D" && f.length >= 4) inv.definers.set(`${f[1]} ${plainName(f[2])}`, f[3]);
+    if (f[0] === "T" && f.length >= 2) {
+      if (inv.tables.includes(f[1])) inv.duplicates.push(`table ${plainName(f[1])}`);
+      inv.tables.push(f[1]);
+    } else if (f[0] === "B" && f.length >= 2) inv.badNames.push(plainName(f[1]));
+    else if (f[0] === "H" && f.length >= 3) {
+      if (inv.hashes.has(f[1])) inv.duplicates.push(`${f[1]}`);
+      inv.hashes.set(f[1], f[2]);
+    } else if (f[0] === "D" && f.length >= 4) {
+      const key = `${f[1]} ${plainName(f[2])}`;
+      if (inv.definers.has(key)) inv.duplicates.push(key); // a name printed twice cannot be told apart: it is no longer who defines what
+      inv.definers.set(key, f[3]);
+    }
     else if (f[0] === "K" && f.length >= 2) inv.accounts.add(f[1]);
     else if (f[0] === "N" && f[1] === "users") usersOk = f[2] === "ok";
-    else if (f[0] === "U" && f.length >= 3) (inv.users ??= new Map()).set(f[1], f[2]);
+    else if (f[0] === "U" && f.length >= 3) {
+      if (inv.users?.has(f[1])) inv.duplicates.push(`account ${plainName(f[1])}`);
+      (inv.users ??= new Map()).set(f[1], f[2]);
+    }
   }
   if (usersOk && !inv.users) inv.users = new Map();
   if (!usersOk) inv.users = null;
@@ -169,6 +220,7 @@ export function compareMysql(src: MysqlInventory, dst: MysqlInventory, srcRows: 
   };
   if (!src.done || !dst.done || !srcRows.done || !dstRows.done) say("counts", "a check did not run to its end");
   for (const n of [...src.badNames, ...dst.badNames]) say("counts", `table ${n} has a name the check cannot read`);
+  for (const [side, inv] of [["source", src], ["copy", dst]] as const) for (const k of inv.duplicates) say("schema", `${k} is listed twice by the ${side}`);
   const dstSet = new Set(dst.tables);
   for (const name of src.tables) {
     out.objects++;
@@ -211,6 +263,12 @@ export function compareMysql(src: MysqlInventory, dst: MysqlInventory, srcRows: 
   } else {
     out.usersChecked = true;
     out.users = src.users.size;
+    for (const g of MYSQL_ACCOUNT_GROUPS) {
+      const a = src.hashes.get(g);
+      const b = dst.hashes.get(g);
+      if (!a || !b) say("users", `the ${g} could not be read`);
+      else if (a !== b) say("users", `the ${g} of the copy differ from the source's`);
+    }
     for (const [acct, digest] of src.users) {
       if (!dst.users.has(acct)) say("users", `account ${acct} is missing on the copy`);
       else if (dst.users.get(acct) !== digest) say("users", `account ${acct}: its password, plugin or grants differ on the copy`);

@@ -113,6 +113,12 @@ describe("Redis / KeyDB move: the backup stores the ACL users beside the snapsho
     expect(storedAcl().trim()).toBe("-- TUGRA-ACL-UNAVAILABLE");
   });
 
+  it("r2: a server with the default user alone stores an explicit marker, never an empty object", () => {
+    lab.write("acl.source", `user default on #${H1} ~* &* +@all\n`);
+    expect(backup("REDIS").status).toBe(0);
+    expect(storedAcl().trim()).toBe("-- TUGRA-ACL-NONE");
+  });
+
   it("the password rides the environment, not an argument; the hashes never reach a command line or the output", () => {
     const r = backup("REDIS");
     expect(lab.read("cli.log")).not.toContain("redis-secret-pw");
@@ -190,6 +196,17 @@ describe("Redis / KeyDB move: the carry restore applies the users, makes them du
     r = restore("REDIS");
     expect(r.status).toBe(0);
     expect(lab.exists("acl.applied")).toBe(false);
+  });
+
+  it("r2: the marker for 'no user but the default' restores with nothing to apply; an EMPTY object (a producer that failed or was cut short) stops the restore", () => {
+    lab.write("backups/src1/t.rdb.gz.d/acl.txt.gz", gzipSync(Buffer.from("-- TUGRA-ACL-NONE\n")));
+    let r = restore("REDIS");
+    expect(r.status).toBe(0);
+    expect(lab.exists("acl.applied")).toBe(false);
+    lab.write("backups/src1/t.rdb.gz.d/acl.txt.gz", gzipSync(Buffer.from("")));
+    r = restore("REDIS");
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_REDIS_ACL_FAILED: unavailable");
   });
 
   it("a restore that does not carry sets no user", () => {

@@ -9,7 +9,9 @@
  *      N  no time to live;  L  a deadline later than {@link VOLATILE_MINUTES} minutes from the read: the digests, and the sum of the deadlines
  *      (which must agree within 3 s per key);  V0..V19  a deadline within the next twenty minutes, one class per minute;
  *    and the number of keys of a type the check cannot read (a module's), which fails the check;
- *  - `A <user> <digest>`: one per ACL user but the default one (a digest of the ACL line: a password hash never leaves the server).
+ *  - `A <user> <digest>`: one per ACL user (a digest of the ACL line: a password hash never leaves the server). The default user's line is digested
+ *    WITHOUT its password tokens (its flags, key and channel patterns and command rules are what is compared: the password is the login the check
+ *    itself used on both servers).
  *
  * Only keys that LEGITIMATELY expired between the two reads may be missing from the copy: a class V minute whose end has passed by the time the
  * copy was read may hold fewer keys than the source's; every other class, and every digest of keys that did not expire, must be equal.
@@ -42,7 +44,15 @@ for _,k in ipairs(res[2]) do
     elseif ty=="set" then local m=redis.call("SMEMBERS",k); table.sort(m); val=flat(m)
     elseif ty=="zset" then val=flat(redis.call("ZRANGE",k,0,-1,"WITHSCORES"))
     elseif ty=="hash" then local h=redis.call("HGETALL",k); local p={} for i=1,#h,2 do p[#p+1]={h[i],h[i+1]} end table.sort(p,function(a,b) return a[1]<b[1] end) val=flat(p)
-    elseif ty=="stream" then val=flat(redis.call("XRANGE",k,"-","+"))
+    elseif ty=="stream" then
+      -- the entries, the last id ever generated and every consumer group with its last delivered id, its consumers and its pending entries
+      -- (count, smallest and largest id, count per consumer): a copy that kept the entries and lost the groups would serve different reads
+      local g={}; local gi=redis.call("XINFO","GROUPS",k)
+      for i=1,#gi do local e=gi[i]; local f={} for j=1,#e,2 do f[e[j]]=e[j+1] end
+        g[#g+1]={f["name"],f["consumers"],f["pending"],f["last-delivered-id"],redis.call("XPENDING",k,f["name"])} end
+      table.sort(g,function(a,b) return a[1]<b[1] end)
+      local si=redis.call("XINFO","STREAM",k); local lg=""; for j=1,#si,2 do if si[j]=="last-generated-id" then lg=si[j+1] end end
+      val=flat(redis.call("XRANGE",k,"-","+")).."|"..enc(lg).."|"..flat(g)
     else val=nil end
     if val==nil then u=u+1 else
       local d=redis.sha1hex(ty.."|"..enc(k).."|"..enc(val)); local hi=tonumber(string.sub(d,1,6),16); local lo=tonumber(string.sub(d,7,12),16)
@@ -76,7 +86,7 @@ export function redisFingerprintCommand(db: DbSpec, base: number): string {
     `done`,
     `awk -v n=${NUMS} '{ s[(NR-1)%n] += $1 } END { printf "TUGRA_FP\\tK"; for (i = 0; i < n; i++) printf "\\t%.0f", s[i]; printf "\\n" }' "$acc"`,
     `acl=$(${cli} --no-auth-warning ACL LIST 2>&1 | tr -d '\\r')`,
-    `case "$acl" in *"unknown command"*|*"unknown subcommand"*) echo "TUGRA_FP\tS\tnoacl";; "user "*) printf '%s\\n' "$acl" | while IFS= read -r l; do case "$l" in "user default "*) ;; "user "*) n=\${l#user }; n=\${n%% *}; printf 'TUGRA_FP\\tA\\t%s\\t%s\\n' "$n" "$(printf '%s' "$l" | h)";; esac; done;; *) fail acl;; esac`,
+    `case "$acl" in *"unknown command"*|*"unknown subcommand"*) echo "TUGRA_FP\tS\tnoacl";; "user "*) printf '%s\\n' "$acl" | while IFS= read -r l; do case "$l" in "user "*) n=\${l#user }; n=\${n%% *}; x=$l; [ "$n" = default ] && x=$(printf '%s' "$l" | sed -E 's/ [#<>!][^ ]*//g'); printf 'TUGRA_FP\\tA\\t%s\\t%s\\n' "$n" "$(printf '%s' "$x" | h)";; esac; done;; *) fail acl;; esac`,
     `echo ${FP_DONE}`,
   ].join("\n");
   return `REDISCLI_AUTH=${shq(db.credentials.password)} docker exec -e REDISCLI_AUTH ${dbContainerName(db)} sh -c ${shq(body)}`;
