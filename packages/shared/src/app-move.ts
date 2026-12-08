@@ -109,6 +109,8 @@ export const APP_MOVE_WARNING_CODES = [
   "apply_snapshot_kept",
   // The app is built from Git but no commit it currently runs is known: the move builds the branch HEAD.
   "move_build_unpinned",
+  // A compose app's running image could not be given its ref on the target: the target already holds another image under it, which the move never replaces.
+  "compose_image_differs",
 ] as const;
 export type AppMoveWarningCode = (typeof APP_MOVE_WARNING_CODES)[number];
 
