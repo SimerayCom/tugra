@@ -111,6 +111,13 @@ export type AdoptedCommand =
   | { kind: "unknown" }
   | { kind: "no_reply" };
 
+/** A status lookup waiting for a window slot. `abandon` settles its promise without sending anything. */
+interface QueuedLookup {
+  reqId: string;
+  start: () => void;
+  abandon: () => void;
+}
+
 interface StatePending {
   serverId: string;
   resolve: (r: CommandStateMsg | null) => void;
@@ -211,7 +218,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly coolifySecretsPending = new Map<string, CoolifySecretsPending>(); // reqId → sealed-secrets collector
   private readonly statePending = new Map<string, StatePending>(); // reqId → command_status resolver
   private readonly stateInflight = new Map<string, number>(); // serverId → command_status lookups awaiting an answer (≤ MAX_STATE_QUERIES_IN_FLIGHT)
-  private readonly stateQueue = new Map<string, Array<() => void>>(); // serverId → lookups waiting for a free slot (FIFO)
+  private readonly stateQueue = new Map<string, QueuedLookup[]>(); // serverId → lookups waiting for a free slot (FIFO)
   private readonly chunkListeners = new Map<string, (chunk: string) => void>(); // reqId → live log sink
   private readonly logListeners = new Map<string, LogListener>(); // streamId → live container-log sink
   private readonly logStreamsByServer = new Map<string, Set<string>>(); // serverId → streamIds (disconnect teardown)
@@ -681,7 +688,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     if (!socket || socket.readyState !== WebSocket.OPEN) throw new AgentOfflineException();
     return new Promise<CommandStateMsg | null>((resolve) => {
       // At most MAX_STATE_QUERIES_IN_FLIGHT outstanding per agent; the timeout starts when the lookup is actually sent.
-      this.takeStateSlot(serverId, () => {
+      this.takeStateSlot(serverId, reqId, () => {
         const sock = this.sockets.get(serverId);
         if (!sock || sock.readyState !== WebSocket.OPEN) {
           this.releaseStateSlot(serverId);
@@ -704,11 +711,11 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
         timer.unref?.();
         this.statePending.set(reqId, { serverId, resolve, timer });
         this.send(sock, this.signOutbound({ type: "command_status", reqId }));
-      });
+      }, () => resolve(null));
     });
   }
 
-  private takeStateSlot(serverId: string, start: () => void): void {
+  private takeStateSlot(serverId: string, reqId: string, start: () => void, abandon: () => void): void {
     const n = this.stateInflight.get(serverId) ?? 0;
     if (n < MAX_STATE_QUERIES_IN_FLIGHT) {
       this.stateInflight.set(serverId, n + 1);
@@ -716,7 +723,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
       return;
     }
     const q = this.stateQueue.get(serverId) ?? [];
-    q.push(start); // the slot is handed to it by releaseStateSlot (the count stays)
+    q.push({ reqId, start, abandon }); // the slot is handed to it by releaseStateSlot (the count stays)
     this.stateQueue.set(serverId, q);
   }
 
@@ -725,7 +732,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     const next = q?.shift();
     if (q && q.length === 0) this.stateQueue.delete(serverId);
     if (next) {
-      next();
+      next.start();
       return;
     }
     const n = (this.stateInflight.get(serverId) ?? 1) - 1;
@@ -849,6 +856,14 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   private dropStatePending(reqId: string): void {
+    // A lookup of this caller that is still WAITING for a slot is abandoned with it: it must never be sent later (it would take a
+    // window slot for an answer nobody reads).
+    for (const [serverId, q] of this.stateQueue) {
+      const kept = q.filter((l) => l.reqId !== reqId);
+      for (const gone of q) if (gone.reqId === reqId) gone.abandon();
+      if (kept.length === 0) this.stateQueue.delete(serverId);
+      else if (kept.length !== q.length) this.stateQueue.set(serverId, kept);
+    }
     const p = this.statePending.get(reqId);
     if (p) {
       clearTimeout(p.timer);
@@ -1366,6 +1381,11 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
       this.cooSshPending.delete(reqId);
       p.reject(new AgentDisconnectedException("agent disconnected"));
     }
+    // The lookups still WAITING for a slot belong to this connection too: settle them as "no answer" (retryable) BEFORE the
+    // slots of the sent ones are released, or releasing would dispatch them onto the very socket that is going away.
+    const waiting = this.stateQueue.get(serverId) ?? [];
+    this.stateQueue.delete(serverId);
+    for (const l of waiting) l.abandon();
     for (const [reqId, p] of this.statePending) {
       if (p.serverId !== serverId) continue;
       clearTimeout(p.timer);
@@ -1373,6 +1393,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
       this.releaseStateSlot(serverId);
       p.resolve(null); // no answer from a connection that is gone; adoptCommand's own pending reject carries the drop
     }
+    this.stateInflight.delete(serverId); // a fresh window for whatever socket comes next
   }
 
   /** On agent disconnect, end every live log stream for that server so its SSE client closes

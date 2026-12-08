@@ -1121,6 +1121,58 @@ describe("AgentWsServer durable commands + adoption (cmd_journal_v1)", () => {
   });
 });
 
+describe("AgentWsServer status lookups: abandoned and superseded", () => {
+  function harness3() {
+    const servers = { markOffline: jest.fn(), markOnline: jest.fn(), healOnline: jest.fn(), grantedCapabilities: jest.fn().mockResolvedValue(ALL_CAPS), touch: jest.fn() } as any;
+    const server = new AgentWsServer({} as any, servers, { ingest: jest.fn() } as any, { ingest: jest.fn() } as any, hubSign, {} as any);
+    const mk = () => ({ readyState: 1, send: jest.fn(), on: jest.fn(), close: jest.fn(), terminate: jest.fn() }) as any;
+    const socket = mk();
+    (server as any).state.set(socket, { nonce: "n", serverId: "s1", authed: true, features: new Set(["cmd_journal_v1"]) });
+    (server as any).sockets.set("s1", socket);
+    const sentOn = (sock: any) => sock.send.mock.calls.map((c: any[]) => JSON.parse(c[0])).filter((m: any) => m.type === "command_status");
+    const deliver = (msg: object) => (server as any).onMessage(socket, JSON.stringify(msg));
+    return { server, socket, mk, sentOn, deliver };
+  }
+
+  it("a lookup still waiting for a window slot is removed when its caller settles: it is never sent afterwards and frees nothing it did not take", async () => {
+    const { server, socket, sentOn, deliver } = harness3();
+    const fillers = Array.from({ length: 32 }, (_, i) => server.queryCommand("s1", `dep-q${i}`));
+    await flush();
+    expect(sentOn(socket)).toHaveLength(32); // the window is full
+    // an adoption whose first lookup has to wait for a slot, and whose deadline passes first
+    const adopted = server.adoptCommand("s1", "dep-abandoned", () => undefined, 1_000);
+    await expect(adopted).resolves.toEqual({ kind: "no_reply" });
+    expect((server as any).stateQueue.get("s1") ?? []).toHaveLength(0); // nothing of it is left queued
+    await deliver({ type: "command_state", reqId: "dep-q0", state: "done", exitCode: 0 }); // a slot frees up
+    await flush();
+    expect(sentOn(socket).map((m: any) => m.reqId)).not.toContain("dep-abandoned"); // the abandoned lookup was not dispatched
+    for (let i = 1; i < 32; i++) await deliver({ type: "command_state", reqId: `dep-q${i}`, state: "done", exitCode: 0 });
+    await Promise.all(fillers);
+    expect((server as any).stateInflight.size).toBe(0); // every slot accounted for
+  }, 10_000);
+
+  it("when the agent's socket is superseded, queued lookups are NOT dispatched onto the outgoing socket: they fail as retryable and the window resets for the new one", async () => {
+    const { server, socket, mk, sentOn } = harness3();
+    const inflight = Array.from({ length: 32 }, (_, i) => server.queryCommand("s1", `dep-q${i}`));
+    const queued = Array.from({ length: 3 }, (_, i) => server.queryCommand("s1", `dep-w${i}`));
+    await flush();
+    expect(sentOn(socket)).toHaveLength(32);
+    const next = mk();
+    (server as any).state.set(next, { nonce: "n2", serverId: "s1", authed: true, features: new Set(["cmd_journal_v1"]) });
+    (server as any).adoptSocket("s1", next); // the agent reconnected on a fresh socket
+    await expect(Promise.all(inflight)).resolves.toEqual(Array(32).fill(null));
+    await expect(Promise.all(queued)).resolves.toEqual([null, null, null]);
+    expect(sentOn(socket)).toHaveLength(32); // nothing more was put on the outgoing socket
+    expect(sentOn(next)).toHaveLength(0);
+    expect((server as any).stateInflight.size).toBe(0);
+    expect((server as any).stateQueue.size).toBe(0);
+    // the new socket gets a fresh window
+    const fresh = server.queryCommand("s1", "dep-fresh");
+    expect(sentOn(next).map((m: any) => m.reqId)).toEqual(["dep-fresh"]);
+    void fresh;
+  });
+});
+
 describe("AgentWsServer log drains (D7)", () => {
   it("signs log_drains_v2 with canonicalLogDrains (serverId bound into the signed bytes)", () => {
     const { server, lastSent } = harness();
