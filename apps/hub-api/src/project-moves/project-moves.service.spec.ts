@@ -311,6 +311,25 @@ describe("reads", () => {
     await expect(make({ role: null, move: {} }).svc.get("u1", "pm1")).rejects.toBeInstanceOf(ForbiddenException);
     expect((await t.svc.list("u1", "p1")).length).toBe(1);
   });
+  it("the view takes the certificate state fresh from the app moves, and a rolled-back move names the names still pointing at the new server", async () => {
+    const T = "2026-12-12T10:00:00.000Z";
+    const plan = { v: 1, targetIp: "5.6.7.8", apps: { a1: { stage: "redeployed", moveId: "mv-a1", links: [], hadDbNetwork: false, wasRunning: true } }, dbs: {}, frozen: [], warnings: [], report: { checks: [], dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: true, cert: { state: "pending", attempts: 1, attemptTimes: [T], nextAttemptAt: T, lastCheckedAt: T } }], warnings: [] } };
+    const live = { v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", cert: { state: "issued", attempts: 2, attemptTimes: [T], nextAttemptAt: null, lastCheckedAt: T } }] };
+    const t = make({ role: "VIEWER", move: { phase: "COMPLETED", plan } });
+    t.prisma.appMove.findMany.mockResolvedValue([{ domainsReport: live }] as never);
+    expect((await t.svc.get("u1", "pm1")).report!.dns[0].cert!.state).toBe("issued");
+    expect((await t.svc.list("u1", "p1"))[0].report!.dns[0].cert!.state).toBe("issued");
+
+    const rolled = make({ role: "VIEWER", move: { phase: "ROLLED_BACK", plan: { ...plan, report: undefined } } });
+    const rec = { type: "A", name: "web.example.com", oldValue: "5.6.7.8", newValue: "1.2.3.4", proxied: false, ttl: 300 };
+    rolled.prisma.appMove.findMany.mockResolvedValue([{ domainsReport: { v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", early: true, dns: { outcome: "points_at_target", records: [rec], proxied: false } }] } }] as never);
+    expect((await rolled.svc.get("u1", "pm1")).report!.dns).toEqual([expect.objectContaining({ hostname: "web.example.com", outcome: "points_at_target", records: [rec], repointed: false })]);
+
+    // a move that cannot be read leaves the stored report as it is
+    const broken = make({ role: "VIEWER", move: { phase: "COMPLETED", plan } });
+    broken.prisma.appMove.findMany.mockRejectedValue(new Error("db down") as never);
+    expect((await broken.svc.get("u1", "pm1")).report!.dns[0].cert!.state).toBe("pending");
+  });
   it("an unknown move is 404", async () => {
     await expect(make({ move: null }).svc.get("u1", "nope")).rejects.toBeInstanceOf(NotFoundException);
   });

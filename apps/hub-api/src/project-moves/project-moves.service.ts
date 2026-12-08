@@ -13,6 +13,8 @@ import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanAp
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
+import { overlayDomains } from "./project-move-report";
+import { parseReport } from "../app-moves/move-domain-plan";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
 
 const NON_TERMINAL = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
@@ -252,14 +254,31 @@ export class ProjectMovesService {
   async get(userId: string, id: string): Promise<ProjectMoveView> {
     const row = await this.loadRow(id);
     await this.requireMember(userId, row.teamId, row.projectId);
-    return this.toView(row);
+    return this.withLiveDomains(this.toView(row), row);
   }
 
   async list(userId: string, projectId: string): Promise<ProjectMoveView[]> {
     const project = await this.loadProject(projectId);
     await this.requireMember(userId, project.teamId, project.id);
     const rows = await this.prisma.projectMove.findMany({ where: { projectId }, orderBy: { createdAt: "desc" }, take: 20 });
-    return rows.map((r) => this.toView(r));
+    return Promise.all(rows.map((r) => this.withLiveDomains(this.toView(r), r)));
+  }
+
+  /**
+   * The names' state that keeps moving after the move (the certificates, followed for a day) and, for a move that ended badly, the names
+   * that still point at the new server, read from the app moves. A name that cannot be read leaves the stored report as it is.
+   */
+  private async withLiveDomains(view: ProjectMoveView, row: ProjectMove): Promise<ProjectMoveView> {
+    try {
+      const plan = parsePlan(row.plan);
+      const ids = Object.values(plan.apps).map((a) => a.moveId).filter((x): x is string => !!x);
+      if (ids.length === 0 || !["COMPLETED", "FAILED", "ROLLED_BACK"].includes(row.phase)) return view;
+      const moves = await this.prisma.appMove.findMany({ where: { id: { in: ids } }, select: { domainsReport: true } });
+      const report = overlayDomains(view.report, moves.map((m) => parseReport(m.domainsReport)), plan.targetIp);
+      return report ? { ...view, report } : view;
+    } catch {
+      return view;
+    }
   }
 
   // ───────────────────────────── cancel and purge ─────────────────────────────
