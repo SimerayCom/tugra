@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +41,7 @@ const (
 	hubHealthy  hubMode = iota // keeps reading (the library answers pings/pongs while a read is in progress), says nothing
 	hubSilent                  // authenticates, then never reads or writes again while holding TCP open: a half-open connection
 	hubDeaf                    // never reads, but keeps sending (so the agent sees a live hub) — its sends can only back up
+	hubQueue                   // healthy hub that pings and asks for command_state three times
 	hubBigFrame                // healthy hub that sends one very large message right after auth
 	hubTerm                    // healthy hub that opens a terminal session and floods its stdin; pings the agent, counting pongs
 )
@@ -48,6 +51,8 @@ type liveHub struct {
 	accepted atomic.Int32
 	pongsOK  atomic.Int32 // hubTerm: pings the agent answered
 	pongsBad atomic.Int32 // hubTerm: pings it did not answer in time
+	stMu     sync.Mutex
+	states   []string // hubQueue: reqIds of the command_state replies, in arrival order
 	termExit chan struct{}
 	ready    chan struct{} // hubTerm: the flood has started
 	shellUp  chan struct{} // hubTerm: the shell printed its marker (raw mode on, about to exec a process that never reads)
@@ -93,6 +98,35 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 					if wsjson.Write(ctx, c, map[string]any{"type": "noop"}) != nil {
 						return
 					}
+				}
+			}
+		case hubQueue:
+			go func() {
+				for ctx.Err() == nil {
+					pctx, pcancel := context.WithTimeout(ctx, 3*time.Second)
+					if c.Ping(pctx) == nil {
+						h.pongsOK.Add(1)
+					}
+					pcancel()
+					time.Sleep(100 * time.Millisecond)
+				}
+			}()
+			go func() {
+				time.Sleep(500 * time.Millisecond)
+				for _, id := range []string{"r1", "r2", "r3"} {
+					_ = wsjson.Write(ctx, c, map[string]any{"type": "command_status", "reqId": id, "sig": h.sig(protocol.CanonicalCommandStatus(id))})
+					time.Sleep(200 * time.Millisecond)
+				}
+			}()
+			for {
+				var m map[string]any
+				if err := wsjson.Read(ctx, c, &m); err != nil {
+					return
+				}
+				if m["type"] == "command_state" {
+					h.stMu.Lock()
+					h.states = append(h.states, fmt.Sprint(m["reqId"]))
+					h.stMu.Unlock()
 				}
 			}
 		case hubBigFrame:
@@ -672,4 +706,43 @@ type slowWriteConn struct {
 func (c slowWriteConn) Write(b []byte) (int, error) {
 	time.Sleep(time.Duration(len(b)) * c.perByte)
 	return c.Conn.Write(b)
+}
+
+// Replies the socket reader originates (here command_state) go through a bounded ordered queue: while another writer holds
+// the write slot for longer than the idle window, the reader keeps draining the socket — pings stay answered, the session
+// stays up — and the queued replies arrive, in order, once the slot frees.
+func TestReaderRepliesDoNotBlockTheSocketReader(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	hold := 3 * ka.idleTimeout
+	testSenderHook = func(s *sender) {
+		s.sem <- struct{}{} // a large result that is draining (and holding the slot) for longer than the idle window
+		go func() { time.Sleep(hold); <-s.sem }()
+	}
+	t.Cleanup(func() { testSenderHook = nil })
+	k := newHubKeys(t)
+	hub := newLiveHub(t, k, hubQueue)
+	ready, done, _ := startSession(t, hub.url, k)
+	waitReady(t, ready)
+	select {
+	case r := <-done:
+		t.Fatalf("the session ended %v in while a large result held the write slot: %v", r.after, r.err)
+	case <-time.After(hold - 500*time.Millisecond):
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		hub.stMu.Lock()
+		got := strings.Join(hub.states, ",")
+		hub.stMu.Unlock()
+		if got == "r1,r2,r3" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("command_state replies = %q, want r1,r2,r3 in order", got)
+		}
+		select {
+		case r := <-done:
+			t.Fatalf("the session ended before the replies arrived: %v", r.err)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }

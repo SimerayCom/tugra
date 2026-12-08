@@ -52,6 +52,9 @@ const (
 	maxMessageBytes = 16 << 20
 )
 
+// testSenderHook lets a test take hold of the session's sender (to keep the write slot busy). Nil in production.
+var testSenderHook func(*sender)
+
 // errStaleIdentity signals that the hub explicitly asked us to re-enroll (Code "reenroll"). Run
 // retries once via a FORCED enroll WITHOUT clearing the persisted identity — the stored serverId/seal
 // are overwritten only when that enroll succeeds, so a spurious/transient signal cannot destroy a
@@ -133,6 +136,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	snd := newSender(sessCtx, conn, ka, live.fail)
 	snd.out = sentAt
 	send, sendBestEffort := snd.send, snd.sendBestEffort
+	// Replies the socket reader originates go through a bounded ordered queue so the reader never waits for the write slot.
+	ob := newOutbox(func(err error) { live.fail(err); _ = conn.CloseNow() })
+	go ob.run(sessCtx, send)
+	reply := ob.put
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
 	readHandshake := func(v any) error {
@@ -251,6 +258,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// Half-open detection: ping on a schedule and drop the socket when the hub has been silent for the idle window, so
 	// this function returns and Supervise reconnects (an outage that swallows packets raises no error on its own).
 	live.touch()
+	if testSenderHook != nil {
+		testSenderHook(snd)
+	}
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
 	go func() {
@@ -296,15 +306,15 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	}
 	// fs2 (write-capable file ops + container FS): its own fail-closed gate (see fs2.go). The legacy fs_req
 	// case below is untouched.
-	fs2 := newFs2Gate(cfg, hubPub, cs, send)
+	fs2 := newFs2Gate(cfg, hubPub, cs, reply)
 	// coolify_secrets_req (Coolify hub takeover, sealed secrets): typed, signed, capability-gated; never rides the command path.
 	coolifySecrets := coolify.NewGate(coolify.Config{
-		ServerID: store.ServerID, AgentImage: cfg.AgentImage, HubPub: hubPub, Allows: cs.allows, Send: send,
+		ServerID: store.ServerID, AgentImage: cfg.AgentImage, HubPub: hubPub, Allows: cs.allows, Send: reply,
 		Logf:  func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
 		State: defaultCoolifyState,
 	})
 	// coolify_ssh_req (install the agent on a Coolify-known server): signed, expiring, capability-gated (see coolify_ssh.go).
-	cooSSH := newCoolifySSHGate(cfg, hubPub, cs, send)
+	cooSSH := newCoolifySSHGate(cfg, hubPub, cs, reply)
 
 	// Send host inventory right after auth, and refresh it periodically so it
 	// stays current across server upgrades / kernel patches on long sessions.
@@ -381,10 +391,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					case journal.Running:
 						continue
 					case journal.Done:
-						_ = reg.Send(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: e.ExitCode, Output: e.Output})
+						_ = reply(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: e.ExitCode, Output: e.Output})
 						continue
 					case journal.Interrupted:
-						_ = reg.Send(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: -1, Output: e.Output + "\n" + interruptedMarker})
+						_ = reply(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: -1, Output: e.Output + "\n" + interruptedMarker})
 						continue
 					}
 				}
@@ -460,7 +470,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				case journal.Interrupted:
 					st.Output = e.Output
 				}
-				_ = send(st)
+				_ = reply(st)
 			case "term_start":
 				if !protocol.VerifySig(hubPub, protocol.CanonicalTermStart(m.SessionID, m.Target, m.Cols, m.Rows, m.Capability), m.Sig) {
 					fmt.Fprintln(os.Stderr, "rejected term_start: invalid or missing hub signature")
@@ -494,7 +504,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				}
 				sessMu.Unlock()
 				if err != nil {
-					_ = send(protocol.TermExit{Type: "term_exit", SessionID: sid, ExitCode: -1})
+					_ = reply(protocol.TermExit{Type: "term_exit", SessionID: sid, ExitCode: -1})
 					continue
 				}
 			case "term_input":
@@ -553,7 +563,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				}
 				sessMu.Unlock()
 				if err != nil {
-					_ = send(protocol.LogExit{Type: "log_exit", StreamID: sid, ExitCode: -1})
+					_ = reply(protocol.LogExit{Type: "log_exit", StreamID: sid, ExitCode: -1})
 					continue
 				}
 			case "log_stop":
@@ -583,11 +593,11 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				}
 				apply, noop := selfupdate.ShouldApply(cfg.Version, m.TargetVersion)
 				if noop {
-					_ = send(protocol.AgentUpdateResult{Type: "agent_update_result", ReqID: m.ReqID, TargetVersion: m.TargetVersion, OK: true, Phase: "noop"})
+					_ = reply(protocol.AgentUpdateResult{Type: "agent_update_result", ReqID: m.ReqID, TargetVersion: m.TargetVersion, OK: true, Phase: "noop"})
 					continue
 				}
 				if !apply {
-					_ = send(protocol.AgentUpdateResult{Type: "agent_update_result", ReqID: m.ReqID, TargetVersion: m.TargetVersion, OK: false, Phase: "noop", Error: "target not newer than current"})
+					_ = reply(protocol.AgentUpdateResult{Type: "agent_update_result", ReqID: m.ReqID, TargetVersion: m.TargetVersion, OK: false, Phase: "noop", Error: "target not newer than current"})
 					continue
 				}
 				if !updating.CompareAndSwap(false, true) {
@@ -639,7 +649,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case "coolify_ssh_req":
 				cooSSH.handle(ctx, m)
 			case "hub_endpoints":
-				handleHubEndpoints(cfg, store, hubPub, ident.proofOK, m, send, switchReq)
+				handleHubEndpoints(cfg, store, hubPub, ident.proofOK, m, reply, switchReq)
 			}
 		}
 	}()
@@ -653,6 +663,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			_ = conn.CloseNow() // the peer cannot answer a close handshake
 		} else {
 			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		}
+		select {
+		case <-ob.done:
+		case <-time.After(2 * time.Second):
 		}
 		select {
 		case <-readerDone:
