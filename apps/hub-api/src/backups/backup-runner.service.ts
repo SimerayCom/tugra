@@ -96,7 +96,7 @@ export class BackupRunnerService {
     }
     await this.prisma.restore.update({
       where: { id: rec.id },
-      data: { status: RestoreStatus.SUCCESS, exitCode: 0, completedAt: new Date() },
+      data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(r.output), completedAt: new Date() },
     });
     await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "SUCCESS" } });
   }
@@ -160,7 +160,7 @@ export class BackupRunnerService {
             // throwaway container, while the restore pipeline targets the throwaway's own spec.
             db: src,
             // the drill also compares the copy with the source cluster, so an empty dump cannot pass (see pg-cluster.ts)
-            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { verifyAgainst: this.toSpec(src) }),
+            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { verifyAgainst: this.toSpec(src), format: backup.format }),
             kind: RestoreKind.VERIFY,
             createdBy,
             backupId: backup.id,
@@ -278,6 +278,8 @@ export class BackupRunnerService {
         path,
         destinationId: db.backupDestinationId,
         objectKey: key,
+        // a Postgres backup writes its cluster manifest (see pg-cluster.ts), and its restore checks it strictly
+        format: db.engine === "POSTGRES" ? 1 : null,
         createdBy: actor,
       },
     });
@@ -436,3 +438,12 @@ export class BackupRunnerService {
 }
 
 export { parseSize };
+
+/**
+ * What a successful restore wants said about itself: `legacy_unverified:<n>` when it ran in legacy mode (a backup from before manifests: restored as
+ * found, nothing to verify it against) and restored <n> other databases beside the main one, else null.
+ */
+export function restoreNote(output: string): string | null {
+  const m = /^TUGRA_RESTORE_MODE legacy-unverified databases=(\d+)$/m.exec(output);
+  return m ? `legacy_unverified:${m[1]}` : null;
+}

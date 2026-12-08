@@ -102,6 +102,7 @@
   "restoreFailed": "Restore failed — check restore history",
   "restoreHistory": "Restore history",
   "restoreKind_RESTORE": "Restore",
+  "restoreLegacyNote": "Older backup, restored without verification ({count} other databases)",
   "restoreKind_RESTORE_TO": "Restore to another DB",
   "restoreKind_IMPORT_URL": "Import from URL",
   "restoreKind_VERIFY": "Verify",

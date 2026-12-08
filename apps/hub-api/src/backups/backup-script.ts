@@ -447,9 +447,10 @@ export function buildRestoreScript(
   // SOURCE db's id while `db` is the TARGET we load into — so the two differ and the caller passes the source.
   storageDbId: string = db.id,
   // the restore-verify drill: the source cluster the restored copy must hold the data of (Postgres)
+  // format: the hub's record of how the backup is laid out (Backup.format): 1 = written with a manifest (strict checks), null = legacy (restored as found)
   // deadlineSec: the longest the whole restore may take (a project move's outage budget lives here: the move runner passes it); absent, only the stall
   //   rules and the hub's outer ceiling apply
-  opts: { verifyAgainst?: DbSpec; deadlineSec?: number } = {},
+  opts: { verifyAgainst?: DbSpec; deadlineSec?: number; format?: number | null } = {},
 ): string {
   // source → [gpg -d] → gunzip → engine restore. Source is a stored backup
   // (S3 object or local file); the pipeline + engine handling is shared.
@@ -461,7 +462,7 @@ export function buildRestoreScript(
   const watch = xferFile(storageDbId, filename);
   const cluster = (marks: XferMarks): string[] =>
     db.engine === "POSTGRES"
-      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest, xferStage(watch), marks), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
+      ? [...pgClusterRestoreLines(db, storageDbId, filename, dest, xferStage(watch), marks, opts.format ?? null), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
       : (db.engine === "MYSQL" || db.engine === "MARIADB") && opts.verifyAgainst
         ? mysqlCompareLines(opts.verifyAgainst, db)
         : [];
@@ -470,7 +471,7 @@ export function buildRestoreScript(
   const tagged = db.engine === "POSTGRES" || db.engine === "MYSQL" || db.engine === "MARIADB" || db.engine === "MONGO";
   const alive = db.engine === "POSTGRES" ? pgRestoreAliveCommand(db) : null;
   // a Postgres cluster's sidecars are checked against its manifest BEFORE the main restore touches the target (see pgClusterRestorePreflightLines)
-  const preflight = db.engine === "POSTGRES" ? pgClusterRestorePreflightLines(storageDbId, filename, dest) : [];
+  const preflight = db.engine === "POSTGRES" ? pgClusterRestorePreflightLines(storageDbId, filename, dest, opts.format ?? null) : [];
   const watcher = stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, {
     firstByteSec: XFER_FIRST_BYTE_SEC,
     deadlineSec: opts.deadlineSec,

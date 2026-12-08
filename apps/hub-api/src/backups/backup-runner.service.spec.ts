@@ -140,10 +140,11 @@ describe("BackupRunnerService — persisted run outcome", () => {
   /** Capture every backup.update payload so the persisted columns can be asserted. */
   function makeCapture(sendCommand: jest.Mock, alerts = noAlerts(), creds = { username: "u", password: "s3cr3tPassw0rd", database: "d" }) {
     const update = jest.fn().mockResolvedValue({});
+    const create = jest.fn().mockResolvedValue({ id: "b1" });
     const prisma = {
       database: { findUnique: jest.fn().mockResolvedValue(db) },
       backup: {
-        create: jest.fn().mockResolvedValue({ id: "b1" }),
+        create,
         update,
         findUnique: jest.fn().mockResolvedValue({ id: "b1" }),
         findMany: jest.fn().mockResolvedValue([]),
@@ -160,7 +161,7 @@ describe("BackupRunnerService — persisted run outcome", () => {
       alerts,
       noDbs(),
     );
-    return { svc, update, fireForEvent, alerts };
+    return { svc, update, create, fireForEvent, alerts };
   }
 
   it("FAILED (non-zero exit): persists a scrubbed errorTail + exitCode + durationMs", async () => {
@@ -203,6 +204,12 @@ describe("BackupRunnerService — persisted run outcome", () => {
     expect(data.exitCode).toBeNull();
     expect(data.errorTail).toContain("agent offline");
     expect(typeof data.durationMs).toBe("number");
+  });
+
+  it("a new Postgres backup is recorded as format 1 (it writes a manifest, and its restore checks it strictly); another engine\'s is not", async () => {
+    const pg = makeCapture(jest.fn(sized(1)));
+    await pg.svc.runBackup("db1", "u1");
+    expect(pg.create.mock.calls[0][0].data.format).toBe(1);
   });
 
   it("SUCCESS whose output was cut: measures the stored backup again and records that size", async () => {
@@ -418,6 +425,15 @@ describe("BackupRunnerService.runRestore — result verification", () => {
     );
     return { svc, create, update, fireForEvent };
   }
+
+  it("a restore that ran in legacy mode says so on its row, with how many other databases it restored; any other restore carries no note", async () => {
+    const legacy = make({ output: "stuff\nTUGRA_RESTORE_MODE legacy-unverified databases=3\n", exitCode: 0 });
+    await legacy.svc.runRestore({ db: restoreDb, command: "cmd", kind: "RESTORE" as never, createdBy: "u1", backupId: "bk", auditAction: "database.restore" });
+    expect(legacy.update).toHaveBeenCalledWith({ where: { id: "r1" }, data: expect.objectContaining({ status: "SUCCESS", note: "legacy_unverified:3" }) });
+    const strict = make({ output: "ok", exitCode: 0 });
+    await strict.svc.runRestore({ db: restoreDb, command: "cmd", kind: "RESTORE" as never, createdBy: "u1", backupId: "bk", auditAction: "database.restore" });
+    expect(strict.update).toHaveBeenCalledWith({ where: { id: "r1" }, data: expect.objectContaining({ status: "SUCCESS", note: null }) });
+  });
 
   it("records RUNNING then SUCCESS when the command exits 0 (no failure alert)", async () => {
     const { svc, create, update, fireForEvent } = make({ output: "ok", exitCode: 0 });

@@ -45,7 +45,7 @@ describe("a Postgres backup covers the whole cluster", () => {
   });
 
   it("a restore loads every database its manifest lists, creating a missing one, and never applies the roles", () => {
-    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1");
+    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1", { format: 1 });
     expect(s).toContain("mc cat tdest/bk/tugra/db1/t.dump.gz.gpg.manifest.gpg");
     expect(s).toContain("mc ls tdest/bk/tugra/db1/t.dump.gz.gpg.d/");
     expect(s).toContain("for __d in $__mdbs; do");
@@ -56,8 +56,16 @@ describe("a Postgres backup covers the whole cluster", () => {
     expect(s).not.toContain("TUGRA_VERIFY_MISMATCH"); // only the drill compares
   });
 
-  it("the manifest and the folder are checked BEFORE the main restore touches the target", () => {
+  it("a record without a format (every backup from before manifests) is restored as found, and says so", () => {
     const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1");
+    expect(s).not.toContain("tugra-cluster-backup 1");
+    expect(s).toContain("TUGRA_RESTORE_MODE legacy-unverified databases=");
+    expect(s).toContain("for __d in $__mdbs; do");
+    expect(s.indexOf("mc ls tdest/bk/tugra/db1/t.dump.gz.gpg.d/")).toBeLessThan(s.indexOf("pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d 'verifydb'")); // listed (and checked) before the main restore
+  });
+
+  it("the manifest and the folder are checked BEFORE the main restore touches the target", () => {
+    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1", { format: 1 });
     const check = s.indexOf("tugra-cluster-backup 1");
     const main = s.indexOf("pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d 'verifydb'");
     expect(check).toBeGreaterThan(0);

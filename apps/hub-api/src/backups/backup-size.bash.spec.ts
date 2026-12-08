@@ -8,6 +8,7 @@ import { pgClusterRestoreLines, pgClusterRestorePreflightLines } from "./pg-clus
 import { buildBaseBackupScript, parseBaseMeta } from "./base-backup-script";
 import { LOCAL_DEST, mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 import { parseSize, newSizeNonce } from "./backup-size";
+import { restoreNote } from "./backup-runner.service";
 import { buildWalShipScript, parseWalShipped } from "./wal-ship-script";
 import { buildVolumeBackupScript } from "../volume-backups/volume-backup-script";
 import type { DbSpec } from "../databases/database-script";
@@ -411,7 +412,7 @@ describe("a backup's size survives a run that says a lot", () => {
   });
 
   describe("a cluster restore is complete or it aborts before it touches the target", () => {
-    const preflight = (dest: DestinationSpec = s3) => [...pgClusterRestorePreflightLines("src", "t.dump.gz", dest), ...pgClusterRestoreLines(pg, "src", "t.dump.gz", dest)].join("\n");
+    const preflight = (dest: DestinationSpec = s3, format: number | null = 1) => [...pgClusterRestorePreflightLines("src", "t.dump.gz", dest, format), ...pgClusterRestoreLines(pg, "src", "t.dump.gz", dest, null, null, format)].join("\n");
     const restored = () => (existsSync(join(dir, "restored.log")) ? readFileSync(join(dir, "restored.log"), "utf8").match(/--- restored/g)?.length ?? 0 : 0);
     const ls = (...names: string[]) => names.map((n) => `[2026-12-05 10:00:00 UTC]  1.0KiB STANDARD ${n}`).join("\n");
     const parent = (...extra: string[]) => ls("t.dump.gz", ...extra);
@@ -427,11 +428,14 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(restored()).toBe(2);
     });
 
-    it("a genuine legacy backup (no manifest, no folder) restores its main database alone, with no error", () => {
-      const r = run(preflight(), { STUB_LS_PARENT: parent() });
-      expect(r.status).toBe(0);
+    it("a format-1 record whose manifest is missing aborts, with or without the folder: the record says there was one", () => {
+      const neither = run(preflight(), { STUB_LS_PARENT: parent() });
+      expect(neither.status).toBe(4);
+      expect(neither.captured).toContain("recorded with a manifest");
+      const folderOnly = run(preflight(), { STUB_LS_PARENT: parent("t.dump.gz.d/"), STUB_LS: ls("other1.dump.gz", "globals.sql.gz") });
+      expect(folderOnly.status).toBe(4);
+      expect(folderOnly.captured).toContain("cut off partway");
       expect(restored()).toBe(0);
-      expect(run(preflight(), {}).status).toBe(0);
     });
 
     it("a sidecar folder without a manifest aborts, whatever it holds — only the roles, or databases", () => {
@@ -481,14 +485,14 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(restored()).toBe(2);
     });
 
-    it("names that merely contain the sidecar folder's or the manifest's name are other objects", () => {
-      const r = run(preflight(), { STUB_LS_PARENT: parent("t.dump.gz.dx/", "old-t.dump.gz.d/", "t.dump.gz.manifest.bak"), STUB_LS: modern.STUB_LS });
+    it("names that merely contain the sidecar folder's or the manifest's name are other objects (a legacy record: no folder, main database alone)", () => {
+      const r = run(preflight(s3, null), { STUB_LS_PARENT: parent("t.dump.gz.dx/", "old-t.dump.gz.d/", "t.dump.gz.manifest.bak"), STUB_LS: modern.STUB_LS });
       expect(r.status).toBe(0);
       expect(restored()).toBe(0);
     });
 
     it("the whole restore script runs the checks before the main restore, so a failed check leaves the target untouched", () => {
-      const script = buildRestoreScript(pg, "t.dump.gz", s3, "src");
+      const script = buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: 1 });
       expect(script.indexOf("tugra-cluster-backup 1")).toBeLessThan(script.indexOf("pg_restore"));
       const r = run(script, { STUB_LS_PARENT: parent("t.dump.gz.d/"), STUB_LS: ls("globals.sql.gz") });
       expect(r.status).toBe(4);
@@ -497,7 +501,7 @@ describe("a backup's size survives a run that says a lot", () => {
     });
 
     it("through the whole restore script: a dump that vanished beside the manifest aborts before the main database is restored, and a complete backup restores", () => {
-      const script = buildRestoreScript(pg, "t.dump.gz", s3, "src");
+      const script = buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: 1 });
       const lost = run(script, { ...modern, STUB_LS: ls("other1.dump.gz", "globals.sql.gz") });
       expect(lost.status).toBe(4);
       expect(lost.captured).toContain("the dump of database other2 is missing");
@@ -507,11 +511,11 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(restored()).toBe(3); // the main database and the manifest's two others
     });
 
-    it("LOCAL: a manifest and its folder restore completely; a folder without a manifest, or a missing dump, abort; no folder at all is a legacy backup", () => {
+    it("LOCAL, format 1: a manifest and its folder restore completely; a folder without a manifest, a missing dump or nothing at all abort", () => {
       const root = join(dir, "backups");
       const script = preflight(LOCAL_DEST).replaceAll("/etc/tugra/backups", root);
       mkdirSync(join(root, "src"), { recursive: true });
-      expect(run(script).status).toBe(0); // legacy
+      expect(run(script).status).toBe(4); // a format-1 record with nothing beside it
       mkdirSync(join(root, "src", "t.dump.gz.d"));
       writeFileSync(join(root, "src", "t.dump.gz.d", "globals.sql.gz"), "");
       expect(run(script).captured).toContain("has no manifest");
@@ -530,12 +534,12 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(run(local(buildBackupScript(pg, "t.dump.gz", LOCAL_DEST, newSizeNonce()))).status).toBe(0);
       expect(readFileSync(join(root, "db1", "t.dump.gz.manifest"), "utf8")).toBe("tugra-cluster-backup 1\ndb other1\ndb other2\nglobals\n");
       expect(readdirSync(join(root, "db1", "t.dump.gz.d")).sort()).toEqual(["globals.sql.gz", "other1.dump.gz", "other2.dump.gz"]);
-      const r = run(local(["set -e", "set -o pipefail", ...pgClusterRestorePreflightLines("db1", "t.dump.gz", LOCAL_DEST), ...pgClusterRestoreLines(pg, "db1", "t.dump.gz", LOCAL_DEST)].join("\n")));
+      const r = run(local(["set -e", "set -o pipefail", ...pgClusterRestorePreflightLines("db1", "t.dump.gz", LOCAL_DEST, 1), ...pgClusterRestoreLines(pg, "db1", "t.dump.gz", LOCAL_DEST, null, null, 1)].join("\n")));
       expect(r.status).toBe(0);
       expect(restored()).toBe(2);
       // the folder lost, the manifest kept: the same backup now refuses to restore
       rmSync(join(root, "db1", "t.dump.gz.d"), { recursive: true });
-      expect(run(local(["set -e", ...pgClusterRestorePreflightLines("db1", "t.dump.gz", LOCAL_DEST)].join("\n"))).status).toBe(4);
+      expect(run(local(["set -e", ...pgClusterRestorePreflightLines("db1", "t.dump.gz", LOCAL_DEST, 1)].join("\n"))).status).toBe(4);
     });
 
     it("the S3 backup stores the manifest as a sibling object of the main one, after the sidecars", () => {
@@ -543,6 +547,68 @@ describe("a backup's size survives a run that says a lot", () => {
       const r = run(buildBackupScript(pg, "t.dump.gz", s3, nn), { STUB_LS: ls("x.dump.gz") });
       expect(r.status).toBe(0);
       expect(readFileSync(objFor(mcTarget(s3.s3!, "db1", "t.dump.gz.manifest")), "utf8")).toBe("tugra-cluster-backup 1\ndb other1\ndb other2\nglobals\n");
+    });
+  });
+
+  describe("a legacy record (no format: every backup from before manifests) is restored as found", () => {
+    const legacy = (dest: DestinationSpec = s3) => [...pgClusterRestorePreflightLines("src", "t.dump.gz", dest, null), ...pgClusterRestoreLines(pg, "src", "t.dump.gz", dest, null, null, null)].join("\n");
+    const restored = () => (existsSync(join(dir, "restored.log")) ? readFileSync(join(dir, "restored.log"), "utf8").match(/--- restored/g)?.length ?? 0 : 0);
+    const ls = (...names: string[]) => names.map((n) => `[2026-12-05 10:00:00 UTC]  1.0KiB STANDARD ${n}`).join("\n");
+    const withFolder = { STUB_LS_PARENT: ls("t.dump.gz", "t.dump.gz.d/"), STUB_LS: ls("other1.dump.gz", "other2.dump.gz", "globals.sql.gz") };
+
+    it("with a sidecar folder and no manifest it restores every database found in it, and reports legacy mode with the count", () => {
+      const r = run(legacy(), withFolder);
+      expect(r.status).toBe(0);
+      expect(restored()).toBe(2);
+      expect(r.captured).toContain("TUGRA_RESTORE_MODE legacy-unverified databases=2");
+      expect(restoreNote(r.captured)).toBe("legacy_unverified:2");
+    });
+
+    it("through the whole restore script the main database is restored too, after the folder was listed", () => {
+      const r = run(buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: null }), withFolder);
+      expect(r.status).toBe(0);
+      expect(restored()).toBe(3);
+      expect(r.captured).toContain("legacy-unverified databases=2");
+    });
+
+    it("a folder that holds only the roles restores no other database and says databases=0; no folder at all restores the main database alone", () => {
+      const rolesOnly = run(legacy(), { STUB_LS_PARENT: withFolder.STUB_LS_PARENT, STUB_LS: ls("globals.sql.gz") });
+      expect(rolesOnly.status).toBe(0);
+      expect(restored()).toBe(0);
+      expect(rolesOnly.captured).toContain("databases=0");
+      const none = run(buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: null }), { STUB_LS_PARENT: ls("t.dump.gz") });
+      expect(none.status).toBe(0);
+      expect(restored()).toBe(1); // the main database
+      expect(none.captured).toContain("databases=0");
+    });
+
+    it("fails closed: a failing parent or sidecar listing, and a folder that lists nothing, abort before the target is touched", () => {
+      const parentFails = run(buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: null }), { ...withFolder, STUB_LS_PARENT_RC: "1" });
+      expect(parentFails.status).toBe(4);
+      expect(parentFails.captured).toContain("could not list the folder the backup is stored in");
+      const folderFails = run(buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: null }), { ...withFolder, STUB_LS_RC: "1" });
+      expect(folderFails.status).toBe(4);
+      expect(folderFails.captured).toContain("could not list the databases stored beside the backup");
+      const empty = run(buildRestoreScript(pg, "t.dump.gz", s3, "src", { format: null }), { ...withFolder, STUB_LS: "" });
+      expect(empty.status).toBe(4);
+      expect(empty.captured).toContain("exists but lists nothing");
+      expect(restored()).toBe(0); // not even the main database was restored
+    });
+
+    it("LOCAL: restores what is in the folder and counts it; an unlistable or empty folder aborts", () => {
+      const root = join(dir, "backups");
+      const script = legacy(LOCAL_DEST).replaceAll("/etc/tugra/backups", root);
+      mkdirSync(join(root, "src", "t.dump.gz.d"), { recursive: true });
+      expect(run(script).status).toBe(4); // exists, lists nothing
+      writeFileSync(join(root, "src", "t.dump.gz.d", "other1.dump.gz"), gzipSync("x"));
+      writeFileSync(join(root, "src", "t.dump.gz.d", "globals.sql.gz"), gzipSync("x"));
+      const ok = run(script);
+      expect(ok.status).toBe(0);
+      expect(restored()).toBe(1);
+      expect(ok.captured).toContain("databases=1");
+      writeFileSync(join(bin, "ls"), "#!/bin/bash\nexit 1\n");
+      chmodSync(join(bin, "ls"), 0o755);
+      expect(run(script).status).toBe(4);
     });
   });
 

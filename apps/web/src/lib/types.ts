@@ -2730,6 +2730,8 @@ export interface Restore {
   status: RestoreStatus;
   exitCode: number | null;
   errorTail: string | null;
+  /** Set on a SUCCESS row that wants something said, e.g. `legacy_unverified:3` (restored from a backup written before manifests, without verification, 3 other databases). */
+  note?: string | null;
   backupId: string | null;
   createdAt: string;
   completedAt: string | null;

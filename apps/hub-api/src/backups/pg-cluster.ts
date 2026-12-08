@@ -157,14 +157,16 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
 }
 
 /**
- * The checks that run BEFORE anything of a restore touches the target, and leave the databases to restore in `__mdbs`. They read the folder the backup
- * lives in and its manifest (see {@link CLUSTER_MANIFEST_HEADER}):
- *   - no manifest and no `<file>.d`: a genuine legacy backup (written before clusters were backed up), restored main-only as it always was;
- *   - a manifest: every database it lists, and the globals, must be in `<file>.d/`, or the restore aborts untouched;
- *   - a `<file>.d` without a manifest (a half-written backup, a lost manifest), or a manifest without its folder: abort.
+ * The checks that run BEFORE anything of a restore touches the target, and leave the databases to restore in `__mdbs`. Which rules apply comes from the
+ * hub's record of the backup (`format`), never from what storage happens to hold:
+ *   - format 1 (written with a manifest, see {@link CLUSTER_MANIFEST_HEADER}): STRICT. The manifest must be there, every database it lists and the globals
+ *     must be in `<file>.d/`; a folder without its manifest is a backup that was cut off partway, a manifest without its folder is a lost one: abort.
+ *   - format null (every backup from before manifests): LEGACY. There is nothing to verify against, so the backup is restored as it always was: the main
+ *     database, then every `<name>.dump.gz` found in `<file>.d/` (the roles are left alone, as always). No `.d` is a backup from before clusters were
+ *     backed up and restores the main database alone. The listing itself is still checked: one that fails, or a folder that exists and lists nothing, aborts.
  * A listing or a read that FAILS is never read as "nothing there": it aborts (exit 4) with the reason. Every call has its own 30 s.
  */
-export function pgClusterRestorePreflightLines(storageDbId: string, filename: string, dest: DestinationSpec): string[] {
+export function pgClusterRestorePreflightLines(storageDbId: string, filename: string, dest: DestinationSpec, format: number | null = null): string[] {
   const suffix = dumpSuffix(dest);
   const globalsName = `globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`;
   const manifest = clusterManifestName(filename, dest);
@@ -173,7 +175,7 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
   const dec = dest.encryption.enabled ? ` | ${GPG_DEC}` : "";
-  let present: string[]; // sets __hasd / __hasm
+  let present: string[]; // sets __names
   let readManifest: string;
   let listSidecars: string;
   if (dest.type === "S3" && dest.s3) {
@@ -198,23 +200,39 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
     `__hasd=0; __hasm=0`,
     `printf '%s\\n' "$__names" | grep -Fx ${shq(clusterDir(filename))} >/dev/null && __hasd=1`,
     `printf '%s\\n' "$__names" | grep -Fx ${shq(manifest)} >/dev/null && __hasm=1`,
-    `if [ "$__hasm" = 0 ] && [ "$__hasd" = 0 ]; then`,
-    `  :`, // a legacy backup: its main database alone
-    `elif [ "$__hasm" = 0 ]; then`,
-    `  ${abort("the folder stored beside the backup has no manifest, so what it should hold is unknown")}`,
-    `else`,
-    `  __man=$(${readManifest}) || ${abort("could not read the backup's manifest")}`,
-    `  [ "$(printf '%s\\n' "$__man" | head -n 1)" = ${shq(CLUSTER_MANIFEST_HEADER)} ] || ${abort("the backup's manifest is of an unknown format")}`,
-    `  [ "$__hasd" = 1 ] || ${abort("the backup's manifest lists databases but the folder stored beside the backup is gone")}`,
-    `  ${listSidecars}`,
-    `  printf '%s\\n' "$__fs" | grep -Fx ${shq(globalsName)} >/dev/null || ${abort("the roles (globals) are missing beside the backup")}`,
-    `  __mdbs=$(printf '%s\\n' "$__man" | awk '$1 == "db" { print $2 }')`,
-    `  for __d in $__mdbs; do`,
-    `    ${NAME_GUARD}`,
-    `    printf '%s\\n' "$__fs" | grep -Fx "$__d${suffix}" >/dev/null || { echo "TUGRA: the dump of database $__d is missing beside the backup; the restore stops before it touches the target" >&2; exit 4; }`,
-    `  done`,
-    `fi`,
   );
+  if (format === 1) {
+    lines.push(
+      `if [ "$__hasm" = 0 ] && [ "$__hasd" = 0 ]; then`,
+      `  ${abort("the backup is recorded with a manifest, but neither the manifest nor the folder stored beside it is there")}`,
+      `elif [ "$__hasm" = 0 ]; then`,
+      `  ${abort("the folder stored beside the backup has no manifest (the backup was cut off partway), so what it should hold is unknown")}`,
+      `else`,
+      `  __man=$(${readManifest}) || ${abort("could not read the backup's manifest")}`,
+      `  [ "$(printf '%s\\n' "$__man" | head -n 1)" = ${shq(CLUSTER_MANIFEST_HEADER)} ] || ${abort("the backup's manifest is of an unknown format")}`,
+      `  [ "$__hasd" = 1 ] || ${abort("the backup's manifest lists databases but the folder stored beside the backup is gone")}`,
+      `  ${listSidecars}`,
+      `  printf '%s\\n' "$__fs" | grep -Fx ${shq(globalsName)} >/dev/null || ${abort("the roles (globals) are missing beside the backup")}`,
+      `  __mdbs=$(printf '%s\\n' "$__man" | awk '$1 == "db" { print $2 }')`,
+      `  for __d in $__mdbs; do`,
+      `    ${NAME_GUARD}`,
+      `    printf '%s\\n' "$__fs" | grep -Fx "$__d${suffix}" >/dev/null || { echo "TUGRA: the dump of database $__d is missing beside the backup; the restore stops before it touches the target" >&2; exit 4; }`,
+      `  done`,
+      `fi`,
+    );
+  } else {
+    lines.push(
+      // legacy: no manifest to check against; the folder, when there, is restored as it is
+      `if [ "$__hasd" = 1 ]; then`,
+      `  ${listSidecars}`,
+      `  [ -n "$__fs" ] || ${abort("the folder stored beside the backup exists but lists nothing")}`,
+      `  __mdbs=$(printf '%s\\n' "$__fs" | awk -v s=${shq(suffix)} 'length($0) > length(s) && substr($0, length($0) - length(s) + 1) == s { print substr($0, 1, length($0) - length(s)) }')`,
+      `  for __d in $__mdbs; do`,
+      `    ${NAME_GUARD}`,
+      `  done`,
+      `fi`,
+    );
+  }
   return lines;
 }
 
@@ -222,7 +240,7 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
  * Lines that restore every database the manifest listed (see {@link pgClusterRestorePreflightLines}, which must have run first and left them in
  * `__mdbs`) into `target`, each created first when the cluster lacks it. The main database is restored by the caller. The roles are never applied.
  */
-export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec, xfer: string | null = null, marks: { start: string; end: string } | null = null): string[] {
+export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec, xfer: string | null = null, marks: { start: string; end: string } | null = null, format: number | null = null): string[] {
   const user = shq(target.credentials.username);
   const suffix = dumpSuffix(dest);
   const dec = dest.encryption.enabled ? ` | ${GPG_DEC}` : "";
@@ -248,6 +266,8 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
     `  ${source}${xfer ? ` | ${xfer}` : ""}${dec} | gunzip | ${restore}`,
     ...(marks ? [`  ${marks.end}`] : []),
     `done`,
+    // a legacy restore says so, and how many other databases it restored without anything to verify them against (the hub keeps it on the restore)
+    ...(format === 1 ? [] : [`echo "TUGRA_RESTORE_MODE legacy-unverified databases=$(printf '%s\\n' "$__mdbs" | grep -c . || true)"`]),
   );
   return lines;
 }

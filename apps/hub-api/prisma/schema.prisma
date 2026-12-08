@@ -2162,6 +2162,8 @@ model Restore {
   status           RestoreStatus @default(RUNNING)
   exitCode         Int?
   errorTail        String? // last ~2KB of output; writer-only exposure
+  // What the restore wants said about itself on a SUCCESS row, e.g. `legacy_unverified:3` (restored in legacy mode, without manifest verification, 3 other databases)
+  note             String?
   createdBy        String
   createdAt        DateTime      @default(now())
   completedAt      DateTime?
@@ -2217,6 +2219,9 @@ model Backup {
   sizeBytes     BigInt?
   // Why sizeBytes is empty on a SUCCESS row: output_cut | unreadable | not_reported (never an empty size without a word)
   sizeNote      String?
+  // How the backup is laid out in storage: 1 = a Postgres cluster backup written WITH its manifest (restore checks it strictly); null = written before
+  // manifests existed (every row from before this column) — restored in legacy mode, see pgClusterRestorePreflightLines.
+  format        Int?
   createdBy     String
   createdAt     DateTime     @default(now())
   completedAt   DateTime?

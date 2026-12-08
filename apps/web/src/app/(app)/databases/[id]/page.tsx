@@ -569,6 +569,9 @@ export default function DatabaseDetailPage() {
                     {r.kind === "PITR" && r.status === "SUCCESS" && r.targetDatabaseId && r.targetDatabaseId !== id && (
                       <a href={`/databases/${r.targetDatabaseId}`} style={{ fontSize: 11, color: "var(--c-a)" }}>{t("databases.pitrOpenRestored")}</a>
                     )}
+                    {r.status === "SUCCESS" && r.note?.startsWith("legacy_unverified:") && (
+                      <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("databases.restoreLegacyNote", { count: r.note.split(":")[1] })}</span>
+                    )}
                     {r.status === "FAILED" && r.errorTail && (
                       <span className="mono" title={r.errorTail} style={{ fontSize: 11, color: "var(--c-r)", maxWidth: 260, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {r.errorTail.trim().split("\n").pop()}
