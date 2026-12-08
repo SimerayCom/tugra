@@ -1071,3 +1071,14 @@ describe("ProjectMoveRunnerService: the cluster's roles travel with the copy", (
     expect(planOf(w).report?.roles).toBeUndefined();
   });
 });
+
+describe("ProjectMoveRunnerService: a Postgres with an extra volume is compared while both clusters still run", () => {
+  it("the comparison and the roles come right after the restore, BEFORE the source is stopped for its volumes; recovery follows the volumes", async () => {
+    const withPitr = { engine: "POSTGRES", pitrEnabled: true, pitrEnabledAt: new Date(), backupDestinationId: "dest1" };
+    const { svc, w } = make({ dbBackups: withPitr, extraVolumes: [{ name: "wal", path: "/wal" }], extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "restore:d1->d1copy", "inspect:s1", "inspect:s2", "db.stop:d1", "carry:tugra_dbv_d1copy_wal", "db.provision:d1copy", "pitr.enable:d1copy")).toBe(true);
+    expect(planOf(w).report?.checks).toContainEqual({ code: "db_consistent", itemRef: "d1", name: "main", ok: true });
+  });
+});

@@ -291,6 +291,14 @@ export class ProjectMoveRunnerService {
       }
     }
 
+    // 3a. The copy is verified against its source while both still run: roles applied, every database of the cluster compared (a difference ends the move here).
+    for (const it of dbItems) {
+      const st = plan.dbs[it.refId];
+      if (!this.dbx || !st || st.configOnly || st.stage !== "restored" || !st.targetDbId) continue;
+      await this.dbStep(it, plan, save, () => this.dbx!.verifyRestore(dbCtx(it, st), st));
+      await save();
+    }
+
     // 3b. Extra volumes of a database travel with it: both sides are stopped so the copy matches, the volumes are copied one by one, and the
     // copy is started again. Resumable: the names already copied are stored, the source stays stopped (a rollback starts it again).
     let volIdx = 0;
@@ -330,7 +338,7 @@ export class ProjectMoveRunnerService {
       }
     }
 
-    // 3c. What a database copy needs beyond its data (its comparison with the source, point-in-time recovery switched on again), before any app is connected. Resumable.
+    // 3c. Point-in-time recovery switched on again for the copy, before any app is connected. Resumable.
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!this.dbx || !st || st.configOnly || st.stage !== "restored" || !st.targetDbId) continue;

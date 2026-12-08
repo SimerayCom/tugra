@@ -41,7 +41,9 @@ export interface DbPostPitr {
 export interface DbPost {
   /** The source's extensions exist on the copy, created before its data came (set once, so a restart does not redo it). */
   extensionsReady?: boolean;
-  /** The steps right after the restore are done (nothing runs twice after a restart). */
+  /** The roles were applied and the copy was compared with its source. */
+  verifyDone?: boolean;
+  /** The steps after the restore are done (nothing runs twice after a restart). */
   restoreStepsDone?: boolean;
   /** The steps after the apps are on the target are done. */
   appsStepsDone?: boolean;

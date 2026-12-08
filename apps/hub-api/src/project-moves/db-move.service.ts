@@ -82,18 +82,28 @@ export class DbMoveService {
   }
 
   /**
-   * Right after the data is restored, before any app is connected. Mutates `st`; the caller saves the plan. A Postgres copy is first compared
-   * with its source (every database of the cluster: schema and rows); a difference throws {@link DbMoveFailure}, which stops the move while
-   * everything is still on the source.
+   * Right after the data is restored, while the source still runs and no app is connected: the cluster's roles are applied to the copy, then
+   * the copy is compared with its source (every database of the cluster: schema and rows). A difference throws {@link DbMoveFailure}, which
+   * stops the move while everything is still on the source. Mutates `st`; the caller saves the plan.
    */
-  async afterRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+  async verifyRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
     const post = (st.post ??= {});
-    if (post.restoreStepsDone) return;
-    if (!post.roles && !post.rolesDone) {
+    if (post.verifyDone) return;
+    if (!post.rolesDone) {
       post.roles = await this.carryRoles(ctx, st);
       post.rolesDone = true;
     }
     if (!post.consistency) post.consistency = await this.compare(ctx);
+    post.verifyDone = true;
+  }
+
+  /**
+   * After the data is verified (and any extra volumes are carried): point-in-time recovery is switched on again for the copy. Mutates `st`;
+   * the caller saves the plan.
+   */
+  async afterRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+    const post = (st.post ??= {});
+    if (post.restoreStepsDone) return;
     const pitr = await enablePitrOnCopy(this.pitrDeps(), ctx);
     if (pitr) post.pitr = pitr;
     post.restoreStepsDone = true;

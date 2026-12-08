@@ -80,6 +80,9 @@ exec "$@"
     // the scripts use GNU `stat -c %s`; a Mac's stat has no -c
     writeFileSync(join(bin, "stat"), `#!/bin/bash\nif [ "$1" = "-c" ] && [ "$2" = "%s" ]; then shift 2; for f in "$@"; do wc -c < "$f" | tr -d ' '; done; exit 0; fi\nexec /usr/bin/stat "$@"\n`);
     chmodSync(join(bin, "stat"), 0o755);
+    // …and `find -printf '%s\n'` (sizes of the files under a folder); a Mac's find has no -printf
+    writeFileSync(join(bin, "find"), `#!/bin/bash\ncase " $* " in *" -printf "*) d="$1"; [ -d "$d" ] || exit 1; /usr/bin/find "$d" -type f -exec sh -c 'for f; do wc -c < "$f" | tr -d " "; done' sh {} + ; exit 0;; esac\nexec /usr/bin/find "$@"\n`);
+    chmodSync(join(bin, "find"), 0o755);
   }
 
   /** The socket directory of the cluster a container name stands for (for tools the specs run themselves, like pg_dumpall). */
