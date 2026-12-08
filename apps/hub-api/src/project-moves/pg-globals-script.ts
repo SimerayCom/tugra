@@ -26,8 +26,76 @@ const psql = (db: DbSpec, args: string, stdin = false): string =>
  */
 export function roleListLines(db: DbSpec): string[] {
   const hex = `encode(convert_to(rolname::text, 'UTF8'), 'hex')`;
-  const q = `select 'TUGRA_ROLE ' || ${hex} from pg_roles where rolname !~ '^pg_' order by 1; select 'TUGRA_ROLES ' || count(*) from pg_roles where rolname !~ '^pg_';`;
+  // ONE statement (a psql older than 15 prints only the last result of a multi-statement -c)
+  const q = `select l from (select 'TUGRA_ROLE ' || ${hex} as l, 0 as k from pg_roles where rolname !~ '^pg_' union all select 'TUGRA_ROLES ' || count(*), 1 from pg_roles where rolname !~ '^pg_') x order by k, l`;
   return [`${psql(db, `-v ON_ERROR_STOP=1 -d ${shq(db.credentials.database)} -c ${shq(q)}`)} || { echo "TUGRA_UNREADABLE" >&2; exit 3; }`];
+}
+
+/** What makes a role the same role on two clusters (each one a short digest; the values themselves never leave the database). */
+export interface RoleFacts {
+  attributes: string;
+  memberships: string;
+  password: string;
+  settings: string;
+}
+
+/**
+ * One `TUGRA_RD <hex name> <attributes> <memberships> <password> <settings>` line per role (the built-in `pg_*` roles left out) and
+ * `TUGRA_RDS <n>` last. Every field after the name is a digest computed by the database: the attributes (superuser, login, create db, create
+ * role, inherit, replication, bypass RLS, connection limit, valid-until), the memberships (which roles it is a member of, with the admin
+ * option), the password verifier and the per-role settings. Two clusters have the same role when all four digests match.
+ */
+export function roleFactsLines(db: DbSpec): string[] {
+  const hex = `encode(convert_to(r.rolname::text, 'UTF8'), 'hex')`;
+  const attrs = `md5(concat_ws('|', r.rolsuper, r.rolinherit, r.rolcreaterole, r.rolcreatedb, r.rolcanlogin, r.rolreplication, r.rolbypassrls, r.rolconnlimit, coalesce(r.rolvaliduntil::text, '')))`;
+  const members = `md5(coalesce((select string_agg(g.rolname::text || ':' || m.admin_option::text, ',' order by g.rolname::text) from pg_auth_members m join pg_roles g on g.oid = m.roleid where m.member = r.oid), ''))`;
+  const password = `md5(coalesce((select a.rolpassword from pg_authid a where a.oid = r.oid), ''))`;
+  const settings = `md5(coalesce((select string_agg(coalesce(d.datname::text, '') || ':' || s.setconfig::text, ';' order by coalesce(d.datname::text, ''), s.setconfig::text) from pg_db_role_setting s left join pg_database d on d.oid = s.setdatabase where s.setrole = r.oid), ''))`;
+  const q =
+    `select l from (select 'TUGRA_RD ' || ${hex} || ' ' || ${attrs} || ' ' || ${members} || ' ' || ${password} || ' ' || ${settings} as l, 0 as k from pg_roles r where r.rolname !~ '^pg_' ` +
+    `union all select 'TUGRA_RDS ' || count(*), 1 from pg_roles where rolname !~ '^pg_') x order by k, l`;
+  return [`${psql(db, `-v ON_ERROR_STOP=1 -d ${shq(db.credentials.database)} -c ${shq(q)}`)} || { echo "TUGRA_UNREADABLE" >&2; exit 3; }`];
+}
+
+/** The facts of every role of a complete answer, by name; null for one that is cut off, malformed or whose count does not match. */
+export function parseRoleFacts(output: string): Map<string, RoleFacts> | null {
+  if (output.includes("…(truncated)")) return null;
+  const out = new Map<string, RoleFacts>();
+  let count: number | null = null;
+  for (const raw of output.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("TUGRA_RD")) continue;
+    const r = /^TUGRA_RD ((?:[0-9a-f]{2})+) ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32}) ([0-9a-f]{32})$/.exec(line);
+    const c = /^TUGRA_RDS (\d+)$/.exec(line);
+    if (r) out.set(Buffer.from(r[1], "hex").toString("utf8"), { attributes: r[2], memberships: r[3], password: r[4], settings: r[5] });
+    else if (c) count = Number(c[1]);
+    else return null;
+  }
+  return count === out.size ? out : null;
+}
+
+export interface RoleDifferences {
+  /** Roles the source has and the copy does not. */
+  missing: string[];
+  /** Roles both have whose attributes, memberships, password or settings differ, with which of them. */
+  differs: Array<{ role: string; what: Array<keyof RoleFacts> }>;
+}
+
+/** Compare the roles that had to be carried (the login is left out by the caller: it is made by the image). */
+export function compareRoleFacts(wanted: string[], source: Map<string, RoleFacts>, copy: Map<string, RoleFacts>): RoleDifferences {
+  const out: RoleDifferences = { missing: [], differs: [] };
+  for (const name of wanted) {
+    const a = source.get(name);
+    const b = copy.get(name);
+    if (!a) continue; // the source no longer has it: nothing to carry
+    if (!b) {
+      out.missing.push(name);
+      continue;
+    }
+    const what = (["attributes", "memberships", "password", "settings"] as const).filter((k) => a[k] !== b[k]);
+    if (what.length > 0) out.differs.push({ role: name, what: [...what] });
+  }
+  return out;
 }
 
 /** The role names of a complete answer; null for one that is cut off, malformed or whose count does not match. */

@@ -6,13 +6,14 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { BackupsService } from "../backups/backups.service";
 import { PitrService } from "../backups/pitr.service";
+import { DatabasesService } from "../databases/databases.service";
 import { scrubRunOutput } from "../backups/backup-script";
 import { checkClusterConsistency, DbMoveFailure, readClusterExtensions } from "./db-consistency-run";
 import { createExtensionsLines, wantedExtensions } from "./pg-extensions-script";
 import { mainObjectSizeLines, parseMainSize, watchTransfer } from "./xfer-progress";
-import { applyGlobalsLines, parseGlobals, parseRoles, roleListLines } from "./pg-globals-script";
+import { applyGlobalsLines, compareRoleFacts, parseGlobals, parseRoleFacts, parseRoles, roleFactsLines, roleListLines } from "./pg-globals-script";
 import { consistencyOk, describeConsistency, toConsistency } from "./db-consistency";
-import { fenceLines, isFenced, isUnfenced, unfenceLines } from "./pg-fence-script";
+import { fenceHolds, fenceHoldsLines, fenceLines, fenceReason, isFenced, isUnfenced, unfenceLines } from "./pg-fence-script";
 import { handOverJobs, restoreSourceJobs, snapshotOf, type JobsDeps, type JobRow } from "./db-move-jobs";
 import { anchorPitrOnCopy, enablePitrOnCopy, type PitrCtx, type PitrDeps } from "./db-pitr-reenable";
 import type { StoredDb } from "./project-move-state";
@@ -43,6 +44,7 @@ export class DbMoveService {
     private readonly pitr: PitrService,
     private readonly backups: BackupsService,
     private readonly runner: BackupRunnerService,
+    private readonly databases: DatabasesService,
   ) {}
 
   private pitrDeps(): PitrDeps {
@@ -108,7 +110,26 @@ export class DbMoveService {
   /** One fence script on one server; the outcome is proven by the script's own last line, never by silence. */
   private async runFence(serverId: string, lines: string[], ok: (out: string) => boolean, what: string, password: string): Promise<void> {
     const r = await this.agentWs.sendCommand(serverId, lines.join("\n"), "database", 300_000);
-    if (r.exitCode !== 0 || !ok(r.output)) throw new DbMoveFailure("db_fence_failed", `${what}: ${scrubRunOutput(r.output, [password]).replace(/\s+/g, " ").trim().slice(-200) || `exit ${r.exitCode}`}`);
+    if (r.exitCode !== 0 || !ok(r.output)) {
+      // the script's own markers say why in fixed words; anything else is its scrubbed tail
+      const why = fenceReason(r.output) ?? (scrubRunOutput(r.output, [password]).replace(/\s+/g, " ").trim().slice(-200) || `exit ${r.exitCode}`);
+      throw new DbMoveFailure("db_fence_failed", `${what}: ${scrubRunOutput(why, [password])}`);
+    }
+  }
+
+  /**
+   * Does the fence of one side still hold RIGHT NOW? A live connection is refused, nothing writes on its own and no foreign session sits on
+   * the unix socket. Asked again right before the copy is opened to clients and before the cutover: a fence raised once proves nothing
+   * about the minutes after it. Nothing is asked of a side that was never fenced (another engine).
+   */
+  async holdsFence(side: "source" | "target", ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+    if (st.fence?.[side] !== "on") return;
+    // a source stopped for its extra volumes runs nothing: no session, no writer, and nothing to ask (a rollback starts it again and lifts the fence)
+    if (side === "source" && st.sourceStopped) return;
+    const row = await this.prisma.database.findUnique({ where: { id: side === "source" ? ctx.srcId : ctx.copyId } });
+    if (!row || row.engine !== "POSTGRES") return;
+    const spec = this.runner.toSpec(row);
+    await this.runFence(side === "source" ? ctx.sourceServerId : ctx.targetServerId, fenceHoldsLines(spec), fenceHolds, `the ${side} database's fence no longer holds`, spec.credentials.password);
   }
 
   private async setFence(side: "source" | "target", ctx: DbMoveCtx, st: StoredDb, save: () => Promise<void>, on: boolean): Promise<void> {
@@ -251,15 +272,18 @@ export class DbMoveService {
   }
 
   /**
-   * Right after the data is restored, while the source still runs and no app is connected: the cluster's roles are applied to the copy, then
-   * the copy is compared with its source (every database of the cluster: schema and rows). A difference throws {@link DbMoveFailure}, which
-   * stops the move while everything is still on the source. Mutates `st`; the caller saves the plan.
+   * Right after the data is restored, while the source still runs and no app is connected: the cluster's roles on the copy are checked
+   * against the source's (names, attributes, memberships, password verifier, per-role settings), then the copy is compared with its source
+   * (every database of the cluster: schema and rows). A difference throws {@link DbMoveFailure}, which stops the move while everything is
+   * still on the source: an application login that lacks what it had would only fail after the cutover. Mutates `st`; the caller saves the plan.
    */
   async verifyRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
     const post = (st.post ??= {});
     if (post.verifyDone) return;
     if (!post.rolesDone) {
-      post.roles = await this.verifyRoles(ctx, st);
+      const r = await this.verifyRoles(ctx, st);
+      post.roles = r?.result;
+      if (r && r.result.state !== "applied") throw new DbMoveFailure("db_consistency_failed", r.words);
       post.rolesDone = true;
     }
     if (!post.consistency) post.consistency = await this.compare(ctx);
@@ -267,17 +291,69 @@ export class DbMoveService {
   }
 
   /**
-   * After the data is verified (and any extra volumes are carried): point-in-time recovery is switched on again for the copy. Mutates `st`;
-   * the caller saves the plan.
+   * After the data is verified (and any extra volumes are carried): the copy is opened to its clients and point-in-time recovery is switched
+   * on again for it. Mutates `st`; the caller saves the plan. The order matters:
+   *  1. the source's fence is proven to hold RIGHT NOW (a live refused connection, no writer of its own): whatever happened between the dump
+   *     and this point is not assumed;
+   *  2. the copy is recorded as writable BEFORE anything opens it (a crash from here on still tells both rollbacks that it may hold data
+   *     the source does not);
+   *  3. its published port is written and the container recreated with it, while the fence (in the data directory) still refuses everybody;
+   *  4. the fence is lifted, with the access proven again.
    */
   async afterRestore(ctx: DbMoveCtx, st: StoredDb, save: () => Promise<void>): Promise<void> {
     const post = (st.post ??= {});
     if (post.restoreStepsDone) return;
-    // verified (a mismatch never gets here): the copy opens to its clients; the source stays fenced
+    await this.holdsFence("source", ctx, st);
+    if (!st.targetWritable) {
+      st.targetWritable = true;
+      await save();
+    }
+    await this.publishPort(ctx, st, save);
     await this.unfenceTarget(ctx, st, save);
     const pitr = await enablePitrOnCopy(this.pitrDeps(), ctx);
     if (pitr) post.pitr = pitr;
     post.restoreStepsDone = true;
+  }
+
+  /**
+   * The copy's published host port is written only now (it ran without one until its data was verified, so no client reached the published
+   * port before the fence existed) and the container is recreated with it. The data directory carries the fence through the recreation.
+   */
+  private async publishPort(ctx: DbMoveCtx, st: StoredDb, save: () => Promise<void>): Promise<void> {
+    const post = (st.post ??= {});
+    if (post.portPublished || typeof st.hostPort !== "number") return;
+    await this.applyPort(ctx, st);
+    const v = await this.databases.provision(ctx.actor, ctx.copyId);
+    if (v.status !== "RUNNING") throw new DbMoveFailure("db_copy_failed", "the new database did not come back up with its published port");
+    post.portPublished = true;
+    await save();
+  }
+
+  /**
+   * A rollback is about to discard the copy. When the copy was opened to its clients it may hold commits the source does not, so its data
+   * first goes back: the copy is fenced again (proven live), backed up, and the backup restored over the source, which is still fenced.
+   * Only then may the source be given back and the copy removed. Idempotent (a retry after a failure goes on, a finished sync is not
+   * repeated). `running` makes a database run (the rollbacks own the containers). `force`: sync even when no stored state says the copy was
+   * opened (an app was linked to it).
+   */
+  async reverseSync(ctx: DbMoveCtx, st: StoredDb, save: () => Promise<void>, running: (id: string) => Promise<void>, force = false): Promise<boolean> {
+    const post = (st.post ??= {});
+    if (post.reversed || !(st.targetWritable || force)) return false;
+    try {
+      await running(ctx.srcId);
+      await running(ctx.copyId);
+      await this.setFence("target", ctx, st, save, true);
+      const b = await this.backups.backupNow(ctx.actor, ctx.copyId);
+      if (b.status !== "SUCCESS") throw new DbMoveFailure("rollback_incomplete", "the copy's data could not be backed up to be carried back to the source");
+      await this.backups.restoreTo(ctx.actor, ctx.copyId, b.id, ctx.srcId);
+    } catch (e) {
+      if (e instanceof DbMoveFailure) throw new DbMoveFailure("rollback_incomplete", e.detail);
+      throw new DbMoveFailure("rollback_incomplete", "the copy's data could not be carried back to the source");
+    }
+    post.reversed = true;
+    await save();
+    await this.audit.log({ actor: ctx.actor, action: "project.move.reverse-sync", target: ctx.srcId, meta: { moveId: ctx.moveId } }).catch(() => undefined);
+    return true;
   }
 
   /**
@@ -286,7 +362,7 @@ export class DbMoveService {
    * writes nothing to the server log (see pg-globals-script.ts). Never fails the move by itself: what did not arrive is reported after the
    * restore, and a restore that needs a missing role fails loudly. A cluster with no role besides the login has nothing to carry.
    */
-  private async applyRoles(ctx: DbMoveCtx, st: StoredDb): Promise<{ extra: string[]; errors: number } | undefined> {
+  private async applyRoles(ctx: DbMoveCtx, st: StoredDb): Promise<{ extra: string[]; errors: number; replayed: boolean } | undefined> {
     try {
       const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
       if (!src || !copy || src.engine !== "POSTGRES") return undefined;
@@ -295,38 +371,56 @@ export class DbMoveService {
       const login = srcSpec.credentials.username;
       const listed = await this.agentWs.sendCommand(ctx.sourceServerId, roleListLines(srcSpec).join("\n"), "database", 120_000);
       const names = listed.exitCode === 0 ? parseRoles(listed.output) : null;
-      if (names === null) return { extra: [], errors: 1 }; // the role list could not be read completely: said, not assumed empty
+      if (names === null) return { extra: [], errors: 1, replayed: false }; // the role list could not be read completely: said, not assumed empty
       const extra = names.filter((r) => r !== login);
       if (extra.length === 0) return undefined;
       const backup = st.backupId ? await this.prisma.backup.findUnique({ where: { id: st.backupId }, select: { filename: true, destinationId: true, databaseId: true } }) : null;
       let errors = 0;
+      let replayed = false;
       if (backup) {
         const dest = await this.runner.destinationSpecById(backup.destinationId);
         const r = await this.agentWs.sendCommand(ctx.targetServerId, applyGlobalsLines(copySpec, backup.databaseId, backup.filename, dest).join("\n"), "backup", 600_000);
         const g = r.exitCode === 0 ? parseGlobals(r.output) : null;
+        // a backup that holds no globals (an older one) did not carry the roles: that is NOT a replay without errors
+        replayed = g !== null && g !== "none";
         errors = g && g !== "none" ? g.errors : g === "none" ? 0 : 1;
       }
-      return { extra, errors };
+      return { extra, errors, replayed };
     } catch {
-      return { extra: [], errors: 1 };
+      return { extra: [], errors: 1, replayed: false };
     }
   }
 
-  /** AFTER the restore: both clusters' role lists are compared, and what is missing is named. */
-  private async verifyRoles(ctx: DbMoveCtx, st: StoredDb): Promise<NonNullable<StoredDb["post"]>["roles"]> {
+  /**
+   * AFTER the restore: every role that had to be carried is compared with its source (see roleFactsLines). The roles carry the application's
+   * permissions, so the move stops when one is missing, differs or was never replayed: `result` is what the report shows, `words` why the move
+   * stopped. Nothing to carry (no role besides the login) is not a role step at all.
+   */
+  private async verifyRoles(ctx: DbMoveCtx, st: StoredDb): Promise<{ result: NonNullable<NonNullable<StoredDb["post"]>["roles"]>; words: string } | undefined> {
     const applied = st.post?.rolesApplied;
     if (!applied) return undefined;
+    const partial = (missing: string[], errors: number, words: string) => ({ result: { state: "partial" as const, missing, errors }, words });
     try {
-      const copy = await this.prisma.database.findUnique({ where: { id: ctx.copyId } });
-      if (!copy) return { state: "partial", missing: [], errors: applied.errors + 1 };
-      const there = await this.agentWs.sendCommand(ctx.targetServerId, roleListLines(this.runner.toSpec(copy)).join("\n"), "database", 120_000);
-      const names = there.exitCode === 0 ? parseRoles(there.output) : null;
-      if (names === null) return { state: "partial", missing: [], errors: applied.errors + 1 };
-      const have = new Set(names);
-      const missing = applied.extra.filter((r) => !have.has(r)).slice(0, 20);
-      return { state: missing.length === 0 && applied.errors === 0 ? "applied" : "partial", missing, errors: applied.errors };
+      const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
+      if (!src || !copy) return partial([], applied.errors + 1, "the roles could not be compared: a database row disappeared while the move ran");
+      if (applied.extra.length === 0) return partial([], applied.errors, "the roles of the cluster could not be read, so they cannot be shown to have arrived");
+      if (!applied.replayed) return partial([], applied.errors, "the roles of the cluster did not arrive: the backup holds no copy of them, or replaying it failed");
+      const [a, b] = await Promise.all([
+        this.agentWs.sendCommand(ctx.sourceServerId, roleFactsLines(this.runner.toSpec(src)).join("\n"), "database", 120_000),
+        this.agentWs.sendCommand(ctx.targetServerId, roleFactsLines(this.runner.toSpec(copy)).join("\n"), "database", 120_000),
+      ]);
+      const sf = a.exitCode === 0 ? parseRoleFacts(a.output) : null;
+      const cf = b.exitCode === 0 ? parseRoleFacts(b.output) : null;
+      if (!sf || !cf) return partial([], applied.errors + 1, "the roles of the two clusters could not be read completely, so they cannot be compared");
+      const d = compareRoleFacts(applied.extra, sf, cf);
+      const one = (v: string) => v.replace(/\s+/g, " ").slice(0, 60);
+      const parts: string[] = [];
+      if (d.missing.length > 0) parts.push(`not on the new database: ${d.missing.slice(0, 10).map(one).join(", ")}`);
+      if (d.differs.length > 0) parts.push(`different from the old database (${d.differs.slice(0, 10).map((x) => `${one(x.role)}: ${x.what.join("/")}`).join("; ")})`);
+      if (parts.length === 0) return { result: { state: "applied", missing: [], errors: applied.errors }, words: "" };
+      return partial([...d.missing, ...d.differs.map((x) => x.role)].slice(0, 20), applied.errors, `roles ${parts.join("; ")}`);
     } catch {
-      return { state: "partial", missing: [], errors: applied.errors + 1 };
+      return partial([], applied.errors + 1, "the roles of the two clusters could not be compared");
     }
   }
 

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DbSpec } from "../databases/database-script";
 import { LOCAL_DEST } from "../backups/destination";
-import { applyGlobalsLines, parseGlobals, parseRoles, roleListLines } from "./pg-globals-script";
+import { applyGlobalsLines, compareRoleFacts, parseGlobals, parseRoleFacts, parseRoles, roleFactsLines, roleListLines } from "./pg-globals-script";
 import { describePg } from "./testing/pg-lab";
 
 const spec = (id: string): DbSpec => ({ id, engine: "POSTGRES", image: "postgres:16-alpine", port: 5432, credentials: { username: "tugra", password: "pw-never-printed", database: "app" } });
@@ -42,6 +42,36 @@ describePg("the cluster's roles travel with a copy, against a real Postgres", (l
     // the password hash came over: the copy's role has the source's verifier, not an empty one
     expect(lab().sql("tugra_db_copy", "postgres", "select rolpassword is not null from pg_authid where rolname = 'app_user'")).toBe("t\n");
     expect(lab().sql("tugra_db_copy", "postgres", "select setconfig::text from pg_db_role_setting s join pg_roles r on r.oid = s.setrole where r.rolname = 'app_user'")).toContain("search_path");
+  });
+
+  it("the roles of two clusters are compared by their attributes, memberships, password and settings, not by their names", () => {
+    lab().start("tugra_db_facts");
+    lab().bash(local(applyGlobalsLines(spec("facts"), "src", FILE, LOCAL_DEST)));
+    const facts = (c: string) => parseRoleFacts(lab().bash(roleFactsLines(spec(c)).join("\n")).stdout)!;
+    const wanted = ["app_user", "line\nbreak", "odd.name", "reader", "two words"];
+    expect(compareRoleFacts(wanted, facts("src"), facts("facts"))).toEqual({ missing: [], differs: [] }); // odd names too
+    // another attribute, another membership, another password, another setting, and a role that is gone
+    lab().sql("tugra_db_facts", "postgres", "alter role \"odd.name\" createdb");
+    lab().sql("tugra_db_facts", "postgres", "revoke reader from app_user");
+    lab().sql("tugra_db_facts", "postgres", "alter role reader password 'something-else'");
+    lab().sql("tugra_db_facts", "postgres", "alter role \"two words\" set work_mem = '64MB'");
+    lab().sql("tugra_db_facts", "postgres", "drop role \"line\nbreak\"");
+    const d = compareRoleFacts(wanted, facts("src"), facts("facts"));
+    expect(d.missing).toEqual(["line\nbreak"]);
+    expect(d.differs).toEqual([
+      { role: "app_user", what: ["memberships"] },
+      { role: "odd.name", what: ["attributes"] },
+      { role: "reader", what: ["password"] },
+      { role: "two words", what: ["settings"] },
+    ]);
+  });
+
+  it("a facts list that is cut off or whose count does not match is no answer", () => {
+    const ok = lab().bash(roleFactsLines(spec("src")).join("\n")).stdout;
+    expect(parseRoleFacts(ok)).not.toBeNull();
+    expect(parseRoleFacts(`${ok}\n…(truncated)`)).toBeNull();
+    expect(parseRoleFacts(ok.split("\n").slice(1).join("\n"))).toBeNull();
+    expect(parseRoleFacts("TUGRA_RD zz")).toBeNull();
   });
 
   it("the login's own role is left alone (it exists, with the same password)", () => {

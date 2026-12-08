@@ -23,6 +23,10 @@ interface World {
   calls: string[];
   /** The published host port each database had when it was started. */
   provisionedPort: Map<string, unknown>;
+  /** Every start of a database with the published port it had then, in order. */
+  portsAt: Array<[string, unknown]>;
+  /** What the stored plan said about the copy's writable state at the moment the copy was opened to its clients (its fence lifted). */
+  writableAtOpen?: boolean;
   audits: Array<{ action: string; meta?: Record<string, unknown> }>;
 }
 
@@ -62,9 +66,13 @@ interface Opts {
     createExt?: { exitCode: number; output: string };
     /** The cluster's roles per server (login included), and what applying the stored globals answers. */
     roles?: (serverId: string) => string[];
+    /** A role whose facts differ on the target (the copy): which of attributes, memberships, password, settings. */
+    roleDiffers?: Record<string, "attributes" | "memberships" | "password" | "settings">;
     globals?: { exitCode: number; output: string };
     /** The fence script of this side fails (exit 6). */
     fenceFails?: "source" | "target";
+    /** The source's fence no longer holds when it is checked again (right before the copy opens, and before the cutover). */
+    holdsFails?: boolean | "cutover";
     /** `databases.rename` fails (the step that sets the source aside). */
     renameFails?: boolean;
     /** Moving a never-deployed database to another server clears its port and THEN fails (the window between the two writes of the real one). */
@@ -75,7 +83,7 @@ interface Opts {
 }
 
 function make(o: Opts = {}) {
-  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], provisionedPort: new Map(), audits: [] };
+  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], provisionedPort: new Map(), portsAt: [], audits: [] };
   const kind = o.items ?? "linked";
   w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [], image: o.appImage });
   w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [], composeFile: o.a2Compose });
@@ -143,14 +151,26 @@ function make(o: Opts = {}) {
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
     sendCommand: jest.fn(async (serverId: string, cmd: string) => {
+      if (cmd.includes("TUGRA_FENCE_HOLDS")) {
+        w.calls.push(`holds:${serverId}`);
+        const nth = w.calls.filter((c) => c === "holds:s1").length;
+        if (serverId === "s1" && (o.extras?.holdsFails === true || (o.extras?.holdsFails === "cutover" && nth >= 2))) return { exitCode: 9, output: `TUGRA_FENCE_SOCKET 40 ${CANARY}` };
+        return { exitCode: 0, output: "TUGRA_FENCE_HOLDS\n" };
+      }
       if (cmd.includes("tugra-move-fence")) {
         const un = cmd.includes("TUGRA_UNFENCED");
         w.calls.push(`${un ? "unfence" : "fence"}:${serverId}`);
+        if (un && serverId === "s2" && w.writableAtOpen === undefined) w.writableAtOpen = parsePlan(w.move.plan).dbs.d1?.targetWritable === true;
         if (!un && ((o.extras?.fenceFails === "source" && serverId === "s1") || (o.extras?.fenceFails === "target" && serverId === "s2"))) return { exitCode: 6, output: `TUGRA_FENCE_BUSY 2 ${CANARY}` };
         return { exitCode: 0, output: un ? "TUGRA_UNFENCED\n" : "TUGRA_FENCED\n" };
       }
       if (cmd.includes("TUGRA_MAIN_SIZE")) return { exitCode: 0, output: "TUGRA_MAIN_SIZE 1000" };
       if (cmd.includes("TUGRA_XFER_BYTES")) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${o.extras?.slow?.bytes.shift() ?? 0}` };
+      if (cmd.includes("TUGRA_RD ")) {
+        const names = o.extras?.roles?.(serverId) ?? [];
+        const digest = (role: string, what: string): string => (serverId === "s2" && o.extras?.roleDiffers?.[role] === what ? "b" : "a").repeat(32);
+        return { exitCode: 0, output: `${names.map((r) => `TUGRA_RD ${hexOf(r)} ${digest(r, "attributes")} ${digest(r, "memberships")} ${digest(r, "password")} ${digest(r, "settings")}`).join("\n")}\nTUGRA_RDS ${names.length}\n` };
+      }
       if (cmd.includes("TUGRA_ROLE ")) {
         const names = o.extras?.roles?.(serverId) ?? [];
         return { exitCode: 0, output: `${names.map((r) => `TUGRA_ROLE ${hexOf(r)}`).join("\n")}\nTUGRA_ROLES ${names.length}\n` };
@@ -207,7 +227,7 @@ function make(o: Opts = {}) {
     }),
     // moving a database to another server clears its published port, as the real one does
     moveToServer: jest.fn(async (_u: string, id: string, server: string) => { w.calls.push(`db.moveToServer:${id}:${server}`); w.dbs.get(id)!.serverId = server; w.dbs.get(id)!.hostPort = null; if (o.extras?.moveFailsAfterClearing && server === "s2") throw new Error("the hub failed after the row moved"); }),
-    provision: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.provision:${id}`); w.provisionedPort.set(id, w.dbs.get(id)!.hostPort); const s = o.failProvision ? "FAILED" : "RUNNING"; w.dbs.get(id)!.status = s; return { status: s }; }),
+    provision: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.provision:${id}`); w.provisionedPort.set(id, w.dbs.get(id)!.hostPort); w.portsAt.push([id, w.dbs.get(id)!.hostPort]); const s = o.failProvision ? "FAILED" : "RUNNING"; w.dbs.get(id)!.status = s; return { status: s }; }),
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.stop:${id}`); w.dbs.get(id)!.status = "STOPPED"; }),
     rename: jest.fn(async (_u: string, id: string, name: string) => { w.calls.push(`db.rename:${id}`); if (o.extras?.renameFails && name.includes("before move")) throw new Error("rename failed"); w.dbs.get(id)!.name = name; }),
     remove: jest.fn(async (_u: string, id: string) => { w.calls.push(`db.remove:${id}`); w.dbs.delete(id); }),
@@ -263,7 +283,7 @@ function make(o: Opts = {}) {
       Object.assign(w.dbs.get(id)!, { pitrEnabled: true, pitrEnabledAt: new Date() });
     }),
   };
-  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }), destinationSpecById: async () => ({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null }, encryption: { enabled: false, key: "" } }) } as never) : undefined;
+  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }), destinationSpecById: async () => ({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null }, encryption: { enabled: false, key: "" } }) } as never, databases as never) : undefined;
   const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
   svc.pollMs = 0;
   if (dbx) {
@@ -1110,17 +1130,39 @@ describe("ProjectMoveRunnerService: the cluster's roles travel with the copy", (
     expect(planOf(w).report?.roles).toEqual([{ itemRef: "d1", name: "main", state: "applied", missing: [], errors: 0 }]);
   });
 
-  it("a role the copy does not have is named and the state is partial (the data is there: the move goes on)", async () => {
+  it("a role the copy does not have stops the move BEFORE any app moves, and names it (an application login that lacks what it had would fail after the cutover)", async () => {
     const { svc, w } = make({ dbBackups: pg, extras: { roles: (s) => (s === "s2" ? ["tugra", "reader"] : ["tugra", "app_user", "reader"]) } });
     await svc.run("pm1");
-    expect(w.move.phase).toBe("COMPLETED");
-    expect(planOf(w).report?.roles?.[0]).toMatchObject({ state: "partial", missing: ["app_user"] });
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_consistency_failed");
+    expect(planOf(w).failureInfo?.detail).toContain("app_user");
+    expect(w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
   });
 
-  it("statements that failed are counted and make it partial", async () => {
+  it("a role that is there with other attributes, memberships, password or settings stops the move too, and says which", async () => {
+    for (const what of ["attributes", "memberships", "password", "settings"] as const) {
+      const { svc, w } = make({ dbBackups: pg, extras: { roles: both, roleDiffers: { app_user: what } } });
+      await svc.run("pm1");
+      expect(w.move.phase).toBe("ROLLED_BACK");
+      expect(w.move.failureReason).toBe("db_consistency_failed");
+      expect(planOf(w).failureInfo?.detail).toContain(`app_user: ${what}`);
+      expect(w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
+    }
+  });
+
+  it("roles that were never replayed (the backup holds no globals) are not 'applied': the move stops instead of passing on the names alone", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { roles: both, globals: { exitCode: 0, output: "TUGRA_GLOBALS none" } } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_consistency_failed");
+    expect(planOf(w).failureInfo?.detail).toContain("did not arrive");
+  });
+
+  it("statements that failed while every role still arrived intact are counted but do not stop the move", async () => {
     const { svc, w } = make({ dbBackups: pg, extras: { roles: both, globals: { exitCode: 0, output: "TUGRA_GLOBALS errors=2" } } });
     await svc.run("pm1");
-    expect(planOf(w).report?.roles?.[0]).toMatchObject({ state: "partial", errors: 2 });
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report?.roles?.[0]).toMatchObject({ state: "applied", errors: 2 });
   });
 
   it("a cluster with no role besides the login has nothing to carry or say", async () => {
@@ -1368,5 +1410,121 @@ describe("ProjectMoveRunnerService: a never-deployed database keeps its server a
     await svc.run("pm1");
     expect(databases.moveToServer).not.toHaveBeenCalledWith("u1", "d1", "s2");
     expect(w.dbs.get("d1")).toMatchObject({ serverId: "s2", hostPort: 20002 });
+  });
+});
+
+describe("ProjectMoveRunnerService: a copy is never opened before it is fenced and proven, and never discarded once it may hold commits", () => {
+  const pg = { engine: "POSTGRES" };
+  const withPort = { dbs: { d1: { stage: "pending" as const, configOnly: false, oldName: "main", hostPort: 5432, hostPortSrc: 5432 } } };
+
+  it("the copy starts without a published port; the port is written, with the container recreated, after the comparison and while the fence still holds, then the fence is lifted", async () => {
+    const { svc, w } = make({ dbBackups: { ...pg, hostPort: 5432 }, plan: withPort, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.portsAt.filter(([id]) => id === "d1copy").map(([, p]) => p)).toEqual([null, 5432]);
+    expect(inOrder(w, "db.provision:d1copy", "fence:s2", "fence:s1", "restore:d1->d1copy", "inspect:s1", "holds:s1", "db.provision:d1copy", "unfence:s2")).toBe(true);
+  });
+
+  it("the copy is recorded as writable BEFORE its fence is lifted (a crash right after the lifting still finds it)", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: {} });
+    await svc.run("pm1");
+    expect(w.writableAtOpen).toBe(true);
+  });
+
+  it("the source's fence is checked live right before the copy opens: one that no longer holds ends the move with the copy never opened, and nothing to carry back", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { holdsFails: true } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(planOf(w).failureInfo?.detail).toContain("no longer holds");
+    expect(JSON.stringify(planOf(w))).not.toContain(CANARY);
+    expect(w.writableAtOpen).toBeUndefined();
+    expect(planOf(w).dbs.d1.targetWritable).toBeUndefined();
+    expect(w.calls).not.toContain("restore:d1copy->d1");
+    expect(w.calls).toContain("unfence:s1");
+  });
+
+  it("and again before the cutover: a source that is no longer fenced is not set aside (the move ends FAILED, the source stays as it is)", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { holdsFails: "cutover" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("FAILED");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls).not.toContain("db.stop:d1");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+  });
+
+  it("a rollback after the copy was opened carries its data back first: the copy is fenced again, backed up and restored over the source, then the source is released, the apps start and the copy goes", async () => {
+    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(planOf(w).dbs.d1.targetWritable).toBe(true);
+    expect(inOrder(w, "unfence:s2", "fence:s2", "backup:d1copy", "restore:d1copy->d1", "unfence:s1", "app.start:a1", "db.remove:d1copy")).toBe(true);
+  });
+
+  it("the source runs again with its fence lifted BEFORE any frozen app starts (an app started against a fenced database fails at its first connection)", async () => {
+    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
+    await svc.run("pm1");
+    const first = w.calls.indexOf("app.start:a1");
+    expect(first).toBeGreaterThan(w.calls.lastIndexOf("unfence:s1") - 1);
+    expect(w.calls.indexOf("unfence:s1")).toBeLessThan(first);
+  });
+
+  it("a rollback that cannot carry the copy's data back ends FAILED (rollback_incomplete) with the copy KEPT and the apps still frozen", async () => {
+    const t = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
+    t.backups.restoreTo.mockImplementation(async (_u: string, src: string, _b: string, tgt: string) => {
+      t.w.calls.push(`restore:${src}->${tgt}`);
+      if (src === "d1copy") throw new Error("the source refused it");
+      t.w.restores.push({ databaseId: tgt, status: "SUCCESS" });
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    expect(t.w.move.failureReason).toBe("rollback_incomplete");
+    expect(t.w.calls).not.toContain("db.remove:d1copy");
+    expect(t.w.calls).not.toContain("app.start:a1");
+    expect(t.w.calls).not.toContain("unfence:s1");
+  });
+
+  it("a rollback of a move whose copy was never opened carries nothing back", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { consistency: () => new DbMoveFailure("db_consistency_failed", "public.orders rows 120 vs 119") } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.calls).not.toContain("restore:d1copy->d1");
+    expect(w.calls.filter((c) => c === "fence:s2")).toHaveLength(1);
+  });
+
+  it("the owner's undo carries the copy back when the copy was opened even if no app was linked to it (a client of its published port may have committed)", async () => {
+    const t = make({
+      dbBackups: pg,
+      extras: {},
+      plan: {
+        ownerRollback: true,
+        frozen: [],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, fence: { source: "on", target: "off" }, post: {} } },
+        apps: { a1: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+    });
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "POSTGRES" });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect(inOrder(t.w, "fence:s2", "backup:d1copy", "restore:d1copy->d1", "unfence:s1", "db.remove:d1copy")).toBe(true);
+  });
+
+  it("an undo of a copy that was never opened and has no linked app carries nothing back", async () => {
+    const t = make({
+      dbBackups: pg,
+      extras: {},
+      plan: {
+        ownerRollback: true,
+        frozen: [],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { source: "on", target: "on" }, post: {} } },
+        apps: { a1: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+    });
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "POSTGRES" });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect(t.w.calls).not.toContain("restore:d1copy->d1");
   });
 });

@@ -32,6 +32,11 @@ export interface StoredDb {
    * crash in between still tells both rollbacks to lift it; `on` once it holds; `off` once it is lifted.
    */
   fence?: { source?: "pending" | "on" | "off"; target?: "pending" | "on" | "off" };
+  /**
+   * The copy was opened to its clients (or is about to be: this is recorded BEFORE its fence is lifted and its port published). From then on
+   * it may hold commits the source does not, so neither rollback may discard it without a fenced reverse sync (see DbMoveService.reverseSync).
+   */
+  targetWritable?: boolean;
   /** The source's backup, drill and base-backup settings as they were before the move touched them: both rollbacks put them back. */
   jobs?: SourceJobs;
   /** How far the dump or restore this database is waiting on has come (bytes that moved); cleared when the step is done. */
@@ -65,10 +70,14 @@ export interface DbPost {
   pitr?: DbPostPitr;
   /** What became of the source's jobs at the handover (see db-move-jobs.ts): `moved` = the copy holds them and the source's are off. */
   jobsHandOver?: { moved: boolean; reasons: Array<"backup_not_set" | "verify_not_set" | "base_not_set"> };
+  /** The copy's published port was written and its container recreated with it (while still fenced). */
+  portPublished?: boolean;
+  /** A rollback carried the copy's data back to the source under a fence (never repeated); the backup it used. */
+  reversed?: boolean;
   /** A rollback put the source's jobs and fence back (never repeated). */
   sourceReleased?: boolean;
   /** The roles were applied to the copy BEFORE its data (what the source has besides the login, and how many statements failed). */
-  rolesApplied?: { extra: string[]; errors: number };
+  rolesApplied?: { extra: string[]; errors: number; /** The stored globals were replayed on the copy (a backup without them is not a replay). */ replayed?: boolean };
   rolesAppliedDone?: boolean;
   /** The roles step ran (also when there was nothing to report). */
   rolesDone?: boolean;

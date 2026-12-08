@@ -226,8 +226,8 @@ export class ProjectMoveRunnerService {
           const cur = await this.prisma.database.findUnique({ where: { id: copyId }, select: { status: true, image: true } });
           if (cur?.status === "NEW") {
             await this.databases.moveToServer(row.actorId, copyId, row.targetServerId);
-            // the copy publishes the source's host port, or the one the owner chose, or none: never decided here silently
-            if (this.dbx) await this.dbx.applyPort(dbCtx(it, st), st);
+            // the copy starts WITHOUT a published port: it is written, with the container recreated, only once the data on it is verified and
+            // while the fence still refuses everybody (DbMoveService.afterRestore), so no client reaches the port before the fence exists
             // the copy runs the image of the source, never a re-resolved tag: a local one has to be on the target first
             await carryImages(localImageRefsIn(cur.image));
             const view = await this.databases.provision(row.actorId, copyId);
@@ -440,6 +440,8 @@ export class ProjectMoveRunnerService {
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly || st.stage !== "restored") continue;
+      // the source is about to be set aside: it must STILL refuse every writer right now (a commit after the last comparison would be lost with it)
+      if (this.dbx && st.targetDbId) await this.dbStep(it, plan, save, () => this.dbx!.holdsFence("source", dbCtx(it, st), st));
       // the apps are on the target: the copy's recovery is anchored by a fresh base backup (the schedule it carries over is next)
       if (this.dbx && st.targetDbId) {
         await this.dbx.afterApps(dbCtx(it, st), st);
@@ -645,24 +647,42 @@ export class ProjectMoveRunnerService {
       }
       if (st.links.length === 0 && st.hadDbNetwork) await this.prisma.application.update({ where: { id: appId }, data: { dbNetwork: true } });
     }
-    for (const appId of plan.frozen) {
-      const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true } });
-      if (app && app.status !== "RUNNING") await this.apps.start(row.actorId, appId);
-    }
+    // The databases come first: the source runs again, a copy that may hold commits the source does not is carried back under a fence, the source's
+    // fence is lifted (and the access proven) and its jobs are put back, BEFORE any app starts: an app started against a fenced database fails at
+    // its first connection, and a rollback that fails here stops with the apps still frozen, never half-started.
+    const runIt = async (id: string): Promise<void> => {
+      const cur = await this.prisma.database.findUnique({ where: { id }, select: { status: true } });
+      if (cur?.status === "RUNNING") return;
+      const v = await this.databases.provision(row.actorId, id);
+      if (v.status !== "RUNNING") throw new StepError("rollback_incomplete");
+    };
     for (const [sourceId, st] of Object.entries(plan.dbs)) {
       if (!st.targetDbId) continue;
       if (st.configOnly) {
         await this.databases.moveToServer(row.actorId, sourceId, row.sourceServerId).catch(() => undefined);
         await this.dbx?.restorePort(sourceId, st).catch(() => undefined); // moving it cleared its published port
       } else {
-        // The source database was stopped early so its extra volumes could be copied: it runs again before the copy goes.
+        // The source database was stopped early so its extra volumes could be copied: it runs again before anything else.
         if (st.sourceStopped && !st.setAside) await this.databases.provision(row.actorId, sourceId);
-        // the source is given back: the fence is lifted and its backup jobs are put back as they were (proven by reading them), before anything is removed
-        if (this.dbx) await this.dbx.releaseSource(this.ctxFor(row, sourceId, st), st, () => this.savePlan(row, plan));
-        // The copy is ours (we created it) and the source's data was never touched: remove the copy.
-        const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
-        if (exists) await this.databases.remove(row.actorId, st.targetDbId, { keepVolume: false });
+        if (this.dbx) {
+          const ctx = this.ctxFor(row, sourceId, st);
+          const save = () => this.savePlan(row, plan);
+          // the copy was opened to its clients: its data goes back first (the copy is fenced again, the source still is)
+          await this.dbx.reverseSync(ctx, st, save, runIt);
+          // the source is given back: the fence is lifted (proven by a live connection) and its backup jobs are put back as they were
+          await this.dbx.releaseSource(ctx, st, save);
+        }
       }
+    }
+    for (const appId of plan.frozen) {
+      const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true } });
+      if (app && app.status !== "RUNNING") await this.apps.start(row.actorId, appId);
+    }
+    for (const [, st] of Object.entries(plan.dbs)) {
+      if (!st.targetDbId || st.configOnly) continue;
+      // The copy is ours (we created it) and everything it held is back on the source: remove it.
+      const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
+      if (exists) await this.databases.remove(row.actorId, st.targetDbId, { keepVolume: false });
     }
     await this.audit.log({ actor: row.actorId, action: "project.move.rolled_back", target: row.projectId, meta: { moveId: row.id } });
   }
@@ -694,7 +714,8 @@ export class ProjectMoveRunnerService {
     };
     const copyIds = new Set(Object.values(plan.dbs).map((d) => d.targetDbId).filter((x): x is string => !!x));
     const touched = Object.entries(plan.apps).filter(([, a]) => a.stage !== "pending");
-    const wroteToCopy = (sourceId: string): boolean => touched.some(([, a]) => (a.stage === "relinked" || a.stage === "redeployed") && a.links.some((l) => l.databaseId === sourceId));
+    // an app wrote to the copy, or the copy was opened to its clients at all (a client of its published port may have committed): its data goes back
+    const wroteToCopy = (sourceId: string): boolean => plan.dbs[sourceId]?.targetWritable === true || touched.some(([, a]) => (a.stage === "relinked" || a.stage === "redeployed") && a.links.some((l) => l.databaseId === sourceId));
 
     try {
       // 1. + 2. stop the apps and take their links to copies off
@@ -727,13 +748,18 @@ export class ProjectMoveRunnerService {
         };
         if (d.stage === "pending") {
           if (wroteToCopy(sourceId)) {
-            await mustRun(sourceId);
-            await mustRun(st.targetDbId);
-            const b = await this.backups.backupNow(actor, st.targetDbId);
-            if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
-            d.backupId = b.id;
-            await save();
-            await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId);
+            if (this.dbx) {
+              // the copy is fenced again (proven live) before it is backed up, so nothing commits to it while its data goes back
+              await this.dbx.reverseSync(this.ctxFor(row, sourceId, st), st, async () => void (await save()), mustRun, true);
+            } else {
+              await mustRun(sourceId);
+              await mustRun(st.targetDbId);
+              const b = await this.backups.backupNow(actor, st.targetDbId);
+              if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
+              d.backupId = b.id;
+              await save();
+              await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId);
+            }
           }
           d.stage = "synced";
           await save();

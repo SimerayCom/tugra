@@ -9,9 +9,18 @@ const stored = (o: Partial<StoredDb> = {}): StoredDb => ({ stage: "provisioned",
 function make(o: { rows?: Record<string, Record<string, unknown> | null>; fence?: (serverId: string, cmd: string) => { exitCode: number; output: string } } = {}) {
   const rows: Record<string, Record<string, unknown> | null> = o.rows ?? { d1: { ...SRC_ROW }, d1copy: { ...SRC_ROW, id: "d1copy" } };
   const calls: string[] = [];
-  const prisma = { database: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (rows[where.id] ? { ...rows[where.id] } : null)) } };
+  const prisma = {
+    database: {
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (rows[where.id] ? { ...rows[where.id] } : null)),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => void Object.assign(rows[where.id]!, data)),
+    },
+  };
   const agentWs = {
     sendCommand: jest.fn(async (serverId: string, cmd: string) => {
+      if (cmd.includes("TUGRA_FENCE_HOLDS")) {
+        calls.push(`holds:${serverId}`);
+        return o.fence?.(serverId, cmd) ?? { exitCode: 0, output: "TUGRA_FENCE_HOLDS\n" };
+      }
       if (cmd.includes("tugra-move-fence")) {
         const unfence = cmd.includes("TUGRA_UNFENCED");
         calls.push(`${unfence ? "unfence" : "fence"}:${serverId}`);
@@ -27,12 +36,15 @@ function make(o: { rows?: Record<string, Record<string, unknown> | null>; fence?
     }),
     setVerifySchedule: jest.fn(async () => undefined),
     setBaseBackupSchedule: jest.fn(async () => undefined),
+    backupNow: jest.fn(async (_u: string, id: string) => { calls.push(`backup:${id}`); return { id: "b9", status: "SUCCESS" }; }),
+    restoreTo: jest.fn(async (_u: string, a: string, _b: string, c: string) => { calls.push(`restore:${a}->${c}`); }),
   };
   const runner = { toSpec: (r: { id: string }) => ({ id: r.id, engine: "POSTGRES", image: "x", port: 5432, credentials: { username: "tugra", password: "pw-secret", database: "app" } }) };
   const audit = { log: jest.fn(async () => undefined) };
-  const svc = new DbMoveService(prisma as never, audit as never, agentWs as never, {} as never, backups as never, runner as never);
+  const databases = { provision: jest.fn(async (_u: string, id: string) => { calls.push(`provision:${id}`); return { status: "RUNNING" }; }) };
+  const svc = new DbMoveService(prisma as never, audit as never, agentWs as never, {} as never, backups as never, runner as never, databases as never);
   const saves: string[] = [];
-  return { svc, rows, calls, saves, backups, prisma, save: (st: StoredDb) => async () => void saves.push(JSON.stringify(st.fence ?? null)) };
+  return { svc, rows, calls, saves, backups, prisma, databases, save: (st: StoredDb) => async () => void saves.push(JSON.stringify(st.fence ?? null)) };
 }
 
 describe("DbMoveService: the write fence", () => {
@@ -65,7 +77,7 @@ describe("DbMoveService: the write fence", () => {
     const err = await t.svc.fenceSource(ctx, st, t.save(st)).catch((e) => e);
     expect(err).toBeInstanceOf(DbMoveFailure);
     expect(err).toMatchObject({ code: "db_fence_failed" });
-    expect(err.detail).toContain("TUGRA_FENCE_BUSY 2");
+    expect(err.detail).toContain("2 network session(s) could not be ended");
     expect(err.detail).not.toContain("pw-secret");
     expect(st.fence).toEqual({ source: "pending" });
   });
@@ -81,7 +93,7 @@ describe("DbMoveService: the write fence", () => {
     await t.svc.fenceSource(ctx, st, t.save(st));
     await t.svc.fenceTarget(ctx, st, t.save(st));
     await t.svc.afterRestore(ctx, st, t.save(st));
-    expect(t.calls).toEqual(["fence:s1", "fence:s2", "unfence:s2"]);
+    expect(t.calls).toEqual(["fence:s1", "fence:s2", "holds:s1", "unfence:s2"]);
     expect(st.fence).toEqual({ source: "on", target: "off" });
   });
 });
@@ -134,5 +146,102 @@ describe("DbMoveService.verifyRestore: nothing missing can pass", () => {
     await expect(t.svc.verifyRestore(ctx, stored())).rejects.toMatchObject({ code: "db_consistency_failed", detail: expect.stringContaining("disappeared") });
     const u = make({ rows: { d1: null, d1copy: { ...SRC_ROW } } });
     await expect(u.svc.verifyRestore(ctx, stored())).rejects.toMatchObject({ code: "db_consistency_failed" });
+  });
+});
+
+describe("DbMoveService.afterRestore: the order in which a copy is opened", () => {
+  it("the source's fence is proven live first; the copy is recorded writable and SAVED before its port is published and its fence lifted", async () => {
+    const t = make();
+    const st = stored({ hostPort: 5432, fence: { source: "on", target: "on" } });
+    const seen: Array<boolean | undefined> = [];
+    await t.svc.afterRestore(ctx, st, async () => void seen.push(st.targetWritable));
+    // the first save that carries the writable state comes before the container is recreated with its port, and that before the unfence
+    expect(t.calls).toEqual(["holds:s1", "provision:d1copy", "unfence:s2"]);
+    expect(seen[0]).toBe(true);
+    expect(st.targetWritable).toBe(true);
+    expect(st.post?.portPublished).toBe(true);
+    expect(t.rows.d1copy!.hostPort).toBe(5432);
+  });
+
+  it("records it BEFORE the unfence script runs (what a crash right after the lifting finds)", async () => {
+    let writableWhenLifted: boolean | undefined;
+    const st = stored({ fence: { source: "on", target: "on" } });
+    const t = make({ fence: (_s, cmd) => { if (cmd.includes("TUGRA_UNFENCED")) writableWhenLifted = st.targetWritable; return { exitCode: 0, output: cmd.includes("TUGRA_UNFENCED") ? "TUGRA_UNFENCED\n" : "TUGRA_FENCE_HOLDS\n" }; } });
+    const persisted: boolean[] = [];
+    await t.svc.afterRestore(ctx, st, async () => void persisted.push(st.targetWritable === true));
+    expect(writableWhenLifted).toBe(true);
+    expect(persisted[0]).toBe(true);
+  });
+
+  it("a source whose fence no longer holds stops it all: the copy is never recorded writable, never published, never opened", async () => {
+    const t = make({ fence: (_s, cmd) => (cmd.includes("TUGRA_FENCE_HOLDS") ? { exitCode: 9, output: "TUGRA_FENCE_SOCKET 3" } : { exitCode: 0, output: "TUGRA_FENCED\n" }) });
+    const st = stored({ hostPort: 5432, fence: { source: "on", target: "on" } });
+    await expect(t.svc.afterRestore(ctx, st, t.save(st))).rejects.toMatchObject({ code: "db_fence_failed", detail: expect.stringContaining("3 other session(s) keep using the database's local socket") });
+    expect(st.targetWritable).toBeUndefined();
+    expect(t.calls).toEqual(["holds:s1"]);
+  });
+
+  it("a source that was stopped for its extra volumes is not asked (nothing runs there to write)", async () => {
+    const t = make();
+    const st = stored({ sourceStopped: true, fence: { source: "on", target: "on" } });
+    await t.svc.afterRestore(ctx, st, t.save(st));
+    expect(t.calls).toEqual(["unfence:s2"]);
+  });
+
+  it("a copy that publishes no port is opened without being recreated; one that is resumed does not publish twice", async () => {
+    const a = make();
+    const sa = stored({ fence: { source: "on", target: "on" } });
+    await a.svc.afterRestore(ctx, sa, a.save(sa));
+    expect(a.calls).toEqual(["holds:s1", "unfence:s2"]);
+    const b = make();
+    const sb = stored({ hostPort: 5432, fence: { source: "on", target: "on" }, post: { portPublished: true } });
+    await b.svc.afterRestore(ctx, sb, b.save(sb));
+    expect(b.calls).toEqual(["holds:s1", "unfence:s2"]);
+  });
+
+  it("a copy that does not come back up with its port ends the step (still fenced)", async () => {
+    const t = make();
+    t.databases.provision.mockImplementation(async () => ({ status: "FAILED" }));
+    const st = stored({ hostPort: 5432, fence: { source: "on", target: "on" } });
+    await expect(t.svc.afterRestore(ctx, st, t.save(st))).rejects.toMatchObject({ code: "db_copy_failed" });
+    expect(t.calls).not.toContain("unfence:s2");
+  });
+});
+
+describe("DbMoveService.reverseSync: a copy that may hold commits is carried back before it is discarded", () => {
+  const sync = (t: ReturnType<typeof make>, st: StoredDb, force = false) => t.svc.reverseSync(ctx, st, t.save(st), async (id) => void t.calls.push(`run:${id}`), force);
+
+  it("fences the copy again, backs it up and restores it over the source, once", async () => {
+    const t = make();
+    const st = stored({ targetWritable: true, fence: { source: "on", target: "off" } });
+    expect(await sync(t, st)).toBe(true);
+    expect(t.calls).toEqual(["run:d1", "run:d1copy", "fence:s2", "backup:d1copy", "restore:d1copy->d1"]);
+    expect(st.post?.reversed).toBe(true);
+    expect(await sync(t, st)).toBe(false);
+    expect(t.calls).toHaveLength(5);
+  });
+
+  it("a copy that was never opened has nothing to carry back, unless the caller knows an app wrote to it", async () => {
+    const t = make();
+    const st = stored({ fence: { source: "on", target: "on" } });
+    expect(await sync(t, st)).toBe(false);
+    expect(t.calls).toEqual([]);
+    expect(await sync(t, st, true)).toBe(true);
+  });
+
+  it("a backup that fails, a restore that fails and a fence that does not hold each end it as rollback_incomplete, with nothing marked done", async () => {
+    const mk = () => stored({ targetWritable: true, fence: { source: "on", target: "off" } });
+    const a = make();
+    a.backups.backupNow.mockImplementation(async () => ({ id: "b9", status: "FAILED" }));
+    const sa = mk();
+    await expect(sync(a, sa)).rejects.toMatchObject({ code: "rollback_incomplete" });
+    const b = make();
+    b.backups.restoreTo.mockImplementation(async () => { throw new Error("no"); });
+    const sb = mk();
+    await expect(sync(b, sb)).rejects.toMatchObject({ code: "rollback_incomplete" });
+    const c = make({ fence: (_s, cmd) => (cmd.includes("TUGRA_UNFENCED") ? { exitCode: 0, output: "TUGRA_UNFENCED\n" } : { exitCode: 6, output: "TUGRA_FENCE_BUSY 1" }) });
+    const sc = mk();
+    await expect(sync(c, sc)).rejects.toMatchObject({ code: "rollback_incomplete" });
+    for (const x of [sa, sb, sc]) expect(x.post?.reversed).toBeUndefined();
   });
 });
