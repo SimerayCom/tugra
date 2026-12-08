@@ -4,7 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
-import { buildGuardSteps, buildMeasureSteps } from "./build-cap";
+import { buildFailedTail, buildGuardSteps, buildMeasureSteps } from "./build-cap";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
@@ -1271,7 +1271,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       const inlineWrite = ip ? [`rm -f ${shq(ip)}`, `( umask 077; printf %s ${shq(b64(app.inlineDockerfile as string))} | base64 -d > ${shq(ip)} )`] : [];
       const argWrite = ap ? dockerfileArgSteps(srcDf, ap, argKeys) : [];
       const tidy = [ip, ap].filter((x): x is string => !!x).map((x) => shq(x)).join(" ");
-      const inlineFail = tidy ? ` || { rc=$?; rm -f ${tidy}; exit $rc; }` : "";
+      const inlineFail = buildFailedTail(tidy ? `rm -f ${tidy}` : "");
       steps.push(
         ...secretSteps,
         ...injNote,
@@ -1296,7 +1296,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
-        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}`,
+        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}${buildFailedTail()}`,
         ...buildMeasureSteps(version, tag),
       );
     } else if (app.buildType === "RAILPACK") {

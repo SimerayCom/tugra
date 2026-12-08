@@ -2000,6 +2000,7 @@ model Deployment {
   phase          String? // "CLAIMED" (pre-dispatch) | "PREPARING" (swarm only: build/inspect running, nothing live touched yet — a hub restart safely re-queues it) | "DISPATCHED" (main deploy command on the agent) | "RECOVERING" (owner lost; adopt on reconnect)
   buildPeakBytes Float?  // peak memory of this deploy's image build (its own cgroup's memory.peak); sizes the next build of the app
   imageBytes     Float?  // size of the image this deploy built; sizes the disk the next build needs
+  failureReason  String? // machine-readable why a FAILED deploy failed (deploy/build-cap.ts FAILURE_REASONS, e.g. "build_oom"); null = not known
   waitReason     Json? // QUEUED only: why it waits for a build (build-slots.ts BuildWait: ram | cap | unknown, needBytes, freeBytes); null once claimed
   agentReqId     String? // reqId of the durable main deploy command (= what the agent journaled); set only for cmd_journal_v1 agents
   agentServerId  String? // server the command was sent to (adoption is gated on THAT agent reconnecting)

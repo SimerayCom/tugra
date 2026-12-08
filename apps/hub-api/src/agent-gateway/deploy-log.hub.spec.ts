@@ -106,4 +106,16 @@ describe("DeployLogHub", () => {
     hub.push("a", "echo TUGRA_BUILD_PEAK=5\n");
     expect(hub.marks("a").buildPeakBytes).toBeNull();
   });
+
+  it("reads the out-of-memory reason from the live stream (a known reason, on its own line, the last one wins)", () => {
+    const hub = new DeployLogHub();
+    hub.begin("a");
+    hub.push("a", "x".repeat(70 * 1024) + "\n");
+    hub.push("a", "TUGRA: the build ran out of memory (limit 1 MiB, peak 1 MiB)\nTUGRA_FAIL");
+    hub.push("a", "URE=build_oom\r\n");
+    expect(hub.marks("a").failureReason).toBe("build_oom");
+    hub.begin("b");
+    hub.push("b", "TUGRA_FAILURE=unknown_thing\necho TUGRA_FAILURE=build_oom\n");
+    expect(hub.marks("b").failureReason ?? null).toBeNull();
+  });
 });

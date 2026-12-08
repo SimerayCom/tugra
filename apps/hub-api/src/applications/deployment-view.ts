@@ -112,6 +112,7 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued
     buildPeakBytes: d.buildPeakBytes ?? null,
     imageBytes: d.imageBytes ?? null,
+    failureReason: d.failureReason ?? null,
     waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
   };
   if (opts.slim) row.logs = null;
@@ -160,6 +161,8 @@ export const DeploymentRowSchema = z.object({
   buildPeakBytes: z.number().nullable(),
   /** Size of the image this deploy built, bytes (null = not measured). */
   imageBytes: z.number().nullable(),
+  /** Machine-readable why a FAILED deploy failed (`build_oom`: the build was killed for memory); null = not known. */
+  failureReason: z.string().nullable(),
   /** QUEUED only: why the build waits (`ram` not enough free memory, `cap` the server's limit, `unknown` no fresh memory reading). */
   waitReason: z
     .object({ code: z.enum(["ram", "cap", "unknown"]), needBytes: z.number(), freeBytes: z.number().nullable(), running: z.number(), limit: z.number().nullable() })

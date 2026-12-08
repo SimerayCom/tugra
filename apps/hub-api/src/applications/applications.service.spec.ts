@@ -550,6 +550,64 @@ describe("ApplicationsService", () => {
     expect(appUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
   });
 
+  describe("a build the kernel killed for memory", () => {
+    const failedBuild = async (output: string, exitCode: number) => {
+      const depUpdate = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}) },
+        deployment: {
+          create: jest.fn().mockResolvedValue({ id: "d1" }),
+          update: depUpdate,
+          findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }),
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode, output }) } as unknown as AgentWsServer;
+      await make(prisma, access, agentWs).deploy("u1", "app1");
+      return (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
+    };
+
+    it("records failureReason build_oom on the failed deployment, and the log keeps the host's line", async () => {
+      const line = "TUGRA: the build ran out of memory (limit 2048 MiB, peak 2047 MiB); move the build to a build server or free memory";
+      const data = await failedBuild(`step 3/9\nKilled\n${line}\nTUGRA_FAILURE=build_oom\n`, 137);
+      expect(data).toMatchObject({ status: "FAILED", exitCode: 137, failureReason: "build_oom" });
+      expect(String(data.logs)).toContain(line);
+    });
+
+    it("records no reason for an ordinary build failure", async () => {
+      const data = await failedBuild("npm ERR! build failed\n", 1);
+      expect(data).toMatchObject({ status: "FAILED", exitCode: 1, failureReason: null });
+    });
+
+    it("a success never carries a reason, even if the output printed the marker", async () => {
+      const data = await failedBuild("TUGRA_FAILURE=build_oom\n", 0);
+      expect(data).toMatchObject({ status: "SUCCESS", failureReason: null });
+    });
+
+    it("reads the reason from the live stream when the agent's result lost the end of a long build's output", async () => {
+      const deployLogs = new DeployLogHub();
+      const depUpdate = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(app), update: jest.fn().mockResolvedValue({}) },
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(null) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const agentWs = {
+        sendCommand: jest.fn().mockImplementation(async (_s: string, _c: string, _k: string, _t: number, onChunk?: (c: string) => void) => {
+          onChunk?.("TUGRA: the build ran out of memory (limit 1 MiB, peak 1 MiB); move the build to a build server or free memory\nTUGRA_FAILURE=build_oom\n");
+          return { exitCode: 137, output: "only the head of the build" };
+        }),
+      } as unknown as AgentWsServer;
+      await make(prisma, access, agentWs, deployLogs).deploy("u1", "app1");
+      const data = (depUpdate.mock.calls[depUpdate.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
+      expect(data.failureReason).toBe("build_oom");
+      expect(String(data.logs)).toContain("the build ran out of memory");
+    });
+  });
+
   it("exit 4 (post-cutover soak auto-revert) → FAILED/AUTO_ROLLBACK, app RUNNING, deploy_rolled_back — WITHOUT a prev-success DB lookup", async () => {
     const soakApp = { ...app, domain: "app.example.com", deployStrategy: "ROLLING", rollbackOnFailure: true, postCutoverSoakSec: 30 };
     const depUpdate = jest.fn().mockResolvedValue({});

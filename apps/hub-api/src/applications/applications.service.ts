@@ -173,7 +173,7 @@ import { cpusetMax } from "./dto";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
-import { parseBuildPeak, parseImageBytes } from "../deploy/build-cap";
+import { parseBuildPeak, parseFailureReason, parseImageBytes, withFailureNote, type FailureReason } from "../deploy/build-cap";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { adoptCarriedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, parseBuiltImageId, tagForCarryScript } from "../app-moves/move-build-carry";
@@ -2190,6 +2190,15 @@ export class ApplicationsService {
     return line;
   }
 
+  /**
+   * Why a deploy failed, when its output says so (`TUGRA_FAILURE=`): from the live stream (the agent's own result keeps only the head of
+   * a long build's output), else from the output. null for a deploy that did not fail.
+   */
+  private failureOf(appId: string, ok: boolean, output: string): FailureReason | null {
+    if (ok) return null;
+    return this.deployLogs.marks?.(appId)?.failureReason ?? parseFailureReason(output);
+  }
+
   /** The build guard's measurements of this deploy as row data: from the live stream, else from the (head of the) output. */
   private buildMarksData(appId: string, output: string): { buildPeakBytes?: number; imageBytes?: number } {
     const live = this.deployLogs.marks?.(appId) ?? { buildPeakBytes: null, imageBytes: null };
@@ -2595,13 +2604,15 @@ export class ApplicationsService {
         const ok = sd.exitCode === 0;
         const rolledBack = sd.exitCode === 3; // Swarm's native --update-failure-action rollback restored the previous live spec
         const sc = app.source === "GIT" ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
+        const swarmFailure = this.failureOf(app.id, ok, sd.output);
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-            logs: sd.output.slice(0, 65536),
+            logs: withFailureNote(sd.output.slice(0, 65536), swarmFailure),
             exitCode: sd.exitCode,
+            failureReason: swarmFailure,
             imageTag: null, // no local retag on a swarm — the registry ref is the artifact
             registryImage: ok ? sd.registryRef : null,
             imageDigest: ok ? sd.digest : null,
@@ -2821,14 +2832,16 @@ export class ApplicationsService {
       // GIT (and git-compose) deploys echo the deployed commit right after the clone; gate on those so a
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = app.source === "GIT" || isGitCompose ? parseCommit(combinedOutput) : null;
+      const failure = this.failureOf(app.id, ok, combinedOutput);
       await this.prisma.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
           kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
           // Prepend the build-server phase output so the persisted record has the full log.
-          logs: combinedOutput.slice(0, 65536),
+          logs: withFailureNote(combinedOutput.slice(0, 65536), failure),
           exitCode: code,
+          failureReason: failure,
           // Compose stacks are multi-image → no single rollback tag; a rolled-back
           // deploy's image never went live → no rollback tag either.
           imageTag: ok && !isCompose ? runTag(app, dep.id) : null,
@@ -2927,11 +2940,13 @@ export class ApplicationsService {
         this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
         await this.audit.log({ actor, action: "app.deploy.cancel", target: app.id });
       } else {
+        const failure = this.failureOf(app.id, false, e instanceof Error ? e.message : "");
         await this.prisma.deployment.update({
           where: { id: dep.id },
           data: {
             status: "FAILED",
-            logs: e instanceof Error ? e.message : "failed",
+            logs: withFailureNote(e instanceof Error ? e.message : "failed", failure),
+            failureReason: failure,
             commitSha: cc?.sha ?? null,
             commitMessage: cc?.message ?? null,
             ...this.finishStamp(dep),
@@ -3003,13 +3018,15 @@ export class ApplicationsService {
     }
     const { ok, rolledBack } = decideDeployOutcome(result.exitCode, plan);
     const cc = plan.gitSourced ? parseCommit(output) : null;
+    const failure = this.failureOf(app.id, ok, output);
     const { count } = await this.prisma.deployment.updateMany({
       where: ownerGuard,
       data: {
         status: ok ? "SUCCESS" : "FAILED",
         kind: rolledBack ? "AUTO_ROLLBACK" : "DEPLOY",
-        logs: output,
+        logs: withFailureNote(output, failure),
         exitCode: result.exitCode,
+        failureReason: failure,
         imageTag: ok && !plan.isCompose ? plan.runTag : null,
         registryImage: ok ? plan.registryRef : null,
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,

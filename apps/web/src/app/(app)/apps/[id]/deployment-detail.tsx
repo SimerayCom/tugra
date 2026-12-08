@@ -144,6 +144,12 @@ export function DeploymentDetailView({
         )}
       </div>
 
+      {d.status === "FAILED" && d.failureReason === "build_oom" && (
+        <div role="alert" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: "var(--c-r)" }}>
+          {t("apps.depFail_build_oom")}
+        </div>
+      )}
+
       {d.note && (
         <div role="status" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: "var(--r1)", border: "1px solid var(--c-bd)", background: "var(--c-el)", fontSize: 12, color: d.note === "interrupted" ? "var(--c-r)" : d.note === "auto_rollback" ? "var(--c-am)" : "var(--c-tx2)" }}>
           {t(`apps.depNote_${d.note}`)}

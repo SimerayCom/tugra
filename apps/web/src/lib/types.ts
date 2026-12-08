@@ -2455,6 +2455,8 @@ export interface Deployment {
   waitReason?: BuildWait | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
+  /** Why a FAILED deploy failed, when the hub knows (`build_oom`: the build was killed for memory). */
+  failureReason?: string | null;
   /** Rollout state the deploy script reported (healthy | converged | rolled_back | rollback_failed | failed), hub-parsed. */
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */

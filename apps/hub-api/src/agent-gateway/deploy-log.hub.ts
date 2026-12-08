@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
+import { FAILURE_REASONS, type FailureReason } from "../deploy/build-cap";
 
 /** A live build-log event for a deployment. */
 export type DeployLogEvent =
@@ -33,9 +34,12 @@ interface DeployStream {
 export interface DeployBuildMarks {
   buildPeakBytes: number | null;
   imageBytes: number | null;
+  /** Why the build failed, when the host said so (`TUGRA_FAILURE=<reason>`, a known reason only). */
+  failureReason?: FailureReason | null;
 }
 
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
+const FAILURE_RE = /^TUGRA_FAILURE=([a-z_]{1,32})\s*$/;
 const TAIL_MAX = 256;
 
 /**
@@ -74,7 +78,13 @@ export class DeployLogHub {
     const rest = lines.pop() ?? "";
     s.tail = rest.length > TAIL_MAX ? "" : rest; // a marker line is short; anything longer is build output
     for (const line of lines) {
-      const m = MARK_RE.exec(line.replace(/\r$/, ""));
+      const clean = line.replace(/\r$/, "");
+      const f = FAILURE_RE.exec(clean);
+      if (f) {
+        if ((FAILURE_REASONS as readonly string[]).includes(f[1])) s.marks.failureReason = f[1] as FailureReason;
+        continue;
+      }
+      const m = MARK_RE.exec(clean);
       if (!m) continue;
       const n = Number(m[2]);
       if (!Number.isSafeInteger(n) || n <= 0) continue;

@@ -18,6 +18,10 @@ import { onHostNamespaces } from "../common/host-exec";
  * BuildKit puts the steps at `/sys/fs/cgroup/<parent>/buildkit` literally. A dash-free name gives both the same directory (checked on
  * Docker 29 / cgroup v2 / systemd driver, as is the per-build child and its `memory.peak`).
  *
+ *  - Out of memory: when the build FAILED, the build cgroup's `memory.events` is read (`oom_kill` / `oom`): a build the kernel killed for
+ *    memory says so in the deploy log (with the cap and the peak) and prints `TUGRA_FAILURE=build_oom`, which the hub keeps on the
+ *    deployment as `failureReason`. The exit code of the build is passed on untouched.
+ *
  * Fail-open for the cap and the measure: on a box where they cannot be set (cgroup v1, the cgroupfs driver, no systemd, the helper cannot
  * enter the host) the build runs as before and the log says why. The disk check stops a build only when it really read the free space.
  */
@@ -30,6 +34,13 @@ export const BUILD_FLOOR_MIB = 768;
 export const BUILD_WEIGHT = 20;
 /** The disk a build needs when the app has no image size on record yet. */
 export const DEFAULT_BUILD_DISK_BYTES = 5 * 1024 ** 3;
+/** The log line of a build the kernel killed for memory (the numbers, when known, go between the two halves). */
+const OOM_LOG_LEAD = "TUGRA: the build ran out of memory";
+const OOM_LOG_TAIL = "; move the build to a build server or free memory";
+/** Why a deploy failed, as the deploy log says it with `TUGRA_FAILURE=<reason>`; anything else in a log is ignored. */
+export const FAILURE_REASONS = ["build_oom"] as const;
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
 /** A per-build cgroup left behind (a failed or killed build) is removed once it is this old and idle. */
 const STALE_CG_MIN = 360;
 
@@ -68,7 +79,56 @@ export function buildPeakHostScript(cg: string): string {
   ].join("\n");
 }
 
+/**
+ * What the host runs after a FAILED build: the build cgroup's OOM counters, its peak and the slice's cap as one marker line
+ * `TUGRA_BUILD_MEM oom_kill=<n> oom=<n> max=<bytes> peak=<bytes>` (a value that is not a number is left empty), then the cgroup is
+ * removed. `root` is the cgroup mount (a parameter only so a test can point it at a directory it made).
+ */
+export function buildMemoryHostScript(cg: string, root = "/sys/fs/cgroup"): string {
+  if (!/^b[a-z0-9]{1,48}$/.test(cg)) throw new Error("build-cap: invalid cgroup name");
+  if (!/^[A-Za-z0-9_./-]+$/.test(root)) throw new Error("build-cap: invalid cgroup root");
+  const dir = `${root}/${BUILD_SLICE}/${cg}`;
+  return [
+    `num() { case "$1" in ''|*[!0-9]*) ;; *) printf %s "$1" ;; esac; }`,
+    `ev=$(cat ${dir}/memory.events 2>/dev/null)`,
+    `k=$(num "$(printf '%s\\n' "$ev" | awk '$1=="oom_kill"{print $2; exit}')")`,
+    `o=$(num "$(printf '%s\\n' "$ev" | awk '$1=="oom"{print $2; exit}')")`,
+    `pk=$(num "$(cat ${dir}/memory.peak 2>/dev/null)")`,
+    `mx=$(num "$(cat ${root}/${BUILD_SLICE}/memory.max 2>/dev/null)")`,
+    `echo "TUGRA_BUILD_MEM oom_kill=\${k:-0} oom=\${o:-0} max=$mx peak=$pk"`,
+    `[ -d ${dir} ] && find ${dir} -depth -type d -exec rmdir {} \\; 2>/dev/null; true`,
+  ].join("\n");
+}
+
 const helperB64 = (script: string): string => Buffer.from(onHostNamespaces(script, { deadlineSec: 30 }), "utf8").toString("base64");
+
+/**
+ * `tugra_build_failed`, defined before the build and called by {@link buildFailedTail} when `docker build` exits non-zero: with no
+ * cap on this box it does nothing; with one it reads the build cgroup's memory counters through the host helper and, when the kernel
+ * killed the build for memory (`oom_kill` or `oom` above zero), says so in the log and prints `TUGRA_FAILURE=build_oom`.
+ */
+function buildFailedFunction(cg: string): string[] {
+  const helper = helperB64(buildMemoryHostScript(cg));
+  return [
+    "tugra_build_failed() {",
+    `  [ -n "$TUGRA_CGP" ] || return 0`,
+    `  TUGRA_MEM=$(printf %s '${helper}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_BUILD_MEM //p' | head -n 1) || true`,
+    `  tugra_mf() { printf %s "$TUGRA_MEM" | sed -n "s/.*$1=\\([0-9]*\\).*/\\1/p" | head -n 1; }`,
+    `  TUGRA_OK=$(tugra_mf oom_kill); TUGRA_OO=$(tugra_mf oom); TUGRA_MX=$(tugra_mf max); TUGRA_PK=$(tugra_mf peak)`,
+    `  if [ "\${TUGRA_OK:-0}" -gt 0 ] || [ "\${TUGRA_OO:-0}" -gt 0 ]; then`,
+    `    TUGRA_D=""; [ -z "$TUGRA_MX" ] || TUGRA_D="limit $((TUGRA_MX / 1048576)) MiB"; [ -z "$TUGRA_PK" ] || TUGRA_D="\${TUGRA_D:+$TUGRA_D, }peak $((TUGRA_PK / 1048576)) MiB"`,
+    `    echo "${OOM_LOG_LEAD}\${TUGRA_D:+ ($TUGRA_D)}${OOM_LOG_TAIL}"`,
+    `    echo "TUGRA_FAILURE=build_oom"`,
+    "  fi",
+    "  return 0",
+    "}",
+  ];
+}
+
+/** Appended to the `docker build` line, with the build's own cleanup (a shell command list, or none): the deploy's exit code stays the build's exit code. */
+export function buildFailedTail(cleanup = ""): string {
+  return ` || { rc=$?; tugra_build_failed; ${cleanup ? `${cleanup}; ` : ""}exit $rc; }`;
+}
 
 /**
  * The deploy-script lines BEFORE `docker build`: run the host check, clean up and re-check when the disk is short (stopping the deploy
@@ -87,6 +147,7 @@ export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT
     `TUGRA_DA=$(${disk})`,
     `if [ -n "$TUGRA_DA" ] && [ "$TUGRA_DA" -lt ${need} ]; then echo "TUGRA: low disk: ${gib('"$TUGRA_DA"')} GB free, the build needs ~${gib(String(need))} GB; removing the unused build cache and untagged images (no volumes, no containers, no tagged images)"; docker builder prune -af >/dev/null 2>&1 || true; docker image prune -f >/dev/null 2>&1 || true; TUGRA_BC=$(${guard}) || true; TUGRA_DA=$(${disk}); if [ -n "$TUGRA_DA" ] && [ "$TUGRA_DA" -lt ${need} ]; then echo "TUGRA: not enough disk space to build: needs ~${gib(String(need))} GB, ${gib('"$TUGRA_DA"')} GB free after cleanup. Free some space on the server and deploy again."; exit 1; fi; echo "TUGRA: ${gib('"$TUGRA_DA"')} GB free after cleanup"; fi`,
     `case "$TUGRA_BC" in *"TUGRA_BUILDCAP ok max="*) TUGRA_CGP="--cgroup-parent=${BUILD_SLICE}/${cg} "; TUGRA_BM=$(printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_BUILDCAP ok max=\\([0-9]*\\).*/\\1/p' | head -n 1); echo "TUGRA: build memory capped at $((\${TUGRA_BM:-0} / 1048576)) MiB, low CPU and disk priority" ;; *) echo "TUGRA: build limits not applied ($(printf %s "$TUGRA_BC" | grep -oE 'TUGRA_BUILDCAP skip=[a-z0-9-]*|TUGRA_HOST_UNAVAILABLE reason=[a-z-]*' | head -n 1))" ;; esac`,
+    ...buildFailedFunction(cg),
   ];
 }
 
@@ -117,4 +178,22 @@ export function parseBuildPeak(output: string): number | null {
 /** The built image's size from a deploy's output (the LAST marker). */
 export function parseImageBytes(output: string): number | null {
   return lastNumber(/^TUGRA_IMAGE_BYTES=(\d{1,15})\s*$/, output ?? "");
+}
+
+/** The failure reason a deploy's output names (the LAST `TUGRA_FAILURE=` line with a known reason), or null. */
+export function parseFailureReason(output: string): FailureReason | null {
+  let last: FailureReason | null = null;
+  for (const m of (output ?? "").matchAll(/^TUGRA_FAILURE=([a-z_]{1,32})\s*$/gm)) {
+    if ((FAILURE_REASONS as readonly string[]).includes(m[1])) last = m[1] as FailureReason;
+  }
+  return last;
+}
+
+/**
+ * The deploy log of a failed deploy with its reason in it. The agent keeps only the head of a long build's output, so the line the host
+ * printed at the END can be missing from the stored log while the live stream saw it: add the plain line (no numbers) then.
+ */
+export function withFailureNote(output: string, reason: FailureReason | null): string {
+  if (reason !== "build_oom" || parseFailureReason(output) === reason) return output;
+  return `${output}\n${OOM_LOG_LEAD}${OOM_LOG_TAIL}\nTUGRA_FAILURE=build_oom`;
 }
