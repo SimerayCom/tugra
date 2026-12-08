@@ -70,7 +70,8 @@
     "app_move_active": "An app already has a move running.",
     "project_move_active": "This project already has a move running.",
     "image_unavailable": "{ref}: its image exists only on the old server and cannot be read there, so the new server could not run the identical image.",
-    "db_used_outside": "{ref} uses a database of this project in its own variables but is not part of the project: it would lose the database when the old copy is set aside. Move it with the project or point it elsewhere first."
+    "db_used_outside": "{ref} uses a database of this project in its own variables but is not part of the project: it would lose the database when the old copy is set aside. Move it with the project or point it elsewhere first.",
+    "db_extension_unavailable": "{ref}: the image the new database will run does not ship the extension(s) it uses: {codes}. Run the same image on both servers, or one that has them, before moving."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -80,7 +81,8 @@
     "db_extra_volumes_carried": "{ref}: its extra volumes are copied with it while it is stopped for a short time.",
     "image_carried": "{ref}: its image exists only on the old server, so it is copied to the new server first (exactly the same image, never a new download). A large image takes a while.",
     "db_reached_by_address": "{ref} reaches a database by the old server's address. That address changes with the move: switch it to the database's name first.",
-    "env_unreadable": "{ref}: its variables could not be read, so it could not be checked for the databases it uses."
+    "env_unreadable": "{ref}: its variables could not be read, so it could not be checked for the databases it uses.",
+    "db_extensions_unverified": "{ref}: its extensions could not be checked against the new server's image. A missing one would stop the move at the restore, before anything is switched."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -101,7 +103,8 @@
     "prebuild_failed": "An app's image could not be built for the commit it runs. Nothing was stopped: every app still runs on the old server. The move's details say which app and why (for example, the build ran out of memory).",
     "rolled_back_by_owner": "You undid this move. The apps are back on the old server.",
     "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed.",
-    "db_consistency_failed": "The new database does not hold what the old one holds (or could not be read), so the move stopped before anything was switched. The old server is untouched. The report says what differs."
+    "db_consistency_failed": "The new database does not hold what the old one holds (or could not be read), so the move stopped before anything was switched. The old server is untouched. The report says what differs.",
+    "db_extension_failed": "The new database could not get the extensions the old one uses, so the move stopped before the restore. The old server is untouched. The details say which extension."
   },
   "check": {
     "app_running": "The app is running on the new server",

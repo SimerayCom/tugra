@@ -20,6 +20,8 @@ interface Opts {
   childActive?: boolean;
   /** What the image assessment answers (default: nothing local, never asked). */
   assess?: Array<{ ref: string; state: "present" | "carry" | "unavailable"; sizeBytes: number | null; reason?: string }>;
+  /** What the databases' own preflight (extensions) answers; absent = the service runs without it. */
+  dbPre?: { blockers: Array<{ code: string; ref?: string; codes?: string[] }>; warnings: Array<{ code: string; ref?: string }> };
 }
 
 function make(o: Opts = {}) {
@@ -81,8 +83,9 @@ function make(o: Opts = {}) {
   const databases = { remove: jest.fn(async () => undefined) };
   const runner = { run: jest.fn(async () => undefined) };
   const images = { assess: jest.fn(async () => o.assess ?? []) };
-  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never);
-  return { svc, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move };
+  const dbPre = { check: jest.fn(async () => o.dbPre ?? { blockers: [], warnings: [] }) };
+  const svc = new ProjectMovesService(prisma as never, access as never, audit as never, agentWs as never, appMoves as never, databases as never, runner as never, images as never, undefined, o.dbPre ? (dbPre as never) : undefined);
+  return { svc, dbPre, prisma, access, audit, audits, agentWs, appMoves, databases, runner, images, created, move };
 }
 
 const PREVIEW = { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never;
@@ -374,5 +377,24 @@ describe("ProjectMovesService.rollback (the owner's undo of a failed move)", () 
     expect((await make({ move: failed() }).svc.get("u1", "pm1")).rollbackAvailable).toBe(true);
     expect((await make({ move: failed({ phase: "COMPLETED" }) }).svc.get("u1", "pm1")).rollbackAvailable).toBe(false);
     expect((await make({ move: failed({ plan: { v: 1, apps: {}, dbs: {}, frozen: [], warnings: [] } }) }).svc.get("u1", "pm1")).rollbackAvailable).toBe(false);
+  });
+});
+
+describe("ProjectMovesService.preview: the databases' own preflight", () => {
+  it("an extension the target's image lacks blocks the preview and the start, naming the database and the extension", async () => {
+    const t = make({ dbPre: { blockers: [{ code: "db_extension_unavailable", ref: "main", codes: ["vector"] }], warnings: [] } });
+    const p = await t.svc.preview("u1", { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never);
+    expect(p.blockers).toContainEqual({ code: "db_extension_unavailable", ref: "main", codes: ["vector"] });
+    expect(t.dbPre.check).toHaveBeenCalledWith(expect.objectContaining({ sourceServerId: "s1", targetServerId: "s2", dbs: [expect.objectContaining({ id: "d1", name: "main", engine: "POSTGRES" })] }));
+    await expect(t.svc.start("u1", { projectId: "p1", targetServerId: "s2", acknowledge: {}, repointDns: false, retainDays: 7, confirmName: "proj" } as never)).rejects.toBeInstanceOf(ConflictException);
+    expect(t.created).toEqual([]);
+  });
+
+  it("a warning from it reaches the preview and the stored plan; with an agent offline the databases are not asked", async () => {
+    const t = make({ dbPre: { blockers: [], warnings: [{ code: "db_extensions_unverified", ref: "main" }] } });
+    expect((await t.svc.preview("u1", { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never)).warnings).toContainEqual({ code: "db_extensions_unverified", ref: "main" });
+    const off = make({ online: { s2: false }, dbPre: { blockers: [], warnings: [] } });
+    await off.svc.preview("u1", { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never);
+    expect(off.dbPre.check).not.toHaveBeenCalled();
   });
 });

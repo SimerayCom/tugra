@@ -147,6 +147,8 @@ export class ProjectMoveRunnerService {
     const dbItems = items.filter((i) => i.kind === "database");
     const appItems = items.filter((i) => i.kind === "application");
     let imgSeq = 0;
+    /** Who and where a database copy is, for the steps of {@link DbMoveService} (the copy exists from the "created" stage on). */
+    const dbCtx = (it: ProjectMoveItemView, st: StoredPlan["dbs"][string]): DbMoveCtx => ({ moveId: row.id, actor: row.actorId, name: it.name, srcId: it.refId, copyId: st.targetDbId!, sourceServerId: row.sourceServerId, targetServerId: row.targetServerId });
     /** A Tugra-owned local image (an adopted item keeps its exact image only on its own server) goes to the target BEFORE anything is started there. */
     const carryImages = async (refs: string[]): Promise<void> => {
       for (const ref of refs) {
@@ -270,6 +272,11 @@ export class ProjectMoveRunnerService {
         await save();
       }
       if (st.stage === "backed_up" && st.backupId && st.targetDbId) {
+        // the extensions (pgvector, PostGIS…) exist on the copy before its data comes; one the image lacks stops the move here, with its name
+        if (this.dbx) {
+          await this.dbStep(it, plan, save, () => this.dbx!.beforeRestore(dbCtx(it, st), st));
+          await save();
+        }
         await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId).catch(async (e: unknown) => {
           // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
           const last = await this.prisma.restore
@@ -323,21 +330,11 @@ export class ProjectMoveRunnerService {
       }
     }
 
-    // 3c. What a database copy needs beyond its data (point-in-time recovery switched on again), before any app is connected. Resumable.
-    const dbCtx = (it: ProjectMoveItemView, st: StoredPlan["dbs"][string]): DbMoveCtx => ({ moveId: row.id, actor: row.actorId, name: it.name, srcId: it.refId, copyId: st.targetDbId!, sourceServerId: row.sourceServerId, targetServerId: row.targetServerId });
+    // 3c. What a database copy needs beyond its data (its comparison with the source, point-in-time recovery switched on again), before any app is connected. Resumable.
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!this.dbx || !st || st.configOnly || st.stage !== "restored" || !st.targetDbId) continue;
-      try {
-        await this.dbx.afterRestore(dbCtx(it, st), st);
-      } catch (e) {
-        if (!(e instanceof DbMoveFailure)) throw e;
-        // the copy does not hold what the source holds (or could not be read): the move stops here, everything still on the source, and says what differs
-        plan.failureInfo = { app: it.name, detail: e.detail };
-        if (e.consistency) plan.report = { checks: [{ code: "db_consistent", itemRef: it.refId, name: it.name, ok: false }], dns: [], warnings: plan.warnings, consistency: [e.consistency] };
-        await save();
-        throw new StepError(e.code);
-      }
+      await this.dbStep(it, plan, save, () => this.dbx!.afterRestore(dbCtx(it, st), st));
       await save();
     }
 
@@ -517,6 +514,22 @@ export class ProjectMoveRunnerService {
   }
 
   // ───────────────────────────── failure and rollback ─────────────────────────────
+
+  /**
+   * A step of a database copy that may end the move with words of its own ({@link DbMoveFailure}): they are kept on the move (never an
+   * error's raw text), and a comparison that failed goes into the report of the move that stopped. Anything else passes through.
+   */
+  private async dbStep(it: ProjectMoveItemView, plan: StoredPlan, save: () => Promise<void>, fn: () => Promise<void>): Promise<void> {
+    try {
+      await fn();
+    } catch (e) {
+      if (!(e instanceof DbMoveFailure)) throw e;
+      plan.failureInfo = { app: it.name, detail: e.detail };
+      if (e.consistency) plan.report = { checks: [{ code: "db_consistent", itemRef: it.refId, name: it.name, ok: false }], dns: [], warnings: plan.warnings, consistency: [e.consistency] };
+      await save();
+      throw new StepError(e.code);
+    }
+  }
 
   private wrap(e: unknown, code: ProjectMoveFailureCode): StepError {
     if (e instanceof StepError) return e;

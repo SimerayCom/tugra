@@ -99,6 +99,17 @@ describe("ProjectMovePanel: before a move", () => {
     expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("an extension the new image lacks is a blocker that names the database and the extension", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue({ ...PREVIEW, blockers: [{ code: "db_extension_unavailable", ref: "main-db", codes: ["vector", "postgis"] }], warnings: [{ code: "db_extensions_unverified", ref: "other-db" }] });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await screen.findByText("This cannot start yet");
+    expect(screen.getByText(/does not ship the extension\(s\) it uses: vector, postgis/)).toBeTruthy();
+    expect(screen.getByText(/other-db: its extensions could not be checked/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("starting needs the project's name typed, then sends the choices", async () => {
     vi.spyOn(api, "projectMovePreview").mockResolvedValue(PREVIEW);
     const start = vi.spyOn(api, "projectMoveStart").mockResolvedValue({ moveId: "m1", phase: "QUEUED" });

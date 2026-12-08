@@ -6,7 +6,9 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { BackupsService } from "../backups/backups.service";
 import { PitrService } from "../backups/pitr.service";
+import { scrubRunOutput } from "../backups/backup-script";
 import { checkClusterConsistency, DbMoveFailure } from "./db-consistency-run";
+import { createExtensionsLines, parseSourceExtensions, sourceExtensionLines } from "./pg-extensions-script";
 import { consistencyOk, describeConsistency, toConsistency } from "./db-consistency";
 import { anchorPitrOnCopy, enablePitrOnCopy, type PitrCtx, type PitrDeps } from "./db-pitr-reenable";
 import type { StoredDb } from "./project-move-state";
@@ -46,6 +48,36 @@ export class DbMoveService {
         return row ? [this.runner.toSpec(row).credentials.password] : [];
       },
     };
+  }
+
+  /**
+   * Before the data is restored: the extensions the source's main database has (pgvector, PostGIS…) must be available in the copy's image
+   * and are created in the copy first, so they exist before any data or object that uses them. One that is not available stops the move
+   * with its name (everything still on the source). The cluster's other databases get theirs from their own dumps.
+   */
+  async beforeRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+    const post = (st.post ??= {});
+    if (post.extensionsReady) return;
+    const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
+    if (!src || !copy || src.engine !== "POSTGRES") return;
+    const srcSpec = this.runner.toSpec(src);
+    const copySpec = this.runner.toSpec(copy);
+    const read = await this.agentWs.sendCommand(ctx.sourceServerId, sourceExtensionLines(srcSpec).join("\n"), "database", 120_000);
+    if (read.exitCode !== 0) throw new DbMoveFailure("db_extension_failed", "the extensions of the database could not be read");
+    const wanted = parseSourceExtensions(read.output).byDb[srcSpec.credentials.database] ?? [];
+    if (wanted.length > 0) {
+      const r = await this.agentWs.sendCommand(ctx.targetServerId, createExtensionsLines(copySpec, wanted).join("\n"), "database", 300_000);
+      if (r.exitCode !== 0) {
+        const name = /TUGRA_EXT_(?:MISSING|FAILED) (\S+)/.exec(r.output)?.[1];
+        const detail = name
+          ? r.exitCode === 6
+            ? `the extension ${name} is not available in the new database's image`
+            : `the extension ${name} could not be created on the new database`
+          : `the extensions could not be created on the new database: ${scrubRunOutput(r.output, [copySpec.credentials.password]).replace(/\s+/g, " ").trim().slice(-200)}`;
+        throw new DbMoveFailure("db_extension_failed", detail);
+      }
+    }
+    post.extensionsReady = true;
   }
 
   /**

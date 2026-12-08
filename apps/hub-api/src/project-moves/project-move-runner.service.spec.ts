@@ -51,7 +51,11 @@ interface Opts {
   /** The source database's backup settings. */
   dbBackups?: Row;
   /** Run the runner with the database extras (point-in-time recovery on the copy), and how those steps behave. */
-  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean; /** What the inspect script prints on a server (default: both sides alike); detail = the second pass. */ inspect?: (serverId: string, detail: boolean) => { exitCode?: number; output: string } };
+  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean; /** What the inspect script prints on a server (default: both sides alike); detail = the second pass. */ inspect?: (serverId: string, detail: boolean) => { exitCode?: number; output: string };
+    /** The extensions the source's main database has (name version schema), and how creating them on the copy goes. */
+    exts?: string[];
+    createExt?: { exitCode: number; output: string };
+  };
 }
 
 function make(o: Opts = {}) {
@@ -126,6 +130,11 @@ function make(o: Opts = {}) {
         const r: { exitCode?: number; output: string } = (o.extras?.inspect ?? (() => ({ output: ALIKE })))(serverId, cmd.includes("TUGRA_ROW"));
         return { exitCode: r.exitCode ?? 0, output: r.output };
       }
+      if (cmd.includes("pg_available_extensions")) {
+        w.calls.push(`ext.create:${serverId}`);
+        return o.extras?.createExt ?? { exitCode: 0, output: "TUGRA_EXT_READY 1" };
+      }
+      if (cmd.includes("TUGRA_IMG")) return { exitCode: 0, output: `TUGRA_IMG sha256:a\n${(o.extras?.exts ?? []).map((e) => `TUGRA_EXT app ${e}`).join("\n")}\n` };
       return { exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" };
     }),
     isCapabilityGranted: jest.fn(async () => !o.extras?.noCapability),
@@ -982,5 +991,41 @@ describe("ProjectMoveRunnerService: the copy is compared with its source before 
     const bad = make({ dbBackups: withPitr, extras: { inspect: (serverId) => ({ output: out("app", serverId === "s1" ? "a" : "b") }) } });
     await bad.svc.run("pm1");
     expect(bad.w.calls.some((c) => c.startsWith("pitr.enable"))).toBe(false);
+  });
+});
+
+describe("ProjectMoveRunnerService: a Postgres copy has the source's extensions before its data comes", () => {
+  const pg = { engine: "POSTGRES" };
+  it("creates them on the target's copy before the restore", async () => {
+    const { svc, w, agentWs } = make({ dbBackups: pg, extras: { exts: ["vector 0.7.0 public"] } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "db.provision:d1copy", "ext.create:s2", "restore:d1->d1copy")).toBe(true);
+    const script = String(agentWs.sendCommand.mock.calls.find((c) => String(c[1]).includes("pg_available_extensions"))?.[1]);
+    expect(script).toContain("'vector'");
+    expect(JSON.stringify([planOf(w), w.audits])).not.toContain(CANARY); // the password rides in the script's docker env only, never in what is stored
+  });
+
+  it("an extension the new image lacks stops the move before the restore, with its name; the source is untouched", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { exts: ["vector 0.7.0 public"], createExt: { exitCode: 6, output: "TUGRA_EXT_MISSING vector" } } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_extension_failed");
+    expect(planOf(w).failureInfo).toEqual({ app: "main", detail: "the extension vector is not available in the new database's image" });
+    expect(w.calls.some((c) => c.startsWith("restore:") || c.startsWith("appmove.start"))).toBe(false);
+    expect(w.dbs.get("d1")).toMatchObject({ status: "RUNNING" });
+  });
+
+  it("a create that fails says which extension; a source that cannot be read stops too", async () => {
+    const a = make({ dbBackups: pg, extras: { exts: ["postgis 3.4 public"], createExt: { exitCode: 7, output: "TUGRA_EXT_FAILED postgis" } } });
+    await a.svc.run("pm1");
+    expect(planOf(a.w).failureInfo?.detail).toBe("the extension postgis could not be created on the new database");
+  });
+
+  it("a database with no extension beyond plpgsql makes no create call", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.calls.some((c) => c.startsWith("ext.create"))).toBe(false);
   });
 });

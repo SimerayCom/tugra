@@ -11,6 +11,7 @@ import { dbContainerName, supportsBackup, type DbEngine } from "../databases/dat
 import { CryptoService } from "../crypto/crypto.service";
 import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanImage } from "./project-move-plan";
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
+import { DbMovePreflightService } from "./db-move-preflight";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
@@ -45,6 +46,7 @@ export class ProjectMovesService {
     private readonly runner: ProjectMoveRunnerService,
     private readonly images: ImageCarryService,
     @Optional() private readonly crypto?: CryptoService,
+    @Optional() private readonly dbPre?: DbMovePreflightService,
   ) {}
 
   /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
@@ -172,6 +174,12 @@ export class ProjectMovesService {
       images,
     });
     if (source.several && !plan.blockers.some((b) => b.code === "items_on_several_servers")) plan.blockers.push({ code: "items_on_several_servers" });
+    // what the databases need of the target that apps do not (extensions in the copy's image): project-moves/db-move-preflight.ts
+    if (this.dbPre && source.serverId && bothOnline) {
+      const x = await this.dbPre.check({ dbs: dbRows.filter((d) => d.serverId === source.serverId), sourceServerId: source.serverId, targetServerId: target.id });
+      plan.blockers.push(...x.blockers);
+      plan.warnings.push(...x.warnings);
+    }
     // the apps' own connection strings (not links): every app of the team on the source server, the moving ones and the others
     if (source.serverId && source.serverId !== target.id) {
       const movingDbs = dbRows.filter((d) => d.serverId === source.serverId && d.status !== "NEW");

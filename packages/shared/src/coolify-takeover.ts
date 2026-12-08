@@ -763,10 +763,11 @@ export const PROJECT_MOVE_BLOCKERS = [
   "project_move_active",
   "image_unavailable",
   "db_used_outside",
+  "db_extension_unavailable",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
-export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable"] as const;
+export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "db_extensions_unverified"] as const;
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [
@@ -775,6 +776,7 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_backup_failed",
   "db_restore_failed",
   "db_consistency_failed",
+  "db_extension_failed",
   "db_volume_failed",
   "image_carry_failed",
   "prebuild_failed",
