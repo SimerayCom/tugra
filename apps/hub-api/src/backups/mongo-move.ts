@@ -22,7 +22,7 @@ const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 /** What the source's server says about itself (read-only): version, replica-set name ("-" for a standalone), members, whether it is the primary. */
 const PROBE_JS =
   MONGO_PING_JS +
-  String.raw`;var v=a.runCommand({buildInfo:1}).version;var h=a.runCommand({hello:1});if(!h||h.ok!==1)h=a.runCommand({isMaster:1});var f="-";try{f=a.adminCommand({getParameter:1,featureCompatibilityVersion:1}).featureCompatibilityVersion.version}catch(x){}print("TUGRA_MONGO "+v+" "+(h.setName||"-")+" "+((h.hosts||[]).length)+" "+((h.isWritablePrimary||h.ismaster)?1:0)+" "+f)`;
+  String.raw`;var v=a.runCommand({buildInfo:1}).version;var h=a.runCommand({hello:1});if(!h||h.ok!==1)h=a.runCommand({isMaster:1});var n=(h.hosts||[]).length+(h.passives||[]).length+(h.arbiters||[]).length;try{if(h.setName)n=Math.max(n,a.adminCommand({replSetGetConfig:1}).config.members.length)}catch(x){}var f="-";try{f=a.adminCommand({getParameter:1,featureCompatibilityVersion:1}).featureCompatibilityVersion.version}catch(x){}print("TUGRA_MONGO "+v+" "+(h.setName||"-")+" "+n+" "+((h.isWritablePrimary||h.ismaster)?1:0)+" "+f)`;
 
 /** The probe command (on the source host); the password rides the environment. */
 export function mongoProbeCommand(container: string, user: string, password: string): string {
@@ -109,28 +109,56 @@ export const MONGO_STAGE_CHECK_JS = STAGE_COMMON + String.raw`if(staged().length
 /** After a failed restore or switch: this run's staging databases go. */
 export const MONGO_STAGE_CLEAN_JS = STAGE_COMMON + String.raw`staged().forEach(function(n){db.getSiblingDB(n).dropDatabase()})`;
 
-/** The switch. `U` the login, `S` the staging prefix, `RUN` the run id. Prints fixed codes only. */
+/**
+ * The switch. `U` the login, `S` the staging prefix, `RUN` the run id. Prints fixed codes only.
+ *
+ * Nothing the copy holds is ever dropped: a collection that is in the way is renamed to `tugra_old_<run>_<db>`, a view that is in the way is
+ * dropped only after its definition is journaled (a view holds no data), and the users and roles about to be replaced are copied to
+ * `tugra_old_<run>_authz` and read back BEFORE the first of them is dropped. Every step is written to `tugra_old_<run>_journal.ops` before it is
+ * taken, and a failure takes the steps taken back in reverse (renames back, created views dropped, dropped views created again, the users and roles
+ * put back from the journal copy and compared). A failure of that undo says `revert` and leaves everything, staging databases included, as it is.
+ */
 export const MONGO_STAGE_SWITCH_JS =
   STAGE_COMMON +
-  String.raw`var A=S+"_authz";var done=[];var kept=0;var rn=function(from,to){var r=admin.adminCommand({renameCollection:from,to:to});if(r.ok!==1)throw new Error("rename")};
-try{
-staged().filter(function(n){return n!==A}).forEach(function(sn){var real=sn.slice(S.length+1);var sdb=db.getSiblingDB(sn);var rdb=db.getSiblingDB(real);
-sdb.getCollectionInfos({},false).forEach(function(i){if(i.name.indexOf("system.")===0||i.type==="view")return;
-if(rdb.getCollectionInfos({name:i.name}).length>0){var old="tugra_old_"+RUN+"_"+real;rn(real+"."+i.name,old+"."+i.name);done.push([old+"."+i.name,real+"."+i.name]);kept++}
-rn(sn+"."+i.name,real+"."+i.name);done.push([real+"."+i.name,sn+"."+i.name])});
-sdb.getCollectionInfos({type:"view"},false).forEach(function(i){if(rdb.getCollectionInfos({name:i.name}).length>0)rdb.getCollection(i.name).drop();rdb.createView(i.name,i.options.viewOn,i.options.pipeline)})});
-var me=admin.getCollection("system.users").findOne({_id:"admin."+U});if(!me)throw new Error("login");
-var adb=db.getSiblingDB(A);var su=adb.getCollection("users").find({_id:{$ne:"admin."+U}}).toArray();var sr=adb.getCollection("roles").find().toArray();
+  String.raw`var A=S+"_authz";var OA="tugra_old_"+RUN+"_authz";var J=db.getSiblingDB("tugra_old_"+RUN+"_journal").getCollection("ops");var done=[];var kept=0;var authzChanged=false;var cu=[];var cr=[];
+var jn=function(o){o.n=done.length;J.insertOne(JSON.parse(JSON.stringify(o)));done.push(o)};
+var rn=function(from,to){var o={k:"rn",from:from,to:to};jn(o);var r=admin.adminCommand({renameCollection:from,to:to});if(r.ok!==1)throw new Error("rename");o.d=true};
+var ids=function(c,f){return c.find(f||{}).toArray().map(function(x){return x._id}).sort().join("|")};
+var back=function(){var bad=false;done.slice().reverse().forEach(function(o){if(!o.d)return;try{
+if(o.k==="rn"){var r=admin.adminCommand({renameCollection:o.to,to:o.from});if(r.ok!==1)bad=true}
+else if(o.k==="mkview"){db.getSiblingDB(o.db).getCollection(o.name).drop()}
+else if(o.k==="dropview"){db.getSiblingDB(o.db).createView(o.name,o.viewOn,o.pipeline,o.collation?{collation:o.collation}:{})}
+}catch(x){bad=true}});
+if(authzChanged){try{
 admin.getCollection("system.users").find({_id:{$ne:"admin."+U}}).toArray().forEach(function(u){db.getSiblingDB(u.db).dropUser(u.user)});
 admin.getCollection("system.roles").find().toArray().forEach(function(r){db.getSiblingDB(r.db).dropRole(r.role)});
+var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:OA+".users",tempRolesCollection:OA+".roles",db:"",drop:false});if(!m||m.ok!==1)bad=true;
+if(ids(admin.getCollection("system.users"))!==["admin."+U].concat(cu.map(function(x){return x._id})).sort().join("|"))bad=true;
+if(ids(admin.getCollection("system.roles"))!==cr.map(function(x){return x._id}).sort().join("|"))bad=true
+}catch(x){bad=true}}
+return !bad};
+try{
+staged().filter(function(n){return n!==A}).forEach(function(sn){var real=sn.slice(S.length+1);var sdb=db.getSiblingDB(sn);var rdb=db.getSiblingDB(real);var old="tugra_old_"+RUN+"_"+real;
+var away=function(name){var ei=rdb.getCollectionInfos({name:name})[0];if(!ei)return;
+if(ei.type==="view"){var o={k:"dropview",db:real,name:name,viewOn:ei.options.viewOn,pipeline:ei.options.pipeline,collation:ei.options.collation};jn(o);rdb.getCollection(name).drop();o.d=true;kept++}
+else{rn(real+"."+name,old+"."+name);kept++}};
+sdb.getCollectionInfos({},false).forEach(function(i){if(i.name.indexOf("system.")===0||i.type==="view")return;away(i.name);rn(sn+"."+i.name,real+"."+i.name)});
+sdb.getCollectionInfos({},false).forEach(function(i){if(i.type!=="view")return;away(i.name);var o={k:"mkview",db:real,name:i.name};jn(o);rdb.createView(i.name,i.options.viewOn,i.options.pipeline,i.options.collation?{collation:i.options.collation}:{});o.d=true})});
+var me=admin.getCollection("system.users").findOne({_id:"admin."+U});if(!me)throw new Error("login");
+var adb=db.getSiblingDB(A);var su=adb.getCollection("users").find({_id:{$ne:"admin."+U}}).toArray();var sr=adb.getCollection("roles").find().toArray();
+cu=admin.getCollection("system.users").find({_id:{$ne:"admin."+U}}).toArray();cr=admin.getCollection("system.roles").find().toArray();
+var odb=db.getSiblingDB(OA);odb.getCollection("users").deleteMany({});odb.getCollection("roles").deleteMany({});if(cu.length)odb.getCollection("users").insertMany(cu);if(cr.length)odb.getCollection("roles").insertMany(cr);
+if(odb.getCollection("users").countDocuments({})!==cu.length||odb.getCollection("roles").countDocuments({})!==cr.length)throw new Error("journal");
+authzChanged=true;
+cu.forEach(function(u){db.getSiblingDB(u.db).dropUser(u.user)});
+cr.forEach(function(r){db.getSiblingDB(r.db).dropRole(r.role)});
 adb.getCollection("users").deleteMany({});if(su.length)adb.getCollection("users").insertMany(su);
 var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:A+".users",tempRolesCollection:A+".roles",db:"",drop:false});if(!m||m.ok!==1)throw new Error("authz");
-var ids=function(c,f){return c.find(f||{}).toArray().map(function(x){return x._id}).sort().join("|")};
 if(ids(admin.getCollection("system.users"))!==["admin."+U].concat(su.map(function(x){return x._id})).sort().join("|"))throw new Error("verify");
 if(ids(admin.getCollection("system.roles"))!==sr.map(function(x){return x._id}).sort().join("|"))throw new Error("verify");
 staged().forEach(function(n){db.getSiblingDB(n).dropDatabase()});
 print("TUGRA_MONGO_STAGE_DONE "+kept)
-}catch(e){done.reverse().forEach(function(p){try{admin.adminCommand({renameCollection:p[0],to:p[1]})}catch(x){}});print("TUGRA_MONGO_STAGE_ERROR "+(e.message==="rename"||e.message==="login"||e.message==="authz"||e.message==="verify"?e.message:"mongo"));quit(1)}`;
+}catch(e){var ok=back();print("TUGRA_MONGO_STAGE_ERROR "+(!ok?"revert":(e.message==="rename"||e.message==="login"||e.message==="authz"||e.message==="verify"||e.message==="journal")?e.message:"mongo"));quit(1)}`;
 
 /**
  * The in-container body of the staged restore (`sh -c`), the archive on stdin: `$1` user, `$2` run id (hex), `$3` the collision check, `$4` the
@@ -148,7 +176,8 @@ export const MONGO_STAGED_RESTORE_BODY = [
   String.raw`mongorestore --config "$f" --username "$U" --authenticationDatabase admin --archive --nsExclude "admin.system.version" --nsExclude "config.*" --nsFrom "admin.system.users" --nsTo "$S"_authz.users --nsFrom "admin.system.roles" --nsTo "$S"_authz.roles --nsFrom '$db$.$coll$' --nsTo "$S"_'$db$.$coll$' > "$e" 2>&1; rc=$?`,
   String.raw`n=$(grep -Eo '[0-9]+ document\(s\) failed to restore' "$e" | tail -n 1 | grep -Eo '^[0-9]+')`,
   String.raw`if [ "$rc" != 0 ] || [ "$n" != 0 ]; then js "$CL" >/dev/null 2>&1; echo "TUGRA_MONGO_STAGE_ERROR restore"; exit 1; fi`,
-  String.raw`out=$(js "$SW") || { js "$CL" >/dev/null 2>&1; echo "$out" | grep -Eo "TUGRA_MONGO_STAGE_ERROR [a-z]+" | head -n 1; exit 1; }`,
+  // a switch whose own undo failed leaves everything as it is (the staging databases hold the restored data): only a clean undo cleans up
+  String.raw`out=$(js "$SW") || { case "$out" in *"TUGRA_MONGO_STAGE_ERROR revert"*) ;; *) js "$CL" >/dev/null 2>&1;; esac; echo "$out" | grep -Eo "TUGRA_MONGO_STAGE_ERROR [a-z]+" | head -n 1; exit 1; }`,
   String.raw`printf "%s\n" "$out" | grep -E "^TUGRA_MONGO_STAGE_DONE [0-9]+$" || { echo "TUGRA_MONGO_STAGE_ERROR switch"; exit 1; }`,
 ].join("\n");
 

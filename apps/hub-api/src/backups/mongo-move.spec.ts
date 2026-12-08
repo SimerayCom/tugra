@@ -43,27 +43,58 @@ describe("MongoDB move (rows 18 and 19)", () => {
   });
 
   describe("the switch, run against a stand-in for the shell", () => {
-    type Db = Record<string, string[]>; // database -> collections
-    function world(dbs: Db, over: { failRename?: string; users?: string[]; stagedUsers?: string[]; roles?: string[]; stagedRoles?: string[]; mergeFails?: boolean } = {}) {
+    type Coll = { type: "collection" | "view"; viewOn?: string; pipeline?: unknown[]; docs?: number };
+    type Dbs = Record<string, Record<string, Coll>>;
+    const C = (docs = 1): Coll => ({ type: "collection", docs });
+    const V = (viewOn: string): Coll => ({ type: "view", viewOn, pipeline: [{ $match: { v: viewOn } }] });
+    type Doc = { _id: string; user?: string; role?: string; db: string };
+    interface Over {
+      failRename?: string;
+      failCreateView?: string;
+      users?: string[];
+      stagedUsers?: string[];
+      roles?: string[];
+      stagedRoles?: string[];
+      mergeFails?: boolean;
+      /** the n-th merge (1 = the forward one) fails: the undo's merge is the second */
+      failMergeNo?: number;
+      journalLoses?: boolean;
+    }
+    const mkDoc = (id: string): Doc => ({ _id: id, user: id.split(".")[1], role: id.split(".")[1], db: id.split(".")[0] });
+    function world(dbs: Dbs, over: Over = {}) {
       const printed: string[] = [];
       const calls: string[] = [];
       let quit = false;
-      const users = new Set(["admin.root", ...(over.users ?? [])]);
-      const stagedUsers = over.stagedUsers ?? [];
-      const roles = new Set(over.roles ?? []);
-      const stagedRoles = over.stagedRoles ?? [];
-      const find = (set: Set<string> | string[], not?: string) => ({ toArray: () => [...set].filter((x) => x !== not).map((id) => ({ _id: id, user: id.split(".")[1], db: id.split(".")[0], role: id.split(".")[1] })) });
+      let merges = 0;
+      const users = new Map<string, Doc>([["admin.root", mkDoc("admin.root")], ...(over.users ?? []).map((u) => [u, mkDoc(u)] as [string, Doc])]);
+      const roles = new Map<string, Doc>((over.roles ?? []).map((r) => [r, mkDoc(r)] as [string, Doc]));
+      const authz: Record<string, { users: Doc[]; roles: Doc[] }> = {};
+      const journal: Array<Record<string, unknown>> = [];
+      const authzOf = (n: string) => (authz[n] ??= { users: n.endsWith("_authz") && n.startsWith("tugra_stg_") ? [mkDoc("admin.root"), ...(over.stagedUsers ?? []).map(mkDoc)] : [], roles: n.endsWith("_authz") && n.startsWith("tugra_stg_") ? (over.stagedRoles ?? []).map(mkDoc) : [] });
+      const cur = (docs: Doc[]) => ({ toArray: () => docs, find: undefined });
+      const finder = (src: () => Doc[], q?: { _id?: { $ne: string } }) => cur(src().filter((d) => d._id !== q?._id?.$ne));
       const handle = (name: string): Record<string, unknown> => ({
-        getCollectionInfos: (f: { name?: string; type?: string }) => (dbs[name] ?? []).filter((c) => (!f.name || c === f.name) && (f.type !== "view")).map((c) => ({ name: c, type: "collection" })),
-        getCollection: (c: string) =>
-          c === "system.users" ? { findOne: () => ({ _id: "admin.root" }), find: (q: { _id?: { $ne: string } }) => find(users, q?._id?.$ne) } :
-          c === "system.roles" ? { find: () => find(roles) } :
-          name.endsWith("_authz") && c === "users" ? { find: () => find(stagedUsers, "admin.root"), deleteMany: () => 0, insertMany: () => 0 } :
-          name.endsWith("_authz") && c === "roles" ? { find: () => find(stagedRoles) } :
-          { drop: () => 0 },
+        getCollectionInfos: (f: { name?: string }) =>
+          Object.entries(dbs[name] ?? {}).filter(([n]) => !f.name || n === f.name).map(([n, c]) => ({ name: n, type: c.type, options: c.type === "view" ? { viewOn: c.viewOn, pipeline: c.pipeline } : {} })),
+        getCollection: (c: string) => {
+          if (name === "admin" && c === "system.users") return { findOne: () => users.get("admin.root"), find: (q?: { _id?: { $ne: string } }) => finder(() => [...users.values()], q) };
+          if (name === "admin" && c === "system.roles") return { find: () => finder(() => [...roles.values()]) };
+          if (name.includes("_journal") && c === "ops") return { insertOne: (d: Record<string, unknown>) => { journal.push(d); calls.push(`journal ${String(d.k)}`); } };
+          if (name.endsWith("_authz") && (c === "users" || c === "roles")) {
+            const a = authzOf(name);
+            const k = c as "users" | "roles";
+            return {
+              find: (q?: { _id?: { $ne: string } }) => finder(() => a[k], q),
+              deleteMany: () => { a[k] = []; },
+              insertMany: (d: Doc[]) => { if (!over.journalLoses) a[k] = [...a[k], ...d]; },
+              countDocuments: () => a[k].length,
+            };
+          }
+          return { drop: () => { calls.push(`drop ${name}.${c}`); delete dbs[name]?.[c]; } };
+        },
         dropUser: (u: string) => { calls.push("dropUser " + u); users.delete(name + "." + u); },
         dropRole: (r: string) => { calls.push("dropRole " + r); roles.delete(name + "." + r); },
-        createView: () => 0,
+        createView: (n: string, on: string, pipeline: unknown[]) => { calls.push(`createView ${name}.${n}`); if (over.failCreateView === `${name}.${n}`) throw new Error("boom"); (dbs[name] ??= {})[n] = { type: "view", viewOn: on, pipeline }; },
         dropDatabase: () => { calls.push("dropDatabase " + name); delete dbs[name]; },
         auth: () => 1,
         adminCommand: (c: Record<string, unknown>) => {
@@ -72,49 +103,108 @@ describe("MongoDB move (rows 18 and 19)", () => {
             const [fd, fc] = String(c.renameCollection).split("."); const [td, tc] = String(c.to).split(".");
             calls.push(`rename ${c.renameCollection} ${c.to}`);
             if (over.failRename === c.to) return { ok: 0 };
-            dbs[fd] = (dbs[fd] ?? []).filter((x) => x !== fc); (dbs[td] ??= []).push(tc);
+            if (!dbs[fd]?.[fc] || dbs[td]?.[tc]) return { ok: 0 }; // a missing source or an existing target
+            (dbs[td] ??= {})[tc] = dbs[fd][fc]; delete dbs[fd][fc];
             return { ok: 1 };
           }
           return { ok: 1 };
         },
         runCommand: (c: Record<string, unknown>) => {
           if (c._mergeAuthzCollections) {
-            calls.push(`merge drop=${String(c.drop)}`);
-            if (over.mergeFails) return { ok: 0 };
-            for (const id of stagedUsers) if (id !== "admin.root") users.add(id);
-            for (const id of stagedRoles) roles.add(id);
+            merges += 1;
+            calls.push(`merge drop=${String(c.drop)} from=${String(c.tempUsersCollection)}`);
+            if (over.mergeFails || over.failMergeNo === merges) return { ok: 0 };
+            const from = String(c.tempUsersCollection).replace(/\.users$/, "");
+            for (const d of authzOf(from).users) if (!users.has(d._id)) users.set(d._id, d);
+            for (const d of authzOf(from).roles) if (!roles.has(d._id)) roles.set(d._id, d);
           }
           return { ok: 1 };
         },
       });
       const ctx = { print: (x: string) => printed.push(x), quit: () => { quit = true; }, process: { env: { TUGRA_DB_PW: "x" } }, db: { getSiblingDB: handle }, U: "root", S: "tugra_stg_ab12cd34", RUN: "ab12cd34", JSON, Object, Array, Error };
       vm.runInNewContext(`var admin=db.getSiblingDB("admin");` + MONGO_STAGE_SWITCH_JS.replace(/^.*?var staged=function\(\)/s, "var staged=function()"), ctx);
-      return { printed, calls, dbs, quit, users, roles };
+      return { printed, calls, dbs, quit, users, roles, journal, authz };
     }
+    const names = (d: Record<string, Coll> | undefined) => Object.keys(d ?? {}).sort();
 
     it("renames each staged collection into place; what it replaces goes to tugra_old_<run>_<db>; the authorization is replaced by name, read back, never with drop:true", () => {
-      const w = world({ tugra_stg_ab12cd34_shop: ["orders", "users"], tugra_stg_ab12cd34_authz: [], shop: ["orders"] }, { users: ["shop.old"], stagedUsers: ["shop.new", "admin.root"], roles: ["shop.oldrole"], stagedRoles: ["shop.newrole"] });
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C(), users: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { users: ["shop.old"], stagedUsers: ["shop.new"], roles: ["shop.oldrole"], stagedRoles: ["shop.newrole"] });
       expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_DONE 1"]);
-      expect(w.calls).toEqual(expect.arrayContaining(["rename shop.orders tugra_old_ab12cd34_shop.orders", "rename tugra_stg_ab12cd34_shop.orders shop.orders", "rename tugra_stg_ab12cd34_shop.users shop.users", "merge drop=false", "dropUser old", "dropRole oldrole"]));
+      expect(w.calls).toEqual(expect.arrayContaining(["rename shop.orders tugra_old_ab12cd34_shop.orders", "rename tugra_stg_ab12cd34_shop.orders shop.orders", "rename tugra_stg_ab12cd34_shop.users shop.users", "dropUser old", "dropRole oldrole"]));
+      expect(w.calls.filter((c) => c.startsWith("merge")).every((c) => c.startsWith("merge drop=false"))).toBe(true);
       expect(w.calls.indexOf("rename shop.orders tugra_old_ab12cd34_shop.orders")).toBeLessThan(w.calls.indexOf("rename tugra_stg_ab12cd34_shop.orders shop.orders"));
-      expect(w.dbs.tugra_old_ab12cd34_shop).toEqual(["orders"]); // the original is kept, recoverable
-      expect(w.dbs.shop.sort()).toEqual(["orders", "users"]);
-      expect([...w.users].sort()).toEqual(["admin.root", "shop.new"]);
-      expect([...w.roles]).toEqual(["shop.newrole"]);
+      expect(names(w.dbs.tugra_old_ab12cd34_shop)).toEqual(["orders"]); // the original is kept, recoverable
+      expect(names(w.dbs.shop)).toEqual(["orders", "users"]);
+      expect([...w.users.keys()].sort()).toEqual(["admin.root", "shop.new"]);
+      expect([...w.roles.keys()]).toEqual(["shop.newrole"]);
+    });
+
+    it("r2 H4: every step is written to the journal before it is taken, and the replaced users and roles are kept in tugra_old_<run>_authz", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { users: ["shop.old"], stagedUsers: ["shop.new"], roles: ["shop.oldrole"] });
+      expect(w.journal.map((j) => j.k)).toEqual(["rn", "rn"]);
+      expect(w.calls.indexOf("journal rn")).toBeLessThan(w.calls.indexOf("rename shop.orders tugra_old_ab12cd34_shop.orders"));
+      expect(w.authz["tugra_old_ab12cd34_authz"].users.map((u) => u._id)).toEqual(["shop.old"]); // never the login the move runs as
+      expect(w.authz["tugra_old_ab12cd34_authz"].roles.map((u) => u._id)).toEqual(["shop.oldrole"]);
+      // the copy is read back before the first user is dropped
+      const first = w.calls.indexOf("dropUser old");
+      expect(first).toBeGreaterThan(w.calls.lastIndexOf("journal rn"));
+    });
+
+    it("r2 H4: a collection the copy changed into a VIEW is not dropped: the original is renamed aside, the view created, and an undo gives the collection back", () => {
+      const ok = world({ tugra_stg_ab12cd34_shop: { x: V("y"), y: C() }, tugra_stg_ab12cd34_authz: {}, shop: { x: C(7) } });
+      expect(ok.printed).toEqual(["TUGRA_MONGO_STAGE_DONE 1"]);
+      expect(ok.calls.some((c) => c.startsWith("drop shop.x"))).toBe(false); // a populated collection is never dropped
+      expect(names(ok.dbs.tugra_old_ab12cd34_shop)).toEqual(["x"]);
+      expect(ok.dbs.tugra_old_ab12cd34_shop.x.docs).toBe(7);
+      expect(ok.dbs.shop.x.type).toBe("view");
+      // the view cannot be created: everything goes back, and the 7 documents are in shop.x again
+      const bad = world({ tugra_stg_ab12cd34_shop: { x: V("y"), y: C() }, tugra_stg_ab12cd34_authz: {}, shop: { x: C(7) } }, { failCreateView: "shop.x" });
+      expect(bad.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR mongo"]);
+      expect(bad.dbs.shop.x).toMatchObject({ type: "collection", docs: 7 });
+      expect(names(bad.dbs.shop)).toEqual(["x"]);
+      expect(names(bad.dbs.tugra_old_ab12cd34_shop)).toEqual([]);
+    });
+
+    it("r2 H4: a view the copy has is dropped only after its definition is journaled, and is created again by an undo", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { x: C(2), y: C() }, tugra_stg_ab12cd34_authz: {}, shop: { x: V("z"), z: C() } }, { failRename: "shop.y" });
+      expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR rename"]);
+      expect(w.journal[0]).toMatchObject({ k: "dropview", name: "x", viewOn: "z" });
+      expect(w.dbs.shop.x).toMatchObject({ type: "view", viewOn: "z" }); // back as it was
+      expect(names(w.dbs.shop)).toEqual(["x", "z"]);
     });
 
     it("a rename that fails undoes every rename made, in reverse, and the original collections are where they were", () => {
-      const w = world({ tugra_stg_ab12cd34_shop: ["orders", "users"], tugra_stg_ab12cd34_authz: [], shop: ["orders"] }, { failRename: "shop.users" });
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C(), users: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { failRename: "shop.users" });
       expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR rename"]);
       expect(w.quit).toBe(true);
-      expect(w.dbs.shop).toEqual(["orders"]);
-      expect(w.dbs.tugra_stg_ab12cd34_shop.sort()).toEqual(["orders", "users"]);
-      expect(w.dbs.tugra_old_ab12cd34_shop ?? []).toEqual([]);
+      expect(names(w.dbs.shop)).toEqual(["orders"]);
+      expect(names(w.dbs.tugra_stg_ab12cd34_shop)).toEqual(["orders", "users"]);
+      expect(names(w.dbs.tugra_old_ab12cd34_shop)).toEqual([]);
+    });
+
+    it("r2 H4: an authorization that fails to merge puts the users and roles back from the journal copy, and says so only if THAT fails", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { users: ["shop.old"], stagedUsers: ["shop.new"], roles: ["shop.oldrole"], failMergeNo: 1 });
+      expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR authz"]);
+      expect([...w.users.keys()].sort()).toEqual(["admin.root", "shop.old"]); // the users that were dropped are back
+      expect([...w.roles.keys()]).toEqual(["shop.oldrole"]);
+      expect(names(w.dbs.shop)).toEqual(["orders"]);
+      expect(w.dbs.shop.orders.docs).toBe(1); // collections are back too
+      // an undo that cannot restore the authorization says revert, and the clean-up in the shell body is skipped for it
+      const lost = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: {} }, { users: ["shop.old"], stagedUsers: ["shop.new"], mergeFails: true });
+      expect(lost.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR revert"]);
+      expect(MONGO_STAGED_RESTORE_BODY).toContain('*"TUGRA_MONGO_STAGE_ERROR revert"*) ;;');
+    });
+
+    it("r2 H4: a journal copy that is not what was read stops the switch BEFORE the first user or role is dropped", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: {} }, { users: ["shop.old"], stagedUsers: ["shop.new"], journalLoses: true });
+      expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR journal"]);
+      expect(w.calls.some((c) => c.startsWith("dropUser"))).toBe(false);
+      expect([...w.users.keys()]).toContain("shop.old");
     });
 
     it("an authorization that cannot be merged, or whose result is not what was staged, fails with a fixed code", () => {
-      expect(world({ tugra_stg_ab12cd34_authz: [] }, { mergeFails: true }).printed).toEqual(["TUGRA_MONGO_STAGE_ERROR authz"]);
-      expect(world({ tugra_stg_ab12cd34_authz: [] }, { stagedUsers: ["shop.new"], users: [] }).printed).toEqual(["TUGRA_MONGO_STAGE_DONE 0"]);
+      expect(world({ tugra_stg_ab12cd34_authz: {} }, { mergeFails: true }).printed).toEqual(["TUGRA_MONGO_STAGE_ERROR revert"]); // the merge fails in the undo too: that is what revert says
+      expect(world({ tugra_stg_ab12cd34_authz: {} }, { stagedUsers: ["shop.new"], users: [] }).printed).toEqual(["TUGRA_MONGO_STAGE_DONE 0"]);
     });
   });
 
