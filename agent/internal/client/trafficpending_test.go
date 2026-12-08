@@ -7,7 +7,9 @@ import (
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 )
 
-func win(ts int64) *protocol.TrafficMetrics { return &protocol.TrafficMetrics{Type: "traffic_metrics", Ts: ts} }
+func win(ts int64) *protocol.TrafficMetrics {
+	return &protocol.TrafficMetrics{Type: "traffic_metrics", Ts: ts}
+}
 
 // Windows that could not get the write slot are kept and sent later, oldest first and each once: the hub sums them, so none
 // may be lost and none sent twice.
