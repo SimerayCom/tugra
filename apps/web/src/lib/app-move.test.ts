@@ -99,6 +99,12 @@ describe("preflight finding texts", () => {
     expect(text("Blocker", "agent_version_too_old", { server: "s1", version: "0.1.0-beta.70", minVersion: "0.1.0-beta.78" })).toBe("The agent on s1 is 0.1.0-beta.70; a move needs 0.1.0-beta.78 or newer. Update it (Servers, Update agent).");
     expect(text("Blocker", "no_tool", { server: "s2", tools: ["gunzip", "awk"] })).toBe("s2 is missing tools the move needs: gunzip, awk. Install them on that server.");
   });
+
+  it("a registry curl cannot reach is a warning that says Docker may still pull; a single manifest says its platform is unconfirmed; a cross-CPU rebuild says where it is built", () => {
+    expect(text("Warn", "registry_unreachable", { server: "s2", target: "registry.example.com:5000", curlExit: 35 })).toBe("s2 could not reach registry.example.com:5000 directly (curl exit 35). Docker there may still pull from it through its own settings, so the move is not stopped.");
+    expect(text("Warn", "image_platform_unknown", { image: "x/y:1" })).toContain("does not say which CPU it is for");
+    expect(text("Warn", "image_will_be_built", { reason: "arch", commit: "abc1234", buildHost: "target" })).toContain("never built on the old server");
+  });
 });
 
 describe("misc helpers", () => {

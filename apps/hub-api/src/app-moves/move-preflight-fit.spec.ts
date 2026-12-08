@@ -1,4 +1,4 @@
-import { MOVE_EXTRA_TOOLS, MOVE_MIN_AGENT_VERSION, carryBlock, curlReason, evaluateFit, parseEngineVersion, type FitApp, type FitFacts, type FitServer } from "./move-preflight-fit";
+import { MOVE_EXTRA_TOOLS, MOVE_MIN_AGENT_VERSION, carryBlock, curlReason, decideImageStrategy, evaluateFit, parseEngineVersion, pickGitToken, registryHostOf, type FitApp, type FitFacts, type FitServer, type ImageStrategyInput } from "./move-preflight-fit";
 import type { FitProbe } from "./move-preflight-probe";
 
 const GiB = 1024 ** 3;
@@ -163,7 +163,7 @@ describe("rows 38, 43, 44, 47, 48: the image of a Git app", () => {
     expect(evaluateFit(gitApp(), withRunning({ state: "none" }, { git: read("ok", "gone") })).findings[0]).toMatchObject({ code: "git_commit_missing", details: { commit: "abcdef012345" } });
     const ok = evaluateFit(gitApp(), withRunning({ state: "none" }, { git: read("ok", "ok") }));
     expect(ok.image.mode).toBe("build");
-    expect(ok.findings).toEqual([expect.objectContaining({ kind: "warning", code: "image_will_be_built", details: { reason: "not_running", commit: "abcdef012345" } })]);
+    expect(ok.findings).toEqual([expect.objectContaining({ kind: "warning", code: "image_will_be_built", details: { reason: "not_running", buildHost: "target", commit: "abcdef012345" } })]);
     expect(blockers(evaluateFit(gitApp({ pinSha: null }), withRunning({ state: "none" }, { git: read("ok", "na") })))).toEqual([]);
   });
   it("an unreadable remote or an unrun check is never read as fine", () => {
@@ -213,5 +213,127 @@ describe("inside a live move (the runner's re-check)", () => {
     const f = facts({ live: true, git: { state: "failed" }, probe: { source: probe({ running: { state: "none" } }), target: probe({ registry: { "x/y:1": "gone" } }) } });
     expect(evaluateFit(gitApp({ registryRefs: ["x/y:1"] }), f).findings).toEqual([]);
     expect(blockers(evaluateFit(app(), facts({ live: true, probe: { source: probe(), target: probe({ docker: "19.3.0" }) } })))).toEqual(["docker_too_old"]);
+  });
+});
+
+
+describe("decideImageStrategy: the one image decision (the preflight reports it, the runner can ask it)", () => {
+  const run = (over: Record<string, unknown> = {}) => ({ state: "present", id: ID, sizeBytes: GiB, arch: "amd64", ...over }) as FitProbe["running"];
+  const input = (over: Partial<ImageStrategyInput> = {}): ImageStrategyInput => ({ source: "GIT", prebuildEligible: true, running: run(), sourceArch: "amd64", targetArch: "amd64", sourceMemBytes: 16 * GiB, targetMemBytes: 16 * GiB, maxImageBytes: 40 * GiB, ...over });
+
+  it("a running image of the target's platform travels as it is", () => {
+    expect(decideImageStrategy(input())).toEqual({ mode: "carry", buildHost: null, why: null, sizeBytes: GiB });
+  });
+
+  it("cross-architecture: the running image is NOT carried and the build is on the TARGET, even when the source has the memory (an image built there cannot run on the target)", () => {
+    const s = decideImageStrategy(input({ running: run({ arch: "amd64" }), targetArch: "arm64", sourceArch: "amd64", sourceMemBytes: 32 * GiB, targetMemBytes: 2 * GiB }));
+    expect(s).toEqual({ mode: "build", buildHost: "target", why: "arch", sizeBytes: null });
+    // the same pair on one CPU keeps the memory rule: a small target builds nothing, the source builds and the image travels
+    expect(decideImageStrategy(input({ running: { state: "none" }, sourceMemBytes: 32 * GiB, targetMemBytes: 2 * GiB })).buildHost).toBe("source");
+    expect(decideImageStrategy(input({ running: { state: "none" }, sourceMemBytes: 2 * GiB, targetMemBytes: 32 * GiB })).buildHost).toBe("target");
+  });
+
+  it("every reason an image does not travel", () => {
+    expect(decideImageStrategy(input({ running: { state: "none" } })).why).toBe("not_running");
+    expect(decideImageStrategy(input({ running: { state: "unknown" } })).why).toBe("unreadable");
+    expect(decideImageStrategy(input({ running: run({ sizeBytes: 41 * GiB }) })).why).toBe("too_large");
+    expect(decideImageStrategy(input({ running: undefined })).why).toBe("not_running");
+  });
+
+  it("an architecture nobody could read never blocks a carry (the daemon and the recorded one both unknown)", () => {
+    expect(decideImageStrategy(input({ sourceArch: null, targetArch: null, running: run({ arch: null }) })).mode).toBe("carry");
+  });
+
+  it("image and compose apps are pulled by the target; a Git app built elsewhere is left to its deploy", () => {
+    expect(decideImageStrategy(input({ source: "IMAGE" })).mode).toBe("pull");
+    expect(decideImageStrategy(input({ source: "COMPOSE" })).mode).toBe("pull");
+    expect(decideImageStrategy(input({ prebuildEligible: false })).mode).toBe("none");
+  });
+
+  it("the preflight's verdict IS this function's: same mode, same build host in the warning, same reason", () => {
+    const f = facts({
+      server: { source: server("s1", { memBytes: 32 * GiB }), target: server("s2", { arch: "arm64", memBytes: 2 * GiB }) },
+      probe: { source: probe({ running: running({ arch: "amd64" }) }), target: probe({ arch: "arm64" }) },
+      git: { state: "read", check: { branch: "ok", commit: "ok" } },
+    });
+    const r = evaluateFit(gitApp(), f);
+    const strategy = decideImageStrategy({ source: "GIT", prebuildEligible: true, running: f.probe.source!.running, sourceArch: "amd64", targetArch: "arm64", sourceMemBytes: 32 * GiB, targetMemBytes: 2 * GiB, maxImageBytes: f.maxImageBytes });
+    expect(r.image.mode).toBe(strategy.mode);
+    expect(r.findings.find((x) => x.code === "image_will_be_built")!.details).toMatchObject({ reason: strategy.why, buildHost: strategy.buildHost });
+    expect(strategy.buildHost).toBe("target");
+  });
+});
+
+describe("git is a build tool", () => {
+  const gitProbe = (running: FitProbe["running"]) => probe({ running, tools: { gunzip: true, awk: true, base64: true, mktemp: true, git: false } });
+  const f = (running: FitProbe["running"], git: FitFacts["git"] = { state: "skipped" }) => facts({ needTools: { source: MOVE_EXTRA_TOOLS, target: [...MOVE_EXTRA_TOOLS, "git"] }, probe: { source: probe({ running }), target: gitProbe(null) }, git });
+
+  it("a Git app whose running image travels does not need git on the target", () => {
+    expect(evaluateFit(gitApp(), f(running())).missingTools.target).toEqual([]);
+  });
+  it("one that is built there does", () => {
+    expect(evaluateFit(gitApp(), f({ state: "none" }, { state: "read", check: { branch: "ok", commit: "ok" } })).missingTools.target).toEqual(["git"]);
+  });
+  it("a compose stack cloned from Git always builds on the target: git is required", () => {
+    expect(evaluateFit(app({ source: "COMPOSE" }), f(null)).missingTools.target).toEqual(["git"]);
+  });
+});
+
+describe("registry reachability and platforms", () => {
+  const ref = "registry.example.com:5000/team/app:1";
+  const hub = { http: 200, curlExit: 0 };
+  const withReg = (state: FitProbe["registry"][string], exit: number) => facts({ probe: { source: probe(), target: probe({ registry: { [ref]: state }, net: { hub, "registry.example.com:5000": { http: 0, curlExit: exit } } }) } });
+
+  it("the port stays in the registry host", () => {
+    expect(registryHostOf(ref)).toBe("registry.example.com:5000");
+    expect(registryHostOf("ghcr.io/o/p:1")).toBe("ghcr.io");
+    expect(registryHostOf("minio/minio:x")).toBe("registry-1.docker.io");
+    expect(registryHostOf("nginx:1")).toBe("registry-1.docker.io");
+    expect(registryHostOf("localhost:5000/a:1")).toBe("localhost:5000");
+  });
+
+  it("an image already on the target needs no curl: nothing is pulled", () => {
+    expect(evaluateFit(app({ registryRefs: [ref] }), withReg("local", 28)).findings).toEqual([]);
+  });
+
+  it("curl fails but Docker's own manifest check worked: a warning, not a blocker (a mirror or an insecure-registry setting can be invisible to curl)", () => {
+    const r = evaluateFit(app({ registryRefs: [ref] }), withReg("ok", 35));
+    expect(blockers(r)).toEqual([]);
+    expect(r.findings).toEqual([expect.objectContaining({ kind: "warning", code: "registry_unreachable", details: expect.objectContaining({ target: "registry.example.com:5000", curlExit: 35 }) })]);
+  });
+
+  it("curl fails AND Docker could not ask either: blocked", () => {
+    expect(blockers(evaluateFit(app({ registryRefs: [ref] }), withReg("unknown", 28)))).toContain("target_unreachable");
+  });
+
+  it("a registry that answered 'not allowed' is that image's blocker, not an unreachable registry", () => {
+    expect(blockers(evaluateFit(app({ registryRefs: [ref] }), withReg("auth", 28)))).toEqual(["image_not_pullable"]);
+  });
+
+  it("the hub unreachable is still a blocker (the move's relay needs it)", () => {
+    expect(blockers(evaluateFit(app(), facts({ probe: { source: probe(), target: probe({ net: { hub: { http: 0, curlExit: 28 } } }) } })))).toEqual(["target_unreachable"]);
+  });
+
+  it("a single manifest (platform unknown) is reported apart from a confirmed platform, and never blocks", () => {
+    const r = evaluateFit(app({ registryRefs: [ref] }), withReg("platform_unknown", 0));
+    expect(r.findings).toEqual([expect.objectContaining({ kind: "warning", code: "image_platform_unknown", details: { image: ref } })]);
+    expect(evaluateFit(app({ registryRefs: [ref] }), withReg("ok", 0)).findings).toEqual([]);
+  });
+});
+
+describe("a live re-check keeps the accepted image in the disk need", () => {
+  it("the verdict the move was accepted with is returned, not reset to none", () => {
+    const r = evaluateFit(gitApp(), facts({ live: true, acceptedImage: { mode: "carry", sizeBytes: 12 * GiB } }));
+    expect(r.image).toEqual({ mode: "carry", sizeBytes: 12 * GiB });
+    expect(evaluateFit(gitApp(), facts({ live: true })).image).toEqual({ mode: "none", sizeBytes: null });
+  });
+});
+
+describe("git credentials: the build's precedence", () => {
+  it("a linked git source's token replaces the app's own, even an empty one (an ssh repository uses its key); without a source the app's token", () => {
+    expect(pickGitToken({ appToken: "app", sourceToken: "source", hasSource: true })).toBe("source");
+    expect(pickGitToken({ appToken: "app", sourceToken: "", hasSource: true })).toBeNull();
+    expect(pickGitToken({ appToken: "app", sourceToken: null, hasSource: false })).toBe("app");
+    expect(pickGitToken({ appToken: null, sourceToken: null, hasSource: false })).toBeNull();
   });
 });

@@ -118,6 +118,8 @@ export const APP_MOVE_WARNING_CODES = [
   "image_carried",
   "registry_unverified",
   "docker_version_skew",
+  "registry_unreachable",
+  "image_platform_unknown",
   // Recorded by the runner while it executes (never by preflight):
   "deploy_failed_after_move",
   "dns_repoint_failed",

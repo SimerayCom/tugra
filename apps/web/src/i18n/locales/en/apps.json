@@ -1502,6 +1502,8 @@
   "moveBlocker_arch_mismatch_running": "The image the app runs is built for {imageArch}, the new server is {targetArch}, and the app cannot be built again from its repository.",
   "moveWarn_image_will_be_built_not_running": "No container of the app is running, so the new server builds it from the repository (commit {commit}).",
   "moveWarn_image_will_be_built_too_large": "The image the app runs is larger than a move copies, so the new server builds it from the repository (commit {commit}).",
-  "moveWarn_image_will_be_built_arch": "The image the app runs is built for another CPU than the new server's, so the new server builds it from the repository (commit {commit}).",
-  "moveWarn_image_will_be_built_unreadable": "The image the app runs could not be read, so the new server builds it from the repository (commit {commit})."
+  "moveWarn_image_will_be_built_arch": "The image the app runs is built for another CPU than the new server's, so the new server builds it from the repository (commit {commit}); it is never built on the old server.",
+  "moveWarn_image_will_be_built_unreadable": "The image the app runs could not be read, so the new server builds it from the repository (commit {commit}).",
+  "moveWarn_registry_unreachable": "{server} could not reach {target} directly (curl exit {curlExit}). Docker there may still pull from it through its own settings, so the move is not stopped.",
+  "moveWarn_image_platform_unknown": "{image}: the registry gave one manifest that does not say which CPU it is for, so it could not be confirmed to run on the new server."
 }
