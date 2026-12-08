@@ -234,8 +234,8 @@ describe("ProjectMoveRunnerService: the good path", () => {
     const { svc, appMoves } = make({ plan: { acks: { hostMounts: true } as never, repointDns: true } });
     await svc.run("pm1");
     // a1 is on the database network: the project move copied its databases first, so the app move keeps the network (an internal ack)
-    expect(appMoves.start).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true, dbNetworkCarried: true }, repointDns: false, archiveRetainDays: 7, confirmName: "web" });
-    expect(appMoves.start).toHaveBeenCalledWith("u1", "a2", { targetServerId: "s2", acknowledge: { hostMounts: true }, repointDns: false, archiveRetainDays: 7, confirmName: "worker" });
+    expect(appMoves.start).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true, dbNetworkCarried: true }, repointDns: false, archiveRetainDays: 7, confirmName: "web" }, { parentId: "pm1" });
+    expect(appMoves.start).toHaveBeenCalledWith("u1", "a2", { targetServerId: "s2", acknowledge: { hostMounts: true }, repointDns: false, archiveRetainDays: 7, confirmName: "worker" }, { parentId: "pm1" });
   });
 
   it("an app keeps reaching its database by the connection string it already has: the copy keeps the source's login and names, the app keeps the database network", async () => {
@@ -1371,8 +1371,9 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
   it("every app move the project starts is created AS the project's child (in the same insert, not marked afterwards)", async () => {
     const t = make();
     await t.svc.run("pm1");
-    expect(t.w.appMoves.get("mv-a1")).toMatchObject({ parentId: "pm1" });
-    expect(t.w.appMoves.get("mv-a2")).toMatchObject({ parentId: "pm1" });
+    const calls = t.appMoves.start.mock.calls as unknown as Array<[string, string, unknown, { parentId?: string }]>;
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    expect(calls.every((c) => c[3]?.parentId === "pm1")).toBe(true);
   });
 
   it("the owner's undo creates its moves back as the project's children too", async () => {
@@ -1388,7 +1389,102 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
     t.w.apps.get("a1")!.serverId = "s2";
     t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
     await t.svc.run("pm1");
-    expect(t.w.move.phase).toBe("COMPLETED");
+    const back = (t.appMoves.start.mock.calls as unknown as Array<[string, string, { targetServerId: string }, { parentId?: string }]>).find((c) => c[2].targetServerId === "s1");
+    expect(back?.[3]).toEqual({ parentId: "pm1" });
+  });
+});
+
+describe("ProjectMoveRunnerService: the owner's undo has its own deadline (finding: undo inherits the expired freeze)", () => {
+  const undoable = (extra: Partial<Opts> = {}) => {
+    const t = make({
+      ...extra,
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1", "a2"],
+        // the forward copy's freeze ended long ago
+        freezeUntil: "2026-01-01T00:00:00.000Z",
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+        },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.apps.get("a2")!.status = "STOPPED";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.w.links.length = 0;
+    t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    return t;
+  };
+
+  it("sets its own absolute deadline BEFORE it stops anything, and never uses the forward copy's (long past) one for the volume carry back", async () => {
+    const t = undoable({ extraVolumes: VOLS });
+    let atFirstStop: string | undefined;
+    t.apps.stop.mockImplementation(async (_u: string, id: string) => {
+      atFirstStop ??= planOf(t.w).undoUntil;
+      t.w.calls.push(`app.stop:${id}`);
+      t.w.apps.get(id)!.status = "STOPPED";
+    });
+    const carry = (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry;
+    await t.svc.run("pm1");
+    expect(atFirstStop).toEqual(expect.stringMatching(/^20\d\d-/));
+    expect(new Date(atFirstStop!).getTime()).toBeGreaterThan(Date.now());
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    const calls = carry.mock.calls.map((c) => c[0] as { deadlineMs?: number });
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => c.deadlineMs === new Date(atFirstStop!).getTime())).toBe(true); // the undo's, not the expired 2026-01-01 one
+  });
+
+  it("when the undo's own deadline passes it stops at a stage boundary as rollback_incomplete (the writers are listed as still down) and pressing Undo again gets a fresh deadline and finishes", async () => {
+    const t = undoable();
+    t.svc.undoBudgetMs = 1;
+    t.apps.stop.mockImplementation(async (_u: string, id: string) => {
+      t.w.calls.push(`app.stop:${id}`);
+      t.w.apps.get(id)!.status = "STOPPED";
+      await new Promise((r) => setTimeout(r, 5)); // the stop takes longer than the whole budget
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move).toMatchObject({ phase: "FAILED", failureReason: "rollback_incomplete" });
+    expect(t.w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false); // nothing further was started past the deadline
+    // the owner presses Undo again (what ProjectMovesService.rollback does): a fresh deadline, the stages kept
+    t.svc.undoBudgetMs = 6 * 3600_000;
+    const plan = planOf(t.w);
+    delete plan.undoUntil;
+    Object.assign(t.w.move, { phase: "ROLLING_BACK", ownerId: null, plan });
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+  });
+
+  it("a restore into the original database that is still running when the undo's deadline comes is given up on (the writers are not held for it)", async () => {
+    const t = undoable();
+    t.svc.undoBudgetMs = 40;
+    t.backups.restoreTo.mockImplementation(() => new Promise(() => undefined));
+    // an app wrote to the copy: the source has to be brought up to date from it
+    (planOf(t.w) as { apps: Record<string, { stage: string }> }).apps.a1.stage = "redeployed";
+    const t0 = Date.now();
+    await t.svc.run("pm1");
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(t.w.move).toMatchObject({ phase: "FAILED", failureReason: "rollback_incomplete" });
+  });
+});
+
+describe("ProjectMoveRunnerService: a restore or a copy cannot outrun the freeze deadline (finding 6)", () => {
+  it("a database restore that is still running when the freeze deadline comes is given up on: the move rolls back with `timeout`", async () => {
+    const t = make({
+      plan: { frozen: ["a1"], dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } } },
+      moveRow: { phase: "MOVING" },
+    });
+    t.w.apps.get("a1")!.status = "STOPPED";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.svc.freezeBudgetMs = 40;
+    t.backups.restoreTo.mockImplementation(() => new Promise(() => undefined));
+    const t0 = Date.now();
+    await t.svc.run("pm1");
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(t.w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "timeout" });
   });
 });
 

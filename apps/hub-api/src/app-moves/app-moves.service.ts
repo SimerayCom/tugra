@@ -81,7 +81,11 @@ export class AppMovesService {
    * app did not change, no deploy is queued/running and no move is live, then inserts. The partial unique index is the
    * backstop for two concurrent starts (-> 409 move_active).
    */
-  async start(userId: string, appId: string, input: StartAppMoveInput): Promise<{ moveId: string; phase: "QUEUED" }> {
+  /**
+   * `opts.parentId` (internal, never part of the API input) names the project move that starts this one: it is written WITH the row, in the
+   * same insert, so a move of a project can never exist for a moment as an orphan that its own sweeper would treat as free-standing.
+   */
+  async start(userId: string, appId: string, input: StartAppMoveInput, opts: { parentId?: string } = {}): Promise<{ moveId: string; phase: "QUEUED" }> {
     const app = await this.authorizeMutate(userId, appId);
     const target = await this.requireTarget(app, input.targetServerId);
     if (input.confirmName !== app.name) {
@@ -127,6 +131,7 @@ export class AppMovesService {
               acks: input.acknowledge as unknown as Prisma.InputJsonValue,
               repointDns: input.repointDns,
               retainDays: input.archiveRetainDays,
+              ...(opts.parentId ? { parentId: opts.parentId } : {}),
               volumes: volumes as unknown as Prisma.InputJsonValue,
               warnings: pre.warnings as unknown as Prisma.InputJsonValue,
             },
@@ -161,7 +166,7 @@ export class AppMovesService {
    * volumes, or the target leftovers of a ROLLED_BACK/FAILED move (FAILED is how a human clears "needs attention").
    * 409 archive_in_use when the app runs on that server again or another live move uses it.
    */
-  async purgeSource(userId: string, appId: string, moveId: string): Promise<void> {
+  async purgeSource(userId: string, appId: string, moveId: string, opts: { automatic?: boolean } = {}): Promise<void> {
     await this.authorizeMutate(userId, appId);
     const m = await this.prisma.appMove.findFirst({ where: { id: moveId, appId } });
     if (!m) throw new NotFoundException("move not found");
@@ -179,7 +184,8 @@ export class AppMovesService {
         if (outcome !== "purged" && outcome !== "nothing") fail(outcome);
       }
       // the owner's explicit disposal also lets go of the older generation this move replaced on the new server (best effort: it stays listed until it is gone)
-      if (priorArchivesHeld(m).length) await releasePriorArchives(deps, m, { force: true });
+      // an AUTOMATIC purge (a project move's timer) respects the older archive's own deadline; only the owner's request disposes of it early
+      if (priorArchivesHeld(m).length) await releasePriorArchives(deps, m, { force: opts.automatic !== true });
     } else if (m.phase === "ROLLED_BACK" || m.phase === "FAILED") {
       if (m.targetPurgedAt && !hasKeptSnapshots(m) && (m.phase === "ROLLED_BACK" || m.sourcePurgedAt)) throw this.conflict("nothing_to_purge", "nothing is left to remove");
       // An explicit purge also removes the apply rollback snapshots that automatic cleanup keeps. The guard inside

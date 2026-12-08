@@ -320,12 +320,16 @@ export class ProjectMovesService {
     if (row.phase !== "COMPLETED") throw conflict("move_not_completed", "only a completed move has a safety copy");
     const plan = parsePlan(row.plan);
     if (plan.safetyPurged) throw conflict("nothing_to_purge", "the safety copy was already removed");
-    const out = await this.purge(userId, row, plan);
+    const out = await this.purge(userId, row, plan, { automatic: false });
     await this.audit.log({ actor: userId, action: "project.move.purge", target: row.projectId, meta: { moveId: id, ...out } });
     return out;
   }
 
-  private async purge(userId: string, row: ProjectMove, plan: StoredPlan): Promise<{ removed: number; kept: number }> {
+  /**
+   * `automatic` is the timer's purge (this move's own deadline passed): it never disposes of the OLDER generation a child app move
+   * replaced - that archive keeps its own, later deadline (see releasePriorArchives). The owner's explicit purge may.
+   */
+  private async purge(userId: string, row: ProjectMove, plan: StoredPlan, opts: { automatic: boolean }): Promise<{ removed: number; kept: number }> {
     let removed = 0;
     let kept = 0;
     for (const [sourceId, st] of Object.entries(plan.dbs)) {
@@ -342,7 +346,7 @@ export class ProjectMovesService {
     }
     for (const [appId, a] of Object.entries(plan.apps)) {
       if (!a.moveId) continue;
-      await this.appMoves.purgeSource(userId, appId, a.moveId).catch(() => undefined); // the app move's own archive; its sweeper retries
+      await this.appMoves.purgeSource(userId, appId, a.moveId, { automatic: opts.automatic }).catch(() => undefined); // the app move's own archive; its sweeper retries
     }
     plan.safetyPurged = true;
     await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
@@ -387,7 +391,7 @@ export class ProjectMovesService {
       if (plan.safetyPurged) continue;
       if ((await this.access.teamRole(row.actorId, row.teamId)) !== Role.OWNER) continue;
       try {
-        await this.purge(row.actorId, row, plan);
+        await this.purge(row.actorId, row, plan, { automatic: true });
         await this.audit.log({ actor: "system", action: "project.move.purge", target: row.projectId, meta: { moveId: row.id, due: true } });
         done.push(row.id);
       } catch (e) {
