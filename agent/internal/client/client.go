@@ -104,6 +104,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		return err
 	}
 	// Anything the hub sends (a message, its keepalive ping, a pong to ours) proves the path works; see keepalive.go.
+	ka := keepalive
 	live := newLiveness()
 	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
 	conn, _, err := websocket.Dial(dialCtx, cfg.HubURL, &websocket.DialOptions{
@@ -118,14 +119,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	conn.SetReadLimit(maxMessageBytes)
 	defer conn.Close(websocket.StatusNormalClosure, "bye")
 
-	// Writes from the metrics loop and command handlers must be serialized. Each one is time-bounded (writeJSON): a write
-	// stuck on a dead path closes the socket instead of holding this lock — and with it every sender — forever.
-	var writeMu sync.Mutex
-	send := func(v any) error {
-		writeMu.Lock()
-		defer writeMu.Unlock()
-		return writeJSON(ctx, conn, v)
-	}
+	// Writes from the metrics loop and command handlers must be serialized. Each send is time-bounded end to end, lock wait
+	// included (see sender): a write stuck on a dead path closes the socket instead of blocking every sender forever.
+	send := newSender(ctx, conn, ka.writeTimeout).send
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
 	readHandshake := func(v any) error {
@@ -244,10 +240,18 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// Half-open detection: ping on a schedule and drop the socket when the hub has been silent for the idle window, so
 	// this function returns and Supervise reconnects (an outage that swallows packets raises no error on its own).
 	live.touch()
-	idleCh := make(chan error, 1)
 	watchCtx, cancelWatch := context.WithCancel(ctx)
-	defer cancelWatch()
-	go live.watch(watchCtx, conn, func(err error) { idleCh <- err })
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		live.watch(watchCtx, conn, ka)
+	}()
+	// Wait for the watchdog to finish (it aborts the socket itself) before the deferred graceful close below could try a
+	// close handshake on a dead socket.
+	defer func() {
+		cancelWatch()
+		<-watchDone
+	}()
 	// From here this connection is the one journaled commands report on: a command started on an earlier
 	// connection emits its command_log/command_result through the registry's sink, which now points at us.
 	// Detached on exit so a dead socket is never written to (the journal keeps the result for command_status).
@@ -475,7 +479,12 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				sessMu.Unlock()
 				if sess != nil {
 					if data, err := base64.StdEncoding.DecodeString(m.Data); err == nil {
-						_, _ = sess.Write(data)
+						// Queued, never written here: a shell that stops reading stdin must not stall this reader (it
+						// also answers the hub's pings). A full queue ends that one session, clearly.
+						if err := sess.Input(data); errors.Is(err, terminal.ErrInputQueueFull) {
+							fmt.Fprintf(os.Stderr, "terminal session %s: %v; closing it\n", m.SessionID, err)
+							sess.Close()
+						}
 					}
 				}
 			case "term_resize":
@@ -679,13 +688,15 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			if !busy && reg.Running() == 0 && cfg.ProbePrimary(ctx) {
 				return errPrimaryBack
 			}
-		case err := <-idleCh:
-			return err
-		case <-readerDone:
-			select { // the watchdog closed the socket: report the real reason, not the read error it caused
-			case err := <-idleCh:
+		case <-watchDone:
+			if err := live.deadErr(); err != nil {
 				return err
-			default:
+			}
+			return ctx.Err()
+		case <-readerDone:
+			// The watchdog aborted the socket: report its reason, not the read error the abort caused.
+			if err := live.deadErr(); err != nil {
+				return err
 			}
 			// The reason (close code / reset / timeout) tells a hub that closed the socket from a proxy or network path that dropped it.
 			if readerErr != nil {

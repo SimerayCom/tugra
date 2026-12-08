@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,25 +11,47 @@ import (
 	"time"
 
 	"github.com/SimerayCom/tugra/agent/internal/config"
+	"github.com/SimerayCom/tugra/agent/internal/endpoints"
 	"github.com/SimerayCom/tugra/agent/internal/keys"
 	"github.com/SimerayCom/tugra/agent/internal/protocol"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
 
-// shrinkKeepalive scales the liveness windows down so a test covers several of them in a couple of seconds.
-func shrinkKeepalive(t *testing.T) {
+// shrinkKeepalive scales the liveness windows down so a test covers several of them in a couple of seconds. A session
+// reads the settings once when it starts, so the test must join every session it started before the restore runs
+// (startSession's cleanup does; cleanups run last-in first-out).
+func shrinkKeepalive(t *testing.T) keepaliveSettings {
 	t.Helper()
-	p, i, c, w := keepalivePingEvery, keepaliveIdleTimeout, keepaliveCheckEvery, writeTimeout
-	keepalivePingEvery, keepaliveIdleTimeout, keepaliveCheckEvery, writeTimeout = 150*time.Millisecond, 600*time.Millisecond, 50*time.Millisecond, 300*time.Millisecond
-	t.Cleanup(func() { keepalivePingEvery, keepaliveIdleTimeout, keepaliveCheckEvery, writeTimeout = p, i, c, w })
+	old := keepalive
+	keepalive = keepaliveSettings{pingEvery: 200 * time.Millisecond, idleTimeout: 1500 * time.Millisecond, checkEvery: 50 * time.Millisecond, writeTimeout: 500 * time.Millisecond}
+	t.Cleanup(func() { keepalive = old })
+	return keepalive
 }
 
-// liveHub authenticates the agent as "s1" and then either keeps reading (a healthy hub: the library answers pings and
-// pongs by itself while a read is in progress) or stops reading and writing entirely while holding the TCP connection
-// open — what a half-open connection looks like from the agent's side.
-func liveHub(t *testing.T, k hubKeys, silent bool) string {
+type hubMode int
+
+const (
+	hubHealthy hubMode = iota // keeps reading (the library answers pings/pongs while a read is in progress), says nothing
+	hubSilent                 // authenticates, then never reads or writes again while holding TCP open: a half-open connection
+	hubDeaf                   // never reads, but keeps sending (so the agent sees a live hub) — its sends can only back up
+	hubTerm                   // healthy hub that opens a terminal session and floods its stdin; pings the agent, counting pongs
+)
+
+type liveHub struct {
+	url      string
+	accepted atomic.Int32
+	pongsOK  atomic.Int32 // hubTerm: pings the agent answered
+	pongsBad atomic.Int32 // hubTerm: pings it did not answer in time
+	termExit chan struct{}
+	ready    chan struct{} // hubTerm: first flood chunk sent
+	sig      func(string) string
+}
+
+// newLiveHub starts a hub that authenticates any agent as "s1".
+func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 	t.Helper()
+	h := &liveHub{termExit: make(chan struct{}, 1), ready: make(chan struct{}), sig: k.sign}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -36,31 +59,91 @@ func liveHub(t *testing.T, k hubKeys, silent bool) string {
 			return
 		}
 		defer c.CloseNow()
-		ctx := r.Context()
+		c.SetReadLimit(1 << 20)
+		h.accepted.Add(1)
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
 		const nonce = "challenge-1"
 		_ = wsjson.Write(ctx, c, map[string]any{"type": "challenge", "nonce": nonce})
 		var first map[string]any
 		if err := wsjson.Read(ctx, c, &first); err != nil {
 			return
 		}
-		reply := map[string]any{"type": "auth_ok", "serverId": "s1", "hubKey": k.spki, "capabilities": []string{"deploy"}}
+		reply := map[string]any{"type": "auth_ok", "serverId": "s1", "hubKey": k.spki, "capabilities": []string{"deploy", "terminal"}}
 		if hn, _ := first["hubNonce"].(string); hn != "" {
 			reply["hubProof"] = k.sign(protocol.CanonicalHubProof(nonce, hn))
 		}
 		_ = wsjson.Write(ctx, c, reply)
-		if silent {
-			<-release // never read again, never write again, never close
-			return
-		}
-		for {
-			var m map[string]any
-			if err := wsjson.Read(ctx, c, &m); err != nil {
-				return
+		switch mode {
+		case hubSilent:
+			<-release
+		case hubDeaf:
+			h.startTerm(ctx, c, "exec yes\n") // output the agent can never deliver: its writes back up
+			for {
+				select {
+				case <-release:
+					return
+				case <-time.After(50 * time.Millisecond):
+					if wsjson.Write(ctx, c, map[string]any{"type": "noop"}) != nil {
+						return
+					}
+				}
 			}
+		case hubHealthy:
+			for {
+				var m map[string]any
+				if err := wsjson.Read(ctx, c, &m); err != nil {
+					return
+				}
+			}
+		case hubTerm:
+			go func() { // read everything the agent sends (needed for pongs to be processed), note the session's end
+				for {
+					var m map[string]any
+					if err := wsjson.Read(ctx, c, &m); err != nil {
+						return
+					}
+					if m["type"] == "term_exit" {
+						select {
+						case h.termExit <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}()
+			go func() { // ping the agent: an unanswered ping means its socket reader is stuck
+				for ctx.Err() == nil {
+					pctx, pcancel := context.WithTimeout(ctx, 3*time.Second)
+					if c.Ping(pctx) == nil {
+						h.pongsOK.Add(1)
+					} else if ctx.Err() == nil {
+						h.pongsBad.Add(1)
+					}
+					pcancel()
+					time.Sleep(100 * time.Millisecond)
+				}
+			}()
+			h.startTerm(ctx, c, "stty raw -echo; exec sleep 20\n") // a foreground process that never reads stdin...
+			chunk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 256<<10)))
+			close(h.ready)
+			for i := 0; i < 80 && ctx.Err() == nil; i++ { // ...and 20 MB of stdin for it
+				if wsjson.Write(ctx, c, map[string]any{"type": "term_input", "sessionId": "t1", "data": chunk}) != nil {
+					return
+				}
+			}
+			<-release
 		}
 	}))
 	t.Cleanup(func() { close(release); srv.Close() })
-	return "ws" + strings.TrimPrefix(srv.URL, "http") + "/agent"
+	h.url = "ws" + strings.TrimPrefix(srv.URL, "http") + "/agent"
+	return h
+}
+
+// startTerm opens a signed terminal session "t1" (a host shell) and types one line into it.
+func (h *liveHub) startTerm(ctx context.Context, c *websocket.Conn, line string) {
+	_ = wsjson.Write(ctx, c, map[string]any{"type": "term_start", "sessionId": "t1", "target": "", "cols": 80, "rows": 24,
+		"capability": "terminal", "sig": h.sig(protocol.CanonicalTermStart("t1", "", 80, 24, "terminal"))})
+	_ = wsjson.Write(ctx, c, map[string]any{"type": "term_input", "sessionId": "t1", "data": base64.StdEncoding.EncodeToString([]byte(line))})
 }
 
 type sessionResult struct {
@@ -68,72 +151,169 @@ type sessionResult struct {
 	after time.Duration
 }
 
-// startSession runs one agent session against url in the background. It reports when the handshake finished (ready) and
-// how the session ended.
-func startSession(t *testing.T, url string, k hubKeys) (ready *atomic.Bool, done chan sessionResult, cancel context.CancelFunc) {
+// startSession runs one agent session against url in the background and joins it (and so every goroutine that read the
+// settings) when the test ends.
+func startSession(t *testing.T, url string, k hubKeys) (ready chan struct{}, done chan sessionResult, cancel context.CancelFunc) {
 	t.Helper()
 	st, _ := pinnedStore(t, k, true)
-	ready = &atomic.Bool{}
+	ready = make(chan struct{})
 	done = make(chan sessionResult, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	start := time.Now()
+	var once atomic.Bool
+	finished := make(chan struct{})
 	go func() {
-		err := runOnce(ctx, config.Config{HubURL: url}, keys.New(), st, func() { ready.Store(true) }, false)
+		defer close(finished)
+		err := runOnce(ctx, config.Config{HubURL: url}, keys.New(), st, func() {
+			if once.CompareAndSwap(false, true) {
+				close(ready)
+			}
+		}, false)
 		done <- sessionResult{err, time.Since(start)}
 	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(10 * time.Second):
+			t.Error("the session did not stop when its context was cancelled")
+		}
+	})
 	return ready, done, cancel
+}
+
+func waitReady(t *testing.T, ready chan struct{}) {
+	t.Helper()
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session never reached the handshake")
+	}
 }
 
 // The bug: after a network interruption the hub's side was dropped by its keepalive sweep but the agent's socket stayed
 // "open" forever (no error, no data), so the session never returned and nothing reconnected. A silent hub must end the
-// session within the idle window so the supervisor can reconnect.
+// session within the idle window so the supervisor can reconnect — and report the idle reason, not the read error the
+// abort caused.
 func TestHalfOpenHubEndsSession(t *testing.T) {
-	shrinkKeepalive(t)
+	ka := shrinkKeepalive(t)
 	k := newHubKeys(t)
-	ready, done, _ := startSession(t, liveHub(t, k, true), k)
+	ready, done, _ := startSession(t, newLiveHub(t, k, hubSilent).url, k)
+	waitReady(t, ready)
 	select {
 	case r := <-done:
-		if !ready.Load() {
-			t.Fatalf("the session never reached the handshake: %v", r.err)
-		}
 		if r.err == nil || !strings.Contains(r.err.Error(), "unresponsive") {
 			t.Fatalf("want an 'unresponsive' error, got %v", r.err)
 		}
-		if r.after < keepaliveIdleTimeout {
-			t.Fatalf("torn down after %v, before the %v idle window", r.after, keepaliveIdleTimeout)
+		if r.after < ka.idleTimeout {
+			t.Fatalf("torn down after %v, before the %v idle window", r.after, ka.idleTimeout)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("a silent (half-open) hub never ended the session")
 	}
 }
 
 // An idle but healthy connection (the hub says nothing; only our pings and its pongs flow) must NOT be torn down, even
-// across many idle windows — otherwise every quiet agent would flap.
+// across many idle windows — otherwise every quiet agent would flap. The observation starts once authenticated.
 func TestHealthyIdleConnectionIsNotTornDown(t *testing.T) {
-	shrinkKeepalive(t)
+	ka := shrinkKeepalive(t)
 	k := newHubKeys(t)
-	ready, done, cancel := startSession(t, liveHub(t, k, false), k)
+	ready, done, _ := startSession(t, newLiveHub(t, k, hubHealthy).url, k)
+	waitReady(t, ready)
 	select {
 	case r := <-done:
 		t.Fatalf("a healthy idle session ended after %v: %v", r.after, r.err)
-	case <-time.After(5 * keepaliveIdleTimeout):
-	}
-	if !ready.Load() {
-		t.Fatal("the session never reached the handshake")
-	}
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the session did not stop on context cancel")
+	case <-time.After(3 * ka.idleTimeout):
 	}
 }
 
-// A write the peer never drains (full send buffer on a dead path) must fail within writeTimeout and close the socket,
-// not block forever holding the write lock.
-func TestStuckWriteIsBounded(t *testing.T) {
+// The supervisor must dial again after a half-open session is torn down: this is what actually restores the agent.
+func TestHalfOpenSessionIsRedialedBySupervise(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	k := newHubKeys(t)
+	hub := newLiveHub(t, k, hubSilent)
+	st, _ := pinnedStore(t, k, true)
+	mgr, err := endpoints.Open("", endpoints.Endpoint{URL: hub.url}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var waits []time.Duration
+	wait := func(_ context.Context, d time.Duration) {
+		waits = append(waits, d)
+		if hub.accepted.Load() >= 2 && len(waits) >= 2 {
+			cancel() // two sessions dialed and the second one was torn down as well
+		}
+	}
+	start := time.Now()
+	superviseWith(ctx, config.Config{}, keys.New(), st, mgr, Run, wait)
+	if hub.accepted.Load() < 2 {
+		t.Fatalf("the hub saw %d connection(s); the supervisor never redialed after the half-open teardown", hub.accepted.Load())
+	}
+	if len(waits) == 0 || waits[0] != time.Second {
+		t.Fatalf("waits = %v; the first reconnect after an established session waits 1s", waits)
+	}
+	if time.Since(start) < ka.idleTimeout {
+		t.Fatalf("finished in %v, before even one idle window", time.Since(start))
+	}
+}
+
+// A shell that stops reading its stdin (a foreground process ignoring the terminal) fills the PTY buffer. That must not
+// block the goroutine that serves the hub socket: pings keep being answered, the connection stays up, and only that one
+// session is ended, clearly (term_exit), when its input backs up.
+func TestBlockedTerminalInputDoesNotStallTheConnection(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	k := newHubKeys(t)
+	hub := newLiveHub(t, k, hubTerm)
+	ready, done, _ := startSession(t, hub.url, k)
+	waitReady(t, ready)
+	select {
+	case <-hub.ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the hub never started the flood")
+	}
+	time.Sleep(time.Second) // let stdin back up behind the sleeping foreground process
+	okBefore := hub.pongsOK.Load()
+	select {
+	case r := <-done:
+		t.Fatalf("the session ended while a terminal's input was blocked (%v after start): %v", r.after, r.err)
+	case <-time.After(3 * ka.idleTimeout):
+	}
+	if grew := hub.pongsOK.Load() - okBefore; grew < 5 {
+		t.Fatalf("only %d pings answered in the last %v: the socket reader is stuck behind the terminal", grew, 3*ka.idleTimeout)
+	}
+	if bad := hub.pongsBad.Load(); bad > 0 {
+		t.Fatalf("%d pings went unanswered", bad)
+	}
+	select {
+	case <-hub.termExit:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session whose input backed up was never ended (no term_exit)")
+	}
+}
+
+// A hub that is alive but stops reading (a congested path) backs up every agent write. The write deadline must end the
+// session through the real send path — the idle watchdog cannot, because the hub keeps talking.
+func TestStalledWritesEndTheSessionThroughSend(t *testing.T) {
 	shrinkKeepalive(t)
+	k := newHubKeys(t)
+	ready, done, _ := startSession(t, newLiveHub(t, k, hubDeaf).url, k)
+	waitReady(t, ready)
+	select {
+	case r := <-done:
+		if r.err == nil || strings.Contains(r.err.Error(), "unresponsive") {
+			t.Fatalf("want the write-deadline teardown (the hub was still talking), got %v", r.err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("stalled writes never ended the session: send is not time-bounded")
+	}
+}
+
+// The watchdog stores its reason BEFORE it aborts the socket and has aborted it by the time it returns, so a session that
+// waits for it neither masks the reason with the read error nor closes gracefully on a dead socket.
+func TestWatchRecordsReasonThenAbortsAndJoins(t *testing.T) {
+	ka := keepaliveSettings{pingEvery: 20 * time.Millisecond, idleTimeout: 150 * time.Millisecond, checkEvery: 10 * time.Millisecond, writeTimeout: time.Second}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -141,35 +321,74 @@ func TestStuckWriteIsBounded(t *testing.T) {
 			return
 		}
 		defer c.CloseNow()
-		<-release // accepts, then never reads
+		<-release // never reads, never answers
 	}))
-	t.Cleanup(func() { close(release); srv.Close() })
+	defer srv.Close()
+	defer close(release)
 	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-	payload := map[string]string{"x": strings.Repeat("a", 4<<20)}
-	errc := make(chan error, 1)
+	l := newLiveness()
+	readErr := make(chan error, 1)
 	go func() {
-		for {
-			if err := writeJSON(context.Background(), conn, payload); err != nil {
-				errc <- err
-				return
-			}
+		_, _, err := conn.Read(context.Background())
+		if l.deadErr() == nil {
+			err = context.Canceled // the read ended before the reason was recorded: the abort could mask it
 		}
+		readErr <- err
 	}()
-	select {
-	case err := <-errc:
-		if err == nil {
-			t.Fatal("want a write error")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("a stuck write was never bounded")
+	l.watch(context.Background(), conn, ka)
+	if l.deadErr() == nil {
+		t.Fatal("watch returned without recording why")
 	}
-	// The socket is closed, so a following write fails at once instead of waiting for another timeout.
+	if err := conn.Write(context.Background(), websocket.MessageText, []byte("x")); err == nil {
+		t.Fatal("watch returned before the socket was aborted")
+	}
+	select {
+	case err := <-readErr:
+		if err == context.Canceled {
+			t.Fatal("the read failed before the idle reason was recorded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the read never ended")
+	}
+}
+
+// One send is bounded end to end: the deadline starts before the wait for the write lock, so a send queued behind a slow
+// writer cannot outlive it, and cancellation is seen while waiting.
+func TestSendDeadlineCoversTheLockWait(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+
+	s := newSender(context.Background(), conn, 300*time.Millisecond)
+	s.sem <- struct{}{} // a writer that never lets go of the lock
 	t0 := time.Now()
-	if err := writeJSON(context.Background(), conn, map[string]string{"a": "b"}); err == nil || time.Since(t0) > writeTimeout/2 {
-		t.Fatalf("write after a timed-out write: err=%v after %v", err, time.Since(t0))
+	if err := s.send(map[string]string{"a": "b"}); err == nil || time.Since(t0) > 3*time.Second {
+		t.Fatalf("send behind a held lock: err=%v after %v (want a prompt deadline error)", err, time.Since(t0))
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s2 := newSender(ctx, conn, time.Minute)
+	s2.sem <- struct{}{}
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	t0 = time.Now()
+	if err := s2.send(map[string]string{"a": "b"}); err == nil || time.Since(t0) > 3*time.Second {
+		t.Fatalf("send waiting for the lock ignored cancellation: err=%v after %v", err, time.Since(t0))
 	}
 }
