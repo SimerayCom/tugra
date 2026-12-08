@@ -3,13 +3,13 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 )
 
 // Liveness of the hub socket. A network outage that drops packets without resetting the connection leaves a half-open
@@ -24,9 +24,8 @@ import (
 //   - idleTimeout 45 s: three missed pings (and 1.5 hub sweeps); a single lost pong or a short stall is not a dead peer,
 //     while the worst-case detection time stays at idle timeout + one check, i.e. under 50 s.
 //   - checkEvery 5 s: granularity of the check (and of the ping schedule).
-//   - writeTimeout 15 s: bounds one send END TO END (waiting for the write lock included); a write that cannot make
-//     progress (full send buffer on a dead path) closes the socket instead of holding the lock — and with it the
-//     heartbeat loop — forever.
+//   - writeTimeout 15 s: how long a write may make NO progress (and how long a best-effort message waits for the write
+//     slot); a stalled socket is closed after it, while a large message that keeps draining is never cut (see sender).
 type keepaliveSettings struct {
 	pingEvery, idleTimeout, checkEvery, writeTimeout time.Duration
 }
@@ -54,7 +53,19 @@ func (l *liveness) touch() { l.last.Store(int64(time.Since(l.base))) }
 // idle is how long nothing has arrived from the hub.
 func (l *liveness) idle() time.Duration { return time.Since(l.base) - time.Duration(l.last.Load()) }
 
-// deadErr is why watch judged the hub dead (nil while it has not).
+// fail records why the session is going down; the first cause wins, so the error an abort causes in some other goroutine
+// can never replace the real reason.
+func (l *liveness) fail(err error) { l.dead.CompareAndSwap(nil, &err) }
+
+// cause is the recorded reason when there is one, else err.
+func (l *liveness) cause(err error) error {
+	if d := l.deadErr(); d != nil {
+		return d
+	}
+	return err
+}
+
+// deadErr is why the session was judged dead (nil while it was not).
 func (l *liveness) deadErr() error {
 	if e := l.dead.Load(); e != nil {
 		return *e
@@ -78,8 +89,7 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 		case <-t.C:
 		}
 		if idle := l.idle(); idle >= ka.idleTimeout {
-			err := fmt.Errorf("hub unresponsive: nothing received for %s (half-open connection); reconnecting", idle.Round(time.Second))
-			l.dead.Store(&err)
+			l.fail(fmt.Errorf("hub unresponsive: nothing received for %s (half-open connection); reconnecting", idle.Round(time.Second)))
 			_ = conn.CloseNow()
 			return
 		}
@@ -98,30 +108,88 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 	}
 }
 
-// sender serializes the session's writes and bounds each send end to end: the deadline starts BEFORE waiting for the
-// write lock, so a send queued behind slow writers cannot wait longer than the timeout, and it sees cancellation. When
-// a write's deadline passes the library closes the connection, so a stuck write ends the session.
+// sendChunk is how much of one message is written per frame. A large message goes out as several frames of this size, so
+// the library's write lock is released between them and a pong (or our ping) is never stuck behind a multi-MB payload —
+// the hub's own keepalive would otherwise drop a healthy agent that is busy sending a big result.
+const sendChunk = 64 << 10
+
+// errSlotBusy means a best-effort message was dropped because the write slot stayed taken for a whole write timeout. It
+// says nothing about the socket's health: callers skip the message (metrics and heartbeats are periodic anyway).
+var errSlotBusy = errors.New("send skipped: the write slot is busy")
+
+// sender serializes the session's writes on one socket.
+//
+// A write's deadline is about PROGRESS, not total time: the timer is re-armed after every chunk, so a large message that
+// drains slowly but steadily completes, while one whose chunk makes no progress for writeTimeout closes the socket (the
+// library closes the connection when a write's context ends) and records the cause. The wait for the slot is separate:
+// best-effort messages give up after writeTimeout (errSlotBusy, socket untouched); important ones (results, replies)
+// wait for the slot as long as the session lives — every holder is itself bounded by the progress rule, so that wait
+// ends when the holder finishes or the socket is closed.
 type sender struct {
-	ctx     context.Context
-	conn    *websocket.Conn
-	timeout time.Duration
-	sem     chan struct{} // 1-slot lock that can be waited on with a deadline
+	ctx  context.Context
+	conn *websocket.Conn
+	ka   keepaliveSettings
+	fail func(error) // records why the session is being torn down (first cause wins)
+	sem  chan struct{}
 }
 
-func newSender(ctx context.Context, conn *websocket.Conn, timeout time.Duration) *sender {
-	return &sender{ctx: ctx, conn: conn, timeout: timeout, sem: make(chan struct{}, 1)}
+func newSender(ctx context.Context, conn *websocket.Conn, ka keepaliveSettings, fail func(error)) *sender {
+	if fail == nil {
+		fail = func(error) {}
+	}
+	return &sender{ctx: ctx, conn: conn, ka: ka, fail: fail, sem: make(chan struct{}, 1)}
 }
 
-func (s *sender) send(v any) error {
-	wctx, cancel := context.WithTimeout(s.ctx, s.timeout)
-	defer cancel()
+// send writes an important message.
+func (s *sender) send(v any) error { return s.do(v, 0) }
+
+// sendBestEffort writes a message that may be dropped (telemetry): errSlotBusy when it could not get the slot in time.
+func (s *sender) sendBestEffort(v any) error { return s.do(v, s.ka.writeTimeout) }
+
+func (s *sender) do(v any, slotWait time.Duration) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("failed to marshal JSON: %w", err)
+	}
+	var expire <-chan time.Time
+	if slotWait > 0 {
+		t := time.NewTimer(slotWait)
+		defer t.Stop()
+		expire = t.C
+	}
 	select {
 	case s.sem <- struct{}{}:
-	case <-wctx.Done():
-		return fmt.Errorf("write lock not acquired: %w", wctx.Err())
+	case <-expire:
+		return errSlotBusy
+	case <-s.ctx.Done():
+		return s.ctx.Err()
 	}
 	defer func() { <-s.sem }()
-	return wsjson.Write(wctx, s.conn, v)
+	return s.write(b)
+}
+
+func (s *sender) write(b []byte) error {
+	wctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	var stalled atomic.Bool
+	stall := time.AfterFunc(s.ka.writeTimeout, func() { stalled.Store(true); cancel() })
+	defer stall.Stop()
+	w, err := s.conn.Writer(wctx, websocket.MessageText)
+	for off := 0; err == nil && off < len(b); {
+		n := min(sendChunk, len(b)-off)
+		if _, err = w.Write(b[off : off+n]); err == nil {
+			off += n
+			stall.Reset(s.ka.writeTimeout)
+		}
+	}
+	if err == nil {
+		err = w.Close()
+	}
+	if err != nil && stalled.Load() {
+		err = fmt.Errorf("hub write stalled: no progress for %s; reconnecting: %w", s.ka.writeTimeout, err)
+		s.fail(err)
+	}
+	return err
 }
 
 // readJSON is wsjson.Read that also reports progress: touch is called when a message starts and for every chunk of it,

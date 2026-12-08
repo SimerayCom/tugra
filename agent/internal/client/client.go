@@ -119,9 +119,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	conn.SetReadLimit(maxMessageBytes)
 	defer conn.Close(websocket.StatusNormalClosure, "bye")
 
-	// Writes from the metrics loop and command handlers must be serialized. Each send is time-bounded end to end, lock wait
-	// included (see sender): a write stuck on a dead path closes the socket instead of blocking every sender forever.
-	send := newSender(ctx, conn, ka.writeTimeout).send
+	// Writes from the metrics loop and command handlers must be serialized (see sender): a write that stops making
+	// progress closes the socket instead of blocking every sender forever; telemetry is dropped when the slot stays busy.
+	snd := newSender(ctx, conn, ka, live.fail)
+	send, sendBestEffort := snd.send, snd.sendBestEffort
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
 	readHandshake := func(v any) error {
@@ -299,7 +300,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// stays current across server upgrades / kernel patches on long sessions.
 	sendHostInfo := func() {
 		if info, err := hostinfo.Collect(); err == nil {
-			_ = send(protocol.HostInfoMsg{Type: "host_info", Info: info})
+			_ = sendBestEffort(protocol.HostInfoMsg{Type: "host_info", Info: info})
 		}
 	}
 	sendHostInfo()
@@ -636,7 +637,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				return
 			case <-csTicker.C:
 				if samples, err := csColl.Sample(loopCtx); err == nil && len(samples) > 0 {
-					_ = send(protocol.ContainerMetrics{Type: "container_metrics", Ts: time.Now().UnixMilli(), Samples: samples})
+					_ = sendBestEffort(protocol.ContainerMetrics{Type: "container_metrics", Ts: time.Now().UnixMilli(), Samples: samples})
 				}
 			}
 		}
@@ -658,7 +659,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case <-tTicker.C:
 				tc.IngestNew()
 				if sum := tc.Flush(); sum != nil {
-					_ = send(*sum)
+					_ = sendBestEffort(*sum)
 				}
 			}
 		}
@@ -707,12 +708,14 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			sendHostInfo()
 		case <-ticker.C:
 			if sample, err := coll.Sample(); err == nil {
-				if err := send(protocol.Metrics{Type: "metrics", Sample: sample}); err != nil {
-					return err
+				// A busy write slot (a big result is draining) just skips this beat: liveness is the watchdog's job, and
+				// a stalled socket is closed by the sender itself.
+				if err := sendBestEffort(protocol.Metrics{Type: "metrics", Sample: sample}); err != nil && !errors.Is(err, errSlotBusy) {
+					return live.cause(err)
 				}
 			}
-			if err := send(protocol.Heartbeat{Type: "heartbeat", Ts: time.Now().UnixMilli()}); err != nil {
-				return err
+			if err := sendBestEffort(protocol.Heartbeat{Type: "heartbeat", Ts: time.Now().UnixMilli()}); err != nil && !errors.Is(err, errSlotBusy) {
+				return live.cause(err)
 			}
 		}
 	}

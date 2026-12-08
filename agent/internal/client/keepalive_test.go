@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -302,8 +303,8 @@ func TestStalledWritesEndTheSessionThroughSend(t *testing.T) {
 	waitReady(t, ready)
 	select {
 	case r := <-done:
-		if r.err == nil || strings.Contains(r.err.Error(), "unresponsive") {
-			t.Fatalf("want the write-deadline teardown (the hub was still talking), got %v", r.err)
+		if r.err == nil || !strings.Contains(r.err.Error(), "write stalled") {
+			t.Fatalf("want the write-stall teardown (the hub was still talking), got %v", r.err)
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("stalled writes never ended the session: send is not time-bounded")
@@ -356,9 +357,10 @@ func TestWatchRecordsReasonThenAbortsAndJoins(t *testing.T) {
 	}
 }
 
-// One send is bounded end to end: the deadline starts before the wait for the write lock, so a send queued behind a slow
-// writer cannot outlive it, and cancellation is seen while waiting.
-func TestSendDeadlineCoversTheLockWait(t *testing.T) {
+// The slot wait is bounded for best-effort messages and never mistaken for a dead socket: a heartbeat that cannot get the
+// slot is skipped (errSlotBusy) and the connection stays usable. An important message keeps waiting for the slot but sees
+// cancellation, and a write that stops making progress is recorded as the stall that ended the session.
+func TestSendSlotWaitAndStallPolicy(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -366,29 +368,111 @@ func TestSendDeadlineCoversTheLockWait(t *testing.T) {
 			return
 		}
 		defer c.CloseNow()
-		<-release
+		<-release // never reads
 	}))
 	defer srv.Close()
 	defer close(release)
+	dial := func() *websocket.Conn {
+		conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.CloseNow() })
+		return conn
+	}
+	ka := keepaliveSettings{writeTimeout: 300 * time.Millisecond}
+
+	conn := dial()
+	s := newSender(context.Background(), conn, ka, nil)
+	s.sem <- struct{}{} // a writer that is busy (and making progress)
+	t0 := time.Now()
+	if err := s.sendBestEffort(map[string]string{"a": "b"}); !errors.Is(err, errSlotBusy) || time.Since(t0) > 3*time.Second {
+		t.Fatalf("best-effort send behind a busy slot: err=%v after %v (want errSlotBusy soon)", err, time.Since(t0))
+	}
+	<-s.sem
+	if err := s.send(map[string]string{"a": "b"}); err != nil {
+		t.Fatalf("the skipped message must not have damaged the socket: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s2 := newSender(ctx, dial(), keepaliveSettings{writeTimeout: time.Minute}, nil)
+	s2.sem <- struct{}{}
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	t0 = time.Now()
+	if err := s2.send(map[string]string{"a": "b"}); err == nil || time.Since(t0) > 3*time.Second {
+		t.Fatalf("send waiting for the slot ignored cancellation: err=%v after %v", err, time.Since(t0))
+	}
+
+	var failed atomic.Pointer[error]
+	s3 := newSender(context.Background(), dial(), ka, func(err error) { failed.CompareAndSwap(nil, &err) })
+	big := map[string]string{"x": strings.Repeat("a", 48<<20)} // more than any socket buffer: the write must stall
+	t0 = time.Now()
+	err := s3.send(big)
+	if err == nil || !strings.Contains(err.Error(), "write stalled") || time.Since(t0) > 5*time.Second {
+		t.Fatalf("stalled write: err=%v after %v (want a prompt 'write stalled' error)", err, time.Since(t0))
+	}
+	if f := failed.Load(); f == nil || !strings.Contains((*f).Error(), "write stalled") {
+		t.Fatalf("the stall was not recorded as the cause: %v", f)
+	}
+}
+
+// A large result that drains slowly but steadily (a congested uplink, a busy hub) must finish: the write deadline is about
+// progress, not about the total time of the message. Only a write that stops making progress ends the connection.
+func TestSlowButProgressingLargeWriteKeepsTheConnection(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	got := make(chan int, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		c.SetReadLimit(64 << 20)
+		_, rd, err := c.Reader(r.Context())
+		if err != nil {
+			return
+		}
+		buf := make([]byte, 256<<10)
+		total := 0
+		since := 0
+		for { // ~5 MB/s: far longer than the 500 ms write timeout for the whole message, well inside it per chunk
+			n, err := rd.Read(buf)
+			total += n
+			if since += n; since >= len(buf) {
+				since = 0
+				time.Sleep(50 * time.Millisecond)
+			}
+			if err != nil {
+				break
+			}
+		}
+		got <- total
+	}))
+	t.Cleanup(srv.Close)
 	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.CloseNow()
-
-	s := newSender(context.Background(), conn, 300*time.Millisecond)
-	s.sem <- struct{}{} // a writer that never lets go of the lock
-	t0 := time.Now()
-	if err := s.send(map[string]string{"a": "b"}); err == nil || time.Since(t0) > 3*time.Second {
-		t.Fatalf("send behind a held lock: err=%v after %v (want a prompt deadline error)", err, time.Since(t0))
+	s := newTestSender(context.Background(), conn, ka)
+	start := time.Now()
+	if err := s.send(map[string]string{"x": strings.Repeat("a", 24<<20)}); err != nil {
+		t.Fatalf("a slow but progressing write was cut after %v: %v", time.Since(start), err)
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	s2 := newSender(ctx, conn, time.Minute)
-	s2.sem <- struct{}{}
-	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	t0 = time.Now()
-	if err := s2.send(map[string]string{"a": "b"}); err == nil || time.Since(t0) > 3*time.Second {
-		t.Fatalf("send waiting for the lock ignored cancellation: err=%v after %v", err, time.Since(t0))
+	if time.Since(start) <= ka.writeTimeout {
+		t.Skipf("the write finished in %v, inside the write timeout: nothing was proven (socket buffers swallowed it)", time.Since(start))
 	}
+	select {
+	case n := <-got:
+		if n < 24<<20 {
+			t.Fatalf("the hub received %d bytes, want the whole message", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the hub never received the whole message")
+	}
+}
+
+// newTestSender builds a sender the way a session does.
+func newTestSender(ctx context.Context, conn *websocket.Conn, ka keepaliveSettings) *sender {
+	return newSender(ctx, conn, ka, nil)
 }
