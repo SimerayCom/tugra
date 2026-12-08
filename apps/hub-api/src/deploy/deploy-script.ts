@@ -730,18 +730,8 @@ export function gitUrlHost(url: string): string | null {
   return m ? m[1].toLowerCase() : null;
 }
 
-/**
- * An https git URL with its userinfo taken out: `https://user:secret@host/x` or `https://TOKEN@host/x` becomes `https://host/x` and the secret
- * (the password, else a lone userinfo, as a personal access token is written) comes back separately. Git is never handed a URL that carries a
- * credential: it would sit in the process arguments (and in a clone's `.git/config`); the caller sends the secret through GIT_ASKPASS instead.
- */
-export function stripHttpsUserinfo(gitUrl: string): { url: string; secret: string | null } {
-  const m = /^(https:\/\/)([^/@]*)@(.*)$/i.exec(gitUrl ?? "");
-  if (!m) return { url: gitUrl ?? "", secret: null };
-  const colon = m[2].indexOf(":");
-  const secret = colon >= 0 ? m[2].slice(colon + 1) : m[2];
-  return { url: `${m[1]}${m[3]}`, secret: secret || null };
-}
+import { stripHttpsUserinfo } from "./git-url";
+export { stripHttpsUserinfo };
 
 export function gitAuthUrl(gitUrl: string): string {
   return gitUrl.replace(/^https:\/\//i, "https://x-access-token@");
@@ -1221,19 +1211,41 @@ esac
   return steps;
 }
 
+/** How long a build waits for its own lock (only the sweeper, briefly, can hold it) before it gives up instead of touching the checkout. */
+export const BUILD_LOCK_WAIT_SEC = 60;
+
 /**
- * The invocation's own lock, held for the life of the deploy shell (fd 9, released when the shell and everything it started have exited), and a
- * sweep of what OTHER invocations of this app left behind. The sweep deletes a checkout and its generated files only when it can take that
- * invocation's lock (`flock -n`): a build still running holds it, so it is never swept, however long it has been going. The age of a directory
- * decides nothing, and without `flock` on the host nothing is swept at all.
+ * The invocation's own lock, and a sweep of what OTHER invocations of this app left behind.
+ *
+ * Acquisition comes first and is not optional: the build opens `<dir>.lock` (created if missing), takes `flock` on it (waiting, then failing the
+ * deploy: it never goes on without the lock), and then checks that the path still names the file it locked (`-ef`, same device and inode). The
+ * sweeper deletes a lock file only while holding it, so a build that won the open but lost the lock to a sweep finds its path gone or replaced,
+ * and reopens: the path and the lock stay bound to one inode from acquisition to cleanup. Only then does the checkout exist. The lock is held on
+ * fd 9 for the life of the deploy shell and everything it starts.
+ *
+ * The sweep takes each OTHER invocation's lock with `flock -n`, re-checks that the path is still the file it holds, and only then deletes the
+ * checkout, its generated files and the lock file. A build still running holds its lock, so it is never swept however long it has been going;
+ * the age of a directory decides nothing. A host without `flock` neither locks nor sweeps.
  */
-function buildDirLockSteps(appId: string, bid: string): string[] {
+export function buildDirLockSteps(appId: string, bid: string, waitSec: number = BUILD_LOCK_WAIT_SEC): string[] {
   const lock = `/etc/tugra/builds/${bid}.lock`;
   return [
     "mkdir -p /etc/tugra/builds",
     `TUGRA_LK=${lock}`,
-    `if command -v flock >/dev/null 2>&1; then exec 9>"$TUGRA_LK" || true; flock -n 9 || true; fi`,
-    `if command -v flock >/dev/null 2>&1; then for lk in /etc/tugra/builds/${appId}-*.lock; do [ -e "$lk" ] || continue; [ "$lk" = "$TUGRA_LK" ] && continue; flock -n "$lk" sh -c 'b=\${1%.lock}; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.plan.json" "$b.plan.json.tmp"; rm -f "$1"' sh "$lk" >/dev/null 2>&1 || true; done; fi`,
+    `if command -v flock >/dev/null 2>&1; then`,
+    `  TUGRA_LOCKED=""`,
+    `  for TUGRA_TRY in 1 2 3 4 5 6 7 8; do`,
+    `    exec 9>>"$TUGRA_LK" || { echo "TUGRA: cannot open the build lock"; exit 1; }`,
+    `    flock -w ${Math.max(1, Math.round(waitSec))} 9 || { echo "TUGRA: could not take the build lock"; exit 1; }`,
+    `    if [ "$TUGRA_LK" -ef /proc/self/fd/9 ]; then TUGRA_LOCKED=1; break; fi`,
+    `  done`,
+    `  [ -n "$TUGRA_LOCKED" ] || { echo "TUGRA: could not take the build lock"; exit 1; }`,
+    `  for lk in /etc/tugra/builds/${appId}-*.lock; do`,
+    `    [ -e "$lk" ] || continue`,
+    `    [ "$lk" = "$TUGRA_LK" ] && continue`,
+    `    ( flock -n 9 || exit 0; [ "$lk" -ef /proc/self/fd/9 ] || exit 0; b="\${lk%.lock}"; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.plan.json" "$b.plan.json.tmp"; rm -f "$lk" ) 9>>"$lk" 2>/dev/null || true`,
+    `  done`,
+    `fi`,
   ];
 }
 

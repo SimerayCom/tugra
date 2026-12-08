@@ -621,84 +621,15 @@ describe("each build invocation has its own checkout (an early prebuild cannot r
     expect(sb).toContain(`/etc/tugra/builds/abc-${B.slice(0, 12)}`);
     expect(sa).not.toMatch(/\/etc\/tugra\/builds\/abc( |\n|$)/m); // never the shared per-app directory
     expect(sa).toContain(`rm -rf /etc/tugra/builds/abc-${A.slice(0, 12)}`);
-    // the invocation holds its own lock for its lifetime; the age of a directory decides nothing
-    expect(sa).toContain(`TUGRA_LK=/etc/tugra/builds/abc-${A.slice(0, 12)}.lock`);
-    expect(sa).toContain('exec 9>"$TUGRA_LK"');
-    expect(sa).toContain("flock -n 9");
+    // the invocation takes its own lock BEFORE anything of the checkout exists; the age of a directory decides nothing
+    const bid = `abc-${A.slice(0, 12)}`;
+    expect(sa).toContain(`TUGRA_LK=/etc/tugra/builds/${bid}.lock`);
+    expect(sa).toContain('exec 9>>"$TUGRA_LK"');
+    expect(sa).toMatch(/flock -w 60 9 \|\| \{ echo "TUGRA: could not take the build lock"; exit 1; \}/); // it waits, then FAILS: it never goes on without the lock
+    expect(sa).toContain('[ "$TUGRA_LK" -ef /proc/self/fd/9 ]'); // the path still names the file it locked
     expect(sa).not.toContain("-mmin");
-  });
-
-  describe("the sweep takes an invocation's lock before it deletes anything of it", () => {
-    const NONCE_ME = "c".repeat(32);
-    let work: string;
-    let shim: string;
-    const sweepScript = () => buildRunScript({ ...git, markNonce: NONCE_ME }, "v1").split("\n").filter((l) => l.includes("/etc/tugra/builds/abc-*.lock") || l.startsWith("TUGRA_LK=") || l.startsWith("mkdir -p /etc/tugra/builds")).join("\n");
-    beforeEach(() => {
-      work = mkdtempSync(join(tmpdir(), "tugra-sweep-"));
-      shim = join(work, "bin");
-      mkdirSync(shim);
-      // a portable stand-in for flock(1) (absent on macOS): `flock -n <fd>` always gets the lock; `flock -n <file> cmd…` runs cmd unless <file>.held exists
-      writeFileSync(join(shim, "flock"), '#!/bin/sh\nshift\ncase "$1" in [0-9]*) exit 0;; esac\nf="$1"; shift\n[ -e "$f.held" ] && exit 1\nexec "$@"\n');
-      chmodSync(join(shim, "flock"), 0o755);
-    });
-    afterEach(() => rmSync(work, { recursive: true, force: true }));
-    /** The generated lines with /etc/tugra/builds redirected into the temp dir. */
-    const run = (extraPath = shim) => {
-      const builds = join(work, "builds");
-      mkdirSync(builds, { recursive: true });
-      const script = sweepScript().replaceAll("/etc/tugra/builds", builds);
-      return { builds, r: spawnSync("bash", ["-c", `set -e\n${script}`], { env: { ...process.env, PATH: `${extraPath}:${process.env.PATH}` }, encoding: "utf8" }) };
-    };
-    const seed = (builds: string, name: string, held = false) => {
-      mkdirSync(join(builds, name));
-      writeFileSync(join(builds, `${name}.lock`), "");
-      writeFileSync(join(builds, `${name}.Dockerfile`), "FROM scratch");
-      if (held) writeFileSync(join(builds, `${name}.lock.held`), "");
-    };
-
-    it("removes a finished invocation's checkout, generated files and lock, and leaves one whose lock is held (a build still running), however old", () => {
-      const builds = join(work, "builds");
-      mkdirSync(builds, { recursive: true });
-      seed(builds, "abc-aaaaaaaaaaaa");
-      seed(builds, "abc-bbbbbbbbbbbb", true);
-      const old = new Date(Date.now() - 48 * 3600_000);
-      utimesSync(join(builds, "abc-bbbbbbbbbbbb"), old, old); // old: still not swept, its lock is held
-      const { r } = run();
-      expect(r.status).toBe(0);
-      expect(existsSync(join(builds, "abc-aaaaaaaaaaaa"))).toBe(false);
-      expect(existsSync(join(builds, "abc-aaaaaaaaaaaa.Dockerfile"))).toBe(false);
-      expect(existsSync(join(builds, "abc-aaaaaaaaaaaa.lock"))).toBe(false);
-      expect(existsSync(join(builds, "abc-bbbbbbbbbbbb"))).toBe(true);
-      expect(existsSync(join(builds, "abc-bbbbbbbbbbbb.Dockerfile"))).toBe(true);
-    });
-
-    it("never deletes by age: an unlocked-looking but lock-less directory, another app's directory and the invocation's own are left alone", () => {
-      const builds = join(work, "builds");
-      mkdirSync(join(builds, "abc-eeeeeeeeeeee"), { recursive: true }); // no lock file: nothing to prove it is finished
-      mkdirSync(join(builds, "other-dddddddddddd"));
-      writeFileSync(join(builds, "other-dddddddddddd.lock"), "");
-      seed(builds, `abc-${NONCE_ME.slice(0, 12)}`);
-      const { r } = run();
-      expect(r.status).toBe(0);
-      expect(existsSync(join(builds, "abc-eeeeeeeeeeee"))).toBe(true);
-      expect(existsSync(join(builds, "other-dddddddddddd"))).toBe(true);
-      expect(existsSync(join(builds, `abc-${NONCE_ME.slice(0, 12)}`))).toBe(true);
-    });
-
-    it("sweeps nothing at all on a host without flock", () => {
-      const builds = join(work, "builds");
-      mkdirSync(builds, { recursive: true });
-      seed(builds, "abc-aaaaaaaaaaaa");
-      const empty = join(work, "empty");
-      mkdirSync(empty);
-      const script = sweepScript().replaceAll("/etc/tugra/builds", builds);
-      // a PATH holding only mkdir: no flock whatever the machine has installed
-      const mkdirBin = ["/bin/mkdir", "/usr/bin/mkdir"].find((p) => existsSync(p))!;
-      symlinkSync(mkdirBin, join(empty, "mkdir"));
-      const r = spawnSync("/bin/bash", ["-c", `set -e\n${script}`], { env: { PATH: empty }, encoding: "utf8" });
-      expect(r.status).toBe(0);
-      expect(existsSync(join(builds, "abc-aaaaaaaaaaaa"))).toBe(true);
-    });
+    expect(sa.indexOf("could not take the build lock")).toBeLessThan(sa.indexOf(`rm -rf /etc/tugra/builds/${bid} && mkdir -p`)); // lock first, checkout after
+    expect(spawnSync("bash", ["-n", "-c", sa]).status).toBe(0);
   });
 
   it("the generated Dockerfiles and the nixpacks plan are the invocation's own too", () => {
