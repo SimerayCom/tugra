@@ -584,8 +584,9 @@ describe("BackupRunnerService.verifyScheduled", () => {
 });
 
 describe("dump and restore budget", () => {
-  it("is only an outer ceiling of a day: a dump or restore stops on a stall, not on its size", () => {
-    expect(BACKUP_TIMEOUT_MS).toBe(24 * 3_600_000);
-    expect(RESTORE_TIMEOUT_MS).toBe(24 * 3_600_000);
+  it("is only an outer ceiling of two weeks: a dump or restore stops on a stall, not on its size, so a big database over a slow link is never cut while it moves", () => {
+    expect(BACKUP_TIMEOUT_MS).toBe(14 * 24 * 3_600_000);
+    expect(RESTORE_TIMEOUT_MS).toBe(14 * 24 * 3_600_000);
+    expect(BACKUP_TIMEOUT_MS).toBeLessThan(2 ** 31 - 1); // a timer cannot hold more than ~24 days
   });
 });

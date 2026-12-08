@@ -30,9 +30,10 @@ import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 
 // A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size.
-// This is only the outer ceiling for one that keeps trickling: a day.
-export const BACKUP_TIMEOUT_MS = 24 * 3_600_000;
-export const RESTORE_TIMEOUT_MS = 24 * 3_600_000;
+// This is only the outer ceiling for one that keeps trickling: two weeks, so a big database over a slow link is never cut while it moves
+// (a timer cannot hold much more than 24 days).
+export const BACKUP_TIMEOUT_MS = 14 * 24 * 3_600_000;
+export const RESTORE_TIMEOUT_MS = 14 * 24 * 3_600_000;
 
 @Injectable()
 export class BackupRunnerService {
