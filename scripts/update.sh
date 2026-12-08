@@ -131,7 +131,20 @@ env_put() {
 set_env() { env_put "$ENV_FILE" "$1" "$2"; }
 # set_status <phase> <target> [<error as a JSON string literal>] [<extra JSON members, each starting with a comma>]
 set_status() { redis SET "$STATUS_KEY" "{\"phase\":\"$1\",\"targetVersion\":\"$2\",\"error\":${3:-null}${4:-}}" EX "$STATUS_TTL"; }
-release_lock() { redis DEL "$LOCK_KEY"; }
+# Release the update lease only if it is still OURS: the hub queues the job with the token it took the lease with (lockToken), and
+# a lease that lapsed and was taken by someone else is not touched. A job from an older hub carries no token: plain DEL as before.
+JOB_LOCK_TOKEN=""
+release_lock() {
+  if [ -n "$JOB_LOCK_TOKEN" ]; then
+    redis EVAL "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end" 1 "$LOCK_KEY" "$JOB_LOCK_TOKEN"
+  else
+    redis DEL "$LOCK_KEY"
+  fi
+}
+# Tell the hub this watcher runs lock-aware code (lib/stacklock.sh): the hub only refreshes the update helper over a watcher it
+# knows holds the host lock. Re-announced every loop turn; the key expires on its own when this process is gone.
+WATCHER_KEY="instance:update:watcher"
+announce_watcher() { if declare -F stacklock_acquire >/dev/null 2>&1; then redis SET "$WATCHER_KEY" '{"lock":true}' EX 180 >/dev/null 2>&1 || true; fi; }
 
 # Dry-run switch for the snapshot library: a dedicated variable owned by THIS script (plain assignment, from our
 # own flag), so an inherited generic DRY in some other environment can never change snapshot behaviour.
@@ -469,46 +482,41 @@ refresh_updater_self() {
     log "warning: the updater image $want is not pulled yet; leaving the updater as it is (the next update or start retries)"
     return 0
   fi
-  # Never remove a helper that is still working (it may be mid-recreate); an exited one of ours is cleaned up.
-  local hstate
+  # Never touch a helper that is still working (it may be mid-recreate); an exited one of ours is cleaned up. Only a helper that
+  # carries our label is ever removed.
+  local hstate hlabel
   hstate="$(docker inspect --type container -f '{{.State.Running}}' tugra-updater-refresh 2>/dev/null || true)"
   if [ "$hstate" = "true" ]; then
     log "a refresh helper is still running — not starting another (the next update or start retries)"
     return 0
   fi
-  if [ -n "$hstate" ]; then docker rm -f tugra-updater-refresh >/dev/null 2>&1 || true; fi
-  # The helper takes the host stack lock itself once this process hands it over (below), recreates the updater under it
-  # and releases it; it runs from the checkout's copy of the helper library when there is one.
-  local lockdir hlib held_here=0
-  hlib=""
-  if declare -F stacklock_acquire >/dev/null 2>&1 && [ -f "$REPO_DIR/scripts/lib/stacklock.sh" ]; then
-    hlib="$src/scripts/lib/stacklock.sh"
-    lockdir="$(stacklock_path "$REPO_DIR")"
-    # Inside an update the lock is already ours; the start-up catch-up takes it for this refresh (and leaves it alone when busy).
-    if [ "$(stacklock_owner "$lockdir")" != "$(stacklock_self)" ]; then
-      if ! stacklock_acquire "$lockdir" "$(stacklock_self)" refresh 0; then
-        log "another update or refresh holds the stack lock — not starting the updater refresh now (the next update or start retries)"
-        return 0
-      fi
-      held_here=1
-    fi
+  if [ -n "$hstate" ]; then
+    hlabel="$(docker inspect --type container -f '{{index .Config.Labels "io.tugra.refresh"}}' tugra-updater-refresh 2>/dev/null || true)"
+    if [ "$hlabel" = "1" ]; then docker rm tugra-updater-refresh >/dev/null 2>&1 || true; else log "a container named tugra-updater-refresh that is not ours is in the way — leaving it"; return 0; fi
+  fi
+  # The helper takes the host stack lock ITSELF (it waits for this process's own hold to end), re-checks the install under it and
+  # recreates the updater - the same library the hub-started refresh runs (lib/refreshhelper.sh), from the checkout's copy.
+  local hlib="" project version
+  project="${COMPOSE_PROJECT_NAME:-tugra}"
+  version="$(env_get TUGRA_VERSION)"
+  [ -f "$REPO_DIR/scripts/lib/refreshhelper.sh" ] && [ -f "$REPO_DIR/scripts/lib/stacklock.sh" ] && [ -f "$REPO_DIR/scripts/lib/stackcheck.sh" ] && hlib="$src/scripts/lib"
+  local hcmd
+  if [ -n "$hlib" ] && [ -n "$version" ]; then
+    hcmd='. "$1/stacklock.sh"; . "$1/stackcheck.sh"; . "$1/refreshhelper.sh"; REFRESHHELPER_UPDATE="$2/scripts/update.sh" REFRESHHELPER_PRUNE="$2/scripts/update.sh" REFRESHHELPER_LOCK_WAIT=180 REFRESHHELPER_DELAY=5 refreshhelper_run "$2" "$3" "$4" "$5" "" tugra-updater'
+  else
+    hcmd='sleep 5 && exec docker compose --profile updater --project-directory "$2/deploy" --env-file "$2/.env" -f "$2/deploy/docker-compose.yml" up -d --no-deps tugra-updater'
   fi
   if docker run -d --rm --name tugra-updater-refresh \
-      --label io.tugra.refresh=1 --label "io.tugra.project=${COMPOSE_PROJECT_NAME:-tugra}" --label "io.tugra.attempt=update-$(date +%s)" \
+      --label io.tugra.refresh=1 --label "io.tugra.project=$project" --label "io.tugra.attempt=update-$(date +%s)" --label "io.tugra.target=${version:-unknown}" --label io.tugra.services=tugra-updater \
       -v /var/run/docker.sock:/var/run/docker.sock -v "$src:$src" -w "$src" --entrypoint bash "$image" \
-      -c 'sleep 5; if [ -n "$2" ] && [ -f "$2" ]; then . "$2"; stacklock_wait_owner "$3" tugra-updater-refresh 60 || exit 3; trap "stacklock_release \"$3\" tugra-updater-refresh" EXIT; fi; docker compose --profile updater --project-directory "$1/deploy" --env-file "$1/.env" -f "$1/deploy/docker-compose.yml" up -d --no-deps tugra-updater' \
-      sh "$src" "$hlib" "$src/backups/.tugra-stack.lock" >/dev/null 2>&1; then
+      -c "$hcmd" \
+      sh "$hlib" "$src" "$project" "$version" "$src/backups/.tugra-stack.flock" >/dev/null 2>&1; then
     UPDATER_REFRESH_SCHEDULED=1
-    # Hand the host lock to the helper: from here on it holds the stack until its recreate is over.
-    if [ -n "$hlib" ] && [ "$(stacklock_owner "$lockdir")" = "$(stacklock_self)" ]; then
-      stacklock_handoff "$lockdir" "$(stacklock_self)" tugra-updater-refresh && STACKLOCK_HANDED=1
-    fi
     # Record the attempt now, whichever path scheduled it: a script-reload exec right after an update re-runs the
     # start-up catch-up while this helper is still pending, and it must see this refresh as already under way.
     if [ -n "$want" ]; then redis SET "$UPDATER_REFRESH_KEY" "$want" >/dev/null 2>&1 || true; fi
     log "updater refresh scheduled (the sidecar restarts in a few seconds)"
   else
-    if [ "$held_here" -eq 1 ]; then stacklock_release "$lockdir" "$(stacklock_self)" || true; fi
     log "warning: could not start the updater refresh helper; the updater will be refreshed on the next installer run"
   fi
 }
@@ -917,22 +925,37 @@ handle_job() {
   host="$(job_field "$job" hostFilesDigest)"
   agentAmd64="$(job_field "$job" agentAmd64Digest)"
   agentArm64="$(job_field "$job" agentArm64Digest)"
-  # One host-wide lock for everything that recreates the stack's services: this update (and its rollback), and the
-  # detached helper that refreshes the updater/agent (lib/stacklock.sh). A refresh that is still running makes the
-  # update wait a while, then fail with a cause; the lock is handed to the updater's own refresh helper when it starts one.
-  local locked=0 rc
+  JOB_LOCK_TOKEN="$(job_field "$job" lockToken)"
+  # One host-wide kernel lock (flock, lib/stacklock.sh) for everything that recreates the stack's services: this update and its
+  # rollback, and the detached refresh helper. It is dropped by the kernel when this process (and its children) are gone, however
+  # they end. A refresh that is still working makes the update wait a while, then fail with a cause.
+  local locked=0 rc wd="" lrc
   if [ "$DRY" -ne 1 ] && declare -F stacklock_acquire >/dev/null 2>&1; then
-    STACKLOCK_HANDED=0
-    if ! stacklock_acquire "$(stacklock_path "$REPO_DIR")" "$(stacklock_self)" update "${STACKLOCK_WAIT:-180}"; then
-      log "another update or refresh holds the stack lock ($(stacklock_owner "$(stacklock_path "$REPO_DIR")")) — not starting this update"
+    stacklock_acquire "$(stacklock_path "$REPO_DIR")" "${STACKLOCK_WAIT:-180}"
+    lrc=$?
+    if [ "$lrc" -eq 1 ]; then
+      log "another update or refresh holds the stack lock — not starting this update"
       fail_update "$target" "another refresh or update is still running on this host; try again in a few minutes"
       return 0
     fi
-    locked=1
+    if [ "$lrc" -eq 0 ]; then locked=1; else log "warning: this updater cannot take the host stack lock (no flock) — updating without it"; fi
+  fi
+  # An overall deadline for the whole job (snapshot, pulls, recreate, rollback): past it the job's processes are terminated, then
+  # killed, so a stalled pull can never resume in the middle of a later operation. The watchdog holds no lock descriptor itself.
+  if [ "$DRY" -ne 1 ]; then
+    DEADLINE_FLAG="$(mktemp 2>/dev/null || echo /tmp/tugra-deadline.$$)"; rm -f "$DEADLINE_FLAG"
+    # The watchdog holds no lock descriptor and none of this script's pipes (so it can never keep the lock or a caller's output open).
+    bash -c 'kids() { for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; kids "$c"; done; }; sleep "$2"; : > "$3"; for p in $(kids "$1"); do [ "$p" = "$$" ] || kill -TERM "$p" 2>/dev/null; done; sleep 10; for p in $(kids "$1"); do [ "$p" = "$$" ] || kill -KILL "$p" 2>/dev/null; done' _ "$$" "${UPDATE_DEADLINE_S:-3600}" "$DEADLINE_FLAG" 9>&- </dev/null >/dev/null 2>&1 &
+    wd=$!
   fi
   do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
   rc=$?
-  if [ "$locked" -eq 1 ] && [ "${STACKLOCK_HANDED:-0}" -ne 1 ]; then stacklock_release "$(stacklock_path "$REPO_DIR")" "$(stacklock_self)" || true; fi
+  if [ -n "$wd" ]; then
+    pkill -P "$wd" 2>/dev/null || true; kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true
+    if [ -e "$DEADLINE_FLAG" ]; then log "the update ran past its deadline (${UPDATE_DEADLINE_S:-3600} s): its processes were stopped"; rm -f "$DEADLINE_FLAG"; fi
+  fi
+  if [ "$locked" -eq 1 ]; then stacklock_release; fi
+  JOB_LOCK_TOKEN=""
   return "$rc"
 }
 
@@ -990,8 +1013,6 @@ catch_up_updater() {
   # be started (or never fires) carry on with the old updater.
   if [ "$UPDATER_REFRESH_SCHEDULED" -eq 1 ]; then sleep "$UPDATER_REFRESH_WAIT"; fi
 }
-# A lock this very container still holds belongs to a process that died with the previous run of this script: let it go.
-if declare -F stacklock_release >/dev/null 2>&1 && [ "$DRY" -ne 1 ]; then stacklock_release "$(stacklock_path "$REPO_DIR")" "$(stacklock_self)" || true; fi
 catch_up_updater
 
 # Start-up check for a half-finished update (.env names a release newer than the one the containers run): left by a crash,
@@ -1017,12 +1038,15 @@ report_half_state() {
 report_half_state
 
 log "watching $QUEUE_KEY on $REDIS_URL"
+announce_watcher
 while true; do
   # BLPOP returns two lines: the key name, then the popped value. It times out every HALF_RECHECK seconds (empty answer) so the
   # half-state report is refreshed while the queue is idle: the stack may only have come up after this updater started.
   job="$(redis-cli -u "$REDIS_URL" BLPOP "$QUEUE_KEY" "${HALF_RECHECK:-60}" | sed -n '2p')"
+  announce_watcher
   if [ -z "$job" ]; then report_half_state; continue; fi
   handle_job "$job" || log "update run errored (continuing to watch)"
+  announce_watcher
   if [ "$RELOAD_SELF" -eq 1 ]; then
     # The release replaced update.sh/lib/*.sh: restart the loop on the new code (its syntax was checked before it
     # was applied). Hand the loop a fresh process rather than running old code for the next job.

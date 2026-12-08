@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,6 +20,9 @@ const REAL_HOSTFILES = readFileSync(join(SCRIPTS, "lib", "hostfiles.sh"), "utf8"
 const REAL_IMAGES = readFileSync(join(SCRIPTS, "lib", "images.sh"), "utf8");
 const REAL_CHECKOUT = readFileSync(join(SCRIPTS, "lib", "checkout.sh"), "utf8");
 const REAL_STACKLOCK = readFileSync(join(SCRIPTS, "lib", "stacklock.sh"), "utf8");
+const REAL_STACKCHECK = readFileSync(join(SCRIPTS, "lib", "stackcheck.sh"), "utf8");
+const REAL_REFRESHHELPER = readFileSync(join(SCRIPTS, "lib", "refreshhelper.sh"), "utf8");
+const HAS_FLOCK = spawnSync("sh", ["-c", "command -v flock"]).status === 0;
 const BASH = execFileSync("sh", ["-c", "command -v bash"]).toString().trim();
 
 const BASE_URL = "https://example.test/tugra";
@@ -82,6 +85,10 @@ function makeRig(extraEnv: string[] = []): Rig {
   writeFileSync(join(repo, "scripts", "lib", "images.sh"), REAL_IMAGES, { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "lib", "checkout.sh"), REAL_CHECKOUT, { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "lib", "stacklock.sh"), REAL_STACKLOCK, { mode: 0o755 });
+  writeFileSync(join(repo, "scripts", "lib", "stackcheck.sh"), REAL_STACKCHECK, { mode: 0o755 });
+  writeFileSync(join(repo, "scripts", "lib", "refreshhelper.sh"), REAL_REFRESHHELPER, { mode: 0o755 });
+  // flock(1) is the host stack lock; machines without it (macOS) get a python stand-in with the same `flock -n <fd>` behaviour
+  if (!HAS_FLOCK) writeFileSync(join(bin, "flock"), "#!/usr/bin/env python3\nimport fcntl, sys\na = sys.argv[1:]\nnb = False\nwhile a and a[0].startswith('-'):\n    nb = nb or a[0] == '-n'\n    a = a[1:]\ntry:\n    fcntl.flock(int(a[0]), fcntl.LOCK_EX | (fcntl.LOCK_NB if nb else 0))\nexcept BlockingIOError:\n    sys.exit(1)\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts", "install.sh"), OLD_INSTALL, { mode: 0o755 });
   writeFileSync(join(repo, "deploy", "docker-compose.yml"), OLD_COMPOSE);
   const { priv, publicKeyB64 } = keypair();
@@ -136,7 +143,8 @@ case "$1" in
         fi
         exit 0 ;;
       *" pull hub-api web"*)
-        [ -n "$SHIM_LOCKDIR" ] && [ -f "$SHIM_LOCKDIR/owner" ] && cp "$SHIM_LOCKDIR/owner" "$SHIM_STATE.during"
+        if [ -n "$SHIM_LOCKFILE" ]; then ( exec 7>>"$SHIM_LOCKFILE"; flock -n 7 && echo free || echo held ) > "$SHIM_STATE.during"; fi
+        [ -n "$SHIM_PULL_SLEEP" ] && sleep "$SHIM_PULL_SLEEP"
         [ -n "$SHIM_WIPE_BACKUPS" ] && rm -rf "$SHIM_WIPE_BACKUPS"/host-files-*
         [ -n "$SHIM_PULL_FAIL" ] && exit 1; exit 0 ;;
       *" up -d --no-deps hub-api web"*)
@@ -213,11 +221,13 @@ function changedFiles(): Record<string, string> {
     "scripts/lib/images.sh": REAL_IMAGES,
     "scripts/lib/checkout.sh": REAL_CHECKOUT,
     "scripts/lib/stacklock.sh": REAL_STACKLOCK,
+    "scripts/lib/stackcheck.sh": REAL_STACKCHECK,
+    "scripts/lib/refreshhelper.sh": REAL_REFRESHHELPER,
   };
 }
 function unchangedFiles(rig: Rig): Record<string, string> {
   const read = (p: string) => readFileSync(join(rig.repo, p), "utf8");
-  return Object.fromEntries(["deploy/docker-compose.yml", "scripts/install.sh", "scripts/update.sh", "scripts/lib/snapshot.sh", "scripts/lib/hostfiles.sh", "scripts/lib/images.sh", "scripts/lib/checkout.sh", "scripts/lib/stacklock.sh"].map((p) => [p, read(p)]));
+  return Object.fromEntries(["deploy/docker-compose.yml", "scripts/install.sh", "scripts/update.sh", "scripts/lib/snapshot.sh", "scripts/lib/hostfiles.sh", "scripts/lib/images.sh", "scripts/lib/checkout.sh", "scripts/lib/stacklock.sh", "scripts/lib/stackcheck.sh", "scripts/lib/refreshhelper.sh"].map((p) => [p, read(p)]));
 }
 
 function run(rig: Rig, job: Record<string, string>, env: Record<string, string> = {}, extraArgs: string[] = ["--watch"]) {
@@ -295,8 +305,9 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
     expect(runLine).toBeDefined();
     expect(runLine).toContain("-v /host/checkout:/host/checkout");
     expect(runLine).toContain("ghcr.io/simeraycom/tugra-updater:0.2.0");
-    expect(runLine).toContain("up -d --no-deps tugra-updater");
-    expect(runLine).toContain("--project-directory");
+    expect(runLine).toContain("refreshhelper_run");
+    expect(runLine).toContain('"" tugra-updater');
+    expect(runLine).toContain("/host/checkout/backups/.tugra-stack.flock"); // the helper takes the host lock itself
     expect(log.indexOf('"phase":"done"')).toBeLessThan(log.indexOf("docker run "));
   });
 
@@ -317,7 +328,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
       expect(runs).toHaveLength(1);
       expect(runs[0]).toContain("-v /host/checkout:/host/checkout");
       expect(runs[0]).toContain("ghcr.io/simeraycom/tugra-updater:0.1.0"); // the helper runs on the image that is running now
-      expect(runs[0]).toContain("up -d --no-deps tugra-updater");
+      expect(runs[0]).toContain('"" tugra-updater');
       expect(runs[0]).not.toMatch(/hub-api|postgres|redis/);
       expect(log.indexOf('"phase":"done"')).toBeLessThan(log.indexOf("docker run ")); // after the status is final
       expect(out).toContain("updater refresh scheduled");
@@ -379,7 +390,7 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
       const rig = makeRig();
       const { log } = run(rig, {}, stale); // a job without a target is ignored: only the start-up path is exercised
       expect(runs(log)).toHaveLength(1);
-      expect(runs(log)[0]).toContain("up -d --no-deps tugra-updater");
+      expect(runs(log)[0]).toContain('"" tugra-updater');
       expect(log).toContain("SET instance:update:updater-refreshed ghcr.io/simeraycom/tugra-updater:0.2.0");
       expect(log.indexOf("docker run ")).toBeLessThan(log.indexOf("BLPOP"));
     });
@@ -812,53 +823,99 @@ suite("update.sh applying a release's compose + scripts (end to end)", () => {
   });
 });
 
-suite("update.sh and the host stack lock (lib/stacklock.sh)", () => {
-  const lockDir = (rig: Rig) => join(rig.repo, "backups", ".tugra-stack.lock");
-  const seedLock = (rig: Rig, owner: string) => {
-    mkdirSync(lockDir(rig), { recursive: true });
-    writeFileSync(join(lockDir(rig), "owner"), `${owner} ${Math.floor(Date.now() / 1000)} refresh\n`);
+suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", () => {
+  const lockFile = (rig: Rig) => join(rig.repo, "backups", ".tugra-stack.flock");
+  const freeNow = (rig: Rig) => spawnSync("bash", ["-c", `exec 7>>"${lockFile(rig)}"; flock -n 7`], { env: { ...process.env, PATH: `${join(rig.dir, "bin")}:${process.env.PATH}` } }).status === 0;
+  /** Another process holding the lock (becomes `sleep`, so the lock lives in that pid). */
+  const holdLock = (rig: Rig) => {
+    mkdirSync(join(rig.repo, "backups"), { recursive: true });
+    const p = spawn("bash", ["-c", `exec 9>>"${lockFile(rig)}"; flock -n 9 || exit 9; echo HELD; exec sleep 120`], { env: { ...process.env, PATH: `${join(rig.dir, "bin")}:${process.env.PATH}` } });
+    return new Promise<ChildProcess>((res, rej) => {
+      p.stdout!.on("data", (d) => String(d).includes("HELD") && res(p));
+      p.on("close", (c) => rej(new Error(`holder exited ${c}`)));
+    });
   };
-  const ownerOf = (rig: Rig) => (existsSync(join(lockDir(rig), "owner")) ? readFileSync(join(lockDir(rig), "owner"), "utf8").split(" ")[0] : "");
+  const runAsync = (rig: Rig, job: Record<string, string>, env: Record<string, string> = {}) =>
+    new Promise<{ log: string; out: string }>((res) => {
+      writeFileSync(rig.log, "");
+      const p = spawn(BASH, [join(rig.repo, "scripts", "update.sh"), "--watch"], {
+        env: { PATH: `${join(rig.dir, "bin")}:${process.env.PATH}`, ENV_FILE: rig.envFile, TUGRA_BACKUP_DIR: join(rig.repo, "backups"), SHIM_LOG: rig.log, SHIM_REL: rig.rel, SHIM_STATE: join(rig.dir, "state"), SHIM_JOB: JSON.stringify(job), UPDATE_HEALTH_TIMEOUT: "1", UPDATER_REFRESH_WAIT: "0", ...env } as NodeJS.ProcessEnv,
+      });
+      let out = "";
+      p.stdout!.on("data", (d) => (out += d));
+      p.stderr!.on("data", (d) => (out += d));
+      p.on("close", () => res({ log: readFileSync(rig.log, "utf8"), out }));
+    });
 
-  it("an update takes the lock for the whole job and releases it at the end", () => {
+  it("an update takes the lock for the whole job (a probe during the pull sees it HELD) and the kernel drops it at the end", () => {
     const rig = makeRig();
     const digest = publish(rig, "0.2.0", unchangedFiles(rig));
-    const during = join(rig.dir, "state.during");
-    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { SHIM_LOCKDIR: lockDir(rig) });
+    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { SHIM_LOCKFILE: lockFile(rig) });
     expect(finalStatus(log)).toContain('"phase":"done"');
-    expect(existsSync(during)).toBe(true); // the lock existed while the images were being pulled
-    expect(readFileSync(during, "utf8")).toMatch(/ update\n$/);
-    expect(existsSync(lockDir(rig))).toBe(false);
+    expect(readFileSync(join(rig.dir, "state.during"), "utf8").trim()).toBe("held");
+    expect(freeNow(rig)).toBe(true);
   });
 
-  it("a REFRESH HELPER that is still working blocks a new update: it fails with a cause and pulls/recreates nothing, the helper keeps its lock", () => {
+  it("a REFRESH HELPER (or anything else) holding the lock blocks a new update: it fails with a cause, pulls/recreates nothing, and the holder keeps the lock", async () => {
     const rig = makeRig();
-    seedLock(rig, "tugra-updater-refresh-abc");
-    const { log } = run(rig, { targetVersion: "0.2.0" }, { SHIM_ALIVE: "tugra-updater-refresh-abc", STACKLOCK_WAIT: "1" });
-    expect(finalStatus(log)).toContain('"phase":"failed"');
-    expect(finalStatus(log)).toContain("another refresh or update is still running");
-    expect(log).not.toContain(" pull hub-api web");
-    expect(log).not.toContain("up -d --no-deps hub-api web");
-    expect(ownerOf(rig)).toBe("tugra-updater-refresh-abc");
-  });
+    const holder = await holdLock(rig);
+    try {
+      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { STACKLOCK_WAIT: "1" });
+      expect(finalStatus(log)).toContain('"phase":"failed"');
+      expect(finalStatus(log)).toContain("another refresh or update is still running");
+      expect(log).not.toContain(" pull hub-api web");
+      expect(log).not.toContain("up -d --no-deps hub-api web");
+      expect(freeNow(rig)).toBe(false);
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  }, 60000);
 
-  it("a lock whose holder is gone does not block: the update takes it over and finishes", () => {
+  it("a holder that was killed (SIGKILL) frees the lock by itself: the next update runs, no cleanup, no waiting out an age", async () => {
     const rig = makeRig();
-    seedLock(rig, "vanished-helper");
+    const holder = await holdLock(rig);
+    holder.kill("SIGKILL");
+    await new Promise((r) => holder.on("close", r));
     const digest = publish(rig, "0.2.0", unchangedFiles(rig));
-    const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { SHIM_ALIVE: "", STACKLOCK_WAIT: "2" });
+    const { log } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { STACKLOCK_WAIT: "2" });
     expect(finalStatus(log)).toContain('"phase":"done"');
-    expect(existsSync(lockDir(rig))).toBe(false);
-  });
+  }, 60000);
 
   it("a failed update releases the lock too (nothing is left holding the stack)", () => {
     const rig = makeRig();
     const { log } = run(rig, { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1" });
     expect(finalStatus(log)).toContain('"phase":"failed"');
-    expect(existsSync(lockDir(rig))).toBe(false);
+    expect(freeNow(rig)).toBe(true);
   });
 
-  it("the updater's own refresh helper is LABELLED, takes the lock over (handoff) and the update does NOT release it", () => {
+  it("an OVERALL DEADLINE bounds the job: a stalled pull is terminated with its children (so it cannot resume mid-way), the job fails with a cause, and the lock is free", async () => {
+    const rig = makeRig();
+    const digest = publish(rig, "0.2.0", unchangedFiles(rig));
+    const t0 = Date.now();
+    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", SHIM_PULL_SLEEP: "60" });
+    expect(Date.now() - t0).toBeLessThan(40_000);
+    expect(out).toContain("ran past its deadline");
+    expect(finalStatus(log)).toContain('"phase":"failed"');
+    expect(freeNow(rig)).toBe(true); // the stalled pull's whole process tree is gone, so nothing still holds the descriptor
+  }, 90000);
+
+  it("the update releases the Redis lease only with ITS token: the job's lockToken is compared, a job without one keeps the plain DEL", () => {
+    const rig = makeRig();
+    const { log } = run(rig, { targetVersion: "0.2.0", lockToken: "update:tok-123" }, { SHIM_PULL_FAIL: "1" });
+    expect(log).toMatch(/redis-cli .* EVAL .*redis\.call\('get',KEYS\[1\]\)==ARGV\[1\].* 1 instance:update:lock update:tok-123/);
+    expect(log).not.toMatch(/redis-cli .* DEL instance:update:lock/);
+    const legacy = makeRig();
+    const l = run(legacy, { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1" });
+    expect(l.log).toMatch(/redis-cli .* DEL instance:update:lock/);
+  });
+
+  it("the watcher announces lock-aware code to the hub (so the hub can tell it from an old one)", () => {
+    const rig = makeRig();
+    const { log } = run(rig, { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1" });
+    expect(log).toMatch(/redis-cli .* SET instance:update:watcher \{"lock":true\} EX 180/);
+  });
+
+  it("the updater's own refresh helper is LABELLED, runs the SAME helper library (lock + consistency check under the lock) and the update does not hold the lock for it", () => {
     const rig = makeRig();
     const digest = publish(rig, "0.2.0", changedFiles());
     const { log } = run(rig, { targetVersion: "0.2.0", hostFilesDigest: digest });
@@ -866,10 +923,20 @@ suite("update.sh and the host stack lock (lib/stacklock.sh)", () => {
     const helper = log.split("\n").find((l) => l.startsWith("docker run -d --rm --name tugra-updater-refresh")) as string;
     expect(helper).toContain("--label io.tugra.refresh=1");
     expect(helper).toContain("--label io.tugra.project=tugra");
+    expect(helper).toContain("--label io.tugra.target=0.2.0");
+    expect(helper).toContain("--label io.tugra.services=tugra-updater");
     expect(helper).toMatch(/--label io\.tugra\.attempt=update-\d+/);
-    expect(helper).toContain("stacklock_wait_owner");
-    expect(helper).toContain("up -d --no-deps tugra-updater");
-    expect(ownerOf(rig)).toBe("tugra-updater-refresh"); // handed to the helper, which releases it when its recreate ends
+    expect(helper).toContain("refreshhelper_run");
+    expect(helper).toContain("/host/checkout/backups/.tugra-stack.flock");
+    expect(freeNow(rig)).toBe(true); // the helper takes the lock itself; this process holds nothing past its job
+  });
+
+  it("the startup catch-up path uses the same helper (and so the same check under the lock)", () => {
+    const rig = makeRig();
+    const { log } = run(rig, {}, { SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0", SHIM_UPDATER_WANT: "ghcr.io/simeraycom/tugra-updater:0.2.0" });
+    const helper = log.split("\n").find((l) => l.startsWith("docker run -d --rm --name tugra-updater-refresh")) as string;
+    expect(helper).toBeDefined();
+    expect(helper).toContain("refreshhelper_run");
   });
 
   it("a helper that is still running is never removed or replaced: the new refresh simply does not start", () => {
