@@ -625,6 +625,7 @@ func TestStreamVolumeCancelStopsAndReportsTheContext(t *testing.T) {
 }
 
 func TestStreamVolumeMemoryIsBounded(t *testing.T) {
+	skipHeapBoundUnderRace(t)
 	noSleep(t)
 	const part = 1 << 20 // 1 MiB slices, 48 parts: an unbounded implementation would hold ~48 MiB
 	stream := streamBytes(48 * part)
