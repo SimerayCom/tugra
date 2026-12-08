@@ -152,9 +152,13 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
     lines.push(
       `__fs=""`,
       `__par=$(${env} mc ls ${parent}/ 2>&1) || ${abort("list the folder the backup is stored in")}`,
-      `if printf '%s\\n' "$__par" | awk '{print $NF}' | grep -Fx ${shq(`${clusterDir(filename)}/`)} >/dev/null; then`,
+      // the sidecar folder is present when the parent's listing holds `<file>.d` as an EXACT name, with or without the trailing slash (how a listing
+      // prints a prefix is not ours to depend on); a longer name that merely contains it is another object
+      `if printf '%s\\n' "$__par" | awk '{print $NF}' | sed 's#/$##' | grep -Fx ${shq(clusterDir(filename))} >/dev/null; then`,
       `  __fs=$(${env} mc ls ${dir}/ 2>&1) || ${abort("list the databases stored beside the backup")}`,
       `  __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}')`,
+      // it exists but nothing came back: that is not an old backup (those have no such folder), so restoring the main database alone would lose data
+      `  [ -n "$__fs" ] || ${abort("find any database in the folder stored beside the backup (it exists but is empty)")}`,
       `fi`,
     );
   } else {
@@ -164,6 +168,7 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
       `__fs=""`,
       `if [ -d ${shq(dir)} ]; then`,
       `  __fs=$(ls -1 ${shq(dir)}) || ${abort("list the databases stored beside the backup")}`,
+      `  [ -n "$__fs" ] || ${abort("find any database in the folder stored beside the backup (it exists but is empty)")}`,
       `fi`,
     );
   }

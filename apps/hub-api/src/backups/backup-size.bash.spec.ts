@@ -424,6 +424,26 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(none.status).toBe(0);
     });
 
+    it("the sidecar folder is found whether or not the listing prints a trailing slash, and only by its exact name", () => {
+      const noSlash = run(restoreScript(), { ...withSidecars, STUB_LS_PARENT: withSidecars.STUB_LS_PARENT.replace("t.dump.gz.d/", "t.dump.gz.d") });
+      expect(noSlash.status).toBe(0);
+      expect(restored()).toBe(1);
+      rmSync(join(dir, "restored.log"), { force: true });
+      // names that merely contain it are other objects: this backup has no sidecars
+      const lookalike = run(restoreScript(), { STUB_LS_PARENT: "[2026-12-05 10:00:00 UTC]  1.0MiB STANDARD t.dump.gz\n[2026-12-05 10:00:00 UTC]  0B STANDARD t.dump.gz.dx/\n[2026-12-05 10:00:00 UTC]  0B STANDARD old-t.dump.gz.d/", STUB_LS: withSidecars.STUB_LS });
+      expect(lookalike.status).toBe(0);
+      expect(restored()).toBe(0);
+    });
+
+    it("a sidecar folder that exists but lists nothing aborts the restore instead of restoring the main database alone", () => {
+      const r = run(restoreScript(), { STUB_LS_PARENT: withSidecars.STUB_LS_PARENT });
+      expect(r.status).toBe(4);
+      expect(r.captured).toContain("it exists but is empty");
+      expect(restored()).toBe(0);
+      const noSlash = run(restoreScript(), { STUB_LS_PARENT: withSidecars.STUB_LS_PARENT.replace("t.dump.gz.d/", "t.dump.gz.d") });
+      expect(noSlash.status).toBe(4);
+    });
+
     it("a listing of the backup's folder that fails aborts the restore with a clear reason", () => {
       const r = run(restoreScript(), { ...withSidecars, STUB_LS_PARENT_RC: "1" });
       expect(r.status).toBe(4);
@@ -450,6 +470,11 @@ describe("a backup's size survives a run that says a lot", () => {
       const bad = run(script);
       expect(bad.status).toBe(4);
       expect(bad.captured).toContain("could not list the databases stored beside the backup");
+      rmSync(join(bin, "ls"));
+      rmSync(join(root, "src", "t.dump.gz.d", "other1.dump.gz"));
+      const empty = run(script); // the folder exists and holds nothing
+      expect(empty.status).toBe(4);
+      expect(empty.captured).toContain("it exists but is empty");
     });
   });
 
