@@ -1,4 +1,4 @@
-import { MOVE_EXTRA_TOOLS, MOVE_MIN_AGENT_VERSION, carryBlock, curlReason, decideImageStrategy, evaluateFit, parseEngineVersion, pickGitToken, registryHostOf, type FitApp, type FitFacts, type FitServer, type ImageStrategyInput } from "./move-preflight-fit";
+import { MOVE_EXTRA_TOOLS, MOVE_MIN_AGENT_VERSION, carryBlock, curlReason, decideImageStrategy, evaluateFit, parseEngineVersion, pickGitToken, registryHostOf, tolerantDecrypt, type FitApp, type FitFacts, type FitServer, type ImageStrategyInput } from "./move-preflight-fit";
 import type { FitProbe } from "./move-preflight-probe";
 
 const GiB = 1024 ** 3;
@@ -78,13 +78,14 @@ describe("row 86: tools", () => {
 });
 
 describe("row 32: the target reaches the hub and the registries (stateless firewall)", () => {
-  it("a timeout towards the hub is a blocker with the curl exit and the reason; a refusal or DNS failure says so", () => {
+  it("a timeout towards the hub is a blocker with the curl exit and the reason; a registry curl cannot reach is only a warning", () => {
     const r = evaluateFit(app(), facts({ probe: { source: probe(), target: probe({ net: { hub: { http: 0, curlExit: 28 }, "registry-1.docker.io": { http: 0, curlExit: 6 } } }) } }));
     expect(r.findings.map((x) => x.details)).toEqual([
       expect.objectContaining({ target: "hub", curlExit: 28, reason: "timeout", server: "s2" }),
       expect.objectContaining({ target: "registry-1.docker.io", curlExit: 6, reason: "dns" }),
     ]);
-    expect(blockers(r)).toEqual(["target_unreachable", "target_unreachable"]);
+    expect(blockers(r)).toEqual(["target_unreachable"]);
+    expect(warns(r)).toEqual(["registry_unreachable"]);
   });
   it("any HTTP answer (even 401 from a registry) means reachable; a missing hub origin is its own reason", () => {
     expect(evaluateFit(app(), facts({ probe: { source: probe(), target: probe({ net: { hub: { http: 200, curlExit: 0 }, "registry-1.docker.io": { http: 401, curlExit: 0 } } }) } })).findings).toEqual([]);
@@ -145,7 +146,7 @@ describe("rows 38, 43, 44, 47, 48: the image of a Git app", () => {
 
   it("a running image that fits travels as it is: no git check is needed and nothing is built", () => {
     const r = evaluateFit(gitApp(), withRunning(running()));
-    expect(r.image).toEqual({ mode: "carry", sizeBytes: GiB });
+    expect(r.image).toEqual({ mode: "carry", sizeBytes: GiB, buildHost: null });
     expect(warns(r)).toEqual(["running_image_carried"]);
     expect(blockers(r)).toEqual([]);
   });
@@ -302,8 +303,10 @@ describe("registry reachability and platforms", () => {
     expect(r.findings).toEqual([expect.objectContaining({ kind: "warning", code: "registry_unreachable", details: expect.objectContaining({ target: "registry.example.com:5000", curlExit: 35 }) })]);
   });
 
-  it("curl fails AND Docker could not ask either: blocked", () => {
-    expect(blockers(evaluateFit(app({ registryRefs: [ref] }), withReg("unknown", 28)))).toContain("target_unreachable");
+  it("curl fails AND Docker's manifest check could not ask either: still only warnings (neither is the daemon's own pull path, e.g. an insecure registry the daemon allows), never a block", () => {
+    const r = evaluateFit(app({ registryRefs: [ref] }), withReg("unknown", 28));
+    expect(blockers(r)).toEqual([]);
+    expect(warns(r).sort()).toEqual(["registry_unreachable", "registry_unverified"]);
   });
 
   it("a registry that answered 'not allowed' is that image's blocker, not an unreachable registry", () => {
@@ -325,7 +328,7 @@ describe("a live re-check keeps the accepted image in the disk need", () => {
   it("the verdict the move was accepted with is returned, not reset to none", () => {
     const r = evaluateFit(gitApp(), facts({ live: true, acceptedImage: { mode: "carry", sizeBytes: 12 * GiB } }));
     expect(r.image).toEqual({ mode: "carry", sizeBytes: 12 * GiB });
-    expect(evaluateFit(gitApp(), facts({ live: true })).image).toEqual({ mode: "none", sizeBytes: null });
+    expect(evaluateFit(gitApp(), facts({ live: true })).image).toEqual({ mode: "none", sizeBytes: null, buildHost: null });
   });
 });
 
@@ -335,5 +338,65 @@ describe("git credentials: the build's precedence", () => {
     expect(pickGitToken({ appToken: "app", sourceToken: "", hasSource: true })).toBeNull();
     expect(pickGitToken({ appToken: "app", sourceToken: null, hasSource: false })).toBe("app");
     expect(pickGitToken({ appToken: null, sourceToken: null, hasSource: false })).toBeNull();
+  });
+});
+
+
+describe("a live re-check judges the tools of the path the move was ACCEPTED with", () => {
+  const live = (accepted: FitFacts["acceptedImage"] | undefined, tools: { source?: boolean; target?: boolean }, extra: Partial<FitFacts> = {}, targetImages: FitProbe["images"] = {}) =>
+    facts({
+      live: true,
+      ...(accepted ? { acceptedImage: accepted } : {}),
+      needTools: { source: [...MOVE_EXTRA_TOOLS, "git"], target: [...MOVE_EXTRA_TOOLS, "git"] },
+      probe: {
+        source: probe({ tools: { gunzip: true, awk: true, base64: true, mktemp: true, git: tools.source ?? false } }),
+        target: probe({ tools: { gunzip: true, awk: true, base64: true, mktemp: true, git: tools.target ?? false }, images: targetImages }),
+      },
+      ...extra,
+    });
+  const missing = (f: FitFacts, a: FitApp = gitApp()) => evaluateFit(a, f).missingTools;
+
+  it("an accepted carry with no git on the target passes: the live reads do not inspect the running image, so the strategy is not recomputed from them", () => {
+    expect(missing(live({ mode: "carry", sizeBytes: GiB }, { target: false }))).toEqual({ source: [], target: [] });
+  });
+
+  it("a build on the SOURCE needs git on the source only", () => {
+    expect(missing(live({ mode: "build", sizeBytes: null, buildHost: "source" }, { source: true, target: false }))).toEqual({ source: [], target: [] });
+    expect(missing(live({ mode: "build", sizeBytes: null, buildHost: "source" }, { source: false, target: true }))).toEqual({ source: ["git"], target: [] });
+  });
+
+  it("a build on the target needs git on the target; a staged image already there is adopted and needs none", () => {
+    expect(missing(live({ mode: "build", sizeBytes: null, buildHost: "target" }, { target: false }))).toEqual({ source: [], target: ["git"] });
+    const staged = gitApp({ stagedRef: "tugra_c1:pre0123456789ab" });
+    const present = { "tugra_c1:pre0123456789ab": { id: ID, sizeBytes: GiB, arch: "amd64" } };
+    expect(missing(live({ mode: "build", sizeBytes: null, buildHost: "target" }, { target: false }, {}, present), staged)).toEqual({ source: [], target: [] });
+    expect(missing(live({ mode: "build", sizeBytes: null, buildHost: "target" }, { target: false }, {}, { "tugra_c1:pre0123456789ab": null }), staged).target).toEqual(["git"]);
+  });
+
+  it("a move whose plan has no image verdict (started before this existed) is never failed for git", () => {
+    expect(missing(live(undefined, { target: false }))).toEqual({ source: [], target: [] });
+  });
+
+  it("the verdict at the start still comes from the strategy: git where the build is", () => {
+    const f = facts({ needTools: { source: [...MOVE_EXTRA_TOOLS, "git"], target: [...MOVE_EXTRA_TOOLS, "git"] }, probe: { source: probe({ running: { state: "none" }, tools: { gunzip: true, awk: true, base64: true, mktemp: true, git: true } }), target: probe({ tools: { gunzip: true, awk: true, base64: true, mktemp: true, git: false } }) }, git: { state: "read", check: { branch: "ok", commit: "ok" } } });
+    expect(missing(f)).toEqual({ source: [], target: ["git"] });
+  });
+
+  it("the plan carries the build host so a later look can use it", () => {
+    const f = facts({ probe: { source: probe({ running: { state: "none" } }), target: probe() }, git: { state: "read", check: { branch: "ok", commit: "ok" } } });
+    expect(evaluateFit(gitApp(), f).image).toEqual({ mode: "build", sizeBytes: null, buildHost: "target" });
+  });
+});
+
+describe("credentials are read the way the build reads them", () => {
+  it("an unreadable blob is no credential, not an error", () => {
+    const decrypt = (s: string): string => {
+      if (s === "BAD") throw new Error("cannot decrypt");
+      return `plain:${s}`;
+    };
+    expect(tolerantDecrypt(decrypt, "tok")).toBe("plain:tok");
+    expect(tolerantDecrypt(decrypt, "BAD")).toBeNull();
+    expect(tolerantDecrypt(decrypt, null)).toBeNull();
+    expect(tolerantDecrypt(decrypt, "")).toBeNull();
   });
 });

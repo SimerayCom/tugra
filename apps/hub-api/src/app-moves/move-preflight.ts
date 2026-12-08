@@ -538,7 +538,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
       hostPort: { from: app.hostPort, to: hostPortTo },
       targetIp,
       link: linkPlan,
-      image: fit ? { mode: fit.image.mode, sizeBytes: fit.image.sizeBytes } : null,
+      image: fit ? { mode: fit.image.mode, sizeBytes: fit.image.sizeBytes, buildHost: fit.image.buildHost ?? null } : null,
     },
   };
 }

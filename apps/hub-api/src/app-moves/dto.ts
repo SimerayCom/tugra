@@ -70,7 +70,7 @@ export const MoveAppPreflightResultSchema = z.object({
     targetIp: z.string().nullable(),
     link: z.object({ ok: z.boolean(), mbps: z.number().nullable() }).nullable(),
     /** What happens to the app's image: it travels as it runs (`carry`), is built again (`build`), is pulled by the target (`pull`) or nothing is known (`none`). Null for a never-deployed app. */
-    image: z.object({ mode: z.enum(["carry", "build", "pull", "none"]), sizeBytes: z.number().int().nullable() }).nullable().optional(),
+    image: z.object({ mode: z.enum(["carry", "build", "pull", "none"]), sizeBytes: z.number().int().nullable(), buildHost: z.enum(["source", "target"]).nullable().optional() }).nullable().optional(),
   }),
 });
 export type MoveAppPreflightResult = z.infer<typeof MoveAppPreflightResultSchema>;

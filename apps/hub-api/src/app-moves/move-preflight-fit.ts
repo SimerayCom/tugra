@@ -58,6 +58,8 @@ export interface FitApp {
   localRefs: string[];
   /** The app needs a DNS-01 certificate (wildcard or per-host DNS-01). */
   needsDns01: boolean;
+  /** The docker ref a project move stages the app's image under on the target (`tugra_<id>:pre<12 hex>`), when its commit is known: an image there is adopted, nothing is built. */
+  stagedRef?: string | null;
 }
 
 /** What the service read about the build source. `skipped` = nothing to ask (the running image travels); `failed` = the check could not run. */
@@ -77,7 +79,7 @@ export interface FitFacts {
   /** Inside a live move (the runner's PRECHECK re-run): only the host checks run; image, registry and git were decided at the start. */
   live: boolean;
   /** For a live re-run: the image verdict the move was accepted with (from its frozen plan), kept so the disk check still counts it. */
-  acceptedImage?: { mode: "carry" | "build" | "pull" | "none"; sizeBytes: number | null };
+  acceptedImage?: { mode: "carry" | "build" | "pull" | "none"; sizeBytes: number | null; buildHost?: "source" | "target" | null };
 }
 
 export interface FitResult {
@@ -85,7 +87,7 @@ export interface FitResult {
   /** Tools missing per side (merged by the caller into its own `no_tool` blocker). */
   missingTools: Record<Side, string[]>;
   /** What happens to the app's image: `carry` = the running image travels, `build` = built again, `pull` = the target pulls it, `none` = nothing known. */
-  image: { mode: "carry" | "build" | "pull" | "none"; sizeBytes: number | null };
+  image: { mode: "carry" | "build" | "pull" | "none"; sizeBytes: number | null; buildHost?: "source" | "target" | null };
 }
 
 const MESSAGES: Record<string, string> = {
@@ -163,6 +165,19 @@ export function pickGitToken(i: { appToken: string | null; sourceToken: string |
   return i.hasSource ? i.sourceToken || null : i.appToken || null;
 }
 
+/**
+ * Read a stored credential the way the build does (ApplicationsService.appGitToken / appGitSshKey): a blob that cannot be decrypted is "no
+ * credential", never an error, so one unreadable field cannot hide a working linked token.
+ */
+export function tolerantDecrypt(decrypt: (enc: string) => string, enc: string | null | undefined): string | null {
+  if (!enc) return null;
+  try {
+    return decrypt(enc);
+  } catch {
+    return null;
+  }
+}
+
 /** The registry host (with its port, when the reference names one) an image reference pulls from; Docker Hub when it names none. */
 export function registryHostOf(ref: string): string {
   const first = ref.split("/")[0];
@@ -220,7 +235,7 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
   const blocker = (code: string, details?: Record<string, unknown>): void => void findings.push({ kind: "blocker", code, message: msg(code), ...(details ? { details } : {}) });
   const warning = (code: string, details?: Record<string, unknown>): void => void findings.push({ kind: "warning", code, message: msg(code), ...(details ? { details } : {}) });
   const missingTools: Record<Side, string[]> = { source: [], target: [] };
-  const image: FitResult["image"] = { mode: "none", sizeBytes: null };
+  const image: FitResult["image"] = { mode: "none", sizeBytes: null, buildHost: null };
   const sides: Side[] = ["source", "target"];
 
   // ── DB-fact checks (no agent needed) ──
@@ -264,8 +279,15 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
     targetMemBytes: f.server.target.memBytes,
     maxImageBytes: f.maxImageBytes,
   });
-  // git is a tool of the BUILD: a Git app whose running image travels never runs it on the target
-  if (app.source === "GIT" && app.prebuildEligible && src && strategy.mode !== "build") missingTools.target = missingTools.target.filter((t) => t !== "git");
+  // git is a tool of the BUILD, needed where the build runs: judged on the path the move actually takes. At the start that is the strategy; in a
+  // live re-check it is what the move was ACCEPTED with (its frozen plan), because the live reads do not inspect the running image. A staged
+  // image on the target is adopted, so nothing is built. Without a known path nothing is demanded (never a reason to end an accepted move).
+  if (app.source === "GIT" && app.prebuildEligible) {
+    const path = f.live ? f.acceptedImage : src ? { mode: strategy.mode, buildHost: strategy.buildHost } : undefined;
+    const staged = !!app.stagedRef && !!dst?.images[app.stagedRef];
+    const gitOn = path && path.mode === "build" && !staged ? (path.buildHost ?? "target") : null;
+    for (const side of sides) missingTools[side] = missingTools[side].filter((t) => t !== "git" || side === gitOn);
+  }
 
   // ── the target reaches the hub and the registries (a stateless firewall drops the replies of outbound connections) ──
   if (dst && f.server.target.online) {
@@ -276,15 +298,14 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
         blocker("target_unreachable", details);
         continue;
       }
-      // A registry: the deployment's Docker may reach it by a route curl cannot see (a mirror, an insecure-registry setting, a local copy).
-      // It only blocks when Docker's own manifest check failed too, or was not made.
+      // A registry: curl is only one view of it. The deployment's Docker may pull by a route curl cannot see (a mirror, an insecure-registry
+      // setting, a local copy), and Docker's own manifest check goes through the CLI, not the daemon. Only a DEFINITE answer from the registry
+      // (it refused, or no longer has the image) blocks, and that is the image's own blocker; everything inconclusive is a warning.
       const refs = app.registryRefs.filter((r2) => registryHostOf(r2) === name);
       const states = refs.map((r2) => dst.registry[r2]);
-      const dockerReaches = refs.length > 0 && states.every((st) => st === "ok" || st === "local" || st === "platform_unknown" || st === "noarch");
-      const allLocal = refs.length > 0 && states.every((st) => st === "local");
-      if (allLocal) continue; // the image is already there: nothing is pulled
-      if (dockerReaches) warning("registry_unreachable", details);
-      else if (!states.some((st) => st === "auth" || st === "gone")) blocker("target_unreachable", details); // auth/gone: its own blocker says why
+      if (refs.length > 0 && states.every((st) => st === "local")) continue; // already there: nothing is pulled
+      if (states.some((st) => st === "auth" || st === "gone")) continue; // its own blocker says why
+      warning("registry_unreachable", details);
     }
   }
 
@@ -321,6 +342,7 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
     if (strategy.mode === "carry" && run) {
       image.mode = "carry";
       image.sizeBytes = strategy.sizeBytes;
+      image.buildHost = null;
       warning("running_image_carried", { sizeBytes: run.sizeBytes ?? 0 });
       const sv = parseEngineVersion(src.docker);
       const tv = parseEngineVersion(dst?.docker);
@@ -329,6 +351,7 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
       const buildable = checkBuildSource(app, f, blocker);
       if (buildable) {
         image.mode = "build";
+        image.buildHost = strategy.buildHost;
         warning("image_will_be_built", { reason: strategy.why ?? "unreadable", buildHost: strategy.buildHost ?? "target", ...(app.pinSha ? { commit: app.pinSha.slice(0, 12) } : {}) });
       } else {
         if (strategy.why === "too_large" && run) blocker("image_too_large", { sizeBytes: run.sizeBytes ?? 0, maxBytes: f.maxImageBytes });

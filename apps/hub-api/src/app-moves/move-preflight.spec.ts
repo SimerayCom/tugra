@@ -534,7 +534,7 @@ describe("assemblePreflight — the fit checks", () => {
   it("a healthy fit adds nothing (no blocker, no warning, image mode none)", () => {
     const r = assemblePreflight(withFit());
     expect(r.ok).toBe(true);
-    expect(r.plan.image).toEqual({ mode: "none", sizeBytes: null });
+    expect(r.plan.image).toEqual({ mode: "none", sizeBytes: null, buildHost: null });
   });
 
   it("row 80/85: the blockers carry the server and both versions; the old feature-flag blocker is not repeated for a server already named", () => {
@@ -572,7 +572,7 @@ describe("assemblePreflight — the fit checks", () => {
     expect(codes(stuck)).toEqual(["git_auth_failed"]);
     const carried = assemblePreflight(withFit({ app: gitApp, source: { running: { state: "present", id: "sha256:" + "a".repeat(64), sizeBytes: GiB, arch: "amd64" } }, git: { state: "read", check: { branch: "gone", commit: "na" } } }));
     expect(carried.ok).toBe(true);
-    expect(carried.plan.image).toEqual({ mode: "carry", sizeBytes: GiB });
+    expect(carried.plan.image).toEqual({ mode: "carry", sizeBytes: GiB, buildHost: null });
     expect(warnCodes(carried)).toContain("running_image_carried");
   });
 
@@ -614,7 +614,7 @@ describe("assemblePreflight — row 30: disk, with numbers", () => {
     const tight = free(probe(), Math.ceil((1.02 * 10 * GiB + 512 * MiB) / 1024), Math.ceil((1.05 * 10 * GiB + 512 * MiB) / 1024), false);
     const ok = assemblePreflight({ ...fit(10 * GiB), sourceProbe: sized(0), targetProbe: tight });
     expect(codes(ok)).toEqual([]);
-    expect(ok.plan.image).toEqual({ mode: "carry", sizeBytes: 10 * GiB });
+    expect(ok.plan.image).toEqual({ mode: "carry", sizeBytes: 10 * GiB, buildHost: null });
     const volumeOnly = assemblePreflight({ ...fit(10 * GiB), sourceProbe: sized(0), targetProbe: free(probe(), 100 * 1024, 100 * 1024, false) });
     expect(codes(volumeOnly)).toEqual(["disk_insufficient"]);
     expect(volumeOnly.blockers[0].details).toMatchObject({ needBytes: expect.any(Number), area: expect.any(String) });
