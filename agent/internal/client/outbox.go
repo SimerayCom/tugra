@@ -10,17 +10,18 @@ import (
 )
 
 const (
-	// outboxCap bounds how many replies may wait for the socket. A reply is a few hundred bytes (acks, command state, exit
-	// notices) — except for file and Coolify results, which are bounded by their own limits and admission.
+	// outboxCap bounds the CONTROL lane: the small replies the hub waits on (command state, acknowledgements, exit notices).
 	outboxCap = 256
-	// outboxAdmit is where admission closes: a request that would produce a reply is answered "busy" instead of being worked
-	// on once this many replies are already waiting. The rest (up to outboxCap) is headroom for those busy replies and for
-	// the results of work that was admitted earlier.
+	// outboxAdmit is where admission closes: a lookup is reserved a slot (reserve) only while fewer than this many control
+	// replies are queued or reserved; beyond it the request is answered "busy". The rest (up to outboxCap) is headroom for the
+	// busy answers and the other small replies.
 	outboxAdmit = outboxCap * 3 / 4
+	// outboxBulkCap bounds the BULK lane: results of file and Coolify operations, whose size is bounded by their own gates.
+	outboxBulkCap = 64
 )
 
 // errOutboxFull is returned for a reply that could not be queued. The queue being full does not end the session by itself —
-// a burst is not a stalled transport — only a full queue whose socket makes no progress does (see watch).
+// a burst is not a stalled transport — only a full control lane whose socket makes no progress does (see watch).
 var errOutboxFull = errors.New("hub reply queue overflow: the connection is not draining replies")
 
 type outItem struct {
@@ -28,73 +29,129 @@ type outItem struct {
 	done chan error // non-nil: told the result of writing this very item
 }
 
-// outbox is the session's ordered queue of replies that the socket READER originates (command state, acks, exit notices,
-// gate results). The reader must never wait for the write slot — while it does it answers no ping and the watchdog sees
-// silence — so it only enqueues here, and one writer goroutine sends in order.
+// outbox is the session's queue of replies that the socket READER originates. The reader must never wait for the write slot —
+// while it does it answers no ping and the watchdog sees silence — so it only enqueues here, and one writer goroutine sends.
+//
+// There are two lanes, each ordered, so a burst of bulk results can neither fill the queue that small control replies need
+// nor sit in front of them: the writer takes a control reply whenever one is waiting, and a bulk reply only when none is. (A
+// message already being written cannot be preempted — WebSocket data messages do not interleave — so a control reply waits
+// for at most the one bulk message in flight.) A lookup that was ADMITTED holds a reservation (reserve) for its reply through
+// the write, so its reply can never find the lane full.
 type outbox struct {
-	ch      chan outItem
-	abort   func(error)          // records the cause and aborts the socket
-	idleOut func() time.Duration // how long no byte has left the socket
-	done    chan struct{}
-	open    atomic.Int64 // replies queued or being written (not yet fully handed to the socket)
-	lost    atomic.Int64 // replies that found the queue full
+	ctl      chan outItem
+	bulk     chan outItem
+	abort    func(error)          // records the cause and aborts the socket
+	idleOut  func() time.Duration // how long no byte has left the socket
+	done     chan struct{}
+	ctlOpen  atomic.Int64 // control replies queued, reserved or being written
+	bulkOpen atomic.Int64
+	lost     atomic.Int64 // replies that found their lane full
 }
 
 func newOutbox(abort func(error), idleOut func() time.Duration) *outbox {
-	return &outbox{ch: make(chan outItem, outboxCap), abort: abort, idleOut: idleOut, done: make(chan struct{})}
+	return &outbox{ctl: make(chan outItem, outboxCap), bulk: make(chan outItem, outboxBulkCap), abort: abort, idleOut: idleOut, done: make(chan struct{})}
 }
 
-// admit reports whether the queue has room for another request that will produce a reply.
-func (o *outbox) admit() bool { return o.open.Load() < outboxAdmit }
+// reserve claims control-lane capacity for the reply of a request that is about to be worked on. It fails (the caller answers
+// "busy" with put) once outboxAdmit replies are queued or reserved. Every successful reserve must be matched by exactly one
+// putReserved.
+func (o *outbox) reserve() bool {
+	for {
+		n := o.ctlOpen.Load()
+		if n >= outboxAdmit {
+			return false
+		}
+		if o.ctlOpen.CompareAndSwap(n, n+1) {
+			return true
+		}
+	}
+}
 
-// put queues a reply without ever blocking.
+// putReserved queues the reply a reserve was taken for. It never fails: the reservation is counted against outboxCap, and
+// unreserved replies (put) stop being accepted once outboxCap is reached.
+func (o *outbox) putReserved(v any) {
+	o.ctl <- outItem{v: v} // capacity is guaranteed by the reservation: ctlOpen <= outboxCap == cap(ctl)
+}
+
+// put queues a small control reply without ever blocking.
 func (o *outbox) put(v any) error {
-	_, err := o.enqueue(outItem{v: v})
-	return err
+	return o.enqueueCtl(outItem{v: v})
 }
 
-// putAck queues a reply and returns a channel that receives the result of writing it.
+// putAck queues a control reply and returns a channel that receives the result of writing it.
 func (o *outbox) putAck(v any) (<-chan error, error) {
 	d := make(chan error, 1)
-	if _, err := o.enqueue(outItem{v: v, done: d}); err != nil {
+	if err := o.enqueueCtl(outItem{v: v, done: d}); err != nil {
 		return nil, err
 	}
 	return d, nil
 }
 
-func (o *outbox) enqueue(it outItem) (outItem, error) {
-	o.open.Add(1)
-	select {
-	case o.ch <- it:
-		return it, nil
-	default:
-		o.open.Add(-1)
-		if n := o.lost.Add(1); n == 1 || n%100 == 0 {
-			log.Printf("hub reply queue full (%d replies waiting): %d reply(ies) could not be queued", outboxCap, n)
+func (o *outbox) enqueueCtl(it outItem) error {
+	for {
+		n := o.ctlOpen.Load()
+		if n >= outboxCap {
+			o.noteLost("control", outboxCap)
+			return errOutboxFull
 		}
-		return it, errOutboxFull
+		if o.ctlOpen.CompareAndSwap(n, n+1) {
+			break
+		}
+	}
+	o.ctl <- it
+	return nil
+}
+
+// putBulk queues a large reply (a file or Coolify result) on the bulk lane without ever blocking.
+func (o *outbox) putBulk(v any) error {
+	o.bulkOpen.Add(1)
+	select {
+	case o.bulk <- outItem{v: v}:
+		return nil
+	default:
+		o.bulkOpen.Add(-1)
+		o.noteLost("bulk", outboxBulkCap)
+		return errOutboxFull
 	}
 }
 
-// run sends the queued replies in order until ctx ends.
+func (o *outbox) noteLost(lane string, cap int) {
+	if n := o.lost.Add(1); n == 1 || n%100 == 0 {
+		log.Printf("hub reply queue (%s lane) full (%d replies waiting): %d reply(ies) could not be queued", lane, cap, n)
+	}
+}
+
+// run sends the queued replies until ctx ends: control replies first, in order, then bulk replies in order.
 func (o *outbox) run(ctx context.Context, send func(any) error) {
 	defer close(o.done)
 	for {
+		var it outItem
+		bulk := false
 		select {
-		case <-ctx.Done():
-			return
-		case it := <-o.ch:
-			err := send(it.v) // a failing write already ended the socket and recorded why
-			if it.done != nil {
-				it.done <- err
+		case it = <-o.ctl:
+		default:
+			select {
+			case <-ctx.Done():
+				return
+			case it = <-o.ctl:
+			case it = <-o.bulk:
+				bulk = true
 			}
-			o.open.Add(-1)
+		}
+		err := send(it.v) // a failing write already ended the socket and recorded why
+		if it.done != nil {
+			it.done <- err
+		}
+		if bulk {
+			o.bulkOpen.Add(-1)
+		} else {
+			o.ctlOpen.Add(-1)
 		}
 	}
 }
 
-// watch ends the session when the queue is full AND the socket has moved no byte for stall: only then is the transport
-// stalled rather than merely busy with a burst.
+// watch ends the session when the control lane is full AND the socket has moved no byte for stall: only then is the
+// transport stalled rather than merely busy with a burst.
 func (o *outbox) watch(ctx context.Context, stall time.Duration) {
 	t := time.NewTicker(max(stall/4, 5*time.Millisecond))
 	defer t.Stop()
@@ -103,8 +160,8 @@ func (o *outbox) watch(ctx context.Context, stall time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if len(o.ch) == cap(o.ch) && o.idleOut() >= stall {
-				o.abort(fmt.Errorf("%w: %d replies waiting and nothing written for %s; reconnecting", errOutboxFull, cap(o.ch), stall))
+			if len(o.ctl) == cap(o.ctl) && o.idleOut() >= stall {
+				o.abort(fmt.Errorf("%w: %d replies waiting and nothing written for %s; reconnecting", errOutboxFull, cap(o.ctl), stall))
 				return
 			}
 		}
@@ -115,9 +172,9 @@ func (o *outbox) watch(ctx context.Context, stall time.Duration) {
 // before the session ends still go out.
 func (o *outbox) drain(timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	for o.open.Load() > 0 {
+	for o.ctlOpen.Load()+o.bulkOpen.Load() > 0 {
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%d reply(ies) were still unsent after %s", o.open.Load(), timeout)
+			return fmt.Errorf("%d reply(ies) were still unsent after %s", o.ctlOpen.Load()+o.bulkOpen.Load(), timeout)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

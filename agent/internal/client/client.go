@@ -140,7 +140,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	ob := newOutbox(func(err error) { live.fail(err); _ = conn.CloseNow() }, sentAt.idle)
 	go ob.run(sessCtx, send)
 	go ob.watch(sessCtx, ka.writeTimeout)
-	reply := ob.put
+	reply, replyBulk := ob.put, ob.putBulk
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
 	readHandshake := func(v any) error {
@@ -307,15 +307,15 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	}
 	// fs2 (write-capable file ops + container FS): its own fail-closed gate (see fs2.go). The legacy fs_req
 	// case below is untouched.
-	fs2 := newFs2Gate(cfg, hubPub, cs, reply)
+	fs2 := newFs2Gate(cfg, hubPub, cs, replyBulk)
 	// coolify_secrets_req (Coolify hub takeover, sealed secrets): typed, signed, capability-gated; never rides the command path.
 	coolifySecrets := coolify.NewGate(coolify.Config{
-		ServerID: store.ServerID, AgentImage: cfg.AgentImage, HubPub: hubPub, Allows: cs.allows, Send: reply,
+		ServerID: store.ServerID, AgentImage: cfg.AgentImage, HubPub: hubPub, Allows: cs.allows, Send: replyBulk,
 		Logf:  func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) },
 		State: defaultCoolifyState,
 	})
 	// coolify_ssh_req (install the agent on a Coolify-known server): signed, expiring, capability-gated (see coolify_ssh.go).
-	cooSSH := newCoolifySSHGate(cfg, hubPub, cs, reply)
+	cooSSH := newCoolifySSHGate(cfg, hubPub, cs, replyBulk)
 
 	// Send host inventory right after auth, and refresh it periodically so it
 	// stays current across server upgrades / kernel patches on long sessions.
@@ -392,10 +392,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					case journal.Running:
 						continue
 					case journal.Done:
-						_ = reply(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: e.ExitCode, Output: e.Output})
+						_ = replyBulk(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: e.ExitCode, Output: e.Output})
 						continue
 					case journal.Interrupted:
-						_ = reply(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: -1, Output: e.Output + "\n" + interruptedMarker})
+						_ = replyBulk(protocol.CommandResult{Type: "command_result", ReqID: m.ReqID, ExitCode: -1, Output: e.Output + "\n" + interruptedMarker})
 						continue
 					}
 				}
@@ -461,9 +461,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					fmt.Fprintln(os.Stderr, "rejected command_status: invalid or missing hub signature")
 					continue
 				}
-				// Admission: past outboxAdmit waiting replies, answer "busy" (the hub reads any state it does not know as an
+				// Admission: past outboxAdmit waiting replies, answer "busy" (the hub retries it; it is never read as an
 				// unknown outcome) instead of letting a burst of lookups fill the queue.
-				if !ob.admit() {
+				// The admitted lookup holds a reservation for its reply through the write, so that reply can never be dropped.
+				if !ob.reserve() {
 					_ = reply(protocol.CommandState{Type: "command_state", ReqID: m.ReqID, State: "busy"})
 					continue
 				}
@@ -477,7 +478,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				case journal.Interrupted:
 					st.Output = e.Output
 				}
-				_ = reply(st)
+				ob.putReserved(st)
 			case "term_start":
 				if !protocol.VerifySig(hubPub, protocol.CanonicalTermStart(m.SessionID, m.Target, m.Cols, m.Rows, m.Capability), m.Sig) {
 					fmt.Fprintln(os.Stderr, "rejected term_start: invalid or missing hub signature")
