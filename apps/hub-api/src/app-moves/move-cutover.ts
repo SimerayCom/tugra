@@ -5,6 +5,7 @@
  */
 import { cpusetExceedsTarget, gpuNotReadyOnTarget, hasPrivilegedGrant } from "./move-target-fit";
 import { deriveTargetDomain } from "./move-preflight";
+import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { rebaseSelfUrls } from "./rebase-self-urls";
 import type { MoveAckInput } from "./dto";
 
@@ -19,6 +20,8 @@ export interface CutoverAppRow {
   composeFile: string | null;
   configMounts: unknown;
   templateSlug: string | null;
+  /** The hub-generated compose texts this template app is trusted by (see isTrustedTemplateCompose). */
+  templateComposeHashes?: string[];
   source: string;
   cpusetCpus: string | null;
   gpus: string | null;
@@ -39,7 +42,7 @@ export interface CutoverServerRow {
 }
 
 /** Every column the cutover can change. NEVER env*, cert key, webhook or credential columns. */
-export const CUTOVER_COLUMNS = ["serverId", "hostPort", "domain", "domainKind", "composeFile", "configMounts", "cpusetCpus", "gpus", "allowPrivilegedDockerOptions", "dockerOptions"] as const;
+export const CUTOVER_COLUMNS = ["serverId", "hostPort", "domain", "domainKind", "composeFile", "templateComposeHashes", "configMounts", "cpusetCpus", "gpus", "allowPrivilegedDockerOptions", "dockerOptions"] as const;
 export type CutoverColumn = (typeof CUTOVER_COLUMNS)[number];
 
 export interface CutoverPlan {
@@ -113,7 +116,11 @@ export function planCutover(i: CutoverInput): CutoverPlan {
     );
     if (r.changed) {
       changes.compose = true;
-      if (r.composeFile !== app.composeFile) set("composeFile", r.composeFile);
+      if (r.composeFile !== app.composeFile) {
+        set("composeFile", r.composeFile);
+        // The hub's own rewrite of a hub-generated template compose stays trusted: record the new text's hash next to the old.
+        if (r.composeFile && isTrustedTemplateCompose(app)) set("templateComposeHashes", [...(app.templateComposeHashes ?? []), composeContentHash(r.composeFile)]);
+      }
       if (JSON.stringify(r.configMounts) !== JSON.stringify(app.configMounts)) set("configMounts", r.configMounts);
     }
   }

@@ -308,6 +308,12 @@ export interface AppSpec {
    *  (created by the deploy, labelled tugra.managed) under the given DNS aliases, so sibling apps that join the same
    *  network reach a stateful service privately by a stable name. Validated at the DTO boundary (DNS labels). */
   composeNetworks?: ComposeNetworkRow[] | null;
+  /** For a COMPOSE app: the stored compose is one the hub generated from a catalog template (see isTrustedTemplateCompose).
+   *  Absent / false = a TENANT compose: it is resolved and validated in full on every deploy (compose-effective.ts). */
+  composeTrusted?: boolean;
+  /** For a COMPOSE app: the instance owner's per-app override (`allowPrivilegedDockerOptions`): host binds outside the
+   *  app's own data folder are accepted. */
+  allowHostBinds?: boolean;
 }
 
 /** One hub-owned network attachment of a compose service (see {@link AppSpec.composeNetworks}). */

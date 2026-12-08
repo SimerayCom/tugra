@@ -27,7 +27,8 @@ const AGENT_SECRETS = {
   AWS_SECRET_ACCESS_KEY: "aws-SECRET",
   GITHUB_TOKEN: "ghp_SECRET",
 };
-const SECRET_VALUES = Object.values(AGENT_SECRETS);
+// (the agent's own image name is legitimately an argument of the isolated render; it is not a secret, only a variable that must stay out of the environment)
+const SECRET_VALUES = Object.entries(AGENT_SECRETS).filter(([k]) => k !== "TUGRA_AGENT_IMAGE").map(([, v]) => v);
 
 let tmp: string;
 let bin: string;
@@ -50,7 +51,8 @@ beforeEach(() => {
   sh(
     "docker",
     [
-      `if [ "$1" = compose ]; then`,
+      // `docker run ... compose config` is the isolated render (a throwaway container); `docker compose ...` the rest
+      `if [ "$1" = compose ] || { [ "$1" = run ] && case " $* " in *" compose "*) true;; *) false;; esac; }; then`,
       `  { echo "CALL $*"; env | sort; echo "ENDCALL"; } >> "${tmp}/compose.log"`,
       `  case " $* " in *" config --help "*) echo "      --no-interpolate";; *" config "*) printf '%b' "${RENDERED}";; *" ps -q "*) echo cid123;; esac`,
       `fi`,

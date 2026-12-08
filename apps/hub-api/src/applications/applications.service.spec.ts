@@ -5653,10 +5653,10 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
       sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const calls: { cmd: string; cap: string }[] = [];
+    const calls: { cmd: string; cap: string; streamed: boolean }[] = [];
     const agentWs = {
-      sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string) => {
-        calls.push({ cmd, cap });
+      sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string, _timeout?: number, onChunk?: unknown) => {
+        calls.push({ cmd, cap, streamed: typeof onChunk === "function" });
         // The render call runs `docker compose … config`; everything else is the up.
         if (cmd.includes("config 2>/dev/null")) return Promise.resolve({ exitCode: 0, output: renderOutput(renderCompose) });
         return Promise.resolve({ exitCode: 0, output: `TUGRA_COMMIT=${"a".repeat(40)}\nup ok` });
@@ -5682,6 +5682,31 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     expect(d.depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", commitSha: "a".repeat(40) }) }),
     );
+  });
+
+  it("never streams the render output to the deployment log (it carries every interpolated value); the up is streamed as before", async () => {
+    const d = deployDeps("services:\n  web:\n    image: nginx\n    environment:\n      TOKEN: hunter2-secret-value\n");
+    await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const deployCalls = d.calls.filter((c) => c.cap === "deploy");
+    expect(deployCalls[0].streamed).toBe(false); // render
+    expect(deployCalls[1].streamed).toBe(true); // up
+    // no stored log line holds the rendered text either
+    expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("hunter2-secret-value");
+    expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain(Buffer.from("hunter2-secret-value").toString("base64").slice(0, 12));
+  });
+
+  it("a failed render logs the failure reason without the rendered-compose payload", async () => {
+    const d = deployDeps("services: {}\n");
+    (d.agentWs.sendCommand as jest.Mock).mockImplementation((_s: string, cmd: string, cap: string) => {
+      d.calls.push({ cmd, cap, streamed: false });
+      return Promise.resolve({ exitCode: 1, output: `TUGRA_GUARD: a top-level include is not allowed\n${COMPOSE_RENDERED_MARKER}${Buffer.from("secret-render-body").toString("base64")}\n` });
+    });
+    await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const logged = JSON.stringify(d.depUpdate.mock.calls);
+    expect(logged).toContain("TUGRA_GUARD: a top-level include is not allowed");
+    expect(logged).not.toContain(Buffer.from("secret-render-body").toString("base64"));
   });
 
   it("refuses to run when the rendered stack would escape the host (FAILED, no up)", async () => {
@@ -8084,11 +8109,11 @@ describe("ApplicationsService — per-variable env flags", () => {
     it("an app without flags, and an app whose flagged env cannot be resolved, run the bare commands (stop / remove never depend on the env)", async () => {
       const plain = lifecycleDeps({ ...composeApp, envEnc: '{"A":"1"}', envMetaEnc: null });
       await plain.svc.stop("u1", "app1");
-      expect(plain.sent[0]).toBe(composeEnv() + "docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
+      expect(plain.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
       const broken = lifecycleDeps({ ...composeApp, envMetaEnc: "garbage" });
       await broken.svc.stop("u1", "app1");
       await broken.svc.remove("u1", "app1");
-      expect(broken.sent[0]).toBe(composeEnv() + "docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
+      expect(broken.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
       expect(broken.sent[1]).toContain("down");
     });
 

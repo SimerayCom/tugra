@@ -25,3 +25,24 @@ export function composeEnv(mlPrefix = ""): string {
   const own = mlPrefix ? mlPrefix.replace(/^env /, "") : "";
   return 'env -i PATH="$PATH" HOME="${HOME:-/root}" ' + kept + own;
 }
+
+/**
+ * The variables that may be written to the hub's dotenv file. `COMPOSE_*` (project name, file list, env-file list, profiles...)
+ * and `DOCKER_*` (daemon endpoint, config dir, context...) are Compose / Docker CLI CONTROL variables: Compose imports
+ * them from a dotenv file, so a tenant-set one could redirect which files or daemon the hub's command uses. They have no
+ * business in an app's interpolation environment and are dropped here.
+ */
+export function trustedDotenv(env: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (!/^(COMPOSE_|DOCKER_)/i.test(k)) out[k] = v;
+  return out;
+}
+
+/**
+ * The explicit `--env-file` for a lifecycle command (stop / start / restart / logs / down), which runs long after the deploy
+ * that wrote the file. An app deployed before the file was always written has none yet: fall back to /dev/null (empty) rather
+ * than letting Compose go looking for a `.env` of its own.
+ */
+export function opEnvFile(path: string): { pre: string; arg: string } {
+  return { pre: `TUGRA_ENVF=${path}; [ -f "$TUGRA_ENVF" ] || TUGRA_ENVF=/dev/null`, arg: '--env-file "$TUGRA_ENVF" ' };
+}

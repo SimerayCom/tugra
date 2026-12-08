@@ -141,6 +141,7 @@ import { publicManifest, toManifest, validateConfigMountServiceName, validateCon
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
 import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles } from "../deploy/compose-safety";
+import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
 import {
@@ -154,6 +155,7 @@ import {
 } from "../deploy/compose-preview";
 import {
   buildComposeGitRenderScript,
+  stripRenderedMarkers,
   buildComposeGitUpScript,
   parseRenderedCompose,
   composeGitCloneDir,
@@ -726,6 +728,8 @@ export class ApplicationsService {
         if (app.domain) {
           if (app.composeFile?.includes(app.domain)) {
             data.composeFile = app.composeFile.split(app.domain).join(next);
+            // The hub's own rewrite of a hub-generated template compose stays trusted; a tenant compose stays a tenant compose.
+            if (isTrustedTemplateCompose(app)) data.templateComposeHashes = { push: composeContentHash(data.composeFile as string) };
           }
           if (Array.isArray(app.configMounts)) {
             const mounts = app.configMounts as { content?: unknown }[];
@@ -1018,6 +1022,7 @@ export class ApplicationsService {
           autoDeploy: src.autoDeploy,
           imageUpdateCheck: src.imageUpdateCheck, // the opt-out is config; the probe state stays at its defaults
           composeFile: src.composeFile,
+          templateComposeHashes: src.templateComposeHashes ?? [], // the same bytes keep the same provenance
           composePath: src.composePath, // keep a cloned git-compose app git-sourced
           healthCmd: src.healthCmd,
           healthCheckType: src.healthCheckType,
@@ -1307,6 +1312,8 @@ export class ApplicationsService {
           environmentId,
           source: "COMPOSE",
           composeFile: finalCompose,
+          // The hub produced this exact text from the catalog template: the proof the template exceptions hang on.
+          templateComposeHashes: [composeContentHash(finalCompose)],
           postCutoverSoakSec: 0, // a compose app never rolls, so a soak window would only mislead
           serverId: server.id,
           teamId: server.teamId,
@@ -2672,19 +2679,20 @@ export class ApplicationsService {
         // from here a failure is no longer a safe pre-swap failure.
         swapAttempted = true;
         this.deployLogs.push(app.id, "Validating compose from the repository...\n");
-        const rr = await this.agentWs.sendCommand(
-          app.serverId,
-          buildComposeGitRenderScript(spec),
-          "deploy",
-          this.deployTimeoutMs(app),
-          (chunk) => this.deployLogs.push(app.id, chunk),
-        );
-        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${rr.output}`);
+        // The render output is NOT streamed to the deployment log: it carries the rendered compose (every interpolated value,
+        // and anything the render read) before the hub has validated it. Only a pass / fail line and the policy reason are logged.
+        const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app));
+        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${stripRenderedMarkers(rr.output)}`);
         const rendered = parseRenderedCompose(rr.output);
         if (!rendered) throw new Error("could not read the rendered compose from the repository — check the compose path and that the file is valid");
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
         // the allowed root for build contexts and bind sources.
-        assertSafeCompose(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec) });
+        assertSafeCompose(rendered.compose, {
+          gitCloneRoot: composeGitCloneDir(spec),
+          project: composeProject(spec),
+          hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network),
+        });
+        this.deployLogs.push(app.id, "Compose validated.\n");
         // Route only services that actually exist in the rendered stack; drop (and note) any stale rows.
         if (spec.serviceDomains?.length) {
           const present = new Set(composeServiceNames(rendered.compose));
@@ -4802,7 +4810,7 @@ export class ApplicationsService {
       if (gitCompose) {
         // Display-only: the real assertSafeCompose still gates the deploy. A `${VAR}` bind can show a false warning.
         try {
-          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app) });
+          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), hubNetworks: [] });
         } catch (e) {
           if (e instanceof BadRequestException) warnings.push(e.message);
           else throw e;
@@ -6365,6 +6373,8 @@ export class ApplicationsService {
       outputDir: app.outputDir,
       composeFile: app.composeFile,
       composePath: app.composePath,
+      composeTrusted: app.source === "COMPOSE" && isTrustedTemplateCompose(app),
+      allowHostBinds: !!app.allowPrivilegedDockerOptions,
       ...(app.source === "COMPOSE" && app.composeAdopt ? { composeAdopt: app.composeAdopt } : {}),
       healthCmd: app.healthCmd,
       healthCheckType: app.healthCheckType,

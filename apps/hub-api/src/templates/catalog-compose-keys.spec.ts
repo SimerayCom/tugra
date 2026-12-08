@@ -1,4 +1,5 @@
-import { assertAllowedComposeKeys } from "../deploy/compose-safety";
+import { parse, stringify } from "yaml";
+import { assertAllowedComposeKeys, assertSafeCompose } from "../deploy/compose-safety";
 import { TEMPLATES } from "./catalog";
 
 // Every bundled catalog template runs through the deploy-time KEY gate (the same one buildComposeUpScript applies to a
@@ -14,6 +15,19 @@ describe("bundled catalog vs the compose key allowlist", () => {
     for (const [slug, t] of Object.entries(TEMPLATES)) {
       try {
         assertAllowedComposeKeys(t.composeFile);
+      } catch (e) {
+        failed.push(`${slug}: ${(e as Error).message}`);
+      }
+    }
+    expect(failed).toEqual([]);
+  });
+
+  it("no bundled template names an external volume / network, an explicit engine name or a volume / network driver (the ownership rule)", () => {
+    const failed: string[] = [];
+    for (const [slug, t] of Object.entries(TEMPLATES)) {
+      const d = parse(t.composeFile, { merge: true }) as { networks?: unknown; volumes?: unknown };
+      try {
+        assertSafeCompose(stringify({ services: { s: { image: "x" } }, networks: d.networks, volumes: d.volumes }), { project: "tugra_x", dataRoot: "/etc/tugra/compose/x", hubNetworks: [] });
       } catch (e) {
         failed.push(`${slug}: ${(e as Error).message}`);
       }

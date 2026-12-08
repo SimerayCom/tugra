@@ -136,7 +136,8 @@ describe("assertSafeCompose", () => {
 
   it("rejects a host-bound top-level named volume (driver_opts device)", () => {
     const bad = "services:\n  app:\n    image: alpine\n    volumes:\n      - etcvol:/host-etc\nvolumes:\n  etcvol:\n    driver: local\n    driver_opts:\n      type: none\n      o: bind\n      device: /etc\n";
-    expect(() => assertSafeCompose(bad)).toThrow(/sensitive host path/);
+    // any driver_opts on a tenant volume is refused (a volume driver option can bind any host path)
+    expect(() => assertSafeCompose(bad)).toThrow(/driver_opts on volume "etcvol"/);
   });
 
   it("rejects devices + confinement-disabling security_opt (`:` AND `=` separators)", () => {
@@ -238,9 +239,12 @@ describe("assertSafeCompose — git mode (gitCloneRoot)", () => {
     expect(() => assertSafeCompose(`services:\n  app:\n    build: .\n`)).toThrow(/disallowed directive: build/);
   });
 
-  it("allows a bind whose source is inside the clone (even read-write) and named volumes", () => {
-    expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - "${root}/data:/data"\n`)).not.toThrow();
-    expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - type: bind\n        source: ${root}/conf\n        target: /conf\n`)).not.toThrow();
+  it("allows a READ-ONLY bind whose source is inside the clone, refuses a writable one, and allows named volumes", () => {
+    expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - "${root}/data:/data:ro"\n`)).not.toThrow();
+    expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - type: bind\n        source: ${root}/conf\n        target: /conf\n        read_only: true\n`)).not.toThrow();
+    // the checkout is what gets built and what the validated render points at: a workload may not rewrite it
+    expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - "${root}/data:/data"\n`)).toThrow(/writable bind of the checkout/);
+    expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - type: bind\n        source: ${root}/conf\n        target: /conf\n`)).toThrow(/writable bind of the checkout/);
     expect(git(`services:\n  app:\n    image: x\n    volumes:\n      - "mydata:/var/lib/x"\n`)).not.toThrow();
   });
 
@@ -257,15 +261,15 @@ describe("assertSafeCompose — git mode (gitCloneRoot)", () => {
     expect(git(wrap("    pid: host"))).toThrow(/pid/);
     expect(git(wrap('    devices:\n      - "/dev/sda:/dev/sda"'))).toThrow(/devices/);
     expect(git(wrap("    cap_add:\n      - SYS_ADMIN"))).toThrow(/cap_add/);
-    expect(git(wrap("    security_opt:\n      - seccomp=unconfined"))).toThrow(/confinement/);
+    expect(git(wrap("    security_opt:\n      - seccomp=unconfined"))).toThrow(/security_opt/);
     expect(git(wrap("    container_name: tugra-proxy"))).toThrow(/reserved/);
   });
 
-  it("checks a top-level volume driver_opts device against the clone (not the host sensitive-path rules)", () => {
+  it("refuses a top-level volume driver_opts device in git mode, inside the clone or not (volume driver options bind any host path)", () => {
     const vol = (dev: string) =>
       `services:\n  app:\n    image: x\nvolumes:\n  d:\n    driver: local\n    driver_opts:\n      type: none\n      o: bind\n      device: ${dev}\n`;
-    expect(git(vol(`${root}/data`))).not.toThrow(); // inside the clone — fine
-    expect(git(vol("/etc"))).toThrow(/outside the build directory/); // host path — rejected
+    expect(git(vol(`${root}/data`))).toThrow(/driver_opts on volume/);
+    expect(git(vol("/etc"))).toThrow(/driver_opts on volume/);
   });
 
   it("still rejects top-level secrets/configs in git mode", () => {
@@ -302,17 +306,32 @@ describe("assertSafeCompose — reserved labels and Tugra networks (D5b)", () =>
     expect(() => assertSafeCompose(net("  proxy:\n    external: true\n    name: tugra-proxy"))).toThrow(/Tugra-managed network \(tugra-proxy\)/);
     expect(() => assertSafeCompose(net("  proxy:\n    external:\n      name: tugra_net"))).toThrow(/Tugra-managed network/);
     expect(() => assertSafeCompose(net("  p:\n    name: tugra-proxy"))).toThrow(/Tugra-managed network/);
+    // a granted hub network is not a reserved one, but the tugra-* names never are grantable
+    expect(() => assertSafeCompose(net("  tugra-proxy:\n    external: true"), { hubNetworks: ["tugra-proxy"] })).toThrow(/Tugra-managed network/);
   });
-  it("allows other external networks and ordinary internal ones", () => {
+  it("allows only the external networks the hub granted this app, and ordinary project-scoped ones", () => {
     const net = (body: string) => `services:\n  app:\n    image: nginx\nnetworks:\n${body}\n`;
-    expect(() => assertSafeCompose(net("  shared:\n    external: true"))).not.toThrow();
+    expect(() => assertSafeCompose(net("  shared:\n    external: true"))).toThrow(/only networks granted to this app/);
+    expect(() => assertSafeCompose(net("  shared:\n    external: true"), { hubNetworks: ["other"] })).toThrow(/only networks granted/);
+    expect(() => assertSafeCompose(net("  shared:\n    external: true"), { hubNetworks: ["shared"] })).not.toThrow();
+    expect(() => assertSafeCompose(net("  link:\n    external: true\n    name: svc-db"), { hubNetworks: ["svc-db"] })).not.toThrow();
+    expect(() => assertSafeCompose(net("  link:\n    external: true\n    name: svc-db"), { hubNetworks: ["shared"] })).toThrow(/only networks granted/);
     expect(() => assertSafeCompose(net("  backend:\n    driver: bridge"))).not.toThrow();
     expect(() => assertSafeCompose(net("  tugra-internal:\n    driver: bridge"))).not.toThrow(); // project-scoped, not a Tugra network
+    // driver settings / an explicit engine name on an owned network are refused
+    expect(() => assertSafeCompose(net("  b:\n    driver: macvlan"))).toThrow(/driver "macvlan"/);
+    expect(() => assertSafeCompose(net("  b:\n    driver_opts:\n      parent: eth0"))).toThrow(/driver_opts/);
+    expect(() => assertSafeCompose(net("  b:\n    name: somebody-elses"))).toThrow(/explicit name/);
   });
   it("applies on the git-render path too, without tripping a project-prefixed rendered network", () => {
     const g = (c: string) => () => assertSafeCompose(c, { gitCloneRoot: "/etc/tugra/compose-git/abc/src" });
     expect(g('services:\n  app:\n    image: nginx\n    labels:\n      traefik.enable: "true"\n')).toThrow(labelErr);
-    expect(g("services:\n  app:\n    image: nginx\nnetworks:\n  default:\n    name: tugra_abc_default\n")).not.toThrow();
+    const gp = (c: string) => () => assertSafeCompose(c, { gitCloneRoot: "/etc/tugra/compose-git/abc/src", project: "tugra_abc" });
+    expect(gp("services:\n  app:\n    image: nginx\nnetworks:\n  default:\n    name: tugra_abc_default\nvolumes:\n  data:\n    name: tugra_abc_data\n")).not.toThrow();
+    // the rendered name must be THIS app's own <project>_<key>
+    expect(gp("services:\n  app:\n    image: nginx\nnetworks:\n  default:\n    name: tugra_zzz_default\n")).toThrow(/explicit name|Tugra-managed/);
+    expect(gp("services:\n  app:\n    image: nginx\nvolumes:\n  data:\n    name: tugra-agent-state\n")).toThrow(/Tugra-managed volume|explicit name/);
+    expect(gp("services:\n  app:\n    image: nginx\nvolumes:\n  data:\n    external: true\n    name: tugra_abc_data\n")).toThrow(/external volume/);
     expect(g("services:\n  app:\n    image: nginx\nnetworks:\n  p:\n    name: tugra-proxy\n    external: true\n")).toThrow(/Tugra-managed network/);
   });
 });

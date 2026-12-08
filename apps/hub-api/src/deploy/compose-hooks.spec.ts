@@ -64,10 +64,10 @@ describe("pasted compose up script with hooks", () => {
   });
 
   it("has the exact pre-hook fragment", () => {
-    expect(lines).toContain(`${composeEnv()}docker compose --progress plain -p tugra_abc -f ${FILE} pull --quiet 'api'`);
+    expect(lines).toContain(`${composeEnv()}docker compose --progress plain -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env pull --quiet 'api'`);
     expect(lines).toContain("docker rm -f tugra_abc_hook >/dev/null 2>&1 || true");
     expect(lines).toContain(
-      `if ${composeEnv()}docker compose -p tugra_abc -f ${FILE} run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'npm run migrate'; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+      `if ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'npm run migrate'; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
     );
   });
 
@@ -92,11 +92,11 @@ describe("pasted compose up script with hooks", () => {
       'echo "TUGRA_POSTDEPLOY: running"',
       "TUGRA_CID=; TUGRA_I=0",
       "while [ $TUGRA_I -lt 30 ]; do",
-      `  TUGRA_CID=$(${composeEnv()}docker compose -p tugra_abc -f ${FILE} ps -q 'api' 2>/dev/null | head -n1)`,
+      `  TUGRA_CID=$(${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env ps -q 'api' 2>/dev/null | head -n1)`,
       `  if [ -n "$TUGRA_CID" ]; then TUGRA_ST=$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$TUGRA_CID" 2>/dev/null || true); case "$TUGRA_ST" in "true healthy"|"true ") break;; esac; fi`,
       "  TUGRA_CID=; TUGRA_I=$((TUGRA_I+1)); sleep 2",
       "done",
-      `if [ -n "$TUGRA_CID" ]; then ${composeEnv()}docker compose -p tugra_abc -f ${FILE} exec -T 'api' sh -c 'npm run warm' && echo "TUGRA_POSTDEPLOY: ok" || echo "TUGRA_POSTDEPLOY: failed (ignored)"; else echo "TUGRA_POSTDEPLOY: failed (service not ready, ignored)"; fi`,
+      `if [ -n "$TUGRA_CID" ]; then ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env exec -T 'api' sh -c 'npm run warm' && echo "TUGRA_POSTDEPLOY: ok" || echo "TUGRA_POSTDEPLOY: failed (ignored)"; else echo "TUGRA_POSTDEPLOY: failed (service not ready, ignored)"; fi`,
     ]);
     expect(lines[lines.length - 1]).not.toMatch(/exit/);
   });
@@ -196,7 +196,7 @@ describe("git compose up script with hooks", () => {
       idx(withReg, "login"),
       idx(withReg, " build 'api'"),
       idx(withReg, "docker rm -f tugra_abc_hook"),
-      idx(withReg, "run --rm"),
+      idx(withReg, "run --rm -T"),
       idx(withReg, " up -d "),
       idx(withReg, "logout"),
       idx(withReg, / ps$/),
@@ -204,7 +204,7 @@ describe("git compose up script with hooks", () => {
     ];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(order.every((i) => i >= 0)).toBe(true);
-    expect(s).toContain(`-f '${CLONE}/docker-compose.yml' run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
+    expect(s).toContain(`-f '/etc/tugra/compose-git/abc/rendered.yml' --env-file /etc/tugra/compose-git/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
   });
 
   it("carries the override file and env-file (even though ps only does with a prefix) on every hook call", () => {

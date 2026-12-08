@@ -53,7 +53,7 @@ const ranCompose = (): boolean => /compose .*config/.test(dockerCalls().replace(
 
 function run(script: string, env: Record<string, string> = {}) {
   const s = script.replaceAll("/etc/tugra", join(tmp, "etc-tugra"));
-  return spawnSync("/bin/bash", ["-c", s], { env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: tmp, ...env }, encoding: "utf8" });
+  return spawnSync("/bin/bash", ["-c", s], { env: { PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, HOME: tmp, TUGRA_AGENT_IMAGE: "agent:test", ...env }, encoding: "utf8" });
 }
 const render = (a: AppSpec = app, env: Record<string, string> = {}) => run(buildComposeGitRenderScript(a), env);
 const out = (r: { stdout: string; stderr: string }) => r.stdout + r.stderr;
@@ -70,9 +70,17 @@ describe("git compose render: a normal repo still renders", () => {
     expect(parseRenderedCompose(r.stdout)?.compose).toBe(RENDERED.trimEnd()); // `$(...)` strips the trailing newline, as in production
     const clone = join(tmp, "etc-tugra/compose-git/abc/src");
     const calls = dockerCalls();
-    expect(calls).toContain(`--project-directory ${clone}`);
-    expect(calls).toContain(`-f ${clone}/docker-compose.yml config`);
-    expect(readFileSync(join(tmp, "docker.cwd"), "utf8").trim()).toContain("compose-git/abc/src");
+    // the render is a throwaway container: no network, no socket, read-only root, no capabilities, and ONLY the checkout and
+    // the hub's dotenv mounted (read-only)
+    const run = calls.split("\n").find((l) => l.startsWith("run ") && / compose /.test(l))!;
+    expect(run).toBeDefined();
+    for (const flag of ["--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--pull never"]) expect(run).toContain(flag);
+    expect(run).not.toContain("docker.sock");
+    const mounts = [...run.matchAll(/ -v (\S+)/g)].map((m) => m[1]);
+    expect(mounts).toEqual([`${clone}:${clone}:ro`, `${join(tmp, "etc-tugra/compose-git/abc/.env")}:${join(tmp, "etc-tugra/compose-git/abc/.env")}:ro`]);
+    expect(run).toContain(`--project-directory ${clone}`);
+    expect(run).toContain(`-f ${clone}/docker-compose.yml`);
+    expect(run).toContain("--env-file " + join(tmp, "etc-tugra/compose-git/abc/.env"));
     // the agent's own environment never reaches compose: no interpolation of host secrets
     const seen = readFileSync(join(tmp, "docker.env"), "utf8");
     expect(seen).not.toContain("agent-token-123");

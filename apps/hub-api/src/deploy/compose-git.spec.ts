@@ -23,6 +23,7 @@ const base: AppSpec = {
 };
 
 const CLONE = "/etc/tugra/compose-git/abc/src";
+const E = "/etc/tugra/compose-git/abc";
 
 describe("compose-git — paths", () => {
   it("clones under a per-app dir and keeps .env OUTSIDE the clone root", () => {
@@ -42,11 +43,16 @@ describe("buildComposeGitRenderScript", () => {
     expect(s).toContain(`git clone --depth 1 --branch 'main' -- 'https://github.com/u/r.git' ${CLONE}`);
     expect(s).toContain("find \"$CLONE\" -type l"); // symlink-escape guard present
     expect(s).toContain("refusing to deploy a git compose stack");
-    // rendered from the compose file's own directory, with an explicit project directory (the same one `up` derives) and
-    // a scrubbed environment (no agent secrets reach the interpolation)
-    expect(s).toContain(`cd '${CLONE}' && ${composeEnv()}docker compose --project-directory '${CLONE}' -p tugra_abc -f '${CLONE}/docker-compose.yml' config 2>/dev/null`);
-    expect(s).toContain("tugra_render_guard"); // the static include / env_file pre-check runs before the render
-    expect(s.indexOf("tugra_render_guard \"$CLONE\"")).toBeLessThan(s.indexOf("docker compose --project-directory"));
+    // the render is a THROWAWAY CONTAINER of the agent's own image: no network, no socket, read-only root, no capabilities,
+    // only the checkout and the hub's dotenv mounted (read-only), run under a scrubbed docker CLI environment
+    expect(s).toContain(`${composeEnv()}docker run --rm --pull never --network none --read-only`);
+    expect(s).toContain("--cap-drop ALL --security-opt no-new-privileges");
+    expect(s).toContain(`-v '${CLONE}:${CLONE}:ro' -v '/etc/tugra/compose-git/abc/.env:/etc/tugra/compose-git/abc/.env:ro' -w '${CLONE}'`);
+    expect(s).toContain(`--entrypoint docker "$TUGRA_AGENT_IMAGE" compose --project-directory '${CLONE}' -p tugra_abc -f '${CLONE}/docker-compose.yml' --env-file '/etc/tugra/compose-git/abc/.env' config 2>/dev/null`);
+    expect(s).not.toContain("docker.sock");
+    expect(s).toContain('[ -n "$TUGRA_AGENT_IMAGE" ] ||'); // fails closed when the agent does not know its image
+    // the static include / env_file pre-check (second line of defence) runs before the render
+    expect(s.indexOf("tugra_render_guard \"$CLONE\"")).toBeLessThan(s.indexOf("docker run --rm --pull never --network none"));
   });
 
   it("emits the rendered-compose and sha markers", () => {
@@ -58,14 +64,15 @@ describe("buildComposeGitRenderScript", () => {
 
   it("renders from the repo-relative composePath (nested paths are joined + shell-quoted)", () => {
     const nested = buildComposeGitRenderScript({ ...base, composePath: "deploy/stack.yaml" });
-    expect(nested).toContain(`-f '${CLONE}/deploy/stack.yaml' config`);
+    expect(nested).toContain(`-f '${CLONE}/deploy/stack.yaml' --env-file '/etc/tugra/compose-git/abc/.env' config`);
   });
 
-  it("writes a resolved .env (outside the clone) and passes --env-file only when the app has env", () => {
-    expect(s).not.toContain("--env-file"); // no env
-    const withEnv = buildComposeGitRenderScript({ ...base, env: { API: "x" } });
-    expect(withEnv).toContain("/etc/tugra/compose-git/abc/.env");
-    expect(withEnv).toContain("--env-file /etc/tugra/compose-git/abc/.env config");
+  it("ALWAYS writes the hub's dotenv (outside the clone, empty when the app has no env) and passes it with --env-file", () => {
+    expect(s).toContain("printf %s '' | base64 -d > /etc/tugra/compose-git/abc/.env");
+    expect(s).toContain("--env-file '/etc/tugra/compose-git/abc/.env' config");
+    const withEnv = buildComposeGitRenderScript({ ...base, env: { API: "x", COMPOSE_ENV_FILES: "/etc/shadow", DOCKER_HOST: "tcp://evil" } });
+    const b64 = withEnv.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose-git\/abc\/\.env/)![1];
+    expect(Buffer.from(b64, "base64").toString()).toBe("API=x"); // no COMPOSE_* / DOCKER_* control variable ever reaches the dotenv
   });
 });
 
@@ -81,8 +88,11 @@ describe("buildComposeGitUpScript", () => {
   });
 
   it("brings the stack up building from the clone, recreating, removing orphans", () => {
-    expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${CLONE}/docker-compose.yml' up -d --build --force-recreate --remove-orphans`);
-    expect(s).toContain(`-p tugra_abc -f '${CLONE}/docker-compose.yml'`);
+    // `up` runs against the hub-validated render stored in the agent-owned dir, NOT the repository's own compose file
+    expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${E}/rendered.yml' --env-file ${E}/.env up -d --build --force-recreate --remove-orphans`);
+    expect(s).toContain(`printf '%s\\n' "$TUGRA_RENDERED" > '${E}/rendered.yml'`);
+    expect(s.indexOf("compose digest mismatch")).toBeLessThan(s.indexOf(`> '${E}/rendered.yml'`)); // stored only after the sha lock passed
+    expect(s).not.toContain(`docker compose --progress plain -p tugra_abc -f '${CLONE}/docker-compose.yml'`);
     expect(s).toContain("ps");
   });
 
@@ -104,7 +114,7 @@ describe("buildComposeGitUpScript", () => {
       sha,
     );
     expect(routed).toContain("/etc/tugra/compose-git/abc/override.yml");
-    expect(routed).toContain("-f /etc/tugra/compose-git/abc/override.yml up -d --build");
+    expect(routed).toContain("-f /etc/tugra/compose-git/abc/override.yml --env-file /etc/tugra/compose-git/abc/.env up -d --build");
     // the override content is base64-encoded in the script; decode it and confirm it routes the service
     // (the raw script never contains the literal label text).
     const m = routed.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose-git\/abc\/override\.yml/);
@@ -163,12 +173,14 @@ describe("compose-git — per-variable env flags", () => {
     expect(prelude(render)).toHaveLength(3);
     expect(prelude(up)).toEqual(prelude(render));
     const prefix = 'env PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" ';
-    const scrubbed = `${composeEnv(prefix)}docker compose --project-directory '${CLONE}' -p tugra_abc`;
-    expect(render).toContain(`$(cd '${CLONE}' && ${scrubbed}`);
-    expect(up).toContain(`$(cd '${CLONE}' && ${scrubbed}`);
+    // the isolated render receives the app's own multiline / literal variables BY NAME (-e KEY, taken from the scrubbed
+    // docker CLI environment), and `up` carries them in its process environment
+    expect(render).toContain(`${composeEnv(prefix)}docker run --rm --pull never --network none`);
+    expect(up).toContain(`${composeEnv(prefix)}docker run --rm --pull never --network none`);
+    for (const s of [render, up]) expect(s).toContain("-e PEM -e PW -e HOME=/tmp");
     expect(up).toContain(`${composeEnv(prefix)}docker compose --progress plain`);
     for (const s of [render, up]) {
-      const withEnvFile = composeLines(s).filter((l) => l.includes("--env-file"));
+      const withEnvFile = s.split("\n").filter((l) => /docker (compose|run) /.test(l) && l.includes("--env-file"));
       expect(withEnvFile.length).toBeGreaterThan(0);
       for (const l of withEnvFile) expect(l).toContain(prefix.trim().split(" ")[1]);
       expect(s).not.toContain("a$b");
@@ -181,16 +193,16 @@ describe("compose-git — per-variable env flags", () => {
     const up = buildComposeGitUpScript(flagged, "a".repeat(64));
     const ps = up.split("\n").filter((l) => l.includes(" ps") && l.includes("docker compose") && !l.includes("--progress"));
     expect(ps).toHaveLength(1);
-    expect(ps[0]).toBe(`${composeEnv('env PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" ')}docker compose -p tugra_abc -f '${CLONE}/docker-compose.yml' --env-file /etc/tugra/compose-git/abc/.env ps`);
+    expect(ps[0]).toBe(`${composeEnv('env PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" ')}docker compose -p tugra_abc -f '${E}/rendered.yml' --env-file ${E}/.env ps`);
     const plain = buildComposeGitUpScript({ ...base, env: { A: "1" } }, "a".repeat(64));
-    expect(plain).toContain(`docker compose -p tugra_abc -f '${CLONE}/docker-compose.yml' ps`);
+    expect(plain).toContain(`docker compose -p tugra_abc -f '${E}/rendered.yml' --env-file ${E}/.env ps`);
   });
 
-  it("when every variable moved out of .env the previous git-compose .env is removed", () => {
+  it("when every variable moved out of .env the git-compose .env is rewritten EMPTY (never removed, always passed)", () => {
     const all = buildComposeGitUpScript({ ...base, env: { PEM: "x\ny" }, envMeta: { PEM: { multiline: true } } }, "a".repeat(64));
-    expect(all).toContain("rm -f /etc/tugra/compose-git/abc/.env");
-    expect(all).not.toContain("--env-file");
-    expect(buildComposeGitUpScript({ ...base, env: {} }, "a".repeat(64))).not.toContain("rm -f /etc/tugra/compose-git/abc/.env");
+    expect(all).not.toContain("rm -f");
+    expect(all).toContain("printf %s '' | base64 -d > /etc/tugra/compose-git/abc/.env");
+    expect(all).toContain("--env-file /etc/tugra/compose-git/abc/.env");
   });
 
   it("preflight applies when multiline transport is used", () => {
