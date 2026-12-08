@@ -403,6 +403,7 @@ export class AuthService {
         return { twoFaRequired: true };
       }
       const result = await this.verifyTwoFactorCode(user, totp);
+      await this.auditFactor(user.id, result);
       if (!result.ok) {
         await this.registerLoginFailure(key);
         await this.audit.log({
@@ -608,7 +609,7 @@ export class AuthService {
       if (enabled.count !== 1) throw new ConflictException("the 2FA enrollment changed while it was being confirmed - start the setup again");
       await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
       await tx.twoFactorRecoveryCode.createMany({
-        data: recoveryCodes.map((code) => ({ userId, codeHash: this.crypto.hmac(recoveryHashInput(userId, code)) })),
+        data: recoveryCodes.map((code) => ({ userId, enrollmentVersion: user.twoFaEnrollVersion ?? 0, codeHash: this.crypto.hmac(recoveryHashInput(userId, code)) })),
       });
     });
     await this.audit.log({ actor: userId, action: "auth.2fa.enabled" });
@@ -616,15 +617,18 @@ export class AuthService {
   }
 
   /**
-   * Verify a 2FA code against the user's TOTP secret, falling back to a one-time recovery code
-   * (consumed atomically via updateMany so two concurrent attempts can't both spend it). Returns
-   * `remaining` = how many recovery codes are left when one was spent, or null when TOTP matched
-   * (so callers can flag "running low"). The `auth.2fa.recovery_used` audit is logged here.
+   * Verify a 2FA code against the user's TOTP secret, falling back to a one-time recovery code of THIS enrollment (consumed
+   * atomically via updateMany so two concurrent attempts can't both spend it). Returns `remaining` = how many recovery codes
+   * are left when one was spent, or null when TOTP matched (so callers can flag "running low"). It writes no audit row itself
+   * (the caller may be inside a transaction that can still roll back): see auditFactor. `db` is the Prisma client or the
+   * transaction the caller applies its mutation in, so the factor claim and that mutation commit - or vanish - together.
    */
   private async verifyTwoFactorCode(
     user: { id: string; twoFaSecret: string | null; twoFaEnrollVersion: number },
     code: string,
-  ): Promise<{ ok: boolean; remaining: number | null }> {
+    db: Pick<Prisma.TransactionClient, "user" | "twoFactorRecoveryCode"> = this.prisma,
+  ): Promise<{ ok: boolean; remaining: number | null; replay?: boolean }> {
+    const version = user.twoFaEnrollVersion ?? 0;
     const step = this.totp.matchStep(code, this.crypto.decrypt(user.twoFaSecret as string));
     if (step !== null) {
       // Replay protection: a TOTP code is valid for ~90 s (window 1), so a code that was shoulder-surfed, phished or read
@@ -632,31 +636,69 @@ export class AuthService {
       // atomically (the conditional updateMany) so two concurrent requests with the same code cannot both win.
       // The claim also pins the state it verified against (2FA enabled, the same secret, the same enrollment version): a
       // concurrent disable or re-enrollment invalidates it instead of being overwritten.
-      const claimed = await this.prisma.user.updateMany({
+      const claimed = await db.user.updateMany({
         where: {
           id: user.id,
           twoFaEnabled: true,
           twoFaSecret: user.twoFaSecret,
-          twoFaEnrollVersion: user.twoFaEnrollVersion ?? 0,
+          twoFaEnrollVersion: version,
           OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: step } }],
         },
         data: { twoFaLastStep: step },
       });
       if (claimed.count === 1) return { ok: true, remaining: null };
       // A TOTP-shaped code is never a recovery code: a replayed (or older-step) code is simply refused.
-      await this.audit.log({ actor: user.id, action: "auth.2fa.replay_rejected" });
-      return { ok: false, remaining: null };
+      return { ok: false, remaining: null, replay: true };
     }
     // A code's MAC was written under whichever key was current at the time; during a key rotation the previous
     // key's MAC must still match (the plaintext is gone, so a rotation cannot rewrite it) → match any candidate.
-    const consumed = await this.prisma.twoFactorRecoveryCode.updateMany({
-      where: { userId: user.id, codeHash: { in: this.crypto.hmacCandidates(recoveryHashInput(user.id, code)) }, usedAt: null },
+    // Scoped to the enrollment: a code that belongs to an earlier enrollment is not a factor of this one.
+    const consumed = await db.twoFactorRecoveryCode.updateMany({
+      where: { userId: user.id, enrollmentVersion: version, codeHash: { in: this.crypto.hmacCandidates(recoveryHashInput(user.id, code)) }, usedAt: null },
       data: { usedAt: new Date() },
     });
     if (consumed.count !== 1) return { ok: false, remaining: null };
-    const remaining = await this.prisma.twoFactorRecoveryCode.count({ where: { userId: user.id, usedAt: null } });
-    await this.audit.log({ actor: user.id, action: "auth.2fa.recovery_used", meta: { remaining } });
+    const remaining = await db.twoFactorRecoveryCode.count({ where: { userId: user.id, enrollmentVersion: version, usedAt: null } });
     return { ok: true, remaining };
+  }
+
+  /** The audit rows a factor check owes (after the transaction that held it has committed). */
+  private async auditFactor(userId: string, r: { ok: boolean; remaining: number | null; replay?: boolean }): Promise<void> {
+    if (r.replay) await this.audit.log({ actor: userId, action: "auth.2fa.replay_rejected" });
+    else if (r.ok && r.remaining !== null) await this.audit.log({ actor: userId, action: "auth.2fa.recovery_used", meta: { remaining: r.remaining } });
+  }
+
+  /**
+   * Run a sudo mutation (disable / recovery-code regeneration) IN ONE TRANSACTION with the factor claim that authorises it:
+   * the user row is locked FOR UPDATE (so concurrent replacements serialise on it), the enrollment the caller verified
+   * against must still be the live one (enabled, same secret, same version), the factor is claimed, and only then is the
+   * mutation applied. A request that verified against an enrollment that has since been disabled or replaced fails here
+   * and changes nothing.
+   */
+  private async withFactor<T>(
+    user: { id: string; twoFaSecret: string | null; twoFaEnrollVersion: number },
+    code: string,
+    apply: (tx: Prisma.TransactionClient, version: number) => Promise<T>,
+  ): Promise<T> {
+    const version = user.twoFaEnrollVersion ?? 0;
+    let factor: { ok: boolean; remaining: number | null; replay?: boolean } = { ok: false, remaining: null };
+    try {
+      const out = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+        const cur = await tx.user.findUnique({ where: { id: user.id }, select: { twoFaEnabled: true, twoFaSecret: true, twoFaEnrollVersion: true } });
+        if (!cur || !cur.twoFaEnabled || cur.twoFaSecret !== user.twoFaSecret || cur.twoFaEnrollVersion !== version) {
+          throw new ConflictException("the 2FA setup changed while this request was running - try again");
+        }
+        factor = await this.verifyTwoFactorCode(user, code, tx);
+        if (!factor.ok) throw new UnauthorizedException("invalid 2FA code");
+        return apply(tx, version);
+      });
+      await this.auditFactor(user.id, factor);
+      return out;
+    } catch (e) {
+      await this.auditFactor(user.id, factor); // a replay is audited even though the request fails
+      throw e;
+    }
   }
 
   /**
@@ -670,11 +712,12 @@ export class AuthService {
       throw new UnauthorizedException("password is incorrect");
     }
     if (!user.twoFaEnabled) throw new BadRequestException("2FA is not enabled");
-    if (!(await this.verifyTwoFactorCode(user, code)).ok) {
-      throw new UnauthorizedException("invalid 2FA code");
-    }
-    await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: userId }, data: { twoFaEnabled: false, twoFaSecret: null, twoFaEnabledAt: null, twoFaLastStep: null } });
+    await this.withFactor(user, code, async (tx, version) => {
+      const off = await tx.user.updateMany({
+        where: { id: userId, twoFaEnabled: true, twoFaSecret: user.twoFaSecret, twoFaEnrollVersion: version },
+        data: { twoFaEnabled: false, twoFaSecret: null, twoFaEnabledAt: null, twoFaLastStep: null },
+      });
+      if (off.count !== 1) throw new ConflictException("the 2FA setup changed while this request was running - try again");
       await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
     });
     await this.audit.log({ actor: userId, action: "auth.2fa.disabled" });
@@ -688,14 +731,12 @@ export class AuthService {
       throw new UnauthorizedException("password is incorrect");
     }
     if (!user.twoFaEnabled) throw new BadRequestException("2FA is not enabled");
-    if (!(await this.verifyTwoFactorCode(user, code)).ok) {
-      throw new UnauthorizedException("invalid 2FA code");
-    }
     const recoveryCodes = generateRecoveryCodes(10);
-    await this.prisma.$transaction(async (tx) => {
+    await this.withFactor(user, code, async (tx, version) => {
+      // replacement is serialised on the user row (locked by withFactor) and scoped to the verified enrollment
       await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
       await tx.twoFactorRecoveryCode.createMany({
-        data: recoveryCodes.map((c) => ({ userId, codeHash: this.crypto.hmac(recoveryHashInput(userId, c)) })),
+        data: recoveryCodes.map((c) => ({ userId, enrollmentVersion: version, codeHash: this.crypto.hmac(recoveryHashInput(userId, c)) })),
       });
     });
     await this.audit.log({ actor: userId, action: "auth.2fa.recovery_regenerated" });
@@ -704,7 +745,8 @@ export class AuthService {
 
   /** How many unused recovery codes remain (drives the "N remaining" UI). */
   async recoveryCodesStatus(userId: string): Promise<{ remaining: number }> {
-    const remaining = await this.prisma.twoFactorRecoveryCode.count({ where: { userId, usedAt: null } });
+    const u = await this.prisma.user.findUnique({ where: { id: userId }, select: { twoFaEnrollVersion: true } });
+    const remaining = await this.prisma.twoFactorRecoveryCode.count({ where: { userId, enrollmentVersion: u?.twoFaEnrollVersion ?? 0, usedAt: null } });
     return { remaining };
   }
 

@@ -114,6 +114,8 @@ model TwoFactorRecoveryCode {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId    String
   codeHash  String // sha256 of the canonical (dashless, upper-cased) code
+  // The enrollment (User.twoFaEnrollVersion) this code belongs to: a code is only ever claimable against that enrollment.
+  enrollmentVersion Int @default(0)
   usedAt    DateTime?
   createdAt DateTime  @default(now())
 
