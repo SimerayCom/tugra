@@ -23,6 +23,7 @@ import {
   type TraefikLabelInput,
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
+import { networkGrantSteps } from "./network-grant-script";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
 import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
@@ -428,7 +429,12 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   }
   // The hub-owned shared networks must exist before `up` (external in the override). Labelled so only a network Tugra
   // created can ever be pruned; idempotent and tolerant of an existing one.
-  for (const n of extraNetworks) lines.push(`docker network create --label ${NETWORK_OWNER_LABEL} ${shq(n)} 2>/dev/null || true`);
+  for (const n of extraNetworks) {
+    const grant = (app.composeNetworks ?? []).find((r) => r.network === n)?.grant;
+    // verified by the grant's label before anything joins it; without a grant the deploy stops (never attach by name alone)
+    if (grant) lines.push(...networkGrantSteps(n, grant));
+    else lines.push(`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`);
+  }
   if (writeOverride) {
     lines.push(`printf %s ${shq(b64(composeOverride(app, restartServices)))} | base64 -d > ${overridePath}`);
   }

@@ -142,6 +142,7 @@ import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
 import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
+import { appNetworkNames, authorizeNetworks } from "./network-grants";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
 import {
@@ -2486,6 +2487,7 @@ export class ApplicationsService {
       // Swarm apps route through the cluster's swarm-mode Traefik (Phase B), not the per-server classic proxy.
       if ((app.domain || serviceDomains.length > 0) && !app.clusterId && (!isCompose || composeRoutable)) await this.proxy.ensureProxy(app.serverId);
       const spec = this.toSpec(app);
+      await this.attachNetworkGrants(app, spec);
       // The disk the build guard asks for: twice this app's last image (build-cap.ts). Read here, not in toSpec (one query per deploy).
       if (!isCompose && app.source === "GIT") spec.buildDiskNeedBytes = await this.buildDiskNeed(app.id);
       // App move: build the commit the app ran before the move, never the branch head (per-deploy; the app row is untouched).
@@ -3192,6 +3194,7 @@ export class ApplicationsService {
       // point at the CURRENT version's service/port against the old container (silent 502 / phantom service).
       const spec = this.toSpec(isCompose ? { ...app, composeFile: composeFile! } : app);
       if (isCompose) spec.serviceDomains = await this.loadServiceDomains(app.id); // keep per-service routes on rollback
+      await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
       await this.hydrateCertSpec(app, spec); // le-dns wildcard labels must match a normal deploy
       await this.hydrateDnsChallenge(app, spec);
@@ -3634,6 +3637,7 @@ export class ApplicationsService {
     assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
+    await this.attachNetworkGrants(app, spec);
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
     return buildRunScript(spec, version, false);
   }
@@ -4900,6 +4904,7 @@ export class ApplicationsService {
     if (alias && /^tugra[-_]/i.test(alias)) throw new BadRequestException(`'${alias}' is reserved for Tugra-managed containers`);
     const names = (cfg.networks ?? []).filter((n) => n !== APPS_NETWORK);
     if (names.length > 0) {
+      await authorizeNetworks(this.prisma, app, names, { userId });
       const other = await this.prisma.application.findFirst({
         where: { serverId: app.serverId, teamId: { not: app.teamId }, networks: { hasSome: names } },
         select: { id: true },
@@ -5701,6 +5706,8 @@ export class ApplicationsService {
       if (!services.has(r.service)) throw new BadRequestException(`compose service "${r.service}" is not defined in the compose file`);
     }
     await this.ensureNoActiveDeploy(id);
+    // Each network name must be one this app's team (and project) may use on this server: claimed now if nobody owns it.
+    await authorizeNetworks(this.prisma, app, [...new Set(rows.map((r) => r.network))], { userId });
     const clean = rows.map((r) => ({ network: r.network, service: r.service, aliases: [...r.aliases] }));
     await this.prisma.application.update({ where: { id }, data: { composeNetworks: clean.length ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
     await this.audit.log({ actor: userId, action: "app.compose_networks.update", target: id, meta: { count: clean.length, networks: [...new Set(clean.map((r) => r.network))] } });
@@ -6334,6 +6341,21 @@ export class ApplicationsService {
       .catch(() => null);
     spec.wildcardDomain = srv?.wildcardDomain ?? null;
     spec.customCertResolver = srv?.customCertResolver ?? null;
+  }
+
+  /**
+   * Resolve the hub's NETWORK GRANTS for every user network the app joins and put them on the spec: the deploy script then
+   * creates / verifies each Docker network by its grant label. A name that belongs to another team or project fails the deploy
+   * here (before anything is touched), with the same answer as a name that cannot be claimed. A network the app already used
+   * before grants existed is claimed as `legacy` for it. See network-grants.ts.
+   */
+  private async attachNetworkGrants(app: Application, spec: AppSpec): Promise<void> {
+    if (app.clusterId) return;
+    const names = appNetworkNames(app);
+    if (names.length === 0) return;
+    const grants = await authorizeNetworks(this.prisma, app, names, { userId: null, legacy: true });
+    spec.networkGrants = grants;
+    if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
   }
 
   /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */

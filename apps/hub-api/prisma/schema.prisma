@@ -3448,3 +3448,21 @@ model ObjectBackupRun {
   @@index([policyId, startedAt])
   @@index([status])
 }
+
+// A Docker network name on one server is OWNED by one team (and, when the claiming app sits in a project, by that project).
+// An app may attach to a network only through this record; the deploy creates the Docker network carrying the grant id as a
+// label and refuses to attach to a network that does not carry it. `legacy` marks a network claimed from an app that was
+// already using the name before grants existed (its unlabeled Docker network is accepted until it is recreated).
+model HubNetwork {
+  id        String   @id @default(cuid())
+  serverId  String
+  name      String
+  teamId    String
+  projectId String?
+  legacy    Boolean  @default(false)
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@unique([serverId, name])
+  @@index([teamId])
+}

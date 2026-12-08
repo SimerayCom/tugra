@@ -2318,15 +2318,18 @@ describe("ApplicationsService", () => {
     const composeApp = { ...app, source: "COMPOSE", gitUrl: null, clusterId: null, composeFile: "services:\n  meilisearch:\n    image: a:1\n" };
     function svcFor(appOver: Record<string, unknown> = {}) {
       const update = jest.fn().mockResolvedValue({});
+      const grantFind = jest.fn().mockResolvedValue(null);
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update, findFirst: jest.fn().mockResolvedValue(null) },
         deployment: { findFirst: jest.fn().mockResolvedValue(null) },
+        hubNetwork: { findUnique: grantFind, create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: "g1", legacy: false, ...data })) },
+        environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, {} as AgentWsServer);
       const log = jest.fn().mockResolvedValue(undefined);
       (svc as unknown as { audit: { log: jest.Mock } }).audit = { log };
-      return { svc, update, log };
+      return { svc, update, log, grantFind };
     }
     const row = (over = {}) => ({ network: "svc-search", service: "meilisearch", aliases: ["meilisearch"], ...over });
 
@@ -2335,6 +2338,24 @@ describe("ApplicationsService", () => {
       await svc.setComposeNetworks("u1", "app1", [row()]);
       expect(update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { composeNetworks: [row()] } });
       expect(log.mock.calls[0][0]).toMatchObject({ action: "app.compose_networks.update", meta: { count: 1, networks: ["svc-search"] } });
+    });
+    it("claims the network for this app's team + project; another team's or project's network is refused with one uniform answer", async () => {
+      const mine = svcFor({ environmentId: "env1" });
+      await mine.svc.setComposeNetworks("u1", "app1", [row()]);
+      expect(((mine.svc as unknown as { prisma: { hubNetwork: { create: jest.Mock } } }).prisma.hubNetwork.create).mock.calls[0][0].data).toMatchObject({ serverId: "s1", name: "svc-search", teamId: "t1", projectId: "p1" });
+      for (const owner of [{ teamId: "other-team", projectId: null }, { teamId: "t1", projectId: "other-project" }]) {
+        const { svc, update, grantFind } = svcFor({ environmentId: "env1" });
+        grantFind.mockResolvedValue({ id: "g9", serverId: "s1", name: "svc-search", legacy: false, ...owner });
+        await expect(svc.setComposeNetworks("u1", "app1", [row()])).rejects.toThrow(/not available for this app on this server/);
+        expect(update).not.toHaveBeenCalled();
+      }
+      // a team-level grant (no project) is usable by every project of that team; same project is fine too
+      for (const owner of [{ teamId: "t1", projectId: null }, { teamId: "t1", projectId: "p1" }]) {
+        const { svc, update, grantFind } = svcFor({ environmentId: "env1" });
+        grantFind.mockResolvedValue({ id: "g9", serverId: "s1", name: "svc-search", legacy: false, ...owner });
+        await svc.setComposeNetworks("u1", "app1", [row()]);
+        expect(update).toHaveBeenCalled();
+      }
     });
     it("an empty list clears the column", async () => {
       const { svc, update } = svcFor({ composeNetworks: [row()] });
@@ -7224,7 +7245,12 @@ describe("ApplicationsService — container ops + networking", () => {
   const mk = (row: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     const update = jest.fn().mockResolvedValue({});
     const findFirst = jest.fn().mockResolvedValue(null);
-    const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...classic, ...row }), update, findFirst, ...extra } } as unknown as PrismaService;
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...classic, ...row }), update, findFirst },
+      hubNetwork: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: "g1", legacy: false, ...data })) },
+      environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
+      ...extra,
+    } as unknown as PrismaService;
     return { svc: make(prisma, access, {} as AgentWsServer), update, findFirst };
   };
   const priv = (svc: unknown) => svc as { opsBudgetMs: (s: unknown, r: boolean) => number; lifecycleTimeoutMs: (a: unknown) => number; rollingEligible: (a: unknown) => boolean; toSpec: (a: unknown) => Record<string, unknown> };
@@ -7273,8 +7299,9 @@ describe("ApplicationsService — container ops + networking", () => {
     it("refuses a network name another team already uses on this server (tugra-apps is excluded from the check)", async () => {
       const { svc, update, findFirst } = mk({});
       findFirst.mockResolvedValueOnce({ id: "other" });
-      await expect(svc.setNetworks("u1", "app1", { networks: ["backend"] })).rejects.toThrow(/another team/);
-      expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { serverId: "s1", teamId: { not: "t1" }, networks: { hasSome: ["backend"] } } }));
+      await expect(svc.setNetworks("u1", "app1", { networks: ["backend"] })).rejects.toThrow(/not available for this app on this server/);
+      // a name another team's app already uses (it predates grants) is theirs: the claim is refused
+      expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ serverId: "s1", teamId: { not: "t1" } }) }));
       expect(update).not.toHaveBeenCalled();
       findFirst.mockClear();
       await svc.setNetworks("u1", "app1", { networks: ["tugra-apps"] }); // shared bridge by design → no cross-team query

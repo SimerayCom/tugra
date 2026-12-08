@@ -573,8 +573,10 @@ describe("compose shared networks (hub-owned extra attachments)", () => {
   });
 
   it("the up script creates the labelled network before up, writes the override and uses it", () => {
-    const up = buildComposeUpScript({ ...base, composeNetworks: nets });
-    expect(up).toContain("docker network create --label tugra.managed=true 'svc-search' 2>/dev/null || true");
+    const up = buildComposeUpScript({ ...base, composeNetworks: nets.map((n) => ({ ...n, grant: { id: "g1", legacy: false } })) });
+    expect(up).toContain("docker network create --label tugra.managed=true --label tugra.net.grant=g1 'svc-search'");
+    // no grant: the deploy stops instead of attaching by name
+    expect(buildComposeUpScript({ ...base, composeNetworks: nets })).toContain("has no network grant for this project, so it was not attached");
     expect(up.indexOf("docker network create")).toBeLessThan(up.indexOf("docker compose"));
     expect(up).toContain("docker-compose.tugra.yml");
     expect(up).toMatch(/-f \/etc\/tugra\/compose\/app1\/docker-compose\.tugra\.yml /);
