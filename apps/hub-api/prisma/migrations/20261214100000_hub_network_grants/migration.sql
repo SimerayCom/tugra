@@ -1,4 +1,4 @@
--- Network grants: additive. Down: DROP TABLE "HubNetwork";
+-- Network grants: additive. Reverse by removing the table "HubNetwork" (nothing else references it).
 CREATE TABLE "HubNetwork" (
     "id" TEXT NOT NULL,
     "serverId" TEXT NOT NULL,

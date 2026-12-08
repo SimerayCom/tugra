@@ -1,8 +1,6 @@
 -- Compose policy enforcement for EXISTING apps. Additive and reversible.
--- Down:
---   DROP TABLE "PolicyException";
---   ALTER TABLE "InstanceSettings" DROP COLUMN "policyGraceEndsAt";
---   ALTER TABLE "Application" DROP COLUMN "policyLegacy";
+-- Reverse (in this order): remove the table "PolicyException", then the columns "InstanceSettings"."policyGraceEndsAt" and
+-- "Application"."policyLegacy". Nothing else references them; removing them only forgets the legacy flag and the grace date.
 
 -- Every app that exists NOW predates the policy (new apps get the default: false = strict from the first deploy).
 ALTER TABLE "Application" ADD COLUMN "policyLegacy" BOOLEAN NOT NULL DEFAULT false;
