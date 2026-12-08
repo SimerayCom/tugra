@@ -389,6 +389,8 @@ describe("success needs a fresh look at every recreated service (stopped / missi
     at(VERIFY_AFTER_MS + 1000);
     expect(await r.svc.reconcile()).toBe("waiting");
     expect(r.record()).toMatchObject({ phase: "restarting" }); // not cleared
+    expect(await r.svc.view()).toMatchObject({ state: "refreshing", step: "restarting" }); // and the card does not say "Up to date" either
+    await jest.advanceTimersByTimeAsync(0); // the pass the card's polling nudged finishes first
     at(VERIFY_WINDOW_MS + 5000);
     expect(await r.svc.reconcile()).toBe("waiting");
     expect(r.record()).toMatchObject({ phase: "failed", attempts: 1, reason: "not_running" });

@@ -272,7 +272,9 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     if (!info || !info.present) return rec?.phase === "blocked" ? { ...empty, reason: rec.reason, detail: rec.detail } : empty;
     const behind = isBehind(own, info.version);
     const base: UpdaterView = { ...empty, version: info.version, behind };
-    if (!behind) return { ...base, state: info.version ? "current" : "unknown" };
+    // An attempt whose restart nobody has confirmed yet is not "current" even when the version label already matches:
+    // the container may be stopped (the pass settles it as running or failed).
+    if (!behind && rec?.phase !== "restarting") return { ...base, state: info.version ? "current" : "unknown" };
     if (!rec) return { ...base, state: "behind" };
 
     const ms = (v: string | null) => (v ? Date.parse(v) : NaN);
