@@ -706,6 +706,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	go func() {
 		tc := traffic.NewCollector()
 		defer tc.Close()
+		var pending trafficPending
 		tTicker := time.NewTicker(trafficInterval)
 		defer tTicker.Stop()
 		for {
@@ -714,9 +715,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 				return
 			case <-tTicker.C:
 				tc.IngestNew()
-				if sum := tc.Flush(); sum != nil {
-					_ = sendBestEffort(*sum)
-				}
+				// Counts are additive: a window that finds the write slot busy is kept (bounded) and sent with the next
+				// ones, never lost. Metrics snapshots and heartbeats, by contrast, may simply be skipped.
+				pending.add(tc.Flush())
+				pending.flush(sendBestEffort)
 			}
 		}
 	}()
