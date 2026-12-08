@@ -111,7 +111,7 @@ describe("backup-script", () => {
 
     it("streams every engine to stdout (no temp dump file in the container)", () => {
       expect(buildBackupScript(spec("MYSQL"), "t", s3Dest)).toContain("mysqldump");
-      expect(buildBackupScript(spec("MONGO"), "t", s3Dest)).toContain("mongodump --username");
+      expect(buildBackupScript(spec("MONGO"), "t", s3Dest)).toContain("mongodump --config");
       expect(buildBackupScript(spec("REDIS"), "t", s3Dest)).toContain("redis-cli");
     });
 
@@ -131,7 +131,7 @@ describe("backup-script", () => {
         expect(s).toContain(`r=$(${cli} --no-auth-warning SAVE 2>&1)`); // reply captured…
         expect(s).toContain('if [ "$r" = OK ]'); // …and the dump is read ONLY when SAVE replied OK
         expect(s).toContain("cat /data/dump.rdb");
-        expect(s).toContain("REDISCLI_AUTH=pw"); // password via env
+        expect(s).toContain("REDISCLI_AUTH='pw' docker exec -e REDISCLI_AUTH"); // password from the environment, not an argument of docker
         expect(s).not.toContain(`${cli} -a`); // never on the cli's own argv (host `ps`)
         expect(s).not.toContain("SAVE >/dev/null 2>&1 && cat"); // the old silent-stale-dump chain is gone
       }
@@ -160,7 +160,7 @@ describe("backup-script", () => {
 
     it("dumps MySQL/MariaDB with consistent-snapshot flags (no table locks) over forced TCP, after a readiness wait", () => {
       const my = buildBackupScript(spec("MYSQL"), "t", s3Dest);
-      expect(my).toContain("mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces");
+      expect(my).toContain("mysqldump --single-transaction --quick --routines --events --triggers $f"); // $f: the options this client has (--no-tablespaces, --set-gtid-purged)
       expect(my).toContain("--protocol=TCP -h127.0.0.1"); // default unix-socket path is unreliable across images
       expect(my).toContain('mysql -u'); // readiness prelude polls the mysql client
       expect(my).toContain('SELECT 1'); // …with SELECT 1 before the dump runs
@@ -237,7 +237,9 @@ describe("backup-script", () => {
           return i;
         };
         // the live settings are read before the container is stopped, and an unreadable one stops the restore
-        const read = at(`${cli} -a '\\''pw'\\'' --no-auth-warning CONFIG GET "$1"`);
+        const read = at(`${cli} --no-auth-warning CONFIG GET "$1"`);
+        expect(s).toContain("REDISCLI_AUTH='pw' docker exec -e REDISCLI_AUTH tugra_db_db1"); // the password from the environment, never an argument
+        expect(s).not.toContain(`${cli} -a`);
         at('case "$aof" in yes|no) ;; *)');
         const kill = at("docker kill tugra_db_db1");
         expect(read).toBeLessThan(kill);

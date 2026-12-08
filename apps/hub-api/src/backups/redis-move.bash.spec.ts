@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { buildBackupScript, buildRestoreScript } from "./backup-script";
 import { LOCAL_DEST } from "./destination";
@@ -27,6 +27,7 @@ beforeEach(() => {
   lab.write("acl.source", SOURCE_ACL);
   lab.write("acl.target", `user default on #${H1} ~* &* +@all\n`);
   lab.write("conf/appendonly", "no");
+  lab.write("conf/aclfile", "/data/users.acl");
   lab.write("conf/dir", "/data");
   lab.write("conf/dbfilename", "dump.rdb");
   lab.write("conf/appendfilename", "appendonly.aof");
@@ -65,11 +66,14 @@ case "\${args[0]} \${args[1]}" in
     [ -n "$ACL_UNSUPPORTED" ] && { echo "ERR unknown command 'ACL', with args beginning with: 'LIST'"; exit 0; }
     [ -n "$ACL_DENIED" ] && { echo "NOAUTH Authentication required."; exit 0; }
     if [ "$TUGRA_CTR" = tugra_db_src1 ]; then cat "$LAB/acl.source"; else cat "$LAB/acl.target"; fi ;;
-  "ACL SAVE") echo "ERR This Redis instance is not configured to use an ACL file." ;;
+  "ACL SAVE") if [ -s "$LAB/conf/aclfile" ] && [ -z "$SAVE_FAILS" ]; then cp "$LAB/acl.target" "$LAB/acl.saved"; echo OK; else echo "ERR This Redis instance is not configured to use an ACL file."; fi ;;
   *) echo "ERR unknown" ;;
 esac
 `;
   for (const n of ["redis-cli", "keydb-cli"]) lab.bin(n, cli);
+  lab.write("acl.base", `user default on #${H1} ~* &* +@all\n`);
+  // a restart brings back the persisted users only: the aclfile's, if the server has one
+  lab.docker("restart", `if [ -s "$LAB/conf/aclfile" ]; then cp "$LAB/acl.saved" "$LAB/acl.target"; else cp "$LAB/acl.base" "$LAB/acl.target"; fi`);
   lab.docker("inspect", `case "$*" in *Config.Image*) echo "eqalpha/keydb:latest" ;; *State.Running*) echo true ;; esac`);
 });
 afterEach(() => lab.cleanup());
@@ -94,6 +98,14 @@ describe("Redis / KeyDB move: the backup stores the ACL users beside the snapsho
     expect(lab.read("cli.log")).toContain(`${cli} ACL LIST`);
   });
 
+  it("the companion is private (directory 0700, file 0600), whatever the umask", () => {
+    const r = lab.run(`umask 022\n${buildBackupScript(spec("REDIS"), "t.rdb.gz", LOCAL_DEST)}`);
+    expect(r.status).toBe(0);
+    const dir = join(lab.dir, "backups/src1/t.rdb.gz.d");
+    expect((statSync(dir).mode & 0o777).toString(8)).toBe("700");
+    expect((statSync(join(dir, "acl.txt.gz")).mode & 0o777).toString(8)).toBe("600");
+  });
+
   it("a server without ACL (Redis before 6) stores a marker; a refused ACL LIST stores another and the backup still succeeds", () => {
     expect(backup("REDIS", { ACL_UNSUPPORTED: "1" }).status).toBe(0);
     expect(storedAcl().trim()).toBe("-- TUGRA-ACL-UNSUPPORTED");
@@ -104,20 +116,22 @@ describe("Redis / KeyDB move: the backup stores the ACL users beside the snapsho
   it("the password rides the environment, not an argument; the hashes never reach a command line or the output", () => {
     const r = backup("REDIS");
     expect(lab.read("cli.log")).not.toContain("redis-secret-pw");
+    expect(lab.dockerCalls()).not.toContain("redis-secret-pw"); // inherited from the environment, never an argument
     expect(lab.dockerCalls()).not.toContain(H1);
     expect(r.stdout + r.stderr).not.toContain(H1);
   });
 });
 
-describe("Redis / KeyDB move: the carry restore applies the users and checks the copy holds them (rows 24 and 26)", () => {
+describe("Redis / KeyDB move: the carry restore applies the users, makes them durable and checks them after a restart (rows 24 and 26)", () => {
   beforeEach(() => {
     backup("REDIS");
+    lab.write("conf/aclfile", "/data/users.acl");
   });
 
   it.each([
     ["REDIS", "redis-cli"],
     ["KEYDB", "keydb-cli"],
-  ] as const)("%s: each user is set from stdin (a selector stays one argument), then ACL LIST must show every carried line", (engine, cli) => {
+  ] as const)("%s: each user is set from stdin (a selector stays one argument), saved, the server restarted, and ACL LIST must show every carried line", (engine, cli) => {
     const r = restore(engine);
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
@@ -125,13 +139,28 @@ describe("Redis / KeyDB move: the carry restore applies the users and checks the
     expect(applied).toContain(`ACL SETUSER svc reset on #${H1} ~svc:* &* -@all +get +set`);
     expect(applied).toContain(`ACL SETUSER ro reset on #${H2} ~* &* -@all +@read "(~tmp:* +set)"`);
     expect(applied).not.toContain("default");
-    expect(lab.read("acl.target")).toContain("user ro on #" + H2);
-    expect(lab.read("cli.log")).toContain(`${cli} ACL LIST`);
+    expect(lab.exists("acl.saved")).toBe(true);
+    expect(lab.dockerCalls()).toContain("restart tugra_db_dst1");
+    expect(lab.read("cli.log")).toContain(`${cli} ACL SAVE`);
     // the secrets: the password is never an argument, the hashes are never a command line
     expect(lab.read("cli.log")).not.toContain("redis-secret-pw");
-    expect(lab.read("cli.log")).not.toContain(H1);
+    expect(lab.dockerCalls()).not.toContain("redis-secret-pw");
     expect(lab.dockerCalls()).not.toContain(H1);
     expect(r.stdout + r.stderr).not.toContain(H1);
+  });
+
+  it("a server that keeps no users across a restart (no aclfile, no user lines in its configuration) fails, naming the user", () => {
+    lab.write("conf/aclfile", "");
+    const r = restore("REDIS");
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_REDIS_ACL_MISMATCH: user svc is not kept across a restart");
+    expect(r.stderr).not.toContain(H1);
+  });
+
+  it("an ACL SAVE that fails on a server that has an aclfile is a failure", () => {
+    const r = restore("REDIS", { SAVE_FAILS: "1" });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_REDIS_ACL_FAILED: save");
   });
 
   it("a user the copy does not hold fails the restore, naming the user only", () => {
@@ -141,28 +170,25 @@ describe("Redis / KeyDB move: the carry restore applies the users and checks the
     expect(r.stderr).not.toContain(H1);
   });
 
-  it("a refused command fails the restore with the error words, the quoted modifier (a hash) cut out", () => {
+  it("a refused command fails the restore with a fixed code: what redis-cli said (a quoted modifier holds a hash) is never printed", () => {
     const r = restore("KEYDB", { FAIL_ACL: "1" });
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("TUGRA_REDIS_ACL_FAILED");
-    expect(r.stderr).toContain("Syntax error");
-    expect(r.stderr).not.toContain(H1);
-    expect(r.stderr).not.toContain(H2);
+    expect(r.stderr.trim()).toBe("TUGRA_REDIS_ACL_FAILED: command");
   });
 
-  it("a backup without an ACL object, and one of a server without ACL, restore the data and say nothing is carried", () => {
+  it("a backup without an ACL object, and one whose ACL list could not be read, STOP the restore; a server without ACL (Redis before 6) has nothing to carry", () => {
     rmSync(join(lab.dir, "backups/src1/t.rdb.gz.d/acl.txt.gz"), { force: true });
     let r = restore("REDIS");
-    expect(r.status).toBe(0);
-    expect(r.stderr).toContain("holds no ACL list");
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_REDIS_ACL_FAILED: absent");
+    lab.write("backups/src1/t.rdb.gz.d/acl.txt.gz", gzipSync(Buffer.from("-- TUGRA-ACL-UNAVAILABLE\n")));
+    r = restore("REDIS");
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_REDIS_ACL_FAILED: unavailable");
+    expect(lab.exists("acl.applied")).toBe(false);
     lab.write("backups/src1/t.rdb.gz.d/acl.txt.gz", gzipSync(Buffer.from("-- TUGRA-ACL-UNSUPPORTED\n")));
     r = restore("REDIS");
     expect(r.status).toBe(0);
-    expect(r.stderr).toContain("the source has no ACL");
-    lab.write("backups/src1/t.rdb.gz.d/acl.txt.gz", gzipSync(Buffer.from("-- TUGRA-ACL-UNAVAILABLE\n")));
-    r = restore("REDIS");
-    expect(r.status).toBe(0);
-    expect(r.stderr).toContain("could not be read, so no user is carried");
     expect(lab.exists("acl.applied")).toBe(false);
   });
 

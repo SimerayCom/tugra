@@ -1,6 +1,6 @@
 /**
  * A backup's main object (the dump) may have small companion objects stored beside it, in the folder the Postgres cluster backup already
- * uses (`<file>.d/`), so deleting a backup removes them and its size counts them: the MySQL / MariaDB accounts and grants, the Redis /
+ * uses (`<file>.d/`, created private: mode 0700 and 0600), so deleting a backup removes them and its size counts them: the MySQL / MariaDB accounts and grants, the Redis /
  * KeyDB ACL users. Each is gzip'ed and, on an encrypted destination, gpg'ed like the main object.
  *
  * Pure (no I/O): shell lines only.
@@ -44,7 +44,8 @@ export function companionUploadLines(dest: DestinationSpec, nsId: string, filena
     lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${producer} | gzip${enc} | mc --quiet pipe ${target}`)}`);
   } else {
     const dir = `/etc/tugra/backups/${nsId}/${clusterDir(filename)}`;
-    lines.push(`mkdir -p ${shq(dir)}`, `${producer} | gzip${enc} > ${shq(`${dir}/${stored}`)}`);
+    // a companion holds password hashes: a private directory and a private file, whatever the host's umask and whether or not the dump is encrypted
+    lines.push(`(umask 077; mkdir -p -m 700 ${shq(dir)})`, `(umask 077; ${producer} | gzip${enc} > ${shq(`${dir}/${stored}`)})`);
   }
   return [...lines, ...sizeLines];
 }

@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { buildBackupScript, buildRestoreScript } from "./backup-script";
 import { LOCAL_DEST } from "./destination";
@@ -29,10 +29,18 @@ const DUMP = [
   "DELIMITER ;;",
   "/*!50003 CREATE*/ /*!50017 DEFINER=`app`@`%`*/ /*!50003 TRIGGER `trg` BEFORE INSERT ON `t` FOR EACH ROW SET NEW.id = 1 */;;",
   "/*!50003 CREATE*/ /*!50020 DEFINER=`gone`@`10.0.0.%`*/ /*!50003 PROCEDURE `p`() SELECT 1 */;;",
+  "CREATE DEFINER=`ghost`@`10.1.%` FUNCTION `f`() RETURNS int RETURN 1 ;;",
   "/*!50106 CREATE*/ /*!50117 DEFINER=`root`@`localhost`*/ /*!50106 EVENT `ev` ON SCHEDULE EVERY 1 DAY DO SELECT 1 */ ;;",
   // MySQL 8.4 and MariaDB 11 write a routine without a version comment
-  "CREATE DEFINER=`ghost`@`10.1.%` FUNCTION `f`() RETURNS int",
-  "CREATE DEFINER=`app`@`%` PROCEDURE `p2`()",
+  "CREATE DEFINER=`app`@`%` PROCEDURE `p2`() SELECT 1 ;;",
+  // the body of a routine: a line that LOOKS like a header, inside a string and inside BEGIN ... END, is text and must come out as it went in
+  "CREATE DEFINER=`app`@`%` PROCEDURE `p3`()",
+  "BEGIN",
+  "  SET @t = 'first line",
+  "CREATE DEFINER=`ghost`@`%` PROCEDURE `fake`() in a string';",
+  "/*!50013 DEFINER=`ghost`@`%` SQL SECURITY DEFINER */",
+  "  -- CREATE DEFINER=`ghost`@`%` in a comment",
+  "END ;;",
   "DELIMITER ;",
   "",
 ].join("\n");
@@ -72,7 +80,7 @@ fi
 exit 0
 `;
   for (const n of ["mysql", "mariadb"]) lab.bin(n, client);
-  lab.bin("mysqldump", `cat "$LAB/dump.sql"`);
+  lab.bin("mysqldump", `if [ "$1" = --help ]; then echo "--set-gtid-purged --no-tablespaces"; exit 0; fi; cat "$LAB/dump.sql"`);
   lab.bin("mariadb-dump", `cat "$LAB/dump.sql"`);
 });
 afterEach(() => lab.cleanup());
@@ -131,12 +139,41 @@ describe("MySQL / MariaDB move: the backup stores the accounts beside the dump (
     expect(stored("t.sql.gz.d/users.sql.gz").trim()).toBe("-- TUGRA-USERS-UNAVAILABLE");
   });
 
-  it("an encrypted destination encrypts the accounts object too (gpg), and the dump flags are in place (row 14)", () => {
+  it("the accounts are stored beside the dump privately: the directory 0700, the file 0600, whatever the umask", () => {
+    const r = lab.run(`umask 022\n${buildBackupScript(spec("MYSQL"), "t.sql.gz", LOCAL_DEST)}`);
+    expect(r.status).toBe(0);
+    const dir = join(lab.dir, "backups/src1/t.sql.gz.d");
+    expect((statSync(dir).mode & 0o777).toString(8)).toBe("700");
+    expect((statSync(join(dir, "users.sql.gz")).mode & 0o777).toString(8)).toBe("600");
+  });
+
+  it("an existing account is told the source's authentication string too: CREATE USER IF NOT EXISTS and then ALTER USER, so a password that differs cannot hide", () => {
+    backup("MYSQL");
+    const users = stored("t.sql.gz.d/users.sql.gz");
+    expect(users).toContain("CREATE USER IF NOT EXISTS 'app'@'%' IDENTIFIED WITH 'caching_sha2_password'");
+    expect(users).toContain("ALTER USER 'app'@'%' IDENTIFIED WITH 'caching_sha2_password'");
+    expect(users.indexOf("ALTER USER 'app'")).toBeLessThan(users.indexOf("-- TUGRA-GRANTS"));
+  });
+
+  it("an encrypted destination encrypts the accounts object too (gpg); the dump takes the options its CLIENT has (row 14, MySQL 5.5)", () => {
     const s = buildBackupScript(spec("MYSQL"), "t.sql.gz.gpg", { type: "LOCAL", encryption: { enabled: true, key: "k" } });
     expect(s).toContain("users.sql.gz.gpg");
-    const plain = buildBackupScript(spec("MYSQL"), "t.sql.gz", LOCAL_DEST);
-    expect(plain).toContain("--set-gtid-purged=OFF");
-    expect(plain).toContain("--default-character-set=utf8mb4");
+    const dumpWith = (help: string) => {
+      lab.bin("mysqldump", `if [ "$1" = --help ]; then echo "${help}"; exit 0; fi; echo "$*" > "$LAB/dump.args"; cat "$LAB/dump.sql"`);
+      const r = backup("MYSQL");
+      expect(r.status).toBe(0);
+      return lab.read("dump.args");
+    };
+    const modern = dumpWith("  --set-gtid-purged=name  --no-tablespaces");
+    expect(modern).toContain("--set-gtid-purged=OFF");
+    expect(modern).toContain("--no-tablespaces");
+    expect(modern).toContain("--default-character-set=utf8mb4");
+    expect(modern).toContain("--single-transaction --quick --routines --events --triggers");
+    // a MySQL 5.5 client knows neither: it keeps the arguments it always had, and the dump works
+    const old = dumpWith("  --single-transaction  --routines");
+    expect(old).not.toContain("--set-gtid-purged");
+    expect(old).not.toContain("--no-tablespaces");
+    expect(old).toContain("--single-transaction --quick --routines --events --triggers");
     expect(buildBackupScript(spec("MARIADB"), "t.sql.gz", LOCAL_DEST)).not.toContain("--set-gtid-purged");
   });
 });
@@ -145,67 +182,73 @@ describe("MySQL / MariaDB move: the carry restore (rows 16 and 17)", () => {
   beforeEach(() => {
     backup("MYSQL");
   });
+  const withOrphan = (engine: DbEngine = "MYSQL", env: Record<string, string> = {}) =>
+    lab.run(buildRestoreScript({ ...spec(engine), id: "dst1" }, "t.sql.gz", LOCAL_DEST, "src1", { carry: true, orphanDefiner: "`app`@`%`" }), env);
 
   it("creates the accounts, restores the dump as root, then applies the grants, in that order", () => {
-    const r = restore("MYSQL");
+    const r = withOrphan();
     expect(r.status).toBe(0);
     const sessions = lab.read("sessions.log").split("--- session ").filter(Boolean);
     expect(sessions).toHaveLength(3);
     expect(sessions[0]).toContain("CREATE USER IF NOT EXISTS 'reports'@'10.%'");
+    expect(sessions[0]).toContain("ALTER USER 'reports'@'10.%'");
     expect(sessions[0]).not.toContain("GRANT");
     expect(sessions[1]).toContain("CREATE TABLE `t`");
     expect(sessions[2]).toContain("GRANT SELECT ON `appdb`.* TO `reports`@`10.%`;");
-    expect(sessions[2]).not.toContain("CREATE TABLE");
-    // the dump session is the restore into the database, as root, in utf8mb4
     expect(sessions[1].split("\n")[0]).toContain("--default-character-set=utf8mb4 appdb");
     expect(lab.read("clients.log")).toContain("-uroot");
   });
 
-  it("a DEFINER the target has is kept; one it lacks is removed; a row value that looks like a definition is never touched", () => {
-    const r = restore("MYSQL");
+  it("only a definer HEADER is rewritten: one the target has is kept, one nobody has goes to the application login the owner accepted (never root), text that looks like a header is left alone", () => {
+    const r = withOrphan();
     expect(r.status).toBe(0);
     const dump = lab.read("sessions.log").split("--- session ")[2];
-    expect(dump).toContain("DEFINER=`app`@`%`"); // exists on the target: kept
-    expect(dump).toContain("DEFINER=`root`@`localhost`"); // the server's own: kept
-    expect(dump).not.toContain("DEFINER=`ghost`@`%`"); // the view's: removed, the SQL SECURITY clause stays
-    expect(dump).toContain("/*!50013  SQL SECURITY DEFINER */");
+    expect(dump).toContain("DEFINER=`app`@`%`");
+    expect(dump).toContain("DEFINER=`root`@`localhost`");
     expect(dump).not.toContain("`gone`@`10.0.0.%`");
-    expect(dump).toContain("CREATE  FUNCTION `f`() RETURNS int"); // the plain form (MySQL 8.4, MariaDB 11): removed
-    expect(dump).toContain("CREATE DEFINER=`app`@`%` PROCEDURE `p2`()"); // and kept when the target has the account
-    expect(dump).toContain("/*!50003 CREATE*/ /*!50020 */ /*!50003 PROCEDURE `p`() SELECT 1 */;;"); // the procedure's definer is gone, the rest is intact
+    expect(dump).toContain("/*!50013 DEFINER=`app`@`%` SQL SECURITY DEFINER */"); // the view's header: the security clause stays
+    expect(dump).toContain("/*!50003 CREATE*/ /*!50020 DEFINER=`app`@`%`*/ /*!50003 PROCEDURE `p`() SELECT 1 */;;");
+    expect(dump).toContain("CREATE DEFINER=`app`@`%` FUNCTION `f`() RETURNS int RETURN 1 ;;");
+    expect(dump).not.toContain("DEFINER=`root`@`%`");
+    // the routine whose body holds look-alikes: every line of it is as it was
+    for (const line of ["  SET @t = 'first line", "CREATE DEFINER=`ghost`@`%` PROCEDURE `fake`() in a string';", "/*!50013 DEFINER=`ghost`@`%` SQL SECURITY DEFINER */", "  -- CREATE DEFINER=`ghost`@`%` in a comment"]) expect(dump).toContain(`${line}\n`);
     expect(dump).toContain("INSERT INTO `notes` VALUES ('/*!50013 DEFINER=`ghost`@`x` SQL SECURITY DEFINER */');"); // data
     expect(r.stderr).toContain("TUGRA_MYSQL_DEFINERS_REWRITTEN 3");
   });
 
-  it("a backup without an account list restores the data and says so; so does one whose accounts could not be read", () => {
-    for (const [content, note] of [
-      [null, "holds no account list"],
-      ["-- TUGRA-USERS-UNAVAILABLE\n", "could not be read"],
+  it("without the owner's acceptance a definer nobody has STOPS the restore, and nothing is loaded after it", () => {
+    const r = lab.run(buildRestoreScript({ ...spec("MYSQL"), id: "dst1" }, "t.sql.gz", LOCAL_DEST, "src1", { carry: true }));
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_MYSQL_DEFINER_MISSING");
+    expect(lab.read("sessions.log")).not.toContain("GRANT SELECT"); // the grants are not applied to a half-loaded copy
+  });
+
+  it("a backup without an account list, and one whose accounts could not be read, STOP the restore before any data is loaded", () => {
+    for (const [content, code] of [
+      [null, "absent"],
+      ["-- TUGRA-USERS-UNAVAILABLE\n", "unavailable"],
     ] as const) {
       lab.write("sessions.log", "");
       if (content === null) rmSync(join(lab.dir, "backups/src1/t.sql.gz.d/users.sql.gz"), { force: true });
       else lab.write("backups/src1/t.sql.gz.d/users.sql.gz", gz(content));
-      const r = restore("MYSQL");
-      expect(r.status).toBe(0);
-      expect(r.stderr).toContain(note);
-      const sessions = lab.read("sessions.log").split("--- session ").filter(Boolean);
-      expect(sessions).toHaveLength(1); // the dump only
-      expect(sessions[0]).toContain("CREATE TABLE `t`");
+      const r = withOrphan();
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).toContain(`TUGRA_MYSQL_USERS_FAILED: ${code}`);
+      expect(lab.read("sessions.log")).not.toContain("CREATE TABLE");
     }
   });
 
-  it("a failing account step stops the restore with the error code only: no account name, no hash", () => {
-    const r = restore("MYSQL", { FAIL_SESSION: "CREATE USER" });
+  it("a failing account step stops the restore with the error NUMBER only: no account name, no hash, no text of the server's", () => {
+    const r = withOrphan("MYSQL", { FAIL_SESSION: "CREATE USER" });
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain("TUGRA_MYSQL_USERS_FAILED");
-    expect(r.stderr).toContain("ERROR 1064");
+    expect(r.stderr.trim().split("\n").filter((l) => l.startsWith("TUGRA_MYSQL"))).toEqual(["TUGRA_MYSQL_USERS_FAILED: ERROR 1064"]);
     expect(r.stderr).not.toContain(HASH);
-    expect(r.stderr).not.toContain("caching_sha2_password AS");
-    expect(lab.read("sessions.log")).not.toContain("CREATE TABLE"); // the data was not loaded into a half-made target
+    expect(r.stderr).not.toContain("syntax");
+    expect(lab.read("sessions.log")).not.toContain("CREATE TABLE");
   });
 
   it("the hashes and the root password never reach a command line, a log or the output", () => {
-    const r = restore("MYSQL");
+    const r = withOrphan();
     expect(r.stdout + r.stderr).not.toContain(HASH);
     expect(lab.dockerCalls()).not.toContain(HASH);
     expect(lab.dockerCalls()).not.toContain("rootpw");

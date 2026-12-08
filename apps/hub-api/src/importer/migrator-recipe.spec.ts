@@ -45,7 +45,7 @@ describe("migrator-recipe", () => {
   it("MySQL: mysqldump over TCP, password via -e MYSQL_PWD", () => {
     const r = buildMigratorRecipe("MYSQL");
     expect(r.command).toBe(
-      'docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces --set-gtid-purged=OFF -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 "$TUGRA_SRC_DB"',
+      'docker exec -e MYSQL_PWD "$TUGRA_SRC_CTR" mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u"$TUGRA_SRC_USER" --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 "$TUGRA_SRC_DB"',
     );
     expect(r.format).toBe("sql");
     expect(r.pgFormat).toBeUndefined();

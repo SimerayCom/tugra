@@ -196,7 +196,7 @@ export class BackupsService {
    * `carry` (a project move): the accounts and grants (MySQL / MariaDB) or ACL users (Redis / KeyDB) travel with the data, and a MongoDB
    * archive is restored with its users merged (see backups/mysql-move.ts, redis-move.ts, mongo-move.ts).
    */
-  async restoreTo(userId: string, sourceId: string, backupId: string, targetId: string, opts: { carry?: boolean } = {}): Promise<void> {
+  async restoreTo(userId: string, sourceId: string, backupId: string, targetId: string, opts: { carry?: boolean; /** MySQL / MariaDB: objects of a definer nobody has go to the target's application login */ mapOrphanDefiners?: boolean } = {}): Promise<void> {
     const source = await this.requireWrite(userId, sourceId);
     const target = await this.requireWrite(userId, targetId);
     const backup = await this.prisma.backup.findFirst({ where: { id: backupId, databaseId: sourceId } });
@@ -213,7 +213,7 @@ export class BackupsService {
       db: target,
       // The backup object/file lives under the SOURCE db's id, but we restore into the TARGET container —
       // pass the source id as the storage id so the S3 object key / local path resolves to where it was saved.
-      command: buildRestoreScript(this.runner.toSpec(target), backup.filename, dest, backup.databaseId, { carry: opts.carry === true }),
+      command: buildRestoreScript(this.runner.toSpec(target), backup.filename, dest, backup.databaseId, { carry: opts.carry === true, ...(opts.mapOrphanDefiners ? { orphanDefiner: `\`${this.runner.toSpec(target).credentials.username.replaceAll("`", "``")}\`@\`%\`` } : {}) }),
       kind: RestoreKind.RESTORE_TO,
       createdBy: userId,
       backupId: backup.id,

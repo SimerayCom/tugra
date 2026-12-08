@@ -14,7 +14,7 @@ import {
   type DbEngine,
   type DbSpec,
 } from "../databases/database-script";
-import { clickhouseImportRestoreLines, mongoImportRestoreLines } from "../importer/safe-db-scripts";
+import { clickhouseImportRestoreLines, DB_PW_ENV, MONGO_DUMP_BODY, mongoImportRestoreLines } from "../importer/safe-db-scripts";
 import { scannedPgRestoreLines } from "./restore-scan";
 import {
   mcHostEnv,
@@ -27,6 +27,8 @@ import {
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
 import { companionDecode, companionObject } from "./companion-object";
 import { MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
+import { randomBytes } from "node:crypto";
+import { mongoStagedRestoreLines } from "./mongo-move";
 import { REDIS_ACL_OBJECT, redisAclBackupAfterLines, redisAclRestoreLines } from "./redis-move";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
@@ -67,7 +69,7 @@ function shq(v: string): string {
 /** Engine-specific command that writes the raw dump of `name` (a DB container) to stdout. Exported +
  *  parameterized on (engine, container, creds) so BOTH Tugra's own backups and the importer's SSH data-plane
  *  share one source of truth — a dump therefore always matches what Tugra restores. */
-export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredentials): string {
+export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredentials, opts: { /** Tugra's own backup: the client is probed for the options it knows, and no secret is an argument */ own?: boolean } = {}): string {
   const { username, password, database } = creds;
   switch (engine) {
     case "POSTGRES":
@@ -76,6 +78,13 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // for portable restore into a differently-owned database.
       return `docker exec -e PGPASSWORD=${shq(password)} ${name} pg_dump -Fc -Z0 --no-owner --no-acl -U ${shq(username)} ${shq(database)}`;
     case "MYSQL":
+      if (opts.own) {
+        // The client says which options it has: --set-gtid-purged=OFF (a server with GTIDs makes the dump open with SET @@GLOBAL.GTID_PURGED, which
+        // a restore into a server with its own GTID history rejects) only from MySQL 5.6, --no-tablespaces only from 5.7.31 / 8.0.21; an older client
+        // keeps the arguments it always had. --default-character-set=utf8mb4: mysqldump 5.7 reads in utf8 (3 bytes) and turns every emoji into "?".
+        const body = 'h=$(mysqldump --help 2>/dev/null); f=; case "$h" in *--set-gtid-purged*) f="$f --set-gtid-purged=OFF";; esac; case "$h" in *--no-tablespaces*) f="$f --no-tablespaces";; esac; exec mysqldump --single-transaction --quick --routines --events --triggers $f -u"$1" --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 "$2"';
+        return `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} sh -c ${shq(body)} tugra-dump ${shq(username)} ${shq(database)}`;
+      }
       // --single-transaction: consistent InnoDB snapshot without locking tables;
       // --quick: stream rows (don't buffer whole tables in RAM); --no-tablespaces:
       // avoid needing PROCESS privilege. --protocol=TCP -h127.0.0.1: force a TCP
@@ -83,13 +92,13 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // (e.g. /run/mysqld vs /var/run/mysqld) and is often absent inside the
       // container, which made the client connect to the wrong/missing socket and
       // the dump fail with an empty/garbage result.
-      // --set-gtid-purged=OFF: a server with GTIDs on makes the dump open with SET @@GLOBAL.GTID_PURGED, which a restore into a
-      // server that has its own GTID history (the copy of a move) rejects. --default-character-set=utf8mb4: mysqldump 5.7 reads in
-      // utf8 (3 bytes) by default and turns every 4-byte character (emoji) into "?".
-      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces --set-gtid-purged=OFF -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
+      // (the importer's source host: its client may be anything, so no option beyond the original ones and the character set)
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MARIADB":
       return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MONGO":
+      // Tugra's own backup never puts the password on an argument: it reaches a 0600 config file inside the container (importer/safe-db-scripts.ts)
+      if (opts.own) return `${DB_PW_ENV}=${shq(password)} docker exec -e ${DB_PW_ENV} ${name} sh -c ${shq(MONGO_DUMP_BODY)} tugra-mongo ${shq(username)}`;
       return `docker exec ${name} mongodump --username ${shq(username)} --password ${shq(password)} --authenticationDatabase admin --archive`;
     case "REDIS":
     case "KEYDB": {
@@ -98,7 +107,8 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // looks successful. Capture SAVE's reply and read the file ONLY when it is exactly "OK" (the Dragonfly
       // pattern). Password via the REDISCLI_AUTH env so it never lands on the cli's argv (visible in host `ps`).
       const cli = engine === "KEYDB" ? "keydb-cli" : "redis-cli";
-      return `docker exec -e ${shq(`REDISCLI_AUTH=${password}`)} ${name} sh -c ${shq(
+      const auth = opts.own ? `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH` : `docker exec -e ${shq(`REDISCLI_AUTH=${password}`)}`;
+      return `${auth} ${name} sh -c ${shq(
         `r=$(${cli} --no-auth-warning SAVE 2>&1); if [ "$r" = OK ]; then cat /data/dump.rdb; else echo "${engine} SAVE failed: $r" >&2; exit 1; fi`,
       )}`;
     }
@@ -137,7 +147,7 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
 
 /** A managed Tugra database's dump command — the DbSpec-shaped wrapper over {@link dumpDbToStdout}. */
 function dumpToStdout(db: DbSpec): string {
-  return dumpDbToStdout(db.engine, dbContainerName(db), db.credentials);
+  return dumpDbToStdout(db.engine, dbContainerName(db), db.credentials, { own: true });
 }
 
 /**
@@ -335,7 +345,7 @@ export function buildRestoreScript(
   // SOURCE db's id while `db` is the TARGET we load into — so the two differ and the caller passes the source.
   storageDbId: string = db.id,
   // the restore-verify drill: the source cluster the restored copy must hold the data of (Postgres)
-  opts: { verifyAgainst?: DbSpec; /** a project move's restore: the accounts and grants travel with the data (see mysql-move.ts) */ carry?: boolean } = {},
+  opts: { verifyAgainst?: DbSpec; /** a project move's restore: the accounts and grants travel with the data (see mysql-move.ts) */ carry?: boolean; /** the account (in the dump's spelling) objects of a definer nobody has belong to; absent = such a restore stops */ orphanDefiner?: string } = {},
 ): string {
   // source → [gpg -d] → gunzip → engine restore. Source is a stored backup
   // (S3 object or local file); the pipeline + engine handling is shared.
@@ -355,7 +365,7 @@ export function buildRestoreScript(
     const users = companionObject(dest, storageDbId, filename, MYSQL_USERS_OBJECT);
     const decoded = decodeChain(dest, `${source} | ${xferStage(watch)}`, { gzip: true });
     const key = gpgKeyExport(dest);
-    const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mysqlCarryRestoreLines(db, { decoded, users, usersDecode: companionDecode(dest, users), readiness: readinessPrelude(db.engine, dbContainerName(db), db.credentials) })];
+    const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mysqlCarryRestoreLines(db, { decoded, users, usersDecode: companionDecode(dest, users), readiness: readinessPrelude(db.engine, dbContainerName(db), db.credentials), orphan: opts.orphanDefiner })];
     return [...stallWatchLines(watch, XFER_STALL_SEC), ...lines].join("\n");
   }
   // a move's restore also carries the ACL users of a Redis / KeyDB server (see redis-move.ts)
@@ -363,9 +373,14 @@ export function buildRestoreScript(
     const users = companionObject(dest, storageDbId, filename, REDIS_ACL_OBJECT);
     cluster.push(...redisAclRestoreLines(db, { users, usersDecode: companionDecode(dest, users) }));
   }
-  // a move's Mongo restore is the import's: users and roles merged, the copy's own root kept, the password on no argument (see mongo-move.ts)
-  const importMode = opts.carry === true && db.engine === "MONGO";
-  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode, importMode ? { importMode: true } : {}), ...cluster].join("\n");
+  // a move's Mongo restore never drops into the server it restores to: staged beside the real databases, then switched in (see mongo-move.ts)
+  if (opts.carry && db.engine === "MONGO") {
+    const key = gpgKeyExport(dest);
+    const decoded = decodeChain(dest, `${source} | ${xferStage(watch)}`, { gzip: true });
+    const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mongoStagedRestoreLines(dbContainerName(db), db.credentials.username, db.credentials.password, decoded, randomBytes(4).toString("hex"))];
+    return [...stallWatchLines(watch, XFER_STALL_SEC), ...lines].join("\n");
+  }
+  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
 }
 
 /** The command that streams ONE stored object (S3 `mc cat` with creds in the MC_HOST env, or a LOCAL `cat`) to
@@ -450,7 +465,9 @@ function redisRestoreLines(engine: "REDIS" | "KEYDB", name: string, password: st
   const server = engine === "KEYDB" ? "keydb-server" : "redis-server";
   const tmp = `/tmp/${name}.rdb`;
   const helper = `${name}-tugra-load`;
-  const authed = (cmd: string) => `docker exec ${name} sh -c ${shq(`${cli} -a ${shqInner(password)} --no-auth-warning ${cmd} 2>&1`)}`;
+  // the password comes from the environment of the docker client, never from an argument of it or of the shell inside the container
+  const asEnv = `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH`;
+  const authed = (cmd: string) => `${asEnv} ${name} sh -c ${shq(`${cli} --no-auth-warning ${cmd} 2>&1`)}`;
   const waitPong = (what: string) =>
     `ok=0; for i in $(seq 1 600); do if ${authed("PING")} | grep -q PONG; then ok=1; break; fi; sleep 1; done; [ "$ok" = 1 ] || { echo "${engine} ${what}" >&2; exit 1; }`;
   // the count of keys without an expiry (they cannot vanish between two reads) in an `INFO keyspace` answer
@@ -465,7 +482,7 @@ function redisRestoreLines(engine: "REDIS" | "KEYDB", name: string, password: st
     `docker start ${name} >/dev/null 2>&1 || true`,
     waitPong("is not ready, so the restore cannot read its settings"),
     // one setting's value (empty when the server does not have it); a failed read is caught by the checks below, never by `set -e` mid-way
-    `cfg() { { docker exec ${name} sh -c ${shq(`${cli} -a ${shqInner(password)} --no-auth-warning CONFIG GET "$1" 2>/dev/null`)} sh "$1" || true; } | tr -d '\\r' | sed -n 2p; }`,
+    `cfg() { { ${asEnv} ${name} sh -c ${shq(`${cli} --no-auth-warning CONFIG GET "$1" 2>/dev/null`)} sh "$1" || true; } | tr -d '\\r' | sed -n 2p; }`,
     `aof=$(cfg appendonly); dir=$(cfg dir); dbf=$(cfg dbfilename); adir=$(cfg appenddirname); afile=$(cfg appendfilename)`,
     `case "$aof" in yes|no) ;; *) echo "tugra: ${engine} persistence settings cannot be read (CONFIG is unavailable), so the restore stops" >&2; exit 1;; esac`,
     `case "$dir" in /*) ;; *) echo "tugra: ${engine} data directory cannot be read" >&2; exit 1;; esac`,

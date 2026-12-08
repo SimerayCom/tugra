@@ -41,7 +41,7 @@ export function redisAclDumpCommand(db: DbSpec): string {
     `*"unknown command"*|*"unknown subcommand"*) echo ${shq(REDIS_ACL_UNSUPPORTED)} ;; ` +
     `*) echo ${shq(REDIS_ACL_UNAVAILABLE)} ;; ` +
     `esac`;
-  return `docker exec -e ${shq(`REDISCLI_AUTH=${db.credentials.password}`)} ${dbContainerName(db)} sh -c ${shq(body)}`;
+  return `REDISCLI_AUTH=${shq(db.credentials.password)} docker exec -e REDISCLI_AUTH ${dbContainerName(db)} sh -c ${shq(body)}`;
 }
 
 /** The lines a Redis / KeyDB backup adds after its snapshot: the ACL object, then the size line of everything stored. */
@@ -53,30 +53,39 @@ export function redisAclBackupAfterLines(db: DbSpec, nsId: string, filename: str
 const TO_COMMANDS = `while IFS= read -r l; do case "$l" in "user "*) ;; *) continue;; esac; n=\${l#user }; n=\${n%% *}; case "$n" in ''|*[!A-Za-z0-9_.@:-]*) echo "TUGRA_REDIS_ACL_FAILED: a user name the carry cannot handle" >&2; exit 1;; esac; r=\${l#user $n }; r=$(printf '%s' "$r" | sed 's/(\\([^)]*\\))/"(\\1)"/g'); printf 'ACL SETUSER %s reset %s\\n' "$n" "$r"; done`;
 
 /**
- * Lines run after a Redis / KeyDB restore into the copy `db` (its server is up and answers PING): apply the carried users and check the
- * copy holds them. `users` is the companion object, `usersDecode` its decode chain.
+ * Lines run after a Redis / KeyDB restore into the copy `db` (its server is up and answers PING): apply the carried users, make them durable and
+ * check that the copy still holds them AFTER IT RESTARTS from its persisted configuration. A list that is absent or could not be read stops the
+ * restore (a Redis without ACL, before 6, has nothing to carry). A refused command, an `ACL SAVE` that fails on a server that has an aclfile, or a
+ * user that is not there after the restart ends with a fixed code and the user's NAME only. A server that has neither an aclfile nor `user` lines in
+ * its configuration cannot keep users across a restart, which this finds out here, not after the move.
  */
 export function redisAclRestoreLines(db: DbSpec, o: { users: CompanionObject; usersDecode: string }): string[] {
   const name = dbContainerName(db);
   const cli = cliOf(db.engine);
-  const run = (stdin: boolean) => `docker exec${stdin ? " -i" : ""} -e ${shq(`REDISCLI_AUTH=${db.credentials.password}`)} ${name} ${cli} --no-auth-warning`;
+  const env = `REDISCLI_AUTH=${shq(db.credentials.password)}`;
+  const run = (stdin: boolean) => `${env} docker exec${stdin ? " -i" : ""} -e REDISCLI_AUTH ${name} ${cli} --no-auth-warning`;
+  const pong = `ok=0; for i in $(seq 1 300); do if ${run(false)} PING 2>&1 | grep -q PONG; then ok=1; break; fi; sleep 1; done; [ "$ok" = 1 ] || { echo "TUGRA_REDIS_ACL_FAILED: restart" >&2; exit 1; }`;
+  const verify = `printf '%s\\n' "$__acl" | while IFS= read -r l; do case "$l" in "user "*) ;; *) continue;; esac; printf '%s\\n' "$__have" | grep -qxF -- "$l" || { n=\${l#user }; echo "TUGRA_REDIS_ACL_MISMATCH: user \${n%% *} $1" >&2; exit 1; }; done`;
   return [
-    `__acl=""`,
-    `if ${o.users.exists}; then __acl=$(${o.usersDecode}); else echo "TUGRA_REDIS_ACL: this backup holds no ACL list, so no user is carried" >&2; fi`,
-    `case "$__acl" in ${shq(REDIS_ACL_UNSUPPORTED)}*) __acl=""; echo "TUGRA_REDIS_ACL: the source has no ACL, so no user is carried" >&2;; esac`,
-    `case "$__acl" in ${shq(REDIS_ACL_UNAVAILABLE)}*) __acl=""; echo "TUGRA_REDIS_ACL: the ACL list of the source could not be read, so no user is carried" >&2;; esac`,
+    `if ! ${o.users.exists}; then echo "TUGRA_REDIS_ACL_FAILED: absent" >&2; exit 1; fi`,
+    `__acl=$(${o.usersDecode})`,
+    `case "$__acl" in ${shq(REDIS_ACL_UNSUPPORTED)}*) __acl="";; ${shq(REDIS_ACL_UNAVAILABLE)}*|"") echo "TUGRA_REDIS_ACL_FAILED: unavailable" >&2; exit 1;; esac`,
     `if [ -n "$__acl" ]; then`,
     // a function, not an inline block: older bash cannot parse a `case` inside `$( )`
     `  __acl_cmds() { ${TO_COMMANDS}; }`,
     `  __cmds=$(printf '%s\\n' "$__acl" | __acl_cmds)`,
-    // redis-cli exits 0 on a refused command: every reply must be OK, and an error is cut down to its words (a modifier quoted in it holds a hash)
+    // redis-cli exits 0 on a refused command: every reply must be OK; what it said is never printed (a modifier it quotes holds a hash)
     `  __out=$(printf '%s\\n' "$__cmds" | ${run(true)} 2>&1) || true`,
-    `  if printf '%s\\n' "$__out" | grep -qv '^OK$'; then echo "TUGRA_REDIS_ACL_FAILED:" >&2; printf '%s\\n' "$__out" | grep -v '^OK$' | sed -E "s/'[^']*'/'?'/g" | head -n 3 | cut -c1-200 >&2; exit 1; fi`,
-    // the copy must hold every carried user, rule for rule
+    `  if printf '%s\\n' "$__out" | grep -qv '^OK$'; then echo "TUGRA_REDIS_ACL_FAILED: command" >&2; exit 1; fi`,
     `  __have=$(${run(false)} ACL LIST 2>&1 | tr -d '\\r')`,
-    `  printf '%s\\n' "$__acl" | while IFS= read -r l; do case "$l" in "user "*) ;; *) continue;; esac; printf '%s\\n' "$__have" | grep -qxF -- "$l" || { n=\${l#user }; echo "TUGRA_REDIS_ACL_MISMATCH: user \${n%% *} is not on the copy as it was" >&2; exit 1; }; done`,
-    // persists where the server keeps an aclfile; a server without one keeps the users as its source did (in memory or in its config)
-    `  ${run(false)} ACL SAVE >/dev/null 2>&1 || true`,
+    `  ${verify.replace("$1", "is not on the copy as it was")}`,
+    // durable: an aclfile is saved (a failure is a failure); a server without one keeps its users only if its configuration holds them, which the restart below proves
+    `  af=$(${run(false)} CONFIG GET aclfile 2>/dev/null | tr -d '\\r' | sed -n 2p)`,
+    `  if [ -n "$af" ]; then [ "$(${run(false)} ACL SAVE 2>&1)" = OK ] || { echo "TUGRA_REDIS_ACL_FAILED: save" >&2; exit 1; }; fi`,
+    `  ${env} docker restart ${name} >/dev/null 2>&1 || { echo "TUGRA_REDIS_ACL_FAILED: restart" >&2; exit 1; }`,
+    `  ${pong}`,
+    `  __have=$(${run(false)} ACL LIST 2>&1 | tr -d '\\r')`,
+    `  ${verify.replace("$1", "is not kept across a restart")}`,
     `fi`,
   ];
 }
