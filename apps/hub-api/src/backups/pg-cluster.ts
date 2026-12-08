@@ -45,8 +45,8 @@ const GPG_ENC = GPG_ENCRYPT;
 const GPG_DEC = GPG_DECRYPT;
 
 /** `psql` (or another client) inside the database's container, as its own user, reading stdin when `stdin`. */
-function inCtr(db: DbSpec, cmd: string, stdin = false): string {
-  return `docker exec${stdin ? " -i" : ""} -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${cmd}`;
+function inCtr(db: DbSpec, cmd: string, stdin = false, env = ""): string {
+  return `docker exec${stdin ? " -i" : ""}${env} -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${cmd}`;
 }
 
 /** How many plain (non-template) databases the cluster holds, the record's own included. */
@@ -71,13 +71,15 @@ function enumerateDbsLines(db: DbSpec): string[] {
 }
 
 /**
- * A shell command that exits 0 while the target cluster has a backend ACTIVELY running a statement for some client (a restore building indexes shows
- * as one), read from `pg_stat_activity` with the query's own backend left out. The stall watcher uses it as one of two signs that a restore is alive
- * after its last byte (the other is the restore's own client process).
+ * A shell command that exits 0 while THIS restore's own PostgreSQL sessions are doing something: a backend whose `application_name` is the run's id
+ * (`$__run`, set on the restore's clients through PGAPPNAME) is `active` in `pg_stat_activity`. A restore building indexes shows as one; a long query of
+ * some other session does not count, and neither does the probe's own backend (it has an application_name of its own). The call has its own 30 s: a probe
+ * that hangs is a failed check, not a hung watcher.
  */
 export function pgRestoreAliveCommand(db: DbSpec): string {
-  const q = `select 1 from pg_stat_activity where state = 'active' and backend_type = 'client backend' and pid <> pg_backend_pid() limit 1`;
-  return `${inCtr(db, `psql -X -At -U ${shq(db.credentials.username)} -d ${shq(db.credentials.database)} -c ${shq(q)}`)} 2>/dev/null | grep -q 1`;
+  const q = `select 1 from pg_stat_activity where application_name = '$__run' and state = 'active' limit 1`;
+  const psql = `psql -X -At -U ${shq(db.credentials.username)} -d ${shq(db.credentials.database)} -c "${q}"`;
+  return `$__t30 docker exec -e PGAPPNAME="$__run-probe" -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${psql} 2>/dev/null | grep -q 1`;
 }
 
 /** The plain user databases of the cluster other than the one the record names (templates left out). */
@@ -99,12 +101,13 @@ function manifestLines(): string[] {
  * Lines that dump every other database and the globals beside `filename`, then print `TUGRA_BACKUP_SIZE <bytes>`: the main object and
  * everything beside it. `xfer` is the byte-counting stage of the main dump (see backup-script.ts), reused so a stall anywhere stops the run.
  */
-export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string, dest: DestinationSpec, xfer: string | null, sizeNonce?: string): string[] {
+export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string, dest: DestinationSpec, xfer: string | null, sizeNonce?: string, marks: { start: string; end: string } | null = null): string[] {
   const user = shq(db.credentials.username);
   const enc = dest.encryption.enabled ? ` | ${GPG_ENC}` : "";
   const stage = xfer ? ` | ${xfer}` : "";
   const dump = `${inCtr(db, `pg_dump -Fc -Z0 --no-owner --no-acl -U ${user} "$__d"`)}${stage} | gzip${enc}`;
-  const globals = `${inCtr(db, `pg_dumpall -g -U ${user} -l ${shq(db.credentials.database)}`)} | gzip${enc}`;
+  // the roles are an object of their own: counted, and with their own phases like every database
+  const globals = `${inCtr(db, `pg_dumpall -g -U ${user} -l ${shq(db.credentials.database)}`)}${stage} | gzip${enc}`;
   const lines: string[] = [];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
@@ -118,9 +121,13 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       `for __d in $__dbs; do`,
       `  ${NAME_GUARD}`,
       `  export __d`,
+      ...(marks ? [`  ${marks.start}`] : []),
       ...boundedRun(`${env} bash -o pipefail -c ${shq(`${dump} | mc --quiet pipe ${dir}/"$__d"${dumpSuffix(dest)}`)}`, { quiet: true }),
+      ...(marks ? [`  ${marks.end}`] : []),
       `done`,
+      ...(marks ? [marks.start] : []),
       ...boundedRun(`${env} bash -o pipefail -c ${shq(`${globals} | mc --quiet pipe ${dir}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`)}`, { quiet: true }),
+      ...(marks ? [marks.end] : []),
       // the manifest comes last: a backup that failed half way has none, and a restore refuses a folder without one
       ...manifestLines(),
       ...boundedRun(`${env} bash -o pipefail -c ${shq(`printf '%s\\n' "$__man"${enc} | mc --quiet pipe ${mcTarget(dest.s3, nsId, clusterManifestName(filename, dest))}`)}`, { quiet: true }),
@@ -133,9 +140,13 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       ...enumerateDbsLines(db),
       `for __d in $__dbs; do`,
       `  ${NAME_GUARD}`,
+      ...(marks ? [`  ${marks.start}`] : []),
       ...boundedRun(`{ ${dump} > ${shq(dir)}/"$__d"${dumpSuffix(dest)}; }`, { quiet: true }),
+      ...(marks ? [`  ${marks.end}`] : []),
       `done`,
+      ...(marks ? [marks.start] : []),
       ...boundedRun(`{ ${globals} > ${shq(dir)}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}; }`, { quiet: true }),
+      ...(marks ? [marks.end] : []),
       ...manifestLines(),
       ...boundedRun(`{ printf '%s\\n' "$__man"${enc} > ${shq(`${main}.manifest${dest.encryption.enabled ? ".gpg" : ""}`)}; }`, { quiet: true }),
     );
@@ -211,13 +222,14 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
  * Lines that restore every database the manifest listed (see {@link pgClusterRestorePreflightLines}, which must have run first and left them in
  * `__mdbs`) into `target`, each created first when the cluster lacks it. The main database is restored by the caller. The roles are never applied.
  */
-export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec, xfer: string | null = null): string[] {
+export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filename: string, dest: DestinationSpec, xfer: string | null = null, marks: { start: string; end: string } | null = null): string[] {
   const user = shq(target.credentials.username);
   const suffix = dumpSuffix(dest);
   const dec = dest.encryption.enabled ? ` | ${GPG_DEC}` : "";
   const create = inCtr(target, `psql -X -v ON_ERROR_STOP=1 -U ${user} -d ${shq(target.credentials.database)} -c "CREATE DATABASE \\"$__d\\""`);
   const exists = inCtr(target, `psql -X -At -U ${user} -d ${shq(target.credentials.database)} -c "select 1 from pg_database where datname = '$__d'"`);
-  const restore = inCtr(target, `pg_restore --no-owner --clean --if-exists --single-transaction -U ${user} -d "$__d"`, true);
+  // the data client carries the run's id (its command line, its application_name): the stall watcher keeps the restore alive by it, and by nothing else
+  const restore = inCtr(target, `pg_restore --no-owner --clean --if-exists --single-transaction -U ${user} -d "$__d"`, true, ' -e PGAPPNAME="$__run" -e TUGRA_RUN="$__run"');
   const lines: string[] = [];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
@@ -229,9 +241,12 @@ export function pgClusterRestoreLines(target: DbSpec, storageDbId: string, filen
     `for __d in $__mdbs; do`,
     `  __f="$__d${suffix}"`,
     `  ${NAME_GUARD}`,
-    `  [ "$(${exists})" = 1 ] || ${create}`,
+    // control calls: a database-exists check that hangs is a failed call, not a restore that is "alive"
+    `  [ "$($__t30 ${exists})" = 1 ] || $__t30 ${create}`,
+    ...(marks ? [`  ${marks.start}`] : []),
     // the byte-counting stage of the main restore (see backup-script.ts): the other databases' bytes are counted and watched too
     `  ${source}${xfer ? ` | ${xfer}` : ""}${dec} | gunzip | ${restore}`,
+    ...(marks ? [`  ${marks.end}`] : []),
     `done`,
   );
   return lines;

@@ -496,6 +496,17 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(restored()).toBe(0); // not even the main database was restored
     });
 
+    it("through the whole restore script: a dump that vanished beside the manifest aborts before the main database is restored, and a complete backup restores", () => {
+      const script = buildRestoreScript(pg, "t.dump.gz", s3, "src");
+      const lost = run(script, { ...modern, STUB_LS: ls("other1.dump.gz", "globals.sql.gz") });
+      expect(lost.status).toBe(4);
+      expect(lost.captured).toContain("the dump of database other2 is missing");
+      expect(restored()).toBe(0); // the main restore never ran
+      const ok = run(script, modern);
+      expect(ok.status).toBe(0);
+      expect(restored()).toBe(3); // the main database and the manifest's two others
+    });
+
     it("LOCAL: a manifest and its folder restore completely; a folder without a manifest, or a missing dump, abort; no folder at all is a legacy backup", () => {
       const root = join(dir, "backups");
       const script = preflight(LOCAL_DEST).replaceAll("/etc/tugra/backups", root);

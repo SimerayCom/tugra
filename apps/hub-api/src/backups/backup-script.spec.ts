@@ -293,7 +293,7 @@ describe("backup-script", () => {
       const s = buildRestoreScript(spec("POSTGRES"), "t.dump.gz", s3Dest, "src-db-9");
       expect(s).toContain("mc cat tdest/my-bucket/tugra/src-db-9/t.dump.gz"); // object key uses the SOURCE id
       expect(s).not.toContain("/db1/t.dump.gz"); // NOT the target's id (the clone bug)
-      expect(s).toContain("docker exec -i -e PGPASSWORD='pw' tugra_db_db1"); // but restores INTO the target container
+      expect(s).toContain(`docker exec -i -e PGAPPNAME="$__run" -e TUGRA_RUN="$__run" -e PGPASSWORD='pw' tugra_db_db1`); // but restores INTO the target container
       // local destination clone resolves the source path the same way
       const l = buildRestoreScript(spec("POSTGRES"), "t.dump.gz", LOCAL_DEST, "src-db-9");
       expect(l).toContain("cat /etc/tugra/backups/src-db-9/t.dump.gz");
