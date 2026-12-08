@@ -429,10 +429,11 @@ export interface TakeoverDomainCheck {
   coolify: TakeoverAnswer | null;
   tugra: TakeoverAnswer | null;
   /**
-   * How many times the domain was looked at before this verdict (a copy that did not answer yet counts each look; a different answer is only a
-   * verdict after several in a row). Absent in a record written by an older hub.
+   * What the verdict rests on, over the tests since the domain last passed, in the phase it belongs to (before the switch, or after it): the looks
+   * that found the copy not answering yet (`readyPolls`), and the looks that were compared with the live site (`comparisons`). A difference is a
+   * verdict only after several comparisons in a row. Absent in a record written by an older hub.
    */
-  attempts?: number;
+  checks?: { readyPolls: number; comparisons: number };
 }
 
 export interface TakeoverItemView {
@@ -475,7 +476,7 @@ export interface TakeoverItemView {
   ready?: "pending" | "ok" | "failed";
   issues?: TakeoverIssueCode[];
   /** `path`: the path the domain is routed at (Coolify's `Host && PathPrefix`), probed instead of `/`; absent = the host root. */
-  domains: Array<{ host: string; path?: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck }>;
+  domains: Array<{ host: string; path?: string; tempCheck: "pending" | "ok" | "failed"; finalCheck: "pending" | "ok" | "failed"; cert: TakeoverCertState; check?: TakeoverDomainCheck; finalCheckInfo?: TakeoverDomainCheck }>;
 }
 
 /** A takeover of one server. Secret-free. `giveBackAvailable` stays true until the cleanup lane removes Coolify's leftovers. */

@@ -270,6 +270,12 @@ export class Box implements InPlaceWorld {
   warm = new Map<string, number>();
   /** the same through the proxy that owns the box's ports (the check right after the switch): 502 for the next N probes */
   warmFinal = new Map<string, number>();
+  /** a page Tugra's copy serves instead of the usual one, by host */
+  tugraPage = new Map<string, string>();
+  /** a page Coolify serves instead of the usual one (the live site changed meanwhile), by host */
+  coolifyPage = new Map<string, string>();
+  /** per host: for each next probe of Coolify's proxy, true = it answers 502 (an outage of the live site), false = as usual; consumed one per probe */
+  coolifyOutage = new Map<string, boolean[]>();
   /** hosts that answer different content through the proxy that owns the ports for the next N probes (a page that is still rendering), then the real one */
   differsFinal = new Map<string, number>();
   /** hosts that answer a redirect through Tugra */
@@ -572,11 +578,11 @@ export class Box implements InPlaceWorld {
     }
     const app = this.apps.find((a) => a.host === host);
     if (!app) return { status: 404, content: "404 page not found" };
-    if (via === "coolify") return app.ctrId && this.ctrs.get(app.ctrId)?.running ? { status: 200, content: `page ${host}` } : { status: 502, content: "bad gateway" };
+    if (via === "coolify") return app.ctrId && this.ctrs.get(app.ctrId)?.running ? { status: 200, content: this.coolifyPage.get(host) ?? `page ${host}` } : { status: 502, content: "bad gateway" };
     if (!this.tugraRunning.has(app.appId)) return { status: 404, content: "404 page not found" };
     // a container that is still coming up answers nothing yet: the proxy says bad gateway
     if ((this.booting.get(app.appId) ?? 0) > 0) return { status: 502, content: "bad gateway" };
-    return { status: 200, content: this.differs.has(host) ? `other ${host}` : `page ${host}` };
+    return { status: 200, content: this.differs.has(host) ? `other ${host}` : (this.tugraPage.get(host) ?? `page ${host}`) };
   }
   private answer(host: string, who: "coolify" | "tugra", n: number): { status: number; hash: string } {
     const p = this.page(host, who);
@@ -1134,7 +1140,12 @@ export class Box implements InPlaceWorld {
         this.differsFinal.set(h, (this.differsFinal.get(h) as number) - 1);
         a = { status: a.status, hash: sha("half rendered") };
       }
-      const b = twice ? this.answer(h, who, 2) : a;
+      let b = twice ? this.answer(h, who, 2) : a;
+      const outage = !dark && who === "coolify" ? this.coolifyOutage.get(h) : undefined;
+      if (outage?.length && outage.shift()) {
+        a = { status: 502, hash: sha("bad gateway") };
+        b = a;
+      }
       const redirect = dark ? this.redirects.get(h) : undefined;
       const status = redirect ? 301 : a.status;
       const size = status === 502 ? 11 : redirect ? 0 : 1000 + h.length;

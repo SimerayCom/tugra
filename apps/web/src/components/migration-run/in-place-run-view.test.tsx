@@ -162,6 +162,25 @@ describe("the page of an in-place run is short", () => {
     expect(within(ev).getByText("Answer 200")).toBeTruthy();
   });
 
+  it("says what a verdict rests on: how often the copy was waited for and how often it was compared", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "DEPLOY_DARK" }));
+    const bad = { ...dom("app.example.com", "pending"), check: { reason: "content_differs" as const, coolify: { status: 200, bytes: 10, location: null }, tugra: { status: 200, bytes: 12, location: null }, checks: { readyPolls: 4, comparisons: 3 } } };
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:a", name: "app", domains: [bad] })] }));
+    wrap();
+    const ev = await screen.findByTestId("in-place-evidence");
+    expect(within(ev).getByTestId("in-place-checks").textContent).toBe("Waited for it to answer 4 times. Compared with Coolify 3 times.");
+  });
+
+  it("after the switch the check through Tugra's own proxy is the one shown for a failed domain", async () => {
+    vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "CUTOVER" }));
+    const bad = { ...dom("app.example.com", "ok"), finalCheck: "failed" as const, finalCheckInfo: { reason: "not_ready" as const, coolify: null, tugra: { status: 502, bytes: 0, location: null }, checks: { readyPolls: 12, comparisons: 0 } } };
+    vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:a", name: "app", domains: [bad] })] }));
+    wrap();
+    const ev = await screen.findByTestId("in-place-evidence");
+    expect(within(ev).getByTestId("in-place-reason").textContent).toBe("Tugra's copy is not ready yet: it is not up, or it does not answer yet.");
+    expect(within(ev).getByTestId("in-place-checks").textContent).toBe("Waited for it to answer 12 times.");
+  });
+
   it("a domain that passed draws no evidence", async () => {
     vi.spyOn(api, "getMigrationRun").mockResolvedValue(inPlaceRun({ currentStep: "VERIFY" }));
     vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "a", name: "a" })] }));

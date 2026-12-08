@@ -281,8 +281,11 @@ export type ProbeVia = "coolify" | "tugra-dark" | "local";
  * judged by its own check, not here). The body is hashed on the host and never printed. `twice` fetches twice so a page that changes on
  * every request (a timestamp, a nonce) can be told from one that is the same each time: both hashes are printed.
  */
-export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly string[]; path: string; twice?: boolean; paths?: Readonly<Record<string, string>> }): string {
+export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly string[]; path: string; twice?: boolean; paths?: Readonly<Record<string, string>>; fetchSecs?: number }): string {
   assertHosts(o.hosts);
+  // the time one fetch may take (curl's -m): 10 s unless the caller has less time left (the dark test runs on a deadline)
+  const secs = o.fetchSecs === undefined ? 10 : Math.floor(o.fetchSecs);
+  if (!Number.isInteger(secs) || secs < 1 || secs > 10) throw new Error("inplace: invalid fetch time");
   if (!PROBE_PATH_RE.test(o.path)) throw new Error("inplace: invalid path");
   // a host routed at a path (Coolify's `Host && PathPrefix`) is probed there: its root may not be the app at all
   const own = o.hosts.filter((h) => o.paths?.[h] !== undefined && o.paths[h] !== o.path);
@@ -296,7 +299,7 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
       : ["IP=127.0.0.1"];
   // status, size and (for a redirect) where to, as one word each; the query string and fragment of a redirect never leave the host
   const one = (n: number) => [
-    `  o${n}=$(curl -ksS -o "$T" -m 10 -w '%{http_code} %{size_download} %{redirect_url}' --resolve "$H:443:$IP" "https://$H$P" 2>/dev/null) || o${n}="000 0 "`,
+    `  o${n}=$(curl -ksS -o "$T" -m ${secs} -w '%{http_code} %{size_download} %{redirect_url}' --resolve "$H:443:$IP" "https://$H$P" 2>/dev/null) || o${n}="000 0 "`,
     `  c${n}=\${o${n}%% *}; r${n}=\${o${n}#* }; z${n}=\${r${n}%% *}; l${n}=\${r${n}#* }`,
     `  h${n}=$(hashfile "$T")`,
   ];

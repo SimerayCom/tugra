@@ -134,8 +134,17 @@ describe("domainEvidence and icon hints read what the hub sends (check, appId, i
     expect(domainEvidence({ ...dom("failed"), check: { reason: "unreachable", coolify: { status: null, bytes: null, location: null }, tugra: null } })).toEqual({ reason: "unreachable", coolify: null, tugra: null });
   });
   it("carries how many looks the verdict rests on, when the hub says", () => {
-    const d = { ...dom("failed"), check: { reason: "not_ready" as const, coolify: null, tugra: { status: 502, bytes: 0, location: null }, attempts: 19 } };
-    expect(domainEvidence(d)).toMatchObject({ reason: "not_ready", attempts: 19 });
+    const d = { ...dom("failed"), check: { reason: "not_ready" as const, coolify: null, tugra: { status: 502, bytes: 0, location: null }, checks: { readyPolls: 18, comparisons: 0 } } };
+    expect(domainEvidence(d)).toMatchObject({ reason: "not_ready", checks: { readyPolls: 18, comparisons: 0 } });
+  });
+  it("after the switch the verdict of the check through Tugra's proxy is shown, with its own counts", () => {
+    const d = {
+      ...dom("ok"),
+      finalCheck: "failed" as const,
+      check: { reason: "content_differs" as const, coolify: null, tugra: null, checks: { readyPolls: 1, comparisons: 3 } },
+      finalCheckInfo: { reason: "not_ready" as const, coolify: null, tugra: { status: 502, bytes: 0, location: null }, checks: { readyPolls: 12, comparisons: 0 } },
+    };
+    expect(domainEvidence(d)).toMatchObject({ reason: "not_ready", checks: { readyPolls: 12, comparisons: 0 } });
   });
   it("says nothing when the hub kept no check, or the check passed", () => {
     expect(domainEvidence(dom("failed"))).toBeNull();

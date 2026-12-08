@@ -402,9 +402,17 @@ export type SwapGate = { ok: true } | { ok: false; code: "no_items" | "not_teste
  * temporary check. Apps that share data with Coolify's copy cannot run alongside, so their domains are checked right after the switch
  * instead (and "give back" is the answer to a failure there); they never block here for lack of a test, only for a prepared failure.
  */
-export function swapGate(items: readonly TakeoverItem[]): SwapGate {
+export function swapGate(items: readonly TakeoverItem[], latest: string | null = null): SwapGate {
   const active = items.filter((i) => i.state !== "skipped");
   if (active.length === 0) return { ok: false, code: "no_items" };
+  // the latest test could not be made at all (a probe that cannot be read): an earlier pass does not stand for it
+  if (latest === "probe_unavailable") {
+    for (const i of active) {
+      if (i.exclusive || i.afterSwitch) continue;
+      const d = i.domains[0];
+      if (d) return { ok: false, code: "not_tested", itemRef: i.itemRef, host: d.host };
+    }
+  }
   for (const i of active) {
     if (i.state !== "prepared") return { ok: false, code: "item_not_ready", itemRef: i.itemRef };
     if (i.exclusive || i.afterSwitch) continue;
@@ -484,7 +492,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.switchReason ? { switchReason: i.switchReason } : i.exclusive ? { switchReason: "shares_data" as const } : {}),
     ...(i.ready ? { ready: i.ready } : {}),
     ...(i.issues.length ? { issues: i.issues } : {}),
-    domains: i.domains.map((d) => ({ host: d.host, ...(d.path ? { path: d.path } : {}), tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}) })),
+    domains: i.domains.map((d) => ({ host: d.host, ...(d.path ? { path: d.path } : {}), tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}), ...(d.finalCheckInfo ? { finalCheckInfo: d.finalCheckInfo } : {}) })),
   };
 }
 

@@ -60,7 +60,8 @@
     "bytes": "{size}",
     "redirect": "Sends visitors to {location}",
     "none": "No answer",
-    "attempts": "Looked at {count} times."
+    "waited": "Waited for it to answer {count} times.",
+    "compared": "Compared with Coolify {count} times."
   },
   "reason": {
     "ok": "The two answer the same.",
