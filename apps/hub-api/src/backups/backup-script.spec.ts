@@ -1,4 +1,5 @@
 import { spawnSync as __spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir as __tmpdir } from "node:os";
 import { join as __join } from "node:path";
 import {
@@ -11,6 +12,7 @@ import {
   buildImportScript,
   buildRestoreScript,
   stallWatchLines,
+  xferStageRestore,
   buildEncryptionCheckScript,
   gpgMissingTail,
   GPG_HOME_PRELUDE,
@@ -239,7 +241,9 @@ describe("backup-script", () => {
 
     it("Mongo restore waits for authenticated mongod before restoring (fresh-container verify/clone race guard)", () => {
       const s = buildRestoreScript(spec("MONGO"), "t.archive.gz", LOCAL_DEST);
-      expect(s).toContain("db.runCommand({ping:1})"); // readiness ping (mongosh || legacy mongo)
+      expect(s).toContain("a.runCommand({ping:1})"); // readiness ping (mongosh || legacy mongo), authenticated from the environment
+      expect(s).toContain("TUGRA_DB_PW='pw' docker exec -e TUGRA_DB_PW"); // never -p on an argument list
+      expect(s).not.toContain(" -p 'pw'");
       expect(s).toContain("mongo not ready");
       expect(s.indexOf("ping:1")).toBeLessThan(s.indexOf("mongorestore")); // …before the restore runs
     });
@@ -625,6 +629,26 @@ describe("the stall watcher never outlives its script (6 Dec 2026: every Redis r
     expect(r.stdout).toContain("done");
     expect(Date.now() - t0).toBeLessThan(4000); // the agent cuts a run whose output stays open 5 s after it ended
   });
+
+  it("r2 #10: the watcher judges bytes only while the stream runs; a long finalization after its end is not a stall", () => {
+    const dir = mkdtempSync(__join(__tmpdir(), "tugra-xfer-"));
+    try {
+      // a dd that reports progress (the host's may not): `if=/dev/null` is the capability probe, anything else copies stdin and says so once
+      writeFileSync(__join(dir, "dd"), '#!/bin/sh\ncase "$*" in *if=/dev/null*) exit 0;; esac\nprintf "%s\\n" "100 bytes copied" >&2\ncat\n', { mode: 0o755 });
+      const file = __join(dir, "p.progress");
+      const body = (stage: string) => [...stallWatchLines(file, 3, 1), `printf data | ${stage} | cat >/dev/null`, "sleep 6", "echo finalized"].join("\n");
+      const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+      // a restore: the stream ended, the engine then works for longer than the stall limit with no byte moving
+      const restore = __spawnSync("bash", ["-c", body(xferStageRestore(file))], { encoding: "utf8", env });
+      expect(restore.stderr).not.toContain("TUGRA_STALLED");
+      expect(restore.stdout).toContain("finalized");
+      // the same wait while data is supposed to be moving (a backup's stage has no end marker) is what the watcher is for
+      const dump = __spawnSync("bash", ["-c", body(`$TUGRA_XFER 2>>${file}`)], { encoding: "utf8", env });
+      expect(dump.stderr).toContain("TUGRA_STALLED");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it("the Redis restore's own EXIT trap stops the watcher too", () => {
     const s = buildRestoreScript({ id: "r1", engine: "REDIS", image: "redis:7", port: 6379, credentials: { username: "default", password: "pw", database: "0" } } as DbSpec, "t.rdb.gz", LOCAL_DEST);

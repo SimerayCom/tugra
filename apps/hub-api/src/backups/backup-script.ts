@@ -93,10 +93,10 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // container, which made the client connect to the wrong/missing socket and
       // the dump fail with an empty/garbage result.
       // (the importer's source host: its client may be anything, so no option beyond the original ones and the character set)
-      return `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MARIADB":
       if (opts.own) return `docker exec -e MYSQL_PWD ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
-      return `MYSQL_PWD=${shq(password)} docker exec -e MYSQL_PWD ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
+      return `docker exec -e MYSQL_PWD=${shq(password)} ${name} mariadb-dump --single-transaction --quick --routines --events --triggers -u${shq(username)} --protocol=TCP -h127.0.0.1 --default-character-set=utf8mb4 ${shq(database)}`;
     case "MONGO":
       // Tugra's own backup never puts the password on an argument: it reaches a 0600 config file inside the container (importer/safe-db-scripts.ts)
       if (opts.own) return `docker exec -e ${DB_PW_ENV} ${name} sh -c ${shq(MONGO_DUMP_BODY)} tugra-mongo ${shq(username)}`;
@@ -108,7 +108,7 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // looks successful. Capture SAVE's reply and read the file ONLY when it is exactly "OK" (the Dragonfly
       // pattern). Password via the REDISCLI_AUTH env so it never lands on the cli's argv (visible in host `ps`).
       const cli = engine === "KEYDB" ? "keydb-cli" : "redis-cli";
-      const auth = opts.own ? `docker exec -e REDISCLI_AUTH` : `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH`;
+      const auth = opts.own ? `docker exec -e REDISCLI_AUTH` : `docker exec -e ${shq(`REDISCLI_AUTH=${password}`)}`;
       return `${auth} ${name} sh -c ${shq(
         `r=$(${cli} --no-auth-warning SAVE 2>&1); if [ "$r" = OK ]; then cat /data/dump.rdb; else echo "${engine} SAVE failed: $r" >&2; exit 1; fi`,
       )}`;
@@ -119,7 +119,7 @@ export function dumpDbToStdout(engine: DbEngine, name: string, creds: DbCredenti
       // image exits 0 even on a command error with `-e`, so it can't be trusted to signal a failed SAVE.
       // Instead capture the reply and require it to be exactly "OK" — only then is the snapshot read. Password
       // via REDISCLI_AUTH env so it never hits redis-cli's argv. rc-preserving: cleanup rm never masks the exit.
-      return `${opts.own ? "" : `REDISCLI_AUTH=${shq(password)} `}docker exec -e REDISCLI_AUTH ${name} sh -c ${shq(
+      return `docker exec -e ${opts.own ? "REDISCLI_AUTH" : shq(`REDISCLI_AUTH=${password}`)} ${name} sh -c ${shq(
         'rm -f /data/tugra_backup.rdb; r=$(redis-cli --no-auth-warning SAVE RDB tugra_backup 2>&1); if [ "$r" = OK ]; then cat /data/tugra_backup.rdb; rc=0; else echo "dragonfly SAVE failed: $r" >&2; rc=1; fi; rm -f /data/tugra_backup.rdb; exit $rc',
       )}`;
     case "CLICKHOUSE": {
@@ -199,17 +199,8 @@ export function readinessPrelude(engine: DbEngine, name: string, creds: DbCreden
       return `docker exec -e PGPASSWORD=${shq(password)} ${name} sh -c ${shq(wait)}`;
     }
     case "MONGO": {
-      if (opts.env) return mongoReadyLoop(name, username, false);
-      // Wait until mongod is up and first-boot init has created the root user, so mongorestore's auth does not
-      // race startup. Try mongosh (Mongo 5+) then the legacy mongo shell (Mongo 4) — one ships beside
-      // mongorestore in each image era.
-      const auth = `-u ${shqInner(username)} -p ${shqInner(password)} --authenticationDatabase admin`;
-      const ping = `--eval ${shqInner("db.runCommand({ping:1})")}`;
-      const probe = `{ mongosh --quiet ${auth} ${ping} || mongo --quiet ${auth} ${ping}; } >/dev/null 2>&1`;
-      const wait =
-        `i=0; until ${probe}; ` +
-        `do i=$((i+1)); [ $i -ge 60 ] && { echo "tugra: mongo not ready" >&2; exit 1; }; sleep 1; done`;
-      return `docker exec ${name} sh -c ${shq(wait)}`;
+      // the root user is waited for through the same environment-password shell the dump uses: no password on the argument list of docker or of the shell inside
+      return mongoReadyLoop(name, username, !opts.env, password);
     }
     default:
       return null;
@@ -244,6 +235,14 @@ const xferFile = (nsId: string, filename: string): string => `/tmp/tugra-xfer.${
 
 /** The byte-counting stage of the pipe: `$TUGRA_XFER` is `dd ... status=progress` or `cat` (set by {@link stallWatchLines}). */
 const xferStage = (file: string): string => `$TUGRA_XFER 2>>${file}`;
+/** The marker the byte stage of a RESTORE writes into the progress file when the last byte has passed: the stall watcher stops looking for bytes then. */
+const XFER_END = "TUGRA_XFER_END";
+/**
+ * The byte stage of a restore. What follows the end of the stream (index builds, an AOF rewrite, the switch of a staged restore, the accounts) is the
+ * engine finishing, not data failing to move: the watcher judges the byte count only while the stream runs, and the engine's own steps have
+ * their own limits (the outer timeout, their own waits).
+ */
+export const xferStageRestore = (file: string): string => `{ $TUGRA_XFER 2>>${file}; __rc=$?; echo ${XFER_END} >>${file}; exit $__rc; }`;
 
 /**
  * The lines that set up the byte count and its watcher. The watcher runs in the background of the script; with no byte moved for `stallSec`
@@ -267,6 +266,7 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `    while sleep 1 </dev/null >/dev/null 2>&1; do`,
     `      kill -0 $$ 2>/dev/null || exit 0`,
     `      __t=$((__t + 1)); [ "$__t" -ge ${pollSec} ] || continue; __t=0`,
+    `      grep -q ${XFER_END} ${f} 2>/dev/null && exit 0`,
     `      __cur=$(tr '\r' '\n' < ${f} 2>/dev/null | grep -Eo '^ *[0-9]+' | tail -n 1 | tr -d ' '); __cur=\${__cur:-0}`,
     `      if [ "$__cur" != "$__last" ]; then __last=$__cur; __idle=0; else __idle=$((__idle + ${pollSec})); fi`,
     `      if [ "$__idle" -ge ${stallSec} ]; then echo "TUGRA_STALLED: no data moved for ${stallSec}s" >&2; for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c"; done; exit 0; fi`,
@@ -379,7 +379,7 @@ export function buildRestoreScript(
         : [];
   if (opts.carry && (db.engine === "MYSQL" || db.engine === "MARIADB")) {
     const users = companionObject(dest, storageDbId, filename, MYSQL_USERS_OBJECT);
-    const decoded = decodeChain(dest, `${source} | ${xferStage(watch)}`, { gzip: true });
+    const decoded = decodeChain(dest, `${source} | ${xferStageRestore(watch)}`, { gzip: true });
     const key = gpgKeyExport(dest);
     const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mysqlCarryRestoreLines(db, { decoded, users, usersDecode: companionDecode(dest, users), readiness: readinessPrelude(db.engine, dbContainerName(db), db.credentials), orphan: opts.orphanDefiner })];
     return [...stallWatchLines(watch, XFER_STALL_SEC), ...lines].join("\n");
@@ -392,11 +392,11 @@ export function buildRestoreScript(
   // a move's Mongo restore never drops into the server it restores to: staged beside the real databases, then switched in (see mongo-move.ts)
   if (opts.carry && db.engine === "MONGO") {
     const key = gpgKeyExport(dest);
-    const decoded = decodeChain(dest, `${source} | ${xferStage(watch)}`, { gzip: true });
+    const decoded = decodeChain(dest, `${source} | ${xferStageRestore(watch)}`, { gzip: true });
     const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mongoStagedRestoreLines(dbContainerName(db), db.credentials.username, db.credentials.password, decoded, randomBytes(4).toString("hex"))];
     return [...stallWatchLines(watch, XFER_STALL_SEC), ...lines].join("\n");
   }
-  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
+  return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStageRestore(watch)}`, dest, true, pgMode), ...cluster].join("\n");
 }
 
 /** The command that streams ONE stored object (S3 `mc cat` with creds in the MC_HOST env, or a LOCAL `cat`) to
@@ -588,7 +588,7 @@ function restorePipeline(db: DbSpec, sourceCmd: string, dest: DestinationSpec, g
       // R37: --binary-mode turns off every client command of the dump (`\!` / `system` run a shell in the container) except DELIMITER and
       // charset, in MySQL and MariaDB alike. A mysqldump / mariadb-dump file needs none of them, so its restore is unchanged.
       const clientMode = opts.importMode ? " --binary-mode" : "";
-      lines.push(`${decoded} | MYSQL_PWD=${shq(password)} docker exec -i -e MYSQL_PWD ${name} ${client}${clientMode} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
+      lines.push(`${decoded} | ${opts.importMode ? `docker exec -i -e MYSQL_PWD=${shq(password)}` : `MYSQL_PWD=${shq(password)} docker exec -i -e MYSQL_PWD`} ${name} ${client}${clientMode} -u${shq(restoreUser)} --protocol=TCP -h127.0.0.1 ${shq(database)}`);
       break;
     }
     case "MONGO": {
