@@ -22,6 +22,8 @@ interface Opts {
   appResult?: (appId: string) => Row;
   /** The project-wide server and disk reads (absent: the service never asks). */
   preflights?: { hostFindings?: jest.Mock; measureVolumes?: jest.Mock };
+  /** Backup destinations that encrypt (by id). */
+  encryptingDestinations?: string[];
   /** What the image assessment answers (default: nothing local, never asked). */
   assess?: Array<{ ref: string; state: "present" | "carry" | "unavailable"; sizeBytes: number | null; reason?: string }>;
 }
@@ -54,6 +56,7 @@ function make(o: Opts = {}) {
       findMany: jest.fn(async () => o.links ?? []),
       count: jest.fn(async ({ where }: { where: { databaseId: string } }) => o.linkCounts?.[where.databaseId] ?? 0),
     },
+    backupDestination: { findMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter((id) => (o.encryptingDestinations ?? []).includes(id)).map((id) => ({ id }))) },
     server: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => servers[where.id] ?? null) },
     appMove: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => (o.childActive ? { id: "mv-a1" } : null)) },
     projectMove: {
@@ -161,7 +164,7 @@ describe("ProjectMovesService.preview", () => {
     expect(p.sourceServerId).toBe("s1");
     expect(p.items.map((i) => i.name)).toEqual(["main", "web", "worker"]);
     expect(t.appMoves.preflight).toHaveBeenCalledTimes(2);
-    expect(t.appMoves.preflight).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true }, probeLink: false });
+    expect(t.appMoves.preflight).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true }, probeLink: false }, { fresh: false });
   });
 
   it("offline agents, a database without an S3 destination and an app preflight blocker are all reported at once", async () => {
@@ -422,7 +425,7 @@ describe("ProjectMovesService.preview: the fit checks of the project", () => {
       appResult: () => ({ plan: { totalBytes: 5 * GiB, image: { mode: "carry", sizeBytes: 5 * GiB } } }),
     });
     const p = await t.svc.preview("u1", PREVIEW);
-    expect(measureVolumes).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), expect.objectContaining({ id: "s2" }), ["tugra_dbv_d1"]);
+    expect(measureVolumes).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), expect.objectContaining({ id: "s2" }), ["tugra_dbv_d1"], { fresh: false });
     // 40 (db) + 2 x 10 (two apps: volumes + image) = 60 GiB on a 60 GiB disk: short by the margin
     expect(p.blockers).toEqual([expect.objectContaining({ code: "target_disk_insufficient", ref: "beta", details: expect.objectContaining({ area: "docker", freeBytes: 60 * GiB }) })]);
     const roomy = make({ preflights: { measureVolumes: ok({ tugra_dbv_d1: 40 * GiB }) }, appResult: () => ({ plan: { totalBytes: 5 * GiB, image: { mode: "carry", sizeBytes: 5 * GiB } } }) });
@@ -441,15 +444,44 @@ describe("ProjectMovesService.preview: the fit checks of the project", () => {
     const measureVolumes = ok({ tugra_dbv_d1: GiB, tugra_dbv_d1_wal: GiB });
     const t = make({ dbs: [db], apps: [], preflights: { measureVolumes }, assess: [{ ref: LOCAL, state: "carry", sizeBytes: 3 * GiB }] });
     await t.svc.preview("u1", PREVIEW);
-    expect(measureVolumes).toHaveBeenCalledWith(expect.anything(), expect.anything(), ["tugra_dbv_d1", "tugra_dbv_d1_wal"]);
+    expect(measureVolumes).toHaveBeenCalledWith(expect.anything(), expect.anything(), ["tugra_dbv_d1", "tugra_dbv_d1_wal"], { fresh: false });
   });
 
-  it("databases need the servers checked once with gpg for their backup; the findings block per server name", async () => {
+  it("databases need the servers checked once, with gpg only when a backup destination encrypts; the findings block per server name", async () => {
     const hostFindings = jest.fn(async () => [{ server: "beta", findings: [{ code: "no_tool", details: { server: "beta", side: "target", tools: ["gpg"] } }] }]);
-    const t = make({ preflights: { hostFindings, measureVolumes: ok({ tugra_dbv_d1: 0 }) } });
+    const t = make({ preflights: { hostFindings, measureVolumes: ok({ tugra_dbv_d1: 0 }) }, encryptingDestinations: ["dest"] });
     const p = await t.svc.preview("u1", PREVIEW);
-    expect(hostFindings).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), expect.objectContaining({ id: "s2" }), ["gpg"]);
+    expect(hostFindings).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), expect.objectContaining({ id: "s2" }), ["gpg"], { fresh: false });
     expect(p.blockers).toEqual([{ code: "host_check_failed", ref: "beta", items: [{ code: "no_tool", details: { server: "beta", side: "target", tools: ["gpg"] } }] }]);
+  });
+
+  it("a plain (unencrypted) backup never runs gpg: it is not asked for", async () => {
+    const hostFindings = jest.fn(async () => []);
+    await make({ preflights: { hostFindings, measureVolumes: ok({ tugra_dbv_d1: 0 }) } }).svc.preview("u1", PREVIEW);
+    expect(hostFindings).toHaveBeenCalledWith(expect.anything(), expect.anything(), [], { fresh: false });
+  });
+
+  it("the start reads every host anew (fresh), a preview may reuse what was just read", async () => {
+    const hostFindings = jest.fn(async () => []);
+    const measureVolumes = ok({ tugra_dbv_d1: 0 });
+    const t = make({ preflights: { hostFindings, measureVolumes } });
+    await t.svc.preview("u1", PREVIEW);
+    expect(t.appMoves.preflight).toHaveBeenLastCalledWith("u1", expect.any(String), expect.anything(), { fresh: false });
+    expect(measureVolumes).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), { fresh: false });
+    await t.svc.start("u1", START);
+    expect(t.appMoves.preflight).toHaveBeenLastCalledWith("u1", expect.any(String), expect.anything(), { fresh: true });
+    expect(measureVolumes).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), { fresh: true });
+    expect(hostFindings).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.anything(), { fresh: true });
+  });
+
+  it("a swarm service's local image is not assessed: it is not moved, so it cannot block the project", async () => {
+    const apps = [
+      { id: "a1", name: "web", serverId: "s1", status: "RUNNING", clusterId: null, image: null, composeFile: null },
+      { id: "a2", name: "svc", serverId: "s1", status: "RUNNING", clusterId: "cl1", image: LOCAL_SVC, composeFile: null },
+    ];
+    const t = make({ apps, dbs: [], assess: [] });
+    await t.svc.preview("u1", PREVIEW);
+    expect(t.images.assess).not.toHaveBeenCalled();
   });
 
   it("a project with apps only leaves the host checks to the apps' own preflights", async () => {

@@ -87,10 +87,10 @@ export class ProjectMovesService {
   async preview(userId: string, input: PreviewProjectMoveInput): Promise<ProjectMovePreview> {
     const project = await this.loadProject(input.projectId);
     await this.requireOwner(userId, project.teamId, project.id);
-    return this.compute(userId, project, input);
+    return this.compute(userId, project, input, false);
   }
 
-  private async compute(userId: string, project: { id: string; name: string; teamId: string }, input: PreviewProjectMoveInput): Promise<ProjectMovePreview> {
+  private async compute(userId: string, project: { id: string; name: string; teamId: string }, input: PreviewProjectMoveInput, fresh: boolean): Promise<ProjectMovePreview> {
     // A target in another team is "not found": no oracle for other teams' servers.
     const target = await this.prisma.server.findUnique({ where: { id: input.targetServerId } });
     if (!target || target.teamId !== project.teamId) throw new NotFoundException("server not found");
@@ -139,7 +139,7 @@ export class ProjectMovesService {
         moving.slice(i, i + PREFLIGHT_CONCURRENCY).map(async (a) => {
           if (!source.serverId || source.serverId === target.id) return;
           try {
-            const r = await this.appMoves.preflight(userId, a.id, { targetServerId: target.id, acknowledge: input.acknowledge, probeLink: false });
+            const r = await this.appMoves.preflight(userId, a.id, { targetServerId: target.id, acknowledge: input.acknowledge, probeLink: false }, { fresh });
             appPreflight[a.id] = r.blockers.map((b) => b.code);
             appFindings[a.id] = r.blockers.map((b) => ({ code: b.code, ...(b.details ? { details: b.details } : {}) }));
             appNotices[a.id] = (r.warnings ?? []).filter((w) => APP_NOTICE_CODES.includes(w.code)).map((w) => ({ code: w.code, ...(w.details ? { details: w.details } : {}) }));
@@ -159,7 +159,7 @@ export class ProjectMovesService {
     if (bothOnline) {
       const wanted: Array<{ itemName: string; refs: string[] }> = [
         ...dbRows.filter((d) => d.serverId === source.serverId && d.status !== "NEW").map((d) => ({ itemName: d.name, refs: localImageRefsIn(d.image) })),
-        ...appRows.filter((a) => a.serverId === source.serverId).map((a) => ({ itemName: a.name, refs: localImageRefsIn(a.image, a.composeFile) })),
+        ...appRows.filter((a) => a.serverId === source.serverId && !a.clusterId).map((a) => ({ itemName: a.name, refs: localImageRefsIn(a.image, a.composeFile) })),
       ].filter((w) => w.refs.length > 0);
       const found = wanted.length ? new Map((await this.images.assess(source.serverId!, target.id, wanted.flatMap((w) => w.refs))).map((a) => [a.ref, a])) : new Map<string, ImageAssessment>();
       for (const w of wanted) {
@@ -184,7 +184,7 @@ export class ProjectMovesService {
       appNotices,
       appsWithActiveMove: new Set(activeMoves.map((m) => m.appId)),
       images,
-      ...(await this.serverAndDiskFacts({ sourceId: source.serverId, target, dbRows, moving, appBytes, images, bothOnline })),
+      ...(await this.serverAndDiskFacts({ sourceId: source.serverId, target, dbRows, moving, appBytes, images, bothOnline, fresh })),
     });
     if (source.several && !plan.blockers.some((b) => b.code === "items_on_several_servers")) plan.blockers.push({ code: "items_on_several_servers" });
     // the apps' own connection strings (not links): every app of the team on the source server, the moving ones and the others
@@ -214,11 +214,12 @@ export class ProjectMovesService {
   private async serverAndDiskFacts(c: {
     sourceId: string | null;
     target: { id: string; name: string };
-    dbRows: Array<{ id: string; name: string; serverId: string; status: string; volumes: unknown }>;
+    dbRows: Array<{ id: string; name: string; serverId: string; status: string; volumes: unknown; backupDestinationId?: string | null }>;
     moving: PlanApp[];
     appBytes: Record<string, number>;
     images: PlanImage[];
     bothOnline: boolean;
+    fresh: boolean;
   }): Promise<{ hostFindings?: Array<{ server: string; findings: PlanFinding[] }>; disk?: ProjectDiskInput | null }> {
     if (!this.preflights || !c.sourceId || c.sourceId === c.target.id || !c.bothOnline) return {};
     const [srcRow, dstRow] = await Promise.all([this.prisma.server.findUnique({ where: { id: c.sourceId } }), this.prisma.server.findUnique({ where: { id: c.target.id } })]);
@@ -226,14 +227,17 @@ export class ProjectMovesService {
     const movingDbs = c.dbRows.filter((d) => d.serverId === c.sourceId && d.status !== "NEW");
     const out: { hostFindings?: Array<{ server: string; findings: PlanFinding[] }>; disk?: ProjectDiskInput | null } = {};
     // the apps' own preflights already read the servers; a database (or an empty app list) needs the same read once, with `gpg` for its backup
-    if (movingDbs.length || c.moving.length === 0) out.hostFindings = await this.preflights.hostFindings(srcRow, dstRow, movingDbs.length ? ["gpg"] : []);
+    // `gpg` only when a database's backup is actually encrypted (the destination says so); a plain backup never runs it
+    const destIds = [...new Set(c.dbRows.filter((d) => movingDbs.includes(d)).map((d) => (d as { backupDestinationId?: string | null }).backupDestinationId).filter((x): x is string => !!x))];
+    const encrypted = destIds.length ? (await this.prisma.backupDestination.findMany({ where: { id: { in: destIds }, encryptionEnabled: true }, select: { id: true } })).length > 0 : false;
+    if (movingDbs.length || c.moving.length === 0) out.hostFindings = await this.preflights.hostFindings(srcRow, dstRow, encrypted ? ["gpg"] : [], { fresh: c.fresh });
 
     const dbVolumes = movingDbs.map((d) => ({
       db: d,
       names: [dbVolumeName(d), ...(Array.isArray(d.volumes) ? (d.volumes as Array<{ name?: unknown }>).filter((v) => typeof v?.name === "string").map((v) => dbExtraVolumeName(d, v.name as string)) : [])],
     }));
     const names = dbVolumes.flatMap((v) => v.names);
-    const measured = await this.preflights.measureVolumes(srcRow, dstRow, names);
+    const measured = await this.preflights.measureVolumes(srcRow, dstRow, names, { fresh: c.fresh });
     const items: number[] = c.moving.map((a) => c.appBytes[a.id] ?? 0);
     const unsized: string[] = [];
     if (!measured && (names.length || items.some((n) => n > 0))) {
@@ -266,7 +270,7 @@ export class ProjectMovesService {
     const project = await this.loadProject(input.projectId);
     await this.requireOwner(userId, project.teamId, project.id);
     if (input.confirmName !== project.name) throw new BadRequestException({ statusCode: 400, message: "type the project's exact name to confirm the move", code: "confirm_name_mismatch" });
-    const plan = await this.compute(userId, project, input);
+    const plan = await this.compute(userId, project, input, true);
     if (plan.blockers.length) throw conflict("preflight_failed", "the move cannot start: the preview has blockers", { blockers: plan.blockers });
     const target = await this.prisma.server.findUnique({ where: { id: input.targetServerId }, select: { publicIp: true } });
 

@@ -36,7 +36,7 @@ const TARGET_PROBE = (vol: string) =>
 
 const LINK_SHA = "c".repeat(64);
 
-function make(opts: { servers?: Record<string, Record<string, unknown>>; transfer?: jest.Mock; app?: Record<string, unknown> | null; perms?: Set<string>; member?: boolean; targetTeam?: string; owner?: boolean; send?: jest.Mock; online?: Record<string, boolean>; supports?: boolean; moves?: Record<string, unknown>[]; importTasks?: Record<string, unknown>[] } = {}) {
+function make(opts: { gitSources?: { cloneToken: jest.Mock }; frozenPlan?: Record<string, unknown>; servers?: Record<string, Record<string, unknown>>; transfer?: jest.Mock; app?: Record<string, unknown> | null; perms?: Set<string>; member?: boolean; targetTeam?: string; owner?: boolean; send?: jest.Mock; online?: Record<string, boolean>; supports?: boolean; moves?: Record<string, unknown>[]; importTasks?: Record<string, unknown>[] } = {}) {
   const app = opts.app === undefined ? APP : opts.app && { ...APP, ...opts.app };
   const servers: Record<string, ReturnType<typeof srv>> = { s1: srv("s1", opts.servers?.s1), s2: srv("s2", { teamId: opts.targetTeam ?? "t1", ...opts.servers?.s2 }) };
   const prisma = {
@@ -49,6 +49,7 @@ function make(opts: { servers?: Record<string, Record<string, unknown>>; transfe
     bulkTask: { findMany: jest.fn().mockResolvedValue(opts.importTasks ?? []) },
     appMove: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(opts.frozenPlan ? { plan: opts.frozenPlan } : null),
       findMany: jest.fn().mockResolvedValue(opts.moves ?? []),
       create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "mvNEW", createdAt: new Date(), ...data })),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -91,11 +92,13 @@ function make(opts: { servers?: Record<string, Record<string, unknown>>; transfe
   };
   const crypto = { decrypt: (s: string) => s };
   const config = { get: (k: string) => ({ MOVE_PART_MIB: 64, TUGRA_HOSTPORT_MIN: 20000, TUGRA_HOSTPORT_MAX: 45000, MAGIC_DOMAIN_SUFFIX: "sslip.io" } as Record<string, unknown>)[k] };
-  const pre = new MovePreflightService(prisma as never, agentWs as never, crypto as never, config as never, transfers as never);
+  const apps = { moveBuildPlan: jest.fn(async () => ({ git: true, pin: { sha: "abcdef0123456789abcdef0123456789abcdef01", message: null }, prebuild: true })) };
+  const pre = new MovePreflightService(prisma as never, agentWs as never, crypto as never, config as never, transfers as never, opts.gitSources as never, apps as never);
+  pre.retryDelayMs = 0;
   const runner = { run: jest.fn().mockResolvedValue(undefined), requestCancel: jest.fn() };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const svc = new AppMovesService(prisma as never, access as never, audit as never, pre, runner as never, agentWs as never);
-  return { svc, pre, prisma, access, agentWs, send, transfers, runner, audit };
+  return { svc, pre, prisma, access, agentWs, send, transfers, runner, audit, apps };
 }
 
 const input = { targetServerId: "s2", acknowledge: {}, probeLink: false } as never;
@@ -147,8 +150,8 @@ describe("AppMovesService.preflight — assembly with live probes", () => {
       expect(call[3]).toBe(600_000);
     }
     expect(probes.map((c) => c[0]).sort()).toEqual(["s1", "s2"]);
-    // the fit probe: the same read-only discipline on both hosts, under the backup capability
-    expect(fits.map((c) => c[0]).sort()).toEqual(["s1", "s2"]);
+    // the fit probes: the same read-only discipline on both hosts, under the backup capability (the shared base read, then what this app asks)
+    expect([...new Set(fits.map((c) => c[0]))].sort()).toEqual(["s1", "s2"]);
     for (const call of fits) expect(call[2]).toBe("backup");
     expect(r.plan.image).toEqual({ mode: "pull", sizeBytes: null });
   });
@@ -157,7 +160,7 @@ describe("AppMovesService.preflight — assembly with live probes", () => {
     const t = make({ online: { s1: true, s2: false } });
     const r = await t.svc.preflight("u1", "capp", input);
     expect(r.blockers.map((b) => b.code)).toEqual(["agent_offline_target"]);
-    expect(t.send.mock.calls.map((c) => c[0])).toEqual(["s1", "s1"]); // the move probe and the fit probe, both on the online side only
+    expect([...new Set(t.send.mock.calls.map((c) => c[0]))]).toEqual(["s1"]); // only the online side is asked
   });
 
   it("an agent without hub_origin_env_v1 is agent_too_old on both sides", async () => {
@@ -390,7 +393,7 @@ describe("AppMovesService.start", () => {
     const t = make();
     const r = await t.svc.start("u1", "capp", startInput);
     expect(r).toEqual({ moveId: "mvNEW", phase: "QUEUED" });
-    expect(t.send).toHaveBeenCalledTimes(4); // both hosts probed again server-side (the move probe and the fit probe each)
+    expect(t.send).toHaveBeenCalledTimes(6); // both hosts probed again server-side: the move probe, the shared fit read and the app's own fit read, each
     const data = (t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data;
     expect(data).toMatchObject({ appId: "capp", appName: "blog", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", prevStatus: "RUNNING", repointDns: false, retainDays: 7 });
     expect(data.plan).toMatchObject({ cheap: false, totalBytes: 2048 * 1024, partBytes: 64 * 1024 * 1024 });
@@ -634,7 +637,7 @@ describe("AppMovesService.preflight — the fit checks end to end", () => {
     const r = await t.svc.preflight("u1", "capp", input);
     expect(r.blockers.find((b) => b.code === "image_not_pullable")!.details).toEqual({ image, reason: "auth", sourceHasCopy: false });
     expect(r.ok).toBe(false);
-    const target = send.mock.calls.find((c) => c[0] === "s2" && isFitScript(c[1]))![1];
+    const target = send.mock.calls.filter((c) => c[0] === "s2" && isFitScript(c[1])).map((c) => c[1]).join("\n");
     expect(target).toContain("docker manifest inspect");
     expect(target).toContain("net_check registry-1.docker.io");
     expect(target).not.toMatch(/docker pull/);
@@ -644,7 +647,7 @@ describe("AppMovesService.preflight — the fit checks end to end", () => {
     const compose = "services:\n  a:\n    image: minio/minio:x\n  b:\n    image: ${OTHER}\n  c:\n    image: localhost/tugra-exact/service-c1:0123456789ab\n  d:\n    image: 'ghcr.io/o/p:1'\n";
     const send = sendWith((_id, script) => fitAnswer(script));
     await make({ app: { source: "COMPOSE", image: null, composeFile: compose }, send: send as never }).svc.preflight("u1", "capp", input);
-    const target = send.mock.calls.find((c) => c[0] === "s2" && isFitScript(c[1]))![1];
+    const target = send.mock.calls.filter((c) => c[0] === "s2" && isFitScript(c[1])).map((c) => c[1]).join("\n");
     expect(target).toContain("TUGRA_FIT_REG minio/minio:x");
     expect(target).toContain("TUGRA_FIT_REG ghcr.io/o/p:1");
     expect(target).toContain("net_check ghcr.io");
@@ -655,7 +658,7 @@ describe("AppMovesService.preflight — the fit checks end to end", () => {
   it("an image from a private registry is not asked anonymously", async () => {
     const send = sendWith((_id, script) => fitAnswer(script));
     await make({ app: { image: "registry.example.com/team/app:1", registryAuthEnc: "x" }, send: send as never }).svc.preflight("u1", "capp", input);
-    expect(send.mock.calls.find((c) => c[0] === "s2" && isFitScript(c[1]))![1]).not.toContain("TUGRA_FIT_REG");
+    expect(send.mock.calls.filter((c) => c[0] === "s2" && isFitScript(c[1])).map((c) => c[1]).join("\n")).not.toContain("TUGRA_FIT_REG");
   });
 
   it("a Git app with a running image: the image is carried, the repository is never asked", async () => {
@@ -666,7 +669,7 @@ describe("AppMovesService.preflight — the fit checks end to end", () => {
     expect(r.ok).toBe(true);
     expect(r.plan.image).toEqual({ mode: "carry", sizeBytes: 1048576 });
     expect(send.mock.calls.some((c) => c[1].includes("TUGRA_GIT_END"))).toBe(false);
-    const source = send.mock.calls.find((c) => c[0] === "s1" && isFitScript(c[1]))![1];
+    const source = send.mock.calls.filter((c) => c[0] === "s1" && isFitScript(c[1])).map((c) => c[1]).join("\n");
     expect(source).toContain("name=^/tugra_capp$");
   });
 
@@ -743,5 +746,176 @@ describe("AppMovesService.preflight — the fit checks end to end", () => {
     expect(fit).not.toContain("manifest inspect");
     expect(fit).not.toContain("TUGRA_FIT_RUNNING");
     expect(fit).toContain("net_check hub");
+  });
+});
+
+
+describe("AppMovesService.preflight — what the hosts said is reused, and read again where it matters", () => {
+  const startInput2 = { targetServerId: "s2", acknowledge: {}, repointDns: false, archiveRetainDays: 7, confirmName: "blog" } as never;
+
+  it("ticking an acknowledgement does not ask the agents again; the start reads everything anew", async () => {
+    const t = make();
+    await t.svc.preflight("u1", "capp", input);
+    const first = t.send.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    for (const ack of [{ domainChanges: true }, { domainChanges: true, hostMounts: true }, {}]) await t.svc.preflight("u1", "capp", { ...(input as object), acknowledge: ack } as never);
+    expect(t.send.mock.calls.length).toBe(first); // nothing was dispatched for three more verdicts
+    await t.svc.start("u1", "capp", startInput2);
+    expect(t.send.mock.calls.length).toBe(first * 2); // the start's own full read
+  });
+
+  it("a read that failed is not remembered: the next look asks again", async () => {
+    let bad = true;
+    const send = jest.fn(async (id: string, script: string) => {
+      if (isFitScript(script)) return bad ? { exitCode: 0, output: "garbage" } : { exitCode: 0, output: fitAnswer(script) };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+    const t = make({ send: send as never });
+    expect((await t.svc.preflight("u1", "capp", input)).blockers.map((b) => b.code)).toContain("fit_probe_failed");
+    bad = false;
+    expect((await t.svc.preflight("u1", "capp", input)).ok).toBe(true);
+  });
+
+  it("two apps of one request share the hosts' base read (engine, tools, hub): it is asked once per server", async () => {
+    const t = make();
+    const target = (await t.prisma.server.findUnique({ where: { id: "s2" } })) as never;
+    await t.pre.computePreflight({ ...APP, image: "nginx:1" } as never, target, {}, "u1", false);
+    await t.pre.computePreflight({ ...APP, id: "capp2", name: "api", image: "redis:7", volumes: [{ name: "data", path: "/data" }] } as never, target, {}, "u1", false);
+    const hubReads = t.send.mock.calls.filter((c) => c[0] === "s2" && isFitScript(c[1]) && c[1].includes("net_check hub"));
+    expect(hubReads).toHaveLength(1);
+    const both = t.send.mock.calls.filter((c) => c[0] === "s2" && c[1].includes("TUGRA_FIT_REG"));
+    expect(both).toHaveLength(2); // each app's own images are its own read
+  });
+
+  it("two requests arriving together share the in-flight read", async () => {
+    const t = make();
+    await Promise.all([t.svc.preflight("u1", "capp", input), t.svc.preflight("u1", "capp", input)]);
+    expect(t.send.mock.calls.filter((c) => c[0] === "s2" && c[1].includes("TUGRA_PROBE_END"))).toHaveLength(1);
+  });
+});
+
+describe("MovePreflightService — a live re-check (the runner's PRECHECK)", () => {
+  const live = async (t: ReturnType<typeof make>) => {
+    const app = (await t.prisma.application.findUnique({} as never)) as never;
+    const target = (await t.prisma.server.findUnique({ where: { id: "s2" } })) as never;
+    return t.pre.computePreflight(app, target, {}, "u1", false, "mvLIVE");
+  };
+  const hubDown = (times: number) => {
+    let n = 0;
+    return jest.fn(async (id: string, script: string) => {
+      if (isFitScript(script)) return { exitCode: 0, output: fitAnswer(script, id === "s2" && script.includes("net_check hub") && n++ < times ? { "TUGRA_FIT_NET hub": "TUGRA_FIT_NET hub 000 28" } : {}) };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+  };
+
+  it("one dropped hub /health curl does not abort an accepted move: it is read again", async () => {
+    const send = hubDown(1);
+    const t = make({ send: send as never });
+    const r = await live(t);
+    expect(r.ok).toBe(true);
+    expect(send.mock.calls.filter((c) => c[0] === "s2" && c[1].includes("net_check hub"))).toHaveLength(2);
+  });
+
+  it("a hub that stays unreachable still ends it, after three looks", async () => {
+    const send = hubDown(99);
+    const t = make({ send: send as never });
+    const r = await live(t);
+    expect(r.blockers.map((b) => b.code)).toEqual(["target_unreachable"]);
+    expect(send.mock.calls.filter((c) => c[0] === "s2" && c[1].includes("net_check hub"))).toHaveLength(3);
+  });
+
+  it("a failed fit command is read again too; a real finding (an old engine) is not retried", async () => {
+    let calls = 0;
+    const flaky = jest.fn(async (id: string, script: string) => {
+      if (isFitScript(script)) return calls++ === 0 ? { exitCode: 0, output: "garbage" } : { exitCode: 0, output: fitAnswer(script) };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+    expect((await live(make({ send: flaky as never }))).ok).toBe(true);
+    const oldDocker = jest.fn(async (id: string, script: string) => (isFitScript(script) ? { exitCode: 0, output: fitAnswer(script, { TUGRA_FIT_DOCKER: "TUGRA_FIT_DOCKER 19.3.0" }) } : { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") }));
+    const r = await live(make({ send: oldDocker as never }));
+    expect(r.blockers.map((b) => b.code)).toEqual(["docker_too_old", "docker_too_old"]);
+    expect(oldDocker.mock.calls.filter((c) => c[0] === "s2" && isFitScript(c[1]))).toHaveLength(1);
+  });
+
+  it("the image the move was accepted with is kept in the disk check (free space may have shrunk since the start)", async () => {
+    const frozen = { image: { mode: "carry", sizeBytes: 92 * 1024 ** 3 } };
+    const r = await live(make({ frozenPlan: frozen }));
+    const d = r.blockers.find((b) => b.code === "disk_insufficient");
+    expect(d).toBeDefined();
+    expect(d!.details).toMatchObject({ side: "target" });
+    expect((await live(make())).ok).toBe(true);
+  });
+
+  it("the commit it checks is chosen by the build's own selection (the move's id keeps its own rows out)", async () => {
+    const t = make({ app: { source: "GIT", image: null, gitUrl: "https://git.example.com/o/r.git" } });
+    await live(t);
+    expect(t.apps.moveBuildPlan).toHaveBeenCalledWith(expect.anything(), "mvLIVE");
+    const t2 = make({ app: { source: "GIT", image: null, gitUrl: "https://git.example.com/o/r.git" } });
+    await t2.svc.preflight("u1", "capp", input);
+    expect(t2.apps.moveBuildPlan).toHaveBeenCalledWith(expect.anything(), "preflight");
+  });
+});
+
+describe("MovePreflightService — the Git probe's credentials", () => {
+  const b64 = (v: string) => Buffer.from(v, "utf8").toString("base64");
+  const GIT = { source: "GIT", image: null, gitUrl: "https://git.example.com/o/r.git", gitBranch: "main" };
+  const run = (extra: Record<string, unknown>, cloneToken?: jest.Mock) => {
+    const send = jest.fn(async (id: string, script: string) => {
+      if (isFitScript(script)) return { exitCode: 0, output: fitAnswer(script) };
+      if (script.includes("TUGRA_GIT_END")) return { exitCode: 0, output: "TUGRA_GIT_BRANCH OK\nTUGRA_GIT_COMMIT OK\nTUGRA_GIT_END\n" };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+    const t = make({ app: { ...GIT, ...extra }, send: send as never, ...(cloneToken ? { gitSources: { cloneToken } } : {}) });
+    return { t, send };
+  };
+
+  it("a linked git source's token replaces the app's own (the build's precedence); only the git script carries it, and only as base64", async () => {
+    const cloneToken = jest.fn(async () => "SOURCE-TOKEN-1");
+    const { t, send } = run({ gitTokenEnc: "APP-TOKEN-2", gitSourceId: "gs1" }, cloneToken);
+    const r = await t.svc.preflight("u1", "capp", input);
+    expect(cloneToken).toHaveBeenCalledWith("gs1", "https://git.example.com/o/r.git");
+    const git = send.mock.calls.filter((c) => c[1].includes("TUGRA_GIT_END"));
+    expect(git).toHaveLength(1);
+    expect(git[0][1]).toContain(b64("SOURCE-TOKEN-1"));
+    expect(git[0][1]).not.toContain(b64("APP-TOKEN-2"));
+    for (const secret of ["SOURCE-TOKEN-1", "APP-TOKEN-2"]) {
+      for (const c of send.mock.calls) expect(c[1]).not.toContain(secret);
+      for (const hit of [secret, b64(secret)]) expect(JSON.stringify(r)).not.toContain(hit);
+    }
+    for (const c of send.mock.calls.filter((x) => !x[1].includes("TUGRA_GIT_END"))) expect(c[1]).not.toContain(b64("SOURCE-TOKEN-1"));
+    expect(git[0][1].split("\n").filter((l) => l.includes(b64("SOURCE-TOKEN-1")))).toHaveLength(1);
+  });
+
+  it("without a linked source the app's own token is used", async () => {
+    const { send, t } = run({ gitTokenEnc: "APP-TOKEN-2" });
+    await t.svc.preflight("u1", "capp", input);
+    expect(send.mock.calls.find((c) => c[1].includes("TUGRA_GIT_END"))![1]).toContain(b64("APP-TOKEN-2"));
+  });
+});
+
+describe("MovePreflightService.measureVolumes — its own disk probe", () => {
+  it("reads the disk with the disk script, so an unreadable port inventory cannot invalidate it; remembered for a tick, read anew when asked", async () => {
+    const send = jest.fn(async (_id: string, script: string) => {
+      if (script.includes("TUGRA_DISK_END")) return { exitCode: 0, output: ["TUGRA_DISK_DF /var/lib/docker 1000 1", "TUGRA_DISK_DF /etc/tugra/app-moves 900 2", ...(script.includes("tugra_dbv_x") ? ["TUGRA_DISK_VOL tugra_dbv_x EXISTS 2048"] : []), "TUGRA_DISK_END"].join("\n") };
+      return { exitCode: 0, output: "no ports here\nTUGRA_PORT -\n" }; // the move probe's own inventory fails: irrelevant to the disk
+    });
+    const t = make({ send: send as never });
+    const s1 = (await t.prisma.server.findUnique({ where: { id: "s1" } })) as never;
+    const s2 = (await t.prisma.server.findUnique({ where: { id: "s2" } })) as never;
+    const m = await t.pre.measureVolumes(s1, s2, ["tugra_dbv_x"]);
+    expect(m).toEqual({ sizes: { tugra_dbv_x: 2048 * 1024 }, targetDockerFreeBytes: 1000 * 1024, targetStagingFreeBytes: 900 * 1024, sameDevice: false });
+    expect(send.mock.calls.every((c) => c[1].includes("TUGRA_DISK_END"))).toBe(true);
+    const n = send.mock.calls.length;
+    await t.pre.measureVolumes(s1, s2, ["tugra_dbv_x"]);
+    expect(send.mock.calls.length).toBe(n);
+    await t.pre.measureVolumes(s1, s2, ["tugra_dbv_x"], { fresh: true });
+    expect(send.mock.calls.length).toBe(n * 2);
+  });
+
+  it("a host whose answer is unusable is null (unknown), never 'fits'", async () => {
+    const t = make({ send: jest.fn(async () => ({ exitCode: 0, output: "garbage" })) as never });
+    const s1 = (await t.prisma.server.findUnique({ where: { id: "s1" } })) as never;
+    const s2 = (await t.prisma.server.findUnique({ where: { id: "s2" } })) as never;
+    expect(await t.pre.measureVolumes(s1, s2, ["tugra_dbv_x"])).toBeNull();
   });
 });

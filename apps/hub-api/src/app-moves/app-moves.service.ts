@@ -66,10 +66,11 @@ export class AppMovesService {
   }
 
   /** POST /apps/:id/move/preflight — read-only (it probes the agents but changes nothing). */
-  async preflight(userId: string, appId: string, input: MoveAppPreflightInput): Promise<MoveAppPreflightResult> {
+  async preflight(userId: string, appId: string, input: MoveAppPreflightInput, opts: { fresh?: boolean } = {}): Promise<MoveAppPreflightResult> {
     const app = await this.authorizeMutate(userId, appId);
     const target = await this.requireTarget(app, input.targetServerId);
-    return this.preflights.computePreflight(app, target, input.acknowledge, userId, input.probeLink);
+    // what the agents said a moment ago is reused (ticking an acknowledgement must not ask them all again); `fresh` reads everything anew
+    return this.preflights.computePreflight(app, target, input.acknowledge, userId, input.probeLink, undefined, { fresh: !!opts.fresh });
   }
 
   // ───────────────────────────── start / cancel / purge ─────────────────────────────
@@ -87,7 +88,8 @@ export class AppMovesService {
     if (input.confirmName !== app.name) {
       throw new BadRequestException({ statusCode: 400, message: "type the app's exact name to confirm the move", code: "confirm_name_mismatch" });
     }
-    const pre = await this.preflights.computePreflight(app, target, input.acknowledge, userId, false);
+    // the start re-reads every host: readiness is judged at the moment the move is accepted, never from a remembered answer
+    const pre = await this.preflights.computePreflight(app, target, input.acknowledge, userId, false, undefined, { fresh: true });
     if (!pre.ok) throw new ConflictException({ statusCode: 409, message: "the move cannot start: the preflight has blockers", code: "preflight_failed", preflight: pre });
 
     const volumes: StoredVolume[] = pre.plan.volumes.map((v) => ({

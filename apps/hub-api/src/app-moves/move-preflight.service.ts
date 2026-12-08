@@ -36,10 +36,10 @@ import {
 import { adoptedCompose } from "../deploy/compose-script";
 import { GitSourcesService } from "../git-sources/git-sources.service";
 import { MAX_IMAGE_BYTES, localImageRefsIn } from "../image-carry/image-carry.service";
-import { MOVE_SHA_RE, isGitSourced, movePrebuildEligible } from "../applications/move-build";
-import { moveBuildHost } from "./move-build-carry";
-import { MOVE_EXTRA_TOOLS, carryBlock, evaluateFit, hostArch, type FitApp, type FitFacts, type FitServer, type GitFit } from "./move-preflight-fit";
-import { FIT_REF_RE, buildFitProbeScript, buildGitCheckScript, parseFitProbe, parseGitCheck, type FitProbe, type FitProbeInput } from "./move-preflight-probe";
+import { isGitSourced, movePrebuildEligible } from "../applications/move-build";
+import { ApplicationsService } from "../applications/applications.service";
+import { MOVE_EXTRA_TOOLS, decideImageStrategy, evaluateFit, hostArch, pickGitToken, registryHostOf, type FitApp, type FitFacts, type FitServer, type GitFit } from "./move-preflight-fit";
+import { FIT_REF_RE, buildDiskProbeScript, buildFitProbeScript, buildGitCheckScript, parseDiskProbe, parseFitProbe, parseGitCheck, type DiskProbe, type FitProbe, type FitProbeInput } from "./move-preflight-probe";
 import { runTag } from "../deploy/deploy-script";
 import { asArray } from "./move-types";
 import type { MoveAckInput, MoveAppPreflightResult } from "./dto";
@@ -58,6 +58,7 @@ export class MovePreflightService {
     private readonly config: ConfigService,
     private readonly transfers: PartTransferService,
     @Optional() private readonly gitSources?: GitSourcesService,
+    @Optional() private readonly apps?: ApplicationsService,
   ) {}
 
   /** The instance-owner predicate the owner-override endpoint uses (InstanceOwnerGuard). */
@@ -66,38 +67,95 @@ export class MovePreflightService {
     return !!u?.isInstanceOwner;
   }
 
+  /** Short-lived memory of what the hosts said, so a tick of an acknowledgement (or a second app of one project) does not ask the agents again. */
+  readTtlMs = 60_000;
+  /** Pause before a live re-check is tried again after a transient failure (tests set it to 0). */
+  retryDelayMs = 3_000;
+  private readonly memory = new Map<string, { at: number; value: Promise<unknown> }>();
+
+  /**
+   * Run `read` once per key within the TTL; concurrent callers share the same in-flight read. `fresh` bypasses the memory (the start
+   * re-reads everything). A read that came back flagged as failed is forgotten at once: a retry must ask again.
+   */
+  private memo<T>(key: string, fresh: boolean, read: () => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
+    const now = Date.now();
+    const hit = this.memory.get(key);
+    if (!fresh && hit && now - hit.at < this.readTtlMs) return hit.value as Promise<T>;
+    for (const [k, v] of this.memory) if (now - v.at >= this.readTtlMs) this.memory.delete(k);
+    const value = read().then((v) => {
+      if (!keep(v) && this.memory.get(key)?.value === value) this.memory.delete(key);
+      return v;
+    });
+    value.catch(() => this.memory.get(key)?.value === value && this.memory.delete(key));
+    this.memory.set(key, { at: now, value });
+    return value;
+  }
+
   /** The whole preflight for (app, target): gather DB facts, probe both agents, assemble. Also what `start` re-runs. */
-  async computePreflight(app: Application, target: Server, acks: Partial<MoveAckInput>, userId: string, probeLink: boolean, excludeMoveId?: string): Promise<MoveAppPreflightResult> {
+  async computePreflight(app: Application, target: Server, acks: Partial<MoveAckInput>, userId: string, probeLink: boolean, excludeMoveId?: string, opts: { fresh?: boolean } = {}): Promise<MoveAppPreflightResult> {
     const source = await this.prisma.server.findUnique({ where: { id: app.serverId } });
     if (!source) throw new NotFoundException("server not found");
     const facts = await this.gatherFacts(app, source, target, acks, userId, excludeMoveId);
     const cheap = app.status === "NEW";
-    if (!cheap) {
-      const { vols } = declaredVolumes(facts.app);
-      const names = vols.filter((v) => v.state === "move").map((v) => v.dockerName);
-      const hostPaths = hostMountPaths(app.hostMounts);
-      const [sp, tp] = await Promise.all([
-        this.probe(source, { dockerVolumes: names }),
-        this.probe(target, { dockerVolumes: names, hostPaths }),
-      ]);
-      facts.sourceProbe = sp.probe;
-      facts.targetProbe = tp.probe;
-      facts.probeFailed = { source: sp.failed, target: tp.failed };
-      if (probeLink) facts.link = await this.probeLinkBetween(source, target);
+    const live = !!excludeMoveId;
+    const accepted = live ? await this.acceptedImage(excludeMoveId!) : undefined;
+    // A live re-check (the runner's PRECHECK) is the last stop before the source stops: a transient failure of a hard prerequisite (one
+    // failed command, one dropped curl) is read again a couple of times before it can end the move; nothing is remembered between tries.
+    const attempts = live ? LIVE_ATTEMPTS : 1;
+    let result: MoveAppPreflightResult | null = null;
+    for (let i = 0; i < attempts; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, this.retryDelayMs));
+      await this.applyReads(facts, app, source, target, { cheap, live, moveId: excludeMoveId, probeLink, fresh: !!opts.fresh || live, accepted });
+      result = assemblePreflight(facts);
+      if (result.ok || !result.blockers.every(isTransientBlocker)) break;
     }
-    facts.fit = await this.gatherFit(app, source, target, facts, cheap, !!excludeMoveId);
-    return assemblePreflight(facts);
+    return result!;
+  }
+
+  /** What the move was accepted with (its frozen plan's image verdict), so a live re-check still counts the image in the disk need. */
+  private async acceptedImage(moveId: string): Promise<FitFacts["acceptedImage"] | undefined> {
+    const row = await this.prisma.appMove.findUnique({ where: { id: moveId }, select: { plan: true } }).catch(() => null);
+    const img = (row?.plan as { image?: { mode?: unknown; sizeBytes?: unknown } | null } | null | undefined)?.image;
+    if (!img || typeof img.mode !== "string" || !["carry", "build", "pull", "none"].includes(img.mode)) return undefined;
+    return { mode: img.mode as "carry" | "build" | "pull" | "none", sizeBytes: typeof img.sizeBytes === "number" ? img.sizeBytes : null };
+  }
+
+  /** Read both hosts (the move probe, the fit probes, the build source, the optional link test) into the facts. Remembered per (app, pair, inputs) for a short while. */
+  private async applyReads(facts: PreflightFacts, app: Application, source: Server, target: Server, o: { cheap: boolean; live: boolean; moveId?: string; probeLink: boolean; fresh: boolean; accepted?: FitFacts["acceptedImage"] }): Promise<void> {
+    const { vols } = declaredVolumes(facts.app);
+    const names = vols.filter((v) => v.state === "move").map((v) => v.dockerName);
+    const hostPaths = hostMountPaths(app.hostMounts);
+    const fitApp = await this.fitApp(app, o.moveId);
+    const read = async (): Promise<HostReads> => {
+      const out: HostReads = { sourceProbe: null, targetProbe: null, probeFailed: { source: false, target: false }, link: null, fit: null };
+      if (o.cheap) return out;
+      const [sp, tp] = await Promise.all([this.probe(source, { dockerVolumes: names }), this.probe(target, { dockerVolumes: names, hostPaths })]);
+      out.sourceProbe = sp.probe;
+      out.targetProbe = tp.probe;
+      out.probeFailed = { source: sp.failed, target: tp.failed };
+      if (o.probeLink) out.link = await this.probeLinkBetween(source, target);
+      out.fit = await this.readFit(app, source, target, fitApp, o.live, o.fresh);
+      return out;
+    };
+    const failed = (r: HostReads): boolean => r.probeFailed.source || r.probeFailed.target || !!r.fit?.failed.source || !!r.fit?.failed.target || (r.fit?.git.state === "failed");
+    // the DATABASE-derived parts are never remembered; only what an agent said is
+    const reads = o.live || o.cheap ? await read() : await this.memo(`app|${app.id}|${source.id}|${target.id}|${o.probeLink ? 1 : 0}|${names.join(",")}|${hostPaths.join(",")}|${fitApp.pinSha ?? ""}`, o.fresh, read, (r) => !failed(r));
+    facts.sourceProbe = reads.sourceProbe;
+    facts.targetProbe = reads.targetProbe;
+    facts.probeFailed = reads.probeFailed;
+    facts.link = reads.link;
+    facts.fit = this.fitFacts(app, source, target, fitApp, reads.fit, o.live, o.accepted);
   }
 
   // ───────────────────────────── the fit checks ─────────────────────────────
 
   /**
-   * The host-only fit checks for a project move that carries databases (or no app at all): agent, engine, tools (`gpg` for the encrypted
-   * backup a database travels in), and whether the target reaches the hub. Findings per server NAME; an offline server is left to its own blocker.
+   * The host-only fit checks for a project move that carries databases (or no app at all): agent, engine, tools (`gpg` when a database's
+   * backup is encrypted), and whether the target reaches the hub. Findings per server NAME; an offline server is left to its own blocker.
    */
-  async hostFindings(source: Server, target: Server, needTools: readonly string[]): Promise<Array<{ server: string; findings: Array<{ code: string; details?: Record<string, unknown> }> }>> {
+  async hostFindings(source: Server, target: Server, needTools: readonly string[], opts: { fresh?: boolean } = {}): Promise<Array<{ server: string; findings: Array<{ code: string; details?: Record<string, unknown> }> }>> {
     const tools = [...new Set([...MOVE_EXTRA_TOOLS, ...needTools])];
-    const [sp, tp] = await Promise.all([this.fitProbe(source, { tools }), this.fitProbe(target, { tools, hub: true })]);
+    const [sp, tp] = await Promise.all([this.fitBase(source, tools, false, !!opts.fresh), this.fitBase(target, tools, true, !!opts.fresh)]);
     const fitFacts: FitFacts = {
       server: { source: this.fitServer(source), target: this.fitServer(target) },
       probe: { source: sp.probe, target: tp.probe },
@@ -120,19 +178,20 @@ export class MovePreflightService {
   }
 
   /**
-   * Sizes (bytes) of docker volumes on the source, and what the target has free, for a project's aggregate disk check. A volume that
-   * does not exist counts 0; one whose size could not be read is null (the caller says "unknown", never "fits"). Null result = a probe failed.
+   * Sizes (bytes) of docker volumes on the source, and what the target has free, for a project's aggregate disk check. It has its OWN
+   * probe (move-preflight-probe.ts buildDiskProbeScript): nothing unrelated, such as the listening-port inventory, can invalidate it.
+   * A volume that does not exist counts 0; one whose size could not be read is null (the caller says "unknown", never "fits"). Null = a probe failed.
    */
-  async measureVolumes(source: Server, target: Server, names: string[]): Promise<{ sizes: Record<string, number | null>; targetDockerFreeBytes: number | null; targetStagingFreeBytes: number | null; sameDevice: boolean } | null> {
-    const [sp, tp] = await Promise.all([this.probe(source, { dockerVolumes: names }), this.probe(target, { dockerVolumes: [] })]);
-    if (!sp.probe || !tp.probe) return null;
+  async measureVolumes(source: Server, target: Server, names: string[], opts: { fresh?: boolean } = {}): Promise<{ sizes: Record<string, number | null>; targetDockerFreeBytes: number | null; targetStagingFreeBytes: number | null; sameDevice: boolean } | null> {
+    const [sp, tp] = await Promise.all([this.diskProbe(source, names, !!opts.fresh), this.diskProbe(target, [], !!opts.fresh)]);
+    if (!sp || !tp) return null;
     const sizes: Record<string, number | null> = {};
     for (const n of names) {
-      const v = sp.probe.vols[n];
+      const v = sp.vols[n];
       sizes[n] = !v || !v.exists ? 0 : v.kb == null ? null : v.kb * 1024;
     }
-    const dock = tp.probe.df[DOCKER_ROOT];
-    const stage = tp.probe.df[MOVE_STAGING_ROOT];
+    const dock = tp.df[DOCKER_ROOT];
+    const stage = tp.df[MOVE_STAGING_ROOT];
     return {
       sizes,
       targetDockerFreeBytes: dock?.availKb != null ? dock.availKb * 1024 : null,
@@ -142,30 +201,40 @@ export class MovePreflightService {
     };
   }
 
-  private fitServer(s: Server): FitServer {
-    return { id: s.id, name: s.name, online: this.agentWs.isOnline(s.id), agentVersion: s.agentVersion ?? null, arch: s.arch, dns01: !!s.dnsProvider && !!s.dnsCredsEnc };
+  private diskProbe(srv: Server, names: string[], fresh: boolean): Promise<DiskProbe | null> {
+    return this.memo(
+      `disk|${srv.id}|${names.join(",")}`,
+      fresh,
+      async () => {
+        if (!this.agentWs.isOnline(srv.id) || !srv.capabilities.includes("backup")) return null;
+        try {
+          const r = await this.agentWs.sendCommand(srv.id, buildDiskProbeScript({ dockerVolumes: names }), "backup", MOVE_TIMEOUTS.probe);
+          return r.exitCode === 0 ? parseDiskProbe(r.output, { dockerVolumes: names }) : null;
+        } catch {
+          return null;
+        }
+      },
+      (v) => v !== null,
+    );
   }
 
-  /** The app's side of the fit facts (database only): which images the target pulls, which are Tugra-owned, what builds it. */
-  private async fitApp(app: Application): Promise<FitApp> {
+  private fitServer(s: Server): FitServer {
+    return { id: s.id, name: s.name, online: this.agentWs.isOnline(s.id), agentVersion: s.agentVersion ?? null, arch: s.arch, dns01: !!s.dnsProvider && !!s.dnsCredsEnc, memBytes: s.memTotalBytes == null ? null : Number(s.memTotalBytes) };
+  }
+
+  /** The app's side of the fit facts: which images the target pulls, which are Tugra-owned, the commit the build would use. */
+  private async fitApp(app: Application, liveMoveId?: string): Promise<FitApp> {
     const local = localImageRefsIn(app.image, app.composeFile);
     const text = app.source === "IMAGE" ? [app.image ?? ""] : app.source === "COMPOSE" ? [...(app.composeFile ?? "").matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)].map((m) => m[1]) : [];
     // a private-registry image needs its login (the deploy does it): not checkable anonymously; a variable cannot be resolved here
     const registryRefs = app.registryAuthEnc ? [] : [...new Set(text.filter((r) => !!r && !r.includes("$") && !r.startsWith("localhost/") && FIT_REF_RE.test(r)))].slice(0, 12);
-    let pinSha: string | null = null;
-    if (app.source === "GIT") {
-      const cur = await this.prisma.deployment.findFirst({
-        where: { appId: app.id, status: "SUCCESS", kind: { in: ["DEPLOY", "ROLLBACK"] }, OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
-        orderBy: { createdAt: "desc" },
-        select: { commitSha: true },
-      });
-      pinSha = cur?.commitSha && MOVE_SHA_RE.test(cur.commitSha) ? cur.commitSha : null;
-    }
+    // The commit the BUILD uses: the very selection the move's own build makes (ApplicationsService.moveBuildPlan), not a copy of it
+    const pin = app.source === "GIT" && this.apps ? (await this.apps.moveBuildPlan(app, liveMoveId ?? "preflight")).pin : null;
     return {
       name: app.name,
       source: app.source,
       prebuildEligible: movePrebuildEligible(app),
-      pinSha,
+      pinSha: pin?.sha ?? null,
       gitBranch: app.gitBranch,
       hasGitCredentials: !!app.gitTokenEnc || !!app.gitSourceId || !!app.gitSshKeyEnc,
       registryRefs,
@@ -174,35 +243,54 @@ export class MovePreflightService {
     };
   }
 
-  /** What the two hosts and the build source say about the move (see move-preflight-fit.ts). Never throws: a failed read is a flag the checks turn into a blocker. */
-  private async gatherFit(app: Application, source: Server, target: Server, facts: PreflightFacts, cheap: boolean, live: boolean): Promise<FitFacts & { app: FitApp }> {
-    const fitApp = await this.fitApp(app);
+  private fitFacts(app: Application, source: Server, target: Server, fitApp: FitApp, read: FitRead | null, live: boolean, accepted?: FitFacts["acceptedImage"]): FitFacts & { app: FitApp } {
+    // `git` is a build tool: asked about for every Git-sourced app, REQUIRED only when the build happens (move-preflight-fit decides)
     const needGit = isGitSourced(app);
-    const base: FitFacts & { app: FitApp } = {
+    return {
       app: fitApp,
       server: { source: this.fitServer(source), target: this.fitServer(target) },
-      probe: { source: null, target: null },
-      failed: { source: false, target: false },
-      git: { state: "skipped" },
+      probe: read?.probe ?? { source: null, target: null },
+      failed: read?.failed ?? { source: false, target: false },
+      git: read?.git ?? { state: "skipped" },
       needTools: { source: MOVE_EXTRA_TOOLS, target: needGit ? [...MOVE_EXTRA_TOOLS, "git"] : MOVE_EXTRA_TOOLS },
       maxImageBytes: MAX_IMAGE_BYTES,
       carryRegistryImages: false, // the move runner carries only Tugra-owned local images; flip when it also carries a registry image the registry stopped serving
       live,
+      ...(accepted ? { acceptedImage: accepted } : {}),
     };
-    if (cheap) return base;
+  }
+
+  /** What the two hosts and the build source say about the move (see move-preflight-fit.ts). Never throws: a failed read is a flag the checks turn into a blocker. */
+  private async readFit(app: Application, source: Server, target: Server, fitApp: FitApp, live: boolean, fresh: boolean): Promise<FitRead> {
+    const needGit = isGitSourced(app);
+    const srcTools = [...MOVE_EXTRA_TOOLS];
+    const dstTools = needGit ? [...MOVE_EXTRA_TOOLS, "git"] : [...MOVE_EXTRA_TOOLS];
     const hosts = [...new Set(fitApp.registryRefs.map(registryHostOf))];
-    const srcIn: FitProbeInput = {
-      tools: [...base.needTools.source],
-      ...(live ? {} : { ...(fitApp.source === "GIT" && fitApp.prebuildEligible ? { runningContainer: runTag(app, "x").split(":")[0] } : {}), imageRefs: [...fitApp.localRefs, ...fitApp.registryRefs] }),
-    };
-    const dstIn: FitProbeInput = { tools: [...base.needTools.target], hub: true, ...(live ? {} : { registryRefs: fitApp.registryRefs, netHosts: hosts }) };
-    const [sp, tp] = await Promise.all([this.fitProbe(source, srcIn), this.fitProbe(target, dstIn)]);
-    base.probe = { source: sp.probe, target: tp.probe };
-    base.failed = { source: sp.failed, target: tp.failed };
-    if (!live && sp.probe && fitApp.source === "GIT" && fitApp.prebuildEligible && carryBlock(sp.probe.running, hostArch(tp.probe, base.server.target), MAX_IMAGE_BYTES) !== null) {
-      base.git = await this.gitCheck(app, source, target, fitApp);
+    const srcExtra: ExtraProbe = live ? {} : { ...(fitApp.source === "GIT" && fitApp.prebuildEligible ? { runningContainer: runTag(app, "x").split(":")[0] } : {}), imageRefs: [...fitApp.localRefs, ...fitApp.registryRefs] };
+    const dstExtra: ExtraProbe = live ? {} : { registryRefs: fitApp.registryRefs, netHosts: hosts };
+    const [sp, tp] = await Promise.all([this.fitHost(source, srcTools, false, srcExtra, fresh), this.fitHost(target, dstTools, true, dstExtra, fresh)]);
+    const out: FitRead = { probe: { source: sp.probe, target: tp.probe }, failed: { source: sp.failed, target: tp.failed }, git: { state: "skipped" } };
+    if (!live && sp.probe && fitApp.source === "GIT" && fitApp.prebuildEligible) {
+      // the build source is asked ONLY when the image does not travel, and on the host the strategy builds on (never the source of another CPU)
+      const strategy = decideImageStrategy({ source: fitApp.source, prebuildEligible: true, running: sp.probe.running, sourceArch: hostArch(sp.probe, this.fitServer(source)), targetArch: hostArch(tp.probe, this.fitServer(target)), sourceMemBytes: source.memTotalBytes, targetMemBytes: target.memTotalBytes, maxImageBytes: MAX_IMAGE_BYTES });
+      if (strategy.mode === "build") out.git = await this.gitCheck(app, strategy.buildHost === "source" ? source : target, fitApp);
     }
-    return base;
+    return out;
+  }
+
+  /** The shared half of a host's fit read (engine, tools, hub reach): one command per (server, tools), shared by every app of a request. */
+  private fitBase(srv: Server, tools: string[], hub: boolean, fresh: boolean): Promise<{ probe: FitProbe | null; failed: boolean }> {
+    return this.memo(`fit|${srv.id}|${tools.join(",")}|${hub ? "hub" : ""}`, fresh, () => this.fitProbe(srv, { tools, ...(hub ? { hub: true } : {}) }), (v) => !v.failed);
+  }
+
+  /** A host's whole fit read: the shared base plus what only this app asks (its running container, its images, its registries). */
+  private async fitHost(srv: Server, tools: string[], hub: boolean, extra: ExtraProbe, fresh: boolean): Promise<{ probe: FitProbe | null; failed: boolean }> {
+    const base = await this.fitBase(srv, tools, hub, fresh);
+    const asks = extra.runningContainer !== undefined || (extra.imageRefs?.length ?? 0) > 0 || (extra.registryRefs?.length ?? 0) > 0 || (extra.netHosts?.length ?? 0) > 0;
+    if (!asks) return base;
+    const more = await this.memo(`fitx|${srv.id}|${JSON.stringify(extra)}`, fresh, () => this.fitProbe(srv, { tools: [], ...extra }), (v) => !v.failed);
+    if (!base.probe || !more.probe) return { probe: null, failed: base.failed || more.failed };
+    return { probe: { ...base.probe, running: more.probe.running, images: more.probe.images, registry: more.probe.registry, net: { ...base.probe.net, ...more.probe.net } }, failed: false };
   }
 
   private async fitProbe(srv: Server, input: FitProbeInput): Promise<{ probe: FitProbe | null; failed: boolean }> {
@@ -218,13 +306,12 @@ export class MovePreflightService {
   }
 
   /** On the host that would build the app: is the branch still there, does the stored access work, is the commit it runs still in the history? */
-  private async gitCheck(app: Application, source: Server, target: Server, fitApp: FitApp): Promise<GitFit> {
-    const host = moveBuildHost(source.memTotalBytes, target.memTotalBytes) === "source" ? source : target;
+  private async gitCheck(app: Application, host: Server, fitApp: FitApp): Promise<GitFit> {
     if (!app.gitUrl || !this.agentWs.isOnline(host.id) || !host.capabilities.includes("deploy")) return { state: "failed" };
     try {
-      let token: string | null = null;
-      if (app.gitTokenEnc) token = this.crypto.decrypt(app.gitTokenEnc);
-      else if (app.gitSourceId && this.gitSources) token = (await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl)) || null;
+      // the build's own credential precedence (ApplicationsService.moveBuildScript): a linked git source's token replaces the app's own
+      const sourceToken = app.gitSourceId && this.gitSources ? await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl) : null;
+      const token = pickGitToken({ appToken: app.gitTokenEnc ? this.crypto.decrypt(app.gitTokenEnc) : null, sourceToken, hasSource: !!app.gitSourceId });
       const sshKey = app.gitSshKeyEnc ? this.crypto.decrypt(app.gitSshKeyEnc) : null;
       const script = buildGitCheckScript({ url: app.gitUrl, branch: app.gitBranch || "main", sha: fitApp.pinSha, token, sshKey });
       const r = await this.agentWs.sendCommand(host.id, script, "deploy", MOVE_TIMEOUTS.probe);
@@ -467,8 +554,31 @@ export class MovePreflightService {
   }
 }
 
-/** The registry host an image reference names (`registry-1.docker.io` for a Docker Hub reference). */
-export function registryHostOf(ref: string): string {
-  const first = ref.split("/")[0];
-  return ref.includes("/") && (first.includes(".") || first.includes(":") || first === "localhost") ? first.split(":")[0] : "registry-1.docker.io";
+/** What only this app asks of a host beyond the shared base read. */
+type ExtraProbe = Pick<FitProbeInput, "runningContainer" | "imageRefs" | "registryRefs" | "netHosts">;
+
+interface FitRead {
+  probe: { source: FitProbe | null; target: FitProbe | null };
+  failed: { source: boolean; target: boolean };
+  git: GitFit;
+}
+
+/** Everything the agents said for one app and one pair of servers (the part of a preflight that costs round trips). */
+interface HostReads {
+  sourceProbe: MoveProbe | null;
+  targetProbe: MoveProbe | null;
+  probeFailed: { source: boolean; target: boolean };
+  link: { ok: boolean; mbps: number | null; hint?: string } | null;
+  fit: FitRead | null;
+}
+
+/** A live re-check reads a hard prerequisite up to this many times before it may end the move. */
+const LIVE_ATTEMPTS = 3;
+
+/** Failures that say "the read did not work" rather than "the host is not fit": worth another look in a live re-check. */
+function isTransientBlocker(b: { code: string; details?: Record<string, unknown> }): boolean {
+  if (b.code === "fit_probe_failed" || b.code === "probe_failed" || b.code === "link_probe_failed") return true;
+  if (b.code === "target_unreachable") return b.details?.target === "hub";
+  if (b.code === "docker_too_old") return b.details?.version === "unknown";
+  return false;
 }
