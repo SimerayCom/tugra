@@ -140,7 +140,7 @@ import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { publicManifest, toManifest, validateConfigMountServiceName, validateConfigMountTarget, validateInstallFields, type FormField, type PublicManifest } from "../templates/template-manifest";
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { assertSafeCompose, assertSafeEnvFiles } from "../deploy/compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles } from "../deploy/compose-safety";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
 import {
@@ -4770,7 +4770,11 @@ export class ApplicationsService {
     if (!gitCompose && !app.composeFile) throw new BadRequestException("this app has no compose file to preview");
     // The preview renders a stored compose on the host: refuse a host-reaching env_file (a compose stored before the
     // create-time gate existed would otherwise read it through the renderer).
-    if (!gitCompose) assertSafeEnvFiles(app.composeFile as string);
+    // Same for a key Compose would act on while rendering (`include` reads other host files): fail closed with a 400.
+    if (!gitCompose) {
+      assertAllowedComposeKeys(app.composeFile as string);
+      assertSafeEnvFiles(app.composeFile as string);
+    }
     if (this.composePreviewBusy.has(id)) throw new ConflictException("a compose preview is already running for this app");
     this.composePreviewBusy.add(id);
     try {

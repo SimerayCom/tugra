@@ -6,7 +6,9 @@ import type { AppSpec } from "./deploy-script";
 
 // every member states its own restart policy, so no default-restart override is layered into these byte-exact scripts
 const YAML = "services:\n  web:\n    image: nginx\n    restart: always\n  api:\n    image: app:1\n    restart: always\n  worker:\n    build: ./w\n    image: w:1\n    restart: always\n";
-const base: AppSpec = { id: "abc", source: "COMPOSE", composeFile: YAML, env: {}, hostPort: null, containerPort: null };
+// A STORED (pasted) compose never carries `build:` (the write gates and the deploy key gate refuse it); only a git stack does.
+const YAML_STORED = YAML.replace("    build: ./w\n", "");
+const base: AppSpec = { id: "abc", source: "COMPOSE", composeFile: YAML_STORED, env: {}, hostPort: null, containerPort: null };
 const hooked: AppSpec = { ...base, composeHookService: "api", preDeployCommand: "npm run migrate", postDeployCommand: "npm run warm" };
 
 const gitBase: AppSpec = {
@@ -120,12 +122,9 @@ describe("pasted compose up script with hooks", () => {
     expect(s2).toContain(`sh -c 'x'\\''y' &&`);
   });
 
-  it("build-prepared services run `compose build [--no-cache]` instead of pull", () => {
-    const w = { ...hooked, composeHookService: "worker" };
-    const a = buildComposeUpScript(w);
-    expect(a).toContain(`docker compose --progress plain -p tugra_abc -f ${FILE} build 'worker'`);
-    expect(a).not.toContain("pull --quiet");
-    expect(buildComposeUpScript(w, true)).toContain(`${FILE} build --no-cache 'worker'`);
+  it("a stored compose with build: is refused by the deploy key gate (build is a git-stack-only feature)", () => {
+    const w = { ...hooked, composeHookService: "worker", composeFile: YAML };
+    expect(() => buildComposeUpScript(w)).toThrow(/disallowed directive: build/);
   });
 
   it("every compose call in the hook steps carries the same prefix, override file and env-file as up (multiline variable)", () => {

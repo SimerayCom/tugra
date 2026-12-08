@@ -8949,6 +8949,18 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it("a stored compose with a key the gate now rejects (include, use_api_socket, unknown) is a 400 and never reaches the renderer", async () => {
+      const send = jest.fn();
+      for (const composeFile of [
+        "include:\n  - /etc/other.yaml\nservices:\n  web:\n    image: nginx\n",
+        "services:\n  web:\n    image: nginx\n    use_api_socket: true\n",
+        "services:\n  web:\n    image: nginx\n    future_key: 1\n",
+      ]) {
+        await expect(mk({ composeFile }, send).previewCompose("u1", "app1")).rejects.toThrow(/disallowed directive/);
+      }
+      expect(send).not.toHaveBeenCalled();
+    });
+
     it("a non-writer is refused (apps:config)", async () => {
       const deny = { requirePermission: jest.fn().mockRejectedValue(new ForbiddenException()) } as unknown as TeamAccessService;
       const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...app, source: "COMPOSE", composeFile: YAML }) } } as unknown as PrismaService;

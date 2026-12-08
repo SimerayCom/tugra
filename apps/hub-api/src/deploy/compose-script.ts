@@ -23,6 +23,7 @@ import {
   type TraefikLabelInput,
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
+import { assertAllowedComposeKeys } from "./compose-safety";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
@@ -352,6 +353,11 @@ function buildAdoptedComposeUpScript(a: ComposeAdopt, noCache: boolean): string 
 export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const adopted = adoptedCompose(app);
   if (adopted) return buildAdoptedComposeUpScript(adopted, noCache);
+  // Key-level gate on EVERY stored compose that is about to run (deploy, redeploy and rollback all end up here), not only
+  // at create / edit time: a compose stored before a key was banned (`use_api_socket`, `provider`, `include`, ...) fails
+  // this deploy with a clear 400 instead of running. A pre-swap failure: the running stack is left alone. Value checks
+  // (privileged, binds...) stay at write time because curated templates legitimately use them.
+  assertAllowedComposeKeys(app.composeFile ?? "");
   const dir = composeDir(app);
   const file = composeFilePath(app);
   const proj = composeProject(app);

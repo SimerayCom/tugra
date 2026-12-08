@@ -1,4 +1,5 @@
-import { assertSafeCompose, assertSafeEnvFiles, isUnderRoot } from "./compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, isUnderRoot } from "./compose-safety";
+import { buildComposeUpScript } from "./compose-script";
 
 const wrap = (svcBody: string) => `services:\n  app:\n    image: nginx\n${svcBody}\n`;
 
@@ -85,7 +86,7 @@ describe("assertSafeCompose", () => {
       wrap("    cap_add:\n      - PERFMON"),
       wrap("    cap_add:\n      - SYSLOG"),
       // YAML anchor/alias — parsing resolves the alias, so the danger is caught post-parse
-      "x: &danger [SYS_ADMIN]\nservices:\n  app:\n    image: alpine\n    cap_add: *danger\n",
+      "x-danger: &danger [SYS_ADMIN]\nservices:\n  app:\n    image: alpine\n    cap_add: *danger\n",
     ]) {
       expect(() => assertSafeCompose(bad)).toThrow(/cap_add/);
     }
@@ -372,5 +373,140 @@ describe("bundled templates vs the reserved-label / Tugra-network rules", () => 
       }
     }
     expect(tripped).toEqual([]);
+  });
+});
+
+describe("service-key ALLOWLIST (new compose-spec keys cannot slip past a blocklist)", () => {
+  it("rejects use_api_socket in every truthy spelling (Compose >= 2.35 mounts the Docker API socket)", () => {
+    for (const val of ["true", "yes", "1", "on", "y", "YES", '"true"', "${API_SOCKET:-true}"]) {
+      expect(() => assertSafeCompose(wrap(`    use_api_socket: ${val}`))).toThrow(/use_api_socket/);
+    }
+    // flow style and a merged-in anchor are caught post-parse too
+    expect(() => assertSafeCompose("services:\n  app: {image: x, use_api_socket: true}\n")).toThrow(/use_api_socket/);
+    expect(() => assertSafeCompose("x-base: &b\n  use_api_socket: true\nservices:\n  app:\n    <<: *b\n    image: x\n")).toThrow(/use_api_socket/);
+    // an unambiguous false is inert
+    for (const val of ["false", "no", "off", "0"]) {
+      expect(() => assertSafeCompose(wrap(`    use_api_socket: ${val}`))).not.toThrow();
+    }
+  });
+
+  it("rejects a service `provider` (runs an external plugin on the host)", () => {
+    expect(() => assertSafeCompose(wrap("    provider:\n      type: awesomecloud\n      options:\n        type: mysql"))).toThrow(/provider/);
+    expect(() => assertSafeCompose("services:\n  db:\n    provider: {type: x}\n")).toThrow(/provider/);
+  });
+
+  it("rejects top-level `include` (other compose files that never pass this gate) and `models`", () => {
+    expect(() => assertSafeCompose("include:\n  - /etc/other/compose.yaml\nservices:\n  app:\n    image: x\n")).toThrow(/include/);
+    expect(() => assertSafeCompose("include:\n  - path: ./a.yml\n    env_file: /etc/shadow\nservices:\n  app:\n    image: x\n")).toThrow(/include/);
+    expect(() => assertSafeCompose("models:\n  llm:\n    model: ai/smollm2\nservices:\n  app:\n    image: x\n")).toThrow(/models/);
+    expect(() => assertSafeCompose(wrap("    models:\n      - llm"))).toThrow(/models/);
+  });
+
+  it("rejects an unknown top-level key and an unknown service key, naming the key", () => {
+    expect(() => assertSafeCompose("brand_new_top: 1\nservices:\n  app:\n    image: x\n")).toThrow(/unknown top-level key "brand_new_top"/);
+    expect(() => assertSafeCompose(wrap("    some_future_key: whatever"))).toThrow(/unknown service key "some_future_key"/);
+    expect(() => assertSafeCompose(wrap("    Privileged: true"))).toThrow(/unknown service key "Privileged"/);
+    expect(() => assertSafeCompose(wrap("    volume_driver: x"))).toThrow(/unknown service key/);
+    expect(() => assertSafeCompose(wrap("    credential_spec:\n      file: x.json"))).toThrow(/credential_spec/);
+  });
+
+  it("applies the same key gate to a rendered git stack (use_api_socket, provider, include, unknown)", () => {
+    const root = "/etc/tugra/compose-git/app1/src";
+    const git = (c: string) => () => assertSafeCompose(c, { gitCloneRoot: root });
+    expect(git(wrap("    use_api_socket: true"))).toThrow(/use_api_socket/);
+    expect(git(wrap("    provider:\n      type: x"))).toThrow(/provider/);
+    expect(git("include:\n  - x.yml\nservices:\n  app:\n    image: x\n")).toThrow(/include/);
+    expect(git(wrap("    future_key: 1"))).toThrow(/unknown service key/);
+    expect(git("name: p\nservices:\n  app:\n    image: x\n")).not.toThrow();
+  });
+
+  it("lifecycle hooks (post_start / pre_stop): rejects privileged and root, allows an ordinary hook", () => {
+    const hook = (key: string, body: string) => wrap(`    ${key}:\n      - command: ./warm.sh\n${body}`);
+    for (const key of ["post_start", "pre_stop"]) {
+      for (const p of ["true", "yes", "1"]) {
+        expect(() => assertSafeCompose(hook(key, `        privileged: ${p}`))).toThrow(/hook with privileged/);
+      }
+      for (const u of ["root", "0", '"0:0"', "root:root", "ROOT"]) {
+        expect(() => assertSafeCompose(hook(key, `        user: ${u}`))).toThrow(/hook running as root/);
+      }
+      expect(() => assertSafeCompose(hook(key, '        user: "${HOOK_USER}"'))).toThrow(/interpolation/);
+      expect(() => assertSafeCompose(hook(key, "        mystery: 1"))).toThrow(/hook key "mystery"/);
+      // an ordinary hook (no privilege, not root) is fine
+      expect(() => assertSafeCompose(hook(key, "        user: app\n        working_dir: /srv\n        environment:\n          A: b"))).not.toThrow();
+      expect(() => assertSafeCompose(hook(key, "        privileged: false"))).not.toThrow();
+    }
+    expect(() => assertSafeCompose(wrap("    post_start: ./not-a-list.sh"))).toThrow(/post_start/);
+  });
+
+  it("accepts the common legitimate keys", () => {
+    for (const body of [
+      '    healthcheck:\n      test: ["CMD", "curl", "-f", "http://localhost"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 10s',
+      "    deploy:\n      replicas: 2\n      resources:\n        limits:\n          cpus: '0.5'\n          memory: 256M\n        reservations:\n          memory: 128M\n      restart_policy:\n        condition: on-failure",
+      "    logging:\n      driver: json-file\n      options:\n        max-size: 10m\n        max-file: '3'",
+      "    ulimits:\n      nofile:\n        soft: 20000\n        hard: 40000\n      nproc: 65535",
+      "    tmpfs:\n      - /run\n      - /tmp:size=64m",
+      "    labels:\n      app.team: web\n      com.example.tier: backend",
+      "    depends_on:\n      db:\n        condition: service_healthy\n        restart: true\n      cache:\n        condition: service_started",
+      "    profiles:\n      - debug",
+      "    init: true",
+      "    stop_grace_period: 1m30s\n    stop_signal: SIGINT",
+      "    read_only: true\n    user: '1000:1000'\n    working_dir: /srv\n    entrypoint: ['/bin/sh']\n    command: ['-c', 'sleep 1']",
+      "    sysctls:\n      net.core.somaxconn: 1024\n    shm_size: 256m\n    pids_limit: 200\n    mem_limit: 512m\n    cpus: 1.5",
+      "    gpus: all\n    runtime: nvidia\n    pull_policy: always\n    platform: linux/amd64",
+      "    x-custom: anything\n    annotations:\n      a: b\n    attach: false",
+      "    post_start:\n      - command: ./warm.sh\n    pre_stop:\n      - command: ./drain.sh\n        user: app",
+      "    develop:\n      watch:\n        - action: sync\n          path: ./src\n          target: /app/src",
+      "    extra_hosts:\n      - 'somehost:10.0.0.5'\n    dns:\n      - 1.1.1.1\n    hostname: web\n    expose:\n      - '3000'",
+    ]) {
+      expect(() => assertSafeCompose(wrap(body))).not.toThrow();
+    }
+    // top level: version, name, networks, volumes, x-* extension fields
+    expect(() =>
+      assertSafeCompose("version: '3.8'\nname: demo\nx-common: &c\n  restart: always\nservices:\n  app:\n    <<: *c\n    image: x\nnetworks:\n  n: {}\nvolumes:\n  v: {}\n"),
+    ).not.toThrow();
+  });
+
+  it("develop.watch cannot exec or read a sensitive host path", () => {
+    expect(() => assertSafeCompose(wrap("    develop:\n      watch:\n        - action: sync+exec\n          path: ./a\n          target: /a\n          exec:\n            command: id"))).toThrow(/develop\.watch exec/);
+    expect(() => assertSafeCompose(wrap("    develop:\n      watch:\n        - action: sync\n          path: /etc\n          target: /a"))).toThrow(/develop\.watch path/);
+  });
+
+  it("rejects attaching to the host network through a top-level network (same as network_mode: host)", () => {
+    expect(() => assertSafeCompose("services:\n  app:\n    image: x\n    networks: [h]\nnetworks:\n  h:\n    external: true\n    name: host\n")).toThrow(/host network/);
+    expect(() => assertSafeCompose("services:\n  app:\n    image: x\n    networks: [host]\nnetworks:\n  host:\n    external: true\n")).toThrow(/host network/);
+    expect(() => assertSafeCompose("services:\n  app:\n    image: x\nnetworks:\n  h:\n    name: HOST\n", { gitCloneRoot: "/etc/tugra/compose-git/a/src" })).toThrow(/host network/);
+  });
+
+  it("git mode: build keys are an allowlist; privileged / entitlements / local cache are refused", () => {
+    const root = "/etc/tugra/compose-git/app1/src";
+    const git = (b: string) => () => assertSafeCompose(`services:\n  app:\n    build:\n      context: ${root}\n${b}`, { gitCloneRoot: root });
+    expect(git("      privileged: true")).toThrow(/build\.privileged/);
+    expect(git("      entitlements:\n        - security.insecure")).toThrow(/build\.entitlements/);
+    expect(git("      cache_to:\n        - type=local,dest=/etc/tugra")).toThrow(/build\.cache_to of type local/);
+    expect(git("      cache_from:\n        - type=local,src=/etc")).toThrow(/build\.cache_from of type local/);
+    expect(git("      brand_new: 1")).toThrow(/unknown build key "brand_new"/);
+    expect(git("      args:\n        A: b\n      target: prod\n      dockerfile: Dockerfile\n      platforms: [linux/amd64]\n      cache_from:\n        - type=registry,ref=ghcr.io/o/r:cache\n      privileged: false")).not.toThrow();
+  });
+});
+
+describe("assertAllowedComposeKeys (the deploy-time key gate)", () => {
+  it("rejects the new escape keys but leaves VALUE checks to write time (a template may mount docker.sock / be privileged)", () => {
+    expect(() => assertAllowedComposeKeys(wrap("    use_api_socket: true"))).toThrow(/use_api_socket/);
+    expect(() => assertAllowedComposeKeys(wrap("    provider:\n      type: x"))).toThrow(/provider/);
+    expect(() => assertAllowedComposeKeys("include:\n  - a.yml\nservices:\n  app:\n    image: x\n")).toThrow(/include/);
+    expect(() => assertAllowedComposeKeys(wrap("    future_key: 1"))).toThrow(/unknown service key/);
+    expect(() => assertAllowedComposeKeys(wrap("    privileged: true\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock"))).not.toThrow();
+  });
+
+  it("fails closed on YAML it cannot read", () => {
+    expect(() => assertAllowedComposeKeys("services: [")).toThrow(/not valid YAML/);
+    expect(() => assertAllowedComposeKeys("- a\n- b\n")).toThrow(/compose mapping/);
+  });
+
+  it("buildComposeUpScript refuses a STORED compose that now carries a rejected key (existing apps fail the next deploy, closed)", () => {
+    const app = (composeFile: string) => ({ id: "abc", source: "COMPOSE" as const, composeFile, env: {}, hostPort: null, containerPort: null });
+    expect(() => buildComposeUpScript(app(wrap("    use_api_socket: true")))).toThrow(/disallowed directive: use_api_socket/);
+    expect(() => buildComposeUpScript(app("include:\n  - x.yml\nservices:\n  app:\n    image: x\n"))).toThrow(/disallowed directive: include/);
+    expect(() => buildComposeUpScript(app(wrap("    restart: always")))).not.toThrow();
   });
 });
