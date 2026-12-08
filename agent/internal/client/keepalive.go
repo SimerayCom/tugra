@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -222,4 +224,39 @@ func (t touchReader) Read(p []byte) (int, error) {
 		t.touch()
 	}
 	return n, err
+}
+
+// progressConn reports every inbound byte to touch. Liveness is judged on the raw connection, below the WebSocket frame
+// reader: one large frame trickling in over a slow link keeps the path demonstrably alive even though the frame (and the
+// pong queued behind it) completes later than the idle window.
+type progressConn struct {
+	net.Conn
+	touch func()
+}
+
+func (p progressConn) Read(b []byte) (int, error) {
+	n, err := p.Conn.Read(b)
+	if n > 0 {
+		p.touch()
+	}
+	return n, err
+}
+
+// trackInbound makes every connection the client dials report its inbound bytes to touch.
+func trackInbound(hc *http.Client, touch func()) {
+	tr, ok := hc.Transport.(*http.Transport)
+	if !ok {
+		return
+	}
+	dial := tr.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return progressConn{Conn: c, touch: touch}, nil
+	}
 }

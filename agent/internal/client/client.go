@@ -103,9 +103,11 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	if err != nil {
 		return err
 	}
-	// Anything the hub sends (a message, its keepalive ping, a pong to ours) proves the path works; see keepalive.go.
+	// Anything the hub sends (a message, its keepalive ping, a pong to ours, any byte of a frame still arriving) proves the
+	// path works; see keepalive.go.
 	ka := keepalive
 	live := newLiveness()
+	trackInbound(httpc, live.touch)
 	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
 	conn, _, err := websocket.Dial(dialCtx, cfg.HubURL, &websocket.DialOptions{
 		HTTPClient:     httpc,

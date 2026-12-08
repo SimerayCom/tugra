@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,10 +35,11 @@ func shrinkKeepalive(t *testing.T) keepaliveSettings {
 type hubMode int
 
 const (
-	hubHealthy hubMode = iota // keeps reading (the library answers pings/pongs while a read is in progress), says nothing
-	hubSilent                 // authenticates, then never reads or writes again while holding TCP open: a half-open connection
-	hubDeaf                   // never reads, but keeps sending (so the agent sees a live hub) — its sends can only back up
-	hubTerm                   // healthy hub that opens a terminal session and floods its stdin; pings the agent, counting pongs
+	hubHealthy  hubMode = iota // keeps reading (the library answers pings/pongs while a read is in progress), says nothing
+	hubSilent                  // authenticates, then never reads or writes again while holding TCP open: a half-open connection
+	hubDeaf                    // never reads, but keeps sending (so the agent sees a live hub) — its sends can only back up
+	hubBigFrame                // healthy hub that sends one very large message right after auth
+	hubTerm                    // healthy hub that opens a terminal session and floods its stdin; pings the agent, counting pongs
 )
 
 type liveHub struct {
@@ -88,6 +91,14 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 					if wsjson.Write(ctx, c, map[string]any{"type": "noop"}) != nil {
 						return
 					}
+				}
+			}
+		case hubBigFrame:
+			_ = wsjson.Write(ctx, c, map[string]any{"type": "noop", "pad": strings.Repeat("p", 120<<10)})
+			for {
+				var m map[string]any
+				if err := wsjson.Read(ctx, c, &m); err != nil {
+					return
 				}
 			}
 		case hubHealthy:
@@ -475,4 +486,61 @@ func TestSlowButProgressingLargeWriteKeepsTheConnection(t *testing.T) {
 // newTestSender builds a sender the way a session does.
 func newTestSender(ctx context.Context, conn *websocket.Conn, ka keepaliveSettings) *sender {
 	return newSender(ctx, conn, ka, nil)
+}
+
+// throttleProxy relays TCP to target but delivers the target's bytes to the client slowly (2 KB per 40 ms, ~50 KB/s).
+func throttleProxy(t *testing.T, target string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				b, err := net.Dial("tcp", target)
+				if err != nil {
+					return
+				}
+				defer b.Close()
+				go func() { _, _ = io.Copy(b, c); b.Close() }()
+				buf := make([]byte, 2<<10)
+				for {
+					n, err := b.Read(buf)
+					if n > 0 {
+						if _, werr := c.Write(buf[:n]); werr != nil {
+							return
+						}
+						time.Sleep(40 * time.Millisecond)
+					}
+					if err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+// One large frame trickling in over a slow link is a hub that IS talking: bytes keep arriving, so the watchdog must not
+// call it silent just because the frame (and the pong queued behind it) takes longer than the idle window to complete.
+func TestSlowInboundFrameIsNotSilence(t *testing.T) {
+	ka := shrinkKeepalive(t)
+	k := newHubKeys(t)
+	hub := newLiveHub(t, k, hubBigFrame)
+	proxy := throttleProxy(t, strings.TrimSuffix(strings.TrimPrefix(hub.url, "ws://"), "/agent"))
+	ready, done, _ := startSession(t, "ws://"+proxy+"/agent", k)
+	waitReady(t, ready)
+	select {
+	case r := <-done:
+		t.Fatalf("the session ended %v in while a large frame was still arriving: %v", r.after, r.err)
+	case <-time.After(3 * ka.idleTimeout): // the 120 KB frame needs ~2.4 s at 50 KB/s, longer than the 1.5 s idle window
+	}
 }
