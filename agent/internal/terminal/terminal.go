@@ -71,7 +71,8 @@ type Session struct {
 	// its numeric ID is then free to be reused by an unrelated group.
 	sigMu    sync.Mutex
 	reaped   bool
-	waited   atomic.Bool // set the moment cmd.Wait has returned (tests assert no signal follows it)
+	kill     func(s *Session, pgid int) // how the group is signalled; copied from killGroup at Start so a test can swap it safely
+	waited   atomic.Bool                // set the moment cmd.Wait has returned (tests assert no signal follows it)
 	exitCode int
 	helper   string // host-shell helper container to remove on Close ("" = none)
 }
@@ -114,7 +115,7 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 		return nil, fmt.Errorf("terminal: cannot make the PTY cancellable: %w", err)
 	}
 
-	s := &Session{ptmx: cancellable, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{}), outputDone: make(chan struct{})}
+	s := &Session{kill: killGroup, ptmx: cancellable, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{}), outputDone: make(chan struct{})}
 	go s.inputLoop()
 	go func() {
 		defer close(s.outputDone)
@@ -242,7 +243,7 @@ func (s *Session) signalGroup() {
 		return
 	}
 	if p := s.cmd.Process; p != nil && p.Pid > 0 {
-		killGroup(s, p.Pid)
+		s.kill(s, p.Pid)
 	}
 }
 
