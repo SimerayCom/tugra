@@ -128,4 +128,31 @@ describe("DnsLookupService cutover lookups", () => {
     (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["127.0.0.1", "169.254.169.254"] : []));
     await expect(svc.resolveAuthoritative("a.example.com", "A")).resolves.toEqual({ addresses: [], ttl: null, ns: ["ns1.cf.net"] });
   });
+
+  it("r2: an authoritative answer that failed is not dropped from the aggregation: one silent nameserver makes the whole answer unknown", async () => {
+    (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.cf.net", "ns2.cf.net"]);
+    (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["173.245.58.1"] : name === "ns2.cf.net" ? ["173.245.59.2"] : []));
+    (mockDns.Resolver as unknown as jest.Mock).mockImplementation(() => {
+      const inst = { servers: [] as string[], setServers(s: string[]) { this.servers = s; }, resolve4: jest.fn(), resolve6: jest.fn() };
+      inst.resolve4.mockImplementation(async () => {
+        if (inst.servers[0] === "173.245.59.2") throw errno("ETIMEOUT");
+        return ["203.0.113.7"];
+      });
+      inst.resolve6.mockImplementation(async () => []);
+      return inst;
+    });
+    expect((await svc.observe("a.example.com", "A")).authoritative).toMatchObject({ ok: false });
+  });
+
+  it("r2: delegation is the nearest ancestor with an NS set in public DNS, unknown (not 'none') when a resolver fails", async () => {
+    (mockDns.resolveNs as jest.Mock).mockImplementation(async (name: string) => {
+      if (name === "example.com") return ["NS1.cf.net.", "ns2.cf.net"];
+      throw errno("ENODATA");
+    });
+    await expect(svc.delegation("deep.app.example.com")).resolves.toEqual({ ok: true, apex: "example.com", ns: ["ns1.cf.net", "ns2.cf.net"] });
+    (mockDns.resolveNs as jest.Mock).mockRejectedValue(errno("ETIMEOUT"));
+    await expect(svc.delegation("a.example.com")).resolves.toEqual({ ok: false });
+    (mockDns.resolveNs as jest.Mock).mockRejectedValue(errno("ENODATA"));
+    await expect(svc.delegation("a.example.com")).resolves.toEqual({ ok: false });
+  });
 });

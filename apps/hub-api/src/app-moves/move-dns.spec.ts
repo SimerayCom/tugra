@@ -1,20 +1,26 @@
-import type { MoveDnsLedger } from "@tugra/shared";
+import type { MoveDnsLedger, MoveDnsSnapRecord } from "@tugra/shared";
 import { locateZone, readProviderRecords, repointDomains, restoreDomains, type RepointInput } from "./move-dns";
+import { snapOf } from "./move-domain-plan";
 import { FakeDnsProvider } from "./testing/fake-dns-provider";
 
 const FROM = { v4: ["1.2.3.4"], v6: [] as string[], v6Known: false };
 const TO = { v4: ["5.6.7.8"], v6: [] as string[], v6Known: false };
 
-function make(rows: Array<{ hostname: string; dnsCredentialId: string | null; zoneId: string | null }> = []) {
+function make(rows: Array<{ hostname: string; dnsCredentialId: string | null; zoneId: string | null; recordIds?: unknown }> = []) {
   const p = new FakeDnsProvider();
-  const deps = { db: { domain: { findMany: jest.fn().mockResolvedValue(rows) } }, dns: p.api() };
+  const deps = { db: { domain: { findMany: jest.fn().mockResolvedValue(rows) } }, dns: p.api(), lookup: p.lookup() };
   const ledgers: Array<[string, MoveDnsLedger]> = [];
+  /** the provider's records as they are NOW, per name: the snapshot the move took when it started */
+  const snaps = (): Map<string, MoveDnsSnapRecord[]> => {
+    const all = p.zones.flatMap((z) => p.zone(z.id));
+    return new Map([...new Set(all.map((r) => r.name))].map((n) => [n, snapOf(all.filter((r) => r.name === n))]));
+  };
   const input = (over: Partial<RepointInput> = {}): RepointInput => ({
-    appId: "app1", teamId: "t1", actorUserId: "u1", hosts: ["app.example.com"], from: FROM, to: TO, requested: true,
+    appId: "app1", teamId: "t1", actorUserId: "u1", hosts: ["app.example.com"], from: FROM, to: TO, requested: true, snapshots: snaps(),
     onLedger: async (h, l) => void ledgers.push([h, JSON.parse(JSON.stringify(l))]),
     ...over,
   });
-  return { p, deps, input, ledgers };
+  return { p, deps, input, ledgers, snaps };
 }
 
 describe("repointDomains: the happy path (row 65)", () => {
@@ -182,7 +188,7 @@ describe("item 2: the zone a name is changed in", () => {
     t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "child" }, "zone-child");
     t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "parent" }, "zone-example.com");
     const find = jest.spyOn(t.deps.dns, "findZoneFor");
-    const [r] = await repointDomains(t.deps, t.input());
+    const [r] = await repointDomains(t.deps, t.input({ snapshots: new Map([["app.example.com", snapOf(t.p.zone("zone-child"))]]) }));
     expect(r.outcome).toBe("repointed");
     expect(find).not.toHaveBeenCalled();
     expect(t.p.zone("zone-child")[0].content).toBe("5.6.7.8");
@@ -195,7 +201,7 @@ describe("item 2: the zone a name is changed in", () => {
     t.p.zones = [{ name: "example.com", id: "zone-example.com", status: "active", cred: "credA" }, { name: "app.example.com", id: "zone-child", status: "active", cred: "credB" }];
     t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "child" }, "zone-child");
     t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "parent" }, "zone-example.com");
-    await repointDomains(t.deps, t.input());
+    await repointDomains(t.deps, t.input({ snapshots: new Map([["app.example.com", snapOf(t.p.zone("zone-child"))]]) }));
     expect(t.p.writes.map((w) => w.id)).toEqual(["child"]);
   });
 
@@ -248,7 +254,7 @@ describe("item 2: the zone a name is changed in", () => {
 
   it("locateZone picks nothing when no credential exists", async () => {
     const t = make();
-    expect(await locateZone(t.deps.dns, input, [], undefined, "a.example.com")).toEqual({ problem: "no_provider" });
+    expect(await locateZone(t.deps.dns, t.deps.lookup, input, [], undefined, "a.example.com")).toEqual({ problem: "no_provider" });
   });
 });
 
@@ -277,7 +283,7 @@ describe("item 3: the ledger is stored before the first write and drives crash r
   it("a crash after the provider accepted the write: the stored ledger is finished by record id, not planned again", async () => {
     const t = make();
     t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 }); // the write landed, the answer was lost
-    const stored: MoveDnsLedger = { credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "app.example.com", recordId: "a1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, written: false }] };
+    const stored: MoveDnsLedger = { credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "app.example.com", recordId: "a1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, intent: true, written: false }] };
     const [r] = await repointDomains(t.deps, t.input({ ledgers: new Map([["app.example.com", stored]]) }));
     expect(r.outcome).toBe("repointed");
     expect(t.p.writes).toHaveLength(0); // nothing was written twice
@@ -290,9 +296,10 @@ describe("item 3: the ledger is stored before the first write and drives crash r
     t.p.add({ type: "A", name: "b.example.com", content: "7.7.7.7", id: "w2", ttl: 120 }); // someone changed it after the move
     t.p.add({ type: "A", name: "c.example.com", content: "5.6.7.8", id: "foreign" }); // switched independently: no ledger
     const step = (name: string, id: string): MoveDnsLedger["steps"][number] => ({ type: "A", name, recordId: id, old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, written: true });
+    const after = (id: string): MoveDnsSnapRecord[] => [{ type: "A", recordId: id, content: "5.6.7.8", ttl: 120, proxied: false }];
     const ledgers = new Map<string, MoveDnsLedger>([
-      ["a.example.com", { credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps: [step("a.example.com", "w1")] }],
-      ["b.example.com", { credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps: [step("b.example.com", "w2")] }],
+      ["a.example.com", { credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps: [step("a.example.com", "w1")], after: after("w1") }],
+      ["b.example.com", { credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps: [step("b.example.com", "w2")], after: after("w2") }],
     ]);
     const r = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers });
     expect(r.map((x) => `${x.hostname}:${x.outcome}`)).toEqual(["a.example.com:repointed_back", "b.example.com:review"]);
@@ -317,5 +324,229 @@ describe("readProviderRecords", () => {
     t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4" });
     expect(await readProviderRecords(t.deps, { appId: "a", teamId: "t1", actorUserId: "u" }, "app.example.com")).toHaveLength(1);
     expect(await readProviderRecords(t.deps, { appId: "a", teamId: "t1", actorUserId: "u" }, "x.other.org")).toBeNull();
+  });
+});
+
+describe("r2: ownership is evidence, not an address", () => {
+  const owned = (t: ReturnType<typeof make>) => t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "a1", ttl: 120 });
+
+  it("a record that merely holds the old server's address, with no evidence it belongs to this app, is not written", async () => {
+    const t = make();
+    owned(t);
+    const [r] = await repointDomains(t.deps, t.input({ snapshots: undefined }));
+    expect(r).toMatchObject({ outcome: "review", reason: "unverified" });
+    expect(t.p.writes).toHaveLength(0);
+  });
+
+  it("the snapshot taken when the move started is the evidence: the same RRset, unchanged, is written", async () => {
+    const t = make();
+    owned(t);
+    expect((await repointDomains(t.deps, t.input()))[0].outcome).toBe("repointed");
+  });
+
+  it("a record added, removed or changed since the snapshot is drift: nothing is written", async () => {
+    const t = make();
+    owned(t);
+    const input = t.input();
+    t.p.records.find((r) => r.id === "a1")!.proxied = true; // the proxy was switched on after the move started
+    expect((await repointDomains(t.deps, input))[0]).toMatchObject({ outcome: "review", reason: "changed_meanwhile" });
+    expect(t.p.writes).toHaveLength(0);
+  });
+
+  it("a snapshot that already holds the planned address is not evidence of anything either: the RRset must match it", async () => {
+    const t = make();
+    owned(t);
+    const input = t.input();
+    t.p.records.find((r) => r.id === "a1")!.ttl = 60;
+    expect((await repointDomains(t.deps, input))[0]).toMatchObject({ reason: "changed_meanwhile" });
+  });
+
+  it("when the app's Domain row lists the record ids it owns, only those may be written", async () => {
+    const mine = make([{ hostname: "app.example.com", dnsCredentialId: null, zoneId: null, recordIds: [{ type: "A", name: "app.example.com", recordId: "someone-elses" }] }]);
+    owned(mine);
+    expect((await repointDomains(mine.deps, mine.input()))[0]).toMatchObject({ outcome: "review", reason: "unverified" });
+    expect(mine.p.writes).toHaveLength(0);
+    const ok = make([{ hostname: "app.example.com", dnsCredentialId: null, zoneId: null, recordIds: [{ type: "A", name: "app.example.com", recordId: "a1", created: true }] }]);
+    owned(ok);
+    expect((await repointDomains(ok.deps, ok.input()))[0].outcome).toBe("repointed");
+  });
+
+  it("an AAAA is deleted only when its own record id is owned; otherwise the whole name is reviewed", async () => {
+    const mk = (recordIds: string[]) => {
+      const t = make([{ hostname: "app.example.com", dnsCredentialId: null, zoneId: null, recordIds: recordIds.map((id) => ({ type: "A", name: "app.example.com", recordId: id })) }]);
+      t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "a1" });
+      t.p.add({ type: "AAAA", name: "app.example.com", content: "2001:db8::1", id: "g1" });
+      return t;
+    };
+    const from = { ...FROM, v6: ["2001:db8::1"] };
+    const to = { ...TO, v6Known: true };
+    const notOwned = mk(["a1"]);
+    expect((await repointDomains(notOwned.deps, notOwned.input({ from, to })))[0]).toMatchObject({ outcome: "review", reason: "unverified" });
+    expect(notOwned.p.records.some((r) => r.id === "g1")).toBe(true);
+    const owns = mk(["a1", "g1"]);
+    expect((await repointDomains(owns.deps, owns.input({ from, to })))[0].outcome).toBe("repointed");
+    expect(owns.p.records.some((r) => r.id === "g1")).toBe(false);
+  });
+});
+
+describe("r2: the zone is the one public DNS delegates the name to", () => {
+  it("a provider zone assigned other nameservers than the ones public DNS lists is not the delegated zone", async () => {
+    const t = make();
+    t.p.zones = [{ name: "example.com", id: "zone-example.com", status: "active", cred: "*", ns: ["ns1.other.test", "ns2.other.test"] }];
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4" });
+    expect((await repointDomains(t.deps, t.input()))[0]).toMatchObject({ outcome: "review", reason: "zone_not_delegated" });
+    expect(t.p.writes).toHaveLength(0);
+  });
+
+  it("an active zone the registrar does not delegate to is not used, and a more specific provider zone that is not delegated does not shadow the parent", async () => {
+    const t = make();
+    t.p.zones = [
+      { name: "example.com", id: "zone-example.com", status: "active", cred: "*" },
+      { name: "app.example.com", id: "zone-child", status: "active", cred: "*", delegated: false },
+    ];
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "parent" });
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "stale" }, "zone-child");
+    const [r] = await repointDomains(t.deps, t.input({ snapshots: new Map([["app.example.com", snapOf(t.p.zone("zone-example.com").filter((x) => x.name === "app.example.com"))]]) }));
+    expect(r.outcome).toBe("repointed");
+    expect(t.p.writes.map((w) => w.id)).toEqual(["parent"]);
+  });
+
+  it("a name public DNS delegates to a zone the provider does not hold is no_zone, and an unreadable delegation is unreadable: nothing is written", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4" });
+    t.p.delegations["app.example.com"] = { apex: "elsewhere.org", ns: ["ns.elsewhere.test"] };
+    expect((await repointDomains(t.deps, t.input()))[0]).toMatchObject({ outcome: "manual", reason: "no_zone" });
+    const u = make();
+    u.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4" });
+    u.p.delegationFails = true;
+    expect((await repointDomains(u.deps, u.input()))[0]).toMatchObject({ outcome: "review", reason: "unreadable" });
+    expect(t.p.writes.length + u.p.writes.length).toBe(0);
+  });
+
+  it("a stored zone binding must still be the delegated one", async () => {
+    const t = make([{ hostname: "app.example.com", dnsCredentialId: "cred1", zoneId: "zone-example.com" }]);
+    t.p.zones = [{ name: "example.com", id: "zone-example.com", status: "active", cred: "*", ns: ["ns9.other.test"] }];
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4" });
+    expect((await repointDomains(t.deps, t.input()))[0]).toMatchObject({ outcome: "review", reason: "zone_not_delegated" });
+  });
+});
+
+describe("r2: only a write the move can attribute to itself is the move's", () => {
+  const step = (over: Partial<MoveDnsLedger["steps"][number]> = {}): MoveDnsLedger["steps"][number] => ({ type: "A", name: "app.example.com", recordId: "a1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, written: false, ...over });
+  const ledger = (steps: MoveDnsLedger["steps"], after?: MoveDnsSnapRecord[]): MoveDnsLedger => ({ credentialId: "cred1", zoneId: "zone-example.com", direction: "forward", steps, after: after ?? [{ type: "A", recordId: "a1", content: "5.6.7.8", ttl: 120, proxied: false }] });
+
+  it("an operator who makes the planned edit before the move's first write has NOT been written by the move: conflict, not 'written'", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "a1", ttl: 120 });
+    const edit = async () => void (t.p.records[0].content = "5.6.7.8"); // the operator does exactly what the plan says, after it was read and stored
+    const [r] = await repointDomains(t.deps, t.input({ onLedger: edit }));
+    expect(r).toMatchObject({ outcome: "review", reason: "changed_meanwhile" });
+    expect(t.p.writes).toHaveLength(0);
+    expect(r.ledger!.steps[0].written).toBe(false);
+    // and a rollback leaves the operator's record alone
+    const back = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", r.ledger!]]) });
+    expect(back).toEqual([]);
+    expect(t.p.records[0].content).toBe("5.6.7.8");
+  });
+
+  it("the intent is stored BEFORE the provider write", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "a1", ttl: 120 });
+    let last: MoveDnsLedger | undefined;
+    let intentAtWrite: boolean | undefined;
+    t.p.beforeWrite = () => void (intentAtWrite = last?.steps[0].intent);
+    const [r] = await repointDomains(t.deps, t.input({ onLedger: async (_h, l) => void (last = JSON.parse(JSON.stringify(l))) }));
+    expect(r.outcome).toBe("repointed");
+    expect(intentAtWrite).toBe(true);
+    expect(last!.steps[0]).toMatchObject({ intent: true, written: true });
+  });
+
+  it("a crash after the provider committed: the stored step has an intent, the record is at the new value, the resume adopts it (no second write)", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    const [r] = await repointDomains(t.deps, t.input({ ledgers: new Map([["app.example.com", ledger([step({ intent: true })])]]) }));
+    expect(r.outcome).toBe("repointed");
+    expect(t.p.writes).toHaveLength(0);
+    expect(r.ledger!.steps[0]).toMatchObject({ intent: true, written: true });
+  });
+
+  it("a crash before the provider was reached: the intent step is at the old value, the resume writes it", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "a1", ttl: 120 });
+    const [r] = await repointDomains(t.deps, t.input({ ledgers: new Map([["app.example.com", ledger([step({ intent: true })])]]) }));
+    expect(r.outcome).toBe("repointed");
+    expect(t.p.writes).toHaveLength(1);
+  });
+
+  it("a rollback recovers a provider-committed write whose `written` was lost: intent + record at the new value is restored", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    const l = ledger([step({ intent: true })]);
+    const back = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", l]]) });
+    expect(back[0].outcome).toBe("repointed_back");
+    expect(t.p.records[0].content).toBe("1.2.3.4");
+  });
+
+  it("a rollback of an intent that never reached the provider changes nothing", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "1.2.3.4", id: "a1", ttl: 120 });
+    const back = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", ledger([step({ intent: true })])]]) });
+    expect(back).toEqual([]);
+    expect(t.p.writes).toHaveLength(0);
+  });
+});
+
+describe("r2: a rollback verifies the whole RRset before it recreates or undoes anything", () => {
+  const del = (): MoveDnsLedger => ({
+    credentialId: "cred1",
+    zoneId: "zone-example.com",
+    direction: "forward",
+    steps: [
+      { type: "A", name: "app.example.com", recordId: "a1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, intent: true, written: true },
+      { type: "AAAA", name: "app.example.com", recordId: "g1", old: { content: "2001:db8::1", ttl: 120, proxied: false }, new: null, intent: true, written: true },
+    ],
+    after: [{ type: "A", recordId: "a1", content: "5.6.7.8", ttl: 120, proxied: false }],
+  });
+
+  it("the RRset is as the move left it: the deleted AAAA is recreated and the A is put back", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    const r = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", del()]]) });
+    expect(r[0].outcome).toBe("repointed_back");
+    expect(t.p.records.map((x) => `${x.type}:${x.content}`).sort()).toEqual(["A:1.2.3.4", "AAAA:2001:db8::1"]);
+  });
+
+  it("an operator installed a replacement AAAA after the move deleted the original: the old one is NOT recreated next to it, nothing is written, the owner is told", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    t.p.add({ type: "AAAA", name: "app.example.com", content: "2001:db8::77", id: "newg", ttl: 120 });
+    const r = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", del()]]) });
+    expect(r[0]).toMatchObject({ outcome: "review", reason: "changed_meanwhile" });
+    expect(t.p.writes).toHaveLength(0);
+    expect(t.p.records.map((x) => x.id).sort()).toEqual(["a1", "newg"]);
+  });
+
+  it("any other drift in the RRset (an extra A, a changed TTL) stops the restore too", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    t.p.add({ type: "A", name: "app.example.com", content: "8.8.4.4", id: "x" });
+    expect((await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", del()]]) }))[0].outcome).toBe("review");
+    const u = make();
+    u.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 300 });
+    expect((await restoreDomains({ dns: u.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", del()]]) }))[0].outcome).toBe("review");
+    expect(t.p.writes.length + u.p.writes.length).toBe(0);
+  });
+
+  it("a restore that was interrupted half-way resumes without recreating the AAAA twice", async () => {
+    const t = make();
+    t.p.add({ type: "A", name: "app.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    const l = del();
+    t.p.failWriteAt = 1; // the A is put back, the AAAA create fails
+    const first = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", l]]) });
+    expect(first[0].outcome).toBe("failed");
+    t.p.failWriteAt = null;
+    const second = await restoreDomains({ dns: t.deps.dns }, { actorUserId: "u1", ledgers: new Map([["app.example.com", l]]) });
+    expect(second[0].outcome).toBe("repointed_back");
+    expect(t.p.records.map((x) => `${x.type}:${x.content}`).sort()).toEqual(["A:1.2.3.4", "AAAA:2001:db8::1"]);
   });
 });

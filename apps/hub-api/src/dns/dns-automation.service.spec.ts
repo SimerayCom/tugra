@@ -358,9 +358,9 @@ describe("DnsAutomationService.verify", () => {
 
   it("findZoneFor reports the zone's own status, so a zone that is not active can be refused", async () => {
     const { svc, cf } = make({});
-    (cf as unknown as { getZoneStatus: jest.Mock }).getZoneStatus = jest.fn().mockResolvedValue("pending");
-    await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ zoneId: "z1", status: "pending" });
-    (cf as unknown as { getZoneStatus: jest.Mock }).getZoneStatus = jest.fn().mockRejectedValue(new Error("403"));
+    (cf as unknown as { getZoneInfo: jest.Mock }).getZoneInfo = jest.fn().mockResolvedValue({ name: "example.com", status: "pending", nameServers: ["ns1.cf.test"] });
+    await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ zoneId: "z1", status: "pending", nameServers: ["ns1.cf.test"] });
+    (cf as unknown as { getZoneInfo: jest.Mock }).getZoneInfo = jest.fn().mockRejectedValue(new Error("403"));
     await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ status: "unknown" });
   });
 });

@@ -1,4 +1,4 @@
-import { isCloudflareEdgeIp, type MoveCertReason, type MoveDnsLedgerStep, type MoveDnsReason, type MoveDnsRecord, type MoveDnsWhere, type MoveDomainBaseline, type MoveDomainCert, type MoveDomainReport, type MoveDomainsReport, type MoveDomainTemp } from "@tugra/shared";
+import { isCloudflareEdgeIp, type MoveCertReason, type MoveDnsLedgerStep, type MoveDnsReason, type MoveDnsSnapRecord, type MoveDnsRecord, type MoveDnsWhere, type MoveDomainBaseline, type MoveDomainCert, type MoveDomainReport, type MoveDomainsReport, type MoveDomainTemp } from "@tugra/shared";
 import type { ProviderRec, TargetIps } from "../cutover/cutover.logic";
 import { isAlwaysBlockedIp, isIpv6, isPublicIp } from "../common/observed-ip";
 import { comparePage, type PageSample } from "../migration-safety/verify-compare";
@@ -74,7 +74,7 @@ export function whereHostPoints(addrs: string[], from: TargetIps, to: TargetIps)
 const toRecord = (s: MoveDnsLedgerStep): MoveDnsRecord => ({ type: s.type, name: s.name, oldValue: s.old.content, newValue: s.new?.content ?? null, proxied: s.new ? s.new.proxied : s.old.proxied, ttl: s.new ? s.new.ttl : s.old.ttl });
 
 export type RepointDecision =
-  | { kind: "repoint"; steps: MoveDnsLedgerStep[]; proxied: boolean; records: MoveDnsRecord[] }
+  | { kind: "repoint"; steps: MoveDnsLedgerStep[]; proxied: boolean; records: MoveDnsRecord[]; /** the RRset as read, and as it should be once the steps are written */ before: MoveDnsSnapRecord[]; after: MoveDnsSnapRecord[] }
   | { kind: "already_target"; proxied: boolean }
   | { kind: "review"; reason: MoveDnsReason; proxied: boolean | null; observed: string[] };
 
@@ -118,7 +118,42 @@ export function decideRepoint(hostname: string, before: ProviderRec[], from: Ser
     } else return review("ipv6_unverified");
   }
   if (steps.length === 0) return { kind: "already_target", proxied: proxied === true };
-  return { kind: "repoint", steps, proxied: proxied === true, records: steps.map(toRecord) };
+  const snap = snapOf(at);
+  return { kind: "repoint", steps, proxied: proxied === true, records: steps.map(toRecord), before: snap, after: afterOf(snap, steps) };
+}
+
+/** A provider's records as evidence: id, type, content, TTL and proxy flag of each. */
+export function snapOf(recs: ProviderRec[]): MoveDnsSnapRecord[] {
+  return recs.filter((r) => r.type === "A" || r.type === "AAAA" || r.type === "CNAME").map((r) => ({ type: r.type as MoveDnsSnapRecord["type"], recordId: r.id, content: r.content, ttl: r.ttl, proxied: r.proxied }));
+}
+
+/** The RRset once the steps are written: updated records with their new content, deleted ones gone, the rest untouched. */
+export function afterOf(before: MoveDnsSnapRecord[], steps: MoveDnsLedgerStep[]): MoveDnsSnapRecord[] {
+  const byId = new Map(steps.map((s) => [s.recordId, s]));
+  return before.flatMap((r) => {
+    const s = byId.get(r.recordId);
+    if (!s) return [r];
+    return s.new ? [{ ...r, content: s.new.content }] : [];
+  });
+}
+
+const snapKey = (r: MoveDnsSnapRecord): string => `${r.type}|${r.recordId}|${r.content}|${r.ttl}|${r.proxied}`;
+
+/**
+ * Does the move have evidence that these records are the app's own? The records must be (a) listed in the app's Domain row (Tugra wrote or
+ * adopted them), or (b) captured in the snapshot taken when the move started, which the RRset must still equal exactly: a record, even one
+ * that holds the old server's address, is not the move's to rewrite just because of its content. A snapshot that no longer matches is drift.
+ */
+export function ownershipVerdict(steps: MoveDnsLedgerStep[], current: MoveDnsSnapRecord[], ev: { snapshot?: MoveDnsSnapRecord[]; rowRecordIds?: Set<string> }): { ok: true } | { ok: false; reason: "unverified" | "changed_meanwhile" } {
+  const rows = ev.rowRecordIds && ev.rowRecordIds.size > 0 ? ev.rowRecordIds : null;
+  if (!ev.snapshot && !rows) return { ok: false, reason: "unverified" };
+  if (ev.snapshot) {
+    const a = ev.snapshot.map(snapKey).sort();
+    const b = current.map(snapKey).sort();
+    if (a.length !== b.length || a.some((k, i) => k !== b[i])) return { ok: false, reason: "changed_meanwhile" };
+  }
+  if (rows && !steps.every((s) => rows.has(s.recordId))) return { ok: false, reason: "unverified" };
+  return { ok: true };
 }
 
 /** What public DNS shows for a name nobody can read a provider for. `unknown` = a resolver family timed out (not the same as no record). */
@@ -161,8 +196,7 @@ export function planFromPublic(o: PublicObservation, from: ServerAddrs, to: Serv
     if (to.v6.length > 0) {
       if (gSrc.length !== to.v6.length) return review("unverified");
       [...gSrc].sort().forEach((a, i) => rows.push({ type: "AAAA", name: "", oldValue: a, newValue: to.v6[i], proxied: null, ttl: null }));
-    } else if (to.v6Known) for (const a of gSrc) rows.push({ type: "AAAA", name: "", oldValue: a, newValue: null, proxied: null, ttl: null });
-    else return review("ipv6_unverified");
+    } else return review("ipv6_unverified"); // an AAAA is never offered for deletion from a resolver's answer: there is no exact-record evidence
   }
   return rows.length ? { kind: "records", records: rows } : { kind: "already_target" };
 }
@@ -212,8 +246,8 @@ export function certFailureReason(i: { dnsReady: boolean; proxied: boolean; caaB
 
 // ── the page seen by address, against the page before the move ──
 
-export function baselineOf(sample: PageSample, ctx: { dnsAt: MoveDnsWhere; proxied: boolean | null; resolved: string[]; now: Date; from?: "source_ip" | "unknown" }): MoveDomainBaseline {
-  return { from: ctx.from ?? "unknown", at: ctx.now.toISOString(), dnsAt: ctx.dnsAt, proxied: ctx.proxied, resolved: ctx.resolved.slice(0, 8), status: sample.status, hash: sample.hash, title: sample.title, location: sample.location, error: sample.error };
+export function baselineOf(sample: PageSample, ctx: { dnsAt: MoveDnsWhere; proxied: boolean | null; resolved: string[]; now: Date; from?: "source_ip" | "unknown"; providerRecords?: MoveDnsSnapRecord[] }): MoveDomainBaseline {
+  return { from: ctx.from ?? "unknown", ...(ctx.providerRecords ? { providerRecords: ctx.providerRecords } : {}), at: ctx.now.toISOString(), dnsAt: ctx.dnsAt, proxied: ctx.proxied, resolved: ctx.resolved.slice(0, 8), status: sample.status, hash: sample.hash, title: sample.title, location: sample.location, error: sample.error };
 }
 
 /** The temporary-address check: the status the new server gives by address, and whether it matches what the old server gave before the move. Never a pass without evidence. */

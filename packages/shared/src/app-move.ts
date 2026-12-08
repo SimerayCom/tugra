@@ -182,6 +182,7 @@ export const MOVE_DNS_REASONS = [
   "changed_meanwhile",
   "ipv6_unverified",
   "unreadable",
+  "zone_not_delegated",
 ] as const;
 export type MoveDnsReason = (typeof MOVE_DNS_REASONS)[number];
 
@@ -247,6 +248,8 @@ export interface MoveDomainBaseline {
   error: string | null;
   /** Where the page was read from: the old server by address (with the name as host), or unknown. */
   from?: "source_ip" | "unknown";
+  /** The provider's A/AAAA/CNAME records at the exact name when the move started: the evidence that a record serves this app. Absent when no single delegated zone could be read. */
+  providerRecords?: MoveDnsSnapRecord[];
 }
 
 /** One DNS record write of a move, kept BEFORE the first write so a crash or a rollback knows exactly what was changed. */
@@ -257,8 +260,19 @@ export interface MoveDnsLedgerStep {
   old: { content: string; ttl: number; proxied: boolean };
   /** null = the record is removed. TTL and proxy flag are always the record's own. */
   new: { content: string; ttl: number; proxied: boolean } | null;
+  /** Stored BEFORE the provider is asked to write this step: a step with an intent and no `written` may or may not have reached the provider, and is reconciled by reading the record. */
+  intent?: boolean;
   written: boolean;
   restored?: boolean;
+}
+
+/** One record of an RRset as the provider showed it (the evidence a move needs to act on a record). */
+export interface MoveDnsSnapRecord {
+  type: "A" | "AAAA" | "CNAME";
+  recordId: string;
+  content: string;
+  ttl: number;
+  proxied: boolean;
 }
 
 export interface MoveDnsLedger {
@@ -266,6 +280,8 @@ export interface MoveDnsLedger {
   zoneId: string;
   direction: "forward" | "reverse";
   steps: MoveDnsLedgerStep[];
+  /** The A/AAAA/CNAME records the provider should show at the exact name once the move has written its steps (unchanged ones included); a rollback acts only while this still holds. */
+  after?: MoveDnsSnapRecord[];
 }
 
 export interface MoveDomainReport {

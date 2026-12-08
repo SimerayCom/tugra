@@ -9,7 +9,13 @@ export interface FakeZone {
   status: string;
   /** which credential sees it ("*" = all) */
   cred: string;
+  /** the nameservers the provider assigned to the zone (default: the pair public DNS delegates to) */
+  ns?: string[];
+  /** public DNS delegates the name to this zone (false: a stale or undelegated copy) */
+  delegated?: boolean;
 }
+
+export const FAKE_NS = ["ns1.cf.test", "ns2.cf.test"];
 
 /**
  * Test-only: an in-memory Cloudflare behind the REAL DnsAutomationService (so the guarded writes, the zone and credential checks run as in
@@ -51,6 +57,25 @@ export class FakeDnsProvider {
     return this.writes;
   }
 
+  /** public delegations by name (an override); otherwise the longest DELEGATED zone that is a suffix of the name, or an unrelated zone elsewhere */
+  delegations: Record<string, { apex: string; ns: string[] }> = {};
+  delegationFails = false;
+
+  /** The public-DNS side: where a name is delegated. */
+  lookup() {
+    const self = this;
+    return {
+      delegation: async (host: string): Promise<{ ok: true; apex: string; ns: string[] } | { ok: false }> => {
+        if (self.delegationFails) return { ok: false };
+        if (self.delegations[host]) return { ok: true, ...self.delegations[host] };
+        const z = self.zones.filter((x) => x.delegated !== false && (host === x.name || host.endsWith(`.${x.name}`))).sort((a, b) => b.name.length - a.name.length)[0];
+        if (z) return { ok: true, apex: z.name, ns: FAKE_NS };
+        const labels = host.split(".");
+        return { ok: true, apex: labels.slice(-2).join("."), ns: ["ns.elsewhere.test"] };
+      },
+    };
+  }
+
   api(): MoveDnsApi & { applyGuarded: DnsAutomationService["applyGuarded"] } {
     const self = this;
     let writeNo = 0;
@@ -71,7 +96,11 @@ export class FakeDnsProvider {
         return { zoneId: z.id, zoneName: z.name };
       },
       getZoneSslMode: async () => "strict",
-      getZoneStatus: async (_t: string, zoneId: string) => self.zones.find((z) => z.id === zoneId)?.status ?? "unknown",
+      getZoneInfo: async (_t: string, zoneId: string) => {
+        const z = self.zones.find((x) => x.id === zoneId);
+        if (!z) throw new CloudflareApiError("no zone", 404);
+        return { name: z.name, status: z.status, nameServers: z.ns ?? FAKE_NS };
+      },
       listDnsRecords: async (_t: string, zoneId: string, f?: { name?: string; type?: string }) =>
         self.zone(zoneId).filter((r) => (!f?.name || r.name === f.name) && (!f?.type || r.type === f.type)).map((r) => ({ ...r })),
       patchDnsRecord: async (_t: string, zoneId: string, id: string, body: Partial<ProviderRec>) => write("patch", id, () => Object.assign(self.zone(zoneId).find((r) => r.id === id)!, body), body),

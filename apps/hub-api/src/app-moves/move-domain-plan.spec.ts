@@ -95,11 +95,10 @@ describe("planFromPublic (item 4: copyable instructions only for verified exact-
   ])("%s is review-required with no instructions", (_n, o, reason) => {
     expect(planFromPublic(o, SRC, DST)).toMatchObject({ kind: "review", reason });
   });
-  it("an old AAAA is a removal only when the new server's IPv6 absence is established; a foreign one is never one", () => {
+  it("r2: an AAAA is NEVER offered for deletion from a resolver's answer (no exact-record evidence), IPv6 known to be absent or not; a foreign one is never one", () => {
     const from = { ...SRC, v6: ["2001:db8::1"] };
     expect(planFromPublic(obs({ aaaa: ["2001:db8::1"] }), from, DST)).toMatchObject({ kind: "review", reason: "ipv6_unverified" });
-    const known = planFromPublic(obs({ aaaa: ["2001:db8::1"] }), from, { ...DST, v6Known: true });
-    expect(known.kind === "records" && known.records.map((r) => `${r.type}:${r.newValue}`)).toEqual(["A:5.6.7.8", "AAAA:null"]);
+    expect(planFromPublic(obs({ aaaa: ["2001:db8::1"] }), from, { ...DST, v6Known: true })).toMatchObject({ kind: "review", reason: "ipv6_unverified" });
     expect(planFromPublic(obs({ aaaa: ["2001:db8::beef"] }), from, { ...DST, v6Known: true })).toMatchObject({ kind: "review", reason: "points_elsewhere" });
   });
 });

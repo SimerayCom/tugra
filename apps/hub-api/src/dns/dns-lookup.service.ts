@@ -100,7 +100,27 @@ export class DnsLookupService {
     if (ips.length === 0) return { public: pub, authoritative: { ok: false, ns } };
     const answers = await Promise.all(ips.slice(0, 4).map((ip) => ask(this.makeResolver([ip]))));
     const ok = answers.filter((a): a is { ok: true; addresses: string[] } => a.ok);
-    return { public: pub, authoritative: ok.length === 0 ? { ok: false, ns } : { ok: true, addresses: [...new Set(ok.flatMap((a) => a.addresses))], ns } };
+    // a nameserver that did not answer is an unknown, never a vote for "no record": the answer is only as good as ALL of them
+    return { public: pub, authoritative: ok.length === 0 || ok.length < answers.length ? { ok: false, ns } : { ok: true, addresses: [...new Set(ok.flatMap((a) => a.addresses))], ns } };
+  }
+
+  /**
+   * Where the name is delegated: the nearest ancestor (the name itself included) that has an NS set in public DNS, and that set. This is the
+   * zone whose records the public internet actually reads for the name. A resolver failure is unknown, never "no delegation".
+   */
+  async delegation(hostname: string): Promise<{ ok: true; apex: string; ns: string[] } | { ok: false }> {
+    const labels = hostname.toLowerCase().split(".");
+    for (let i = 0; i <= labels.length - 2; i++) {
+      const name = labels.slice(i).join(".");
+      try {
+        const ns = await dns.resolveNs(name);
+        if (ns.length > 0) return { ok: true, apex: name, ns: ns.map((n) => n.toLowerCase().replace(/\.$/, "")) };
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "ENOTFOUND" && code !== "ENODATA" && code !== "NXDOMAIN") return { ok: false };
+      }
+    }
+    return { ok: false };
   }
 
   /** What the three big public resolvers answer for the name (A or AAAA). */
