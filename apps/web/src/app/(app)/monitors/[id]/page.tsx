@@ -13,6 +13,7 @@ import { useT } from "../../../../i18n/provider";
 import { Btn, Card, Spinner } from "../../../../components/ui";
 import { PageHeader } from "../../../../components/page-header";
 import { Field, TextInput } from "../../../../components/form";
+import { RecoveryChecksField } from "../../../../components/recovery-checks-field";
 import { useToast } from "../../../../components/toast";
 import { MonitorFavicon } from "../../../../components/monitor-favicon";
 
@@ -161,9 +162,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
         <Field label={t("monitors.retries")}>
           <TextInput type="number" min={0} value={retries} onChange={(e) => setRetries(e.target.value)} />
         </Field>
-        <Field label={t("monitors.recoveryChecks")} hint={t("monitors.recoveryChecksHint")}>
-          <TextInput type="number" min={1} max={10} value={recoveryChecks} onChange={(e) => setRecoveryChecks(e.target.value)} />
-        </Field>
+        <RecoveryChecksField value={recoveryChecks} onChange={setRecoveryChecks} />
         <Field label={t("monitors.timeoutMs")}>
           <TextInput type="number" min={1000} value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} />
         </Field>

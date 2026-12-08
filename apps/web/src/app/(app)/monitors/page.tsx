@@ -14,6 +14,7 @@ import { useT } from "../../../i18n/provider";
 import { Btn, Card, EmptyState } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { Field, Select, TextInput } from "../../../components/form";
+import { RecoveryChecksField } from "../../../components/recovery-checks-field";
 import { TeamPicker } from "../../../components/team-picker";
 import { MonitorFavicon } from "../../../components/monitor-favicon";
 import { MonitorChannelsBulkModal } from "../../../components/monitor-channels-bulk-modal";
@@ -211,9 +212,7 @@ export default function MonitorsPage() {
             <Field label={t("monitors.retries")}>
               <TextInput type="number" min={0} value={retries} onChange={(e) => setRetries(e.target.value)} />
             </Field>
-            <Field label={t("monitors.recoveryChecks")} hint={t("monitors.recoveryChecksHint")}>
-              <TextInput type="number" min={1} max={10} value={recoveryChecks} onChange={(e) => setRecoveryChecks(e.target.value)} />
-            </Field>
+            <RecoveryChecksField value={recoveryChecks} onChange={setRecoveryChecks} />
             <Field label={t("monitors.timeoutMs")}>
               <TextInput type="number" min={1000} value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} />
             </Field>

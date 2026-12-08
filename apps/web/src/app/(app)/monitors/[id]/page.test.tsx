@@ -76,8 +76,10 @@ describe("MonitorDetailPage — recovery checks field", () => {
     show();
     const input = (await screen.findByLabelText("Recovery checks")) as HTMLInputElement;
     expect(input.value).toBe("2");
-    expect(input.min).toBe("1");
-    expect(input.max).toBe("10");
+    // No native min/max/step: the create form uses the same field, and both clamp instead of blocking.
+    expect(input.min).toBe("");
+    expect(input.max).toBe("");
+    expect(input.getAttribute("inputmode")).toBe("numeric");
     expect(screen.getByText(/Good checks in a row before a down monitor counts as recovered/)).toBeTruthy();
   });
 
@@ -93,14 +95,14 @@ describe("MonitorDetailPage — recovery checks field", () => {
     expect(update.mock.calls[0][1]).toMatchObject({ recoveryChecks: 5, retries: 0 });
   });
 
-  it("never sends a value outside 1..10", async () => {
+  it.each([["50", 10], ["2.5", 3], ["0", 1], ["", 2]])("sends %j as %i", async (typed, sent) => {
     const update = vi.spyOn(api, "updateMonitor").mockResolvedValue(MON);
     show();
     const input = (await screen.findByLabelText("Recovery checks")) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "50" } });
+    fireEvent.change(input, { target: { value: typed } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(update).toHaveBeenCalled());
-    expect(update.mock.calls[0][1].recoveryChecks).toBe(10);
+    expect(update.mock.calls[0][1].recoveryChecks).toBe(sent);
   });
 });
 

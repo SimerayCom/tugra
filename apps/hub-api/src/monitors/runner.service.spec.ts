@@ -3,16 +3,22 @@ import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
 
+/** The runner commits the new state in an interactive transaction; the fakes run it against themselves. */
+function withTx<T extends object>(prisma: T): T & { $transaction: (fn: (tx: unknown) => unknown) => unknown } {
+  return Object.assign(prisma, { $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma) });
+}
+
 function make(monitor: Record<string, unknown>, latestMetric: Record<string, unknown> | null) {
   const fire = jest.fn().mockResolvedValue(undefined);
-  const prisma = {
+  const prisma = withTx({
     monitor: {
       findUnique: jest.fn().mockResolvedValue(monitor),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     metric: { findFirst: jest.fn().mockResolvedValue(latestMetric) },
     heartbeat: { create: jest.fn().mockResolvedValue({}) },
-  } as unknown as PrismaService;
+  }) as unknown as PrismaService;
   const notifications = { fireForMonitor: fire } as unknown as NotificationsService;
   const crypto = { decrypt: (v: string) => v.replace(/^enc:/, "") } as unknown as CryptoService;
   return { svc: new MonitorRunnerService(prisma, notifications, crypto), fire };
@@ -162,10 +168,10 @@ describe("MonitorRunnerService - status page email updates", () => {
     ...over,
   });
   function build(monitor: Record<string, unknown>) {
-    const prisma = {
-      monitor: { findUnique: jest.fn().mockResolvedValue(monitor), update: jest.fn().mockResolvedValue({}) },
+    const prisma = withTx({
+      monitor: { findUnique: jest.fn().mockResolvedValue(monitor), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       heartbeat: { create: jest.fn().mockResolvedValue({}) },
-    } as unknown as PrismaService;
+    }) as unknown as PrismaService;
     const notifications = { fireForMonitor: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationsService;
     const crypto = { decrypt: (v: string) => v } as unknown as CryptoService;
     const status = { notifyMonitor: jest.fn().mockResolvedValue(undefined) };
@@ -186,26 +192,68 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
   const GOOD = { cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 10, diskTotal: 100 };
   const BAD = { cpu: 1, memUsed: 1, memTotal: 10, diskUsed: 95, diskTotal: 100 };
 
+  const until = async (cond: () => boolean) => {
+    for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setImmediate(r));
+    if (!cond()) throw new Error("condition never became true");
+  };
+
   /** A stateful fake: every `update` is written back, so the next `runCheck` reads what the last one stored. */
   function stateful(initial: Record<string, unknown>) {
     const row = { ...initial };
     let sample: Record<string, unknown> = GOOD;
     const fire = jest.fn().mockResolvedValue(undefined);
     const notifyMonitor = jest.fn().mockResolvedValue(undefined);
-    const prisma = {
+    /** When set, every metric read waits for the test to release it (a probe that is "in flight"). */
+    const inflight: Array<{ kind: "u" | "d"; release: () => void }> = [];
+    let hold = false;
+    const prisma = withTx({
       monitor: {
         findUnique: jest.fn().mockImplementation(async () => ({ ...row })),
         update: jest.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => Object.assign(row, data)),
+        // Compare-and-set: only writes when the row still has the status and counters the caller read.
+        updateMany: jest.fn().mockImplementation(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+          const { id: _id, ...expected } = where;
+          if (Object.entries(expected).some(([k, v]) => row[k] !== v)) return { count: 0 };
+          Object.assign(row, data);
+          return { count: 1 };
+        }),
       },
-      metric: { findFirst: jest.fn().mockImplementation(async () => ({ ...sample, ts: new Date() })) },
+      metric: {
+        findFirst: jest.fn().mockImplementation(async () => {
+          if (!hold) return { ...sample, ts: new Date() };
+          const kind = plan.shift() ?? "u";
+          return new Promise((resolve) =>
+            inflight.push({ kind, release: () => resolve({ ...(kind === "u" ? GOOD : BAD), ts: new Date() }) }),
+          );
+        }),
+      },
       heartbeat: { create: jest.fn().mockResolvedValue({}) },
-    } as unknown as PrismaService;
+    }) as unknown as PrismaService;
+    const plan: Array<"u" | "d"> = []; // result of each held probe, in the order the checks were begun
+    let begun = 0;
     const crypto = { decrypt: (v: string) => v } as unknown as CryptoService;
     const svc = new MonitorRunnerService(prisma, { fireForMonitor: fire } as unknown as NotificationsService, crypto, { notifyMonitor } as never);
     return {
       row,
       fire,
       notifyMonitor,
+      prisma: prisma as unknown as { monitor: { updateMany: unknown }; heartbeat: { create: unknown } },
+      svc,
+      /** Starts a check whose probe stays in flight until `release()`; resolves when the check has finished. */
+      begin(kind: "u" | "d", opts: { manual?: boolean } = {}) {
+        hold = true;
+        plan.push(kind);
+        const index = begun++;
+        const done = svc.runCheck("m1", opts);
+        return {
+          done,
+          async release() {
+            await until(() => inflight.length > index);
+            inflight[index].release();
+            return done;
+          },
+        };
+      },
       async feed(seq: string) {
         const out: string[] = [];
         for (const c of seq) {
@@ -260,4 +308,68 @@ describe("MonitorRunnerService — recovery hysteresis (persisted across checks)
     expect(await t.feed("uu")).toEqual(["DOWN", "UP"]);
     expect(t.fire).toHaveBeenCalledTimes(1);
   });
+
+  describe("overlapping checks (a manual check while a scheduled one is in flight)", () => {
+    it("a good check that finishes after a later failure cannot announce a recovery", async () => {
+      const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1 }));
+      const scheduled = t.begin("u"); // read recoverCount=1, probe in flight
+      const manual = t.begin("d", { manual: true });
+      await manual.release(); // the failure lands first: the streak restarts
+      expect(t.row).toMatchObject({ status: "DOWN", recoverCount: 0 });
+      const late = await scheduled.release(); // the stale good check finishes last
+      expect(late?.status).toBe("DOWN");
+      expect(t.row).toMatchObject({ status: "DOWN", recoverCount: 1 });
+      expect(t.fire).not.toHaveBeenCalled();
+      expect(t.notifyMonitor).not.toHaveBeenCalled();
+    });
+
+    it("two overlapping good checks announce the recovery once", async () => {
+      const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1 }));
+      const a = t.begin("u");
+      const b = t.begin("u", { manual: true });
+      await a.release();
+      await b.release();
+      expect(t.row).toMatchObject({ status: "UP", recoverCount: 0 });
+      expect(t.fire.mock.calls.map((c) => c[1].status)).toEqual(["UP"]);
+      expect(t.notifyMonitor.mock.calls.map((c) => c[1])).toEqual(["UP"]);
+    });
+
+    it("two overlapping failures announce DOWN once, with the status-page email compared to the fresh previous state", async () => {
+      const t = stateful(monitor({ status: "UP" }));
+      const a = t.begin("d");
+      const b = t.begin("d", { manual: true });
+      await a.release();
+      await b.release();
+      expect(t.fire.mock.calls.map((c) => c[1].status)).toEqual(["DOWN"]);
+      expect(t.notifyMonitor.mock.calls.map((c) => c[1])).toEqual(["DOWN"]);
+    });
+
+    it("a threshold edited while the probe is in flight applies at commit time", async () => {
+      const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1, recoveryChecks: 2 }));
+      const probe = t.begin("u");
+      t.row.recoveryChecks = 5; // the operator raises it while the probe runs
+      const out = await probe.release();
+      expect(out?.status).toBe("DOWN"); // 2 of 5, not the 2 of 2 the stale snapshot had
+      expect(t.row).toMatchObject({ status: "DOWN", recoverCount: 2 });
+      expect(t.fire).not.toHaveBeenCalled();
+    });
+
+    it("re-reads and recomputes when the compare-and-set loses, and gives up (writing nothing) after 5 attempts", async () => {
+      const t = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1 }));
+      const cas = t.prisma.monitor.updateMany as jest.Mock;
+      cas.mockImplementationOnce(async () => ({ count: 0 })).mockImplementationOnce(async () => ({ count: 0 }));
+      const out = await t.svc.runCheck("m1");
+      expect(out?.status).toBe("UP"); // third attempt wins
+      expect(cas).toHaveBeenCalledTimes(3);
+      expect(t.fire).toHaveBeenCalledTimes(1);
+
+      const lost = stateful(monitor({ status: "DOWN", failCount: 1, downCount: 1, recoverCount: 1 }));
+      (lost.prisma.monitor.updateMany as jest.Mock).mockImplementation(async () => ({ count: 0 }));
+      await expect(lost.svc.runCheck("m1")).rejects.toThrow(/concurrent/);
+      expect(lost.prisma.monitor.updateMany).toHaveBeenCalledTimes(5);
+      expect(lost.prisma.heartbeat.create).not.toHaveBeenCalled();
+      expect(lost.fire).not.toHaveBeenCalled();
+    });
+  });
 });
+

@@ -3,7 +3,10 @@ import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { applyUpsideDown, checkers, isPctMetric, metricCheckResult, type HttpOptions, type MetricKind } from "./checkers";
-import { DEFAULT_RECOVERY_CHECKS, nextState } from "./transition";
+import type { MonitorStatus } from "@prisma/client";
+import { DEFAULT_RECOVERY_CHECKS, nextState, type Transition } from "./transition";
+
+const MAX_COMMIT_ATTEMPTS = 5;
 import { StatusSubscribersService } from "../status-page/status-subscribers.service";
 
 export interface CheckOutcome {
@@ -91,26 +94,9 @@ export class MonitorRunnerService {
         : { up: false, ms: 0, msg: `unsupported monitor type ${m.type}` };
       if (m.upsideDown) r = applyUpsideDown(r);
     }
-    const t = nextState(
-      { status: m.status, failCount: m.failCount, downCount: m.downCount, recoverCount: m.recoverCount ?? 0 },
-      r.up,
-      { retries: m.retries, resendEvery: m.resendEvery, recoveryChecks: m.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS },
-    );
-
-    await this.prisma.heartbeat.create({
-      data: {
-        monitorId: m.id,
-        status: t.status,
-        ms: r.ms,
-        msg: r.msg,
-        cause: r.cause ?? null,
-        important: t.important,
-      },
-    });
-    await this.prisma.monitor.update({
-      where: { id: m.id },
-      data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount },
-    });
+    const committed = await this.commit(m.id, r);
+    if (!committed) return null; // the monitor was deleted while the probe was in flight
+    const { t, prevStatus } = committed;
 
     if (t.important) {
       // The service derives monitor_up/monitor_down from ctx.status to select the template.
@@ -126,11 +112,49 @@ export class MonitorRunnerService {
         teamId: m.teamId,
       });
       // Only the real edges (first DOWN, recovery) — a long DOWN's resend beats must not re-email subscribers.
-      if ((t.status === "UP" || t.status === "DOWN") && t.status !== m.status) {
+      // Compared with the status this commit actually replaced, not the one read before the probe.
+      if ((t.status === "UP" || t.status === "DOWN") && t.status !== prevStatus) {
         void this.statusSubscribers?.notifyMonitor(m.id, t.status).catch(() => undefined);
       }
     }
 
     return { status: t.status, ms: r.ms, msg: r.msg, important: t.important, cause: r.cause ?? null };
+  }
+
+  /**
+   * Applies one probe result to the stored state. The probe can take seconds and checks may overlap (a manual
+   * "check now" against a scheduled one), so the transition is computed from the row as it is at commit time —
+   * including the current retries / resendEvery / recoveryChecks — and written with a compare-and-set on the status
+   * and counters it was computed from. A lost race re-reads and recomputes; nothing is locked during the probe.
+   * Notifications are fired by the caller, after this transaction has committed.
+   */
+  private async commit(
+    monitorId: string,
+    r: { up: boolean; ms: number; msg: string; cause?: string | null },
+  ): Promise<{ t: Transition; prevStatus: MonitorStatus } | null> {
+    for (let attempt = 0; attempt < MAX_COMMIT_ATTEMPTS; attempt++) {
+      const done = await this.prisma.$transaction(async (tx) => {
+        const cur = await tx.monitor.findUnique({ where: { id: monitorId } });
+        if (!cur) return "gone" as const;
+        const prev = { status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount ?? 0 };
+        const t = nextState(prev, r.up, {
+          retries: cur.retries,
+          resendEvery: cur.resendEvery,
+          recoveryChecks: cur.recoveryChecks ?? DEFAULT_RECOVERY_CHECKS,
+        });
+        const won = await tx.monitor.updateMany({
+          where: { id: monitorId, status: cur.status, failCount: cur.failCount, downCount: cur.downCount, recoverCount: cur.recoverCount },
+          data: { status: t.status, failCount: t.failCount, downCount: t.downCount, recoverCount: t.recoverCount },
+        });
+        if (won.count === 0) return null;
+        await tx.heartbeat.create({
+          data: { monitorId, status: t.status, ms: r.ms, msg: r.msg, cause: r.cause ?? null, important: t.important },
+        });
+        return { t, prevStatus: cur.status };
+      });
+      if (done === "gone") return null;
+      if (done) return done;
+    }
+    throw new Error(`monitor ${monitorId}: state changed concurrently ${MAX_COMMIT_ATTEMPTS} times, result not recorded`);
   }
 }
