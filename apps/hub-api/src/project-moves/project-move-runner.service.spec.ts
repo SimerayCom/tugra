@@ -3,6 +3,7 @@ import { VolumeCarryError } from "./project-move-volume-carry.service";
 import { ImageCarryError } from "../image-carry/image-carry.service";
 import { MoveAbort } from "../app-moves/app-move-runner.service";
 import { parsePlan, type StoredPlan } from "./project-move-state";
+import { DbMoveService } from "./db-move.service";
 
 const CANARY = "pw-canary-7c1e";
 type Row = Record<string, unknown>;
@@ -47,6 +48,8 @@ interface Opts {
   prebuild?: { failApp?: string };
   /** The source database's backup settings. */
   dbBackups?: Row;
+  /** Run the runner with the database extras (point-in-time recovery on the copy), and how those steps behave. */
+  extras?: { enableFails?: string; baseFails?: boolean; noCapability?: boolean };
 }
 
 function make(o: Opts = {}) {
@@ -103,6 +106,7 @@ function make(o: Opts = {}) {
     appMove: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.appMoves.get(where.id) ? { ...w.appMoves.get(where.id) } : null)) },
     database: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.dbs.get(where.id) ? { ...w.dbs.get(where.id) } : null)),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Row }) => void Object.assign(w.dbs.get(where.id)!, data)),
       // the access check: every database keeps its backups in one S3 storage unless a test says it has none
       findMany: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) =>
         where.id.in.map((id) => ({ id, name: (w.dbs.get(id) as { name?: string } | undefined)?.name ?? id, backupDestinationId: o.noStorage ? null : "dest1" })),
@@ -115,6 +119,7 @@ function make(o: Opts = {}) {
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
     sendCommand: jest.fn(async () => ({ exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" })),
+    isCapabilityGranted: jest.fn(async () => !o.extras?.noCapability),
   };
   const apps = {
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.stop:${id}`); w.apps.get(id)!.status = "STOPPED"; }),
@@ -157,6 +162,8 @@ function make(o: Opts = {}) {
   const backups = {
     setSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`schedule:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}:${cfg.retention}:${cfg.destinationId}` : "off"}`)),
     setVerifySchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`verify:${id}:${cfg.enabled ? `on:${cfg.cron}` : "off"}`)),
+    baseBackupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`basebackup:${id}`); return { status: o.extras?.baseFails ? "FAILED" : "SUCCESS" }; }),
+    setBaseBackupSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`basesched:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}` : "off"}`)),
     backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
     restoreTo: jest.fn(async (_u: string, src: string, _b: string, tgt: string) => {
       w.calls.push(`restore:${src}->${tgt}`);
@@ -183,9 +190,17 @@ function make(o: Opts = {}) {
         }),
       }
     : undefined;
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never);
+  const pitr = {
+    enable: jest.fn(async (_u: string, id: string) => {
+      w.calls.push(`pitr.enable:${id}`);
+      if (o.extras?.enableFails) throw new Error(o.extras.enableFails);
+      Object.assign(w.dbs.get(id)!, { pitrEnabled: true, pitrEnabledAt: new Date() });
+    }),
+  };
+  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: () => ({ credentials: { password: CANARY } }) } as never) : undefined;
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
   svc.pollMs = 0;
-  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images };
+  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr };
 }
 
 const planOf = (w: World) => parsePlan(w.move.plan);
@@ -839,5 +854,65 @@ describe("ProjectMoveRunnerService: the copy takes over the backups", () => {
     const { svc, w } = make();
     await svc.run("pm1");
     expect(w.calls.filter((c) => c.startsWith("schedule:") || c.startsWith("verify:"))).toEqual([]);
+  });
+});
+
+describe("ProjectMoveRunnerService: point-in-time recovery follows a Postgres copy", () => {
+  const withPitr = { engine: "POSTGRES", pitrEnabled: true, pitrEnabledAt: new Date(), backupDestinationId: "dest1", baseBackupEnabled: true, baseBackupCron: "0 4 * * *", baseBackupIntervalHours: null };
+
+  it("switches recovery on for the copy right after the restore, before an app is connected, then anchors it with a base backup and carries the schedule", async () => {
+    const { svc, w } = make({ dbBackups: withPitr, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "restore:d1->d1copy", "pitr.enable:d1copy", "link.remove:a1:l1", "appmove.start:a1", "link.create:a1:d1copy:DATABASE_URL", "app.deploy:a1", "basebackup:d1copy", "basesched:d1copy:on:0 4 * * *", "basesched:d1:off", "db.stop:d1")).toBe(true);
+    // the copy archives into the source's storage under its own id: a new prefix, never the source's
+    expect(w.dbs.get("d1copy")).toMatchObject({ backupDestinationId: "dest1", pitrEnabled: true });
+    expect(planOf(w).report?.pitr).toEqual([{ itemRef: "d1", name: "main", state: "active", baseBackup: "taken", baseSchedule: "carried" }]);
+    expect(w.audits.some((a) => a.action === "project.move.pitr" && a.meta?.state === "active")).toBe(true);
+  });
+
+  it("a recovery that cannot be switched on does not fail the move: the report says why and no base backup is tried", async () => {
+    const { svc, w } = make({ dbBackups: withPitr, extras: { enableFails: `PITR could not be enabled (verify): archiving never started ${CANARY}` } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.calls.some((c) => c.startsWith("basebackup:"))).toBe(false);
+    const p = planOf(w).report?.pitr?.[0];
+    expect(p).toMatchObject({ state: "not_enabled", reason: "enable_failed", baseBackup: "skipped", baseSchedule: "not_set" });
+    expect(JSON.stringify(planOf(w))).not.toContain(CANARY);
+  });
+
+  it("a missing capability on the target is said as such (what to grant), not tried", async () => {
+    const { svc, w, pitr } = make({ dbBackups: withPitr, extras: { noCapability: true } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(pitr.enable).not.toHaveBeenCalled();
+    expect(planOf(w).report?.pitr?.[0]).toMatchObject({ state: "not_enabled", reason: "capability_missing", detail: "database" });
+  });
+
+  it("a failed base backup is reported, the schedule is still carried", async () => {
+    const { svc, w } = make({ dbBackups: withPitr, extras: { baseFails: true } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report?.pitr?.[0]).toMatchObject({ state: "active", baseBackup: "failed", baseSchedule: "carried" });
+  });
+
+  it("a source without recovery gets none: no enable, no base backup, nothing in the report", async () => {
+    const { svc, w, pitr } = make({ dbBackups: { engine: "POSTGRES" }, extras: {} });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(pitr.enable).not.toHaveBeenCalled();
+    expect(w.calls.some((c) => c.startsWith("basebackup:") || c.startsWith("basesched:"))).toBe(false);
+    expect(planOf(w).report?.pitr).toBeUndefined();
+  });
+
+  it("a restart after the restore does not enable twice or take a second base backup", async () => {
+    const { svc, w, pitr } = make({ dbBackups: withPitr, extras: {} });
+    await svc.run("pm1");
+    // the same plan run again (a hub restart replays the loops from the stored stages)
+    (w.move as { phase: string }).phase = "MOVING";
+    (w.move as { ownerId: string | null }).ownerId = null;
+    await svc.run("pm1");
+    expect(pitr.enable).toHaveBeenCalledTimes(1);
+    expect(w.calls.filter((c) => c.startsWith("basebackup:")).length).toBe(1);
   });
 });

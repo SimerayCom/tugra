@@ -820,10 +820,33 @@ export interface ProjectMoveDnsStep {
   repointed: boolean;
 }
 
+/** Why a Postgres copy's point-in-time recovery could not be switched on by the move (the web maps each to the click that fixes it). */
+export const PROJECT_MOVE_PITR_REASONS = ["agent_offline", "capability_missing", "no_destination", "enable_failed"] as const;
+export type ProjectMovePitrReason = (typeof PROJECT_MOVE_PITR_REASONS)[number];
+
+/**
+ * What became of a database's point-in-time recovery when the move copied it. The copy archives WAL under its own id (a new storage prefix,
+ * a new cluster: the old timeline can never collide), so recovery is switched on again on the new database, anchored by a fresh base backup.
+ * `state: "not_enabled"` carries the reason; `baseSchedule`: `carried` = the source's schedule runs on the copy, `not_set` = the source had
+ * one and the copy does not, `none` = the source had none.
+ */
+export interface ProjectMovePitrResult {
+  itemRef: string;
+  name: string;
+  state: "active" | "not_enabled";
+  baseBackup: "taken" | "failed" | "skipped";
+  baseSchedule: "carried" | "not_set" | "none";
+  reason?: ProjectMovePitrReason;
+  /** A short, scrubbed line from the step that failed (never a credential). */
+  detail?: string;
+}
+
 export interface ProjectMoveReport {
   checks: ProjectMoveCheck[];
   dns: ProjectMoveDnsStep[];
   warnings: string[];
+  /** One entry per Postgres database that had point-in-time recovery on the source. */
+  pitr?: ProjectMovePitrResult[];
 }
 
 export interface ProjectMoveRequest {

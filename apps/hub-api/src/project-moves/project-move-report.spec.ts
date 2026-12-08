@@ -59,4 +59,15 @@ describe("buildReport", () => {
     expect(r.dns.map((d) => d.hostname)).toEqual(["a.example.com", "b.example.com"]);
     expect(r.dns.every((d) => d.repointed)).toBe(true);
   });
+
+  it("lists what became of a database's point-in-time recovery, and a report without any carries no such section", () => {
+    expect(buildReport(facts()).pitr).toBeUndefined();
+    const r = buildReport(facts({ dbs: [db({ post: { pitr: { state: "not_enabled", reason: "capability_missing", detail: "backup", baseBackup: "skipped", baseSchedule: "not_set" } } }), db({ sourceId: "d2", name: "other", post: { pitr: { state: "active", baseBackup: "taken", baseSchedule: "carried" } } })] }));
+    expect(r.pitr).toEqual([
+      { itemRef: "d1", name: "main", state: "not_enabled", baseBackup: "skipped", baseSchedule: "not_set", reason: "capability_missing", detail: "backup" },
+      { itemRef: "d2", name: "other", state: "active", baseBackup: "taken", baseSchedule: "carried" },
+    ]);
+    // recovery that is not on does not fail the move: the data is there
+    expect(reportOk(r)).toBe(true);
+  });
 });

@@ -1,4 +1,4 @@
-import type { ProjectMoveItemView, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
 
 /**
@@ -22,6 +22,29 @@ export interface StoredDb {
   volumesDone?: string[];
   /** The source database was stopped early so its extra volumes could be copied as they are: a rollback starts it again. */
   sourceStopped?: boolean;
+  /** What the copy needed beyond its data (see {@link DbPost}); each step records itself so a restart resumes where it stopped. */
+  post?: DbPost;
+}
+
+/** A Postgres copy's point-in-time recovery: switched on right after the data is restored, anchored once the apps are on the target. */
+export interface DbPostPitr {
+  state: "active" | "not_enabled";
+  reason?: ProjectMovePitrReason;
+  detail?: string;
+  /** The fresh base backup and the carried schedule were handled (never repeated after a restart). */
+  anchored?: boolean;
+  baseBackup?: "taken" | "failed" | "skipped";
+  baseSchedule?: "carried" | "not_set" | "none";
+}
+
+/** Everything a database copy gets after its data: one field per step, absent until the step ran. */
+export interface DbPost {
+  /** The steps right after the restore are done (nothing runs twice after a restart). */
+  restoreStepsDone?: boolean;
+  /** The steps after the apps are on the target are done. */
+  appsStepsDone?: boolean;
+  /** The source had point-in-time recovery on: its fate on the copy. */
+  pitr?: DbPostPitr;
 }
 
 /**

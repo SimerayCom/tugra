@@ -20,6 +20,7 @@ import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-volume-carry.service";
 import { dbExtraVolumeName } from "../databases/database-script";
 import { ImageCarryError, ImageCarryService, imageIdx, localImageRefsIn } from "../image-carry/image-carry.service";
+import { DbMoveService, type DbMoveCtx } from "./db-move.service";
 
 /** A step that failed for a reason the owner can read: the code is one of PROJECT_MOVE_FAILURE_CODES, never a message. */
 export class StepError extends Error {
@@ -65,6 +66,7 @@ export class ProjectMoveRunnerService {
     private readonly carry: ProjectMoveVolumeCarryService,
     private readonly images: ImageCarryService,
     @Optional() private readonly appMoveRunner?: AppMoveRunnerService,
+    @Optional() private readonly dbx?: DbMoveService,
   ) {}
 
   private sleep(ms: number): Promise<void> {
@@ -320,6 +322,15 @@ export class ProjectMoveRunnerService {
       }
     }
 
+    // 3c. What a database copy needs beyond its data (point-in-time recovery switched on again), before any app is connected. Resumable.
+    const dbCtx = (it: ProjectMoveItemView, st: StoredPlan["dbs"][string]): DbMoveCtx => ({ moveId: row.id, actor: row.actorId, name: it.name, srcId: it.refId, copyId: st.targetDbId!, sourceServerId: row.sourceServerId, targetServerId: row.targetServerId });
+    for (const it of dbItems) {
+      const st = plan.dbs[it.refId];
+      if (!this.dbx || !st || st.configOnly || st.stage !== "restored" || !st.targetDbId) continue;
+      await this.dbx.afterRestore(dbCtx(it, st), st);
+      await save();
+    }
+
     // 4. Apps, one at a time.
     for (const it of appItems) {
       const st = plan.apps[it.refId];
@@ -397,6 +408,11 @@ export class ProjectMoveRunnerService {
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly || st.stage !== "restored") continue;
+      // the apps are on the target: the copy's recovery is anchored by a fresh base backup (the schedule it carries over is next)
+      if (this.dbx && st.targetDbId) {
+        await this.dbx.afterApps(dbCtx(it, st), st);
+        await save();
+      }
       // the copy takes over the backup schedule (it is now the database the apps use); the set-aside source stops being backed up
       if (st.targetDbId) await this.handOverBackups(row, it.refId, st.targetDbId);
       await this.databases.stop(row.actorId, it.refId);
@@ -477,7 +493,7 @@ export class ProjectMoveRunnerService {
           a.links.filter((l) => l.databaseId === sourceId).map(async () => !!st.targetDbId && (await this.prisma.appDatabaseLink.count({ where: { appId, databaseId: st.targetDbId } })) > 0),
         ),
       );
-      dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true });
+      dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true, ...(st.post ? { post: st.post } : {}) });
     }
     const report = buildReport({ targetServerId: row.targetServerId, targetIp: plan.targetIp, apps, dbs, repointDns: row.repointDns, retainDays: row.retainDays, warnings: plan.warnings });
     plan.report = report;

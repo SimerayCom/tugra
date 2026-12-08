@@ -331,7 +331,7 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     expect(screen.getByText("The app is running on the new server")).toBeTruthy();
     expect(screen.getByText("The data was restored")).toBeTruthy();
     expect(screen.getByText("Point web.example.com at 5.6.7.8")).toBeTruthy();
-    expect(screen.getByText("main-db: point-in-time recovery is not carried to the new database.")).toBeTruthy();
+    expect(screen.getByText("main-db: point-in-time recovery is switched on again for the new database after the data is restored, with a fresh base backup. The report says if it could not be.")).toBeTruthy();
     expect(screen.getByText(/The old copy is kept until/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove the old copy now" }));
     const dialog = await screen.findByRole("dialog");

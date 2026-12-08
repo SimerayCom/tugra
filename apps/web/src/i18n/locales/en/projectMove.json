@@ -74,7 +74,7 @@
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
-    "pitr_not_carried": "{ref}: point-in-time recovery is not carried to the new database.",
+    "pitr_not_carried": "{ref}: point-in-time recovery is switched on again for the new database after the data is restored, with a fresh base backup. The report says if it could not be.",
     "db_config_only": "{ref} was never deployed: only its settings move.",
     "items_left_behind": "Some items of this project are on other servers and stay where they are.",
     "db_extra_volumes_carried": "{ref}: its extra volumes are copied with it while it is stopped for a short time.",
@@ -138,5 +138,27 @@
   "purged": "Removed {removed}, kept {kept}",
   "none": "No move yet. Nothing changes until you start one.",
   "dnsWait": "Leave DNS as it is until the move is verified: the old server keeps serving until then.",
-  "retry": "Try again"
+  "retry": "Try again",
+  "db": {
+    "pitrTitle": "Point-in-time recovery",
+    "pitr": {
+      "active": "{name}: recovery is on again for the new database.",
+      "not_enabled": "{name}: recovery is not on for the new database.",
+      "base": {
+        "taken": "A fresh base backup was taken.",
+        "failed": "The base backup failed. On the database's Backups page, take one now.",
+        "skipped": "No base backup was taken."
+      },
+      "schedule": {
+        "carried": "The base backup schedule runs on the new database.",
+        "not_set": "The base backup schedule was not set up. Set it on the database's Backups page."
+      },
+      "reason": {
+        "agent_offline": "The new server's agent was offline. Once it is back, open the database, go to Point-in-time recovery and press Enable PITR.",
+        "capability_missing": "The new server has no {detail} capability. Grant it on the server's page, then open the database, go to Point-in-time recovery and press Enable PITR.",
+        "no_destination": "The database had no backup storage. Choose one on its Backups page, then press Enable PITR under Point-in-time recovery.",
+        "enable_failed": "Turning it on failed: {detail}. Open the database, go to Point-in-time recovery and press Enable PITR to try again."
+      }
+    }
+  }
 }

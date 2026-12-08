@@ -1,4 +1,5 @@
-import type { ProjectMoveCheck, ProjectMoveDnsStep, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveCheck, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveReport } from "@tugra/shared";
+import type { DbPost } from "./project-move-state";
 
 /**
  * The verification report of a finished project move (lane H), pure. One check per fact the owner would otherwise have to go and look at.
@@ -25,6 +26,8 @@ export interface ReportDb {
   /** The source database after the move (null when it is the same row). */
   source: { status: string } | null;
   setAside: boolean;
+  /** What the copy got beyond its data (see DbPost); absent for a database that needed nothing. */
+  post?: DbPost;
 }
 
 export interface ReportFacts {
@@ -64,7 +67,11 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
       dns.push({ hostname: host, targetIp: f.targetIp, repointed: f.repointDns });
     }
   }
-  return { checks, dns, warnings: f.warnings };
+  const pitr: ProjectMovePitrResult[] = f.dbs.flatMap((d) => {
+    const p = d.post?.pitr;
+    return p ? [{ itemRef: d.sourceId, name: d.name, state: p.state, baseBackup: p.baseBackup ?? "skipped", baseSchedule: p.baseSchedule ?? "none", ...(p.reason ? { reason: p.reason } : {}), ...(p.detail ? { detail: p.detail } : {}) }] : [];
+  });
+  return { checks, dns, warnings: f.warnings, ...(pitr.length ? { pitr } : {}) };
 }
 
 export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok);
