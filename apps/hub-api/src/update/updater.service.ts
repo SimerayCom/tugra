@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
 import { appVersion, isAutoApplicable, isNewer, parseVersion } from "@tugra/shared";
 import { RedisService } from "../redis/redis.service";
 import { UpdateService } from "./update.service";
@@ -92,14 +93,18 @@ export interface UpdateJob {
   hostFilesDigest?: string;
   agentAmd64Digest?: string;
   agentArm64Digest?: string;
+  /** The token the hub took the update lease with: the updater releases that lease only while it still holds this token. */
+  lockToken?: string;
 }
 export function buildUpdateJob(
   targetVersion: string,
   digests?: { hub?: string; web?: string },
   hostFilesDigest?: string,
   agentSha256?: AgentDigests,
+  lockToken?: string,
 ): UpdateJob {
   const job: UpdateJob = { targetVersion };
+  if (lockToken) job.lockToken = lockToken;
   if (digests?.hub && digests.web) {
     job.hubDigest = digests.hub;
     job.webDigest = digests.web;
@@ -167,7 +172,8 @@ export class UpdaterService {
     if (critical.length > 0) return { status: "held", targetVersion: latest, inFlight: critical };
 
     // Take the lock LAST so a rejected request never leaves one behind. The TTL is a backstop if the sidecar dies.
-    const acquired = await this.redis.firstInWindow(LOCK_KEY, LOCK_TTL_S);
+    const lockToken = `update:${randomUUID()}`;
+    const acquired = await this.redis.acquireLease(LOCK_KEY, lockToken, LOCK_TTL_S);
     if (!acquired) return { status: "in-progress", targetVersion: latest };
 
     await this.redis.set(
@@ -175,7 +181,7 @@ export class UpdaterService {
       JSON.stringify({ phase: "queued", targetVersion: latest, error: null, actor, startedAt: new Date().toISOString() }),
       STATUS_TTL_S,
     );
-    await this.redis.client.lpush(QUEUE_KEY, JSON.stringify(buildUpdateJob(latest, verified.entry.imageDigests, verified.entry.hostFilesDigest, verified.entry.agentSha256)));
+    await this.redis.client.lpush(QUEUE_KEY, JSON.stringify(buildUpdateJob(latest, verified.entry.imageDigests, verified.entry.hostFilesDigest, verified.entry.agentSha256, lockToken)));
     this.logger.log(`update requested by ${actor} (auto=${auto}): ${current} → ${latest}`);
     return { status: "started", targetVersion: latest, ...(running.length > 0 ? { overridden: running } : {}) };
   }

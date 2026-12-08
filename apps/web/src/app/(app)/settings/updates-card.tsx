@@ -172,6 +172,7 @@ const KNOWN_REASONS = new Set([
   "stack_mismatch",
   "refresh_running",
   "lock_busy",
+  "waiting_for_old_updater",
   "agent_error",
 ]);
 

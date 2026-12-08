@@ -6,6 +6,7 @@ import type { RedisService } from "../redis/redis.service";
 import type { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import type { LatestEntryResult, UpdateService } from "./update.service";
 import { UPDATE_HALF_STATE_KEY, UPDATE_LOCK_KEY, UPDATE_STATUS_KEY } from "./updater.service";
+import { WATCHER_KEY } from "./stack-converge.service";
 import { BACKOFF_MS, MAX_ATTEMPTS, VERIFY_AFTER_MS, VERIFY_WINDOW_MS } from "./updater-converge-state";
 
 const U = "a".repeat(64);
@@ -73,6 +74,17 @@ class FakeRedis {
     this.data.delete(k);
     return true;
   });
+  ttl = jest.fn(async (k: string) => {
+    const e = this.live(k);
+    if (!e) return -2;
+    return e.exp === null ? -1 : Math.round((e.exp - Date.now()) / 1000);
+  });
+  compareAndDelete = jest.fn(async (k: string, expected: string) => {
+    const e = this.live(k);
+    if (!e || e.v !== expected) return false;
+    this.data.delete(k);
+    return true;
+  });
   compareAndSet = jest.fn(async (k: string, expected: string | null, next: string, t: number) => {
     const cur = this.live(k)?.v ?? null;
     if (cur !== expected) return false;
@@ -100,19 +112,19 @@ interface World {
   onProbe?: (n: number) => void;
   probes: number;
   commands: string[];
-  db: { target: string | null; attempts: number; phase: string | null; reason: string | null; nextAt: Date | null };
+  db: { target: string | null; attempts: number; phase: string | null; reason: string | null; nextAt: Date | null; gen: number };
 }
 const newWorld = (o: Partial<World> = {}): World => ({
   updater: { present: true, running: true, version: "0.1.0-beta.17" },
   agent: { present: true, running: true, version: "0.1.0-beta.18" },
   helperLines: "",
   refreshExit: 0,
-  refreshOut: "TUGRA_STEP hostfiles=applied\nTUGRA_STEP container=" + HID + "\nTUGRA_STEP scheduled=tugra-updater,agent\n",
+  refreshOut: "TUGRA_STEP container=" + HID + "\nTUGRA_STEP scheduled=tugra-updater,agent\n",
   refreshThrows: false,
   probeThrows: false,
   probes: 0,
   commands: [],
-  db: { target: null, attempts: 0, phase: null, reason: null, nextAt: null },
+  db: { target: null, attempts: 0, phase: null, reason: null, nextAt: null, gen: 0 },
   ...o,
 });
 const probeOut = (w: World) =>
@@ -141,8 +153,10 @@ function rig(o: Opts = {}) {
   const prisma = {
     server: { findFirst: jest.fn().mockResolvedValue(local) },
     instanceSettings: {
-      findUnique: jest.fn(async () => ({ updaterConvergeTarget: world.db.target, updaterConvergeAttempts: world.db.attempts, updaterConvergePhase: world.db.phase, updaterConvergeReason: world.db.reason, updaterConvergeNextAt: world.db.nextAt })),
-      updateMany: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+      findUnique: jest.fn(async () => ({ updaterConvergeTarget: world.db.target, updaterConvergeAttempts: world.db.attempts, updaterConvergePhase: world.db.phase, updaterConvergeReason: world.db.reason, updaterConvergeNextAt: world.db.nextAt, updaterConvergeGen: world.db.gen })),
+      updateMany: jest.fn(async ({ where, data }: { where: { updaterConvergeGen?: number }; data: Record<string, unknown> }) => {
+        if (where.updaterConvergeGen !== undefined && where.updaterConvergeGen !== world.db.gen) return { count: 0 };
+        world.db.gen += 1;
         const d = data as { updaterConvergeTarget?: string | null; updaterConvergeAttempts?: number; updaterConvergePhase?: string | null; updaterConvergeReason?: string | null; updaterConvergeNextAt?: Date | null };
         if ("updaterConvergeTarget" in d) world.db.target = d.updaterConvergeTarget ?? null;
         if ("updaterConvergeAttempts" in d) world.db.attempts = d.updaterConvergeAttempts ?? 0;
@@ -211,8 +225,9 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(script).toContain(`'${U}'`);
     expect(script).toContain(`'${A_AMD}'`); // the x86_64 agent's per-platform digest, not the arm64 one
     expect(script).not.toContain(A_ARM);
-    expect(script).toContain(`--apply-host-files "$VERSION" '${H}'`);
-    expect(script).toMatch(/"\$HNAME" tugra-updater agent 2>&1\)"/);
+    expect(script).toContain(`'${H}' tugra-updater agent`); // the signed host-files digest goes to the helper, which applies them under the lock
+    expect(script).not.toContain("--apply-host-files");
+    expect(script).toMatch(/ 'c{64}' tugra-updater agent 2>&1\)"/);
     expect(script).toContain(`VERSION='${OWN}'`);
     expect(r.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "instance_update.stack_converge", target: "srv1" }));
     expect(r.record()).toMatchObject({ phase: "restarting", services: ["tugra-updater", "agent"], containerId: HID, attemptId: attemptOf(script) });
@@ -245,7 +260,7 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     for (let n = 1; n < MAX_ATTEMPTS; n++) {
       t += VERIFY_AFTER_MS + 1000;
       at(t);
-      r.world.helperLines = `TUGRA_PROBE helper=${HID}:${r.record().attemptId}:exited:1\nTUGRA_PROBE helperdiag=${HID}:name_conflict\n`;
+      r.world.helperLines = `TUGRA_PROBE helper=${HID}:${r.record().attemptId}:exited:1\nTUGRA_PROBE helperlines=${HID}:locked;verified;up=1 diag=name_conflict;\n`;
       expect(await r.svc.reconcile()).toBe("waiting"); // judged failed
       expect(r.record()).toMatchObject({ attempts: n, phase: "failed", reason: "helper_failed" });
       r.world.helperLines = "";
@@ -287,7 +302,7 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(await r.svc.reconcile()).toBe("scheduled");
     const s = r.refreshCommands()[0];
     expect(s).toContain(`pull_release "$AGENT_REPO" '${A_AMD}'`);
-    expect(s).toMatch(/"\$HNAME" agent 2>&1\)"/);
+    expect(s).toMatch(/ '' agent 2>&1\)"/);
     expect(s).not.toContain("--apply-host-files");
   });
 
@@ -318,9 +333,9 @@ describe("StackConvergeService.reconcile (bootstrap of an updater/agent that lag
     expect(await r.svc.reconcile()).toBe("scheduled");
     const s = r.refreshCommands()[0];
     expect(s).toContain(`pull_release "$UPD_REPO" ''`);
-    expect(s).not.toContain("--apply-host-files");
+    expect(s).not.toContain(`'${H}'`); // no host-files digest for another release's manifest
     expect(s).not.toContain('pull_release "$AGENT_REPO"');
-    expect(s).toMatch(/"\$HNAME" tugra-updater 2>&1\)"/);
+    expect(s).toMatch(/ '' tugra-updater 2>&1\)"/);
   });
 
   it("an agent that lags with no digest for its platform (and a current updater) cannot be refreshed: no-digest, lease released", async () => {
@@ -449,7 +464,7 @@ describe("blocked while another operation owns the stack", () => {
   it("a helper that stopped with 'stack-mismatch' (it re-checked under the lock and changed nothing) is judged as that", async () => {
     const r = rig();
     await r.svc.reconcile();
-    r.world.helperLines = `TUGRA_PROBE helper=${HID}:${r.record().attemptId}:exited:5\nTUGRA_PROBE helpercode=${HID}:TUGRA_HELPER error=stack-mismatch\n`;
+    r.world.helperLines = `TUGRA_PROBE helper=${HID}:${r.record().attemptId}:exited:5\nTUGRA_PROBE helperlines=${HID}:locked;error=stack-mismatch:env;\n`;
     at(VERIFY_AFTER_MS + 1000);
     await r.svc.reconcile();
     expect(r.record()).toMatchObject({ phase: "failed", reason: "stack_mismatch" });
@@ -586,7 +601,7 @@ describe("helper bookkeeping (trace before removal, adoption after Redis loss)",
     await r.svc.reconcile();
     const attempt = r.record().attemptId as string;
     const otherId = "f".repeat(64);
-    r.world.helperLines = `TUGRA_PROBE helper=${HID}:${attempt}:exited:1\nTUGRA_PROBE helperdiag=${HID}:network\nTUGRA_PROBE helper=${otherId}:somebody-elses:exited:0\n`;
+    r.world.helperLines = `TUGRA_PROBE helper=${HID}:${attempt}:exited:1\nTUGRA_PROBE helperlines=${HID}:locked;verified;up=1 diag=network;\nTUGRA_PROBE helper=${otherId}:somebody-elses:exited:0\n`;
     const order: string[] = [];
     const realCas = r.redis.compareAndSet.getMockImplementation()!;
     r.redis.compareAndSet.mockImplementation(async (k: string, e: string | null, n: string, t: number) => {
@@ -607,10 +622,10 @@ describe("helper bookkeeping (trace before removal, adoption after Redis loss)",
   });
 
   it("Redis lost its record while a labelled helper is still running: the attempt is ADOPTED, not started over", async () => {
-    const r = rig({ world: newWorld({ helperLines: `TUGRA_PROBE helper=${HID}:abcdef0123456789:running:0\n` }) });
+    const r = rig({ world: newWorld({ helperLines: `TUGRA_PROBE helper=${HID}:abcdef0123456789:running:0\nTUGRA_PROBE helperlabels=${HID}:${OWN}:tugra-updater,agent\n` }) });
     expect(await r.svc.reconcile()).toBe("waiting");
     expect(r.refreshCommands()).toHaveLength(0);
-    expect(r.record()).toMatchObject({ phase: "restarting", attemptId: "abcdef0123456789", containerId: HID });
+    expect(r.record()).toMatchObject({ phase: "restarting", attemptId: "abcdef0123456789", containerId: HID, services: ["tugra-updater", "agent"] });
   });
 
   it("a give-up survives the loss of Redis: the budget and terminal state come back from the database", async () => {
@@ -649,7 +664,7 @@ describe("helper bookkeeping (trace before removal, adoption after Redis loss)",
 });
 
 describe("secret-shaped diagnostics never reach the record, the API view or the logs", () => {
-  const SECRETS = ["hunter2-s3cret", "ghp_AbCdEf1234567890AbCdEf1234567890", "topsecret123"];
+  const SECRETS = ["hunter2-s3cret", "ghp_AbCdEf1234567890AbCdEf1234567890", "topsecret123", "short-secret"];
   const leaky = "TUGRA_STEP diag=unknown\nTUGRA_STEP detail=Error https://deploy:hunter2-s3cret@ghcr.io/v2/x TOKEN=ghp_AbCdEf1234567890AbCdEf1234567890 PASSWORD=topsecret123\nTUGRA_STEP error=pull-updater\n";
 
   it("a failed refresh with credentials in its output: redacted everywhere", async () => {
@@ -659,7 +674,7 @@ describe("secret-shaped diagnostics never reach the record, the API view or the 
     await r.svc.reconcile();
     const everything = JSON.stringify([r.redis.data.get(CONVERGE_RECORD_KEY), await r.svc.view(), r.world.db, logs, (r.audit.log as jest.Mock).mock.calls]);
     for (const secret of SECRETS) expect(everything).not.toContain(secret);
-    expect((await r.svc.view()).detail).toContain("***");
+    expect((await r.svc.view()).detail).toBe("an error the hub does not recognise"); // a fixed class, never the output
   });
 
   it("a helper's log excerpt with credentials is redacted too, and an exception message is never logged", async () => {
@@ -667,7 +682,7 @@ describe("secret-shaped diagnostics never reach the record, the API view or the 
     for (const m of ["warn", "log", "error", "debug"] as const) jest.spyOn(Logger.prototype, m).mockImplementation((...a: unknown[]) => void logs.push(a.map(String).join(" ")));
     const r = rig();
     await r.svc.reconcile();
-    r.world.helperLines = `TUGRA_PROBE helper=${HID}:${r.record().attemptId}:exited:1\nTUGRA_PROBE helperdiag=${HID}:unknown\nTUGRA_PROBE helperlog=${HID}:Error https://u:hunter2-s3cret@r.example TOKEN=ghp_AbCdEf1234567890AbCdEf1234567890\n`;
+    r.world.helperLines = `TUGRA_PROBE helper=${HID}:${r.record().attemptId}:exited:1\nTUGRA_PROBE helperlines=${HID}:locked;up=1 diag=unknown;password: short-secret;\n`;
     at(VERIFY_AFTER_MS + 1000);
     await r.svc.reconcile();
     (r.agentWs.sendCommand as jest.Mock).mockRejectedValue(new Error("boom PASSWORD=topsecret123"));
@@ -787,5 +802,212 @@ describe("StackConvergeService.refreshNow (the panel's one-click refresh)", () =
     expect(await r.svc.refreshNow()).toBe("unavailable");
     expect(await r.svc.view()).toMatchObject({ state: "behind", reason: "update_in_progress", attempts: 0 });
     expect(r.refreshCommands()).toHaveLength(0);
+  });
+});
+
+
+describe("a stopped or missing service never becomes `current` (item 3)", () => {
+  const stopped = (w: World) => {
+    w.updater = { present: true, running: false, version: OWN };
+    w.agent = { present: true, running: true, version: OWN };
+  };
+  const failAfterWindow = async (r: ReturnType<typeof rig>) => {
+    await r.svc.reconcile();
+    stopped(r.world);
+    at(VERIFY_WINDOW_MS + 5000);
+    await r.svc.reconcile();
+    expect(r.record()).toMatchObject({ phase: "failed", reason: "not_running", services: expect.arrayContaining(["tugra-updater"]) });
+  };
+
+  it("after the failure is recorded the card still says failed (the label matches, the container is stopped), and the next pass does NOT clear it or its budget", async () => {
+    const r = rig();
+    await failAfterWindow(r);
+    expect(await r.svc.view()).toMatchObject({ state: "failed", behind: true, reason: "not_running", attempts: 1 });
+    at(VERIFY_WINDOW_MS + 6000);
+    expect(await r.svc.reconcile()).toBe("waiting"); // backoff: not due, not cleared
+    expect(r.record()).toMatchObject({ phase: "failed", attempts: 1, services: ["tugra-updater", "agent"] });
+    expect(r.world.db).toMatchObject({ phase: "failed", attempts: 1 });
+    expect(await r.svc.view()).toMatchObject({ state: "failed", reason: "not_running" });
+  });
+
+  it("when the retry is due it STARTS the stopped service again (a current label is not a reason to do nothing), and only a probe that sees it running clears the failure", async () => {
+    const r = rig({ world: newWorld({ refreshOut: "TUGRA_STEP scheduled=tugra-updater\n" }) });
+    await failAfterWindow(r);
+    const sent = r.refreshCommands().length;
+    at(VERIFY_WINDOW_MS + 5000 + BACKOFF_MS[0] + 1000);
+    expect(await r.svc.reconcile()).toBe("scheduled");
+    expect(r.refreshCommands()).toHaveLength(sent + 1);
+    expect(r.record()).toMatchObject({ phase: "restarting", services: ["tugra-updater"] });
+    // the helper's compose up started it
+    recreated(r.world);
+    (r.prisma.server.findFirst as jest.Mock).mockResolvedValue({ id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] });
+    at(VERIFY_WINDOW_MS + 5000 + BACKOFF_MS[0] + 1000 + VERIFY_AFTER_MS + 1000);
+    expect(await r.svc.reconcile()).toBe("current");
+    expect(r.record()).toBeNull();
+    expect(r.world.db).toMatchObject({ target: null, attempts: 0, phase: null });
+  });
+
+  it("a MISSING updater after the recreate keeps its failure too (a later pass does not lose it)", async () => {
+    const r = rig();
+    await r.svc.reconcile();
+    r.world.updater = { present: false, running: false, version: null };
+    r.world.agent = { present: true, running: true, version: OWN };
+    at(VERIFY_WINDOW_MS + 5000);
+    await r.svc.reconcile();
+    expect(r.record()).toMatchObject({ phase: "failed", services: ["tugra-updater", "agent"] });
+    at(VERIFY_WINDOW_MS + 7000);
+    await r.svc.reconcile();
+    expect(r.record()).toMatchObject({ phase: "failed" });
+    expect(await r.svc.view()).toMatchObject({ state: "failed" });
+  });
+
+  it("the manual route's `current` shortcut needs a fresh RUNNING observation and no unresolved attempt", async () => {
+    // a cached probe that says the updater runs the release, but a stopped container is what the last attempt left
+    const r = rig();
+    await r.svc.reconcile();
+    stopped(r.world);
+    at(VERIFY_WINDOW_MS + 5000);
+    await r.svc.reconcile(); // failed record, probe info: version OWN, running false
+    expect(await r.svc.refreshNow()).toBe("started"); // not "current"
+    await r.svc.settled();
+    // and a cached probe with running=false never short-cuts either
+    const w = newWorld();
+    recreated(w);
+    w.updater.running = false;
+    const cur = rig({ world: w, local: { id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] } });
+    await cur.svc.reconcile();
+    expect(await cur.svc.refreshNow()).not.toBe("current");
+    await cur.svc.settled();
+  });
+});
+
+describe("the beta.89 transition: nothing is touched while the old updater may still be working (item 2)", () => {
+  it("an unlabelled legacy helper that is still running means waiting_for_old_updater, and nothing is pulled or recreated", async () => {
+    const r = rig({ world: newWorld({ helperLines: "TUGRA_PROBE legacyhelper=running\n" }) });
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.refreshCommands()).toHaveLength(0);
+    expect(await r.svc.view()).toMatchObject({ reason: "waiting_for_old_updater", attempts: 0 });
+    expect(r.redis.data.has(UPDATE_LOCK_KEY)).toBe(false);
+    // an EXITED legacy helper no longer blocks
+    const done = rig({ world: newWorld({ helperLines: "TUGRA_PROBE legacyhelper=exited\n" }) });
+    expect(await done.svc.reconcile()).toBe("scheduled");
+  });
+
+  it("a watcher that never announced lock-aware code (its job status is only minutes old) is waited for; one that announces it is not", async () => {
+    const fresh = JSON.stringify({ phase: "done", targetVersion: OWN, error: null });
+    const old = rig({ init: { [UPDATE_STATUS_KEY]: fresh } });
+    old.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 30_000; // written 30 s ago (the status keeps its 1 h TTL)
+    expect(await old.svc.reconcile()).toBe("waiting");
+    expect(old.refreshCommands()).toHaveLength(0);
+    expect(await old.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
+    // once that status is older than the quiet window, the old updater is considered idle
+    at(6 * 60_000);
+    old.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 6 * 60_000;
+    expect(await old.svc.reconcile()).toBe("scheduled");
+    // a lock-aware watcher announces itself: no waiting at all
+    const aware = rig({ init: { [UPDATE_STATUS_KEY]: fresh, [WATCHER_KEY]: '{"lock":true}' } });
+    aware.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 30_000;
+    expect(await aware.svc.reconcile()).toBe("scheduled");
+  });
+
+  it("the owner's button is unavailable with the same reason while the old updater is finishing", async () => {
+    const r = rig({ init: { [UPDATE_STATUS_KEY]: JSON.stringify({ phase: "done", targetVersion: OWN, error: null }) } });
+    r.redis.data.get(UPDATE_STATUS_KEY)!.exp = Date.now() + 3600_000 - 10_000;
+    expect(await r.svc.refreshNow()).toBe("unavailable");
+    expect(await r.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
+    expect(r.refreshCommands()).toHaveLength(0);
+  });
+});
+
+describe("ownership in Redis and the database (item 4)", () => {
+  it("a pass that lost its pass lease writes and deletes NOTHING (a paused pass cannot wipe a newer attempt)", async () => {
+    const r = rig();
+    await r.svc.reconcile(); // restarting record
+    const before = r.redis.data.get(CONVERGE_RECORD_KEY)!.v;
+    at(VERIFY_AFTER_MS + 1000);
+    recreated(r.world);
+    (r.prisma.server.findFirst as jest.Mock).mockResolvedValue({ id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] });
+    // while this pass is probing, its pass lease lapses and another pass takes it
+    r.world.onProbe = () => r.redis.data.set(CONVERGE_PASS_KEY, { v: "pass:someone-else", exp: Date.now() + 600_000 });
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.redis.data.get(CONVERGE_RECORD_KEY)!.v).toBe(before); // untouched, not deleted
+    expect(r.redis.data.get(CONVERGE_PASS_KEY)!.v).toBe("pass:someone-else"); // and the other holder's lease is not released
+  });
+
+  it("the record is deleted only if it is still the exact record this pass read (compare-and-delete)", async () => {
+    const r = rig();
+    await r.svc.reconcile();
+    at(VERIFY_AFTER_MS + 1000);
+    recreated(r.world);
+    (r.prisma.server.findFirst as jest.Mock).mockResolvedValue({ id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] });
+    const realGet = r.redis.get.getMockImplementation()!;
+    let flipped = false;
+    r.redis.get.mockImplementation(async (k: string) => {
+      const v = await realGet(k);
+      if (k === CONVERGE_RECORD_KEY && !flipped) {
+        flipped = true;
+        r.redis.data.set(CONVERGE_RECORD_KEY, { v: JSON.stringify({ ...JSON.parse(v!), attempts: 2 }), exp: null }); // a newer record lands right after the read
+      }
+      return v;
+    });
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(JSON.parse(r.redis.data.get(CONVERGE_RECORD_KEY)!.v).attempts).toBe(2); // the newer record stands
+  });
+
+  it("the DATABASE is authoritative for the attempt budget: Redis cannot hand back attempts that were spent", async () => {
+    const r = rig();
+    r.world.db = { target: OWN, attempts: 3, phase: "failed", reason: "pull_failed", nextAt: new Date(Date.now() + 3600_000), gen: 7 };
+    await r.svc.reconcile(); // Redis has no record: the durable one is what the pass sees (and waits on)
+    expect(r.refreshCommands()).toHaveLength(0);
+    expect(await r.svc.view()).toMatchObject({ state: "failed", attempts: 3 });
+    // a Redis record that claims fewer attempts is corrected from the database
+    r.redis.data.set(CONVERGE_RECORD_KEY, { v: JSON.stringify({ target: OWN, attempts: 1, phase: "failed", startedAt: null, scheduledAt: null, lastAttemptAt: null, nextAttemptAt: new Date(Date.now() + 3600_000).toISOString(), reason: "pull_failed", detail: null, helper: null, attemptId: null, services: ["tugra-updater"], containerId: null, manual: false }), exp: null });
+    expect(await r.svc.view()).toMatchObject({ attempts: 3 });
+  });
+
+  it("every durable write names the generation it read: a newer generation (another pass wrote) stops this pass instead of being overwritten", async () => {
+    const r = rig({ world: newWorld({ refreshExit: 4, refreshOut: "TUGRA_STEP error=pull-updater\n" }) });
+    r.world.onRefresh = () => {
+      r.world.db.gen += 5; // another process wrote the durable row while the refresh script was running
+    };
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.world.db).toMatchObject({ attempts: 0, phase: null }); // the stale writer did not land
+  });
+
+  it("the update lease is released with its own token only", async () => {
+    const r = rig({ world: newWorld({ refreshExit: 4, refreshOut: "TUGRA_STEP error=pull-updater\n" }) });
+    r.redis.releaseLease.mockClear();
+    await r.svc.reconcile();
+    const calls = r.redis.releaseLease.mock.calls.filter((c) => c[0] === UPDATE_LOCK_KEY);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(String(c[1])).toMatch(/^converge:[0-9a-f]{16}$/);
+  });
+});
+
+describe("adoption after a Redis loss uses the helper's own labels (item 7)", () => {
+  const live = (services: string, target = OWN) => `TUGRA_PROBE helper=${HID}:abcdef0123456789:running:0\nTUGRA_PROBE helperlabels=${HID}:${target}:${services}\n`;
+
+  it("the target release and the EXACT service list come from the labels, not from what still looks behind", async () => {
+    // the helper already replaced the updater with a stopped current-version container; only the agent still looks behind
+    const w = newWorld({ helperLines: live("tugra-updater,agent") });
+    w.updater = { present: true, running: false, version: OWN };
+    const r = rig({ world: w });
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.record()).toMatchObject({ phase: "restarting", attemptId: "abcdef0123456789", services: ["tugra-updater", "agent"], containerId: HID });
+    // the helper ends; the stopped updater is NOT mistaken for success
+    r.world.helperLines = `TUGRA_PROBE helper=${HID}:abcdef0123456789:exited:0\nTUGRA_PROBE helperlabels=${HID}:${OWN}:tugra-updater,agent\n`;
+    r.world.agent = { present: true, running: true, version: OWN };
+    (r.prisma.server.findFirst as jest.Mock).mockResolvedValue({ id: "srv1", arch: "x86_64", agentVersion: OWN, capabilities: ["deploy"] });
+    at(VERIFY_AFTER_MS + 1000);
+    await r.svc.reconcile();
+    expect(r.record()).not.toBeNull();
+    expect(await r.svc.view()).not.toMatchObject({ state: "current" });
+  });
+
+  it("a helper started for ANOTHER release, or without labels, is not adopted", async () => {
+    const other = rig({ world: newWorld({ helperLines: live("agent", "0.1.0-beta.19") }) });
+    expect(await other.svc.reconcile()).toBe("scheduled"); // a normal attempt: the foreign helper is not ours to adopt
+    const bare = rig({ world: newWorld({ helperLines: `TUGRA_PROBE helper=${HID}:abcdef0123456789:running:0\n` }) });
+    expect(await bare.svc.reconcile()).toBe("scheduled");
   });
 });

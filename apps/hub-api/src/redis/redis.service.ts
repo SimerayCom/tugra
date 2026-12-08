@@ -121,6 +121,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return Number(r) === 1;
   }
 
+  /** Delete the key only while it still holds exactly `expected`. Returns whether it deleted. */
+  async compareAndDelete(key: string, expected: string): Promise<boolean> {
+    const r = await this.redis.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", 1, key, expected);
+    return Number(r) === 1;
+  }
+
+  /** Seconds a key has left (-1 no expiry, -2 absent). */
+  async ttl(key: string): Promise<number> {
+    return this.redis.ttl(key);
+  }
+
   /**
    * Append to a capped "held alerts" ledger: the list keeps the newest `cap` entries, a sibling counter keeps the
    * true total (so a flood bigger than the cap still reports its real size). Both expire together. Returns the total.

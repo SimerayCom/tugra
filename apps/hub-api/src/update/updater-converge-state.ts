@@ -33,6 +33,7 @@ export type ConvergeReason =
   | "stack_mismatch"
   | "refresh_running"
   | "lock_busy"
+  | "waiting_for_old_updater"
   | "agent_error";
 
 export const CONVERGE_REASONS: readonly ConvergeReason[] = [
@@ -56,6 +57,7 @@ export const CONVERGE_REASONS: readonly ConvergeReason[] = [
   "stack_mismatch",
   "refresh_running",
   "lock_busy",
+  "waiting_for_old_updater",
   "agent_error",
 ];
 
@@ -109,9 +111,13 @@ export interface HelperTrace {
   attempt: string | null;
   status: string;
   exitCode: number | null;
-  /** A fixed code the helper itself printed (`TUGRA_HELPER error=...`): no-lock | stack-mismatch | up-failed; else null. */
+  /** A fixed code the helper itself printed (`TUGRA_HELPER error=...`): lock-busy | no-flock | stack-mismatch | up-failed; else null. */
   code: string | null;
+  /** In words, from the helper's fixed diagnostic class (never raw output). */
   log: string;
+  /** The release and the exact services this helper was started for (its labels): adoption after a Redis loss uses these. */
+  target?: string | null;
+  services?: string[];
 }
 
 /** One compose service as the probe saw it. `present` false = no container; version null = unreadable/unlabelled. */
@@ -126,11 +132,17 @@ export interface ServiceObs {
  * bearer/basic tokens and long base64/hex-looking runs. What is left is a short, plain excerpt.
  */
 export function redactDiagnostic(text: string): string {
+  const SECRET_KEY = "(?:pass(?:word|wd)?|pwd|secret|token|api[-_]?key|key|credential|authorization|auth|bearer|cookie|private)";
   return text
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@")
-    .replace(/\b(authorization|proxy-authorization)\s*[:=]\s*\S+(\s+\S+)?/gi, "$1: ***")
+    .replace(/\b(proxy-authorization|authorization)\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?:"[^"]*"|'[^']*'|\S+)/gi, "$1=***")
+    // `password: x`, `token = "two words"`, `SECRET_KEY: 'a b'`: the value goes, however short or quoted
+    .replace(new RegExp(`\\b([A-Za-z0-9_.-]*${SECRET_KEY}[A-Za-z0-9_.-]*)\\s*[:=]\\s*(?:"[^"]*"|'[^']*'|\\S+(?:\\s+(?:bearer|basic)\\s+\\S+)?)`, "gi"), "$1=***")
+    // command-line flags: `--password hunter2`, `-p secret` style
+    .replace(/(--?[a-z-]*(?:pass(?:word|wd)?|token|secret|key|credential)[a-z-]*)\s+(?!-)\S+/gi, "$1 ***")
     .replace(/\b(bearer|basic)\s+\S+/gi, "$1 ***")
-    .replace(/\b[A-Za-z_][A-Za-z0-9_.-]*=\S+/g, (m) => `${m.slice(0, m.indexOf("="))}=***`)
+    // any other KEY=value pair, quoted values (with spaces) included
+    .replace(/\b[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*(?:"[^"]*"|'[^']*'|\S+)/g, (m) => `${m.slice(0, m.indexOf("=")).trim()}=***`)
     .replace(/[A-Za-z0-9+_-]{24,}={0,2}/g, "***")
     .replace(/[A-Za-z0-9+/]{48,}={0,2}/g, "***")
     .replace(/\s+/g, " ")
@@ -238,7 +250,8 @@ export function confirmTargets(services: readonly string[], obs: Record<string, 
 /** Why a helper that was scheduled did not bring the release: what it left behind, else an honest "no trace". */
 export function helperFailure(helper: HelperTrace | null): { reason: ConvergeReason; detail: string | null } {
   if (helper?.code === "stack-mismatch") return { reason: "stack_mismatch", detail: null };
-  if (helper?.code === "no-lock") return { reason: "lock_busy", detail: null };
+  if (helper?.code === "lock-busy" || helper?.code === "no-lock") return { reason: "lock_busy", detail: null };
+  if (helper?.code === "no-flock") return { reason: "agent_error", detail: "flock is missing in the update helper image" };
   if (helper && helper.status === "exited" && helper.exitCode !== null && helper.exitCode !== 0) {
     return { reason: "helper_failed", detail: helper.log || `the restart helper exited with code ${helper.exitCode}` };
   }

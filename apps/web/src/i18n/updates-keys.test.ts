@@ -53,6 +53,7 @@ describe("update helper refresh strings", () => {
     "stack_mismatch",
     "refresh_running",
     "lock_busy",
+    "waiting_for_old_updater",
     "agent_error",
   ];
   it("every reason code the hub can send (and the unknown fallback) has an English sentence, and the card knows the same codes", () => {

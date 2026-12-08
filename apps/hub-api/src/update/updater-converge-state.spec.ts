@@ -157,6 +157,24 @@ describe("redactDiagnostic (nothing secret-shaped leaves the script's output)", 
       expect(JSON.stringify(r)).not.toContain("abcd1234");
     }
   });
+  it("SHORT secrets and `key: value` / quoted values with spaces go too", () => {
+    const cases: Array<[string, string[]]> = [
+      ["login failed password: x1 for deploy", ["x1"]],
+      ['PASSWORD="my short secret" and more', ["my short", "secret\"", "short secret"]],
+      ["token = tiny then", ["tiny"]],
+      ["DB_PASS='a b c' next", ["a b c"]],
+      ["Authorization: Bearer abc123", ["abc123"]],
+      ["docker login --password hunter2 -u me", ["hunter2"]],
+      ["secret: tiny; api_key: k9", ["tiny", "k9"]],
+      ["proxy-authorization: basic dXNlcjpw", ["dXNlcjpw"]],
+    ];
+    for (const [text, secrets] of cases) {
+      const out = redactDiagnostic(text);
+      for (const secret of secrets) expect(`${text} => ${out}`.slice(text.length + 4)).not.toContain(secret);
+    }
+    expect(redactDiagnostic("password: x1")).toContain("***");
+  });
+
   it("keeps ordinary diagnostics readable", () => {
     expect(redactDiagnostic("no space left on device")).toBe("no space left on device");
   });

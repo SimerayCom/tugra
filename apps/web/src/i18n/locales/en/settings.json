@@ -160,6 +160,7 @@
   "updaterReason_stack_mismatch": "the install files and the running release disagree, so nothing was changed.",
   "updaterReason_refresh_running": "another refresh is still running.",
   "updaterReason_lock_busy": "an update or another refresh is working on the stack right now.",
+  "updaterReason_waiting_for_old_updater": "the previous update helper is still finishing its last job; the refresh waits until it is quiet.",
   "updaterReason_agent_error": "the local agent did not complete the refresh.",
   "updaterReason_unknown": "the cause is not known.",
   "updateChannel": "Release channel",

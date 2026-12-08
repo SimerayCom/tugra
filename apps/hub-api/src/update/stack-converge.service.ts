@@ -69,6 +69,11 @@ const INTERVAL_MS = 10 * 60_000;
 /** A recorded "restarting" is shown as failed this long after the verify window if nothing settled it (agent unreachable). */
 const VIEW_GRACE_MS = 60_000;
 const IN_FLIGHT_PHASES = new Set(["queued", "pulling", "recreating"]);
+/** An updater that announces it runs the lock-aware script writes this key (scripts/update.sh announce_watcher). */
+export const WATCHER_KEY = "instance:update:watcher";
+/** The status key is written with this TTL (updater.service); one younger than the window below means a job just ended. */
+const STATUS_TTL_S = 3600;
+const OLD_WATCHER_QUIET_S = 5 * 60;
 
 export type ConvergeOutcome =
   | "disabled"
@@ -93,6 +98,8 @@ interface StoredInfo {
   version: string | null;
   image: string | null;
   checkedAt: string;
+  /** Whether the updater container was running at that probe. */
+  running?: boolean;
 }
 
 const PHASES: readonly ConvergePhase[] = ["idle", "running", "restarting", "blocked", "failed", "gave_up"];
@@ -150,6 +157,11 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
   private verifyTimer?: NodeJS.Timeout;
   /** The raw record this pass last read or wrote: every write is a compare-and-set against it. */
   private lastRaw: string | null = null;
+  /** The pass lease this pass holds: re-checked before every record write or delete (a pass that lost it stops). */
+  private currentPass: string | null = null;
+  /** The generation of the durable row this pass read; every durable write names it. */
+  private dbGen = 0;
+  private mirrored = "";
   /** The background run a manual refresh started (tests await it; production ignores it). */
   private pending: Promise<ConvergeOutcome> | null = null;
 
@@ -207,6 +219,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     try {
       leased = await this.redis.acquireLease(CONVERGE_PASS_KEY, token, PASS_TTL_S);
       if (!leased) return "in-progress";
+      this.currentPass = token;
       const own = appVersion();
       const now = Date.now();
       const rec = await this.loadForPass(own);
@@ -226,10 +239,13 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         return "unavailable";
       }
       const info = await this.readInfo();
-      if (info?.present && info.version && !isBehind(own, info.version) && !isBehind(own, pre.local.agentVersion) && now - Date.parse(info.checkedAt) < PANEL_MIN_GAP_MS) {
+      // "current" only from a fresh observation: the updater present, RUNNING and on the release - and no attempt whose services
+      // are still unconfirmed (a failure or a stopped service is not cleared by a label that happens to match).
+      const unresolved = !!rec && rec.services.length > 0;
+      if (info?.present && info.running === true && info.version && !unresolved && !isBehind(own, info.version) && !isBehind(own, pre.local.agentVersion) && now - Date.parse(info.checkedAt) < PANEL_MIN_GAP_MS) {
         return "current";
       }
-      await this.writeRecord({ ...freshRecord(own, now, true), phase: "running" });
+      await this.writeRecord({ ...freshRecord(own, now, true), phase: "running", services: rec?.services ?? [] });
       handedOver = true;
       this.pending = this.finishPass(token, () => this.run(true, token));
       void this.pending.catch(() => undefined);
@@ -240,6 +256,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     } finally {
       if (!handedOver) {
         if (leased) await this.redis.releaseLease(CONVERGE_PASS_KEY, token).catch(() => undefined);
+        this.currentPass = null;
         this.running = false;
       }
     }
@@ -268,13 +285,16 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
       startedAt: null,
       nextAttemptAt: null,
     };
+    // An attempt whose services nobody has seen RUNNING the release yet is never "current", even when the version label already
+    // matches (the container may be stopped) or the container is missing altogether. Only a pass that sees every targeted service
+    // running clears the record.
+    const unresolved = !!rec && rec.services.length > 0;
     // A refresh that could not start (agent offline...) is worth showing even though no probe ever read the helper.
-    if (!info || !info.present) return rec?.phase === "blocked" ? { ...empty, reason: rec.reason, detail: rec.detail } : empty;
-    const behind = isBehind(own, info.version);
-    const base: UpdaterView = { ...empty, version: info.version, behind };
-    // An attempt whose restart nobody has confirmed yet is not "current" even when the version label already matches:
-    // the container may be stopped (the pass settles it as running or failed).
-    if (!behind && rec?.phase !== "restarting") return { ...base, state: info.version ? "current" : "unknown" };
+    if ((!info || !info.present) && !unresolved) return rec?.phase === "blocked" ? { ...empty, reason: rec.reason, detail: rec.detail } : empty;
+    const version = info?.present ? info.version : null;
+    const behind = isBehind(own, version) || unresolved;
+    const base: UpdaterView = { ...empty, version, behind };
+    if (!behind) return { ...base, state: version ? "current" : "unknown" };
     if (!rec) return { ...base, state: "behind" };
 
     const ms = (v: string | null) => (v ? Date.parse(v) : NaN);
@@ -370,11 +390,19 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
    * An update that failed over to manual recovery, or one that stopped half-way, owns the stack: nothing is pulled, applied or
    * recreated for a refresh until it is resolved. null = free to go on.
    */
-  private async stackGuard(own: string): Promise<ConvergeReason | null> {
+  private async stackGuard(own: string, probe?: StackProbe): Promise<ConvergeReason | null> {
     const phase = mapStatus(await this.redis.get(UPDATE_STATUS_KEY)).phase;
     if (phase === "recovery_required") return "recovery_required";
     if (mapHalfState(await this.redis.get(UPDATE_HALF_STATE_KEY), own)) return "half_update";
     if (IN_FLIGHT_PHASES.has(phase)) return "update_in_progress";
+    // The transition from an updater that predates the host lock (beta.89 and before): its detached helper is unlabelled and takes
+    // no lock, and a watcher that never announced lock-aware code may still be finishing the job it just ran (checkout sync, image
+    // prune, its own helper launch). Nothing is touched until that old updater is quiet; a lock-aware watcher needs no such wait.
+    if (probe?.legacyHelper && ["running", "created", "restarting"].includes(probe.legacyHelper)) return "waiting_for_old_updater";
+    if (!(await this.redis.get(WATCHER_KEY))) {
+      const left = await this.redis.ttl(UPDATE_STATUS_KEY).catch(() => -2);
+      if (left > STATUS_TTL_S - OLD_WATCHER_QUIET_S) return "waiting_for_old_updater";
+    }
     return null;
   }
 
@@ -404,7 +432,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
   }
 
   private async run(manual: boolean, passToken: string): Promise<ConvergeOutcome> {
-    void passToken;
+    this.currentPass = passToken;
     const pre = await this.preconditions();
     if (!pre.ok) return this.stop(pre.outcome, pre.reason, manual);
     const local = pre.local;
@@ -421,9 +449,11 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
 
     let prior = await this.loadForPass(own);
     // Redis lost its record while a helper of ours is still working: that attempt is adopted, never started over.
-    const live = o1.probe.helpers.find((h) => (h.status === "running" || h.status === "created") && h.attempt);
+    // Adopted as it was STARTED: the release and the exact service list come from the helper's own labels, never from what
+    // still looks behind now (a helper that already replaced a target with a stopped container must still be verified for it).
+    const live = o1.probe.helpers.find((h) => (h.status === "running" || h.status === "created") && h.attempt && h.target === own && (h.services ?? []).length > 0);
     if (live && (!prior || (prior.phase !== "running" && prior.phase !== "restarting") || prior.attemptId !== live.attempt)) {
-      prior = { ...(prior ?? freshRecord(own, Date.now(), false)), phase: "restarting", attemptId: live.attempt, scheduledAt: new Date().toISOString(), containerId: live.id, services: prior?.services?.length ? prior.services : this.targetsOf(o1.decision), helper: live };
+      prior = { ...(prior ?? freshRecord(own, Date.now(), false)), phase: "restarting", attemptId: live.attempt, scheduledAt: new Date().toISOString(), containerId: live.id, services: [...(live.services ?? [])], helper: live };
       await this.writeRecord(prior);
     }
     // A helper's trace is recorded in the record BEFORE its (exited) container is removed.
@@ -437,16 +467,15 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     }
     const helper: HelperTrace | null = mine ?? prior?.helper ?? null;
 
-    // While an attempt is being verified, "not behind" is only a success when every service it recreated is seen RUNNING the intended release.
-    let status: ConvergeStatus = o1.behind ? "behind" : "current";
-    if (!o1.behind && prior?.phase === "restarting" && prior.services.length > 0) {
-      const obs: Record<string, ServiceObs | null> = {
-        "tugra-updater": o1.probe.present ? { present: true, running: o1.probe.running, version: o1.probe.version } : { present: false, running: false, version: null },
-        agent: o1.probe.agent,
-      };
-      const v = confirmTargets(prior.services, obs, own, isBehind);
-      status = v === "confirmed" ? "current" : v === "behind" ? "behind" : "inconclusive";
-    }
+    // The services an earlier attempt targeted stay under verification until a FRESH probe sees every one of them RUNNING the
+    // intended release: a stopped, absent or unreadable one is not success, and a recorded failure is not cleared just because
+    // a later pass ran. (Only a record in `restarting` waits for it; any other unresolved record is retried on its schedule.)
+    const forced = prior && prior.phase !== "idle" ? prior.services : [];
+    const verdict = forced.length > 0 ? confirmTargets(forced, this.obsOf(o1.probe), own, isBehind) : "confirmed";
+    let status: ConvergeStatus;
+    if (o1.behind || verdict === "behind") status = "behind";
+    else if (verdict === "confirmed") status = "current";
+    else status = prior?.phase === "restarting" ? "inconclusive" : "behind";
 
     const plan = planConverge({ own, status, record: prior, helper, now: Date.now(), manual });
     if (plan.action === "none") {
@@ -466,8 +495,8 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
 
     // ---- the attempt ----
     const attemptId = randomBytes(8).toString("hex");
-    let rec: ConvergeRecord = { ...plan.record, helper: null, attemptId, services: [], containerId: null };
-    const guard = await this.stackGuard(own);
+    let rec: ConvergeRecord = { ...plan.record, helper: null, attemptId, services: forced, containerId: null };
+    const guard = await this.stackGuard(own, o1.probe);
     if (guard) {
       await this.writeRecord(blockAttempt(rec, guard));
       return guard === "update_in_progress" ? "update-in-progress" : "waiting";
@@ -490,11 +519,12 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         await this.writeRecord(blockAttempt(rec, "probe_failed"));
         return "probe-failed";
       }
-      if (!o2.behind) {
+      // What lags NOW: a version behind, or a service an earlier attempt targeted that is not running the release.
+      const decision = this.laggingNow(o2, forced, own);
+      if (!decision.refreshUpdater && !decision.refreshAgent) {
         await this.clearRecord();
         return "current";
       }
-      const decision = o2.decision;
       // Digests come ONLY from the signed manifest, and only when it is for this very release.
       const verified = await this.update.verifyLatestEntry();
       const entry = verified.status === "ok" && verified.entry.version === own ? verified.entry : null;
@@ -561,8 +591,19 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     }
   }
 
-  private targetsOf(d: ConvergeDecision): string[] {
-    return plannedServices(d);
+  /** The probe's view of each service the refresh can target. */
+  private obsOf(probe: StackProbe): Record<string, ServiceObs | null> {
+    return {
+      "tugra-updater": probe.present ? { present: true, running: probe.running, version: probe.version } : { present: false, running: false, version: null },
+      agent: probe.agent,
+    };
+  }
+
+  /** The services to refresh now: those a version behind, plus those an earlier attempt targeted that are not seen running the release. */
+  private laggingNow(o: Observation, forced: readonly string[], own: string): ConvergeDecision {
+    const obs = this.obsOf(o.probe);
+    const notOk = (svc: string) => forced.includes(svc) && confirmTargets([svc], obs, own, isBehind) !== "confirmed";
+    return { refreshUpdater: o.decision.refreshUpdater || notOk("tugra-updater"), refreshAgent: o.decision.refreshAgent || notOk("agent") };
   }
 
   /** Remove exited helpers whose trace is already in the record (labelled, owned: the script checks again). */
@@ -593,6 +634,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         version: typeof p.version === "string" ? p.version : null,
         image: typeof p.image === "string" ? p.image : null,
         checkedAt: p.checkedAt,
+        ...(typeof p.running === "boolean" ? { running: p.running } : {}),
       };
     } catch {
       return null;
@@ -601,7 +643,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
 
   /** Store what the probe saw. */
   private async saveProbe(probe: StackProbe): Promise<void> {
-    const next: StoredInfo = { present: probe.present, version: probe.version, image: probe.image, checkedAt: new Date().toISOString() };
+    const next: StoredInfo = { present: probe.present, version: probe.version, image: probe.image, checkedAt: new Date().toISOString(), running: probe.running };
     await this.redis.set(INFO_KEY, JSON.stringify(next), INFO_TTL_S);
   }
 
@@ -642,70 +684,111 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     }
   }
 
-  /** The durable part of the record (budget + terminal state), for when Redis lost it. Only a failed/given-up state for `own` counts. */
-  private async dbRecord(own: string): Promise<ConvergeRecord | null> {
+  /** The durable row (the attempt budget and terminal state). The DATABASE is authoritative for these; Redis only caches them. */
+  private async dbRow(): Promise<{ target: string | null; attempts: number; phase: string | null; reason: string | null; nextAt: Date | null; gen: number } | null> {
     try {
       const row = await this.prisma.instanceSettings.findUnique({
         where: { id: "singleton" },
-        select: { updaterConvergeTarget: true, updaterConvergeAttempts: true, updaterConvergePhase: true, updaterConvergeReason: true, updaterConvergeNextAt: true },
+        select: { updaterConvergeTarget: true, updaterConvergeAttempts: true, updaterConvergePhase: true, updaterConvergeReason: true, updaterConvergeNextAt: true, updaterConvergeGen: true },
       });
-      if (!row || row.updaterConvergeTarget !== own || (row.updaterConvergePhase !== "failed" && row.updaterConvergePhase !== "gave_up")) return null;
-      const reason = (CONVERGE_REASONS as readonly string[]).includes(row.updaterConvergeReason ?? "") ? (row.updaterConvergeReason as ConvergeReason) : null;
-      return {
-        ...freshRecord(own, Date.now(), false),
-        startedAt: null,
-        attempts: row.updaterConvergeAttempts,
-        phase: row.updaterConvergePhase as ConvergePhase,
-        reason,
-        nextAttemptAt: row.updaterConvergeNextAt ? row.updaterConvergeNextAt.toISOString() : null,
-      };
+      if (!row) return null;
+      return { target: row.updaterConvergeTarget, attempts: row.updaterConvergeAttempts, phase: row.updaterConvergePhase, reason: row.updaterConvergeReason, nextAt: row.updaterConvergeNextAt, gen: row.updaterConvergeGen };
     } catch {
       return null;
     }
   }
 
-  /** The record for `own` as a pass must see it: Redis first, else the durable budget; remembers what it read for the compare-and-set. */
-  private async loadForPass(own: string): Promise<ConvergeRecord | null> {
+  /** Redis's record for `own`, with the attempt budget (and a terminal failure Redis lost) taken from the durable row. */
+  private async mergedRecord(own: string): Promise<{ rec: ConvergeRecord | null; raw: string | null; gen: number }> {
     const { rec, raw } = await this.parseRecord();
-    this.lastRaw = raw;
-    if (rec && rec.target === own) return rec;
-    return rec ? null : await this.dbRecord(own);
+    const row = await this.dbRow();
+    const gen = row?.gen ?? 0;
+    const dur = row && row.target === own ? row : null;
+    let mine = rec && rec.target === own ? rec : null;
+    if (mine && dur) mine = { ...mine, attempts: dur.attempts };
+    if (!mine && !rec && dur && (dur.phase === "failed" || dur.phase === "gave_up")) {
+      const reason = (CONVERGE_REASONS as readonly string[]).includes(dur.reason ?? "") ? (dur.reason as ConvergeReason) : null;
+      mine = { ...freshRecord(own, Date.now(), false), startedAt: null, attempts: dur.attempts, phase: dur.phase as ConvergePhase, reason, nextAttemptAt: dur.nextAt ? dur.nextAt.toISOString() : null };
+    }
+    this.rowKey = row ? this.durableKey(row.phase === "failed" || row.phase === "gave_up" ? "durable" : row.attempts > 0 ? "budget" : "none", row) : "";
+    return { rec: mine, raw, gen };
+  }
+
+  private rowKey = "";
+  private durableKey(kind: "durable" | "budget" | "none", row: { target: string | null; attempts: number; phase: string | null; reason: string | null; nextAt: Date | null }): string {
+    return JSON.stringify(
+      kind === "durable"
+        ? { updaterConvergeTarget: row.target, updaterConvergeAttempts: row.attempts, updaterConvergePhase: row.phase, updaterConvergeReason: row.reason, updaterConvergeNextAt: row.nextAt }
+        : kind === "budget"
+          ? { updaterConvergeTarget: row.target, updaterConvergeAttempts: row.attempts, updaterConvergePhase: null, updaterConvergeReason: null, updaterConvergeNextAt: null }
+          : { updaterConvergeTarget: null, updaterConvergeAttempts: 0, updaterConvergePhase: null, updaterConvergeReason: null, updaterConvergeNextAt: null },
+    );
+  }
+
+  /** The record for `own` as a pass must see it; remembers what it read for the compare-and-set, and the durable generation. */
+  private async loadForPass(own: string): Promise<ConvergeRecord | null> {
+    const m = await this.mergedRecord(own);
+    this.lastRaw = m.raw;
+    this.dbGen = m.gen;
+    this.mirrored = this.rowKey;
+    return m.rec;
   }
 
   private async viewRecord(own: string): Promise<ConvergeRecord | null> {
-    const { rec } = await this.parseRecord();
-    if (rec && rec.target === own) return rec;
-    return rec ? null : await this.dbRecord(own);
+    return (await this.mergedRecord(own)).rec;
+  }
+
+  /** A pass that lost its lease (it stalled past it and another pass took over) must not touch the record any more. */
+  private async holdPass(): Promise<void> {
+    if (!this.currentPass) return;
+    if (!(await this.redis.renewLease(CONVERGE_PASS_KEY, this.currentPass, PASS_TTL_S))) throw new LostRecordError();
   }
 
   private async writeRecord(rec: ConvergeRecord): Promise<void> {
+    await this.holdPass();
+    // the durable row first: its generation fences an older writer out; Redis follows
+    await this.mirror(rec);
     const json = JSON.stringify(rec);
     if (!(await this.redis.compareAndSet(CONVERGE_RECORD_KEY, this.lastRaw, json, RECORD_TTL_S))) throw new LostRecordError();
     this.lastRaw = json;
-    await this.mirror(rec);
   }
 
+  /** Delete the record - only the exact record this pass read, and only while it still holds the pass lease. */
   private async clearRecord(): Promise<void> {
-    await this.redis.del(CONVERGE_RECORD_KEY).catch(() => undefined);
+    await this.holdPass();
+    if (this.lastRaw !== null && !(await this.redis.compareAndDelete(CONVERGE_RECORD_KEY, this.lastRaw))) throw new LostRecordError();
     this.lastRaw = null;
     await this.mirror(null);
   }
 
-  /** Keep the budget and terminal state in the DB (best effort): a lost Redis must not hand a given-up refresh a fresh budget. */
+  /**
+   * Keep the budget and terminal state in the DB: a lost Redis must not hand a given-up refresh a fresh budget. Every write
+   * names the generation this pass read; a write that finds a newer one means another pass wrote meanwhile, and this one stops.
+   */
   private async mirror(rec: ConvergeRecord | null): Promise<void> {
+    const durable = rec && (rec.phase === "failed" || rec.phase === "gave_up");
+    const data = durable
+      ? { updaterConvergeTarget: rec.target, updaterConvergeAttempts: rec.attempts, updaterConvergePhase: rec.phase, updaterConvergeReason: rec.reason, updaterConvergeNextAt: rec.nextAttemptAt ? new Date(rec.nextAttemptAt) : null }
+      : rec && rec.attempts > 0
+        ? { updaterConvergeTarget: rec.target, updaterConvergeAttempts: rec.attempts, updaterConvergePhase: null, updaterConvergeReason: null, updaterConvergeNextAt: null }
+        : { updaterConvergeTarget: null, updaterConvergeAttempts: 0, updaterConvergePhase: null, updaterConvergeReason: null, updaterConvergeNextAt: null };
+    const key = JSON.stringify(data);
+    if (key === this.mirrored) return; // nothing durable changed
+    let count = 1;
     try {
-      const durable = rec && (rec.phase === "failed" || rec.phase === "gave_up");
-      await this.prisma.instanceSettings.updateMany({
-        where: { id: "singleton" },
-        data: durable
-          ? { updaterConvergeTarget: rec.target, updaterConvergeAttempts: rec.attempts, updaterConvergePhase: rec.phase, updaterConvergeReason: rec.reason, updaterConvergeNextAt: rec.nextAttemptAt ? new Date(rec.nextAttemptAt) : null }
-          : rec && rec.attempts > 0
-            ? { updaterConvergeTarget: rec.target, updaterConvergeAttempts: rec.attempts }
-            : { updaterConvergeTarget: null, updaterConvergeAttempts: 0, updaterConvergePhase: null, updaterConvergeReason: null, updaterConvergeNextAt: null },
-      });
+      ({ count } = await this.prisma.instanceSettings.updateMany({ where: { id: "singleton", updaterConvergeGen: this.dbGen }, data: { ...data, updaterConvergeGen: this.dbGen + 1 } }));
     } catch (e) {
       this.logger.warn(`could not persist the update helper refresh state: ${errCode(e)}`);
+      return;
     }
+    if (count === 0) {
+      // either a newer generation (another pass wrote: stop) or no row at all (nothing to fence against)
+      const row = await this.dbRow();
+      if (row) throw new LostRecordError();
+      return;
+    }
+    this.dbGen += 1;
+    this.mirrored = key;
   }
 }
 

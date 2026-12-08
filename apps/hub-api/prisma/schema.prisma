@@ -2374,6 +2374,8 @@ model InstanceSettings {
   updaterConvergePhase    String?
   updaterConvergeReason   String?
   updaterConvergeNextAt   DateTime?
+  // Generation of the row above: every write names the generation it read, so an older writer cannot land last.
+  updaterConvergeGen      Int       @default(0)
   initializedAt        DateTime? // set when the first user registers (bootstrap complete)
   allowRegistration    Boolean   @default(false) // closed after the first user; owner re-opens or invites
   edition              String    @default("community") // community | pro | cloud
