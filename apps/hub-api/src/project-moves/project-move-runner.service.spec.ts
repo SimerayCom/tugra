@@ -1,3 +1,4 @@
+import { FenceError } from "./db-fence-other";
 import { ProjectMoveRunnerService, StepError } from "./project-move-runner.service";
 import { VolumeCarryError } from "./project-move-volume-carry.service";
 import { ImageCarryError } from "../image-carry/image-carry.service";
@@ -47,12 +48,16 @@ interface Opts {
   prebuild?: { failApp?: string };
   /** The source database's backup settings. */
   dbBackups?: Row;
+  /** The write fence of the source database: raised ok, refused, or lapsed (it was up, the server says it no longer is). */
+  fence?: "ok" | "fail" | "lapsed";
   /** The dump and the restore run for a while (they are asked about their bytes meanwhile); the dump's errorTail when it fails. */
   slowTransfer?: boolean;
   backupErrorTail?: string;
   restoreErrorTail?: string;
   /** Give the runner the step that makes a replica-set member's copy a standalone. */
   copyPrep?: boolean;
+  /** What the check of the provisioned copy's real server version answers (null = it can take the data). */
+  copyVersion?: string | null;
   /** What the comparison of the restored copy with the source finds (absent = the engine has no such check). */
   consistency?: "ok" | "estimated" | "mismatch" | "unavailable" | "throws";
 }
@@ -225,11 +230,39 @@ function make(o: Opts = {}) {
         }),
       }
     : undefined;
-  const otherCopy = o.copyPrep ? { standaloneCopy: jest.fn(async (_u: string, id: string) => void w.calls.push(`copy.standalone:${id}`)) } : undefined;
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, otherConsistency as never, otherCopy as never);
+  const otherCopy = o.copyPrep || o.copyVersion !== undefined
+    ? {
+        standaloneCopy: jest.fn(async (_u: string, id: string) => void w.calls.push(`copy.standalone:${id}`)),
+        checkTargetVersion: jest.fn(async (src: string, id: string) => {
+          w.calls.push(`copy.version:${src}->${id}`);
+          return o.copyVersion ?? null;
+        }),
+      }
+    : undefined;
+  const otherFence = o.fence
+    ? {
+        covers: () => true,
+        raise: jest.fn(async (id: string) => {
+          w.calls.push(`fence.raise:${id}`);
+          if (o.fence === "fail") throw new FenceError("pause");
+          return { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } };
+        }),
+        verify: jest.fn(async (id: string) => {
+          w.calls.push(`fence.verify:${id}`);
+          return o.fence !== "lapsed";
+        }),
+        keep: jest.fn(() => () => undefined),
+        release: jest.fn(async (id: string, st: { on: boolean }) => {
+          w.calls.push(`fence.release:${id}`);
+          st.on = false;
+          return true;
+        }),
+      }
+    : undefined;
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, otherConsistency as never, otherCopy as never, otherFence as never);
   svc.pollMs = 0;
   svc.xferPollMs = 10;
-  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, otherConsistency };
+  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, otherConsistency, otherFence };
 }
 
 const planOf = (w: World) => parsePlan(w.move.plan);
@@ -273,7 +306,7 @@ describe("ProjectMoveRunnerService: the good path", () => {
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
     expect(backups.restoreTo).toHaveBeenCalledTimes(1);
-    expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true }]);
+    expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true, mapOrphanDefiners: false }]);
   });
 
   it("the app move is asked with the project's own options: target, acknowledgements, DNS flag, retention and the app's exact name", async () => {
@@ -369,6 +402,26 @@ describe("ProjectMoveRunnerService: a replica-set member's copy is a standalone 
     expect(increasing(order(w, "db.clone:d1", "copy.standalone:d1copy", "db.moveToServer:d1copy:s2", "db.provision:d1copy", "restore:d1->d1copy"))).toBe(true);
   });
 
+  it("a move resumed after the copy was created (before it ever started) still gets the standalone config", async () => {
+    const { svc, w } = make({ copyPrep: true, plan: { dbs: { d1: { stage: "created", configOnly: false, oldName: "main", targetDbId: "d1copy" } } } });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "NEW", serverId: "s1" });
+    w.move.phase = "MOVING";
+    await svc.run("pm1");
+    expect(increasing(order(w, "copy.standalone:d1copy", "db.moveToServer:d1copy:s2", "db.provision:d1copy", "copy.version:d1->d1copy", "backup:d1"))).toBe(true);
+  });
+
+  it("the REAL server of the provisioned copy is asked its version before anything is backed up or restored; a copy that cannot be shown fit ends the move there", async () => {
+    const ok = make({ copyPrep: true });
+    await ok.svc.run("pm1");
+    expect(increasing(order(ok.w, "db.provision:d1copy", "copy.version:d1->d1copy", "backup:d1", "restore:d1->d1copy"))).toBe(true);
+    const bad = make({ copyPrep: true, copyVersion: "fcv_unknown" });
+    await bad.svc.run("pm1");
+    expect(bad.w.move.phase).toBe("ROLLED_BACK");
+    expect(bad.w.move.failureReason).toBe("db_version_blocked");
+    expect(bad.w.calls.some((c) => c.startsWith("backup") || c.startsWith("restore") || c.startsWith("appmove"))).toBe(false);
+    expect((bad.w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "version: fcv_unknown" });
+  });
+
   it("a config that cannot be changed fails the copy step like any copy that does not come up", async () => {
     const { svc, w } = make({ copyPrep: true });
     (svc as unknown as { otherCopy: { standaloneCopy: jest.Mock } }).otherCopy.standaloneCopy.mockRejectedValueOnce(new Error("no"));
@@ -402,14 +455,14 @@ describe("ProjectMoveRunnerService: a big database over a slow link (row 15)", (
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("db_backup_failed");
-    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "backup: stalled, no data moved for 900s" });
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "backup: stalled, no data moved for 900s", reason: { kind: "stalled", idleSec: 900 } });
   });
 
   it("so does a restore", async () => {
     const { svc, w } = make({ failRestore: true, restoreErrorTail: "TUGRA_STALLED: no data moved for 900s" });
     await svc.run("pm1");
     expect(w.move.failureReason).toBe("db_restore_failed");
-    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "restore: stalled, no data moved for 900s" });
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "restore: stalled, no data moved for 900s", reason: { kind: "stalled", idleSec: 900 } });
     expect(JSON.stringify([w.move.plan, w.audits])).not.toContain(CANARY);
   });
 
@@ -417,6 +470,87 @@ describe("ProjectMoveRunnerService: a big database over a slow link (row 15)", (
     const { svc, w } = make({ failBackup: true, backupErrorTail: "mysqldump: Got error: 1045: Access denied" });
     await svc.run("pm1");
     expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo!.detail).toBe("backup: mysqldump: Got error: 1045: Access denied");
+  });
+});
+
+describe("ProjectMoveRunnerService: the source database is fenced against writes while its data is read and compared", () => {
+  it("is raised after the apps are frozen and before the dump, held through the comparison and every app's move, and gone with the stopped source", async () => {
+    const { svc, w } = make({ fence: "ok", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(increasing(order(w, "app.stop:a1", "fence.raise:d1", "backup:d1", "restore:d1->d1copy", "consistency:d1->d1copy", "appmove.start:a1", "db.stop:d1"))).toBe(true);
+    expect(w.calls).not.toContain("fence.release:d1"); // a stopped server holds no fence
+    expect(planOf(w).dbs.d1.fence).toBeUndefined();
+  });
+
+  it("a fence that cannot be raised stops the move before anything is copied, with the reason's code", async () => {
+    const { svc, w } = make({ fence: "fail" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls.some((c) => c.startsWith("backup") || c.startsWith("restore") || c.startsWith("appmove"))).toBe(false);
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "fence: pause" });
+  });
+
+  it("a rollback lifts the source's fence first, before anything else is put back", async () => {
+    const { svc, w } = make({ fence: "ok", consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("db_data_mismatch");
+    expect(w.calls).toContain("fence.release:d1");
+    expect(increasing(order(w, "fence.raise:d1", "fence.release:d1", "db.remove:d1copy"))).toBe(true);
+  });
+
+  it("a fence that is lost after the dump (a Redis pause that lapsed during a restart) means the data is read again, under a new fence", async () => {
+    const { svc, w } = make({
+      fence: "lapsed",
+      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "REDIS", on: true, renewedAt: 1 } } } },
+    });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    w.move.phase = "MOVING";
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(increasing(order(w, "fence.verify:d1", "fence.raise:d1", "backup:d1", "restore:d1->d1copy"))).toBe(true);
+  });
+
+  it("a fence that held all along keeps the dump that was taken under it", async () => {
+    const { svc, w } = make({
+      fence: "ok",
+      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true } } } },
+    });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    w.move.phase = "MOVING";
+    await svc.run("pm1");
+    expect(w.calls.filter((c) => c.startsWith("backup:") || c.startsWith("fence.raise"))).toEqual([]);
+    expect(w.calls).toContain("restore:d1->d1copy");
+  });
+});
+
+describe("ProjectMoveRunnerService: the owner's undo fences in reverse", () => {
+  it("fences the COPY while its data is read, and makes the source writable again before it is restored into", async () => {
+    const { svc, w } = (() => {
+      const t = make({
+        fence: "ok",
+        plan: {
+          ownerRollback: true,
+          frozen: ["a1", "a2"],
+          dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+          apps: {
+            a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+            a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+          },
+        },
+        moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      });
+      t.w.apps.get("a1")!.serverId = "s2";
+      t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+      t.w.links.length = 0;
+      t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+      t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+      return t;
+    })();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.raise:d1copy", "backup:d1copy", "fence.release:d1", "restore:d1copy->d1"))).toBe(true);
   });
 });
 
@@ -786,7 +920,7 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
     expect(w.move.failureReason).toBe("rolled_back_by_owner");
     expect(inOrder(w, "app.stop:a1", "link.remove:a1:l9", "backup:d1copy", "restore:d1copy->d1", "appmove.start:a1", "link.create:a1:d1:DATABASE_URL", "app.deploy:a1", "app.start:a2", "db.remove:d1copy")).toBe(true);
     // the way back is a restore of a move too: objects the copy now has under another definer load into the source as the forward ones did
-    expect(t.backups.restoreTo.mock.calls.at(-1)).toEqual(["u1", "d1copy", "b1", "d1", { carry: true }]);
+    expect(t.backups.restoreTo.mock.calls.at(-1)).toEqual(["u1", "d1copy", "b1", "d1", { carry: true, mapOrphanDefiners: false }]);
     // the app is back on the source, linked to the SOURCE database, which runs and has its own name; the copy is gone
     expect(w.apps.get("a1")).toMatchObject({ serverId: "s1", status: "RUNNING" });
     expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" })]);

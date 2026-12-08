@@ -27,14 +27,20 @@ const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 export const PREFLIGHT_OTHER_ENGINES: ReadonlySet<string> = new Set(["MYSQL", "MARIADB", "MONGO", "REDIS", "KEYDB"]);
 
 export interface OtherDbProbe {
+  /** MongoDB: featureCompatibilityVersion of the running server. */
+  fcv?: string | null;
   /** The running server's own version (`7.0.14`, `8.4.13`, `11.4.2-MariaDB`...); null when it did not say. */
   version: string | null;
   /** MongoDB: the replica set the server belongs to, null for a standalone. */
   replicaSet?: { name: string; members: number; primary: boolean } | null;
   /** MySQL / MariaDB: user schemas of the server besides the one the record names; null when unknown. */
   extraSchemas?: number | null;
-  /** MySQL / MariaDB: whether the accounts could be read (root login of the container). */
+  /** MySQL / MariaDB: whether the accounts could be read (root login of the container). Redis / KeyDB: whether ACL LIST answers. */
   accountsReadable?: boolean | null;
+  /** MySQL / MariaDB: views, routines, triggers and events whose definer is an account the server does not have. */
+  orphanDefiners?: number | null;
+  /** Redis / KeyDB: whether the server can hold a write pause. */
+  canFence?: boolean | null;
 }
 
 export interface OtherDbFacts {
@@ -76,7 +82,7 @@ export function isDowngrade(sourceVersion: string | null, targetImage: string): 
   return false;
 }
 
-export function assessOtherDbMoves(facts: OtherDbFacts[], acks: { mongoReplicaSet?: boolean }): { blockers: PlanBlocker[]; warnings: Plan["warnings"] } {
+export function assessOtherDbMoves(facts: OtherDbFacts[], acks: { mongoReplicaSet?: boolean; mysqlOrphanDefiners?: boolean }): { blockers: PlanBlocker[]; warnings: Plan["warnings"] } {
   const blockers: PlanBlocker[] = [];
   const warnings: Plan["warnings"] = [];
   for (const f of facts) {
@@ -96,7 +102,13 @@ export function assessOtherDbMoves(facts: OtherDbFacts[], acks: { mongoReplicaSe
       }
     }
     if ((f.engine === "MYSQL" || f.engine === "MARIADB") && (f.probe.extraSchemas ?? 0) > 0) warnings.push({ code: "db_extra_schemas", ref: f.name });
-    if ((f.engine === "MYSQL" || f.engine === "MARIADB") && f.probe.accountsReadable === false) warnings.push({ code: "db_accounts_unreadable", ref: f.name });
+    // unreadable authorization state is never "nothing to carry": it stops the move
+    if (f.probe.accountsReadable === false && f.engine !== "MONGO") blockers.push({ code: "db_accounts_unreadable", ref: f.name });
+    if ((f.engine === "MYSQL" || f.engine === "MARIADB") && (f.probe.orphanDefiners ?? 0) > 0) {
+      if (acks.mysqlOrphanDefiners) warnings.push({ code: "db_definer_remapped", ref: f.name });
+      else blockers.push({ code: "db_definer_missing", ref: f.name });
+    }
+    if ((f.engine === "REDIS" || f.engine === "KEYDB") && f.probe.canFence === false) blockers.push({ code: "db_cannot_fence", ref: f.name });
   }
   return { blockers, warnings };
 }
@@ -113,28 +125,35 @@ export function mysqlProbeCommand(container: string): string {
     `v=$(r -e "SELECT VERSION()" 2>/dev/null) && echo "TUGRA_PROBE version=$v"`,
     `if n=$(r -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN (${sysSchemas}) AND schema_name <> '$1'" 2>/dev/null); then echo "TUGRA_PROBE schemas=$n"; else echo "TUGRA_PROBE schemas=?"; fi`,
     `if r -e "SELECT COUNT(*) FROM mysql.user WHERE user NOT IN (${MYSQL_SYSTEM_USERS.map((u) => `'${u}'`).join(",")})" >/dev/null 2>&1; then echo "TUGRA_PROBE accounts=ok"; else echo "TUGRA_PROBE accounts=no"; fi`,
+    // an object whose definer is no account of this server (and so none of the accounts the move carries)
+    `o=$(r -e "SELECT COUNT(*) FROM (SELECT definer d FROM information_schema.views WHERE table_schema = '$1' UNION ALL SELECT definer FROM information_schema.routines WHERE routine_schema = '$1' UNION ALL SELECT definer FROM information_schema.triggers WHERE trigger_schema = '$1' UNION ALL SELECT definer FROM information_schema.events WHERE event_schema = '$1') x WHERE x.d NOT IN (SELECT CONCAT(user, CHAR(64), host) FROM mysql.user)" 2>/dev/null) && echo "TUGRA_PROBE orphans=$o"`,
   ].join("\n");
   return `docker exec ${container} sh -c ${shq(body)} tugra-probe`;
 }
 
 /** Redis / KeyDB: the server's version. */
 export function redisProbeCommand(container: string, cli: "redis-cli" | "keydb-cli", password: string): string {
-  const body = `${cli} --no-auth-warning INFO server 2>&1 | tr -d '\\r' | sed -n 's/^redis_version:\\(.*\\)$/TUGRA_PROBE version=\\1/p'`;
-  return `docker exec -e ${shq(`REDISCLI_AUTH=${password}`)} ${container} sh -c ${shq(body)}`;
+  const body = [
+    `${cli} --no-auth-warning INFO server 2>&1 | tr -d '\\r' | sed -n 's/^redis_version:\\(.*\\)$/TUGRA_PROBE version=\\1/p'`,
+    `a=$(${cli} --no-auth-warning ACL LIST 2>&1); case "$a" in "user "*) echo "TUGRA_PROBE accounts=ok";; *"unknown command"*|*"unknown subcommand"*) echo "TUGRA_PROBE accounts=ok";; *) echo "TUGRA_PROBE accounts=no";; esac`,
+    `p=$(${cli} --no-auth-warning CLIENT PAUSE 1 WRITE 2>&1); [ "$p" = OK ] && echo "TUGRA_PROBE fence=ok" || echo "TUGRA_PROBE fence=no"`,
+  ].join("\n");
+  return `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH ${container} sh -c ${shq(body)}`;
 }
 
 export function parseProbe(engine: string, output: string): OtherDbProbe | null {
   if (engine === "MONGO") {
     const m = parseMongoProbe(output);
-    return m ? { version: m.version, replicaSet: m.replicaSet ? { name: m.replicaSet, members: m.members, primary: m.primary } : null } : null;
+    return m ? { version: m.version, fcv: m.fcv, replicaSet: m.replicaSet ? { name: m.replicaSet, members: m.members, primary: m.primary } : null } : null;
   }
   const version = output.match(/^TUGRA_PROBE version=(\S+)/m)?.[1] ?? null;
   if (!version && !/TUGRA_PROBE/.test(output)) return null;
   if (engine === "MYSQL" || engine === "MARIADB") {
     const sc = output.match(/^TUGRA_PROBE schemas=(\d+|\?)/m)?.[1];
-    return { version, extraSchemas: sc && sc !== "?" ? Number(sc) : null, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null };
+    const orph = output.match(/^TUGRA_PROBE orphans=(\d+)/m)?.[1];
+    return { version, extraSchemas: sc && sc !== "?" ? Number(sc) : null, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, orphanDefiners: orph !== undefined ? Number(orph) : null };
   }
-  return { version };
+  return { version, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, canFence: output.includes("TUGRA_PROBE fence=ok") ? true : output.includes("TUGRA_PROBE fence=no") ? false : null };
 }
 
 /** Probes the running source databases of a project move (read-only) and applies the rules. */
@@ -148,38 +167,50 @@ export class OtherDbPreflightService {
     private readonly crypto: CryptoService,
   ) {}
 
-  async assess(input: { databaseIds: string[]; serverId: string; online: boolean; acknowledge: { mongoReplicaSet?: boolean } }): Promise<{ blockers: PlanBlocker[]; warnings: Plan["warnings"] }> {
+  /** One running database probed on its own server (read-only); null when it could not be read. */
+  async probeDatabase(dbId: string): Promise<{ probe: OtherDbProbe | null; engine: string; image: string; configReplicaSet: string | null; name: string } | null> {
+    const d = await this.prisma.database.findUnique({ where: { id: dbId }, select: { id: true, name: true, engine: true, image: true, credentials: true, configFileEnc: true, serverId: true } });
+    if (!d) return null;
+    return { ...(await this.probeRow(d, d.serverId, true)), engine: d.engine, image: d.image, name: d.name };
+  }
+
+  private async probeRow(d: { id: string; name: string; engine: string; image: string; credentials: string; configFileEnc: string | null }, serverId: string, online: boolean): Promise<{ probe: OtherDbProbe | null; configReplicaSet: string | null }> {
+    let creds: DbCredentials | null = null;
+    let config: string | null = null;
+    try {
+      creds = JSON.parse(this.crypto.decrypt(d.credentials)) as DbCredentials;
+      config = d.configFileEnc ? this.crypto.decrypt(d.configFileEnc) : null;
+    } catch {
+      creds = null;
+    }
+    const container = dbContainerName({ id: d.id });
+    let probe: OtherDbProbe | null = null;
+    if (creds && online) {
+      const command =
+        d.engine === "MONGO"
+          ? mongoProbeCommand(container, creds.username, creds.password)
+          : d.engine === "MYSQL" || d.engine === "MARIADB"
+            ? `${mysqlProbeCommand(container)} ${shq(creds.database)}`
+            : redisProbeCommand(container, d.engine === "KEYDB" ? "keydb-cli" : "redis-cli", creds.password);
+      try {
+        const r = await this.agentWs.sendCommand(serverId, command, "backup", 30_000);
+        probe = r.exitCode === 0 ? parseProbe(d.engine, r.output) : null;
+      } catch (e) {
+        this.log.warn(`database probe failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+      }
+    }
+    return { probe, configReplicaSet: d.engine === "MONGO" ? configReplicaSet(config) : null };
+  }
+
+  async assess(input: { databaseIds: string[]; serverId: string; online: boolean; acknowledge: { mongoReplicaSet?: boolean; mysqlOrphanDefiners?: boolean } }): Promise<{ blockers: PlanBlocker[]; warnings: Plan["warnings"] }> {
     const rows = await this.prisma.database.findMany({
       where: { id: { in: input.databaseIds }, serverId: input.serverId, status: "RUNNING", engine: { in: [...PREFLIGHT_OTHER_ENGINES] as never } },
       select: { id: true, name: true, engine: true, image: true, credentials: true, configFileEnc: true },
     });
     const facts: OtherDbFacts[] = [];
     for (const d of rows) {
-      let creds: DbCredentials | null = null;
-      let config: string | null = null;
-      try {
-        creds = JSON.parse(this.crypto.decrypt(d.credentials)) as DbCredentials;
-        config = d.configFileEnc ? this.crypto.decrypt(d.configFileEnc) : null;
-      } catch {
-        creds = null;
-      }
-      const container = dbContainerName({ id: d.id });
-      let probe: OtherDbProbe | null = null;
-      if (creds && input.online) {
-        const command =
-          d.engine === "MONGO"
-            ? mongoProbeCommand(container, creds.username, creds.password)
-            : d.engine === "MYSQL" || d.engine === "MARIADB"
-              ? `${mysqlProbeCommand(container)} ${shq(creds.database)}`
-              : redisProbeCommand(container, d.engine === "KEYDB" ? "keydb-cli" : "redis-cli", creds.password);
-        try {
-          const r = await this.agentWs.sendCommand(input.serverId, command, "backup", 30_000);
-          probe = r.exitCode === 0 ? parseProbe(d.engine, r.output) : null;
-        } catch (e) {
-          this.log.warn(`database probe failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
-        }
-      }
-      facts.push({ name: d.name, engine: d.engine, image: d.image, configReplicaSet: d.engine === "MONGO" ? configReplicaSet(config) : null, probe });
+      const r = await this.probeRow(d, input.serverId, input.online);
+      facts.push({ name: d.name, engine: d.engine, image: d.image, configReplicaSet: r.configReplicaSet, probe: r.probe });
     }
     return assessOtherDbMoves(facts, input.acknowledge);
   }

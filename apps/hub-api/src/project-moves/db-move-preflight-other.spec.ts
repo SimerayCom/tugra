@@ -61,16 +61,29 @@ describe("assessOtherDbMoves", () => {
 
   it("MySQL / MariaDB: other schemas and unreadable accounts are said", () => {
     const my = fact({ engine: "MYSQL", image: "mysql:8", probe: { version: "8.4.13", extraSchemas: 2, accountsReadable: false } });
-    expect(assessOtherDbMoves([my], {}).warnings).toEqual([{ code: "db_extra_schemas", ref: "db" }, { code: "db_accounts_unreadable", ref: "db" }]);
-    expect(assessOtherDbMoves([{ ...my, probe: { version: "8.4.13", extraSchemas: 0, accountsReadable: true } }], {}).warnings).toEqual([]);
+    const out = assessOtherDbMoves([my], {});
+    expect(out.warnings).toEqual([{ code: "db_extra_schemas", ref: "db" }]);
+    expect(out.blockers).toEqual([{ code: "db_accounts_unreadable", ref: "db" }]); // unreadable authorization state stops the move
+    expect(assessOtherDbMoves([{ ...my, probe: { version: "8.4.13", extraSchemas: 0, accountsReadable: true } }], {})).toEqual({ blockers: [], warnings: [] });
+  });
+
+  it("MySQL / MariaDB: objects of a definer nobody has stop the move until the owner accepts the application login for them", () => {
+    const my = fact({ engine: "MYSQL", image: "mysql:8", probe: { version: "8.4.13", orphanDefiners: 2, accountsReadable: true } });
+    expect(assessOtherDbMoves([my], {})).toEqual({ blockers: [{ code: "db_definer_missing", ref: "db" }], warnings: [] });
+    expect(assessOtherDbMoves([my], { mysqlOrphanDefiners: true })).toEqual({ blockers: [], warnings: [{ code: "db_definer_remapped", ref: "db" }] });
+  });
+
+  it("Redis / KeyDB: a server that cannot hold a write pause, or whose ACL cannot be read, stops the move", () => {
+    const r = fact({ engine: "REDIS", image: "redis:6.0", probe: { version: "6.0.9", canFence: false, accountsReadable: false } });
+    expect(assessOtherDbMoves([r], {}).blockers).toEqual([{ code: "db_accounts_unreadable", ref: "db" }, { code: "db_cannot_fence", ref: "db" }]);
   });
 });
 
 describe("the probes", () => {
   it("parse MySQL and Redis answers", () => {
-    expect(parseProbe("MYSQL", "TUGRA_PROBE version=8.4.13\nTUGRA_PROBE schemas=1\nTUGRA_PROBE accounts=ok\n")).toEqual({ version: "8.4.13", extraSchemas: 1, accountsReadable: true });
-    expect(parseProbe("MARIADB", "TUGRA_PROBE schemas=?\nTUGRA_PROBE accounts=no\n")).toEqual({ version: null, extraSchemas: null, accountsReadable: false });
-    expect(parseProbe("REDIS", "TUGRA_PROBE version=7.2.4\n")).toEqual({ version: "7.2.4" });
+    expect(parseProbe("MYSQL", "TUGRA_PROBE version=8.4.13\nTUGRA_PROBE schemas=1\nTUGRA_PROBE accounts=ok\nTUGRA_PROBE orphans=3\n")).toEqual({ version: "8.4.13", extraSchemas: 1, accountsReadable: true, orphanDefiners: 3 });
+    expect(parseProbe("MARIADB", "TUGRA_PROBE schemas=?\nTUGRA_PROBE accounts=no\n")).toEqual({ version: null, extraSchemas: null, accountsReadable: false, orphanDefiners: null });
+    expect(parseProbe("REDIS", "TUGRA_PROBE version=7.2.4\nTUGRA_PROBE accounts=ok\nTUGRA_PROBE fence=ok\n")).toEqual({ version: "7.2.4", accountsReadable: true, canFence: true });
     expect(parseProbe("REDIS", "NOAUTH Authentication required.")).toBeNull();
   });
 
@@ -80,7 +93,7 @@ describe("the probes", () => {
     expect(c).not.toMatch(/\s-p[^\s-]/);
     const r = redisProbeCommand("tugra_db_src1", "keydb-cli", "pw-secret");
     expect(r).toContain("keydb-cli");
-    expect(r).toContain("-e 'REDISCLI_AUTH=pw-secret'");
+    expect(r).toMatch(/^REDISCLI_AUTH='pw-secret' docker exec -e REDISCLI_AUTH /); // inherited from the environment, never an argument
   });
 });
 
@@ -97,7 +110,7 @@ describe("OtherDbPreflightService", () => {
   }
 
   it("probes a running Mongo on the source server and raises the replica-set blocker", async () => {
-    const { svc, sendCommand, prisma } = make([row({})], { exitCode: 0, output: "TUGRA_MONGO 7.0.14 rs0 3 1\n" });
+    const { svc, sendCommand, prisma } = make([row({})], { exitCode: 0, output: "TUGRA_MONGO 7.0.14 rs0 3 1 7.0\n" });
     const out = await svc.assess({ databaseIds: ["d1"], serverId: "s1", online: true, acknowledge: {} });
     expect(out.blockers).toEqual([{ code: "db_replica_set", ref: "mongo" }]);
     expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("tugra_db_d1"), "backup", 30_000);

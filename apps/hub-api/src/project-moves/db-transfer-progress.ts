@@ -59,8 +59,25 @@ export function watchTransferBytes(agentWs: Pick<AgentWsServer, "sendCommand">, 
   };
 }
 
-/** The reason a failed transfer gives in words when its watcher stopped it for a stall; null for any other failure. */
-export function stallReason(output: string | null | undefined): string | null {
+/** How a failed transfer ended, as data: the move stores THIS (and words made from it), not the captured text. */
+export interface TransferFailure {
+  kind: "stalled";
+  idleSec: number;
+}
+
+/**
+ * The structured reason of a transfer the stall watcher stopped; null for any other failure. Today the only source is the watcher's marker line
+ * in the run's output tail; the day the watcher reports a status of its own (the backup-size work), only this function changes.
+ */
+export function transferFailure(output: string | null | undefined): TransferFailure | null {
   const m = (output ?? "").match(/TUGRA_STALLED: no data moved for (\d+)s/);
-  return m ? `stalled, no data moved for ${m[1]}s` : null;
+  return m ? { kind: "stalled", idleSec: Number(m[1]) } : null;
+}
+
+/** The words for a {@link TransferFailure}. */
+export const transferFailureText = (f: TransferFailure): string => `stalled, no data moved for ${f.idleSec}s`;
+
+export function stallReason(output: string | null | undefined): string | null {
+  const f = transferFailure(output);
+  return f ? transferFailureText(f) : null;
 }
