@@ -181,6 +181,11 @@ export default function AppDetailPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
     meta: { successMessage: t("apps.saved") },
   });
+  const skipUnchangedMut = useMutation({
+    mutationFn: (enabled: boolean) => api.setAppSkipUnchangedPush(id, enabled),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
+    meta: { successMessage: t("apps.saved") },
+  });
   const cancelDeploy = useMutation({
     mutationFn: (deploymentId: string) => api.cancelDeployment(id, deploymentId),
     onSuccess: invalidate,
@@ -375,6 +380,15 @@ export default function AppDetailPage() {
             {t("apps.autoDeploy")}
           </label>
           <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.autoDeployHint")}</p>
+          {appData.source === "GIT" && (
+            <>
+              <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", marginTop: 12 }}>
+                <input type="checkbox" checked={appData.skipUnchangedPush ?? false} disabled={skipUnchangedMut.isPending || !appData.canWrite} onChange={(e) => skipUnchangedMut.mutate(e.target.checked)} />
+                {t("apps.skipUnchangedPush")}
+              </label>
+              <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "2px 0 0 24px" }}>{t("apps.skipUnchangedPushHint")}</p>
+            </>
+          )}
           <div style={{ marginTop: 12 }}>
             <Btn variant="ghost" disabled={regen.isPending} onClick={async () => { if (await confirm({ body: t("apps.regenerateConfirm"), danger: true })) regen.mutate(); }}>
               {t("apps.regenerate")}

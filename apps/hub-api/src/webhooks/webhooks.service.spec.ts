@@ -548,7 +548,7 @@ describe("WebhooksService.handle: apps a guided migration run holds (R17/R64)", 
 describe("WebhooksService.handle: a push of the code that is already running", () => {
   const TREE = "a".repeat(40);
   const COMMIT = "b".repeat(40);
-  const appRow = { id: "a1", source: "GIT", gitBranch: "main", gitUrl: "https://github.com/acme/web.git", webhookToken: "tok", webhookSecret: "enc", status: "RUNNING" };
+  const appRow = { id: "a1", source: "GIT", gitBranch: "main", gitUrl: "https://github.com/acme/web.git", webhookToken: "tok", webhookSecret: "enc", status: "RUNNING", skipUnchangedPush: true };
   const payload = (over: Record<string, unknown> = {}) =>
     JSON.stringify({ ref: "refs/heads/main", after: COMMIT, forced: true, repository: { full_name: "acme/web" }, head_commit: { id: COMMIT, tree_id: TREE, message: "x" }, ...over });
   const GH = { "x-github-event": "push" };
@@ -576,6 +576,13 @@ describe("WebhooksService.handle: a push of the code that is already running", (
       expect.objectContaining({ action: "app.deploy.skipped", target: "a1", meta: expect.objectContaining({ trigger: "git-push", reason: "same tree as the running deployment" }) }),
     );
     expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy" }));
+  });
+
+  it("never skips while the setting is off (the default): the push deploys and the app is not even asked", async () => {
+    const t = setup({ app: { skipUnchangedPush: false } });
+    expect((await t.send(payload())).deployed).toBe(true);
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
   });
 
   it("deploys when the app does not vouch for it (another tree, other inputs, something queued or unknown: pushMatchesRunning says no)", async () => {

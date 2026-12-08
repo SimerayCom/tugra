@@ -14,6 +14,13 @@ import { createHash } from "node:crypto";
 /** App columns that move without anyone changing the app's configuration: runtime state and the image-update probe's bookkeeping. */
 export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   "status",
+  // the serving pointer moves with every deploy, the opt-in setting is not a deploy input, and these are cosmetic
+  "servingDeploymentId",
+  "skipUnchangedPush",
+  "iconUpdatedAt",
+  "iconKey",
+  "description",
+  "tags",
   "imageUpstreamDigest",
   "imageUpstreamCheckedAt",
   "imageUpstreamChangedAt",
@@ -22,9 +29,34 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   "imageUpdateNotifiedDigest",
 ]);
 
-/** What a deploy of the app consumes of the commit's identity: the deployed SHA as `SOURCE_COMMIT` (runtime or build), or in a pushed alias tag. */
-export function consumesCommitIdentity(app: { source?: string | null; sourceCommitMode?: string | null; pushToRegistry?: boolean | null; pushImageTag?: string | null }): boolean {
+/**
+ * Whether a Dockerfile's COPY or ADD takes the whole build context (`.`, `./`, `*`) or `.git` itself from the checkout, which brings the git
+ * directory (its HEAD, its commit ids) into the image. Only a Dockerfile the hub holds can be read (an inline one); a repository's own
+ * Dockerfile cannot, which is why the setting's help text warns about it. `COPY --from=` (another stage) is not the checkout.
+ */
+export function dockerfileCopiesGit(text: string | null | undefined): boolean {
+  if (!text) return false;
+  const whole = new Set([".", "./", "*", "./*", ".git", ".git/", "./.git", "./.git/", ".git/*"]);
+  for (const raw of text.replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
+    const m = /^\s*(?:COPY|ADD)\s+(.*)$/i.exec(raw);
+    if (!m) continue;
+    const tokens = m[1].trim().split(/\s+/);
+    if (tokens.some((t) => /^--from=/i.test(t))) continue;
+    const args = tokens.filter((t) => !t.startsWith("--"));
+    if (args.length < 2) continue;
+    const sources = args.slice(0, -1).map((t) => t.replace(/^["'\[]|["',\]]$/g, ""));
+    if (sources.some((t) => whole.has(t))) return true;
+  }
+  return false;
+}
+
+/**
+ * What a deploy of the app consumes of the commit's identity (so the git tree alone does not say what it builds or runs): the deployed SHA as
+ * `SOURCE_COMMIT` (runtime or build), a `{sha}` alias tag, or an inline Dockerfile that copies the checkout's `.git`. Such an app is never skipped.
+ */
+export function consumesCommitIdentity(app: { source?: string | null; sourceCommitMode?: string | null; pushToRegistry?: boolean | null; pushImageTag?: string | null; inlineDockerfile?: string | null }): boolean {
   if (app.source === "GIT" && app.sourceCommitMode && app.sourceCommitMode !== "OFF") return true;
+  if (dockerfileCopiesGit(app.inlineDockerfile)) return true;
   return !!app.pushToRegistry && typeof app.pushImageTag === "string" && app.pushImageTag.includes("{sha}");
 }
 
@@ -56,6 +88,12 @@ export interface ResolvedDeployInputs {
   envMeta?: unknown;
   /** A compose app's per-service domains. */
   serviceDomains?: readonly unknown[] | null;
+  /**
+   * What the app's settings resolve to behind their ids, read by the SAME resolvers a deploy uses: the registry destination (URL, prefix,
+   * username) and a revision of its credential (a hash of the stored blob, never the secret), the effective certificate resolver and DNS-01
+   * settings, and the settings of the servers it builds and runs on that change the build or the runtime.
+   */
+  effective?: unknown;
 }
 
 export interface DeployInputs {
@@ -76,31 +114,7 @@ export function deployInputFingerprint(app: Record<string, unknown>, inputs: Res
     buildArgs: inputs.buildArgs ?? null,
     buildSecrets: inputs.buildSecrets ?? null,
     serviceDomains: inputs.serviceDomains ?? null,
+    effective: inputs.effective ?? null,
   });
   return { fingerprint: createHash("sha256").update(text).digest("hex"), commitBound: consumesCommitIdentity(app) };
-}
-
-/** A deployment row's liveness facts (the columns the choice below reads). */
-export interface LiveCandidate {
-  id: string;
-  createdAt: Date;
-  liveAt?: Date | null;
-}
-
-/**
- * The deployment that is serving: of the SUCCESS rows, the one that became live last. A deployment becomes live when it ends (`liveAt`);
- * a row from before that column existed (or one another module wrote) counts from its creation. NOT the newest by creation: a deploy that
- * waited in the queue while a rollback ran ahead of it ends later than the rollback, and is the one serving.
- */
-export function liveDeploymentOf<T extends LiveCandidate>(successRows: readonly T[]): T | null {
-  let best: T | null = null;
-  let bestAt = -Infinity;
-  for (const r of successRows) {
-    const at = (r.liveAt ?? r.createdAt).getTime();
-    if (best === null || at > bestAt || (at === bestAt && r.createdAt.getTime() > best.createdAt.getTime())) {
-      best = r;
-      bestAt = at;
-    }
-  }
-  return best;
 }

@@ -25,7 +25,10 @@ import {
   buildRemoveScript,
   buildBuildCachePruneScript,
   buildRunScript,
+  buildInvocationDirsRemoveScript,
   gitCloneSteps,
+  gitRemoteHeadScript,
+  parseRemoteHead,
   parseTree,
   buildRegistryPushSteps,
   registryLoginPrelude,
@@ -531,6 +534,97 @@ describe("tree marker (a push of the tree that already runs is not rebuilt)", ()
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
+  });
+});
+
+describe("what the branch points at on the remote (the push-skip's stale-delivery check)", () => {
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", gitBranch: "main", buildType: "DOCKERFILE" };
+
+  it("reads the branch head of a local repository with the real git, one line carrying the nonce", () => {
+    const work = mkdtempSync(join(tmpdir(), "tugra-head-"));
+    try {
+      const repo = join(work, "repo");
+      const env = { ...process.env, GIT_AUTHOR_NAME: "Ömer AYDINOĞLU", GIT_AUTHOR_EMAIL: "o.aydinoglu@simeray.com", GIT_COMMITTER_NAME: "Ömer AYDINOĞLU", GIT_COMMITTER_EMAIL: "o.aydinoglu@simeray.com" };
+      expect(spawnSync("git", ["init", "-q", "-b", "main", repo], { env }).status).toBe(0);
+      writeFileSync(join(repo, "a.txt"), "x\n");
+      spawnSync("git", ["add", "."], { cwd: repo, env });
+      spawnSync("git", ["commit", "-q", "-m", "one"], { cwd: repo, env });
+      const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, env, encoding: "utf8" }).stdout.trim();
+      const run = (spec: AppSpec) => spawnSync("bash", ["-c", gitRemoteHeadScript(spec, NONCE)], { env, encoding: "utf8" });
+      const ok = run({ ...git, gitUrl: `file://${repo}` });
+      expect(ok.status).toBe(0);
+      expect(parseRemoteHead(ok.stdout, NONCE)).toBe(sha);
+      // another branch name: no answer (an empty head), not an error
+      const other = run({ ...git, gitUrl: `file://${repo}`, gitBranch: "nope" });
+      expect(other.stdout.trim()).toBe(`TUGRA_HEAD=:${NONCE}`);
+      expect(parseRemoteHead(other.stdout, NONCE)).toBeNull();
+      // an unreachable remote: no answer either
+      expect(parseRemoteHead(run({ ...git, gitUrl: `file://${work}/missing` }).stdout, NONCE)).toBeNull();
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("authenticates like the clone (token through GIT_ASKPASS, deploy key through GIT_SSH_COMMAND), never in argv, and is bounded", () => {
+    const tok = gitRemoteHeadScript({ ...git, gitToken: "ghs_secret" }, NONCE);
+    expect(tok).toContain('GIT_ASKPASS="$sd/askpass"');
+    expect(tok).not.toContain("ghs_secret");
+    expect(tok).toContain('timeout 20');
+    const key = gitRemoteHeadScript({ ...git, gitUrl: "git@github.com:x/y.git", gitSshKey: "-----BEGIN KEY-----" }, NONCE);
+    expect(key).toContain("GIT_SSH_COMMAND=");
+    expect(key).not.toContain("BEGIN KEY");
+    expect(gitRemoteHeadScript({ ...git, gitUrl: "git@github.com:x/y.git" }, NONCE)).toBe(`set -e\necho "TUGRA_HEAD=:${NONCE}"`); // an SSH repo with no key: no answer
+    expect(spawnSync("bash", ["-n", "-c", tok]).status).toBe(0);
+    expect(() => gitRemoteHeadScript(git, "nope")).toThrow();
+  });
+
+  it("takes only the line with its own nonce, a 40 or 64 hex head", () => {
+    const h = "a".repeat(40);
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}:${NONCE}\n`, NONCE)).toBe(h);
+    expect(parseRemoteHead(`TUGRA_HEAD=${"b".repeat(64)}:${NONCE}`, NONCE)).toBe("b".repeat(64));
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}\n`, NONCE)).toBeNull();
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}:${"1".repeat(32)}\n`, NONCE)).toBeNull();
+    expect(parseRemoteHead(`TUGRA_HEAD=abc:${NONCE}\n`, NONCE)).toBeNull();
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}:${NONCE}`, undefined)).toBeNull();
+  });
+});
+
+describe("each build invocation has its own checkout (an early prebuild cannot re-clone under a running build)", () => {
+  const A = "a".repeat(32);
+  const B = "b".repeat(32);
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", buildType: "DOCKERFILE" };
+
+  it("clones, builds and cleans up in a directory named for the invocation's nonce; two nonces never share one", () => {
+    const sa = buildRunScript({ ...git, markNonce: A }, "prebuild");
+    const sb = buildRunScript({ ...git, markNonce: B }, "prebuild");
+    expect(sa).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}`);
+    expect(sa).not.toContain(`/etc/tugra/builds/abc-${B.slice(0, 12)}`);
+    expect(sb).toContain(`/etc/tugra/builds/abc-${B.slice(0, 12)}`);
+    expect(sa).not.toMatch(/\/etc\/tugra\/builds\/abc( |\n|$)/m); // never the shared per-app directory
+    expect(sa).toContain(`rm -rf /etc/tugra/builds/abc-${A.slice(0, 12)}`);
+    // older directories of the app are swept, the invocation's own never
+    expect(sa).toContain("find /etc/tugra/builds -maxdepth 1 -name 'abc-*' -mmin +120");
+  });
+
+  it("the generated Dockerfiles and the nixpacks plan are the invocation's own too", () => {
+    const inline = buildRunScript({ ...git, markNonce: A, inlineDockerfile: "FROM scratch", buildArgs: { X: "1" } }, "v1");
+    expect(inline).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}.Dockerfile`);
+    expect(inline).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}.args.Dockerfile`);
+    expect(inline).not.toContain("/etc/tugra/builds/abc.Dockerfile");
+    const nix = buildRunScript({ ...git, buildType: "NIXPACKS", markNonce: A }, "v1");
+    expect(nix).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}.plan.json`);
+  });
+
+  it("without a nonce (a caller that runs alone) the per-app directory is kept, byte for byte", () => {
+    const s = buildRunScript(git, "v1");
+    expect(s).toContain("/etc/tugra/builds/abc");
+    expect(s).not.toContain("abc-");
+  });
+
+  it("removing the app removes the invocation directories and generated files a failed build left", () => {
+    expect(buildInvocationDirsRemoveScript({ id: "abc" })).toBe("find /etc/tugra/builds -maxdepth 1 -name 'abc-*' -exec rm -rf {} + 2>/dev/null || true");
+    expect(buildRemoveScript({ id: "abc" })).not.toContain("abc-"); // the byte-identical teardown is untouched; the sweep is its own command
   });
 });
 

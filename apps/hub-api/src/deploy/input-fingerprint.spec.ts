@@ -1,4 +1,4 @@
-import { consumesCommitIdentity, deployInputFingerprint, liveDeploymentOf, VOLATILE_APP_COLUMNS } from "./input-fingerprint";
+import { consumesCommitIdentity, deployInputFingerprint, dockerfileCopiesGit, VOLATILE_APP_COLUMNS } from "./input-fingerprint";
 
 const app = { id: "a1", source: "GIT", gitUrl: "https://github.com/acme/web.git", gitBranch: "main", buildType: "DOCKERFILE", dockerfilePath: "Dockerfile", sourceCommitMode: "OFF", status: "RUNNING", env: {} };
 const inputs: { env: Record<string, string>; buildArgs: Record<string, string>; buildSecrets: Record<string, string>; envMeta?: unknown; serviceDomains: unknown[] } = { env: { A: "1" }, buildArgs: { B: "2" }, buildSecrets: { S: "secret-value" }, serviceDomains: [] };
@@ -59,17 +59,4 @@ describe("deployInputFingerprint", () => {
     expect(deployInputFingerprint({ ...app, sourceCommitMode: "RUNTIME" }, inputs).commitBound).toBe(true);
     expect(deployInputFingerprint(app, inputs).commitBound).toBe(false);
   });
-});
-
-describe("liveDeploymentOf", () => {
-  const d = (id: string, created: number, live: number | null) => ({ id, createdAt: new Date(created), liveAt: live === null ? null : new Date(live) });
-  it("is the one that went live last, whatever the creation order", () => {
-    expect(liveDeploymentOf([d("rollback", 3, 4), d("queued-B", 2, 9), d("A", 1, 1)])?.id).toBe("queued-B");
-    expect(liveDeploymentOf([d("rollback", 3, 4), d("queued-B", 2, 3), d("A", 1, 1)])?.id).toBe("rollback");
-  });
-  it("counts a row without liveAt from its creation, and breaks a tie by creation", () => {
-    expect(liveDeploymentOf([d("old", 10, null), d("new", 2, 5)])?.id).toBe("old");
-    expect(liveDeploymentOf([d("x", 1, 5), d("y", 2, 5)])?.id).toBe("y");
-  });
-  it("is null for no rows", () => expect(liveDeploymentOf([])).toBeNull());
 });

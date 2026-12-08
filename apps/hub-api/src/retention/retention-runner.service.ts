@@ -115,9 +115,12 @@ export class RetentionRunnerService {
     // digest). A QUEUED/RUNNING row or any still-rollbackable row — including the live version, whose image is
     // never pruned — is kept, so rollback() and the auto-rollback prev-finder keep working. Each row holds up
     // to 64KB of logs, so this is the main unbounded-growth bound.
+    // The deployment an app's serving pointer names is never deleted, whatever its age or tags (a compose stack has no image tag, and it is the
+    // row a push-skip decision and a rollback read to know what runs).
+    const servingIds = (await this.prisma.application.findMany({ where: { servingDeploymentId: { not: null } }, select: { servingDeploymentId: true } })).map((a) => a.servingDeploymentId as string);
     const deployment = await this.pruneOlderThan(
       (take) => this.prisma.deployment.findMany({
-        where: { createdAt: { lt: deployCutoff }, status: { in: ["SUCCESS", "FAILED", "CANCELLED"] }, imageTag: null, registryImage: null, imageDigest: null },
+        where: { createdAt: { lt: deployCutoff }, status: { in: ["SUCCESS", "FAILED", "CANCELLED"] }, imageTag: null, registryImage: null, imageDigest: null, ...(servingIds.length ? { id: { notIn: servingIds } } : {}) },
         select: { id: true },
         take,
       }),

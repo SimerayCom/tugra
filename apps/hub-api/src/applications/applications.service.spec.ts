@@ -551,15 +551,16 @@ describe("ApplicationsService", () => {
   });
 
   /** A deploy whose agent answers with `output(nonce)`: the nonce is the one the hub gave this deploy (DeployLogHub.begin's second argument). */
-  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null, shared: unknown[] = []) {
+  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null, shared: unknown[] = [], extra: Record<string, unknown> = {}) {
     const deployLogs = makeDeployLogs();
     const depUpdate = jest.fn().mockResolvedValue({});
     const nonceNow = () => (deployLogs.begin as jest.Mock).mock.calls.at(-1)?.[1] as string;
     const sendCommand = jest.fn().mockImplementation(async (_s: string, script: string) => answer(nonceNow(), script));
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(appRow), update: jest.fn().mockResolvedValue({}) },
-      deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(prior) },
+      deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(prior), findMany: jest.fn().mockResolvedValue([]) },
       sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
+      ...extra,
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await make(prisma, access, { sendCommand } as unknown as AgentWsServer, deployLogs).deploy("u1", "app1");
@@ -595,34 +596,70 @@ describe("ApplicationsService", () => {
     });
   });
 
-  describe("what a push is compared with: the serving deployment and the inputs it was deployed from", () => {
+  describe("skipping a push that brings no change: the serving deployment, its inputs, and one consistent decision", () => {
     const TREE = "a".repeat(40);
     const COMMIT = "b".repeat(40);
-    const gitRow = { ...app, source: "GIT", gitUrl: "https://github.com/acme/web.git", gitBranch: "main", buildType: "DOCKERFILE", status: "RUNNING", sourceCommitMode: "OFF", isPreview: false, gitCommit: null };
+    const gitRow = { ...app, source: "GIT", gitUrl: "https://github.com/acme/web.git", gitBranch: "main", buildType: "DOCKERFILE", status: "RUNNING", sourceCommitMode: "OFF", isPreview: false, gitCommit: null, skipUnchangedPush: true, servingDeploymentId: "dA" };
     const at = (min: number) => new Date(Date.UTC(2026, 11, 8, 10, min));
     const okOutput = (n: string) => ({ exitCode: 0, output: `TUGRA_COMMIT=${COMMIT}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${TREE}:${n}\n` });
-    /** What a real deploy of this app row records as its fingerprint. */
-    const fingerprintOf = async (row: Record<string, unknown>, shared: unknown[] = []) => (await deployWith(row, okOutput, null, shared)).data.inputFingerprint as string;
-    type Row = { id: string; createdAt: Date; liveAt: Date | null; treeSha: string | null; inputFingerprint: string | null; commitSha: string | null };
-    const rowOf = (id: string, fp: string | null, over: Partial<Row> = {}): Row => ({ id, createdAt: at(0), liveAt: at(0), treeSha: TREE, inputFingerprint: fp, commitSha: COMMIT, ...over });
+    /** What a real deploy of this app row (with these registry/server rows around it) records as its fingerprint. */
+    const fingerprintOf = async (row: Record<string, unknown>, extra: Record<string, unknown> = {}, shared: unknown[] = []) => (await deployWith(row, okOutput, null, shared, extra)).data.inputFingerprint as string;
+    type Dep = { id: string; createdAt: Date; liveAt: Date | null; treeSha: string | null; inputFingerprint: string | null; status?: string };
+    const depOf = (id: string, fp: string | null, over: Partial<Dep> = {}): Dep => ({ id, createdAt: at(0), liveAt: at(0), treeSha: TREE, inputFingerprint: fp, status: "SUCCESS", ...over });
 
-    /** The service against an app row now, SUCCESS rows, and a count of QUEUED/RUNNING deploys; `order` records the reads. */
-    function pushWorld(o: { row?: Record<string, unknown>; rows: Row[]; active?: number | (() => number); shared?: unknown[]; txFails?: boolean }) {
+    /**
+     * The service against an in-memory store with a real lock: `$transaction` callbacks that take the app's row lock (`$queryRaw FOR UPDATE`) run
+     * one at a time, as Postgres does. `pause` lets a test hold the decision between two of its reads. `order` records the reads.
+     */
+    function world(o: { row?: Record<string, unknown>; deps: Dep[]; remote?: string | null | "fail"; shared?: unknown[]; extra?: Record<string, unknown>; active?: () => number }) {
       const order: string[] = [];
-      const tx = {
-        $queryRaw: jest.fn(async () => { order.push("lock"); return []; }),
-        deployment: {
-          findMany: jest.fn(async () => { order.push("live"); return o.rows; }),
-          count: jest.fn(async () => { order.push("active"); return typeof o.active === "function" ? o.active() : o.active ?? 0; }),
-        },
+      const store = { row: { ...(o.row ?? gitRow) } as Record<string, unknown>, deps: o.deps };
+      let held: Promise<void> = Promise.resolve();
+      const gates: Record<string, Promise<void>> = {};
+      const pause = (key: string, p: Promise<void>) => { gates[key] = p; };
+      const mkTx = () => {
+        let release!: () => void;
+        const done = new Promise<void>((r) => (release = r));
+        const prev = held;
+        held = prev.then(() => done);
+        return {
+          release,
+          tx: {
+            $queryRaw: jest.fn(async () => { await prev; order.push("lock"); return []; }),
+            application: {
+              findUnique: jest.fn(async () => { order.push("app"); return { ...store.row }; }),
+              update: jest.fn(async (a: { data: Record<string, unknown> }) => { order.push("app.update"); Object.assign(store.row, a.data); return store.row; }),
+            },
+            deployment: {
+              findFirst: jest.fn(async (a: { where: { id?: string; id2?: unknown; OR?: unknown[] } }) => {
+                if (a.where.OR) { order.push("later"); const since = (store.deps.find((d) => d.id === store.row.servingDeploymentId)?.liveAt ?? at(0)).getTime(); return store.deps.find((d) => d.status === "SUCCESS" && d.id !== store.row.servingDeploymentId && (d.liveAt ?? d.createdAt).getTime() > since) ?? null; }
+                order.push("serving");
+                await gates["serving"];
+                const d = store.deps.find((x) => x.id === a.where.id && x.status === "SUCCESS");
+                return d ?? null;
+              }),
+              count: jest.fn(async () => { order.push("active"); return o.active ? o.active() : store.deps.filter((d) => d.status === "QUEUED" || d.status === "RUNNING").length; }),
+              update: jest.fn(async (a: { where: { id: string }; data: Record<string, unknown> }) => { order.push("dep.update"); Object.assign(store.deps.find((d) => d.id === a.where.id)!, a.data); return {}; }),
+            },
+          },
+        };
       };
+      const sendCommand = jest.fn(async (_s: string, script: string) => {
+        if (o.remote === "fail") throw new Error("offline");
+        const nonce = /TUGRA_HEAD=\$TUGRA_H:([0-9a-f]{32})/.exec(script)?.[1] ?? "x";
+        return { exitCode: 0, output: `TUGRA_HEAD=${o.remote === undefined ? COMMIT : o.remote ?? ""}:${nonce}\n` };
+      });
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue(o.row ?? gitRow) },
+        application: { findUnique: jest.fn(async () => ({ ...store.row })) },
         sharedVariable: { findMany: jest.fn().mockResolvedValue(o.shared ?? []) },
-        $transaction: jest.fn(async (fn: (t: unknown) => unknown) => { if (o.txFails) throw new Error("db down"); return fn(tx); }),
+        ...(o.extra ?? {}),
+        $transaction: jest.fn(async (fn: (t: unknown) => Promise<unknown>) => {
+          const { tx, release } = mkTx();
+          try { return await fn(tx); } finally { release(); }
+        }),
       } as unknown as PrismaService;
-      const svc = make(prisma, {} as TeamAccessService, {} as AgentWsServer);
-      return { match: (push = { tree: TREE, commit: COMMIT }) => svc.pushMatchesRunning("app1", push), order, tx };
+      const svc = make(prisma, {} as TeamAccessService, { sendCommand } as unknown as AgentWsServer);
+      return { svc, order, store, sendCommand, prisma, pause, match: (push = { tree: TREE, commit: COMMIT }) => svc.pushMatchesRunning("app1", push) };
     }
 
     it("a deploy records the fingerprint of its inputs and the moment it went live; a failed one records neither", async () => {
@@ -635,22 +672,77 @@ describe("ApplicationsService", () => {
       expect((await deployWith({ ...gitRow, isPreview: true }, okOutput)).data.inputFingerprint).toBeNull(); // a preview is never a skip target
     });
 
-    it("matches the serving deployment of the same tree and the same inputs, under the app's lock, the active-deploy check last", async () => {
-      const fp = await fingerprintOf(gitRow);
-      const w = pushWorld({ rows: [rowOf("d1", fp)] });
-      expect(await w.match()).toBe(true);
-      expect(w.order).toEqual(["lock", "live", "active"]);
-      expect((w.tx.$queryRaw.mock.calls[0] as unknown as [string[]])[0].join("?")).toContain('FROM "Application" WHERE id =');
+    it("a deploy finalizes its row, the app's status and the serving pointer in ONE transaction under the app's lock", async () => {
+      const events: string[] = [];
+      const lock = { on: false };
+      const depUpdate = jest.fn(async (a: { data: Record<string, unknown> }) => { if (a.data.status) events.push(lock.on ? "dep.update(locked)" : "dep.update(unlocked)"); return {}; }); // (the row is also written at the start for its config snapshot: only the terminal write matters)
+      const appUpdate = jest.fn(async (a: { data: Record<string, unknown> }) => { events.push(`app.update(${lock.on ? "locked" : "unlocked"}):${Object.keys(a.data).join(",")}`); return {}; });
+      const prisma = {
+        deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1" }), findFirst: jest.fn().mockResolvedValue(null) },
+        application: { findUnique: jest.fn().mockResolvedValue(gitRow), update: appUpdate },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const svc = make(prisma, access, { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "" }) } as unknown as AgentWsServer);
+      const orig = (svc as unknown as { underAppLock: (id: string, fn: (tx: unknown) => Promise<unknown>) => Promise<unknown> }).underAppLock.bind(svc);
+      jest.spyOn(svc as unknown as { underAppLock: typeof orig }, "underAppLock").mockImplementation(async (id, fn) => {
+        events.push("lock");
+        return orig(id, async (tx) => { lock.on = true; try { return await fn(tx); } finally { lock.on = false; } });
+      });
+      await svc.deploy("u1", "app1");
+      expect(events.filter((e) => e.startsWith("dep.update"))).toEqual(["dep.update(locked)"]); // the terminal write is never outside the lock
+      expect(events).toContain("app.update(locked):status");
+      expect(events).toContain("app.update(locked):servingDeploymentId");
+      expect(events.indexOf("lock")).toBeLessThan(events.indexOf("dep.update(locked)"));
+      expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { servingDeploymentId: "d1" } });
     });
 
-    it("does not match when the tree differs", async () => {
+    it("does nothing while the setting is off (the default): the push deploys, nothing is asked of the remote", async () => {
       const fp = await fingerprintOf(gitRow);
-      expect(await pushWorld({ rows: [rowOf("d1", fp, { treeSha: "9".repeat(40) })] }).match()).toBe(false);
+      const w = world({ row: { ...gitRow, skipUnchangedPush: false }, deps: [depOf("dA", fp)] });
+      expect(await w.match()).toBe(false);
+      expect(w.sendCommand).not.toHaveBeenCalled();
+      expect(w.prisma.$transaction as jest.Mock).not.toHaveBeenCalled();
+    });
+
+    it("matches the serving deployment of the same tree and inputs; the app is re-read, and the serving and active state read, under the lock", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const w = world({ deps: [depOf("dA", fp)] });
+      expect(await w.match()).toBe(true);
+      expect(w.order).toEqual(["lock", "app", "serving", "later", "active"]);
+      expect(w.sendCommand).toHaveBeenCalledTimes(1);
+      expect(String(w.sendCommand.mock.calls[0][1])).toContain("git ls-remote");
+    });
+
+    it("a stale delivery never matches: the branch head on the remote must be the pushed commit; a failed or empty lookup deploys", async () => {
+      const fp = await fingerprintOf(gitRow);
+      expect(await world({ deps: [depOf("dA", fp)], remote: "c".repeat(40) }).match()).toBe(false); // the branch moved on to another commit
+      expect(await world({ deps: [depOf("dA", fp)], remote: null }).match()).toBe(false); // the remote did not answer
+      expect(await world({ deps: [depOf("dA", fp)], remote: "fail" }).match()).toBe(false); // the build host did not answer
+      const stale = world({ deps: [depOf("dA", fp)], remote: "c".repeat(40) });
+      await stale.match();
+      expect(stale.prisma.$transaction as jest.Mock).not.toHaveBeenCalled();
+    });
+
+    it("the remote answer must carry this lookup's own nonce", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const w = world({ deps: [depOf("dA", fp)] });
+      (w.sendCommand as jest.Mock).mockImplementation(async () => ({ exitCode: 0, output: `TUGRA_HEAD=${COMMIT}:${"0".repeat(32)}\n` }));
+      expect(await w.match()).toBe(false);
+    });
+
+    it("does not match when the tree differs, or the serving row has no tree or no fingerprint (older rows, rollbacks, moves)", async () => {
+      const fp = await fingerprintOf(gitRow);
+      expect(await world({ deps: [depOf("dA", fp, { treeSha: "9".repeat(40) })] }).match()).toBe(false);
+      expect(await world({ deps: [depOf("dA", fp, { treeSha: null })] }).match()).toBe(false);
+      expect(await world({ deps: [depOf("dA", null)] }).match()).toBe(false);
+      expect(await world({ deps: [] }).match()).toBe(false);
+      expect(await world({ row: { ...gitRow, servingDeploymentId: null }, deps: [depOf("dA", fp)] }).match()).toBe(false); // no pointer yet
     });
 
     it("does not match once an input changed since that deploy: Dockerfile, build base, build args, an env value, a shared variable, the branch, the compose file", async () => {
       const fp = await fingerprintOf(gitRow);
-      const rows = [rowOf("d1", fp)];
+      const deps = [depOf("dA", fp)];
       const changes: Array<[string, Record<string, unknown>, unknown[]?]> = [
         ["dockerfile path", { dockerfilePath: "Dockerfile.b" }],
         ["inline dockerfile", { inlineDockerfile: "FROM scratch" }],
@@ -661,83 +753,120 @@ describe("ApplicationsService", () => {
         ["build secrets", { buildSecretsEnc: JSON.stringify({ S: "x" }) }],
         ["app env", { envEnc: JSON.stringify({ A: "2" }) }],
         ["shared variable", {}, [{ key: "SHARED", valueEnc: "v" }]],
-        ["branch", { gitBranch: "release" }],
         ["env as build args", { injectEnvAsBuildArgs: true }],
         ["compose file", { composeFile: "services: {}" }],
         ["compose path", { composePath: "deploy/compose.yml" }],
-        ["image alias", { pushImageTag: "latest" }],
+        ["image name", { pushImageName: "web" }],
       ];
       for (const [name, over, shared] of changes) {
-        const w = pushWorld({ row: { ...gitRow, ...over }, rows, shared });
+        const w = world({ row: { ...gitRow, ...over }, deps, shared });
         expect([name, await w.match()]).toEqual([name, false]);
       }
-      expect(await pushWorld({ rows }).match()).toBe(true); // control: nothing changed
+      expect(await world({ deps }).match()).toBe(true); // control: nothing changed
     });
 
-    it("ignores what moves by itself (the app's status text, the image probe's bookkeeping)", async () => {
+    it("does not match when what the settings resolve to behind their ids changed: the registry's URL or credential, the certificate resolver, DNS-01, the server", async () => {
+      const reg = (over: Record<string, unknown> = {}) => ({ registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", type: "generic", url: "reg.example.com", username: "u", imagePrefix: "acme", passwordEnc: "enc-1", ...over }) } });
+      const srv = (over: Record<string, unknown> = {}) => ({ server: { findUnique: jest.fn().mockResolvedValue({ arch: "x64", os: "linux", wildcardDomain: null, magicSuffix: null, certMode: "http", dnsProvider: null, dnsCredsEnc: null, customCertResolver: null, proxyBind: "public", capabilities: [], clusterId: null, isLocal: false, ...over }) } });
+      const row = { ...gitRow, pushToRegistry: true, registryId: "reg1" };
+      const recorded = { ...reg(), ...srv() };
+      const fp = await fingerprintOf(row, recorded);
+      const same = world({ row, deps: [depOf("dA", fp)], extra: { ...reg(), ...srv() } });
+      expect(await same.match()).toBe(true);
+      const differs: Array<[string, Record<string, unknown>]> = [
+        ["registry URL under the same registry id", { ...reg({ url: "other.example.com" }), ...srv() }],
+        ["registry credential", { ...reg({ passwordEnc: "enc-2" }), ...srv() }],
+        ["registry namespace", { ...reg({ imagePrefix: "other" }), ...srv() }],
+        ["server custom certificate resolver", { ...reg(), ...srv({ customCertResolver: "myresolver" }) }],
+        ["server DNS credentials", { ...reg(), ...srv({ dnsCredsEnc: "enc-dns" }) }],
+        ["server architecture", { ...reg(), ...srv({ arch: "arm64" }) }],
+        ["server proxy bind", { ...reg(), ...srv({ proxyBind: "loopback" }) }],
+      ];
+      for (const [name, extra] of differs) {
+        const w = world({ row, deps: [depOf("dA", fp)], extra });
+        expect([name, await w.match()]).toEqual([name, false]);
+      }
+      // a cosmetic column and the opt-in itself do not count
+      expect(await world({ row: { ...row, iconUpdatedAt: new Date(), iconKey: "x", description: "d", tags: ["t"] }, deps: [depOf("dA", fp)], extra: { ...reg(), ...srv() } }).match()).toBe(true);
+    });
+
+    it("an app whose deploy consumes the commit's identity is never skipped, not even for the very commit it built: SOURCE_COMMIT, a {sha} tag, an inline Dockerfile that copies .git", async () => {
+      const never: Array<[string, Record<string, unknown>]> = [
+        ["SOURCE_COMMIT at runtime", { sourceCommitMode: "RUNTIME" }],
+        ["SOURCE_COMMIT at build", { sourceCommitMode: "BUILD" }],
+        ["a {sha} alias tag", { pushToRegistry: true, registryId: "reg1", pushImageTag: "{sha}" }],
+        ["an inline Dockerfile that copies the whole checkout", { inlineDockerfile: "FROM node\nCOPY . /app\n" }],
+        ["an inline Dockerfile that copies .git", { inlineDockerfile: "FROM node\nCOPY .git /g\n" }],
+      ];
+      for (const [name, over] of never) {
+        const row = { ...gitRow, ...over };
+        const fp = await fingerprintOf(row, { registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", type: "generic", url: null, username: "u", imagePrefix: null, passwordEnc: "p" }) } });
+        const w = world({ row, deps: [depOf("dA", fp)], extra: { registry: { findFirst: jest.fn().mockResolvedValue({ id: "reg1", type: "generic", url: null, username: "u", imagePrefix: null, passwordEnc: "p" }) } } });
+        expect([name, await w.match()]).toEqual([name, false]);
+      }
+      const copiesFromStage = { ...gitRow, inlineDockerfile: "FROM node AS b\nRUN x\nFROM b\nCOPY --from=b /out /app\n" };
+      expect(await world({ row: copiesFromStage, deps: [depOf("dA", await fingerprintOf(copiesFromStage))] }).match()).toBe(true);
+    });
+
+    it("the serving deployment is the app's pointer: another SUCCESS row that went live after it (a writer that keeps no pointer) is not skipped over", async () => {
       const fp = await fingerprintOf(gitRow);
-      expect(await pushWorld({ row: { ...gitRow, imageUpstreamDigest: "sha256:x", imageCheckFailures: 3 }, rows: [rowOf("d1", fp)] }).match()).toBe(true);
+      const A = depOf("dA", fp, { createdAt: at(0), liveAt: at(1) });
+      const B = depOf("dB", "f".repeat(64), { createdAt: at(1), liveAt: at(5), treeSha: "9".repeat(40) });
+      expect(await world({ deps: [A, B] }).match()).toBe(false); // B went live after the pointer's A
+      expect(await world({ deps: [A, { ...B, liveAt: at(0) }] }).match()).toBe(true); // B older than A: A is serving
+      expect(await world({ deps: [A, { ...B, liveAt: null, createdAt: at(9) }] }).match()).toBe(false); // a row with no liveAt counts from its creation
     });
 
-    it("never matches a row with no fingerprint or no tree (older rows, rollbacks, moves)", async () => {
-      expect(await pushWorld({ rows: [rowOf("d1", null)] }).match()).toBe(false);
+    it("A serving and B RUNNING: the decision holds the lock, B's finalizer waits for it, and the push deploys; after B ends the push of A deploys too", async () => {
       const fp = await fingerprintOf(gitRow);
-      expect(await pushWorld({ rows: [rowOf("d1", fp, { treeSha: null })] }).match()).toBe(false);
-      expect(await pushWorld({ rows: [] }).match()).toBe(false);
+      const A = depOf("dA", fp, { liveAt: at(0) });
+      const B: Dep = depOf("dB", null, { status: "RUNNING", treeSha: null, liveAt: null, createdAt: at(1) });
+      const w = world({ deps: [A, B] });
+      let open!: () => void;
+      w.pause("serving", new Promise<void>((r) => (open = r))); // hold the decision between reading the serving row and counting the active ones
+      const decision = w.match();
+      await new Promise((r) => setTimeout(r, 20)); // the decision is now inside its transaction, holding the lock
+      // B's deploy ends now: its finalizer takes the same lock, so it can only run after the decision has finished
+      const finalize = (w.svc as unknown as { underAppLock: (id: string, fn: (tx: any) => Promise<void>) => Promise<void> }).underAppLock("app1", async (tx) => {
+        await tx.deployment.update({ where: { id: "dB" }, data: { status: "SUCCESS", treeSha: "9".repeat(40), liveAt: at(5) } });
+        await tx.application.update({ where: { id: "app1" }, data: { servingDeploymentId: "dB" } });
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(B.status).toBe("RUNNING"); // still waiting for the lock
+      open();
+      expect(await decision).toBe(false); // it saw B active: deploy
+      await finalize;
+      expect(B.status).toBe("SUCCESS");
+      expect(w.order.indexOf("dep.update")).toBeGreaterThan(w.order.lastIndexOf("active")); // B's write came after the whole decision
+      expect(await w.match()).toBe(false); // B serves now (tree 9…): a push of A's tree deploys
     });
 
-    it("when the deploy consumes the commit's identity (SOURCE_COMMIT), the push must be the very commit that was built", async () => {
-      const bound = { ...gitRow, sourceCommitMode: "RUNTIME" };
-      const fp = await fingerprintOf(bound);
-      const w = pushWorld({ row: bound, rows: [rowOf("d1", fp)] });
-      expect(await w.match({ tree: TREE, commit: COMMIT })).toBe(true); // a redelivery of the same commit
-      expect(await w.match({ tree: TREE, commit: "c".repeat(40) })).toBe(false); // an empty commit / a force push of the same code
-      const built = { ...gitRow, sourceCommitMode: "BUILD" };
-      expect(await pushWorld({ row: built, rows: [rowOf("d1", await fingerprintOf(built))] }).match({ tree: TREE, commit: "c".repeat(40) })).toBe(false);
-      const alias = { ...gitRow, pushToRegistry: true, pushImageTag: "{sha}" };
-      expect(await pushWorld({ row: alias, rows: [rowOf("d1", await fingerprintOf(alias))] }).match({ tree: TREE, commit: "c".repeat(40) })).toBe(false);
-    });
-
-    it("the serving deployment is the one that went live last, not the newest by creation: queued B, rollback to A ahead of it, B goes live, then a push of A deploys", async () => {
+    it("does not match while a deploy of the app is queued or running, including one enqueued after the serving row was read", async () => {
       const fp = await fingerprintOf(gitRow);
-      const A = rowOf("A", fp, { createdAt: at(0), liveAt: at(0) });
-      // the rollback to A was created after B was queued and ended first; if it were the serving one, a push of A would match (a stale copy of A's tree and fingerprint)
-      const rollback = rowOf("R", fp, { createdAt: at(2), liveAt: at(3) });
-      const B = rowOf("B", "f".repeat(64), { createdAt: at(1), liveAt: at(5), treeSha: "9".repeat(40), commitSha: "c".repeat(40) });
-      expect(await pushWorld({ rows: [rollback, B, A] }).match()).toBe(false); // B is serving
-      // before B ended, the rollback was serving: the same push matches
-      expect(await pushWorld({ rows: [rollback, rowOf("B", "f".repeat(64), { createdAt: at(1), liveAt: at(2), treeSha: "9".repeat(40) }), A] }).match()).toBe(true);
-    });
-
-    it("a row without liveAt counts from its creation", async () => {
-      const fp = await fingerprintOf(gitRow);
-      const old = rowOf("old", fp, { createdAt: at(9), liveAt: null });
-      const newer = rowOf("newer", "f".repeat(64), { createdAt: at(1), liveAt: at(5), treeSha: "9".repeat(40) });
-      expect(await pushWorld({ rows: [newer, old] }).match()).toBe(true); // old (09) is later than newer's liveAt (05)
-    });
-
-    it("does not match while a deploy of the app is queued or running, including one that appears after the serving row was read", async () => {
-      const fp = await fingerprintOf(gitRow);
-      expect(await pushWorld({ rows: [rowOf("d1", fp)], active: 1 }).match()).toBe(false);
+      expect(await world({ deps: [depOf("dA", fp), depOf("dQ", null, { status: "QUEUED" })] }).match()).toBe(false);
       let queued = 0;
-      const w = pushWorld({ rows: [rowOf("d1", fp)], active: () => queued });
-      queued = 1; // enqueued between the lock and the last read
+      const w = world({ deps: [depOf("dA", fp)], active: () => queued });
+      w.pause("serving", new Promise<void>((r) => setTimeout(() => { queued = 1; r(); }, 10))); // enqueued between the serving read and the active read
       expect(await w.match()).toBe(false);
     });
 
-    it("does not match a stopped, failed, pinned, preview or non-git app, and fails closed on any error", async () => {
+    it("does not match a stopped, failed, pinned, preview, swarm or non-git app, and fails closed on any error", async () => {
       const fp = await fingerprintOf(gitRow);
-      const rows = [rowOf("d1", fp)];
-      for (const over of [{ status: "STOPPED" }, { status: "FAILED" }, { gitCommit: "d".repeat(40) }, { isPreview: true }, { source: "IMAGE" }]) {
-        expect([over, await pushWorld({ row: { ...gitRow, ...over }, rows }).match()]).toEqual([over, false]);
+      const deps = [depOf("dA", fp)];
+      for (const over of [{ status: "STOPPED" }, { status: "FAILED" }, { gitCommit: "d".repeat(40) }, { isPreview: true }, { source: "IMAGE" }, { clusterId: "c1" }]) {
+        expect([over, await world({ row: { ...gitRow, ...over }, deps }).match()]).toEqual([over, false]);
       }
-      expect(await pushWorld({ rows, txFails: true }).match()).toBe(false);
+      const broken = world({ deps });
+      (broken.prisma.$transaction as jest.Mock).mockRejectedValue(new Error("db down"));
+      expect(await broken.match()).toBe(false);
     });
 
-    it("a rollback is live from its end: it records liveAt and no fingerprint (its inputs are not the target's)", async () => {
+    it("a rollback is serving from its end: it records liveAt and the pointer in one locked transaction, and no fingerprint (its inputs are not the target's)", async () => {
       const update = jest.fn().mockResolvedValue({});
+      const appUpdate = jest.fn().mockResolvedValue({});
+      const queryRaw = jest.fn().mockResolvedValue([]);
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue({ ...app, status: "RUNNING" }), update: jest.fn().mockResolvedValue({}) },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, status: "RUNNING" }), update: appUpdate },
         deployment: {
           findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) => Promise.resolve(where.status === "RUNNING" ? null : { id: "target", status: "SUCCESS", imageTag: null, registryImage: null, imageDigest: "nginx@sha256:deadbeef", inputFingerprint: "f".repeat(64), treeSha: TREE })),
           create: jest.fn().mockResolvedValue({ id: "roll1", createdAt: new Date() }),
@@ -746,6 +875,7 @@ describe("ApplicationsService", () => {
         },
         server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
         sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+        $queryRaw: queryRaw,
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "up" }) } as unknown as AgentWsServer;
@@ -754,6 +884,8 @@ describe("ApplicationsService", () => {
       expect(data).toMatchObject({ status: "SUCCESS" });
       expect(data.liveAt).toBeInstanceOf(Date);
       expect(data.inputFingerprint ?? null).toBeNull();
+      expect(queryRaw).toHaveBeenCalled(); // the app lock
+      expect(appUpdate).toHaveBeenCalledWith({ where: { id: "app1" }, data: { servingDeploymentId: "roll1" } });
     });
   });
 
@@ -6092,6 +6224,18 @@ describe("ApplicationsService.pruneImages (keep-N, aliasing-safe)", () => {
     expect(update).toHaveBeenCalledWith({ where: { id: "d5" }, data: { imageTag: null } });
     expect(update).toHaveBeenCalledWith({ where: { id: "d6" }, data: { imageTag: null } });
     expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: "d0" } }));
+  });
+
+  it("never touches the row the app's serving pointer names, however old (an older-created deploy can be the one serving)", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const prisma = { deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue(rows(7)), update } } as unknown as PrismaService;
+    const sent: string[] = [];
+    const agentWs = { sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }) } as unknown as AgentWsServer;
+    await prune(make(prisma, {} as TeamAccessService, agentWs))({ ...theApp, servingDeploymentId: "d6" });
+    expect(sent.join("\n")).toContain("tugra_app1:d5");
+    expect(sent.join("\n")).not.toContain("tugra_app1:d6");
+    expect(update).toHaveBeenCalledWith({ where: { id: "d5" }, data: { imageTag: null } });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ where: { id: "d6" } }));
   });
 
   it("does NOT null the record when the rmi fails — keeps the rollback record, retries next prune", async () => {

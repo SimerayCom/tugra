@@ -288,10 +288,11 @@ export class WebhooksService {
     }
 
     // A push of the very code that already runs (a force push that changes no file, an empty commit) would rebuild the same thing: skip it.
-    // Only for a verified GitHub push of the configured branch of the configured repository, and only when the app says the same inputs
-    // and the same tree are what runs now (ApplicationsService.pushMatchesRunning). Anything else, or any doubt, deploys as before.
+    // Only when the app opted in (`skipUnchangedPush`, off by default), for a verified GitHub push of the configured branch of the configured
+    // repository, and only when the app says the same tree and inputs are what runs now (ApplicationsService.pushMatchesRunning). Anything
+    // else, or any doubt, deploys as before.
     const head = verifiedGithubPush({ githubSigVerified: from.githubSig, headers: from.headers, payload, gitUrl: app.gitUrl, gitBranch: app.gitBranch, pinned: !!app.gitCommit });
-    if (head && gitSourced && (await this.apps.pushMatchesRunning(app.id, head))) {
+    if (app.skipUnchangedPush && head && gitSourced && (await this.apps.pushMatchesRunning(app.id, head))) {
       await this.audit.log({
         actor: "webhook",
         action: "app.deploy.skipped",

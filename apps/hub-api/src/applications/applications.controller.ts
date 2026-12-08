@@ -716,6 +716,18 @@ export class ApplicationsController {
     return { ok: true };
   }
 
+  @Put(":id/skip-unchanged-push")
+  @HttpCode(200)
+  @ApiZodBody(SetAutoDeploySchema)
+  async setSkipUnchangedPush(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetAutoDeploySchema)) body: SetAutoDeployInput,
+  ) {
+    await this.apps.setSkipUnchangedPush(user.userId, id, body.enabled);
+    return { ok: true };
+  }
+
   @Put(":id/auto-deploy")
   @HttpCode(200)
   @ApiZodBody(SetAutoDeploySchema)

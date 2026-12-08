@@ -68,6 +68,7 @@ import {
   buildImageRemoveScriptForTags,
   buildAppImagesRemoveScript,
   buildRemoveScript,
+  buildInvocationDirsRemoveScript,
   buildCustomCertRemoveScript,
   isSshGitUrl,
   gitUrlHost,
@@ -92,6 +93,8 @@ import {
   parseImageDigest,
   parseCommit,
   parseTree,
+  gitRemoteHeadScript,
+  parseRemoteHead,
   containerName,
   appVolumeName,
   hasNetworkOpt,
@@ -174,7 +177,7 @@ import { cpusetMax } from "./dto";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
-import { deployInputFingerprint, liveDeploymentOf } from "../deploy/input-fingerprint";
+import { deployInputFingerprint, type DeployInputs } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureInfo, parseImageBytes, withFailureNote, type FailureInfo } from "../deploy/build-cap";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
@@ -243,6 +246,7 @@ export const AppViewSchema = z.object({
   baseDirectory: z.string().nullable(), // GIT: repo-relative build context/root for monorepos (null = repo root)
   watchPaths: z.array(z.string()), // monorepo deploy-trigger globs (empty = deploy on every push)
   autoDeploy: z.boolean(), // per-app push-to-deploy switch
+  skipUnchangedPush: z.boolean(), // opt-in: a verified GitHub push of the tree and inputs that already run is not rebuilt
   imageUpdate: ImageUpdateViewSchema.nullable(), // IMAGE apps only: upstream digest vs deployed digest (null otherwise)
   move: z.object({ id: z.string(), phase: z.string() }).nullable(), // live app move (get/list only); drives the web lock. null = none
   outputDir: z.string().nullable(),
@@ -1497,42 +1501,111 @@ export class ApplicationsService {
     return this.submitDeploy(app, "webhook");
   }
 
+  /** The team registry an app pushes its built image to, or null: the ONE lookup the deploy and the push-skip comparison both use. */
+  private async resolveAppRegistry(app: Application) {
+    if (!(app.pushToRegistry && app.registryId)) return null;
+    return this.prisma.registry.findFirst({ where: { id: app.registryId, teamId: app.teamId } });
+  }
+
+  /** The settings of the servers an app builds and runs on that change what a deploy builds or emits (never a secret: a credential is a hash). */
+  private async serverFactsOf(app: Application): Promise<unknown[]> {
+    const ids = new Set<string>([app.serverId]);
+    if (app.buildServerId) ids.add(app.buildServerId);
+    if (app.clusterId) {
+      const cluster = await this.prisma.cluster.findUnique({ where: { id: app.clusterId }, select: { swarmManagerId: true } }).catch(() => null);
+      if (cluster?.swarmManagerId) ids.add(cluster.swarmManagerId);
+    }
+    const out: unknown[] = [];
+    for (const id of [...ids].sort()) {
+      const srv = await this.prisma.server
+        .findUnique({ where: { id }, select: { arch: true, os: true, wildcardDomain: true, magicSuffix: true, certMode: true, dnsProvider: true, dnsCredsEnc: true, customCertResolver: true, proxyBind: true, capabilities: true, clusterId: true, isLocal: true } })
+        .catch(() => null);
+      if (!srv) {
+        out.push({ id, missing: true });
+        continue;
+      }
+      const { dnsCredsEnc, ...rest } = srv;
+      out.push({ id, ...rest, dnsCredsRev: dnsCredsEnc ? createHash("sha256").update(dnsCredsEnc).digest("hex") : null });
+    }
+    return out;
+  }
+
   /**
-   * Is a verified push of git tree `push.tree` (head commit `push.commit`) something the app already runs, so a deploy of it would rebuild
-   * the same thing? True only when ALL of this holds, and any doubt, any unknown or any failure answers false (the push deploys):
-   *  - the app is a RUNNING git-built app, not pinned to a commit;
-   *  - the deployment that is serving (the SUCCESS row that went live last, `liveDeploymentOf`) recorded this tree AND the fingerprint of
-   *    the inputs the app would be deployed from now (settings, resolved env, build args and secrets: `deployInputFingerprint`); a row without
-   *    a fingerprint (older rows, rollbacks, moves) never matches;
-   *  - when the deploy consumes the commit's identity (SOURCE_COMMIT, a `{sha}` alias tag), that row was built from this very commit;
+   * Everything a deploy of the app is built and run from besides the git tree, as a fingerprint (deploy/input-fingerprint.ts) plus whether it
+   * consumes the commit's identity. The ONE resolver for both sides of the push-skip comparison: a deploy records it for its SUCCESS row
+   * (executeDeploy) and a push recomputes it (pushMatchesRunning). It runs the same steps a deploy does: the spec, the resolved env and build
+   * args, the build secrets, the certificate and DNS-01 hydration, the registry lookup and the servers' settings.
+   */
+  private async deployInputsOf(app: Application, serviceDomains?: readonly unknown[]): Promise<DeployInputs> {
+    const spec = this.toSpec(app);
+    await this.attachResolvedEnv(app, spec, { withBuild: true });
+    spec.buildSecrets = this.appBuildSecrets(app);
+    await this.hydrateCertSpec(app, spec);
+    await this.hydrateDnsChallenge(app, spec, true);
+    const domains = serviceDomains ?? (app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : []);
+    const reg = await this.resolveAppRegistry(app);
+    const effective = {
+      cert: { certType: spec.certType ?? null, dnsPerHost: spec.dnsPerHost ?? null, wildcardDomain: spec.wildcardDomain ?? null, customCertResolver: spec.customCertResolver ?? null },
+      registry: reg ? { id: reg.id, type: reg.type, url: reg.url, username: reg.username, imagePrefix: reg.imagePrefix, credentialRev: createHash("sha256").update(reg.passwordEnc).digest("hex") } : null,
+      servers: await this.serverFactsOf(app),
+    };
+    return deployInputFingerprint(app as unknown as Record<string, unknown>, { env: spec.env, buildArgs: spec.buildArgs, buildSecrets: spec.buildSecrets, envMeta: spec.envMeta, serviceDomains: domains, effective });
+  }
+
+  /** What the app's tracked branch points at on the remote right now, read on its build host with the deploy's own credentials; null on any failure. */
+  private async remoteBranchHead(app: Application): Promise<string | null> {
+    const host = buildHostOf(app);
+    if (!host) return null;
+    const spec = this.toSpec(app);
+    if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
+    const nonce = randomBytes(16).toString("hex");
+    const r = await this.agentWs.sendCommand(host, gitRemoteHeadScript(spec, nonce), "deploy", 30_000);
+    return r.exitCode === 0 ? parseRemoteHead(r.output, nonce) : null;
+  }
+
+  /**
+   * May a verified push of git tree `push.tree` (head commit `push.commit`) be left undeployed because the app already runs exactly that?
+   * Wrongly skipping a deploy is worse than rebuilding, so this answers true only when ALL of this holds, and any doubt, unknown or failure
+   * answers false (the push deploys):
+   *  - the app opted in (`skipUnchangedPush`), is RUNNING, git-built on a build host, not pinned to a commit and not a preview;
+   *  - the tracked branch's head on the remote, read now with the deploy's own credentials, is the pushed commit (a stale or retried delivery of
+   *    an older head never matches);
+   *  - the deploy does not consume the commit's identity (`SOURCE_COMMIT`, a `{sha}` alias tag, an inline Dockerfile that copies `.git`);
+   *  - the SERVING deployment (the app's pointer, set with its finalizer under the same lock; no SUCCESS row went live after it) recorded this
+   *    tree and the fingerprint of the inputs the app would be deployed from NOW; a row without a fingerprint never matches;
    *  - no deploy of the app is QUEUED or RUNNING.
-   * The reads run under the app's row lock (the one claimNext takes), the serving row first and the active-deploy check LAST, so a deploy
-   * that is enqueued right after the serving row was read is still seen and makes the answer false.
+   * The app is re-read, its fingerprint recomputed and the serving and active state read under the app's row lock, in one transaction; the
+   * finalizers of deploys and rollbacks take the same lock to write their row and the serving pointer, so nothing can finish between the reads.
    */
   async pushMatchesRunning(appId: string, push: { tree: string; commit: string }): Promise<boolean> {
     try {
-      const app = await this.prisma.application.findUnique({ where: { id: appId } });
-      if (!app || app.status !== AppStatus.RUNNING || app.isPreview || app.gitCommit) return false;
-      if (!(app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl))) return false;
-      const spec = this.toSpec(app);
-      await this.attachResolvedEnv(app, spec, { withBuild: true });
-      spec.buildSecrets = this.appBuildSecrets(app);
-      const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
-      const now = deployInputFingerprint(app as unknown as Record<string, unknown>, { env: spec.env, buildArgs: spec.buildArgs, buildSecrets: spec.buildSecrets, envMeta: spec.envMeta, serviceDomains });
-      return await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${appId} FOR UPDATE`;
-        const rows = await tx.deployment.findMany({
-          where: { appId, status: "SUCCESS" },
-          orderBy: { createdAt: "desc" },
-          take: 50,
-          select: { id: true, createdAt: true, liveAt: true, treeSha: true, inputFingerprint: true, commitSha: true },
-        });
-        const live = liveDeploymentOf(rows);
-        if (!live || !live.treeSha || live.treeSha !== push.tree) return false;
-        if (!live.inputFingerprint || live.inputFingerprint !== now.fingerprint) return false;
-        if (now.commitBound && live.commitSha !== push.commit) return false;
-        return (await tx.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
-      });
+      const eligible = (a: Application | null): a is Application =>
+        !!a && a.skipUnchangedPush === true && a.status === AppStatus.RUNNING && !a.isPreview && !a.gitCommit && !a.clusterId && (a.source === "GIT" || (a.source === "COMPOSE" && !!a.gitUrl));
+      const first = await this.prisma.application.findUnique({ where: { id: appId } });
+      if (!eligible(first)) return false;
+      const head = await this.remoteBranchHead(first);
+      if (!head || head !== push.commit.toLowerCase()) return false;
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+          const app = await tx.application.findUnique({ where: { id: appId } });
+          if (!eligible(app) || app.gitUrl !== first.gitUrl || app.gitBranch !== first.gitBranch) return false;
+          const now = await this.deployInputsOf(app);
+          if (now.commitBound || !app.servingDeploymentId) return false;
+          const serving = await tx.deployment.findFirst({
+            where: { id: app.servingDeploymentId, appId, status: "SUCCESS" },
+            select: { id: true, createdAt: true, liveAt: true, treeSha: true, inputFingerprint: true },
+          });
+          if (!serving || !serving.treeSha || serving.treeSha !== push.tree) return false;
+          if (!serving.inputFingerprint || serving.inputFingerprint !== now.fingerprint) return false;
+          // another SUCCESS row that went live after the pointer's (a writer that does not set it) means the pointer is not to be trusted
+          const since = serving.liveAt ?? serving.createdAt;
+          const later = await tx.deployment.findFirst({ where: { appId, status: "SUCCESS", id: { not: serving.id }, OR: [{ liveAt: { gt: since } }, { liveAt: null, createdAt: { gt: since } }] }, select: { id: true } });
+          if (later) return false;
+          return (await tx.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
+        },
+        { timeout: 30_000, maxWait: 30_000 },
+      );
     } catch {
       return false;
     }
@@ -1801,7 +1874,7 @@ export class ApplicationsService {
   private async removePreview(app: Application, actor: string): Promise<void> {
     // Also reclaim the preview's OWN images: a closed PR's tugra_<previewId>:* tags would otherwise linger on
     // the host forever (the scoped cleanup never touches tagged images). A COMPOSE preview has no single tag.
-    const steps = [buildRemoveScript(app, this.appVolumes(app))];
+    const steps = [buildRemoveScript(app, this.appVolumes(app)), buildInvocationDirsRemoveScript(app)];
     if (app.source !== "COMPOSE") steps.push(buildAppImagesRemoveScript(app));
     // Fail closed: if the teardown can't reach the agent (offline / timed out / capability not granted) or
     // reports a failure, keep the DB row so the leak stays visible and a later delete / PR event / reconcile
@@ -1851,6 +1924,21 @@ export class ApplicationsService {
   /** Wall-clock metadata stamped onto every terminal deploy/rollback update: ms from when the run actually
    *  STARTED (startedAt — QUEUED->RUNNING) to now, clamped ≥ 0 so queue wait time is not counted as build
    *  time. Falls back to createdAt for rollback rows (which never queue) and legacy rows. */
+  /**
+   * Run `fn` in ONE transaction with the app's row locked (SELECT … FOR UPDATE): the lock claimNext takes to start a deploy and the push-skip
+   * decision (pushMatchesRunning) takes to read what is serving. A finalizer that changes what serves (a deploy or rollback that ends
+   * SUCCESS) writes its deployment row and the serving pointer here, so a holder of the lock never sees one half.
+   */
+  private async underAppLock<T>(appId: string, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+        return fn(tx);
+      },
+      { timeout: 30_000, maxWait: 30_000 },
+    );
+  }
+
   private finishStamp(dep: { createdAt?: Date | string | null; startedAt?: Date | string | null }): { durationMs: number } {
     const from = dep.startedAt ?? dep.createdAt;
     const started = from ? new Date(from).getTime() : NaN;
@@ -2549,9 +2637,10 @@ export class ApplicationsService {
       if (isCompose && serviceDomains.length > 0) spec.serviceDomains = serviceDomains;
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline); // shared vars + app env (app wins) + flags; build-time vars
       spec.buildSecrets = this.appBuildSecrets(app); // BuildKit secret mounts (DOCKERFILE builds)
-      // What this deploy is built and run from besides the git tree: recorded on a SUCCESS row, compared by a later push (pushMatchesRunning).
-      // An app move's deploy builds a pinned commit with its own overrides, a preview is its own app: neither is ever a skip target (null).
-      const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : deployInputFingerprint(app as unknown as Record<string, unknown>, { env: spec.env, buildArgs: spec.buildArgs, buildSecrets: spec.buildSecrets, envMeta: spec.envMeta, serviceDomains }).fingerprint;
+      // What this deploy is built and run from besides the git tree (settings, resolved env, registry, certificate and server settings): recorded
+      // on a SUCCESS row, compared by a later push (pushMatchesRunning) through the SAME resolver. An app move's deploy builds a pinned commit
+      // with its own overrides and a preview is its own app: neither is ever a skip target. A resolver failure never fails the deploy: null.
+      const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : (await this.deployInputsOf(app, serviceDomains).catch(() => null))?.fingerprint ?? null;
       // injectEnvAsBuildArgs: fail early (pre-swap, any path) if the env cannot ride argv; prepSteps recomputes the same pure result.
       if (app.source === "GIT" && app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
       await this.hydrateCertSpec(app, spec);
@@ -2564,7 +2653,7 @@ export class ApplicationsService {
       }
       // Push the built image to the app's team registry (build-time), if configured.
       if (app.pushToRegistry && app.registryId && !isCompose) {
-        const reg = await this.prisma.registry.findFirst({ where: { id: app.registryId, teamId: app.teamId } });
+        const reg = await this.resolveAppRegistry(app);
         if (reg) {
           const auth: RegistryAuth = { url: reg.url ?? undefined, user: reg.username, token: this.crypto.decrypt(reg.passwordEnc) };
           // Optional mutable alias next to the immutable :<deploymentId> tag (resolved + re-validated now; a throw is a
@@ -2661,7 +2750,10 @@ export class ApplicationsService {
         const rolledBack = sd.exitCode === 3; // Swarm's native --update-failure-action rollback restored the previous live spec
         const sc = app.source === "GIT" ? parseCommit(sd.output) : null; // only GIT emits a real marker; gating blocks forged ones
         const swarmFailure = this.failureOf(app.id, ok, sd.output, markNonce);
-        await this.prisma.deployment.update({
+        // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
+        // change together, so nothing that holds the lock ever sees one without the other.
+        await this.underAppLock(app.id, async (tx) => {
+        await tx.deployment.update({
           where: { id: dep.id },
           data: {
             status: ok ? "SUCCESS" : "FAILED",
@@ -2681,9 +2773,11 @@ export class ApplicationsService {
             ...this.finishStamp(dep),
           },
         });
-        await this.prisma.application.update({
+        await tx.application.update({
           where: { id: app.id },
           data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED },
+        });
+          if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
         });
         this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: sd.exitCode, deploymentId: dep.id });
         this.notifyDeploy(app, dep, ok ? "deploy_success" : rolledBack ? "deploy_rolled_back" : "deploy_failed").catch(() => {});
@@ -2895,7 +2989,10 @@ export class ApplicationsService {
       // pasted-IMAGE/COMPOSE build (or a hook) can't forge a marker — no real one is emitted there.
       const cc = app.source === "GIT" || isGitCompose ? parseCommit(combinedOutput) : null;
       const failure = this.failureOf(app.id, ok, combinedOutput, markNonce);
-      await this.prisma.deployment.update({
+      // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
+      // change together, so nothing that holds the lock ever sees one without the other.
+      await this.underAppLock(app.id, async (tx) => {
+      await tx.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
@@ -2924,10 +3021,12 @@ export class ApplicationsService {
           ...this.finishStamp(dep),
         },
       });
-      await this.prisma.application.update({
+      await tx.application.update({
         where: { id: app.id },
         // A rolled-back deploy keeps the previous container running → app is still RUNNING.
         data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED },
+      });
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
       });
       // Post-deploy hook (classic path only): run the user command inside the now-live container. Issued as a
       // separate best-effort command so the delicate health-gate exit logic is untouched; failure never rolls back.
@@ -3088,7 +3187,9 @@ export class ApplicationsService {
     const { ok, rolledBack } = decideDeployOutcome(result.exitCode, plan);
     const cc = plan.gitSourced ? parseCommit(output) : null;
     const failure = this.failureOf(app.id, ok, fullOutput, plan.markNonce); // read from the whole output, before it is cut for display
-    const { count } = await this.prisma.deployment.updateMany({
+    // One transaction under the app's lock: the CAS on the row, the app's status and the serving pointer change together.
+    const settled = await this.underAppLock(app.id, async (tx) => {
+      const { count } = await tx.deployment.updateMany({
       where: ownerGuard,
       data: {
         status: ok ? "SUCCESS" : "FAILED",
@@ -3102,17 +3203,21 @@ export class ApplicationsService {
         imageDigest: ok && !plan.isCompose ? (plan.swarm ? parseServiceImageDigest(output) : parseImageDigest(output)) : null,
         commitSha: cc?.sha ?? null,
         commitMessage: cc?.message ?? null,
-        treeSha: cc ? parseTree(output, plan.markNonce) : null,
+        treeSha: cc ? parseTree(fullOutput, plan.markNonce) : null,
         inputFingerprint: ok ? plan.inputFingerprint ?? null : null,
         ...(ok ? { liveAt: new Date() } : {}),
         ...this.finishStamp(dep),
         ...clear,
       },
     });
-    if (count !== 1) return;
+      if (count !== 1) return false;
     // The main command always ran on the live server (swapAttempted), so — exactly like the live path — the app
     // reflects the verdict: ok or rolled back → RUNNING, else FAILED.
-    await this.prisma.application.update({ where: { id: app.id }, data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED } }).catch(() => undefined);
+      await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED } });
+      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } });
+      return true;
+    });
+    if (!settled) return;
     // Post-deploy hook (classic path): the live path runs it after the status write; an adopted SUCCESS must too, or
     // e.g. migrations silently never run. Best-effort, never changes the verdict; output appended like the live path.
     if (ok && !plan.isCompose && plan.postDeploy && app.postDeployCommand?.trim()) {
@@ -3314,7 +3419,10 @@ export class ApplicationsService {
       if (ok && isCompose) {
         await this.prisma.application.update({ where: { id: app.id }, data: { composeFile: composeFile! } });
       }
-      await this.prisma.deployment.update({
+      // One transaction under the app's lock (the one claimNext and the push-skip decision take): the deployment row and the serving pointer
+      // change together, so nothing that holds the lock ever sees one without the other.
+      await this.underAppLock(app.id, async (tx) => {
+      await tx.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
@@ -3335,9 +3443,11 @@ export class ApplicationsService {
           ...this.finishStamp(dep),
         },
       });
-      await this.prisma.application.update({
+      await tx.application.update({
         where: { id: app.id },
         data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED },
+      });
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // a rollback is serving from its end
       });
       this.deployLogs.finish(app.id, {
         status: ok ? "SUCCESS" : "FAILED",
@@ -3408,7 +3518,9 @@ export class ApplicationsService {
         onChunk: (chunk) => this.deployLogs.push(app.id, chunk),
       });
       const ok = sd.exitCode === 0;
-      await this.prisma.deployment.update({
+      // One transaction under the app's lock: the deployment row and the serving pointer change together.
+      await this.underAppLock(app.id, async (tx) => {
+      await tx.deployment.update({
         where: { id: dep.id },
         data: {
           status: ok ? "SUCCESS" : "FAILED",
@@ -3425,7 +3537,9 @@ export class ApplicationsService {
           ...this.finishStamp(dep),
         },
       });
-      await this.prisma.application.update({ where: { id: app.id }, data: { status: ok ? AppStatus.RUNNING : AppStatus.FAILED } });
+      await tx.application.update({ where: { id: app.id }, data: { status: ok ? AppStatus.RUNNING : AppStatus.FAILED } });
+        if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } });
+      });
       this.deployLogs.finish(app.id, { status: ok ? "SUCCESS" : "FAILED", exitCode: sd.exitCode, deploymentId: dep.id });
       this.notifyDeploy(app, dep, ok ? "deploy_success" : "deploy_failed").catch(() => {});
     } catch (e) {
@@ -3452,7 +3566,7 @@ export class ApplicationsService {
       where: { appId: app.id, status: "SUCCESS", imageTag: { not: null } },
       orderBy: { createdAt: "desc" },
     });
-    const stale = kept.slice(keep);
+    const stale = kept.slice(keep).filter((d) => d.id !== app.servingDeploymentId); // never the serving row, whatever its age
     // A rollback row records its TARGET's tag, so several rows can share ONE tag. Never rmi a tag a RETAINED
     // (newest-N) row still points to — that would strip a live or rollbackable image out from under it; for
     // such a stale row just drop our record of it instead.
@@ -3629,7 +3743,7 @@ export class ApplicationsService {
       let cmd =
         app.source === "COMPOSE"
           ? buildComposeDownScript(await this.composeOpSpec(app), { volumes: !opts.keepVolumes })
-          : buildRemoveScript(app, opts.keepVolumes ? [] : this.appVolumes(app), { networks: prunedNetworks });
+          : `${buildRemoveScript(app, opts.keepVolumes ? [] : this.appVolumes(app), { networks: prunedNetworks })}\n${buildInvocationDirsRemoveScript(app)}`;
       // removeImages: also drop the app's OWN locally-stored image tags (tugra_<appId>:*) to reclaim disk.
       // IMAGE/GIT only — a COMPOSE app's images are its upstream/compose-built tags, not in this namespace,
       // so we never risk removing a shared base image.
@@ -4804,6 +4918,14 @@ export class ApplicationsService {
     await this.requireWrite(userId, id);
     await this.prisma.application.update({ where: { id }, data: { autoDeploy: enabled } });
     await this.audit.log({ actor: userId, action: "app.auto_deploy.update", target: id, meta: { enabled } });
+  }
+
+  /** Turn the opt-in "skip the rebuild when a push brings no change" on or off (off by default). On: a verified GitHub push of the very tree and
+   *  inputs the serving deployment was built from does not deploy (ApplicationsService.pushMatchesRunning decides, any doubt deploys). */
+  async setSkipUnchangedPush(userId: string, id: string, enabled: boolean): Promise<void> {
+    await this.requireWrite(userId, id);
+    await this.prisma.application.update({ where: { id }, data: { skipUnchangedPush: enabled } });
+    await this.audit.log({ actor: userId, action: "app.skip_unchanged_push.update", target: id, meta: { enabled } });
   }
 
   /**
@@ -6850,6 +6972,7 @@ export class ApplicationsService {
       baseDirectory: app.baseDirectory,
       watchPaths: app.watchPaths ?? [],
       autoDeploy: app.autoDeploy ?? true,
+      skipUnchangedPush: app.skipUnchangedPush ?? false,
       imageUpdate: computeImageUpdateView(app, extras?.imageLive, canWrite, this.imageUpdate.intervalMin() === 0),
       move: extras?.move ?? null,
       outputDir: app.outputDir,

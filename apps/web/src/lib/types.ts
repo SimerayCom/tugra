@@ -2204,6 +2204,8 @@ export interface Application {
   baseDirectory: string | null;
   watchPaths: string[];
   autoDeploy: boolean;
+  /** Opt-in: a verified GitHub push of the tree and inputs that already run is not rebuilt. */
+  skipUnchangedPush?: boolean;
   imageUpdate?: ImageUpdate | null; // optional so older fixtures/clients still type-check; the hub always sends it
   /** The app's live (non-terminal) move, null when none. Drives the lock on edit/lifecycle controls. */
   move?: { id: string; phase: AppMovePhase } | null;
