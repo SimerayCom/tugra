@@ -4,8 +4,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { CryptoService } from "../crypto/crypto.service";
 import type { DbCredentials, DbEngine, DbSpec } from "../databases/database-script";
-import { compareMongo, mongoFingerprintCommand, parseMongoFingerprint } from "./db-consistency-mongo";
-import { compareMysql, exactTablesOf, mysqlFingerprintCommand, parseMysqlFingerprint } from "./db-consistency-mysql";
+import { COLLECTIONS_PER_READ, addMongoPage, compareMongo, emptyMongoFingerprint, mongoFingerprintCommand, type MongoFingerprint } from "./db-consistency-mongo";
+import { TABLES_PER_READ, compareMysql, mysqlDigestCommand, mysqlInventoryCommand, parseMysqlDigests, parseMysqlInventory, type DefinerPolicy, type MysqlDigests } from "./db-consistency-mysql";
 import { compareRedis, parseRedisFingerprint, redisFingerprintCommand } from "./db-consistency-redis";
 import type { ConsistencyOutcome } from "./db-consistency-types";
 
@@ -65,9 +65,34 @@ export class OtherDbConsistencyService {
     return null;
   }
 
-  async check(sourceId: string, copyId: string): Promise<OtherConsistencyResult | null> {
+  /** The row digests of the tables, a few at a time (each answer stays far under the agent's output cap); null when a read failed. */
+  private async digests(side: { spec: DbSpec; serverId: string }, tables: string[]): Promise<MysqlDigests | null> {
+    const all: MysqlDigests = { tables: new Map(), done: true };
+    for (let i = 0; i < tables.length; i += TABLES_PER_READ) {
+      const out = await this.read(side.serverId, mysqlDigestCommand(side.spec, tables.slice(i, i + TABLES_PER_READ)));
+      if (out === null) return null;
+      const part = parseMysqlDigests(out);
+      all.done = all.done && part.done;
+      for (const [k, v] of part.tables) all.tables.set(k, v);
+    }
+    return all;
+  }
+
+  /** Every page of a MongoDB's collections; null when a read failed. */
+  private async mongoPages(side: { spec: DbSpec; serverId: string }): Promise<MongoFingerprint | null> {
+    const fp = emptyMongoFingerprint();
+    for (let offset = 0, pages = 0; pages < 4000; pages++, offset += COLLECTIONS_PER_READ) {
+      const out = await this.read(side.serverId, mongoFingerprintCommand(side.spec, offset));
+      if (out === null) return null;
+      addMongoPage(fp, out);
+      if (fp.total === null || offset + COLLECTIONS_PER_READ >= fp.total) return fp;
+    }
+    return null;
+  }
+
+  async check(sourceId: string, copyId: string, opts: { mapOrphanDefiners?: boolean } = {}): Promise<OtherConsistencyResult | null> {
     try {
-      return await this.compare(sourceId, copyId);
+      return await this.compare(sourceId, copyId, opts);
     } catch (e) {
       this.log.warn(`consistency check failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
       return this.unavailable("databases");
@@ -86,35 +111,42 @@ export class OtherDbConsistencyService {
     };
   }
 
-  private async compare(sourceId: string, copyId: string): Promise<OtherConsistencyResult | null> {
+  private async compare(sourceId: string, copyId: string, opts: { mapOrphanDefiners?: boolean }): Promise<OtherConsistencyResult | null> {
     const [src, dst] = await Promise.all([this.spec(sourceId), this.spec(copyId)]);
     if (!src || !dst || src.spec.engine !== dst.spec.engine || !OTHER_CONSISTENCY_ENGINES.has(src.spec.engine)) return null;
     const unavailable = (what: string): OtherConsistencyResult => this.unavailable(what);
+    const policy: DefinerPolicy = { orphanTo: opts.mapOrphanDefiners ? `${dst.spec.credentials.username}@%` : null };
     const done = (o: ConsistencyOutcome): OtherConsistencyResult => ({ ...o, unavailable: false });
 
     switch (src.spec.engine) {
       case "MYSQL":
       case "MARIADB": {
-        const a = await this.read(src.serverId, mysqlFingerprintCommand(src.spec));
+        const a = await this.read(src.serverId, mysqlInventoryCommand(src.spec));
         if (a === null) return unavailable("source database");
-        const fa = parseMysqlFingerprint(a);
-        const b = await this.read(dst.serverId, mysqlFingerprintCommand(dst.spec, { kind: "list", tables: exactTablesOf(fa) }));
+        const b = await this.read(dst.serverId, mysqlInventoryCommand(dst.spec));
         if (b === null) return unavailable("copy");
-        return done(compareMysql(fa, parseMysqlFingerprint(b)));
+        const ia = parseMysqlInventory(a);
+        const ib = parseMysqlInventory(b);
+        const rowsA = await this.digests(src, ia.tables);
+        const rowsB = await this.digests(dst, ia.tables);
+        if (!rowsA) return unavailable("source database");
+        if (!rowsB) return unavailable("copy");
+        return done(compareMysql(ia, ib, rowsA, rowsB, policy));
       }
       case "MONGO": {
-        const a = await this.read(src.serverId, mongoFingerprintCommand(src.spec));
-        if (a === null) return unavailable("source database");
-        const b = await this.read(dst.serverId, mongoFingerprintCommand(dst.spec));
-        if (b === null) return unavailable("copy");
-        return done(compareMongo(parseMongoFingerprint(a), parseMongoFingerprint(b)));
+        const a = await this.mongoPages(src);
+        if (!a) return unavailable("source database");
+        const b = await this.mongoPages(dst);
+        if (!b) return unavailable("copy");
+        return done(compareMongo(a, b));
       }
       default: {
-        const a = await this.read(src.serverId, redisFingerprintCommand(src.spec));
+        const base = Date.now();
+        const a = await this.read(src.serverId, redisFingerprintCommand(src.spec, base));
         if (a === null) return unavailable("source database");
-        const b = await this.read(dst.serverId, redisFingerprintCommand(dst.spec));
+        const b = await this.read(dst.serverId, redisFingerprintCommand(dst.spec, base));
         if (b === null) return unavailable("copy");
-        return done(compareRedis(parseRedisFingerprint(a), parseRedisFingerprint(b)));
+        return done(compareRedis(parseRedisFingerprint(a), parseRedisFingerprint(b), base, Date.now()));
       }
     }
   }

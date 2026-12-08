@@ -1,58 +1,70 @@
 import { makeLab, type Lab } from "../backups/testing/db-lab";
-import { compareMysql, exactTablesOf, mysqlFingerprintCommand, parseMysqlFingerprint } from "./db-consistency-mysql";
+import { compareMysql, mysqlDigestCommand, mysqlInventoryCommand, parseMysqlDigests, parseMysqlInventory, TABLES_PER_READ, type DefinerPolicy } from "./db-consistency-mysql";
 import type { DbEngine, DbSpec } from "../databases/database-script";
 
 /**
- * Row 20 for MySQL / MariaDB, run for real: the check script the hub builds is executed by bash against a fake docker and a fake
- * mysql client, once for a "source" and once for a "copy" (two labs), and the two outputs are compared by the hub's own parser. The fake
- * answers every query from the files of its lab, so a difference between the labs is a difference between the two databases.
+ * Row 20 for MySQL / MariaDB, run for real: the check scripts the hub builds are executed by bash against a fake docker and a fake mysql
+ * client, once for a "source" and once for a "copy" (two labs). The client VALIDATES ITS LOGIN: the application's reads must name the
+ * application's own user (`-uapp`), the accounts are read as root. A script that gave the SQL text as the login (the bug of the first
+ * version) gets "Access denied" here, as it does from a real server.
  */
-function spec(engine: DbEngine, id: string): DbSpec {
-  return { id, engine, image: "mysql:8", port: 3306, hostPort: null, credentials: { username: "app", password: "app-secret-pw", database: "appdb" } };
-}
+const spec = (engine: DbEngine, id: string): DbSpec => ({ id, engine, image: "mysql:8", port: 3306, hostPort: null, credentials: { username: "app", password: "app-secret-pw", database: "appdb" } });
+const grantsFile = (acct: string): string => `grants.${acct.replace(/[^A-Za-z0-9]/g, "_")}`;
 
 const CLIENT = `
 echo "$(basename "$0") $*" >> "$LAB/clients.log"
-q=""; prev=""
-for a in "$@"; do [ "$prev" = -e ] && q="$a"; prev="$a"; done
+user=""; q=""; prev=""
+for a in "$@"; do
+  case "$a" in -u*) user="\${a#-u}";; esac
+  [ "$prev" = -e ] && q="$a"; prev="$a"
+done
 echo "$q" >> "$LAB/queries.log"
+rootq() { case "$q" in *"FROM mysql.user"*|"SHOW GRANTS"*) return 0;; esac; return 1; }
+if rootq; then want=root; else want=app; fi
+if [ "$user" != "$want" ]; then echo "ERROR 1045 (28000): Access denied for user '$user'@'localhost' (using password: YES)" >&2; exit 1; fi
+[ -n "$WRONG_PASSWORD" ] && [ "$want" = app ] && [ "$MYSQL_PWD" != "app-secret-pw" ] && { echo "ERROR 1045 (28000): Access denied" >&2; exit 1; }
+[ -f "$LAB/fail.query" ] && case "$q" in *"$(cat "$LAB/fail.query")"*) echo "ERROR 1146 (42S02): Table doesn't exist" >&2; exit 1;; esac
 case "$q" in
-  *"FROM information_schema.tables"*) cat "$LAB/tables.tsv" ;;
+  *"FROM information_schema.tables"*) cat "$LAB/tables.txt" ;;
+  *"GROUP_CONCAT(CONCAT(CHAR(96)"*) t=\${q#*table_name = \\'}; t=\${t%%\\'*}; [ -f "$LAB/pk.$t" ] && cat "$LAB/pk.$t" || echo NULL ;;
+  *"FROM information_schema.columns WHERE table_schema = 'appdb' AND table_name"*) t=\${q#*table_name = \\'}; t=\${t%%\\'*}; cat "$LAB/nc.$t" ;;
   *"SELECT COUNT(*) FROM \\\`appdb\\\`.\\\`"*) t=\${q#*appdb\\\`.\\\`}; t=\${t%%\\\`*}; cat "$LAB/count.$t" ;;
-  *"information_schema.columns"*) cat "$LAB/schema.columns" ;;
-  *"information_schema.statistics"*) cat "$LAB/schema.indexes" ;;
+  *"SELECT * FROM \\\`appdb\\\`.\\\`"*) t=\${q#*appdb\\\`.\\\`}; t=\${t%%\\\`*}; echo "$t: \${q##*ORDER BY }" >> "$LAB/order.log"; cat "$LAB/rows.$t" ;;
+  *"FROM information_schema.columns"*) cat "$LAB/schema.columns" ;;
+  *"FROM information_schema.statistics"*) cat "$LAB/schema.indexes" ;;
   *"FROM information_schema.views WHERE table_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.views" ;;
-  *"information_schema.routines WHERE routine_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.routines" ;;
-  *"information_schema.triggers WHERE trigger_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.triggers" ;;
-  *"information_schema.events WHERE event_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.events" ;;
+  *"FROM information_schema.routines WHERE routine_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.routines" ;;
+  *"FROM information_schema.triggers WHERE trigger_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.triggers" ;;
+  *"FROM information_schema.events WHERE event_schema = 'appdb' ORDER BY"*) cat "$LAB/schema.events" ;;
   *"UNION ALL"*) cat "$LAB/definers.tsv" ;;
+  *"CONCAT(user, CHAR(64), host) FROM mysql.user"*) cat "$LAB/known.txt" ;;
   *"FROM mysql.user WHERE user <>"*) [ -f "$LAB/no-root" ] && { echo "ERROR 1045 (28000): Access denied for user 'root'" >&2; exit 1; }; cat "$LAB/accounts.tsv" ;;
-  *"SHOW GRANTS FOR"*) k=\${q#SHOW GRANTS FOR }; k=\${k//[^A-Za-z0-9]/_}; cat "$LAB/grants.$k" ;;
+  "SHOW GRANTS FOR"*) k=\${q#SHOW GRANTS FOR }; k=\${k//[^A-Za-z0-9]/_}; cat "$LAB/grants.$k" ;;
 esac
 exit 0
 `;
 
-/** One simulated database: the same content in every lab unless a test changes a file. */
 function populate(lab: Lab) {
-  lab.write("tables.tsv", "orders\t12\nusers\t3\nbig\t5000000\n");
+  lab.write("tables.txt", "nopk\norders\n");
+  lab.write("pk.orders", "`id`\n");
+  lab.write("nc.nopk", "2\n");
   lab.write("count.orders", "12\n");
-  lab.write("count.users", "3\n");
-  lab.write("schema.columns", "orders\tid\t1\tint\tNO\t\t\t\nusers\tid\t1\tint\tNO\t\t\t\n");
-  lab.write("schema.indexes", "orders\tPRIMARY\t1\tid\t0\tBTREE\n");
-  lab.write("schema.views", "v_orders\tDEFINER\n");
-  lab.write("schema.routines", "PROCEDURE\tp\n");
-  lab.write("schema.triggers", "trg\torders\tBEFORE\tINSERT\n");
+  lab.write("count.nopk", "3\n");
+  lab.write("rows.orders", "1\ta\n2\tb\n");
+  lab.write("rows.nopk", "1\tx\n1\tx\n2\ty\n");
+  lab.write("schema.columns", "orders\tid\t1\tint\tNO\t<NULL>\t\t\t\t\n");
+  lab.write("schema.indexes", "orders\tPRIMARY\t1\tid\t\t0\tBTREE\n");
+  lab.write("schema.views", "v_orders\tselect 1\tNONE\tYES\tDEFINER\n");
+  lab.write("schema.routines", "PROCEDURE\tp\t\tBEGIN SELECT 1; END\tNO\tCONTAINS SQL\tDEFINER\n");
+  lab.write("schema.triggers", "trg\torders\tBEFORE\tINSERT\tROW\tSET NEW.id = 1\n");
   lab.write("schema.events", "");
   lab.write("definers.tsv", "view\tv_orders\tapp@%\nroutine\tp\tapp@%\ntrigger\ttrg\tapp@%\n");
-  lab.write("accounts.tsv", "'app'@'%'\tcaching_sha2_password\n'reports'@'10.%'\tmysql_native_password\n");
-  lab.write(grantsFile("'app'@'%'"), "GRANT USAGE ON *.* TO `app`@`%`\nGRANT ALL PRIVILEGES ON `appdb`.* TO `app`@`%`\n");
+  lab.write("known.txt", "app@%\nreports@10.%\nroot@localhost\n");
+  lab.write("accounts.tsv", "'app'@'%'\tcaching_sha2_password\tHASHA\n'reports'@'10.%'\tmysql_native_password\tHASHR\n");
+  lab.write(grantsFile("'app'@'%'"), "GRANT ALL PRIVILEGES ON `appdb`.* TO `app`@`%`\n");
   lab.write(grantsFile("'reports'@'10.%'"), "GRANT SELECT ON `appdb`.* TO `reports`@`10.%`\n");
   for (const n of ["mysql", "mariadb"]) lab.bin(n, CLIENT);
 }
-
-const grantsFile = (acct: string): string => `grants.${acct.replace(/[^A-Za-z0-9]/g, "_")}`;
-
-const SECRET_HASH = "$A$005$SALTSALTSALTSALTSALT/h4shh4shh4shh4shh4shh4shh4shh4shh4shh4shh4sh";
 
 let src: Lab;
 let dst: Lab;
@@ -67,66 +79,73 @@ afterEach(() => {
   dst.cleanup();
 });
 
-function fingerprint(lab: Lab, command: string) {
-  const r = lab.run(command);
-  return { ...r, fp: parseMysqlFingerprint(r.stdout) };
+/** Everything the service reads from one side. */
+function read(lab: Lab, engine: DbEngine, id: string, tables?: string[]) {
+  const inv = lab.run(mysqlInventoryCommand(spec(engine, id)));
+  const i = parseMysqlInventory(inv.stdout);
+  const dg = lab.run(mysqlDigestCommand(spec(engine, id), tables ?? i.tables));
+  return { inv, i, dg, d: parseMysqlDigests(dg.stdout) };
+}
+function both(engine: DbEngine = "MYSQL", policy?: DefinerPolicy) {
+  const a = read(src, engine, "src1");
+  const b = read(dst, engine, "dst1", a.i.tables);
+  return { a, b, out: compareMysql(a.i, b.i, a.d, b.d, policy) };
 }
 
-function both(engine: DbEngine = "MYSQL") {
-  const a = fingerprint(src, mysqlFingerprintCommand(spec(engine, "src1")));
-  const b = fingerprint(dst, mysqlFingerprintCommand(spec(engine, "dst1"), { kind: "list", tables: exactTablesOf(a.fp) }));
-  return { a, b };
-}
-
-describe("MySQL / MariaDB consistency check (row 20), the script run for real", () => {
-  it("small tables are counted one by one, a large one is an estimate; the copy counts exactly the tables the source did", () => {
-    const { a, b } = both();
-    expect(a.status).toBe(0);
-    expect(a.fp.done).toBe(true);
-    expect(a.fp.tables.get("orders")).toEqual({ rows: 12, kind: "x" });
-    expect(a.fp.tables.get("big")).toEqual({ rows: 5000000, kind: "e" });
-    expect(exactTablesOf(a.fp).sort()).toEqual(["orders", "users"]);
-    // the copy was told which: its "big" is the estimate again, never counted
-    expect(b.fp.tables.get("big")?.kind).toBe("e");
-    expect(dst.read("queries.log")).not.toContain("COUNT(*) FROM `appdb`.`big`");
-    expect(src.read("queries.log")).not.toContain("COUNT(*) FROM `appdb`.`big`");
+describe("MySQL / MariaDB consistency check (row 20), the scripts run for real", () => {
+  it("reads as the application's own login (the first version passed the SQL text as the login) and the accounts as root", () => {
+    const { a } = both();
+    expect(a.inv.status).toBe(0);
+    expect(a.dg.status).toBe(0);
+    const clients = src.read("clients.log").split("\n").filter(Boolean);
+    expect(clients.some((c) => / -uapp /.test(c))).toBe(true);
+    expect(clients.some((c) => / -uroot /.test(c))).toBe(true);
+    expect(clients.every((c) => / -uapp /.test(c) || / -uroot /.test(c))).toBe(true);
   });
 
-  it("an identical copy passes, with the summary the report shows (exact and estimated tables, accounts)", () => {
-    const { a, b } = both();
-    const out = compareMysql(a.fp, b.fp);
+  it("every table is counted exactly and its rows digested; a table with a primary key is read in that order, one without in column order", () => {
+    const { a } = both();
+    expect(a.d.tables.get("orders")).toMatchObject({ rows: 12 });
+    expect(a.d.tables.get("orders")!.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(src.read("order.log")).toContain("orders: `id`");
+    expect(src.read("order.log")).toContain("nopk: 1,2");
+    expect(src.read("queries.log")).not.toMatch(/table_rows/); // no estimate anywhere
+  });
+
+  it("an identical copy passes, with the summary the report shows", () => {
+    const { out } = both();
     expect(out.mismatches).toEqual([]);
     expect(out.ok).toBe(true);
-    expect(out.summary).toMatchObject({ objects: 3, exactObjects: 2, estimatedObjects: 1, rows: 15, schemaChecked: true, usersChecked: true, users: 2, definersRewritten: 0 });
+    expect(out.summary).toMatchObject({ objects: 2, exactObjects: 2, estimatedObjects: 0, rows: 15, schemaChecked: true, usersChecked: true, users: 2, definersRewritten: 0 });
   });
 
-  it("a copy that lost rows fails, naming the table and both counts", () => {
+  it("a row changed with the count kept (an update) is a content mismatch", () => {
+    dst.write("rows.orders", "1\ta\n2\tCHANGED\n");
+    const { out } = both();
+    expect(out.ok).toBe(false);
+    expect(out.mismatches).toEqual(["table orders: the same 12 rows, but their content differs"]);
+  });
+
+  it("a copy that lost rows, lacks a table or has an extra one fails, naming the table", () => {
     dst.write("count.orders", "11\n");
-    const { a, b } = both();
-    const out = compareMysql(a.fp, b.fp);
-    expect(out.ok).toBe(false);
-    expect(out.countsOk).toBe(false);
-    expect(out.mismatches).toEqual(["table orders: 12 rows on the source, 11 on the copy"]);
-  });
-
-  it("a missing table, a large table that lost most of its rows, and an extra table are all found", () => {
-    dst.write("tables.tsv", "orders\t12\nbig\t1000000\nextra\t1\n");
+    dst.write("tables.txt", "orders\nextra\n");
     dst.write("count.extra", "1\n");
-    const { a, b } = both();
-    const out = compareMysql(a.fp, b.fp);
+    dst.write("rows.extra", "1\n");
+    dst.write("nc.extra", "1\n");
+    const { out } = both();
     expect(out.ok).toBe(false);
-    expect(out.mismatches).toEqual(
-      expect.arrayContaining(["table users is missing on the copy", "table big: about 5000000 rows (estimated) on the source, about 1000000 on the copy", "table extra is on the copy but not on the source"]),
-    );
+    expect(out.mismatches).toEqual(expect.arrayContaining(["table orders: 12 rows on the source, 11 on the copy", "table nopk is missing on the copy", "table extra is on the copy but not on the source"]));
   });
 
-  it("two estimates inside the sampling margin agree", () => {
-    dst.write("tables.tsv", "orders\t12\nusers\t3\nbig\t4200000\n");
-    const { a, b } = both();
-    expect(compareMysql(a.fp, b.fp).ok).toBe(true);
+  it("a large table is not estimated: it is counted and digested like any other", () => {
+    src.write("count.orders", "9000000\n");
+    dst.write("count.orders", "4000000\n");
+    const { out } = both();
+    expect(out.mismatches).toEqual(["table orders: 9000000 rows on the source, 4000000 on the copy"]);
+    expect(out.summary.estimatedObjects).toBe(0);
   });
 
-  it("a changed column, index, view, routine, trigger or event is a schema mismatch that says which", () => {
+  it("a changed column default, index, view body, routine body, trigger action or event is a schema mismatch that says which", () => {
     for (const [file, group] of [
       ["schema.columns", "columns"],
       ["schema.indexes", "indexes"],
@@ -137,77 +156,80 @@ describe("MySQL / MariaDB consistency check (row 20), the script run for real", 
     ] as const) {
       populate(dst);
       dst.write(file, "something else\n");
-      const { a, b } = both();
-      const out = compareMysql(a.fp, b.fp);
+      const { out } = both();
       expect(out.schemaOk).toBe(false);
       expect(out.mismatches).toEqual([`the ${group} of the copy differ from the source's`]);
     }
   });
 
-  it("a definer the move replaced is counted, not a mismatch", () => {
-    dst.write("definers.tsv", "view\tv_orders\troot@localhost\nroutine\tp\tapp@%\ntrigger\ttrg\troot@localhost\n");
-    const { a, b } = both();
-    const out = compareMysql(a.fp, b.fp);
-    expect(out.ok).toBe(true);
-    expect(out.summary.definersRewritten).toBe(2);
+  it("an object keeps its definer; one that belonged to an account the source never had belongs to the account the owner accepted, else it is a mismatch", () => {
+    src.write("definers.tsv", "view\tv_orders\tghost@%\nroutine\tp\tapp@%\ntrigger\ttrg\tapp@%\n");
+    dst.write("definers.tsv", "view\tv_orders\tapp@%\nroutine\tp\tapp@%\ntrigger\ttrg\tapp@%\n");
+    expect(both("MYSQL").out.mismatches).toEqual(["view v_orders: defined by ghost@% on the source, by app@% on the copy"]);
+    const ok = both("MYSQL", { orphanTo: "app@%" }).out;
+    expect(ok.ok).toBe(true);
+    expect(ok.summary.definersRewritten).toBe(1);
+    // an account that does exist on the source must not change hands, whatever the owner accepted
+    src.write("definers.tsv", "view\tv_orders\treports@10.%\nroutine\tp\tapp@%\ntrigger\ttrg\tapp@%\n");
+    expect(both("MYSQL", { orphanTo: "app@%" }).out.ok).toBe(false);
   });
 
-  it("an account that is missing, or whose grants differ, fails; the password hash is not part of the comparison", () => {
-    dst.write("accounts.tsv", "'app'@'%'\tcaching_sha2_password\n");
-    let { a, b } = both();
-    expect(compareMysql(a.fp, b.fp).mismatches).toEqual(["account 'reports'@'10.%' is missing on the copy"]);
+  it("an account that is missing, or whose password, plugin or grants differ, fails", () => {
+    dst.write("accounts.tsv", "'app'@'%'\tcaching_sha2_password\tHASHA\n");
+    expect(both().out.mismatches).toEqual(["account 'reports'@'10.%' is missing on the copy"]);
+    populate(dst);
+    dst.write("accounts.tsv", "'app'@'%'\tcaching_sha2_password\tHASHA\n'reports'@'10.%'\tmysql_native_password\tOTHERHASH\n");
+    expect(both().out.mismatches).toEqual(["account 'reports'@'10.%': its password, plugin or grants differ on the copy"]);
     populate(dst);
     dst.write(grantsFile("'reports'@'10.%'"), "GRANT SELECT, INSERT ON `appdb`.* TO `reports`@`10.%`\n");
-    ({ a, b } = both());
-    expect(compareMysql(a.fp, b.fp).mismatches).toEqual(["account 'reports'@'10.%': its plugin or grants differ on the copy"]);
-    // MariaDB's GRANT USAGE line carries the hash: a different hash of the same account is the same account
-    populate(src);
-    populate(dst);
-    src.write(grantsFile("'reports'@'10.%'"), "GRANT USAGE ON *.* TO `reports`@`10.%` IDENTIFIED BY PASSWORD '*AAAA'\nGRANT SELECT ON `appdb`.* TO `reports`@`10.%`\n");
-    dst.write(grantsFile("'reports'@'10.%'"), "GRANT USAGE ON *.* TO `reports`@`10.%` IDENTIFIED BY PASSWORD '*BBBB'\nGRANT SELECT ON `appdb`.* TO `reports`@`10.%`\n");
-    ({ a, b } = both("MARIADB"));
-    expect(compareMysql(a.fp, b.fp).usersOk).toBe(true);
+    expect(both().out.usersOk).toBe(false);
   });
 
-  it("a server whose root login does not work says its accounts were not checked; the data still is", () => {
+  it("accounts that cannot be read fail the check closed (root login refused)", () => {
     src.write("no-root", "");
     dst.write("no-root", "");
-    const { a, b } = both();
-    const out = compareMysql(a.fp, b.fp);
-    expect(out.ok).toBe(true);
-    expect(out.summary.usersChecked).toBe(false);
-    expect(out.summary.schemaChecked).toBe(true);
+    const { out } = both();
+    expect(out.ok).toBe(false);
+    expect(out.usersOk).toBe(false);
+    expect(out.mismatches).toContain("the accounts could not be read, so they could not be checked");
   });
 
-  it("a run that did not reach its end is never taken as a match", () => {
-    const { a, b } = both();
-    const cut = parseMysqlFingerprint(src.run(mysqlFingerprintCommand(spec("MYSQL", "src1"))).stdout.replace("TUGRA_FP_DONE", ""));
-    expect(compareMysql(cut, b.fp).ok).toBe(false);
-    expect(a.fp.done).toBe(true);
+  it("a read that fails stops the script with an error code; a table name the script cannot quote is refused", () => {
+    src.write("fail.query", "SELECT COUNT(*) FROM `appdb`.`orders`");
+    const r = src.run(mysqlDigestCommand(spec("MYSQL", "src1"), ["orders"]));
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_FP_ERROR");
+    expect(() => mysqlDigestCommand(spec("MYSQL", "src1"), ["bad;name"])).toThrow();
+    src.write("tables.txt", "orders\nbad name\n");
+    expect(compareMysql(read(src, "MYSQL", "src1", ["orders"]).i, read(dst, "MYSQL", "dst1", ["orders"]).i, read(src, "MYSQL", "src1", ["orders"]).d, read(dst, "MYSQL", "dst1", ["orders"]).d).mismatches).toEqual(expect.arrayContaining(["table bad name has a name the check cannot read"]));
   });
 
-  it("the application's password rides the environment only; no hash, no row value is in the script's output", () => {
-    src.write(grantsFile("'app'@'%'"), `GRANT USAGE ON *.* TO \`app\`@\`%\` IDENTIFIED BY PASSWORD '${SECRET_HASH}'\n`);
-    const cmd = mysqlFingerprintCommand(spec("MYSQL", "src1"));
+  it("an answer without its end marker, or a table without a digest, is never a match", () => {
+    const { a, b } = both();
+    const cut = parseMysqlDigests(src.run(mysqlDigestCommand(spec("MYSQL", "src1"), a.i.tables)).stdout.replace("TUGRA_FP_DONE", ""));
+    expect(compareMysql(a.i, b.i, cut, b.d).ok).toBe(false);
+    const missing = { ...b.d, tables: new Map([...b.d.tables].filter(([k]) => k !== "orders")) };
+    expect(compareMysql(a.i, b.i, a.d, missing).mismatches).toContain("table orders could not be read completely");
+    const negative = { ...b.d, tables: new Map([...b.d.tables, ["orders", { rows: -1, digest: "x" }]]) };
+    expect(compareMysql(a.i, b.i, a.d, negative).ok).toBe(false);
+  });
+
+  it("the tables are read a hundred at a time, so no answer comes near the agent's output cap", () => {
+    expect(TABLES_PER_READ).toBe(100);
+    expect(() => mysqlDigestCommand(spec("MYSQL", "x"), Array.from({ length: 101 }, (_, i) => `t${i}`))).toThrow();
+  });
+
+  it("the application's password rides the environment only; no hash, no row value is printed", () => {
+    const cmd = mysqlInventoryCommand(spec("MYSQL", "src1"));
+    expect(cmd.startsWith("MYSQL_PWD='app-secret-pw' docker exec -e MYSQL_PWD ")).toBe(true);
     const r = src.run(cmd);
-    expect(r.stdout + r.stderr).not.toContain(SECRET_HASH);
     expect(r.stdout + r.stderr).not.toContain("app-secret-pw");
+    expect(r.stdout + r.stderr).not.toContain("HASHA");
     expect(src.read("clients.log")).not.toContain("app-secret-pw");
-    expect(cmd).toContain("MYSQL_PWD='app-secret-pw'"); // the same way the dump hands it over
-    expect(src.read("clients.log")).not.toContain("rootpw");
-  });
-
-  it("MySQL asks for fresh statistics (information_schema_stats_expiry), MariaDB does not know that variable", () => {
-    fingerprint(src, mysqlFingerprintCommand(spec("MYSQL", "src1")));
-    expect(src.read("queries.log")).toContain("information_schema_stats_expiry = 0");
-    const lab2 = makeLab();
-    populate(lab2);
-    fingerprint(lab2, mysqlFingerprintCommand(spec("MARIADB", "m1")));
-    expect(lab2.read("queries.log")).not.toContain("information_schema_stats_expiry");
-    lab2.cleanup();
+    expect(src.dockerCalls()).not.toContain("app-secret-pw");
   });
 
   it("a database name that is not plain is refused before a script is built", () => {
-    expect(() => mysqlFingerprintCommand({ ...spec("MYSQL", "x"), credentials: { username: "app", password: "p", database: "a'; DROP" } })).toThrow();
+    expect(() => mysqlInventoryCommand({ ...spec("MYSQL", "x"), credentials: { username: "app", password: "p", database: "a'; DROP" } })).toThrow();
   });
 });
