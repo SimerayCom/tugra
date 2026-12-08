@@ -233,7 +233,10 @@ func (s *sender) write(b []byte) error {
 		}
 	}
 	if err == nil {
+		// The final frame flushes what the library still buffers, under the same frame lock — the same deadline applies.
+		frameStart.Store(time.Now().UnixNano())
 		err = w.Close()
+		frameStart.Store(0)
 	}
 	if c := why.Load(); err != nil && c != nil {
 		err = fmt.Errorf("%w: %v", *c, err)

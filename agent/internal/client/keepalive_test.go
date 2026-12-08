@@ -775,6 +775,18 @@ func TestFarBelowMinimumLinkEndsWithAClearCause(t *testing.T) {
 	}
 }
 
+// The final flush of a message (w.Close writes the last frame and flushes what the library still buffers, under the frame lock)
+// is held to the same frame deadline: a short message that is entirely buffered until finalization must not be able to hold up
+// the pong for a hub ping past the budget just because the link backs up right there.
+func TestFinalFlushIsHeldToTheFrameDeadline(t *testing.T) {
+	r := newSlowRig(t, time.Millisecond, keepaliveSettings{writeTimeout: 10 * time.Second, frameTimeout: time.Second}) // ~1 KB/s
+	t0 := time.Now()
+	err := r.s.send(map[string]string{"x": strings.Repeat("a", 3000)}) // < 4 KiB: buffered, flushed only by Close
+	if err == nil || !strings.Contains(err.Error(), "link too slow") || time.Since(t0) > 2500*time.Millisecond {
+		t.Fatalf("err=%v after %v, want 'link too slow' from the final flush within ~1 s", err, time.Since(t0))
+	}
+}
+
 // slowWriteConn takes perByte per byte written: a link of fixed speed with no buffering. Closing it ends a write in progress.
 type slowWriteConn struct {
 	net.Conn
