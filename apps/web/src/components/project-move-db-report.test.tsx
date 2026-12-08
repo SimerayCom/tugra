@@ -68,4 +68,19 @@ describe("ProjectMoveDbReport: point-in-time recovery", () => {
     expect(screen.getByTestId("project-move-consistency-d1-a").textContent).toContain("not on the new server");
     expect(screen.getByTestId("project-move-consistency-d1-b").textContent).toContain("the schema differs");
   });
+
+  it("says which roles are missing on the new database, and that privileges are not part of a backup", () => {
+    show({ roles: [{ itemRef: "d1", name: "main-db", state: "partial", missing: ["app_user", "reader"], errors: 2 }] });
+    const row = screen.getByTestId("project-move-roles-d1").textContent!;
+    expect(row).toContain("some roles did not arrive");
+    expect(row).toContain("Missing: app_user, reader");
+    expect(row).toContain("2 statements failed");
+    expect(row).toContain("Privileges on tables and other objects are not part of a backup");
+  });
+
+  it("a complete set of roles says so", () => {
+    show({ roles: [{ itemRef: "d1", name: "main-db", state: "applied", missing: [], errors: 0 }] });
+    expect(screen.getByTestId("project-move-roles-d1").textContent).toContain("every role of the old database server is on the new one");
+    expect(screen.getByTestId("project-move-roles-d1").textContent).not.toContain("Missing:");
+  });
 });

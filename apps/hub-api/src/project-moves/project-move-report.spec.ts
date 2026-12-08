@@ -84,4 +84,11 @@ describe("buildReport", () => {
     const bad = buildReport(facts({ dbs: [db({ post: { consistency: [{ ...ok[0], state: "rows_differ" as const }] } })] }));
     expect(failingChecks(bad)).toEqual(["db_consistent:main"]);
   });
+
+  it("lists the roles that were carried, and a report without any has no such section", () => {
+    expect(buildReport(facts()).roles).toBeUndefined();
+    const r = buildReport(facts({ dbs: [db({ post: { roles: { state: "partial", missing: ["app_user"], errors: 1 } } })] }));
+    expect(r.roles).toEqual([{ itemRef: "d1", name: "main", state: "partial", missing: ["app_user"], errors: 1 }]);
+    expect(reportOk(r)).toBe(true); // the data is there; the report says what is missing
+  });
 });

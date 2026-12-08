@@ -55,6 +55,9 @@ interface Opts {
     /** The extensions the source's main database has (name version schema), and how creating them on the copy goes. */
     exts?: string[];
     createExt?: { exitCode: number; output: string };
+    /** The cluster's roles per server (login included), and what applying the stored globals answers. */
+    roles?: (serverId: string) => string[];
+    globals?: { exitCode: number; output: string };
   };
 }
 
@@ -119,6 +122,7 @@ function make(o: Opts = {}) {
       ),
     },
     backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
+    backup: { findUnique: jest.fn(async () => ({ filename: "f.dump.gz", destinationId: "dest1", databaseId: "d1" })) },
     restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && r.status === where.status) ?? null) },
   };
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
@@ -129,6 +133,11 @@ function make(o: Opts = {}) {
         w.calls.push(`inspect:${serverId}${cmd.includes("TUGRA_ROW") ? ":detail" : ""}`);
         const r: { exitCode?: number; output: string } = (o.extras?.inspect ?? (() => ({ output: ALIKE })))(serverId, cmd.includes("TUGRA_ROW"));
         return { exitCode: r.exitCode ?? 0, output: r.output };
+      }
+      if (cmd.includes("TUGRA_ROLE ")) return { exitCode: 0, output: (o.extras?.roles?.(serverId) ?? []).map((r) => `TUGRA_ROLE ${r}`).join("\n") };
+      if (cmd.includes("TUGRA_GLOBALS")) {
+        w.calls.push(`globals:${serverId}`);
+        return o.extras?.globals ?? { exitCode: 0, output: "TUGRA_GLOBALS errors=0" };
       }
       if (cmd.includes("pg_available_extensions")) {
         w.calls.push(`ext.create:${serverId}`);
@@ -215,7 +224,7 @@ function make(o: Opts = {}) {
       Object.assign(w.dbs.get(id)!, { pitrEnabled: true, pitrEnabledAt: new Date() });
     }),
   };
-  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }) } as never) : undefined;
+  const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }), destinationSpecById: async () => ({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null }, encryption: { enabled: false, key: "" } }) } as never) : undefined;
   const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
   svc.pollMs = 0;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr };
@@ -1027,5 +1036,38 @@ describe("ProjectMoveRunnerService: a Postgres copy has the source's extensions 
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.calls.some((c) => c.startsWith("ext.create"))).toBe(false);
+  });
+});
+
+describe("ProjectMoveRunnerService: the cluster's roles travel with the copy", () => {
+  const pg = { engine: "POSTGRES" };
+  const both = (serverId: string) => (serverId === "s2" ? ["tugra", "app_user", "reader"] : ["tugra", "app_user", "reader"]);
+
+  it("applies the stored roles on the target after the restore, checks both clusters hold the same roles, and says so in the report", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { roles: both } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "restore:d1->d1copy", "globals:s2")).toBe(true);
+    expect(planOf(w).report?.roles).toEqual([{ itemRef: "d1", name: "main", state: "applied", missing: [], errors: 0 }]);
+  });
+
+  it("a role the copy does not have is named and the state is partial (the data is there: the move goes on)", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { roles: (s) => (s === "s2" ? ["tugra", "reader"] : ["tugra", "app_user", "reader"]) } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report?.roles?.[0]).toMatchObject({ state: "partial", missing: ["app_user"] });
+  });
+
+  it("statements that failed are counted and make it partial", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { roles: both, globals: { exitCode: 0, output: "TUGRA_GLOBALS errors=2" } } });
+    await svc.run("pm1");
+    expect(planOf(w).report?.roles?.[0]).toMatchObject({ state: "partial", errors: 2 });
+  });
+
+  it("a cluster with no role besides the login has nothing to carry or say", async () => {
+    const { svc, w } = make({ dbBackups: pg, extras: { roles: () => ["tugra"] } });
+    await svc.run("pm1");
+    expect(w.calls.some((c) => c.startsWith("globals:"))).toBe(false);
+    expect(planOf(w).report?.roles).toBeUndefined();
   });
 });

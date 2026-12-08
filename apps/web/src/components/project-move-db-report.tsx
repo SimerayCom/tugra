@@ -15,7 +15,8 @@ export function ProjectMoveDbReport({ report }: { report: ProjectMoveReport }) {
   const t = useT();
   const pitr = report.pitr ?? [];
   const consistency = report.consistency ?? [];
-  if (pitr.length === 0 && consistency.length === 0) return null;
+  const roles = report.roles ?? [];
+  if (pitr.length === 0 && consistency.length === 0 && roles.length === 0) return null;
   const rows = (n: number | null) => (n === null ? t("projectMove.db.consistency.none") : String(n));
   return (
     <div data-testid="project-move-db-report">
@@ -36,6 +37,24 @@ export function ProjectMoveDbReport({ report }: { report: ProjectMoveReport }) {
                 </li>
               )),
             )}
+          </ul>
+        </>
+      )}
+      {roles.length > 0 && (
+        <>
+          <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.db.rolesTitle")}</h4>
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {roles.map((r) => (
+              <li key={r.itemRef} style={li} data-testid={`project-move-roles-${r.itemRef}`}>
+                <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <Badge tone={r.state === "partial" ? "warn" : "ok"}>{r.state === "partial" ? "!" : "OK"}</Badge>
+                  <span>{t(`projectMove.db.roles.${r.state}`, { name: r.name })}</span>
+                </span>
+                {r.missing.length > 0 && <span style={dim} className="mono">{t("projectMove.db.roles.missing", { names: r.missing.join(", ") })}</span>}
+                {r.errors > 0 && <span style={dim}>{t("projectMove.db.roles.errors", { errors: r.errors })}</span>}
+                {r.state !== "none" && <span style={dim}>{t("projectMove.db.roles.grants")}</span>}
+              </li>
+            ))}
           </ul>
         </>
       )}

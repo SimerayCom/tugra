@@ -47,6 +47,10 @@ export interface DbPost {
   appsStepsDone?: boolean;
   /** The source had point-in-time recovery on: its fate on the copy. */
   pitr?: DbPostPitr;
+  /** The roles step ran (also when there was nothing to report). */
+  rolesDone?: boolean;
+  /** The cluster's roles on the copy (set when the source has roles besides the login). */
+  roles?: { state: "applied" | "partial" | "none"; missing: string[]; errors: number };
   /** The copy's databases compared with the source's (every database of the cluster); set only when they all matched. */
   consistency?: ProjectMoveConsistencyDb[];
 }

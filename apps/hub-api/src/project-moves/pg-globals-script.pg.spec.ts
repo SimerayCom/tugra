@@ -1,0 +1,83 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DbSpec } from "../databases/database-script";
+import { LOCAL_DEST } from "../backups/destination";
+import { applyGlobalsLines, parseGlobals, parseRoles, roleListLines } from "./pg-globals-script";
+import { describePg } from "./testing/pg-lab";
+
+const spec = (id: string): DbSpec => ({ id, engine: "POSTGRES", image: "postgres:16-alpine", port: 5432, credentials: { username: "tugra", password: "pw-never-printed", database: "app" } });
+
+describePg("the cluster's roles travel with a copy, against a real Postgres", (lab) => {
+  let store: string;
+  const FILE = "2026-12-08T10-00-00-000Z.dump.gz";
+  /** The script reads /etc/tugra/backups; the specs point it at a temp directory (the only thing rewritten). */
+  const local = (lines: string[]) => lines.join("\n").replaceAll("/etc/tugra/backups", store);
+
+  beforeAll(() => {
+    store = mkdtempSync(join(tmpdir(), "globals-"));
+    lab().start("tugra_db_src");
+    lab().sql("tugra_db_src", "postgres", "create role app_user login password 'app-secret'; create role reader nologin; grant reader to app_user; create role \"odd.name\" login; alter role app_user set search_path = app");
+    lab().start("tugra_db_copy");
+    // the globals object a backup stores beside the main one: pg_dumpall -g | gzip
+    mkdirSync(join(store, "src", `${FILE}.d`), { recursive: true });
+    const r = lab().bash(`pg_dumpall -h '${lab().socketOf("tugra_db_src")}' -p 5432 -U tugra -g -l app | gzip > '${join(store, "src", `${FILE}.d`, "globals.sql.gz")}'`);
+    expect(r.status).toBe(0);
+  }, 90_000);
+  afterAll(() => rmSync(store, { recursive: true, force: true }));
+
+  it("lists the roles of a cluster without the built-in pg_ ones", () => {
+    const r = lab().bash(roleListLines(spec("src")).join("\n"));
+    expect(parseRoles(r.stdout)).toEqual(["app_user", "odd.name", "reader", "tugra"]);
+  });
+
+  it("applies every role but the login: attributes, password hash, membership and per-role settings", () => {
+    const r = lab().bash(local(applyGlobalsLines(spec("copy"), "src", FILE, LOCAL_DEST)));
+    expect(r.stderr).toBe("");
+    expect(parseGlobals(r.stdout)).toEqual({ errors: 0 });
+    expect(parseRoles(lab().bash(roleListLines(spec("copy")).join("\n")).stdout)).toEqual(["app_user", "odd.name", "reader", "tugra"]);
+    expect(lab().sql("tugra_db_copy", "postgres", "select rolcanlogin from pg_roles where rolname = 'app_user'")).toBe("t\n");
+    expect(lab().sql("tugra_db_copy", "postgres", "select count(*) from pg_auth_members m join pg_roles r on r.oid = m.roleid where r.rolname = 'reader'")).toBe("1\n");
+    // the password hash came over: the copy's role has the source's verifier, not an empty one
+    expect(lab().sql("tugra_db_copy", "postgres", "select rolpassword is not null from pg_authid where rolname = 'app_user'")).toBe("t\n");
+    expect(lab().sql("tugra_db_copy", "postgres", "select setconfig::text from pg_db_role_setting s join pg_roles r on r.oid = s.setrole where r.rolname = 'app_user'")).toContain("search_path");
+  });
+
+  it("the login's own role is left alone (it exists, with the same password)", () => {
+    const before = lab().sql("tugra_db_copy", "postgres", "select md5(rolpassword::text) from pg_authid where rolname = 'tugra'");
+    lab().bash(local(applyGlobalsLines(spec("copy"), "src", FILE, LOCAL_DEST)));
+    expect(lab().sql("tugra_db_copy", "postgres", "select md5(rolpassword::text) from pg_authid where rolname = 'tugra'")).toBe(before);
+  });
+
+  it("running it again is harmless: a role that exists is not an error", () => {
+    const r = lab().bash(local(applyGlobalsLines(spec("copy"), "src", FILE, LOCAL_DEST)));
+    expect(parseGlobals(r.stdout)).toEqual({ errors: 0 });
+  });
+
+  it("a backup without globals (an older one) says none and changes nothing", () => {
+    const r = lab().bash(local(applyGlobalsLines(spec("copy"), "src", "old.dump.gz", LOCAL_DEST)));
+    expect(r.status).toBe(0);
+    expect(parseGlobals(r.stdout)).toBe("none");
+  });
+
+  it("a line that fails for another reason is counted (a tablespace that cannot exist here)", () => {
+    mkdirSync(join(store, "bad", `${FILE}.d`), { recursive: true });
+    lab().bash(`printf "CREATE TABLESPACE nope OWNER tugra LOCATION '/nonexistent/dir';\\nCREATE ROLE ok_role;\\n" | gzip > '${join(store, "bad", `${FILE}.d`, "globals.sql.gz")}'`);
+    const r = lab().bash(local(applyGlobalsLines(spec("copy"), "bad", FILE, LOCAL_DEST)));
+    expect(parseGlobals(r.stdout)).toEqual({ errors: 1 });
+    expect(lab().sql("tugra_db_copy", "postgres", "select count(*) from pg_roles where rolname = 'ok_role'")).toBe("1\n"); // the rest still applied
+  });
+
+  it("never prints the password", () => {
+    const r = lab().bash(local(applyGlobalsLines(spec("copy"), "src", FILE, LOCAL_DEST)));
+    expect(r.stdout + r.stderr).not.toContain("pw-never-printed");
+  });
+});
+
+describe("parseGlobals", () => {
+  it("reads the marker; nothing else is an answer", () => {
+    expect(parseGlobals("TUGRA_GLOBALS none")).toBe("none");
+    expect(parseGlobals("x\nTUGRA_GLOBALS errors=3\n")).toEqual({ errors: 3 });
+    expect(parseGlobals("")).toBeNull();
+  });
+});

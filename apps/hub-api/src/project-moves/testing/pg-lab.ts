@@ -77,6 +77,14 @@ exec "$@"
 `;
     writeFileSync(join(bin, "docker"), script);
     chmodSync(join(bin, "docker"), 0o755);
+    // the scripts use GNU `stat -c %s`; a Mac's stat has no -c
+    writeFileSync(join(bin, "stat"), `#!/bin/bash\nif [ "$1" = "-c" ] && [ "$2" = "%s" ]; then shift 2; for f in "$@"; do wc -c < "$f" | tr -d ' '; done; exit 0; fi\nexec /usr/bin/stat "$@"\n`);
+    chmodSync(join(bin, "stat"), 0o755);
+  }
+
+  /** The socket directory of the cluster a container name stands for (for tools the specs run themselves, like pg_dumpall). */
+  socketOf(container: string): string {
+    return this.containers.get(container)!;
   }
 
   /** Run SQL in a database of a container's cluster (psql, ON_ERROR_STOP); returns its stdout. */

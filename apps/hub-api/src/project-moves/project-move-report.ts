@@ -1,4 +1,4 @@
-import type { ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveReport, ProjectMoveRolesResult } from "@tugra/shared";
 import type { DbPost } from "./project-move-state";
 
 /**
@@ -74,7 +74,8 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
     return p ? [{ itemRef: d.sourceId, name: d.name, state: p.state, baseBackup: p.baseBackup ?? "skipped", baseSchedule: p.baseSchedule ?? "none", ...(p.reason ? { reason: p.reason } : {}), ...(p.detail ? { detail: p.detail } : {}) }] : [];
   });
   const consistency: ProjectMoveConsistency[] = f.dbs.flatMap((d) => (d.post?.consistency ? [{ itemRef: d.sourceId, name: d.name, databases: d.post.consistency }] : []));
-  return { checks, dns, warnings: f.warnings, ...(pitr.length ? { pitr } : {}), ...(consistency.length ? { consistency } : {}) };
+  const roles: ProjectMoveRolesResult[] = f.dbs.flatMap((d) => (d.post?.roles ? [{ itemRef: d.sourceId, name: d.name, ...d.post.roles }] : []));
+  return { checks, dns, warnings: f.warnings, ...(pitr.length ? { pitr } : {}), ...(consistency.length ? { consistency } : {}), ...(roles.length ? { roles } : {}) };
 }
 
 export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok);

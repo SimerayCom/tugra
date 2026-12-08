@@ -872,6 +872,19 @@ export interface ProjectMoveConsistency {
   databases: ProjectMoveConsistencyDb[];
 }
 
+/**
+ * What became of a Postgres cluster's roles on the copy. `applied`: every role of the source is on the copy (the login itself keeps its own
+ * password). `partial`: some are not, named in `missing`, or some statements failed (`errors`). `none`: the backup carried no roles (an older
+ * backup) and the source had none besides the login. Object privileges (GRANTs) are not part of a backup: a role arrives without them.
+ */
+export interface ProjectMoveRolesResult {
+  itemRef: string;
+  name: string;
+  state: "applied" | "partial" | "none";
+  missing: string[];
+  errors: number;
+}
+
 export interface ProjectMoveReport {
   checks: ProjectMoveCheck[];
   dns: ProjectMoveDnsStep[];
@@ -880,6 +893,8 @@ export interface ProjectMoveReport {
   consistency?: ProjectMoveConsistency[];
   /** One entry per Postgres database that had point-in-time recovery on the source. */
   pitr?: ProjectMovePitrResult[];
+  /** One entry per Postgres database whose cluster has roles besides the login. */
+  roles?: ProjectMoveRolesResult[];
 }
 
 export interface ProjectMoveRequest {

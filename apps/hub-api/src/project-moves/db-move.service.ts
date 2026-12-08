@@ -9,6 +9,7 @@ import { PitrService } from "../backups/pitr.service";
 import { scrubRunOutput } from "../backups/backup-script";
 import { checkClusterConsistency, DbMoveFailure } from "./db-consistency-run";
 import { createExtensionsLines, parseSourceExtensions, sourceExtensionLines } from "./pg-extensions-script";
+import { applyGlobalsLines, parseGlobals, parseRoles, roleListLines } from "./pg-globals-script";
 import { consistencyOk, describeConsistency, toConsistency } from "./db-consistency";
 import { anchorPitrOnCopy, enablePitrOnCopy, type PitrCtx, type PitrDeps } from "./db-pitr-reenable";
 import type { StoredDb } from "./project-move-state";
@@ -88,10 +89,45 @@ export class DbMoveService {
   async afterRestore(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
     const post = (st.post ??= {});
     if (post.restoreStepsDone) return;
+    if (!post.roles && !post.rolesDone) {
+      post.roles = await this.carryRoles(ctx, st);
+      post.rolesDone = true;
+    }
     if (!post.consistency) post.consistency = await this.compare(ctx);
     const pitr = await enablePitrOnCopy(this.pitrDeps(), ctx);
     if (pitr) post.pitr = pitr;
     post.restoreStepsDone = true;
+  }
+
+  /**
+   * The cluster's roles (the backup stores them beside the main object) are applied to the copy, then both clusters' role lists are compared.
+   * Never fails the move: the data is there, and the report says what is missing. Nothing to say (no role besides the login) is undefined.
+   */
+  private async carryRoles(ctx: DbMoveCtx, st: StoredDb): Promise<NonNullable<StoredDb["post"]>["roles"]> {
+    try {
+      const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
+      if (!src || !copy || src.engine !== "POSTGRES") return undefined;
+      const srcSpec = this.runner.toSpec(src);
+      const copySpec = this.runner.toSpec(copy);
+      const login = srcSpec.credentials.username;
+      const listed = await this.agentWs.sendCommand(ctx.sourceServerId, roleListLines(srcSpec).join("\n"), "database", 120_000);
+      const extra = listed.exitCode === 0 ? parseRoles(listed.output).filter((r) => r !== login) : [];
+      if (extra.length === 0) return undefined;
+      const backup = st.backupId ? await this.prisma.backup.findUnique({ where: { id: st.backupId }, select: { filename: true, destinationId: true, databaseId: true } }) : null;
+      let errors = 0;
+      if (backup) {
+        const dest = await this.runner.destinationSpecById(backup.destinationId);
+        const r = await this.agentWs.sendCommand(ctx.targetServerId, applyGlobalsLines(copySpec, backup.databaseId, backup.filename, dest).join("\n"), "backup", 600_000);
+        const g = r.exitCode === 0 ? parseGlobals(r.output) : null;
+        errors = g && g !== "none" ? g.errors : g === "none" ? 0 : 1;
+      }
+      const there = await this.agentWs.sendCommand(ctx.targetServerId, roleListLines(copySpec).join("\n"), "database", 120_000);
+      const have = new Set(there.exitCode === 0 ? parseRoles(there.output) : []);
+      const missing = extra.filter((r) => !have.has(r)).slice(0, 20);
+      return { state: missing.length === 0 && errors === 0 ? "applied" : "partial", missing, errors };
+    } catch {
+      return { state: "partial", missing: [], errors: 1 };
+    }
   }
 
   /** Source and copy read and compared; a mismatch is a failure carrying the comparison. Other engines have nothing to compare here. */
