@@ -207,7 +207,20 @@ function bindIsReadOnly(v: unknown): boolean {
   return !!v && typeof v === "object" && isTrue((v as { read_only?: unknown }).read_only);
 }
 
-function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
+/** Is the (service, directive) violation excused by a template exception? In collect mode it is recorded and excused. */
+type Allow = (tag: string) => boolean;
+function allowFor(service: string, opts: SafeComposeOpts): Allow {
+  return (tag) => {
+    const key = `${service}|${tag}`;
+    if (opts.collect) {
+      opts.collect.push(key);
+      return true;
+    }
+    return opts.exceptions?.has(key) ?? false;
+  };
+}
+
+function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeOpts = {}, allow: Allow = () => false): void {
   let source: unknown;
   if (typeof v === "string") {
     // Short syntax with NO colon is an ANONYMOUS volume (the string is the CONTAINER path, e.g.
@@ -224,6 +237,7 @@ function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeO
   // compose expands a leading `~` to the agent user's home: never a bind a tenant may name.
   if (source.startsWith("~")) throw disallowed(`bind of a home-relative path (${source})`);
   if (source === "/var/run/docker.sock" || source === "/run/docker.sock" || /(^|\/)docker\.sock$/.test(source)) {
+    if (allow(`bind:${source}`)) return;
     throw disallowed("docker socket bind");
   }
   if (gitCloneRoot) {
@@ -245,9 +259,9 @@ function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeO
     if (rel === "" || DATA_ROOT_RESERVED(rel.split("/")[0])) throw disallowed(`bind of the app's managed files (${source})`);
     return;
   }
-  if (isSensitivePath(source)) throw disallowed(`bind of sensitive host path ${source}`);
+  if (isSensitivePath(source) && !allow(`bind:${source}`)) throw disallowed(`bind of sensitive host path ${source}`);
   // Anywhere else on the host is reached only with the instance owner's per-app override.
-  if (opts.dataRoot && !opts.allowHostBinds && posix.isAbsolute(source)) {
+  if (opts.dataRoot && !opts.allowHostBinds && posix.isAbsolute(source) && !allow(`bind:${source}`)) {
     throw disallowed(`host bind ${source} (outside the app's data folder ${opts.dataRoot}; the instance owner can allow host binds for this app)`);
   }
 }
@@ -412,8 +426,9 @@ function checkTopLevelKeys(doc: Record<string, unknown>): void {
   }
 }
 
-function checkService(svc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
-  if (isTrue(svc.privileged)) throw disallowed("privileged: true");
+function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
+  const allow = allowFor(name, opts);
+  if (isTrue(svc.privileged) && !allow("privileged")) throw disallowed("privileged: true");
   checkServiceLabels(svc, gitCloneRoot);
   if (!gitCloneRoot) {
     // Same bypass for the reserved container-name prefix: `container_name: "${N:-tugra-hub}"`.
@@ -427,37 +442,38 @@ function checkService(svc: Record<string, unknown>, gitCloneRoot: string | null,
   if (typeof svc.container_name === "string" && RESERVED_CONTAINER_NAME.test(svc.container_name)) {
     throw disallowed(`container_name "${svc.container_name}" (the tugra-/tugra_ prefix is reserved for Tugra-managed containers)`);
   }
-  if (isDangerousNamespace(svc.network_mode)) throw disallowed("network_mode host/container");
+  if (isDangerousNamespace(svc.network_mode) && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) throw disallowed("network_mode host/container");
   // `network_mode: <name>` joins ANY existing docker network by name (tugra-proxy, another tenant's, the panel's).
-  if (svc.network_mode != null && !["bridge", "none", "default"].includes(String(svc.network_mode).trim().toLowerCase())) {
-    throw disallowed(`network_mode "${showKey(String(svc.network_mode))}" (only bridge, none or default; use networks: to join a network)`);
+  if (svc.network_mode != null && !isDangerousNamespace(svc.network_mode) && !["bridge", "none", "default"].includes(String(svc.network_mode).trim().toLowerCase()) && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) {
+    throw disallowed("network_mode joins a named network (only bridge, none or default; use networks: to join a network)");
   }
-  if (isDangerousNamespace(svc.pid)) throw disallowed("pid host/container");
-  if (isDangerousNamespace(svc.ipc)) throw disallowed("ipc host/container");
-  if (isDangerousNamespace(svc.userns_mode)) throw disallowed("userns_mode host");
-  if (isDangerousNamespace(svc.uts)) throw disallowed("uts host");
+  if (isDangerousNamespace(svc.pid) && !allow(`pid:${String(svc.pid).trim().toLowerCase()}`)) throw disallowed("pid host/container");
+  if (isDangerousNamespace(svc.ipc) && !allow(`ipc:${String(svc.ipc).trim().toLowerCase()}`)) throw disallowed("ipc host/container");
+  if (isDangerousNamespace(svc.userns_mode) && !allow(`userns_mode:${String(svc.userns_mode).trim().toLowerCase()}`)) throw disallowed("userns_mode host");
+  if (isDangerousNamespace(svc.uts) && !allow(`uts:${String(svc.uts).trim().toLowerCase()}`)) throw disallowed("uts host");
   // `cgroup: host` (--cgroupns=host) is the sixth namespace join — exposes the host cgroup hierarchy
   // and is the precondition for the cgroup-v1 release_agent escape. Distinct from `cgroup_parent`.
-  if (isDangerousNamespace(svc.cgroup)) throw disallowed("cgroup host");
-  if (svc.cgroup_parent != null) throw disallowed("cgroup_parent");
-  if (toArray(svc.devices).length > 0) throw disallowed("devices (host device passthrough)");
+  if (isDangerousNamespace(svc.cgroup) && !allow(`cgroup:${String(svc.cgroup).trim().toLowerCase()}`)) throw disallowed("cgroup host");
+  if (svc.cgroup_parent != null && !allow(`cgroup_parent:${String(svc.cgroup_parent)}`)) throw disallowed("cgroup_parent");
+  for (const d of toArray(svc.devices)) if (!allow(`device:${typeof d === "string" ? d : JSON.stringify(d)}`)) throw disallowed("devices (host device passthrough)");
   // device_cgroup_rules rewrites the container's device-cgroup allowlist; with Docker's default
   // CAP_MKNOD a rule like "a *:* rwm" / "b 8:0 rwm" lets the container mknod + read the host's raw disk.
-  if (toArray(svc.device_cgroup_rules).length > 0) throw disallowed("device_cgroup_rules (host device access)");
+  for (const r of toArray(svc.device_cgroup_rules)) if (!allow(`device_cgroup_rule:${String(r)}`)) throw disallowed("device_cgroup_rules (host device access)");
   checkServiceKeys(svc, gitCloneRoot);
   if (gitCloneRoot) checkBuild(svc.build, gitCloneRoot);
   for (const c of toArray(svc.cap_add)) {
-    if (!SAFE_CAPS.has(String(c).toUpperCase().replace(/^CAP_/, ""))) {
-      throw disallowed(`cap_add of a non-allowlisted capability ${String(c)}`);
+    const cap = String(c).toUpperCase().replace(/^CAP_/, "");
+    if (!SAFE_CAPS.has(cap) && !allow(`cap_add:${cap}`)) {
+      throw disallowed("cap_add of a non-allowlisted capability");
     }
   }
   for (const o of toArray(svc.security_opt)) {
     // An ALLOWLIST: seccomp / apparmor profiles are read from a file on the agent (seccomp=<path>) or select an arbitrary
     // host profile, `unconfined` / `label:disable` unmask the kernel. Only these are accepted.
     const v = String(o).trim();
-    if (!SAFE_SECURITY_OPT.some((re) => re.test(v))) throw disallowed(`security_opt "${showKey(v)}" (only no-new-privileges, SELinux label user/role/type/level and the default AppArmor profile are accepted)`);
+    if (!SAFE_SECURITY_OPT.some((re) => re.test(v)) && !allow(`security_opt:${v}`)) throw disallowed("security_opt (only no-new-privileges, SELinux label user/role/type/level and the default AppArmor profile are accepted)");
   }
-  for (const v of toArray(svc.volumes)) checkVolume(v, gitCloneRoot, opts);
+  for (const v of toArray(svc.volumes)) checkVolume(v, gitCloneRoot, opts, allow);
 }
 
 /** The KEY-LEVEL gate on its own (top-level allowlist + service-key allowlist + hook / develop checks), WITHOUT the
@@ -485,8 +501,31 @@ export function assertAllowedComposeKeys(compose: string, opts: SafeComposeOpts 
   }
 }
 
+/**
+ * The EXCEPTIONS a catalog template legitimately needs, derived from the catalog's own compose (never from anything a client
+ * sent): the policy is run over it in collect mode and every excusable violation (docker.sock bind, `privileged`, a NET_ADMIN
+ * cap, a host namespace, a host bind outside the app's data folder, a device, a security_opt) is recorded as
+ * `<service>|<directive>:<value>`. A hub-verified template app is excused exactly these and nothing else; a violation that is
+ * not excusable (a reserved label, an unknown key, an external network...) is not collected and still fails the template.
+ */
+export function collectTemplateExceptions(catalogCompose: string): string[] {
+  const collect: string[] = [];
+  try {
+    assertSafeCompose(catalogCompose, { collect, dataRoot: "/etc/tugra/compose/template", allowHostBinds: false });
+  } catch {
+    /* a non-excusable violation in the template itself: whatever was collected before it is all that can be excused */
+  }
+  return [...new Set(collect)].sort();
+}
+
 /** Options for assertSafeCompose. */
 export interface SafeComposeOpts {
+  /** TEMPLATE EXCEPTIONS (see collectTemplateExceptions): `<service>|<directive>:<value>` entries a hub-verified catalog
+   *  template legitimately carries (its docker.sock bind, its `privileged`, a NET_ADMIN cap...). A violation is excused only
+   *  when its exact service + directive + value is listed; everything else is refused as for any tenant compose. */
+  exceptions?: ReadonlySet<string>;
+  /** COLLECT mode (used on a catalog template to derive its exceptions): excusable violations are recorded here instead of thrown. */
+  collect?: string[];
   /** Compose project name (`tugra_<appId>`). In git mode the rendered config names every network and volume
    *  `<project>_<key>`; any other name is a reach into somebody else's resource. */
   project?: string | null;
@@ -524,8 +563,8 @@ export function assertSafeCompose(compose: string, opts: SafeComposeOpts = {}): 
   checkTopLevelKeys(doc as Record<string, unknown>);
   const services = (doc as { services?: unknown }).services;
   if (services && typeof services === "object" && !Array.isArray(services)) {
-    for (const svc of Object.values(services)) {
-      if (svc && typeof svc === "object" && !Array.isArray(svc)) checkService(svc as Record<string, unknown>, gitCloneRoot, opts);
+    for (const [svcName, svc] of Object.entries(services)) {
+      if (svc && typeof svc === "object" && !Array.isArray(svc)) checkService(svcName, svc as Record<string, unknown>, gitCloneRoot, opts);
     }
   }
   checkTopLevelResources(doc as Record<string, unknown>, gitCloneRoot, opts);

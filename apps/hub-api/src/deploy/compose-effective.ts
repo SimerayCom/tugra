@@ -21,12 +21,17 @@ import { assertSafeCompose, type SafeComposeOpts } from "./compose-safety";
 const NAME_START = /[A-Za-z_]/;
 const NAME_CHAR = /[A-Za-z0-9_]/;
 
+// DIAGNOSTICS NEVER CARRY VALUES. An interpolation error is stored in Deployment.logs and shown to the team, so it names the
+// problem and where (never the text around it, never a resolved value, never a `${VAR:?message}` the tenant wrote).
 function bad(msg: string): never {
   throw new BadRequestException(`compose variable interpolation failed: ${msg}`);
 }
 
+/** The variable values an interpolation substituted (so a policy message can be scrubbed of them). */
+type Used = Set<string>;
+
 /** Resolve every `$` reference in ONE scalar string against `env`. */
-export function interpolateScalar(input: string, env: Readonly<Record<string, string>>, depth = 0): string {
+export function interpolateScalar(input: string, env: Readonly<Record<string, string>>, depth = 0, used?: Used): string {
   if (depth > 16) bad("nested too deeply");
   let out = "";
   let i = 0;
@@ -46,7 +51,9 @@ export function interpolateScalar(input: string, env: Readonly<Record<string, st
     if (n !== undefined && NAME_START.test(n)) {
       let j = i + 2;
       while (j < input.length && NAME_CHAR.test(input[j])) j++;
-      out += env[input.slice(i + 1, j)] ?? "";
+      const v = env[input.slice(i + 1, j)];
+      if (v) used?.add(v);
+      out += v ?? "";
       i = j;
       continue;
     }
@@ -63,36 +70,48 @@ export function interpolateScalar(input: string, env: Readonly<Record<string, st
         if (input[j] === "}") level--;
         j++;
       }
-      if (level !== 0) bad(`unterminated \${ in "${input.slice(i, i + 40)}"`);
+      if (level !== 0) bad("an unterminated ${ reference");
       const body = input.slice(i + 2, j - 1);
-      out += resolveBraced(body, env, depth);
+      out += resolveBraced(body, env, depth, used);
       i = j;
       continue;
     }
-    bad(`invalid "$" in "${input.slice(Math.max(0, i - 10), i + 20)}" (write $$ for a literal dollar sign)`);
+    // A `$` that starts no reference (`$(cat x)`, `$?`, `$2` in a healthcheck or a command) is kept as a literal dollar sign
+    // (several catalog templates carry such shell text); it is escaped to `$$` on the way out like every other `$`.
+    out += "$";
+    i++;
+    continue;
   }
   return out;
 }
 
-function resolveBraced(body: string, env: Readonly<Record<string, string>>, depth: number): string {
-  if (body === "" || !NAME_START.test(body[0])) bad(`invalid reference \${${body.slice(0, 40)}}`);
+function resolveBraced(body: string, env: Readonly<Record<string, string>>, depth: number, used?: Used): string {
+  if (body === "" || !NAME_START.test(body[0])) bad("an invalid ${...} reference");
   let j = 1;
   while (j < body.length && NAME_CHAR.test(body[j])) j++;
   const name = body.slice(0, j);
   const rest = body.slice(j);
   const v = env[name];
   const set = v !== undefined;
-  if (rest === "") return v ?? "";
+  if (rest === "") {
+    if (v) used?.add(v);
+    return v ?? "";
+  }
   const m = /^(:?)([-?+])([\s\S]*)$/.exec(rest);
-  if (!m) bad(`invalid reference \${${body.slice(0, 40)}}`);
+  if (!m) bad(`an invalid reference to ${name}`);
   const colon = m![1] === ":";
   const op = m![2];
   const word = m![3];
   const missing = colon ? !set || v === "" : !set;
-  if (op === "-") return missing ? interpolateScalar(word, env, depth + 1) : (v as string);
-  if (op === "+") return missing ? "" : interpolateScalar(word, env, depth + 1);
-  // `?`: required
-  if (missing) bad(`required variable ${name} is missing a value${word ? `: ${interpolateScalar(word, env, depth + 1)}` : ""}`);
+  if (op === "-") {
+    if (missing) return interpolateScalar(word, env, depth + 1, used);
+    used?.add(v as string);
+    return v as string;
+  }
+  if (op === "+") return missing ? "" : interpolateScalar(word, env, depth + 1, used);
+  // `?`: required. The tenant's own message text is NOT repeated (it can interpolate, and it is stored in the deployment log).
+  if (missing) bad(`required variable ${name} is not set`);
+  if (v) used?.add(v);
   return v as string;
 }
 
@@ -108,7 +127,7 @@ function mapStrings(node: unknown, f: (s: string) => string): unknown {
 }
 
 /** The interpolated model (a plain tree, aliases expanded, merge keys resolved). */
-export function effectiveComposeModel(composeYaml: string, env: Readonly<Record<string, string>>): Record<string, unknown> {
+export function effectiveComposeModel(composeYaml: string, env: Readonly<Record<string, string>>, used?: Used): Record<string, unknown> {
   let doc: unknown;
   try {
     doc = parse(composeYaml, { merge: true });
@@ -116,18 +135,32 @@ export function effectiveComposeModel(composeYaml: string, env: Readonly<Record<
     throw new BadRequestException("compose file is not valid YAML");
   }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new BadRequestException("compose file must be a compose mapping");
-  return mapStrings(doc, (s) => interpolateScalar(s, env)) as Record<string, unknown>;
+  return mapStrings(doc, (s) => interpolateScalar(s, env, 0, used)) as Record<string, unknown>;
 }
 
 const dump = (m: unknown): string => stringify(m, { aliasDuplicateObjects: false, lineWidth: 0 });
 
+/** Replace every substituted variable value (4+ characters) in `message` by a placeholder. */
+export function scrubValues(message: string, used: Iterable<string>): string {
+  let out = message;
+  for (const v of [...used].filter((x) => x.length >= 4).sort((a, b) => b.length - a.length)) out = out.split(v).join("<resolved value>");
+  return out;
+}
+
 /**
- * Resolve, VALIDATE and return the YAML the agent is to run. Throws BadRequestException naming the offending directive.
- * The returned text has no interpolation left in it: every literal `$` is `$$`.
+ * Resolve, VALIDATE and return the YAML the agent is to run. Throws BadRequestException naming the offending directive and the
+ * reason; any variable VALUE that ended up in a policy message is replaced by a placeholder (the message is stored in the
+ * deployment log). The returned text has no interpolation left in it: every literal `$` is `$$`.
  */
 export function buildEffectiveCompose(composeYaml: string, env: Readonly<Record<string, string>>, policy: SafeComposeOpts): string {
-  const model = effectiveComposeModel(composeYaml, env);
-  assertSafeCompose(dump(model), policy);
+  const used: Used = new Set();
+  const model = effectiveComposeModel(composeYaml, env, used);
+  try {
+    assertSafeCompose(dump(model), policy);
+  } catch (e) {
+    if (e instanceof BadRequestException) throw new BadRequestException(scrubValues(e.message, used));
+    throw e;
+  }
   return dump(mapStrings(model, (s) => s.replaceAll("$", () => "$$")));
 }
 

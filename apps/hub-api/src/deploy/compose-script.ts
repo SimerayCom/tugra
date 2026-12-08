@@ -23,7 +23,6 @@ import {
   type TraefikLabelInput,
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
-import { assertAllowedComposeKeys } from "./compose-safety";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
 import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
@@ -383,20 +382,16 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   //  - A TENANT compose (pasted, edited, imported, git-less): the hub resolves its ${VAR} references against the app's own
   //    resolved variables, runs the FULL policy (keys and values) on that resolved model, and ships the agent exactly that
   //    model with every `$` escaped (`$$`), so Compose cannot interpolate - and so change - it afterwards.
-  //  - A compose the HUB generated from a catalog template (provenance: slug + content hash, never a client claim) keeps the
-  //    template exceptions (docker.sock, privileged ...) but still has to pass the key allowlist.
-  let composeText: string;
-  if (app.composeTrusted) {
-    assertAllowedComposeKeys(app.composeFile ?? "");
-    composeText = app.composeFile ?? "";
-  } else {
-    composeText = buildEffectiveCompose(app.composeFile ?? "", env, {
-      project: proj,
-      dataRoot: dir,
-      allowHostBinds: !!app.allowHostBinds,
-      hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
-    });
-  }
+  //  - A compose the HUB generated from a catalog template (provenance: slug + content hash, never a client claim) is resolved
+  //    and validated the same way; it is excused ONLY the specific directives its catalog template carries
+  //    (`composeExceptions`: e.g. docker.sock on that one service), nothing blanket.
+  const composeText = buildEffectiveCompose(app.composeFile ?? "", env, {
+    project: proj,
+    dataRoot: dir,
+    allowHostBinds: !!app.allowHostBinds,
+    hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
+    exceptions: new Set(app.composeExceptions ?? []),
+  });
   // Multiline / literal variables bypass the interpolating `.env` and ride the compose process environment
   // (decoded into unexported shell vars, attached to the one `docker compose ... up` by prefix assignment).
   const plan = planEnv(env, app.envMeta, "compose");

@@ -1,4 +1,5 @@
 import { buildEffectiveCompose, composeContentHash, interpolateScalar, isTrustedTemplateCompose } from "./compose-effective";
+import { collectTemplateExceptions } from "./compose-safety";
 import { buildComposeUpScript } from "./compose-script";
 import type { AppSpec } from "./deploy-script";
 import { parse } from "yaml";
@@ -15,7 +16,7 @@ describe("interpolateScalar - Compose's grammar", () => {
     expect(interpolateScalar("${MISSING:-d}|${E:-d}|${E-d}|${MISSING-d}|${A:-d}", env)).toBe("d|d||d|alpha");
     expect(interpolateScalar("${A:+r}|${E:+r}|${E+r}|${MISSING+r}", env)).toBe("r||r|");
     expect(interpolateScalar("${A:?no}|${E-?no}", env)).toBe("alpha|");
-    expect(() => interpolateScalar("${MISSING:?need it}", env)).toThrow(/required variable MISSING.*need it/);
+    expect(() => interpolateScalar("${MISSING:?need it}", env)).toThrow(/required variable MISSING is not set/);
     expect(() => interpolateScalar("${E:?x}", env)).toThrow(/required variable E/);
     expect(() => interpolateScalar("${MISSING?x}", env)).toThrow(/required variable MISSING/);
   });
@@ -24,12 +25,13 @@ describe("interpolateScalar - Compose's grammar", () => {
     expect(interpolateScalar("${MISSING:-${ALSO:-deep}}", env)).toBe("deep");
     expect(interpolateScalar("price $$5 and $${A}", env)).toBe("price $5 and ${A}");
   });
-  it("an unset variable is empty; a bare or malformed $ is an error", () => {
+  it("an unset variable is empty; a bare $ is literal; a malformed ${...} is an error", () => {
     expect(interpolateScalar("x${NOPE}y$NOPE2", env)).toBe("xy");
-    expect(() => interpolateScalar("cost $5", env)).toThrow(/invalid "\$"/);
+    // a `$` that starts no reference is kept literally (shell text in a healthcheck: `$(cat x)`, `$?`, `$2`)
+    expect(interpolateScalar("cost $5 and $(cat x) and [ $? -eq 0 ]", env)).toBe("cost $5 and $(cat x) and [ $? -eq 0 ]");
     expect(() => interpolateScalar("${A", env)).toThrow(/unterminated/);
-    expect(() => interpolateScalar("${}", env)).toThrow(/invalid reference/);
-    expect(() => interpolateScalar("${1A}", env)).toThrow(/invalid reference/);
+    expect(() => interpolateScalar("${}", env)).toThrow(/invalid \$\{\.\.\.\} reference/);
+    expect(() => interpolateScalar("${1A}", env)).toThrow(/invalid \$\{\.\.\.\} reference/);
   });
 });
 
@@ -37,13 +39,13 @@ describe("the policy runs on what Docker would run, not on the text that was sto
   it("a long-syntax volume whose type or source is interpolated is judged after resolution", () => {
     const c = svc('    volumes:\n      - type: "${T:-bind}"\n        source: "${SRC:-/etc}"\n        target: /x');
     expect(() => eff(c)).toThrow(/sensitive host path \/etc/);
-    expect(() => eff(c, { SRC: "/data/media" })).toThrow(/host bind \/data\/media/);
+    expect(() => eff(c, { SRC: "/data/media" })).toThrow(/host bind <resolved value>/); // the value itself is masked in the message
     expect(() => eff(c, { T: "volume", SRC: "named" })).not.toThrow();
   });
 
   it("a namespace, privilege or key hidden behind a variable", () => {
     expect(() => eff(svc("    network_mode: ${M:-host}"))).toThrow(/network_mode/);
-    expect(() => eff(svc("    pid: ${P}"), { P: "host" })).toThrow(/pid host/);
+    expect(() => eff(svc("    pid: ${P}"), { P: "host" })).toThrow(/pid .*\/container/);
     expect(() => eff(svc("    privileged: ${PRIV}"), { PRIV: "true" })).toThrow(/privileged/);
     expect(() => eff(svc("    use_api_socket: ${S}"), { S: "yes" })).toThrow(/use_api_socket/);
     expect(() => eff(svc("    cap_add:\n      - ${CAP:-SYS_ADMIN}"))).toThrow(/cap_add/);
@@ -104,7 +106,7 @@ describe("volume and network ownership: resources belong to the app", () => {
     expect(() => eff(top("networks:\n  back:\n    internal: true\n    ipam:\n      config:\n        - subnet: 10.9.0.0/24"))).not.toThrow();
   });
   it("network_mode may not name an existing network", () => {
-    expect(() => eff(svc("    network_mode: tugra-proxy"))).toThrow(/network_mode "tugra-proxy"/);
+    expect(() => eff(svc("    network_mode: tugra-proxy"))).toThrow(/network_mode joins a named network/);
     expect(() => eff(svc("    network_mode: bridge"))).not.toThrow();
     expect(() => eff(svc("    network_mode: none"))).not.toThrow();
   });
@@ -166,7 +168,7 @@ describe("git: Dockerfile and checkout confinement", () => {
 });
 
 describe("template provenance: the exceptions hang on the hub's own record, never on the file", () => {
-  const compose = "services:\n  portainer:\n    image: portainer/portainer-ce:2\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n";
+  const compose = "services:\n  portainer:\n    image: portainer/portainer-ce:2\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n  agent:\n    image: x:1\n    cap_add:\n      - NET_ADMIN\n";
   const row = { templateSlug: "portainer", composeFile: compose };
   it("a stored compose is trusted only when its slug is set AND its exact content hash was recorded by the hub", () => {
     expect(isTrustedTemplateCompose({ ...row, templateComposeHashes: [composeContentHash(compose)] })).toBe(true);
@@ -177,19 +179,87 @@ describe("template provenance: the exceptions hang on the hub's own record, neve
   });
 
   const app = (extra: Partial<AppSpec>): AppSpec => ({ id: "abc", source: "COMPOSE", composeFile: compose, env: {}, hostPort: null, containerPort: null, ...extra });
-  it("the deploy script builder refuses a docker.sock bind in a tenant compose, even one that CLAIMS a template", () => {
+  const exceptions = collectTemplateExceptions(compose);
+
+  it("collectTemplateExceptions lists exactly what the catalog compose carries, per service and per value", () => {
+    expect(exceptions).toEqual(["agent|cap_add:NET_ADMIN", "portainer|bind:/var/run/docker.sock"]);
+    expect(collectTemplateExceptions("services:\n  a:\n    image: x\n    privileged: true\n    network_mode: host\n    pid: host\n    devices:\n      - /dev/dri:/dev/dri\n")).toEqual([
+      "a|device:/dev/dri:/dev/dri", "a|network_mode:host", "a|pid:host", "a|privileged",
+    ]);
+    expect(collectTemplateExceptions("services:\n  a:\n    image: x\n")).toEqual([]);
+  });
+
+  it("a tenant compose (no exceptions) is refused the docker.sock bind and the cap, even one that CLAIMS a template", () => {
     expect(() => buildComposeUpScript(app({}))).toThrow(/docker socket/);
-    expect(() => buildComposeUpScript(app({ composeTrusted: false }))).toThrow(/docker socket/);
+    expect(() => buildComposeUpScript(app({ composeExceptions: [] }))).toThrow(/docker socket/);
   });
-  it("...and keeps it for a hub-generated template compose (the key allowlist still applies)", () => {
-    expect(() => buildComposeUpScript(app({ composeTrusted: true }))).not.toThrow();
-    expect(() => buildComposeUpScript(app({ composeTrusted: true, composeFile: compose + "    use_api_socket: true\n" }))).toThrow(/use_api_socket/);
+
+  it("a hub-verified template compose is excused ONLY the directives its catalog template carries", () => {
+    expect(() => buildComposeUpScript(app({ composeExceptions: exceptions }))).not.toThrow();
+    // not blanket trust: the same bind on ANOTHER service, a different value, an extra cap, an added privileged are all refused
+    const on = (c: string) => () => buildComposeUpScript(app({ composeFile: c, composeExceptions: exceptions }));
+    expect(on(compose.replace("portainer:\n", "other:\n"))).toThrow(/docker socket/);
+    expect(on(compose.replace("NET_ADMIN", "SYS_ADMIN"))).toThrow(/cap_add/);
+    expect(on(compose + "    privileged: true\n")).toThrow(/privileged/);
+    expect(on(compose.replace("agent:\n    image: x:1\n", "agent:\n    image: x:1\n    network_mode: host\n"))).toThrow(/network_mode/);
+    expect(on(compose.replace("/var/run/docker.sock:/var/run/docker.sock", "/run/docker.sock:/var/run/docker.sock"))).toThrow(/docker socket/);
+    // the key allowlist still applies
+    expect(on(compose + "    use_api_socket: true\n")).toThrow(/use_api_socket/);
   });
-  it("the script carries the resolved model of a tenant compose, with its own variables applied", () => {
-    const s = buildComposeUpScript(app({ composeFile: "services:\n  web:\n    image: nginx:${TAG:-1}\n    environment:\n      A: \"${A}\"\n", env: { TAG: "2", A: "x$y" } }));
+
+  it("template composes are resolved and escaped like any other (the agent gets the resolved model)", () => {
+    const s = buildComposeUpScript(app({ composeFile: "services:\n  web:\n    image: nginx:${TAG:-1}\n    environment:\n      A: \"${A}\"\n", env: { TAG: "2", A: "x$y" }, composeExceptions: [] }));
     const b64 = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > \/etc\/tugra\/compose\/abc\/docker-compose\.yml/)![1];
     const doc = parse(Buffer.from(b64, "base64").toString()) as { services: { web: { image: string; environment: { A: string } } } };
     expect(doc.services.web.image).toBe("nginx:2");
     expect(doc.services.web.environment.A).toBe("x$$y");
+  });
+});
+
+describe("diagnostics never carry resolved values or the tenant's own ${VAR:?message} text", () => {
+  const SECRET = "s3cr3t-token-DO-NOT-LOG";
+  const deploy = (composeFile: string, env: Record<string, string>) => () => buildComposeUpScript({ id: "abc", source: "COMPOSE", composeFile, env, hostPort: null, containerPort: null });
+  const message = (f: () => unknown): string => {
+    try {
+      f();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error("expected a throw");
+  };
+
+  it("a resolved secret that lands in a refused field is not repeated", () => {
+    for (const body of [
+      `    volumes:\n      - "\${S}:/data"`,
+      "    network_mode: ${S}",
+      "    cap_add:\n      - ${S}",
+      "    security_opt:\n      - ${S}",
+      "    container_name: tugra-${S}",
+    ]) {
+      const m = message(deploy(`services:\n  a:\n    image: x\n${body}\n`, { S: `/${SECRET}` }));
+      expect(m).not.toContain(SECRET);
+    }
+    // a host path built from a secret-bearing variable
+    const m2 = message(deploy('services:\n  a:\n    image: x\n    volumes:\n      - "/data/${S}:/d"\n', { S: SECRET }));
+    expect(m2).toMatch(/host bind/);
+    expect(m2).not.toContain(SECRET);
+  });
+
+  it("a required-variable error names the variable and drops the tenant's message (which can itself interpolate)", () => {
+    const m = message(deploy("services:\n  a:\n    image: x\n    command: ${NEEDED:?please set it, e.g. ${S}}\n", { S: SECRET }));
+    expect(m).toMatch(/required variable NEEDED is not set/);
+    expect(m).not.toContain(SECRET);
+    expect(m).not.toContain("please set it");
+  });
+
+  it("an interpolation syntax error does not echo the surrounding text", () => {
+    const m = message(deploy(`services:\n  a:\n    image: x\n    command: "${SECRET} costs \${NOPE"\n`, {}));
+    expect(m).toMatch(/interpolation failed/);
+    expect(m).not.toContain(SECRET);
+  });
+
+  it("a deploy that fails on the policy stores nothing but the reason in Deployment.logs (service-level)", async () => {
+    // exercised end to end in applications.service.spec ("Deployment.logs carries no resolved value")
+    expect(message(deploy("services:\n  a:\n    image: x\n    privileged: ${P}\n", { P: "true" }))).toMatch(/privileged/);
   });
 });

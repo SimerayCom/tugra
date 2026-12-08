@@ -140,7 +140,7 @@ import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { publicManifest, toManifest, validateConfigMountServiceName, validateConfigMountTarget, validateInstallFields, type FormField, type PublicManifest } from "../templates/template-manifest";
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles } from "../deploy/compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
@@ -1312,8 +1312,9 @@ export class ApplicationsService {
           environmentId,
           source: "COMPOSE",
           composeFile: finalCompose,
-          // The hub produced this exact text from the catalog template: the proof the template exceptions hang on.
-          templateComposeHashes: [composeContentHash(finalCompose)],
+          // Provenance is minted ONLY for bytes the hub derived from the catalog template itself. A tenant-supplied composeOverride
+          // is tenant-authored: it gets no hash, so it is judged by the full tenant policy with no template exceptions.
+          templateComposeHashes: input.composeOverride ? [] : [composeContentHash(finalCompose)],
           postCutoverSoakSec: 0, // a compose app never rolls, so a soak window would only mislead
           serverId: server.id,
           teamId: server.teamId,
@@ -6335,6 +6336,18 @@ export class ApplicationsService {
     spec.customCertResolver = srv?.customCertResolver ?? null;
   }
 
+  /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */
+  private templateExceptionsFor(slug: string): string[] {
+    const src = this.catalog.get(slug)?.composeFile;
+    if (!src) return [];
+    const hit = this.templateExceptionMemo.get(slug);
+    if (hit && hit.src === src) return hit.exceptions;
+    const exceptions = collectTemplateExceptions(src);
+    this.templateExceptionMemo.set(slug, { src, exceptions });
+    return exceptions;
+  }
+  private readonly templateExceptionMemo = new Map<string, { src: string; exceptions: string[] }>();
+
   private toSpec(app: Application): AppSpec {
     // For a COMPOSE app, resolve the primary web service so the Traefik router
     // targets the right service + its real container port (not the meaningless 80
@@ -6373,7 +6386,7 @@ export class ApplicationsService {
       outputDir: app.outputDir,
       composeFile: app.composeFile,
       composePath: app.composePath,
-      composeTrusted: app.source === "COMPOSE" && isTrustedTemplateCompose(app),
+      composeExceptions: app.source === "COMPOSE" && isTrustedTemplateCompose(app) ? this.templateExceptionsFor(app.templateSlug as string) : [],
       allowHostBinds: !!app.allowPrivilegedDockerOptions,
       ...(app.source === "COMPOSE" && app.composeAdopt ? { composeAdopt: app.composeAdopt } : {}),
       healthCmd: app.healthCmd,

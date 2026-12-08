@@ -15,6 +15,7 @@ import { TEMPLATES, templateMetaList } from "../templates/catalog";
 import type { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-git";
 import { composeEnv } from "../deploy/compose-env";
+import { composeContentHash } from "../deploy/compose-effective";
 
 // listDomains probes TLS over the network; stub it so the unit test stays offline.
 jest.mock("./ssl-probe", () => ({
@@ -332,6 +333,14 @@ describe("ApplicationsService", () => {
       svc.create("u1", { name: "evil", serverId: "s1", source: "COMPOSE", composeFile: evil, templateSlug: "legit-looking" }),
     ).rejects.toThrow(/privileged/);
     expect(prisma.application.create as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it("a client-sent templateSlug earns NO template provenance on a plain create (the slug is cosmetic)", async () => {
+    const { prisma, access } = createDeps();
+    await make(prisma, access, {} as AgentWsServer).create("u1", { name: "web", serverId: "s1", source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n", templateSlug: "portainer" });
+    const data = (prisma.application.create as jest.Mock).mock.calls[0][0].data;
+    expect(data.templateSlug).toBe("portainer");
+    expect(data.templateComposeHashes).toBeUndefined(); // column default: an empty list = untrusted
   });
 
   it("still creates successfully when the best-effort deploy fails (agent offline)", async () => {
@@ -2883,6 +2892,8 @@ describe("ApplicationsService", () => {
     const data = create.mock.calls[0][0].data;
     expect(data.source).toBe("COMPOSE");
     expect(data.composeFile).toContain("services:");
+    // the catalog output the hub derived itself carries its provenance: the hash of exactly these bytes
+    expect(data.templateComposeHashes).toEqual([composeContentHash(data.composeFile)]);
     // env (encrypted in the test crypto stub: enc(<json>)) carries the generated secret
     expect(data.envEnc).toContain("DB_PASSWORD");
     // No environment chosen -> resolved to the team default, never null.
@@ -3044,6 +3055,8 @@ describe("ApplicationsService", () => {
     const data = create.mock.calls[0][0].data;
     expect(data.composeFile).toContain("myimage"); // the override was used, not the template compose
     expect(data.composeFile).toContain("20500:80"); // ports still allocated/rewritten
+    // a tenant-authored override is NOT catalog output: no provenance hash, so it is judged by the full tenant policy at deploy
+    expect(data.templateComposeHashes).toEqual([]);
     expect(data.envEnc).toContain("custom-value"); // envOverride layered into the encrypted env
     // the override is audited (that it happened + which env keys, never their values)
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.template.override" }));
@@ -5637,11 +5650,11 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
   const renderOutput = (compose: string) =>
     `Cloning into src...\nTUGRA_COMMIT=${"a".repeat(40)}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_COMPOSE_RENDERED_B64=${b64(compose)}\nTUGRA_COMPOSE_SHA=${createHash("sha256").update(compose, "utf8").digest("hex")}\n`;
 
-  function deployDeps(renderCompose: string) {
+  function deployDeps(renderCompose: string, row: Record<string, unknown> = gitComposeApp) {
     const depUpdate = jest.fn().mockResolvedValue({});
     const appUpdate = jest.fn().mockResolvedValue({});
     const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(gitComposeApp), update: appUpdate },
+      application: { findUnique: jest.fn().mockResolvedValue(row), update: appUpdate },
       deployment: {
         create: jest.fn().mockResolvedValue({ id: "d1", createdAt: new Date() }),
         update: depUpdate,
@@ -5694,6 +5707,36 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     // no stored log line holds the rendered text either
     expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("hunter2-secret-value");
     expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain(Buffer.from("hunter2-secret-value").toString("base64").slice(0, 12));
+  });
+
+  it("a pasted compose refused by the policy stores the reason in Deployment.logs WITHOUT any resolved value or tenant message text", async () => {
+    const SECRET = "s3cr3t-token-DO-NOT-LOG";
+    const pasted = {
+      ...gitComposeApp,
+      composeFile: 'services:\n  web:\n    image: nginx\n    command: ${NEEDED:?please set it ${S}}\n    volumes:\n      - "/data/${S}:/d"\n',
+      composePath: null,
+      gitUrl: null,
+      envEnc: JSON.stringify({ S: SECRET }),
+    };
+    // 1) the required-variable error (the first the resolver meets)
+    const d1 = deployDeps("services: {}\n", pasted);
+    await make(d1.prisma, d1.access, d1.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const logsOf = (m: jest.Mock) => m.mock.calls.map((c) => (c[0] as { data?: { logs?: string } }).data?.logs ?? "").join("\n");
+    expect(JSON.stringify(d1.depUpdate.mock.calls)).toContain("FAILED");
+    const logged1 = logsOf(d1.depUpdate);
+    expect(logged1).toContain("required variable NEEDED is not set");
+    expect(logged1).not.toContain(SECRET);
+    expect(logged1).not.toContain("please set it");
+    // 2) the policy error on a bind built from the secret
+    const ok = { ...pasted, composeFile: 'services:\n  web:\n    image: nginx\n    volumes:\n      - "/data/${S}:/d"\n' };
+    const d2 = deployDeps("services: {}\n", ok);
+    await make(d2.prisma, d2.access, d2.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const logged2 = logsOf(d2.depUpdate);
+    expect(logged2).toContain("host bind");
+    expect(logged2).not.toContain(SECRET);
+    expect(d2.calls.filter((c) => c.cap === "deploy")).toHaveLength(0); // never reached the agent
   });
 
   it("a failed render logs the failure reason without the rendered-compose payload", async () => {
