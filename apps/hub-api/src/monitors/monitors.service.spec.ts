@@ -267,6 +267,34 @@ describe("MonitorsService.createForApp / removeForApp", () => {
   });
 });
 
+describe("MonitorsService.repointForApp (a moved app's own monitors follow it to the new server's address)", () => {
+  const mons = [
+    { id: "m1", type: "HTTP", target: "http://1.2.3.4:8080/health" },
+    { id: "m2", type: "TCP", target: "1.2.3.4:5432" },
+    { id: "m3", type: "HTTP", target: "https://web.example.com/" },
+  ];
+  it("rewrites only the targets that name the old address, only for the app's own non-auto monitors, and reports how many", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = jest.fn().mockResolvedValue(mons);
+    const prisma = { monitor: { findMany, update } } as unknown as PrismaService;
+    const n = await make(prisma, {} as TeamAccessService, {}).repointForApp("app1", ["1.2.3.4"], "5.6.7.8");
+    expect(n).toBe(2);
+    expect(findMany).toHaveBeenCalledWith({ where: { appId: "app1", auto: false }, select: { id: true, type: true, target: true } });
+    expect(update).toHaveBeenCalledWith({ where: { id: "m1" }, data: { target: "http://5.6.7.8:8080/health" } });
+    expect(update).toHaveBeenCalledWith({ where: { id: "m2" }, data: { target: "5.6.7.8:5432" } });
+    expect(update).toHaveBeenCalledTimes(2);
+  });
+
+  it("no new address or no old address: nothing is read or written", async () => {
+    const findMany = jest.fn();
+    const prisma = { monitor: { findMany, update: jest.fn() } } as unknown as PrismaService;
+    const svc = make(prisma, {} as TeamAccessService, {});
+    expect(await svc.repointForApp("app1", [], "5.6.7.8")).toBe(0);
+    expect(await svc.repointForApp("app1", ["1.2.3.4"], "")).toBe(0);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("MonitorsService.createForServer / removeForServer", () => {
   const server = { id: "s1", name: "web-1", teamId: "t1" };
 

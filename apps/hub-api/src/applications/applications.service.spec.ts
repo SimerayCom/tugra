@@ -53,10 +53,10 @@ function makeDeployLogs(): DeployLogHub {
   } as unknown as DeployLogHub;
 }
 
-type MonitorsMock = { createForApp: jest.Mock; removeForApp: jest.Mock };
+type MonitorsMock = { createForApp: jest.Mock; removeForApp: jest.Mock; repointForApp: jest.Mock };
 
 function makeMonitors(): MonitorsMock {
-  return { createForApp: jest.fn().mockResolvedValue(undefined), removeForApp: jest.fn().mockResolvedValue(undefined) };
+  return { createForApp: jest.fn().mockResolvedValue(undefined), removeForApp: jest.fn().mockResolvedValue(undefined), repointForApp: jest.fn().mockResolvedValue(0) };
 }
 
 // Permissive per-resource-scoping defaults so tests that don't exercise scoping stay green;
@@ -7147,6 +7147,83 @@ describe("ApplicationsService — git/build settings", () => {
       expect(cmd.indexOf("docker tag tugra_app1:mv")).toBeLessThan(cmd.indexOf("docker push"));
     });
   });
+
+  describe("app move: an IMAGE app pulls the image it runs (recorded digest), with its registry credentials", () => {
+    const MOVE = "ckmoveabcdefghijklmnopqrs";
+    const DIGEST = `sha256:${"a".repeat(64)}`;
+    const TOKEN = "SECRET-REGISTRY-TOKEN-123";
+    const imageApp = {
+      ...app,
+      source: "IMAGE",
+      image: "registry.example.com/acme/api:1.4",
+      clusterId: null,
+      registryAuthEnc: JSON.stringify({ url: "registry.example.com", user: "bot", token: TOKEN }),
+    };
+    const liveRow = { imageDigest: `registry.example.com/acme/api@${DIGEST}`, configSnapshot: { image: "registry.example.com/acme/api:1.4" } };
+    const fwd = { trigger: "move", idempotencyKey: `move:${MOVE}`, commitSha: null };
+    const run = async (row: Record<string, unknown>, dep: Record<string, unknown>, live: Record<string, unknown> | null = liveRow) => {
+      const d = deployDeps(row);
+      const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma;
+      (prisma.deployment.findFirst as jest.Mock).mockImplementation(({ where }: { where?: { kind?: unknown } }) => Promise.resolve(where?.kind ? live : null));
+      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...dep }, row, "u1", false);
+      return d;
+    };
+
+    it("the move's deploy pulls the recorded digest, not the tag, and tags it as the app's own version", async () => {
+      const d = await run(imageApp, fwd);
+      const cmd = d.calls[0].cmd;
+      expect(cmd).toContain(`docker pull 'registry.example.com/acme/api@${DIGEST}'`);
+      expect(cmd).not.toContain("docker pull -q 'registry.example.com/acme/api:1.4'");
+      expect(cmd).toContain(`docker tag 'registry.example.com/acme/api@${DIGEST}' tugra_app1:d1`);
+    });
+
+    it("the private registry's credentials go through the deploy's own login (isolated config, password on stdin), never into argv or the log", async () => {
+      const d = await run(imageApp, fwd);
+      const cmd = d.calls[0].cmd;
+      expect(cmd).toContain("--password-stdin");
+      expect(cmd).toContain('docker --config "$sd" login');
+      expect(cmd.indexOf("--password-stdin")).toBeLessThan(cmd.indexOf("docker pull"));
+      expect(cmd).not.toContain(TOKEN); // only its base64 travels
+      expect(cmd).toContain(Buffer.from(TOKEN).toString("base64"));
+      const pushed = ((d.svc as unknown as { deployLogs: { push: jest.Mock } }).deployLogs.push as jest.Mock).mock.calls.map((c) => String(c[1])).join("");
+      expect(pushed).not.toContain(TOKEN);
+    });
+
+    it("the deploy keeps recording the digest it ran, so the next move and a rollback still have it", async () => {
+      const d = await run(imageApp, fwd);
+      expect(d.calls[0].cmd).toContain(`TUGRA_DIGEST=registry.example.com/acme/api@${DIGEST}`);
+    });
+
+    it("the team's shared variables and the app's own ride the move's deploy to the target (the same layers a normal deploy resolves)", async () => {
+      const d = deployDeps({ ...imageApp, envEnc: JSON.stringify({ APP_ONLY: "own-value", TZ: "app-wins" }) });
+      const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma;
+      (prisma.deployment.findFirst as jest.Mock).mockImplementation(({ where }: { where?: { kind?: unknown } }) => Promise.resolve(where?.kind ? liveRow : null));
+      (prisma.sharedVariable.findMany as jest.Mock).mockResolvedValue([{ key: "TZ", valueEnc: "UTC" }, { key: "SHARED_ONLY", valueEnc: "shared-value" }]);
+      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...fwd }, { ...imageApp, envEnc: JSON.stringify({ APP_ONLY: "own-value", TZ: "app-wins" }) }, "u1", false);
+      const decoded = [...d.calls[0].cmd.matchAll(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d/g)].map((m) => Buffer.from(m[1], "base64").toString("utf8")).join("\n");
+      expect(decoded).toContain("SHARED_ONLY=shared-value");
+      expect(decoded).toContain("APP_ONLY=own-value");
+      expect(decoded).toMatch(/TZ=("?)app-wins\1/); // the app's own value wins over the shared one, as on any deploy
+    });
+
+    it("no digest recorded: the tag is pulled exactly as before", async () => {
+      const d = await run(imageApp, fwd, { imageDigest: null, configSnapshot: null });
+      expect(d.calls[0].cmd).toContain("docker pull -q 'registry.example.com/acme/api:1.4'");
+      expect(d.calls[0].cmd).not.toContain("@sha256");
+    });
+
+    it("the digest of a different tag (edited after the last deploy) is not applied", async () => {
+      const d = await run({ ...imageApp, image: "registry.example.com/acme/api:2.0" }, fwd);
+      expect(d.calls[0].cmd).toContain("docker pull -q 'registry.example.com/acme/api:2.0'");
+    });
+
+    it("the rollback's deploy (move:<id>:rb) and an ordinary deploy pull the tag as before", async () => {
+      const rb = await run(imageApp, { ...fwd, idempotencyKey: `move:${MOVE}:rb` });
+      expect(rb.calls[0].cmd).toContain("docker pull -q 'registry.example.com/acme/api:1.4'");
+      const manual = await run(imageApp, { trigger: "manual", idempotencyKey: null, commitSha: null });
+      expect(manual.calls[0].cmd).toContain("docker pull -q 'registry.example.com/acme/api:1.4'");
+    });
+  });
 });
 
 describe("ApplicationsService — container ops + networking", () => {
@@ -9446,6 +9523,30 @@ describe("ApplicationsService — app move guards", () => {
         expect(timeoutMs).toBeGreaterThan(0);
       });
 
+      it("a monorepo app keeps its build context and Dockerfile in the move's build (rows: subfolder preserved)", async () => {
+        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const { script } = await t.svc.moveBuildScript({ ...gitMoving, baseDirectory: "apps/api", dockerfilePath: "docker/Dockerfile.prod" } as never, "mv9", { sha: SHA, message: null });
+        expect(script).toContain("/apps/api");
+        expect(script).toContain("docker/Dockerfile.prod");
+        const plain = (await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null })).script;
+        expect(plain).not.toContain("/apps/api");
+      });
+
+      it.each([
+        ["DOCKERFILE", "docker build "],
+        ["NIXPACKS", "nixpacks build "],
+        ["RAILPACK", "railpack build "],
+        ["HEROKU", "pack build "],
+        ["STATIC", "Dockerfile.tugra"],
+      ])("%s: the move builds with the app's own builder", async (buildType, needle) => {
+        const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
+        const { script } = await t.svc.moveBuildScript({ ...gitMoving, buildType, baseDirectory: "web", ...(buildType === "NIXPACKS" ? { nixpacksStartCmd: "node dist/main.js" } : {}) } as never, "mv9", { sha: SHA, message: null });
+        expect(script).toContain(needle);
+        const others = ["nixpacks build ", "railpack build ", "pack build "].filter((n) => n !== needle && !needle.includes(n.trim()));
+        for (const o of others) expect(script).not.toContain(o);
+        if (buildType === "NIXPACKS") expect(script).toContain("NIXPACKS_START_CMD=node dist/main.js");
+      });
+
       it("moveBuildScript refuses an app that is not built on its deploy server", async () => {
         const t = mk(null);
         await expect(t.svc.moveBuildScript({ ...gitMoving, buildServerId: "bs1" } as never, "mv9", { sha: SHA, message: null })).rejects.toBeInstanceOf(BadRequestException);
@@ -9464,10 +9565,51 @@ describe("ApplicationsService — app move guards", () => {
       const pushForServers = jest.fn().mockResolvedValue(undefined);
       const monitors = makeMonitors();
       monitors.removeForApp.mockRejectedValue(new Error("monitor down"));
-      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...movingApp, tunnelExposed: false }) }, appMove: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
+      const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...movingApp, tunnelExposed: false }) }, server: { findMany: jest.fn().mockResolvedValue([]) }, appMove: { findFirst: jest.fn().mockResolvedValue(null) } } as unknown as PrismaService;
       const svc = make(prisma, okAccess(), {} as AgentWsServer, makeDeployLogs(), monitors, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { pushForServers });
       expect(await svc.syncAfterMove("app1", ["s1", "s2", "s1"])).toEqual(["monitor"]);
       expect(pushForServers).toHaveBeenCalledWith(["s1", "s2", "s1"]);
+    });
+
+    describe("syncAfterMove: the app's own monitors that name the old server's address follow it", () => {
+      const servers = [
+        { id: "s1", publicIp: "1.2.3.4", publicIpv6: "2001:db8::1" },
+        { id: "s2", publicIp: "5.6.7.8", publicIpv6: null },
+      ];
+      const sync = async (appServer: string, repoint: jest.Mock | null = null, serverRows: unknown[] = servers) => {
+        const monitors = makeMonitors();
+        if (repoint) monitors.repointForApp = repoint;
+        const prisma = {
+          application: { findUnique: jest.fn().mockResolvedValue({ ...movingApp, serverId: appServer, tunnelExposed: false }) },
+          server: { findMany: jest.fn().mockResolvedValue(serverRows) },
+          appMove: { findFirst: jest.fn().mockResolvedValue(null) },
+        } as unknown as PrismaService;
+        const svc = make(prisma, okAccess(), {} as AgentWsServer, makeDeployLogs(), monitors, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { pushForServers: jest.fn().mockResolvedValue(undefined) });
+        const failed = await svc.syncAfterMove("app1", ["s1", "s2"]);
+        return { failed, monitors };
+      };
+
+      it("after the cutover the old server's address is swapped for the new one's (the app row says which server is current)", async () => {
+        const { failed, monitors } = await sync("s2");
+        expect(failed).toEqual([]);
+        expect(monitors.repointForApp).toHaveBeenCalledWith("app1", ["1.2.3.4"], "5.6.7.8");
+      });
+
+      it("a rollback (the app is back on the source) swaps them back", async () => {
+        const { monitors } = await sync("s1");
+        expect(monitors.repointForApp).toHaveBeenCalledWith("app1", ["5.6.7.8"], "1.2.3.4");
+      });
+
+      it("a server with no known address leaves the monitors alone", async () => {
+        const { monitors, failed } = await sync("s2", null, [{ id: "s1", publicIp: "1.2.3.4", publicIpv6: null }, { id: "s2", publicIp: null, publicIpv6: null }]);
+        expect(monitors.repointForApp).not.toHaveBeenCalled();
+        expect(failed).toEqual([]);
+      });
+
+      it("a failure is reported as a failed step and never throws", async () => {
+        const { failed } = await sync("s2", jest.fn().mockRejectedValue(new Error("db")));
+        expect(failed).toEqual(["monitor_targets"]);
+      });
     });
 
     it("cancelMoveDeployment: a QUEUED row is cancelled by CAS; a RUNNING one has its in-flight agent command killed; a finished one is left alone", async () => {
@@ -9726,5 +9868,38 @@ describe("ApplicationsService.buildLocalRunScript (the PM2 in-place move starts 
 
   it("404s an unknown app", async () => {
     await expect(build(null as never).buildLocalRunScript("nope", "d")).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe("ApplicationsService — envKeyNames (the move's integrity check reads names only)", () => {
+  const row = (over: Record<string, unknown> = {}) => ({ ...app, teamId: "t1", isPreview: false, envEnc: JSON.stringify({ PORT: "SECRET-VALUE-1", API_KEY: "SECRET-VALUE-2" }), ...over });
+  const mkNames = (r: Record<string, unknown> | null, shared: Array<{ key: string }> = [], links: Array<{ envVar: string }> = []) => {
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue(r) },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
+      appDatabaseLink: { findMany: jest.fn().mockResolvedValue(links) },
+    } as unknown as PrismaService;
+    return { svc: make(prisma, accessWith({}), {} as AgentWsServer), prisma };
+  };
+
+  it("returns the sorted, distinct names of the team's shared variables, the app's own variables and its database links", async () => {
+    const t = mkNames(row(), [{ key: "TZ" }, { key: "PORT" }], [{ envVar: "DATABASE_URL" }]);
+    expect(await t.svc.envKeyNames("app1")).toEqual(["API_KEY", "DATABASE_URL", "PORT", "TZ"]);
+    // shared variables are read by team, and only their key column
+    expect((t.prisma.sharedVariable.findMany as jest.Mock).mock.calls[0][0]).toEqual({ where: { teamId: "t1" }, select: { key: true } });
+  });
+
+  it("never returns a value", async () => {
+    const t = mkNames(row(), [{ key: "TZ" }]);
+    expect(JSON.stringify(await t.svc.envKeyNames("app1"))).not.toContain("SECRET-VALUE");
+  });
+
+  it("an app that cannot be found or whose variables cannot be read is unknown (null), never an empty set", async () => {
+    expect(await mkNames(null).svc.envKeyNames("nope")).toBeNull();
+    expect(await mkNames(row({ envEnc: "not json" })).svc.envKeyNames("app1")).toBeNull();
+  });
+
+  it("an app with no variables of its own still has the team's shared ones", async () => {
+    expect(await mkNames(row({ envEnc: null }), [{ key: "TZ" }]).svc.envKeyNames("app1")).toEqual(["TZ"]);
   });
 });

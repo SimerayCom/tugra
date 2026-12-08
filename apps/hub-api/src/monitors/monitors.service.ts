@@ -1,3 +1,4 @@
+import { repointTarget } from "./monitor-repoint";
 import {
   BadRequestException,
   ForbiddenException,
@@ -375,6 +376,24 @@ export class MonitorsService implements OnApplicationBootstrap {
     });
     await this.audit.log({ actor: "system", action: "monitor.auto.create", target: m.id });
     await this.scheduler.schedule(m.id, m.intervalSec);
+  }
+
+  /**
+   * After an app moved: its own (non-auto) monitors that name the old server's address are pointed at the new one. System call (no RBAC):
+   * the app move already authorised the move. Returns how many monitors changed. The auto monitor follows the app's domain instead.
+   */
+  async repointForApp(appId: string, fromAddresses: string[], toAddress: string): Promise<number> {
+    if (!toAddress || fromAddresses.length === 0) return 0;
+    const mons = await this.prisma.monitor.findMany({ where: { appId, auto: false }, select: { id: true, type: true, target: true } });
+    let n = 0;
+    for (const m of mons) {
+      const next = repointTarget(m.type, m.target, fromAddresses, toAddress);
+      if (next === null || next === m.target) continue;
+      await this.prisma.monitor.update({ where: { id: m.id }, data: { target: next } });
+      n++;
+    }
+    if (n > 0) await this.audit.log({ actor: "system", action: "monitor.repoint", target: appId, meta: { count: n } });
+    return n;
   }
 
   /** Remove the auto monitor(s) for an app (system; called on app delete). */

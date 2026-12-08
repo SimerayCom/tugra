@@ -57,6 +57,7 @@ import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
 import { buildLogHistoryScript, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
+import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { SetPlacementInput } from "./dto";
 import { PlacementConstraintSchema } from "./dto";
@@ -2002,6 +2003,21 @@ export class ApplicationsService {
     return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app) };
   }
 
+  /** The digest ref the move's FORWARD deploy of an IMAGE app pulls (see moveImagePull), from the newest good deploy of the app (the move's own rows excluded); null for any other deploy. */
+  private async moveImageRef(dep: Deployment, app: Application): Promise<string | null> {
+    const moveId = dep.trigger === "move" && app.source === "IMAGE" ? moveForwardKeyId(dep.idempotencyKey) : null;
+    if (!moveId) return null;
+    const own = [`move:${moveId}`, `move:${moveId}:rb`];
+    const cur = await this.prisma.deployment.findFirst({
+      where: { appId: app.id, status: "SUCCESS", kind: { in: ["DEPLOY", "ROLLBACK"] }, OR: [{ idempotencyKey: null }, { idempotencyKey: { notIn: own } }] },
+      orderBy: { createdAt: "desc" },
+      select: { imageDigest: true, configSnapshot: true },
+    });
+    if (!cur) return null;
+    const snap = cur.configSnapshot as { image?: string | null } | null;
+    return moveImagePull(app, { imageDigest: cur.imageDigest, image: snap?.image ?? null });
+  }
+
   /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a
    *  container uses keeps its other tag. */
   movePrebuildRemoveScript(app: Application, moveId: string): string | null {
@@ -2021,6 +2037,27 @@ export class ApplicationsService {
     await this.drain(appId);
   }
 
+  /**
+   * The NAMES of every variable an app runs with (the team's shared variables, its own, its database links), sorted and distinct; never a
+   * value. A project move fingerprints it before and after to prove nothing was lost. Null when the app is gone or its variables cannot be read.
+   */
+  async envKeyNames(appId: string): Promise<string[] | null> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    if (!app) return null;
+    let own: string[];
+    try {
+      const v: unknown = app.envEnc ? JSON.parse(this.crypto.decrypt(app.envEnc)) : app.env;
+      if (v == null) own = [];
+      else if (typeof v === "object" && !Array.isArray(v)) own = Object.keys(v);
+      else return null;
+    } catch {
+      return null;
+    }
+    const shared = await this.prisma.sharedVariable.findMany({ where: { teamId: app.teamId }, select: { key: true } });
+    const links = app.isPreview ? [] : await this.prisma.appDatabaseLink.findMany({ where: { appId }, select: { envVar: true } });
+    return [...new Set([...shared.map((v) => v.key), ...own, ...links.map((l) => l.envVar)])].sort();
+  }
+
   /** Re-sync everything derived from "which server is the app on": log drains, tunnel ingress (when exposed) and the
    *  uptime monitor. Best-effort per step; returns the failed step names so the move can record a warning. */
   async syncAfterMove(appId: string, serverIds: string[]): Promise<string[]> {
@@ -2032,7 +2069,20 @@ export class ApplicationsService {
       for (const id of [...new Set(serverIds)]) await this.syncTunnelIngress(id).catch(() => failed.push("tunnel"));
     }
     await this.syncMonitor(appId).catch(() => failed.push("monitor"));
+    await this.repointMonitors(app.id, app.serverId, serverIds).catch(() => failed.push("monitor_targets"));
     return failed;
+  }
+
+  /** The app's own monitors that name the address of the server it just left follow it: `serverIds` are the two servers of the move, `currentServerId` the one the app row says it is on now (after a rollback that is the source again). */
+  private async repointMonitors(appId: string, currentServerId: string, serverIds: string[]): Promise<void> {
+    const servers = await this.prisma.server.findMany({ where: { id: { in: [...new Set(serverIds)] } }, select: { id: true, publicIp: true, publicIpv6: true } });
+    const now = servers.find((s) => s.id === currentServerId);
+    const left = servers.filter((s) => s.id !== currentServerId);
+    for (const kind of ["publicIp", "publicIpv6"] as const) {
+      const to = now?.[kind];
+      const from = left.map((s) => s[kind]).filter((x): x is string => !!x);
+      if (to && from.length) await this.monitors.repointForApp(appId, from, to);
+    }
   }
 
   /** System-side cancel of ANY non-terminal deploy of a move (the move's authority replaces a user's): a QUEUED row is
@@ -2487,6 +2537,12 @@ export class ApplicationsService {
         if (moveBuild.prebuiltVersion) spec.prebuilt = { version: moveBuild.prebuiltVersion, sha: moveBuild.sha, message: moveBuild.message };
       }
       if (isCompose && serviceDomains.length > 0) spec.serviceDomains = serviceDomains;
+      // App move of an IMAGE app: the target pulls the digest the app ran (its registry credentials ride the same private login), never what the tag points at today.
+      const movePull = !app.buildServerId && !(app.pushToRegistry && app.registryId) ? await this.moveImageRef(dep, app) : null;
+      if (movePull) {
+        spec.registryPull = { auth: spec.registryAuth, ref: movePull };
+        this.deployLogs.push(app.id, "TUGRA: the move deploys the exact image the app ran (its recorded digest), not what its tag points at now\n");
+      }
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline); // shared vars + app env (app wins) + flags; build-time vars
       spec.buildSecrets = this.appBuildSecrets(app); // BuildKit secret mounts (DOCKERFILE builds)
       // injectEnvAsBuildArgs: fail early (pre-swap, any path) if the env cannot ride argv; prepSteps recomputes the same pure result.
