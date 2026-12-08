@@ -171,9 +171,13 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 
 // startTerm opens a signed terminal session "t1" (a host shell) and types one line into it.
 func (h *liveHub) startTerm(ctx context.Context, c *websocket.Conn, line string) {
-	_ = wsjson.Write(ctx, c, map[string]any{"type": "term_start", "sessionId": "t1", "target": "", "cols": 80, "rows": 24,
-		"capability": "terminal", "sig": h.sig(protocol.CanonicalTermStart("t1", "", 80, 24, "terminal"))})
-	_ = wsjson.Write(ctx, c, map[string]any{"type": "term_input", "sessionId": "t1", "data": base64.StdEncoding.EncodeToString([]byte(line))})
+	h.startTermID(ctx, c, "t1", line)
+}
+
+func (h *liveHub) startTermID(ctx context.Context, c *websocket.Conn, id, line string) {
+	_ = wsjson.Write(ctx, c, map[string]any{"type": "term_start", "sessionId": id, "target": "", "cols": 80, "rows": 24,
+		"capability": "terminal", "sig": h.sig(protocol.CanonicalTermStart(id, "", 80, 24, "terminal"))})
+	_ = wsjson.Write(ctx, c, map[string]any{"type": "term_input", "sessionId": id, "data": base64.StdEncoding.EncodeToString([]byte(line))})
 }
 
 type sessionResult struct {
@@ -506,7 +510,11 @@ func newTestSender(ctx context.Context, conn *websocket.Conn, ka keepaliveSettin
 }
 
 // throttleProxy relays TCP to target but delivers the target's bytes to the client slowly (2 KB per 40 ms, ~50 KB/s).
-func throttleProxy(t *testing.T, target string) string {
+func throttleProxy(t *testing.T, target string) string { return throttledRelay(t, target, false) }
+
+// throttledRelay relays TCP to target, slowing one direction to ~50 KB/s: the target's bytes towards the client, or (with
+// uplink) the client's bytes towards the target.
+func throttledRelay(t *testing.T, target string, uplink bool) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -526,20 +534,25 @@ func throttleProxy(t *testing.T, target string) string {
 					return
 				}
 				defer b.Close()
-				go func() { _, _ = io.Copy(b, c); b.Close() }()
-				buf := make([]byte, 2<<10)
-				for {
-					n, err := b.Read(buf)
-					if n > 0 {
-						if _, werr := c.Write(buf[:n]); werr != nil {
+				relay := func(dst, src net.Conn, slow bool) {
+					buf := make([]byte, 2<<10)
+					for {
+						n, err := src.Read(buf)
+						if n > 0 {
+							if _, werr := dst.Write(buf[:n]); werr != nil {
+								return
+							}
+							if slow {
+								time.Sleep(40 * time.Millisecond)
+							}
+						}
+						if err != nil {
 							return
 						}
-						time.Sleep(40 * time.Millisecond)
-					}
-					if err != nil {
-						return
 					}
 				}
+				go func() { relay(b, c, uplink); b.Close(); c.Close() }()
+				relay(c, b, !uplink)
 			}()
 		}
 	}()
@@ -580,4 +593,83 @@ func TestSessionReaderIsJoinedBeforeReturn(t *testing.T) {
 			t.Fatalf("the session returned while its socket reader was still running:\n%s", dump)
 		}
 	}
+}
+
+// A frame that drains slowly but steadily is progress. Progress is counted in bytes at the connection (see progressConn),
+// not per completed Write: here a 64 KB message takes ~160 ms to leave while the stall budget is 100 ms, yet a byte moves
+// every few ms. Meanwhile the hub pings: our pongs are written between the 16 KiB frames and must get through.
+func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
+	var pongs atomic.Int32
+	var received atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		c.SetReadLimit(64 << 20)
+		ctx := r.Context()
+		go func() { // the hub keeps pinging, so it must also keep reading to see the pongs
+			for ctx.Err() == nil {
+				pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				if c.Ping(pctx) == nil {
+					pongs.Add(1)
+				}
+				cancel()
+				time.Sleep(50 * time.Millisecond)
+			}
+		}()
+		for {
+			_, rd, err := c.Reader(ctx)
+			if err != nil {
+				return
+			}
+			n, _ := io.Copy(io.Discard, rd)
+			received.Add(n)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	out := newLiveness()
+	httpc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		return slowWriteConn{Conn: c, perByte: 2500 * time.Nanosecond}, err // ~400 KB/s
+	}}}
+	trackConn(httpc, nil, out.touch)
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPClient: httpc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(1 << 20)
+	go func() { // the agent's reader: answers the hub's pings
+		for {
+			if _, _, err := conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}()
+
+	s := newSender(context.Background(), conn, keepaliveSettings{writeTimeout: 100 * time.Millisecond}, nil)
+	s.out = out
+	start := time.Now()
+	for i := 0; i < 8; i++ {
+		if err := s.send(map[string]string{"x": strings.Repeat("a", 64<<10)}); err != nil {
+			t.Fatalf("message %d: a slowly draining but progressing write was treated as stalled after %v: %v", i, time.Since(start), err)
+		}
+	}
+	if pongs.Load() < 3 {
+		t.Fatalf("only %d pongs reached the hub during %v of slow sending", pongs.Load(), time.Since(start))
+	}
+}
+
+// slowWriteConn takes perByte per byte written: a link of fixed speed with no buffering.
+type slowWriteConn struct {
+	net.Conn
+	perByte time.Duration
+}
+
+func (c slowWriteConn) Write(b []byte) (int, error) {
+	time.Sleep(time.Duration(len(b)) * c.perByte)
+	return c.Conn.Write(b)
 }

@@ -109,7 +109,8 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// path works; see keepalive.go.
 	ka := keepalive
 	live := newLiveness()
-	trackInbound(httpc, live.touch)
+	sentAt := newLiveness() // when a byte last left the socket (see sender)
+	trackConn(httpc, live.touch, sentAt.touch)
 	// Owns everything that belongs to THIS connection (the reader, its terminals and log streams, drains, the senders).
 	// Cancelled on teardown. Commands keep the process context on purpose: a socket drop must not kill a deploy.
 	sessCtx, cancelSess := context.WithCancel(ctx)
@@ -130,6 +131,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	// Writes from the metrics loop and command handlers must be serialized (see sender): a write that stops making
 	// progress closes the socket instead of blocking every sender forever; telemetry is dropped when the slot stays busy.
 	snd := newSender(sessCtx, conn, ka, live.fail)
+	snd.out = sentAt
 	send, sendBestEffort := snd.send, snd.sendBestEffort
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).

@@ -112,8 +112,9 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 
 // sendChunk is how much of one message is written per frame. A large message goes out as several frames of this size, so
 // the library's write lock is released between them and a pong (or our ping) is never stuck behind a multi-MB payload —
-// the hub's own keepalive would otherwise drop a healthy agent that is busy sending a big result.
-const sendChunk = 64 << 10
+// the hub's own keepalive would otherwise drop a healthy agent that is busy sending a big result. It is small enough that
+// even a slow link (a few KB/s) writes a frame well inside the library's 5 s budget for answering a ping.
+const sendChunk = 16 << 10
 
 // errSlotBusy means a best-effort message was dropped because the write slot stayed taken for a whole write timeout. It
 // says nothing about the socket's health: callers skip the message (metrics and heartbeats are periodic anyway).
@@ -121,9 +122,10 @@ var errSlotBusy = errors.New("send skipped: the write slot is busy")
 
 // sender serializes the session's writes on one socket.
 //
-// A write's deadline is about PROGRESS, not total time: the timer is re-armed after every chunk, so a large message that
-// drains slowly but steadily completes, while one whose chunk makes no progress for writeTimeout closes the socket (the
-// library closes the connection when a write's context ends) and records the cause. The wait for the slot is separate:
+// A write's deadline is about PROGRESS, not total time. Progress is measured in BYTES leaving the process (the dialed
+// connection reports every write, see trackConn), so a frame that is still draining counts as alive; a write that moves no
+// byte for writeTimeout records the cause and then closes the socket (the library closes the connection when a write's
+// context ends), so a large message that drains slowly but steadily completes and a stalled one ends the session. The wait for the slot is separate:
 // best-effort messages give up after writeTimeout (errSlotBusy, socket untouched); important ones (results, replies)
 // wait for the slot as long as the session lives — every holder is itself bounded by the progress rule, so that wait
 // ends when the holder finishes or the socket is closed.
@@ -133,13 +135,16 @@ type sender struct {
 	ka   keepaliveSettings
 	fail func(error) // records why the session is being torn down (first cause wins)
 	sem  chan struct{}
+	// out is when a byte last left the socket. The dialed connection feeds it; completed chunks feed it too, so a sender
+	// over a connection that is not tracked (tests) still measures progress.
+	out *liveness
 }
 
 func newSender(ctx context.Context, conn *websocket.Conn, ka keepaliveSettings, fail func(error)) *sender {
 	if fail == nil {
 		fail = func(error) {}
 	}
-	return &sender{ctx: ctx, conn: conn, ka: ka, fail: fail, sem: make(chan struct{}, 1)}
+	return &sender{ctx: ctx, conn: conn, ka: ka, fail: fail, sem: make(chan struct{}, 1), out: newLiveness()}
 }
 
 // send writes an important message.
@@ -174,22 +179,43 @@ func (s *sender) write(b []byte) error {
 	wctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	var stalled atomic.Bool
-	stall := time.AfterFunc(s.ka.writeTimeout, func() { stalled.Store(true); cancel() })
-	defer stall.Stop()
+	s.out.touch()
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		t := time.NewTimer(s.ka.writeTimeout)
+		defer t.Stop()
+		for {
+			select {
+			case <-finished:
+				return
+			case <-t.C:
+			}
+			idle := s.out.idle()
+			if idle < s.ka.writeTimeout {
+				t.Reset(s.ka.writeTimeout - idle) // bytes moved meanwhile: look again when the budget would run out
+				continue
+			}
+			// Record why BEFORE aborting: the abort wakes the reader, and the cause must already be there to win that race.
+			s.fail(fmt.Errorf("hub write stalled: no byte written for %s; reconnecting", s.ka.writeTimeout))
+			stalled.Store(true)
+			cancel()
+			return
+		}
+	}()
 	w, err := s.conn.Writer(wctx, websocket.MessageText)
 	for off := 0; err == nil && off < len(b); {
 		n := min(sendChunk, len(b)-off)
 		if _, err = w.Write(b[off : off+n]); err == nil {
 			off += n
-			stall.Reset(s.ka.writeTimeout)
+			s.out.touch()
 		}
 	}
 	if err == nil {
 		err = w.Close()
 	}
 	if err != nil && stalled.Load() {
-		err = fmt.Errorf("hub write stalled: no progress for %s; reconnecting: %w", s.ka.writeTimeout, err)
-		s.fail(err)
+		err = fmt.Errorf("hub write stalled: no byte written for %s; reconnecting: %w", s.ka.writeTimeout, err)
 	}
 	return err
 }
@@ -226,24 +252,48 @@ func (t touchReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// progressConn reports every inbound byte to touch. Liveness is judged on the raw connection, below the WebSocket frame
-// reader: one large frame trickling in over a slow link keeps the path demonstrably alive even though the frame (and the
-// pong queued behind it) completes later than the idle window.
+// progressConn reports every byte that crosses the raw connection, in both directions. Liveness is judged here, below the
+// WebSocket frame reader and writer: one large frame trickling in over a slow link keeps the path demonstrably alive even
+// though the frame (and the pong queued behind it) completes later than the idle window, and a large frame draining out
+// slowly is progress rather than a stall.
 type progressConn struct {
 	net.Conn
-	touch func()
+	onRead, onWrite func()
 }
 
 func (p progressConn) Read(b []byte) (int, error) {
 	n, err := p.Conn.Read(b)
-	if n > 0 {
-		p.touch()
+	if n > 0 && p.onRead != nil {
+		p.onRead()
 	}
 	return n, err
 }
 
-// trackInbound makes every connection the client dials report its inbound bytes to touch.
-func trackInbound(hc *http.Client, touch func()) {
+// writePiece is the granularity of outbound progress: a blocking write of a whole frame only reports once ALL of it was
+// accepted, so it is handed to the socket in pieces and every accepted piece counts.
+const writePiece = 4 << 10
+
+func (p progressConn) Write(b []byte) (int, error) {
+	if p.onWrite == nil {
+		return p.Conn.Write(b)
+	}
+	total := 0
+	for len(b) > 0 {
+		n, err := p.Conn.Write(b[:min(writePiece, len(b))])
+		total += n
+		if n > 0 {
+			p.onWrite()
+		}
+		if err != nil {
+			return total, err
+		}
+		b = b[n:]
+	}
+	return total, nil
+}
+
+// trackConn makes every connection the client dials report its inbound and outbound bytes.
+func trackConn(hc *http.Client, onRead, onWrite func()) {
 	tr, ok := hc.Transport.(*http.Transport)
 	if !ok {
 		return
@@ -257,6 +307,6 @@ func trackInbound(hc *http.Client, touch func()) {
 		if err != nil {
 			return nil, err
 		}
-		return progressConn{Conn: c, touch: touch}, nil
+		return progressConn{Conn: c, onRead: onRead, onWrite: onWrite}, nil
 	}
 }
