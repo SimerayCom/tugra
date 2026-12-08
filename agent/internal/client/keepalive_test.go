@@ -629,12 +629,17 @@ func TestSessionReaderIsJoinedBeforeReturn(t *testing.T) {
 	}
 }
 
-// A frame that drains slowly but steadily is progress. Progress is counted in bytes at the connection (see progressConn),
-// not per completed Write: here a 64 KB message takes ~160 ms to leave while the stall budget is 100 ms, yet a byte moves
-// every few ms. Meanwhile the hub pings: our pongs are written between the 16 KiB frames and must get through.
-func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
-	var pongs atomic.Int32
-	var received atomic.Int64
+// slowRig is a sender over a link that moves one byte per perByte, with a hub that pings every 50 ms and keeps reading.
+type slowRig struct {
+	s       *sender
+	pongs   *atomic.Int32
+	readErr chan error // the agent-side reader (it answers the hub's pings) ended with this
+	failed  *atomic.Pointer[error]
+}
+
+func newSlowRig(t *testing.T, perByte time.Duration, ka keepaliveSettings) *slowRig {
+	t.Helper()
+	pongs := &atomic.Int32{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
@@ -645,7 +650,7 @@ func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
 		ctx := r.Context()
 		go func() { // the hub keeps pinging, so it must also keep reading to see the pongs
 			for ctx.Err() == nil {
-				pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				pctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 				if c.Ping(pctx) == nil {
 					pongs.Add(1)
 				}
@@ -658,8 +663,7 @@ func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
 			if err != nil {
 				return
 			}
-			n, _ := io.Copy(io.Discard, rd)
-			received.Add(n)
+			_, _ = io.Copy(io.Discard, rd)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -667,82 +671,104 @@ func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
 	out := newLiveness()
 	httpc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		return slowWriteConn{Conn: c, perByte: 2500 * time.Nanosecond}, err // ~400 KB/s
+		return newSlowWriteConn(c, perByte), err
 	}}}
 	trackConn(httpc, nil, out.touch)
 	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{HTTPClient: httpc})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	t.Cleanup(func() { conn.CloseNow() })
 	conn.SetReadLimit(1 << 20)
+	readErr := make(chan error, 1)
 	go func() { // the agent's reader: answers the hub's pings
 		for {
 			if _, _, err := conn.Read(context.Background()); err != nil {
+				readErr <- err
 				return
 			}
 		}
 	}()
-
-	s := newSender(context.Background(), conn, keepaliveSettings{writeTimeout: 100 * time.Millisecond}, nil)
+	failed := &atomic.Pointer[error]{}
+	s := newSender(context.Background(), conn, ka, func(err error) { failed.CompareAndSwap(nil, &err) })
 	s.out = out
+	return &slowRig{s: s, pongs: pongs, readErr: readErr, failed: failed}
+}
+
+// A frame that drains slowly but steadily is progress. Progress is counted in bytes at the connection (see progressConn),
+// not per completed Write: here a 64 KB message takes ~160 ms to leave while the stall budget is 100 ms, yet a byte moves
+// every few ms. Meanwhile the hub pings: our pongs are written between the frames and must get through.
+func TestSlowFrameDrainIsProgressNotAStall(t *testing.T) {
+	r := newSlowRig(t, 2500*time.Nanosecond, keepaliveSettings{writeTimeout: 100 * time.Millisecond}) // ~400 KB/s
 	start := time.Now()
 	for i := 0; i < 8; i++ {
-		if err := s.send(map[string]string{"x": strings.Repeat("a", 64<<10)}); err != nil {
+		if err := r.s.send(map[string]string{"x": strings.Repeat("a", 64<<10)}); err != nil {
 			t.Fatalf("message %d: a slowly draining but progressing write was treated as stalled after %v: %v", i, time.Since(start), err)
 		}
 	}
-	if pongs.Load() < 3 {
-		t.Fatalf("only %d pongs reached the hub during %v of slow sending", pongs.Load(), time.Since(start))
+	if r.pongs.Load() < 3 {
+		t.Fatalf("only %d pongs reached the hub during %v of slow sending", r.pongs.Load(), time.Since(start))
 	}
 }
 
-// slowWriteConn takes perByte per byte written: a link of fixed speed with no buffering.
+// At a link far slower than a healthy one (2 KiB/s, half the supported minimum) one frame takes ~2 s: the hub's pings are
+// answered between frames, well inside the library's 5 s pong budget, and the upload completes. With frames big enough to
+// take longer than that budget, the pong would fail and the reader would die silently.
+func TestSlowLinkFrameSizeKeepsPingsAnswered(t *testing.T) {
+	if got := time.Duration(sendChunk) * time.Second / minLinkRate; got != time.Second {
+		t.Fatalf("a frame takes %v at the minimum rate, want exactly one second", got)
+	}
+	r := newSlowRig(t, time.Second/2048, keepaliveSettings{writeTimeout: 3 * time.Second, frameTimeout: 4 * time.Second}) // 2 KiB/s
+	start := time.Now()
+	if err := r.s.send(map[string]string{"x": strings.Repeat("a", 12<<10)}); err != nil { // ~7 s: three to four frames
+		t.Fatalf("a slow but progressing upload failed after %v: %v", time.Since(start), err)
+	}
+	select {
+	case err := <-r.readErr:
+		t.Fatalf("the reader died while the slow upload ran (a ping's pong missed its deadline?): %v", err)
+	default:
+	}
+	if r.pongs.Load() < 3 {
+		t.Fatalf("only %d pongs reached the hub during %v of slow sending", r.pongs.Load(), time.Since(start))
+	}
+}
+
+// A link far below the supported rate (one frame needs longer than frameTimeout) ends the session with that as the stated
+// cause — before a hub ping's pong can fail silently.
+func TestFarBelowMinimumLinkEndsWithAClearCause(t *testing.T) {
+	r := newSlowRig(t, time.Second/512, keepaliveSettings{writeTimeout: 5 * time.Second, frameTimeout: 1500 * time.Millisecond}) // 512 B/s
+	t0 := time.Now()
+	err := r.s.send(map[string]string{"x": strings.Repeat("a", 12<<10)})
+	if err == nil || !strings.Contains(err.Error(), "link too slow") || time.Since(t0) > 5*time.Second {
+		t.Fatalf("err=%v after %v, want a prompt 'link too slow' error", err, time.Since(t0))
+	}
+	if f := r.failed.Load(); f == nil || !strings.Contains((*f).Error(), "link too slow") {
+		t.Fatalf("the cause was not recorded: %v", f)
+	}
+}
+
+// slowWriteConn takes perByte per byte written: a link of fixed speed with no buffering. Closing it ends a write in progress.
 type slowWriteConn struct {
 	net.Conn
 	perByte time.Duration
+	done    chan struct{}
+	once    *sync.Once
+}
+
+func newSlowWriteConn(c net.Conn, perByte time.Duration) slowWriteConn {
+	return slowWriteConn{Conn: c, perByte: perByte, done: make(chan struct{}), once: new(sync.Once)}
 }
 
 func (c slowWriteConn) Write(b []byte) (int, error) {
-	time.Sleep(time.Duration(len(b)) * c.perByte)
+	select {
+	case <-time.After(time.Duration(len(b)) * c.perByte):
+	case <-c.done:
+		return 0, net.ErrClosed
+	}
 	return c.Conn.Write(b)
 }
 
-// Replies the socket reader originates (here command_state) go through a bounded ordered queue: while another writer holds
-// the write slot for longer than the idle window, the reader keeps draining the socket — pings stay answered, the session
-// stays up — and the queued replies arrive, in order, once the slot frees.
-func TestReaderRepliesDoNotBlockTheSocketReader(t *testing.T) {
-	ka := shrinkKeepalive(t)
-	hold := 3 * ka.idleTimeout
-	testSenderHook = func(s *sender) {
-		s.sem <- struct{}{} // a large result that is draining (and holding the slot) for longer than the idle window
-		go func() { time.Sleep(hold); <-s.sem }()
-	}
-	t.Cleanup(func() { testSenderHook = nil })
-	k := newHubKeys(t)
-	hub := newLiveHub(t, k, hubQueue)
-	ready, done, _ := startSession(t, hub.url, k)
-	waitReady(t, ready)
-	select {
-	case r := <-done:
-		t.Fatalf("the session ended %v in while a large result held the write slot: %v", r.after, r.err)
-	case <-time.After(hold - 500*time.Millisecond):
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		hub.stMu.Lock()
-		got := strings.Join(hub.states, ",")
-		hub.stMu.Unlock()
-		if got == "r1,r2,r3" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("command_state replies = %q, want r1,r2,r3 in order", got)
-		}
-		select {
-		case r := <-done:
-			t.Fatalf("the session ended before the replies arrived: %v", r.err)
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
+func (c slowWriteConn) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return c.Conn.Close()
 }

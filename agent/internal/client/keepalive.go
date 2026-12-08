@@ -26,10 +26,14 @@ import (
 //   - idleTimeout 45 s: three missed pings (and 1.5 hub sweeps); a single lost pong or a short stall is not a dead peer,
 //     while the worst-case detection time stays at idle timeout + one check, i.e. under 50 s.
 //   - checkEvery 5 s: granularity of the check (and of the ping schedule).
+//   - frameTimeout 4 s: how long ONE data frame may take to leave. The WebSocket library holds its frame lock for the whole
+//     frame and gives an incoming ping only 5 s to get the lock for its pong, so a frame slower than that makes the pong
+//     fail and the reader exit with no explanation. A frame is sized (sendChunk) to take one second at minLinkRate; a link
+//     that needs more than frameTimeout for it is far below the supported rate and the session ends with that as its cause.
 //   - writeTimeout 15 s: how long a write may make NO progress (and how long a best-effort message waits for the write
 //     slot); a stalled socket is closed after it, while a large message that keeps draining is never cut (see sender).
 type keepaliveSettings struct {
-	pingEvery, idleTimeout, checkEvery, writeTimeout time.Duration
+	pingEvery, idleTimeout, checkEvery, writeTimeout, frameTimeout time.Duration
 }
 
 // keepalive is read ONCE at the start of a session (runOnce), never while one runs, so tests can shrink it between
@@ -39,6 +43,7 @@ var keepalive = keepaliveSettings{
 	idleTimeout:  45 * time.Second,
 	checkEvery:   5 * time.Second,
 	writeTimeout: 15 * time.Second,
+	frameTimeout: 4 * time.Second,
 }
 
 // liveness records when the hub last sent us anything (monotonic clock).
@@ -110,11 +115,14 @@ func (l *liveness) watch(ctx context.Context, conn *websocket.Conn, ka keepalive
 	}
 }
 
-// sendChunk is how much of one message is written per frame. A large message goes out as several frames of this size, so
-// the library's write lock is released between them and a pong (or our ping) is never stuck behind a multi-MB payload —
-// the hub's own keepalive would otherwise drop a healthy agent that is busy sending a big result. It is small enough that
-// even a slow link (a few KB/s) writes a frame well inside the library's 5 s budget for answering a ping.
-const sendChunk = 16 << 10
+// minLinkRate is the slowest uplink (bytes per second) the agent is built to serve while the hub keeps pinging it. Data goes
+// out in frames of one second's worth at that rate (sendChunk), so a frame never holds the library's frame lock — and with
+// it the automatic pong to a hub ping — for anywhere near the library's 5 s pong budget; links down to a quarter of this
+// rate still fit inside frameTimeout. Below that the session ends with an explicit cause (see sender.write), never with a
+// silent pong failure. A large message goes out as many such frames, so control frames are interleaved between them.
+const minLinkRate = 4 << 10
+
+const sendChunk = minLinkRate
 
 // errSlotBusy means a best-effort message was dropped because the write slot stayed taken for a whole write timeout. It
 // says nothing about the socket's health: callers skip the message (metrics and heartbeats are periodic anyway).
@@ -178,12 +186,17 @@ func (s *sender) do(v any, slotWait time.Duration) error {
 func (s *sender) write(b []byte) error {
 	wctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
-	var stalled atomic.Bool
+	var why atomic.Pointer[error] // what the monitor judged, if it aborted the write
+	var frameStart atomic.Int64   // UnixNano when the frame being written began; 0 between frames
 	s.out.touch()
 	finished := make(chan struct{})
 	defer close(finished)
 	go func() {
-		t := time.NewTimer(s.ka.writeTimeout)
+		tick := s.ka.writeTimeout / 4
+		if s.ka.frameTimeout > 0 {
+			tick = min(tick, s.ka.frameTimeout/4)
+		}
+		t := time.NewTicker(max(tick, 5*time.Millisecond))
 		defer t.Stop()
 		for {
 			select {
@@ -191,14 +204,19 @@ func (s *sender) write(b []byte) error {
 				return
 			case <-t.C:
 			}
-			idle := s.out.idle()
-			if idle < s.ka.writeTimeout {
-				t.Reset(s.ka.writeTimeout - idle) // bytes moved meanwhile: look again when the budget would run out
+			var cause error
+			if st := frameStart.Load(); s.ka.frameTimeout > 0 && st != 0 && time.Since(time.Unix(0, st)) >= s.ka.frameTimeout {
+				cause = fmt.Errorf("hub link too slow: one %d-byte frame needed more than %s (the supported minimum is %d bytes/s, and a ping could not be answered meanwhile); reconnecting",
+					sendChunk, s.ka.frameTimeout, minLinkRate)
+			} else if s.out.idle() >= s.ka.writeTimeout {
+				cause = fmt.Errorf("hub write stalled: no byte written for %s; reconnecting", s.ka.writeTimeout)
+			}
+			if cause == nil {
 				continue
 			}
 			// Record why BEFORE aborting: the abort wakes the reader, and the cause must already be there to win that race.
-			s.fail(fmt.Errorf("hub write stalled: no byte written for %s; reconnecting", s.ka.writeTimeout))
-			stalled.Store(true)
+			s.fail(cause)
+			why.Store(&cause)
 			cancel()
 			return
 		}
@@ -206,7 +224,10 @@ func (s *sender) write(b []byte) error {
 	w, err := s.conn.Writer(wctx, websocket.MessageText)
 	for off := 0; err == nil && off < len(b); {
 		n := min(sendChunk, len(b)-off)
-		if _, err = w.Write(b[off : off+n]); err == nil {
+		frameStart.Store(time.Now().UnixNano())
+		_, err = w.Write(b[off : off+n])
+		frameStart.Store(0)
+		if err == nil {
 			off += n
 			s.out.touch()
 		}
@@ -214,8 +235,8 @@ func (s *sender) write(b []byte) error {
 	if err == nil {
 		err = w.Close()
 	}
-	if err != nil && stalled.Load() {
-		err = fmt.Errorf("hub write stalled: no byte written for %s; reconnecting: %w", s.ka.writeTimeout, err)
+	if c := why.Load(); err != nil && c != nil {
+		err = fmt.Errorf("%w: %v", *c, err)
 	}
 	return err
 }
