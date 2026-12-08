@@ -3245,6 +3245,8 @@ export interface AppMove {
   needsAttention: boolean;
   /** An apply rollback snapshot is kept on the new server (the only intact copy of data an apply wiped). */
   snapshotKept?: boolean;
+  /** What a rollback that did not finish left behind and the owner's steps (writers only); null when nothing is left. */
+  rollback?: { cause: string | null; remaining: { kind: string; server?: string; name?: string }[]; steps: { code: string; server: string; name: string; command: string }[] } | null;
   /** writer-only (null for read-only members) */
   plan: Record<string, unknown> | null;
   acks: Record<string, boolean> | null;
