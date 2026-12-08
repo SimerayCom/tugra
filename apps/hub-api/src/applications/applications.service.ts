@@ -174,6 +174,7 @@ import { cpusetMax } from "./dto";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
+import { deployInputFingerprint, liveDeploymentOf } from "../deploy/input-fingerprint";
 import { isMarkNonce, parseBuildPeak, parseFailureReason, parseImageBytes, withFailureNote, type FailureReason } from "../deploy/build-cap";
 import { BUILD_NEED_HISTORY, admitBuild, buildDiskNeedBytes, asBuildWait, buildHostOf, buildLimitOf, buildNeedBytes, freeMemoryOf, runningBuildsWhere, takesBuildSlot, type BuildWait } from "./build-slots";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
@@ -1495,6 +1496,47 @@ export class ApplicationsService {
     return this.submitDeploy(app, "webhook");
   }
 
+  /**
+   * Is a verified push of git tree `push.tree` (head commit `push.commit`) something the app already runs, so a deploy of it would rebuild
+   * the same thing? True only when ALL of this holds, and any doubt, any unknown or any failure answers false (the push deploys):
+   *  - the app is a RUNNING git-built app, not pinned to a commit;
+   *  - the deployment that is serving (the SUCCESS row that went live last, `liveDeploymentOf`) recorded this tree AND the fingerprint of
+   *    the inputs the app would be deployed from now (settings, resolved env, build args and secrets: `deployInputFingerprint`); a row without
+   *    a fingerprint (older rows, rollbacks, moves) never matches;
+   *  - when the deploy consumes the commit's identity (SOURCE_COMMIT, a `{sha}` alias tag), that row was built from this very commit;
+   *  - no deploy of the app is QUEUED or RUNNING.
+   * The reads run under the app's row lock (the one claimNext takes), the serving row first and the active-deploy check LAST, so a deploy
+   * that is enqueued right after the serving row was read is still seen and makes the answer false.
+   */
+  async pushMatchesRunning(appId: string, push: { tree: string; commit: string }): Promise<boolean> {
+    try {
+      const app = await this.prisma.application.findUnique({ where: { id: appId } });
+      if (!app || app.status !== AppStatus.RUNNING || app.isPreview || app.gitCommit) return false;
+      if (!(app.source === "GIT" || (app.source === "COMPOSE" && !!app.gitUrl))) return false;
+      const spec = this.toSpec(app);
+      await this.attachResolvedEnv(app, spec, { withBuild: true });
+      spec.buildSecrets = this.appBuildSecrets(app);
+      const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
+      const now = deployInputFingerprint(app as unknown as Record<string, unknown>, { env: spec.env, buildArgs: spec.buildArgs, buildSecrets: spec.buildSecrets, envMeta: spec.envMeta, serviceDomains });
+      return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Application" WHERE id = ${appId} FOR UPDATE`;
+        const rows = await tx.deployment.findMany({
+          where: { appId, status: "SUCCESS" },
+          orderBy: { createdAt: "desc" },
+          take: 50,
+          select: { id: true, createdAt: true, liveAt: true, treeSha: true, inputFingerprint: true, commitSha: true },
+        });
+        const live = liveDeploymentOf(rows);
+        if (!live || !live.treeSha || live.treeSha !== push.tree) return false;
+        if (!live.inputFingerprint || live.inputFingerprint !== now.fingerprint) return false;
+        if (now.commitBound && live.commitSha !== push.commit) return false;
+        return (await tx.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0;
+      });
+    } catch {
+      return false;
+    }
+  }
+
   // ── Preview deployments (B6) ──
 
   /**
@@ -2503,6 +2545,9 @@ export class ApplicationsService {
       if (isCompose && serviceDomains.length > 0) spec.serviceDomains = serviceDomains;
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline); // shared vars + app env (app wins) + flags; build-time vars
       spec.buildSecrets = this.appBuildSecrets(app); // BuildKit secret mounts (DOCKERFILE builds)
+      // What this deploy is built and run from besides the git tree: recorded on a SUCCESS row, compared by a later push (pushMatchesRunning).
+      // An app move's deploy builds a pinned commit with its own overrides, a preview is its own app: neither is ever a skip target (null).
+      const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : deployInputFingerprint(app as unknown as Record<string, unknown>, { env: spec.env, buildArgs: spec.buildArgs, buildSecrets: spec.buildSecrets, envMeta: spec.envMeta, serviceDomains }).fingerprint;
       // injectEnvAsBuildArgs: fail early (pre-swap, any path) if the env cannot ride argv; prepSteps recomputes the same pure result.
       if (app.source === "GIT" && app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
       await this.hydrateCertSpec(app, spec);
@@ -2590,6 +2635,7 @@ export class ApplicationsService {
                 postDeploy: false,
                 buildLogHead: buildLog ? buildLog.slice(0, BUILD_LOG_HEAD_BYTES) : null,
                 markNonce,
+                inputFingerprint,
               };
               const { count } = await this.prisma.deployment.updateMany({
                 where: { id: dep.id, status: "RUNNING", ownerId: this.lease.bootId },
@@ -2625,6 +2671,8 @@ export class ApplicationsService {
             commitSha: sc?.sha ?? null,
             commitMessage: sc?.message ?? null,
             treeSha: sc ? parseTree(sd.output, markNonce) : null,
+            inputFingerprint: ok ? inputFingerprint : null,
+            ...(ok ? { liveAt: new Date() } : {}),
             ...this.finishStamp(dep),
           },
         });
@@ -2775,6 +2823,7 @@ export class ApplicationsService {
                   postDeploy: !isCompose && !!spec.postDeployCommand?.trim(),
                   buildLogHead: buildLog ? buildLog.slice(0, BUILD_LOG_HEAD_BYTES) : null,
                 markNonce,
+                inputFingerprint,
                 };
                 const { count } = await this.prisma.deployment.updateMany({
                   where: { id: dep.id, status: "RUNNING", ownerId: this.lease.bootId },
@@ -2862,6 +2911,8 @@ export class ApplicationsService {
           commitSha: cc?.sha ?? null,
           commitMessage: cc?.message ?? null,
           treeSha: cc ? parseTree(combinedOutput, markNonce) : null,
+          inputFingerprint: ok ? inputFingerprint : null,
+          ...(ok ? { liveAt: new Date() } : {}),
           // what the build guard measured (live stream: the agent's own result keeps only the head of a long build): sizes the next build
           ...this.buildMarksData(app.id, combinedOutput),
           ...this.finishStamp(dep),
@@ -3042,6 +3093,8 @@ export class ApplicationsService {
         commitSha: cc?.sha ?? null,
         commitMessage: cc?.message ?? null,
         treeSha: cc ? parseTree(output, plan.markNonce) : null,
+        inputFingerprint: ok ? plan.inputFingerprint ?? null : null,
+        ...(ok ? { liveAt: new Date() } : {}),
         ...this.finishStamp(dep),
         ...clear,
       },
@@ -3267,6 +3320,7 @@ export class ApplicationsService {
           commitSha: ok && !isCompose ? target.commitSha : null,
           commitMessage: ok && !isCompose ? target.commitMessage : null,
           treeSha: ok && !isCompose ? target.treeSha ?? null : null,
+          ...(ok ? { liveAt: new Date() } : {}), // a rollback is live from its end, not from its creation (a queued deploy can end after it)
           ...(ok && isCompose ? { configSnapshot: buildConfigSnapshot(spec) as object } : {}),
           ...this.finishStamp(dep),
         },
@@ -3357,6 +3411,7 @@ export class ApplicationsService {
           commitSha: ok ? target.commitSha : null,
           commitMessage: ok ? target.commitMessage : null,
           treeSha: ok ? target.treeSha ?? null : null,
+          ...(ok ? { liveAt: new Date() } : {}),
           ...this.finishStamp(dep),
         },
       });

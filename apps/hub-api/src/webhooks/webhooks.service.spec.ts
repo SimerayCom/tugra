@@ -545,35 +545,32 @@ describe("WebhooksService.handle: apps a guided migration run holds (R17/R64)", 
   });
 });
 
-describe("WebhooksService.handle: a push of the tree that is already running", () => {
+describe("WebhooksService.handle: a push of the code that is already running", () => {
   const TREE = "a".repeat(40);
-  const OTHER = "b".repeat(40);
-  const appRow = { id: "a1", source: "GIT", gitBranch: "main", webhookToken: "tok", webhookSecret: "enc", status: "RUNNING" };
-  const payload = (headCommit: Record<string, unknown> = { message: "x", tree_id: TREE }, extra: Record<string, unknown> = {}) =>
-    JSON.stringify({ ref: "refs/heads/main", forced: true, head_commit: headCommit, ...extra });
+  const COMMIT = "b".repeat(40);
+  const appRow = { id: "a1", source: "GIT", gitBranch: "main", gitUrl: "https://github.com/acme/web.git", webhookToken: "tok", webhookSecret: "enc", status: "RUNNING" };
+  const payload = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ ref: "refs/heads/main", after: COMMIT, forced: true, repository: { full_name: "acme/web" }, head_commit: { id: COMMIT, tree_id: TREE, message: "x" }, ...over });
+  const GH = { "x-github-event": "push" };
 
-  /** `current` is the newest SUCCESS deployment's row, `active` the QUEUED/RUNNING one (null = none). */
-  function setup(opts: { current?: { treeSha: string | null } | null; active?: { id: string } | null; app?: Record<string, unknown>; fail?: boolean } = {}) {
+  function setup(opts: { redundant?: boolean; app?: Record<string, unknown> } = {}) {
     const deployFromWebhook = jest.fn().mockResolvedValue(undefined);
-    const findFirst = jest.fn().mockImplementation(async (args: { where: { status: unknown } }) => {
-      if (opts.fail) throw new Error("db down");
-      return typeof args.where.status === "string" ? (opts.current === undefined ? { treeSha: TREE } : opts.current) : (opts.active ?? null);
-    });
-    const svc = make(
-      { application: { findUnique: jest.fn().mockResolvedValue({ ...appRow, ...opts.app }) }, deployment: { findFirst } } as unknown as PrismaService,
-      { deployFromWebhook },
-    );
-    const send = (body: string) => svc.handle("tok", { "x-hub-signature-256": sign(body) }, body);
-    return { deployFromWebhook, findFirst, send };
+    const pushMatchesRunning = jest.fn().mockResolvedValue(opts.redundant ?? true);
+    const svc = make({ application: { findUnique: jest.fn().mockResolvedValue({ ...appRow, ...opts.app }) } } as unknown as PrismaService, { deployFromWebhook, pushMatchesRunning });
+    /** `sig`: which signature header the request carries (GitHub's sha256 by default). */
+    const send = (body: string, headers: Record<string, string> = GH, sig: "github" | "gitea" = "github") =>
+      svc.handle("tok", { ...(sig === "github" ? { "x-hub-signature-256": sign(body) } : { "x-gitea-signature": createHmac("sha256", SECRET).update(body).digest("hex") }), ...headers }, body);
+    return { deployFromWebhook, pushMatchesRunning, send, svc };
   }
 
   beforeEach(() => (audit.log as jest.Mock).mockClear());
 
-  it("skips the rebuild and audits it when the pushed tree equals the running deployment's", async () => {
+  it("skips the rebuild and audits it when the app says the same code and inputs already run", async () => {
     const t = setup();
     const r = await t.send(payload());
     expect(r.deployed).toBe(false);
     expect(r.reason).toMatch(/same tree as the running deployment/);
+    expect(t.pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: COMMIT, tree: TREE });
     expect(t.deployFromWebhook).not.toHaveBeenCalled();
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: "app.deploy.skipped", target: "a1", meta: expect.objectContaining({ trigger: "git-push", reason: "same tree as the running deployment" }) }),
@@ -581,39 +578,65 @@ describe("WebhooksService.handle: a push of the tree that is already running", (
     expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy" }));
   });
 
-  it("deploys when the tree differs", async () => {
-    const t = setup({ current: { treeSha: OTHER } });
+  it("deploys when the app does not vouch for it (another tree, other inputs, something queued or unknown: pushMatchesRunning says no)", async () => {
+    const t = setup({ redundant: false });
     expect((await t.send(payload())).deployed).toBe(true);
     expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
   });
 
-  it("deploys when the payload does not name the tree (GitLab, Gitea, Bitbucket, an old GitHub app) and never even looks", async () => {
+  it("deploys, without asking, when the provenance is not a verified GitHub push of the configured branch of the configured repository", async () => {
+    const cases: Array<[string, () => Promise<unknown>]> = [];
     const t = setup();
-    expect((await t.send(payload({ message: "x" }))).deployed).toBe(true);
-    expect((await t.send(JSON.stringify({ ref: "refs/heads/main", commits: [{ message: "x" }] }))).deployed).toBe(true);
-    expect((await t.send(payload({ message: "x", tree_id: "not-a-tree" }))).deployed).toBe(true);
-    expect(t.findFirst).not.toHaveBeenCalled();
+    const go = (name: string, body: string, headers?: Record<string, string>, sig?: "github" | "gitea") => cases.push([name, () => t.send(body, headers, sig)]);
+    go("signed with another scheme", payload(), GH, "gitea");
+    go("no GitHub event header", payload(), {});
+    go("a Gitea delivery with GitHub-style headers", payload(), { ...GH, "x-gitea-event": "push" });
+    go("another repository's hook", payload({ repository: { full_name: "acme/other" } }));
+    go("head_commit.id is not `after`", payload({ after: "c".repeat(40) }));
+    go("no tree id", payload({ head_commit: { id: COMMIT } }));
+    go("a branch deletion", payload({ deleted: true }));
+    for (const [, fn] of cases) expect((await fn() as { deployed: boolean }).deployed).toBe(true);
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).toHaveBeenCalledTimes(cases.length);
   });
 
-  it("deploys when the running deployment has no recorded tree (it was built before trees were recorded)", async () => {
-    expect((await setup({ current: { treeSha: null } }).send(payload())).deployed).toBe(true);
-    expect((await setup({ current: null }).send(payload())).deployed).toBe(true);
-  });
-
-  it("deploys when the app is not running, or a deploy of it is queued or running (that one is about to replace what runs)", async () => {
-    expect((await setup({ app: { status: "STOPPED" } }).send(payload())).deployed).toBe(true);
-    expect((await setup({ app: { status: "FAILED" } }).send(payload())).deployed).toBe(true);
-    expect((await setup({ active: { id: "d9" } }).send(payload())).deployed).toBe(true);
-  });
-
-  it("deploys when the lookup fails (fail-open)", async () => {
-    expect((await setup({ fail: true }).send(payload())).deployed).toBe(true);
-  });
-
-  it("compares the tree case-insensitively and only looks at the newest SUCCESS deployment", async () => {
+  it("a push to another branch is ignored as before and never asks", async () => {
     const t = setup();
-    expect((await t.send(payload({ message: "x", tree_id: TREE.toUpperCase() }))).deployed).toBe(false);
-    const q = t.findFirst.mock.calls.find((c) => c[0].where.status === "SUCCESS")?.[0];
-    expect(q).toMatchObject({ where: { appId: "a1", status: "SUCCESS" }, orderBy: { createdAt: "desc" } });
+    const r = await t.send(payload({ ref: "refs/heads/feature" }));
+    expect(r).toMatchObject({ deployed: false, reason: "branch mismatch (ignored)" });
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).not.toHaveBeenCalled();
+  });
+
+  it("deploys an app that is pinned to a commit or whose repository is not on github.com, without asking", async () => {
+    const pinned = setup({ app: { gitCommit: "d".repeat(40) } });
+    expect((await pinned.send(payload())).deployed).toBe(true);
+    expect(pinned.pushMatchesRunning).not.toHaveBeenCalled();
+    const elsewhere = setup({ app: { gitUrl: "https://git.example.com/acme/web.git" } });
+    expect((await elsewhere.send(payload())).deployed).toBe(true);
+    expect(elsewhere.pushMatchesRunning).not.toHaveBeenCalled();
+  });
+
+  it("a stale retry (a delivery for an older tree while another runs) is for pushMatchesRunning to refuse, and then it deploys", async () => {
+    const t = setup({ redundant: false });
+    expect((await t.send(payload({ after: "e".repeat(40), head_commit: { id: "e".repeat(40), tree_id: "9".repeat(40) } }))).deployed).toBe(true);
+    expect(t.pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: "e".repeat(40), tree: "9".repeat(40) });
+  });
+
+  it("verifies the signature on the GitHub App route too, and only a matched app's own repository counts", async () => {
+    const deployFromWebhook = jest.fn().mockResolvedValue(undefined);
+    const pushMatchesRunning = jest.fn().mockResolvedValue(true);
+    const body = payload();
+    const svc = make(
+      {
+        gitSource: { findUnique: jest.fn().mockResolvedValue({ id: "s1", webhookSecretEnc: "enc" }) },
+        application: { findMany: jest.fn().mockResolvedValue([{ ...appRow, gitSourceId: "s1" }]) },
+      } as unknown as PrismaService,
+      { deployFromWebhook, pushMatchesRunning },
+    );
+    const r = await svc.handleGithubApp("s1", { "x-hub-signature-256": sign(body), "x-github-event": "push" }, body);
+    expect(r.deployed).toBe(false);
+    expect(pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: COMMIT, tree: TREE });
+    await expect(svc.handleGithubApp("s1", { "x-hub-signature-256": "sha256=bad", "x-github-event": "push" }, body)).rejects.toThrow(/signature/);
   });
 });

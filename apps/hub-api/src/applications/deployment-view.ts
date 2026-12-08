@@ -86,7 +86,7 @@ export function predatesMove(
 }
 
 /** Internal bookkeeping that never leaves the hub (lease / recovery columns + the raw snapshot). */
-const STRIP = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan", "waitReason"] as const;
+const STRIP = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan", "waitReason", "inputFingerprint", "liveAt"] as const;
 
 export interface DeploymentRowOpts {
   isCompose: boolean;

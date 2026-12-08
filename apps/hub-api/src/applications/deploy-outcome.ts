@@ -61,6 +61,8 @@ export interface DispatchPlan extends DeployOutcomePlan {
   buildLogHead: string | null;
   /** The deploy's marker nonce (build-cap.ts isMarkNonce): the adopted output's `TUGRA_TREE=`/`TUGRA_FAILURE=` lines count only with it. Absent on older rows. */
   markNonce?: string | null;
+  /** The deploy's input fingerprint (deploy/input-fingerprint.ts), recorded on SUCCESS by an adopted deploy as the live path would. Absent on older rows. */
+  inputFingerprint?: string | null;
 }
 
 export function isDispatchPlan(v: unknown): v is DispatchPlan {

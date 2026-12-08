@@ -551,7 +551,7 @@ describe("ApplicationsService", () => {
   });
 
   /** A deploy whose agent answers with `output(nonce)`: the nonce is the one the hub gave this deploy (DeployLogHub.begin's second argument). */
-  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null) {
+  async function deployWith(appRow: Record<string, unknown>, answer: (nonce: string, script: string) => { exitCode: number; output: string }, prior: unknown = null, shared: unknown[] = []) {
     const deployLogs = makeDeployLogs();
     const depUpdate = jest.fn().mockResolvedValue({});
     const nonceNow = () => (deployLogs.begin as jest.Mock).mock.calls.at(-1)?.[1] as string;
@@ -559,7 +559,7 @@ describe("ApplicationsService", () => {
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue(appRow), update: jest.fn().mockResolvedValue({}) },
       deployment: { create: jest.fn().mockResolvedValue({ id: "d1" }), update: depUpdate, findUnique: jest.fn().mockResolvedValue({ id: "d1", status: "FAILED" }), findFirst: jest.fn().mockResolvedValue(prior) },
-      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue(shared) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     await make(prisma, access, { sendCommand } as unknown as AgentWsServer, deployLogs).deploy("u1", "app1");
@@ -592,6 +592,168 @@ describe("ApplicationsService", () => {
       const { data, sendCommand } = await deployWith(gitApp, (n) => ({ exitCode: 0, output: `TUGRA_COMMIT=${C}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${T}:${n}\n` }), { id: "d0", status: "SUCCESS", treeSha: T, imageTag: "tugra_app1:d0" });
       expect(sendCommand).toHaveBeenCalled();
       expect(data).toMatchObject({ status: "SUCCESS", treeSha: T });
+    });
+  });
+
+  describe("what a push is compared with: the serving deployment and the inputs it was deployed from", () => {
+    const TREE = "a".repeat(40);
+    const COMMIT = "b".repeat(40);
+    const gitRow = { ...app, source: "GIT", gitUrl: "https://github.com/acme/web.git", gitBranch: "main", buildType: "DOCKERFILE", status: "RUNNING", sourceCommitMode: "OFF", isPreview: false, gitCommit: null };
+    const at = (min: number) => new Date(Date.UTC(2026, 11, 8, 10, min));
+    const okOutput = (n: string) => ({ exitCode: 0, output: `TUGRA_COMMIT=${COMMIT}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_TREE=${TREE}:${n}\n` });
+    /** What a real deploy of this app row records as its fingerprint. */
+    const fingerprintOf = async (row: Record<string, unknown>, shared: unknown[] = []) => (await deployWith(row, okOutput, null, shared)).data.inputFingerprint as string;
+    type Row = { id: string; createdAt: Date; liveAt: Date | null; treeSha: string | null; inputFingerprint: string | null; commitSha: string | null };
+    const rowOf = (id: string, fp: string | null, over: Partial<Row> = {}): Row => ({ id, createdAt: at(0), liveAt: at(0), treeSha: TREE, inputFingerprint: fp, commitSha: COMMIT, ...over });
+
+    /** The service against an app row now, SUCCESS rows, and a count of QUEUED/RUNNING deploys; `order` records the reads. */
+    function pushWorld(o: { row?: Record<string, unknown>; rows: Row[]; active?: number | (() => number); shared?: unknown[]; txFails?: boolean }) {
+      const order: string[] = [];
+      const tx = {
+        $queryRaw: jest.fn(async () => { order.push("lock"); return []; }),
+        deployment: {
+          findMany: jest.fn(async () => { order.push("live"); return o.rows; }),
+          count: jest.fn(async () => { order.push("active"); return typeof o.active === "function" ? o.active() : o.active ?? 0; }),
+        },
+      };
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(o.row ?? gitRow) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue(o.shared ?? []) },
+        $transaction: jest.fn(async (fn: (t: unknown) => unknown) => { if (o.txFails) throw new Error("db down"); return fn(tx); }),
+      } as unknown as PrismaService;
+      const svc = make(prisma, {} as TeamAccessService, {} as AgentWsServer);
+      return { match: (push = { tree: TREE, commit: COMMIT }) => svc.pushMatchesRunning("app1", push), order, tx };
+    }
+
+    it("a deploy records the fingerprint of its inputs and the moment it went live; a failed one records neither", async () => {
+      const ok = await deployWith(gitRow, okOutput);
+      expect(ok.data.inputFingerprint).toMatch(/^[0-9a-f]{64}$/);
+      expect(ok.data.liveAt).toBeInstanceOf(Date);
+      const failed = await deployWith(gitRow, () => ({ exitCode: 1, output: "boom" }));
+      expect(failed.data.inputFingerprint).toBeNull();
+      expect(failed.data).not.toHaveProperty("liveAt");
+      expect((await deployWith({ ...gitRow, isPreview: true }, okOutput)).data.inputFingerprint).toBeNull(); // a preview is never a skip target
+    });
+
+    it("matches the serving deployment of the same tree and the same inputs, under the app's lock, the active-deploy check last", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const w = pushWorld({ rows: [rowOf("d1", fp)] });
+      expect(await w.match()).toBe(true);
+      expect(w.order).toEqual(["lock", "live", "active"]);
+      expect((w.tx.$queryRaw.mock.calls[0] as unknown as [string[]])[0].join("?")).toContain('FROM "Application" WHERE id =');
+    });
+
+    it("does not match when the tree differs", async () => {
+      const fp = await fingerprintOf(gitRow);
+      expect(await pushWorld({ rows: [rowOf("d1", fp, { treeSha: "9".repeat(40) })] }).match()).toBe(false);
+    });
+
+    it("does not match once an input changed since that deploy: Dockerfile, build base, build args, an env value, a shared variable, the branch, the compose file", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const rows = [rowOf("d1", fp)];
+      const changes: Array<[string, Record<string, unknown>, unknown[]?]> = [
+        ["dockerfile path", { dockerfilePath: "Dockerfile.b" }],
+        ["inline dockerfile", { inlineDockerfile: "FROM scratch" }],
+        ["base directory", { baseDirectory: "apps/web" }],
+        ["build target", { dockerBuildTarget: "prod" }],
+        ["build type", { buildType: "NIXPACKS" }],
+        ["build args", { buildArgsEnc: JSON.stringify({ A: "1" }) }],
+        ["build secrets", { buildSecretsEnc: JSON.stringify({ S: "x" }) }],
+        ["app env", { envEnc: JSON.stringify({ A: "2" }) }],
+        ["shared variable", {}, [{ key: "SHARED", valueEnc: "v" }]],
+        ["branch", { gitBranch: "release" }],
+        ["env as build args", { injectEnvAsBuildArgs: true }],
+        ["compose file", { composeFile: "services: {}" }],
+        ["compose path", { composePath: "deploy/compose.yml" }],
+        ["image alias", { pushImageTag: "latest" }],
+      ];
+      for (const [name, over, shared] of changes) {
+        const w = pushWorld({ row: { ...gitRow, ...over }, rows, shared });
+        expect([name, await w.match()]).toEqual([name, false]);
+      }
+      expect(await pushWorld({ rows }).match()).toBe(true); // control: nothing changed
+    });
+
+    it("ignores what moves by itself (the app's status text, the image probe's bookkeeping)", async () => {
+      const fp = await fingerprintOf(gitRow);
+      expect(await pushWorld({ row: { ...gitRow, imageUpstreamDigest: "sha256:x", imageCheckFailures: 3 }, rows: [rowOf("d1", fp)] }).match()).toBe(true);
+    });
+
+    it("never matches a row with no fingerprint or no tree (older rows, rollbacks, moves)", async () => {
+      expect(await pushWorld({ rows: [rowOf("d1", null)] }).match()).toBe(false);
+      const fp = await fingerprintOf(gitRow);
+      expect(await pushWorld({ rows: [rowOf("d1", fp, { treeSha: null })] }).match()).toBe(false);
+      expect(await pushWorld({ rows: [] }).match()).toBe(false);
+    });
+
+    it("when the deploy consumes the commit's identity (SOURCE_COMMIT), the push must be the very commit that was built", async () => {
+      const bound = { ...gitRow, sourceCommitMode: "RUNTIME" };
+      const fp = await fingerprintOf(bound);
+      const w = pushWorld({ row: bound, rows: [rowOf("d1", fp)] });
+      expect(await w.match({ tree: TREE, commit: COMMIT })).toBe(true); // a redelivery of the same commit
+      expect(await w.match({ tree: TREE, commit: "c".repeat(40) })).toBe(false); // an empty commit / a force push of the same code
+      const built = { ...gitRow, sourceCommitMode: "BUILD" };
+      expect(await pushWorld({ row: built, rows: [rowOf("d1", await fingerprintOf(built))] }).match({ tree: TREE, commit: "c".repeat(40) })).toBe(false);
+      const alias = { ...gitRow, pushToRegistry: true, pushImageTag: "{sha}" };
+      expect(await pushWorld({ row: alias, rows: [rowOf("d1", await fingerprintOf(alias))] }).match({ tree: TREE, commit: "c".repeat(40) })).toBe(false);
+    });
+
+    it("the serving deployment is the one that went live last, not the newest by creation: queued B, rollback to A ahead of it, B goes live, then a push of A deploys", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const A = rowOf("A", fp, { createdAt: at(0), liveAt: at(0) });
+      // the rollback to A was created after B was queued and ended first; if it were the serving one, a push of A would match (a stale copy of A's tree and fingerprint)
+      const rollback = rowOf("R", fp, { createdAt: at(2), liveAt: at(3) });
+      const B = rowOf("B", "f".repeat(64), { createdAt: at(1), liveAt: at(5), treeSha: "9".repeat(40), commitSha: "c".repeat(40) });
+      expect(await pushWorld({ rows: [rollback, B, A] }).match()).toBe(false); // B is serving
+      // before B ended, the rollback was serving: the same push matches
+      expect(await pushWorld({ rows: [rollback, rowOf("B", "f".repeat(64), { createdAt: at(1), liveAt: at(2), treeSha: "9".repeat(40) }), A] }).match()).toBe(true);
+    });
+
+    it("a row without liveAt counts from its creation", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const old = rowOf("old", fp, { createdAt: at(9), liveAt: null });
+      const newer = rowOf("newer", "f".repeat(64), { createdAt: at(1), liveAt: at(5), treeSha: "9".repeat(40) });
+      expect(await pushWorld({ rows: [newer, old] }).match()).toBe(true); // old (09) is later than newer's liveAt (05)
+    });
+
+    it("does not match while a deploy of the app is queued or running, including one that appears after the serving row was read", async () => {
+      const fp = await fingerprintOf(gitRow);
+      expect(await pushWorld({ rows: [rowOf("d1", fp)], active: 1 }).match()).toBe(false);
+      let queued = 0;
+      const w = pushWorld({ rows: [rowOf("d1", fp)], active: () => queued });
+      queued = 1; // enqueued between the lock and the last read
+      expect(await w.match()).toBe(false);
+    });
+
+    it("does not match a stopped, failed, pinned, preview or non-git app, and fails closed on any error", async () => {
+      const fp = await fingerprintOf(gitRow);
+      const rows = [rowOf("d1", fp)];
+      for (const over of [{ status: "STOPPED" }, { status: "FAILED" }, { gitCommit: "d".repeat(40) }, { isPreview: true }, { source: "IMAGE" }]) {
+        expect([over, await pushWorld({ row: { ...gitRow, ...over }, rows }).match()]).toEqual([over, false]);
+      }
+      expect(await pushWorld({ rows, txFails: true }).match()).toBe(false);
+    });
+
+    it("a rollback is live from its end: it records liveAt and no fingerprint (its inputs are not the target's)", async () => {
+      const update = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue({ ...app, status: "RUNNING" }), update: jest.fn().mockResolvedValue({}) },
+        deployment: {
+          findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) => Promise.resolve(where.status === "RUNNING" ? null : { id: "target", status: "SUCCESS", imageTag: null, registryImage: null, imageDigest: "nginx@sha256:deadbeef", inputFingerprint: "f".repeat(64), treeSha: TREE })),
+          create: jest.fn().mockResolvedValue({ id: "roll1", createdAt: new Date() }),
+          update,
+          findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "SUCCESS" }),
+        },
+        server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+      const agentWs = { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "up" }) } as unknown as AgentWsServer;
+      await make(prisma, access, agentWs).rollback("u1", "app1", "target");
+      const data = (update.mock.calls[update.mock.calls.length - 1][0] as { data: Record<string, unknown> }).data;
+      expect(data).toMatchObject({ status: "SUCCESS" });
+      expect(data.liveAt).toBeInstanceOf(Date);
+      expect(data.inputFingerprint ?? null).toBeNull();
     });
   });
 
