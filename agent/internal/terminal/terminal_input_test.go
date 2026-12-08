@@ -265,7 +265,7 @@ func TestGroupSignalNeverFollowsTheLeadersReaping(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sid, err := syscall.Getsid(s.cmd.Process.Pid); err != nil || sid != s.cmd.Process.Pid {
+		if sid, err := getsid(s.cmd.Process.Pid); err != nil || sid != s.cmd.Process.Pid {
 			t.Fatalf("the shell is not its own session leader (sid=%d err=%v)", sid, err)
 		}
 		wg.Add(1)
@@ -295,4 +295,13 @@ func TestGroupSignalNeverFollowsTheLeadersReaping(t *testing.T) {
 	if signals.Load() == 0 {
 		t.Fatal("no group signal was observed at all: the test proves nothing")
 	}
+}
+
+// getsid is syscall-level getsid(2) (the syscall package has no wrapper on Linux).
+func getsid(pid int) (int, error) {
+	r, _, errno := syscall.Syscall(syscall.SYS_GETSID, uintptr(pid), 0, 0)
+	if errno != 0 {
+		return -1, errno
+	}
+	return int(r), nil
 }
