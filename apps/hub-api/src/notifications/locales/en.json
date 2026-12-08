@@ -47,6 +47,7 @@
       "pack_failed": "the volume could not be packed on the old server",
       "part_stat_failed": "a transfer part could not be measured",
       "transfer_failed": "a part of the data could not be transferred",
+      "transfer_stalled": "the transfer stalled: no data moved between the servers for two minutes, even after retries",
       "size_mismatch": "a transferred part had the wrong size",
       "sha_mismatch": "a transferred part failed its checksum",
       "apply_aborted": "the data could not be unpacked on the new server (nothing was changed there)",

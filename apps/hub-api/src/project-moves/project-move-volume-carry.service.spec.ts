@@ -24,6 +24,7 @@ function make(o: { parts?: number; entries?: number; apply?: Reply; pack?: Reply
   const transfers = { transfer: jest.fn(async () => queue.shift() ?? { ok: true as const, bytes: 1024 }) };
   const svc = new ProjectMoveVolumeCarryService(agentWs as never, transfers as never);
   svc.busyWaitMs = 0;
+  svc.retryBackoffMs = 0;
   return { svc, sent, agentWs, transfers };
 }
 
@@ -89,5 +90,25 @@ describe("ProjectMoveVolumeCarryService", () => {
     const before = t.sent.length;
     await expect(t.svc.carry({ ...I, moveId: "../etc" })).rejects.toThrow();
     expect(t.sent).toHaveLength(before); // a bad move id sends nothing at all
+  });
+
+  it("a failed part is retried after a growing pause, with a bigger time budget each time", async () => {
+    const bad = { ok: false as const, sendExit: 28, recvExit: 28, detail: "timeout", timedOut: true };
+    const t = make({ parts: 1, transfer: [bad, bad] });
+    t.svc.retryBackoffMs = 5;
+    const sleep = jest.spyOn(t.svc as never, "sleep" as never);
+    await t.svc.carry(I);
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([5, 10]);
+    const budgets = (t.transfers.transfer.mock.calls as unknown as Array<[{ maxTimeSec?: number }]>).map((c) => c[0].maxTimeSec);
+    expect(budgets[0]).toBeUndefined();
+    expect(budgets[2]).toBeGreaterThan(budgets[1] as number);
+  });
+
+  it("a link that stalls on every attempt ends with the reason transfer_stalled (not a plain transfer_failed), and the staging is still cleared", async () => {
+    const stalled = { ok: false as const, sendExit: 18, recvExit: 18, detail: "stalled: no bytes", stalled: true };
+    const t = make({ parts: 1, transfer: Array(10).fill(stalled) });
+    await expect(t.svc.carry(I)).rejects.toMatchObject({ reason: "transfer_stalled" });
+    expect(t.transfers.transfer).toHaveBeenCalledTimes(6);
+    expect(t.sent.filter((s) => s.script.includes("TUGRA_VX_CLEANUP_DONE"))).toHaveLength(2);
   });
 });

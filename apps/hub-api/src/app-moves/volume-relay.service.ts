@@ -11,8 +11,8 @@ import { mintRelayPath, newRelayId, verifyRelaySig, type RelayClaim, type RelayR
 export const RELAY_IDLE_MS = 120_000;
 /** A minted URL's validity (kept well inside the signature's 10 min horizon). */
 export const RELAY_TTL_SEC = 540;
-/** Hard ceiling on a rendezvous' life, whatever happens (a part over a very slow link still has to finish). */
-const RELAY_MAX_LIFE_MS = 30 * 60 * 1000;
+/** Hard ceiling on a rendezvous' life, whatever happens (a part over a very slow link still has to finish: it outlives the longest curl budget of a retried part, 60 min). */
+export const RELAY_MAX_LIFE_MS = 65 * 60 * 1000;
 const PIPE_HWM = 1024 * 1024;
 
 interface Rendezvous {

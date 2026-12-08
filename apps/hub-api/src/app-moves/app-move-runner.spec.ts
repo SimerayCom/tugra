@@ -481,6 +481,30 @@ describe("AppMoveRunnerService — retries, backoff, cancel, deadline", () => {
     expect(w.transferCalls).toBe(8 + 3);
   });
 
+  it("a stalled link is retried beyond the usual three attempts and each retry gets a bigger time budget, then the move rolls back with the named reason transfer_stalled", async () => {
+    const w = new FakeWorld();
+    w.transferResults = Array(10).fill({ ...badTransfer, stalled: true, detail: "stalled: no bytes moved for 120 s" });
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "transfer_stalled", failurePhase: "TRANSFERRING" });
+    expect(w.transferCalls).toBe(6);
+    const budgets = w.transferLog.map((r) => (r.maxTimeSec as number | undefined) ?? 0);
+    expect(budgets[0]).toBe(0); // the first attempt runs on the defaults
+    expect(budgets).toEqual([...budgets].sort((a, b) => a - b));
+    expect(budgets[5]).toBeGreaterThan(budgets[1]);
+    expect(w.move.logTail).toContain("attempt 1, stalled");
+    expect(w.app).toMatchObject({ serverId: "s1", status: "RUNNING" });
+  });
+
+  it("a slow part that finally gets through resumes where it was: parts the target already confirmed are never sent again", async () => {
+    const w = new FakeWorld();
+    // part 0 ok, part 1 stalls twice, then everything goes through
+    w.transferResults = [{ ok: true, bytes: 1024 }, { ...badTransfer, stalled: true }, { ...badTransfer, stalled: true }];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.transferLog.map((r) => r.part)).toEqual([0, 1, 1, 1, 2]);
+    expect(w.onHost("pack")).toHaveLength(1); // never packed again
+  });
+
   it.each(["prepare", "stop", "pack", "stat", "apply"])("cancel injected during %s: rolls back with reason `cancelled`, app restored", async (kind) => {
     const w = new FakeWorld();
     const g = guard(w);
@@ -1019,5 +1043,113 @@ describe("AppMoveRunnerService — a small target: the source builds, the image 
     expect(w.move.failureReason).toBe("prebuild_failed");
     expect(w.move.logTail).toContain("the build ran out of memory on small (3.8 GB RAM)");
     expect(w.commands.some((c) => c.kind === "stop")).toBe(false);
+  });
+});
+
+describe("AppMoveRunnerService — an agent that drops or reboots mid-move (rows 82 and 84)", () => {
+  /** The agent of `server` is gone from now on and comes back after `ms`. */
+  const dropFor = (w: FakeWorld, server: string, ms: number): void => {
+    w.online[server] = false;
+    setTimeout(() => (w.online[server] = true), ms);
+  };
+  const offlineErr = (): never => {
+    throw new Error("agent disconnected");
+  };
+
+  it("the source's agent drops while a part is being measured: the move waits for it and goes on with the same step (no restart, no rollback)", async () => {
+    const w = new FakeWorld();
+    w.handlers.stat = [(n) => (n === 2 ? (dropFor(w, "s1", 10), offlineErr()) : undefined)];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.phases).not.toContain("ROLLING_BACK");
+    expect(w.onHost("pack")).toHaveLength(1); // the volume was not packed again
+    expect(w.onHost("stat")).toHaveLength(4); // the interrupted measure ran twice
+    expect(w.transferLog.map((r) => r.part)).toEqual([0, 1, 2]);
+    expect(w.move.logTail).toContain("waiting for a server's agent to reconnect");
+    expect(w.move.logTail).toContain("the agent is back");
+  });
+
+  it("the stop is repeated after a drop (it is idempotent) and the pack is repeated from an empty staging dir", async () => {
+    const w = new FakeWorld();
+    w.handlers.stop = [(n, server) => (server === "s1" && n === 1 ? (dropFor(w, "s1", 5), offlineErr()) : undefined)];
+    w.handlers.pack = [(n) => (n === 1 ? (dropFor(w, "s1", 5), offlineErr()) : undefined)];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("stop").filter((c) => c.server === "s1")).toHaveLength(2);
+    expect(w.onHost("pack")).toHaveLength(2);
+  });
+
+  it("a part whose transfer met a dropped agent is sent again once it is back, without spending one of its attempts (4 drops would have used up 3 attempts)", async () => {
+    const w = new FakeWorld();
+    w.transferResults = Array(4).fill({ ...badTransfer, agentOffline: true, detail: "target: agent disconnected" });
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.transferLog.map((r) => r.part)).toEqual([0, 0, 0, 0, 0, 1, 2]);
+  });
+
+  it("the TARGET reboots in the middle of a part: the move waits for it, sends the part again, and the later parts and the apply are unaffected", async () => {
+    const w = new FakeWorld();
+    const orig = w.transfers.transfer;
+    let n = 0;
+    w.transfers.transfer = async (req: Record<string, unknown>, h: never) => {
+      if (req.part === 1 && n++ === 0) {
+        dropFor(w, "s2", 10); // rebooting: back in a moment
+        w.transferCalls++;
+        w.transferLog.push({ ...req });
+        return { ...badTransfer, agentOffline: true, detail: "target: agent disconnected" };
+      }
+      return orig(req, h);
+    };
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("apply")).toHaveLength(1);
+    expect(w.transferLog.map((r) => r.part)).toEqual([0, 1, 1, 2]);
+  });
+
+  it("an agent that never comes back ends the wait (bounded) and rolls the move back with the named reason agent_offline, source restarted, nothing left running", async () => {
+    const w = new FakeWorld();
+    w.transferResults = [{ ...badTransfer, agentOffline: true, detail: "target: agent offline" }];
+    w.handlers.pack = [() => ((w.online.s2 = false), undefined)]; // the target goes away once the transfer is under way
+    await go(w);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "agent_offline", failurePhase: "TRANSFERRING", ownerId: null });
+    expect(w.app).toMatchObject({ serverId: "s1", status: "RUNNING" });
+    expect(w.running).toEqual({ s1: true, s2: false });
+    expect(w.move.targetPurgedAt).toBeNull(); // the target's leftovers are the sweeper's once it is reachable
+  });
+
+  it("an apply that loses its agent is NEVER repeated (it changes the target's data in place): the move rolls back", async () => {
+    const w = new FakeWorld();
+    w.handlers.apply = [() => (dropFor(w, "s2", 5), offlineErr())];
+    await go(w);
+    expect(w.onHost("apply")).toHaveLength(1);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "agent_offline" });
+  });
+
+  it("a prepare that loses its agent is NEVER repeated either (a second run would report the volumes it already made as pre-existing)", async () => {
+    const w = new FakeWorld();
+    w.handlers.prepare = [() => (dropFor(w, "s2", 5), offlineErr())];
+    await go(w);
+    expect(w.onHost("prepare")).toHaveLength(1);
+    expect(w.move).toMatchObject({ phase: "ROLLED_BACK", failureReason: "agent_offline" });
+  });
+
+  it("a target that is down when the rollback starts is waited for, so its volumes and staging are removed now instead of being left for the sweeper", async () => {
+    const w = new FakeWorld();
+    w.handlers.apply = [() => (dropFor(w, "s2", 10), fail(71))];
+    await go(w);
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.onHost("cleanup").map((c) => c.server).sort()).toEqual(["s1", "s2"]);
+    expect(w.move.targetPurgedAt).toBeTruthy();
+  });
+
+  it("a drop that never ends does not hold the move for ever: the whole wait is bounded by agentReconnectWaitMs", async () => {
+    const w = new FakeWorld();
+    w.timingOverride = { agentReconnectWaitMs: 25 };
+    w.handlers.stat = [() => (w.online.s1 = false, offlineErr())];
+    const t0 = Date.now();
+    await go(w);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(w.move.phase).not.toBe("TRANSFERRING");
+    expect(["ROLLED_BACK", "ROLLING_BACK", "FAILED"]).toContain(w.move.phase); // never left "running"
   });
 });

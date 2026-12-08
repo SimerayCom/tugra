@@ -105,6 +105,8 @@ describe("misc helpers", () => {
     expect(bannerWorthy(mv({ phase: "ROLLED_BACK", finishedAt: "2020-01-01T00:00:00Z" }))).toBe(false);
     expect(bannerWorthy(mv({ phase: "ROLLED_BACK" }))).toBe(true);
     expect(bannerWorthy(mv({ phase: "ROLLED_BACK", finishedAt: "2020-01-01T00:00:00Z", snapshotKept: true }))).toBe(true); // a kept recovery copy waits for the operator
+    const left = { cause: null, remaining: [], steps: [{ code: "volume", server: "s", name: "v", command: "" }] };
+    expect(bannerWorthy(mv({ phase: "ROLLED_BACK", finishedAt: "2020-01-01T00:00:00Z", rollback: left }))).toBe(true); // leftovers on the new server wait for the operator
   });
 
   it("warningText drops the key list for the env warning when the hub withheld it", () => {
@@ -147,7 +149,7 @@ describe("every shared move code has an i18n key", () => {
   });
   it("failure reasons", () => {
     const codes = list("APP_MOVE_FAILURE_REASONS");
-    expect(codes.length).toBe(25);
+    expect(codes.length).toBe(26);
     for (const c of codes) expect(typeof A[`moveErr_${c}`], `moveErr_${c}`).toBe("string");
   });
   it("phases, acknowledgements and the deployment-trigger / rollback labels", () => {

@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { DEFAULT_PART_BYTES } from "../app-moves/part-size";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { PartTransferService } from "../app-moves/part-transfer.service";
+import { transferPartResilient } from "../app-moves/part-retry";
 import {
   MOVE_TIMEOUTS,
   buildMoveApplyScript,
@@ -16,14 +17,15 @@ import {
 
 const GIB = 1024 ** 3;
 const PART_BYTES = DEFAULT_PART_BYTES; // under Cloudflare's 100 MB request limit (part-size.ts)
-const PART_ATTEMPTS = 3;
 const BUSY_WAIT_MS = 2000;
+const RETRY_BACKOFF_MS = 2000;
+const RETRY_BACKOFF_MAX_MS = 60_000;
 /** The size the timeouts are budgeted for when the volume's own size is not known (a database's extra volumes are small next to its data). */
 const TIMEOUT_BYTES = 20 * GIB;
 
 /** Why a volume could not be carried. Fixed words, never the scripts' output. */
 export class VolumeCarryError extends Error {
-  constructor(readonly reason: "agent_offline" | "pack_failed" | "part_failed" | "transfer_failed" | "apply_failed" | "entry_mismatch") {
+  constructor(readonly reason: "agent_offline" | "pack_failed" | "part_failed" | "transfer_failed" | "transfer_stalled" | "apply_failed" | "entry_mismatch") {
     super(reason);
   }
 }
@@ -51,6 +53,9 @@ export interface CarryInput {
 export class ProjectMoveVolumeCarryService {
   /** Back-off between busy relay seats; tests set it to 0. */
   busyWaitMs = BUSY_WAIT_MS;
+  /** Back-off after a failed attempt of a part (doubles, up to the max); tests set it to 0. */
+  retryBackoffMs = RETRY_BACKOFF_MS;
+  retryBackoffMaxMs = RETRY_BACKOFF_MAX_MS;
 
   constructor(
     private readonly agentWs: AgentWsServer,
@@ -99,18 +104,13 @@ export class ProjectMoveVolumeCarryService {
     if (parseMoveApplyOk(applied.output) !== pk.entries) throw new VolumeCarryError("entry_mismatch");
   }
 
-  /** One part through the relay: a busy seat waits and does not count; three real failures end it. */
+  /** One part through the relay (see transferPartResilient): back-off, a growing time budget, a named reason (a stall is not a plain failure). */
   private async part(i: CarryInput, part: number, info: { size: number; sha256: string }): Promise<void> {
-    let attempt = 0;
-    for (;;) {
-      const r = await this.transfers.transfer({ moveId: i.moveId, idx: i.idx, part, size: info.size, sha256: info.sha256, srcServerId: i.srcServerId, dstServerId: i.dstServerId });
-      if (r.ok) return;
-      if (r.busy) {
-        await this.sleep(this.busyWaitMs);
-        continue;
-      }
-      attempt += 1;
-      if (attempt >= PART_ATTEMPTS) throw new VolumeCarryError("transfer_failed");
-    }
+    const out = await transferPartResilient(
+      this.transfers,
+      { moveId: i.moveId, idx: i.idx, part, size: info.size, sha256: info.sha256, srcServerId: i.srcServerId, dstServerId: i.dstServerId },
+      { sleep: (ms) => this.sleep(ms), backoffMs: this.retryBackoffMs, backoffMaxMs: this.retryBackoffMaxMs, busyBackoffMs: this.busyWaitMs, busyBackoffMaxMs: Math.max(this.busyWaitMs, 15_000) },
+    );
+    if (!out.ok) throw new VolumeCarryError(out.reason === "stalled" ? "transfer_stalled" : out.reason === "agent_offline" ? "agent_offline" : "transfer_failed");
   }
 }

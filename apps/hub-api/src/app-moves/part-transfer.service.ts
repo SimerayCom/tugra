@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { MOVE_TIMEOUTS, buildMoveRecvScript, buildMoveSendScript, hasMarker, scrubMoveOutput } from "./app-move-scripts";
-import { VolumeRelayService, type RelayRegistration } from "./volume-relay.service";
+import { RELAY_IDLE_MS, VolumeRelayService, type RelayRegistration } from "./volume-relay.service";
 
 export interface PartTransferRequest {
   moveId: string;
@@ -32,6 +32,12 @@ export type PartTransferResult =
       recvExit: number | null;
       /** Scrubbed, short description for the move's log tail (never a signed path). */
       detail: string;
+      /** No byte moved through the relay for RELAY_IDLE_MS: the link (or a peer) stalled. A wait can heal it. */
+      stalled?: boolean;
+      /** An agent command ran out of its time budget (a slow link): a longer budget on the next attempt can heal it. */
+      timedOut?: boolean;
+      /** An agent was offline or dropped while the part was in flight. Not a failure of the part: wait for the agent and send it again. */
+      agentOffline?: boolean;
     };
 
 /**
@@ -75,6 +81,11 @@ export class PartTransferService {
       if (reqIds.dst) this.agentWs.cancelCommand(req.dstServerId, reqIds.dst);
     };
     onHandle?.({ cancel: abort });
+    // WHY the relay ended it: both agent commands only see a dead pipe, the relay knows it was an idle timeout
+    let relayFailure: Error | undefined;
+    reg.done.catch((e: unknown) => {
+      relayFailure = e instanceof Error ? e : new Error(String(e));
+    });
 
     const launch = (serverId: string, script: string, side: "src" | "dst"): Promise<{ exitCode: number; output: string }> =>
       this.agentWs
@@ -106,9 +117,15 @@ export class PartTransferService {
         if (done.bytes === req.size && done.sha256 === req.sha256) return { ok: true, bytes: done.bytes };
         return { ok: false, sendExit, recvExit, detail: "relay counters differ from the signed part" };
       } catch (e) {
-        return { ok: false, sendExit, recvExit, detail: scrubMoveOutput(e instanceof Error ? e.message : String(e)) };
+        const msg = e instanceof Error ? e.message : String(e);
+        return { ok: false, sendExit, recvExit, detail: scrubMoveOutput(msg), ...(msg === "relay idle timeout" ? { stalled: true } : {}) };
       }
     }
+    // let the relay's own verdict settle (its failure reaches `done` in the same tick the pipe died)
+    await Promise.resolve();
+    const stalled = relayFailure?.message === "relay idle timeout";
+    const timedOut = [send, recv].some((r) => r.status === "rejected" && /timed out/i.test(r.reason instanceof Error ? r.reason.message : String(r.reason)));
+    const agentOffline = [send, recv].some((r) => r.status === "rejected" && /offline|disconnect|not connected/i.test(r.reason instanceof Error ? r.reason.message : String(r.reason)));
     reg.cancel(new Error("part transfer failed"));
     const why = (side: string, r: PromiseSettledResult<{ exitCode: number; output: string }>): string =>
       r.status === "rejected"
@@ -117,6 +134,7 @@ export class PartTransferService {
           ? `${side} exit ${r.value.exitCode}: ${scrubMoveOutput(r.value.output).trim().split("\n").slice(-2).join(" | ")}`
           : `${side}: missing completion marker`;
     const parts = [recvOk ? null : why("target", recv), sendOk ? null : why("source", send)].filter((x): x is string => !!x);
-    return { ok: false, sendExit, recvExit, detail: parts.join("; ").slice(0, 600) };
+    const detail = stalled ? `stalled: no bytes moved for ${Math.round(RELAY_IDLE_MS / 1000)} s; ${parts.join("; ")}` : parts.join("; ");
+    return { ok: false, sendExit, recvExit, detail: detail.slice(0, 600), ...(stalled ? { stalled: true } : {}), ...(timedOut ? { timedOut: true } : {}), ...(agentOffline ? { agentOffline: true } : {}) };
   }
 }

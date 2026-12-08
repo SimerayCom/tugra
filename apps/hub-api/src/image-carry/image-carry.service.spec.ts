@@ -9,7 +9,7 @@ const GIB = 1024 ** 3;
 
 type Cmd = { server: string; script: string };
 
-function make(o: { src?: string; dst?: string; srcId?: string; size?: number; parts?: number; loadId?: string; loadExit?: number; packExit?: number; failPart?: number; busyFirst?: boolean; offline?: string; srcFreeKb?: string; dstFreeKb?: string } = {}) {
+function make(o: { src?: string; dst?: string; srcId?: string; size?: number; parts?: number; loadId?: string; loadExit?: number; packExit?: number; failPart?: number; stallPart?: number; busyFirst?: boolean; offline?: string; srcFreeKb?: string; dstFreeKb?: string } = {}) {
   const cmds: Cmd[] = [];
   const parts = o.parts ?? 2;
   let loaded = false;
@@ -40,11 +40,13 @@ function make(o: { src?: string; dst?: string; srcId?: string; size?: number; pa
     transfer: jest.fn(async (r: { part: number }) => {
       if (o.busyFirst && n++ === 0) return { ok: false, busy: true, sendExit: null, recvExit: null, detail: "" };
       if (o.failPart === r.part) return { ok: false, sendExit: 1, recvExit: 1, detail: "x" };
+      if (o.stallPart === r.part) return { ok: false, sendExit: 18, recvExit: 18, detail: "stalled: no bytes", stalled: true };
       return { ok: true, bytes: 1000 };
     }),
   };
   const svc = new ImageCarryService(agentWs as never, transfers as never);
   svc.busyWaitMs = 0;
+  svc.retryBackoffMs = 0;
   const input = (extra = {}) => ({ moveId: MOVE, idx: IMAGE_IDX_BASE, srcServerId: "s1", dstServerId: "s2", ref: REF, ...extra });
   return { svc, cmds, agentWs, transfers, input };
 }
@@ -93,6 +95,10 @@ describe("ImageCarryService.ensureOnTarget", () => {
     expect((await ok.svc.ensureOnTarget(ok.input())).transferred).toBe(true);
     const bad = make({ failPart: 1 });
     expect(await reasonOf(bad.svc.ensureOnTarget(bad.input()))).toBe("transfer_failed");
+    // a link that only ever stalls is named as such, after the longer retry run a stall gets
+    const stalled = make({ stallPart: 1 });
+    expect(await reasonOf(stalled.svc.ensureOnTarget(stalled.input()))).toBe("transfer_stalled");
+    expect(stalled.transfers.transfer.mock.calls.filter((c) => (c[0] as { part: number }).part === 1)).toHaveLength(6);
     expect(bad.transfers.transfer).toHaveBeenCalledTimes(1 + 3);
     expect(bad.cmds.some((c) => c.script.includes("docker load"))).toBe(false);
     expect(bad.cmds.filter((c) => c.script.startsWith("rm -rf")).length).toBe(2); // staging cleaned even on failure

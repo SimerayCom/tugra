@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { DEFAULT_PART_BYTES } from "../app-moves/part-size";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { PartTransferService } from "../app-moves/part-transfer.service";
+import { transferPartResilient } from "../app-moves/part-retry";
 import { MOVE_TIMEOUTS, buildMovePartStatScript, buildMoveSourcePartDropScript, parseMovePart } from "../app-moves/app-move-scripts";
 import { isLocalExactRef } from "../importer/exact-image";
 import {
@@ -20,13 +21,14 @@ import {
 
 const GIB = 1024 ** 3;
 const PART_BYTES = DEFAULT_PART_BYTES; // under Cloudflare's 100 MB request limit (part-size.ts)
-const PART_ATTEMPTS = 3;
 const BUSY_WAIT_MS = 2000;
+const RETRY_BACKOFF_MS = 2000;
+const RETRY_BACKOFF_MAX_MS = 60_000;
 /** The biggest image (as docker sizes it, uncompressed) a move carries. Larger is refused before anything is sent. */
 export const MAX_IMAGE_BYTES = 40 * GIB;
 
 /** Why an image could not be carried. `reason` is a fixed code; the message is a worded sentence (names and ids, never script output). */
-export type ImageCarryReason = "agent_offline" | "not_local_image" | "source_missing" | "source_unreadable" | "too_large" | "no_space" | "pack_failed" | "part_failed" | "transfer_failed" | "load_failed" | "id_mismatch";
+export type ImageCarryReason = "agent_offline" | "not_local_image" | "source_missing" | "source_unreadable" | "too_large" | "no_space" | "pack_failed" | "part_failed" | "transfer_failed" | "transfer_stalled" | "load_failed" | "id_mismatch";
 
 export class ImageCarryError extends Error {
   constructor(
@@ -79,6 +81,9 @@ export const imageIdx = (n: number): number => IMAGE_IDX_BASE + (((n % IMAGE_IDX
 export class ImageCarryService {
   /** Back-off between busy relay seats; tests set it to 0. */
   busyWaitMs = BUSY_WAIT_MS;
+  /** Back-off after a failed attempt of a part (doubles, up to the max); tests set it to 0. */
+  retryBackoffMs = RETRY_BACKOFF_MS;
+  retryBackoffMaxMs = RETRY_BACKOFF_MAX_MS;
 
   constructor(
     private readonly agentWs: AgentWsServer,
@@ -188,19 +193,17 @@ export class ImageCarryService {
     if (id !== sourceId) throw new ImageCarryError("id_mismatch", `the image "${i.ref}" has another id on the target (${id.slice(0, 19)}) than on the source (${sourceId.slice(0, 19)}), so it was not accepted`);
   }
 
-  /** One part through the relay: a busy seat waits and does not count; three real failures end it. */
+  /** One part through the relay (see transferPartResilient): back-off, a growing time budget, a named reason (a stall is not a plain failure). */
   private async part(i: ImageCarryInput, part: number, info: { size: number; sha256: string }): Promise<void> {
-    let attempt = 0;
-    for (;;) {
-      const r = await this.transfers.transfer({ moveId: i.moveId, idx: i.idx, part, size: info.size, sha256: info.sha256, srcServerId: i.srcServerId, dstServerId: i.dstServerId });
-      if (r.ok) return;
-      if (r.busy) {
-        await this.sleep(this.busyWaitMs);
-        continue;
-      }
-      attempt += 1;
-      if (attempt >= PART_ATTEMPTS) throw new ImageCarryError("transfer_failed", `part ${part + 1} of the image "${i.ref}" did not reach the target server`);
-    }
+    const out = await transferPartResilient(
+      this.transfers,
+      { moveId: i.moveId, idx: i.idx, part, size: info.size, sha256: info.sha256, srcServerId: i.srcServerId, dstServerId: i.dstServerId },
+      { sleep: (ms) => this.sleep(ms), backoffMs: this.retryBackoffMs, backoffMaxMs: this.retryBackoffMaxMs, busyBackoffMs: this.busyWaitMs, busyBackoffMaxMs: Math.max(this.busyWaitMs, 15_000) },
+    );
+    if (out.ok) return;
+    if (out.reason === "agent_offline") throw new ImageCarryError("agent_offline", "a server's agent dropped while the image was being carried");
+    if (out.reason === "stalled") throw new ImageCarryError("transfer_stalled", `part ${part + 1} of the image "${i.ref}" stalled: no data moved between the hub and the servers for two minutes, even after ${out.attempts} tries`);
+    throw new ImageCarryError("transfer_failed", `part ${part + 1} of the image "${i.ref}" did not reach the target server`);
   }
 }
 

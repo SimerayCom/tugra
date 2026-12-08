@@ -4,7 +4,8 @@
  * ROLLED_BACK / FAILED move. Plain functions over a narrow set of dependencies so the sweeper, the purge-source endpoint
  * and ApplicationsService.remove() all share one implementation (and one set of guards).
  */
-import type { AppMove } from "@prisma/client";
+import { Prisma, type AppMove } from "@prisma/client";
+import { parseRemaining } from "@tugra/shared";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { MOVE_TIMEOUTS, buildMoveArchivePurgeScript, buildMoveCleanupScript, isValidDockerName, parseMoveVolResults } from "./app-move-scripts";
 import { asArray, type StoredVolume } from "./move-types";
@@ -135,6 +136,13 @@ export async function retryTargetCleanup(deps: ArchiveDeps, move: AppMove, opts:
       // the user purged them: the flags and their warning are spent
       data.volumes = asArray<StoredVolume>(move.volumes).map((v) => (v && v.rollbackKept ? { ...v, rollbackKept: false } : v));
       data.warnings = asArray<{ code?: string }>(move.warnings).filter((w) => w?.code !== "apply_snapshot_kept");
+    }
+    // the volumes, kept copies and staging this cleanup removed are off the move's list of leftovers; what it cannot remove (a container
+    // still on the target) stays for the owner
+    const stored = (move as { rollbackRemaining?: { cause?: unknown; items?: unknown } | null }).rollbackRemaining;
+    if (stored) {
+      const rest = parseRemaining(stored.items).filter((i) => !["volume", "snapshot", "staging"].includes(i.kind));
+      data.rollbackRemaining = rest.length ? { cause: stored.cause ?? null, items: rest } : Prisma.DbNull;
     }
     await deps.prisma.appMove.update({ where: { id: move.id }, data });
     return "purged";

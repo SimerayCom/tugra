@@ -185,6 +185,8 @@ export class FakeWorld {
   /** transfer results consumed in order; empty = success */
   transferResults: Row[] = [];
   transferCalls = 0;
+  /** every transfer request the runner made, in order */
+  transferLog: Row[] = [];
   /** deploy outcome per call index (key suffix) : "SUCCESS" | "FAILED" | "HANG" */
   deployOutcomes: Record<string, "SUCCESS" | "FAILED" | "HANG"> = {};
   deployDelayMs = 1;
@@ -323,6 +325,7 @@ export class FakeWorld {
     this.transfers = {
       transfer: async (req: Row, onHandle?: (h: { cancel(e: Error): void }) => void) => {
         this.transferCalls++;
+        this.transferLog.push({ ...req });
         onHandle?.({ cancel: () => undefined });
         this.world_transferReq = req;
         const r = this.transferResults.shift();
@@ -337,6 +340,8 @@ export class FakeWorld {
   }
 
   world_transferReq: Row | undefined;
+  /** timing knobs a spec overrides (applied by build()) */
+  timingOverride: Partial<AppMoveRunnerService["timing"]> = {};
 
   okPreflight(): Row {
     const plan = this.move.plan;
@@ -462,7 +467,7 @@ export class FakeWorld {
       this.prisma as never, this.agentWs as never, this.apps as never, this.preflights as never, this.transfers as never,
       this.portAlloc as never, this.dns as never, this.notifications as never, this.audit as never, this.lease as never, this.images as never,
     );
-    this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, userDeployWaitMs: 60 };
+    this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, partRetryBackoffMaxMs: 4, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, agentReconnectWaitMs: 40, agentPollMs: 2, userDeployWaitMs: 60, ...this.timingOverride };
     return this.runner;
   }
 

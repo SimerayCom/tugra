@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { Prisma, type Application, type AppMove, type Server } from "@prisma/client";
-import { APP_MOVE_TERMINAL_PHASES } from "@tugra/shared";
+import { APP_MOVE_TERMINAL_PHASES, parseRemaining, rollbackSteps, type RollbackRemainingItem, type RollbackStep } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -255,9 +255,18 @@ export class AppMovesService {
       canCancel: !terminal && !pastCutover && !m.cancelRequested,
       needsAttention: m.phase === "FAILED" && !m.sourcePurgedAt && !m.targetPurgedAt,
       snapshotKept: hasKeptSnapshots(m),
+      rollback: canWrite ? rollbackView(m.rollbackRemaining) : null,
       plan: canWrite ? ((m.plan as Record<string, unknown>) ?? null) : null,
       acks: canWrite ? ((m.acks as Record<string, boolean>) ?? null) : null,
       logTail: canWrite ? m.logTail : null,
     };
   }
+}
+
+/** The stored leftovers of an unfinished rollback as the view: the items and the owner's steps. */
+function rollbackView(stored: unknown): { cause: string | null; remaining: RollbackRemainingItem[]; steps: RollbackStep[] } | null {
+  const o = stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as { cause?: unknown; items?: unknown }) : null;
+  const remaining = parseRemaining(o?.items);
+  if (!o || remaining.length === 0) return null;
+  return { cause: typeof o.cause === "string" ? o.cause : null, remaining, steps: rollbackSteps(remaining) };
 }

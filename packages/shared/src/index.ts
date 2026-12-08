@@ -11,6 +11,7 @@ export * from "./version";
 // shared by the hub's requireEdition gate and any web edition display.
 export * from "./editions";
 export * from "./app-move";
+export * from "./move-rollback";
 export * from "./coolify-secrets";
 export * from "./coolify-ssh";
 export * from "./coolify-match";

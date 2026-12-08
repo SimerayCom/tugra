@@ -17,6 +17,7 @@ import type { MovePin } from "../applications/move-build";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import {
   MOVE_TIMEOUTS,
+  moveDir,
   buildMoveApplyScript,
   buildMoveCleanupScript,
   buildMovePackScript,
@@ -38,19 +39,20 @@ import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor,
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
+import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
 import { CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverColumn } from "./move-cutover";
 import { repointMoveDomains } from "./move-dns";
 import { purgeMoveSource, targetLeftovers } from "./app-move-archive";
 import { asArray, type MoveWarning, type StoredVolume } from "./move-types";
 import type { MoveAckInput } from "./dto";
+import type { RollbackRemainingItem } from "@tugra/shared";
 
 const HOUR_MS = 3600_000;
 /** Whole-move ceiling: 12 h plus the time to push the data at a pessimistic 5 MiB/s. */
 const BASE_DEADLINE_MS = 12 * HOUR_MS;
 const FLOOR_BYTES_PER_SEC = 5 * 1024 * 1024;
 const LOG_TAIL_MAX = 16 * 1024;
-const PART_ATTEMPTS = 3;
 
 /** A move step failed in a way that must roll the move back. `reason` is the stable code the UI translates. */
 export class MoveAbort extends Error {
@@ -71,11 +73,17 @@ export interface RunnerTiming {
   heartbeatMs: number;
   deployPollMs: number;
   partRetryBackoffMs: number;
+  /** The ceiling of the exponential back-off between attempts of one part. */
+  partRetryBackoffMaxMs: number;
   busyBackoffMs: number;
   busyBackoffMaxMs: number;
   cancelWaitMs: number;
   /** How long the rollback waits for its `move:<id>:rb` deploy (independent of the move's own, possibly spent, deadline). */
   rollbackDeployWaitMs: number;
+  /** How long a step waits for a dropped (or rebooting) agent to come back before it gives up: an idempotent step then continues, any other rolls the move back. */
+  agentReconnectWaitMs: number;
+  /** Poll interval of that wait. */
+  agentPollMs: number;
   /** How long PRECHECK waits for a user deploy that is RUNNING to finish before it gives up (rolls back, source untouched). */
   userDeployWaitMs: number;
 }
@@ -101,7 +109,7 @@ interface MoveRun {
 export class AppMoveRunnerService implements OnModuleDestroy {
   private readonly logger = new Logger(AppMoveRunnerService.name);
   private readonly runs = new Map<string, MoveRun>();
-  timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: 30 * 60_000, userDeployWaitMs: 10 * 60_000 };
+  timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: 30 * 60_000, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000 };
 
   constructor(
     private readonly prisma: PrismaService,
@@ -164,7 +172,10 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       case "PRECHECK":
       case "STOPPING_SOURCE":
       case "TRANSFERRING":
-        // streams are not resumable: roll back (cleanup is idempotent; the source was never modified)
+        // A part stream cannot be picked up where the dead hub left it, and an apply that was under way has an unknown outcome: the move
+        // rolls back (cleanup is idempotent; the source was never modified), always the same way. The snapshot of an archive an apply
+        // may have wiped is the only intact copy of it, so it is kept first.
+        if (move.phase === "TRANSFERRING") await this.keepUnknownApplySnapshots(run, move);
         return this.rollback(run, move.id, "hub_restarted", move.phase);
       case "DEPLOYING":
         return this.resumeDeploying(run, move.id);
@@ -550,6 +561,42 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     return /offline|disconnect|not connected/i.test(e instanceof Error ? e.message : String(e));
   }
 
+  /**
+   * Wait (bounded by `agentReconnectWaitMs`) until every agent in `servers` is connected. `true` = they are, `false` = the wait ran out.
+   * With `phase` set the wait honours a cancel and the move's deadline between polls (a rollback passes none: it must finish).
+   */
+  private async waitForAgents(run: MoveRun, id: string, phase: AppMovePhase | null, servers: string[]): Promise<boolean> {
+    const up = (): boolean => servers.every((s) => this.agentWs.isOnline(s));
+    if (up()) return true;
+    this.note(run, `waiting for a server's agent to reconnect (up to ${Math.round(this.timing.agentReconnectWaitMs / 1000)} s)`);
+    await this.flushLog(run);
+    const until = Date.now() + this.timing.agentReconnectWaitMs;
+    while (!up()) {
+      if (phase) await this.checkpoint(run, id, phase);
+      if (Date.now() >= until) return false;
+      await this.sleep(this.timing.agentPollMs);
+    }
+    this.note(run, "the agent is back");
+    return true;
+  }
+
+  /**
+   * A step that is safe to run twice (a read, a stop, a repack, a part the target overwrites): when an agent drops while it runs, wait for
+   * the agent and run it again, a bounded number of times. When the agent does not come back the original error surfaces and the
+   * caller rolls the move back. Never used for a step that changes the target's data in place (prepare, apply).
+   */
+  private async idempotent<T>(run: MoveRun, id: string, phase: AppMovePhase, servers: string[], step: () => Promise<T>): Promise<T> {
+    for (let drops = 0; ; drops++) {
+      try {
+        return await step();
+      } catch (e) {
+        if (!this.offline(e) || drops >= MAX_AGENT_DROPS) throw e;
+        if (!(await this.waitForAgents(run, id, phase, servers))) throw e;
+        this.note(run, "continuing the step after the agent reconnected");
+      }
+    }
+  }
+
   private async stopSource(run: MoveRun, id: string): Promise<void> {
     await this.checkpoint(run, id, "PRECHECK");
     await this.setPhase(id, "STOPPING_SOURCE");
@@ -560,7 +607,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const stop = async (): Promise<void> => {
       let r: { exitCode: number; output: string };
       try {
-        r = await this.cmd(run, move.sourceServerId, life.stop, "deploy", life.timeoutMs);
+        r = await this.idempotent(run, id, "STOPPING_SOURCE", [move.sourceServerId], () => this.cmd(run, move.sourceServerId, life.stop, "deploy", life.timeoutMs));
       } catch (e) {
         throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_failed", "STOPPING_SOURCE");
       }
@@ -568,7 +615,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     };
     const verify = async (): Promise<boolean> => {
       try {
-        const r = await this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(app.id), "deploy", 60_000);
+        const r = await this.idempotent(run, id, "STOPPING_SOURCE", [move.sourceServerId], () => this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(app.id), "deploy", 60_000));
         return r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
       } catch (e) {
         throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "STOPPING_SOURCE");
@@ -609,7 +656,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       if (vol.state === "PENDING") {
         let r: { exitCode: number; output: string };
         try {
-          r = await this.cmd(run, src, buildMovePackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", MOVE_TIMEOUTS.pack(size));
+          // a pack starts from an empty staging dir: running it again after a dropped agent is safe
+          r = await this.idempotent(run, id, "TRANSFERRING", [src], () => this.cmd(run, src, buildMovePackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", MOVE_TIMEOUTS.pack(size)));
         } catch (e) {
           throw new MoveAbort(this.offline(e) ? "agent_offline" : "pack_failed", "TRANSFERRING");
         }
@@ -624,7 +672,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         await this.checkpoint(run, id, "TRANSFERRING");
         let st: { exitCode: number; output: string };
         try {
-          st = await this.cmd(run, src, buildMovePartStatScript(id, i, p), "backup", MOVE_TIMEOUTS.stat);
+          st = await this.idempotent(run, id, "TRANSFERRING", [src], () => this.cmd(run, src, buildMovePartStatScript(id, i, p), "backup", MOVE_TIMEOUTS.stat));
         } catch (e) {
           throw new MoveAbort(this.offline(e) ? "agent_offline" : "part_stat_failed", "TRANSFERRING");
         }
@@ -671,6 +719,16 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     }
   }
 
+  /** A volume whose parts all arrived but whose apply was not recorded as done: the apply may have wiped the target volume. If that volume held an
+   *  earlier move's archive, its rollback snapshot is the only intact copy: keep it (a fresh volume's snapshot is not worth keeping). */
+  private async keepUnknownApplySnapshots(run: MoveRun, move: AppMove): Promise<void> {
+    const vols = asArray<StoredVolume>(move.volumes);
+    for (let i = 0; i < vols.length; i++) {
+      const v = vols[i];
+      if (v && v.state === "TRANSFERRED" && v.archiveOverwritten && !v.rollbackKept) await this.keepSnapshot(run, move.id, vols, i);
+    }
+  }
+
   /** Flag the apply rollback snapshot of volume `i` as kept (automatic cleanup never removes it) and say so. */
   private async keepSnapshot(run: MoveRun, id: string, vols: StoredVolume[], i: number): Promise<void> {
     vols[i] = { ...vols[i], rollbackKept: true };
@@ -679,31 +737,34 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     this.note(run, `apply rollback snapshot of volume ${vols[i].name} kept for manual recovery`);
   }
 
-  /** One part through the relay: up to 3 attempts; a busy relay seat waits with backoff and does not count. */
+  /**
+   * One part through the relay (see transferPartResilient): exponential back-off, a growing time budget per attempt, more tries for a
+   * stalled or timed-out link than for a corrupted part, a busy seat waits without costing an attempt. The caller has recorded every part
+   * the target confirmed (`partsDone`), so a retry - or a resumed move - only ever repeats THIS part.
+   */
   private async transferPart(run: MoveRun, id: string, idx: number, part: number, info: { size: number; sha256: string }, src: string, dst: string): Promise<void> {
-    let attempt = 0;
-    let busyWait = this.timing.busyBackoffMs;
-    for (;;) {
-      await this.checkpoint(run, id, "TRANSFERRING");
-      const r = await this.transfers.transfer({ moveId: id, idx, part, size: info.size, sha256: info.sha256, srcServerId: src, dstServerId: dst }, (h) => {
-        run.handles.add(h);
-      });
-      run.handles.clear();
-      if (r.ok) return;
-      if (r.busy) {
-        await this.sleep(busyWait);
-        busyWait = Math.min(busyWait * 2, this.timing.busyBackoffMaxMs);
-        continue;
-      }
-      attempt++;
-      this.note(run, `part ${part} of volume ${idx} failed (attempt ${attempt}): ${r.detail}`);
-      if (run.cancelled) throw new MoveAbort("cancelled", "TRANSFERRING");
-      if (attempt >= PART_ATTEMPTS) {
-        const reason: AppMoveFailureReason = r.recvExit === 66 ? "sha_mismatch" : r.recvExit === 65 ? "size_mismatch" : "transfer_failed";
-        throw new MoveAbort(reason, "TRANSFERRING", r.detail);
-      }
-      await this.sleep(this.timing.partRetryBackoffMs * attempt);
-    }
+    const out = await transferPartResilient(
+      this.transfers,
+      { moveId: id, idx, part, size: info.size, sha256: info.sha256, srcServerId: src, dstServerId: dst },
+      {
+        sleep: (ms) => this.sleep(ms),
+        backoffMs: this.timing.partRetryBackoffMs,
+        backoffMaxMs: this.timing.partRetryBackoffMaxMs,
+        busyBackoffMs: this.timing.busyBackoffMs,
+        busyBackoffMaxMs: this.timing.busyBackoffMaxMs,
+        busyMaxWaitMs: 12 * HOUR_MS, // the move's own deadline ends a wait that never frees
+        beforeAttempt: () => this.checkpoint(run, id, "TRANSFERRING"),
+        onHandle: (h) => run.handles.add(h),
+        isCancelled: () => run.cancelled,
+        waitForAgents: () => this.waitForAgents(run, id, "TRANSFERRING", [src, dst]),
+        onFailure: (f) => this.note(run, `part ${part} of volume ${idx} failed (attempt ${f.attempt}${f.stalled ? ", stalled" : ""}): ${f.detail}`),
+      },
+    );
+    run.handles.clear();
+    if (out.ok) return;
+    if (run.cancelled) throw new MoveAbort("cancelled", "TRANSFERRING");
+    const reason: AppMoveFailureReason = out.reason === "agent_offline" ? "agent_offline" : out.reason === "stalled" ? "transfer_stalled" : out.reason === "sha_mismatch" ? "sha_mismatch" : out.reason === "size_mismatch" ? "size_mismatch" : "transfer_failed";
+    throw new MoveAbort(reason, "TRANSFERRING", out.detail);
   }
 
   // ───────────────────────────── cutover ─────────────────────────────
@@ -981,13 +1042,14 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (afterCutover) await this.cancelMoveDeploys(id, move.appId);
 
     // 3. restore the app row (CAS on the target server id)
+    let containerRemoved = true; // nothing ran on the target before the cutover
     if (afterCutover) {
       const restored = await this.restoreApp(id);
-      if (!restored) return this.markFailed(run, id, "internal_error", "the app row could not be restored");
+      if (!restored) return this.markFailed(run, id, "internal_error", "the app row could not be restored", { targetDone: false, containerRemoved: false });
       const failedSyncs = await this.apps.syncAfterMove(move.appId, [move.sourceServerId, move.targetServerId]).catch(() => ["sync"]);
       if (failedSyncs.length) await this.warn(id, "post_cutover_sync_failed", { steps: failedSyncs });
       // remove the target's container (never its volumes: they are cleaned below, label-checked)
-      await this.removeTargetContainer(run, move);
+      containerRemoved = await this.removeTargetContainer(run, move);
     }
 
     // 4. target + source staging cleanup (target leftovers retried by the sweeper when an agent is offline). The
@@ -1000,14 +1062,25 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       if (move.prevStatus === "RUNNING" && stoppedByUs) {
         if (!this.agentWs.isOnline(move.sourceServerId)) throw new MoveDefer();
         const ok = await this.restartSource(run, move, app);
-        if (!ok) return this.markFailed(run, id, "source_restart_failed", "the app could not be restarted on the source");
+        if (!ok) return this.markFailed(run, id, "source_restart_failed", "the app could not be restarted on the source", { targetDone, containerRemoved });
       } else {
         await this.prisma.application.updateMany({ where: { id: app.id, serverId: move.sourceServerId }, data: { status: move.prevStatus as AppStatus } });
       }
     }
 
-    // 6. done
-    await this.prisma.appMove.update({ where: { id }, data: { phase: "ROLLED_BACK", finishedAt: new Date(), ownerId: null, ...(targetDone ? { targetPurgedAt: new Date() } : {}) } });
+    // 6. done. What the rollback could not remove (an agent stayed away, a volume was in use) is written down with the move: the
+    //    sweeper retries the volumes; a container that is still there is for the owner (steps in the report).
+    const left = await this.remainingItems(move, { targetDone, containerRemoved }, false);
+    await this.prisma.appMove.update({
+      where: { id },
+      data: {
+        phase: "ROLLED_BACK",
+        finishedAt: new Date(),
+        ownerId: null,
+        ...(targetDone ? { targetPurgedAt: new Date() } : {}),
+        ...(left.length ? { rollbackRemaining: { cause: move.failureReason ?? reason, items: left } as unknown as Prisma.InputJsonValue } : {}),
+      },
+    });
     await this.afterTerminal(run, id, "ROLLED_BACK");
   }
 
@@ -1051,25 +1124,64 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     );
   }
 
-  private async removeTargetContainer(run: MoveRun, move: AppMove): Promise<void> {
+  /** True when the target no longer has the app's container (or never had one). */
+  private async removeTargetContainer(run: MoveRun, move: AppMove): Promise<boolean> {
     if (!this.agentWs.isOnline(move.targetServerId)) {
       await this.warn(move.id, "source_cleanup_failed", { serverId: move.targetServerId });
-      return;
+      return false;
     }
     try {
       const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
-      if (!app) return;
+      if (!app) return true;
       const life = await this.apps.moveLifecycle(app);
-      await this.cmd(run, move.targetServerId, life.removeContainer, "deploy", life.timeoutMs);
+      const r = await this.cmd(run, move.targetServerId, life.removeContainer, "deploy", life.timeoutMs);
+      if (r.exitCode === 0) return true;
     } catch {
-      await this.warn(move.id, "source_cleanup_failed", { serverId: move.targetServerId });
+      /* reported below */
     }
+    await this.warn(move.id, "source_cleanup_failed", { serverId: move.targetServerId });
+    return false;
+  }
+
+  /**
+   * Everything a rollback that did not finish leaves behind, as fixed kinds and names (never output): the app that was not restarted or
+   * whose record still points at the new server, the container still on the new server, and the volumes, kept copies and staging the
+   * cleanup could not remove. The owner's step-by-step instructions are generated from exactly this list (see rollbackSteps).
+   */
+  private async remainingItems(move: AppMove, st: { targetDone: boolean; containerRemoved: boolean }, appMayBeDown: boolean): Promise<RollbackRemainingItem[]> {
+    const names = new Map<string, string>();
+    for (const sid of new Set([move.sourceServerId, move.targetServerId])) {
+      const srv = await this.prisma.server.findUnique({ where: { id: sid }, select: { name: true } }).catch(() => null);
+      names.set(sid, srv?.name ?? sid);
+    }
+    const src = names.get(move.sourceServerId) ?? move.sourceServerId;
+    const dst = names.get(move.targetServerId) ?? move.targetServerId;
+    const items: RollbackRemainingItem[] = [];
+    const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
+    if (app) {
+      if (app.serverId !== move.sourceServerId) {
+        const where = names.get(app.serverId) ?? app.serverId;
+        items.push({ kind: "app_on_target", server: where, name: app.name });
+      } else if (appMayBeDown && move.prevStatus === "RUNNING") {
+        items.push({ kind: "app_not_restarted", server: src, name: app.source === "COMPOSE" ? `compose project ${composeProject(app)}` : `tugra_${app.id}` });
+      }
+      if (!st.containerRemoved && move.cutoverAt) items.push({ kind: "container", server: dst, name: app.source === "COMPOSE" ? `compose project ${composeProject(app)}` : `tugra_${app.id}` });
+    }
+    if (!st.targetDone) {
+      const lo = targetLeftovers(move);
+      for (const v of lo.removeVolumes) items.push({ kind: "volume", server: dst, name: v });
+      for (const r of lo.removeRollbackFor) items.push({ kind: "snapshot", server: dst, name: `tugra_restore_rb_${r}` });
+      items.push({ kind: "staging", server: dst, name: moveDir(move.id) });
+    }
+    return items;
   }
 
   /** Returns true when the target is provably clean (everything this move left there is gone). Stamps nothing itself. */
   private async cleanupHosts(run: MoveRun, move: AppMove): Promise<boolean> {
     // target: staging + the volumes THIS move created + apply rollback snapshots (label-checked in-script)
     let targetDone = false;
+    // a target that rebooted or dropped is waited for (bounded) so its leftovers are removed now, not left to the sweeper
+    await this.waitForAgents(run, move.id, null, [move.targetServerId]).catch(() => false);
     if (this.agentWs.isOnline(move.targetServerId)) {
       try {
         const lo = targetLeftovers(move);
@@ -1114,10 +1226,22 @@ export class AppMoveRunnerService implements OnModuleDestroy {
 
   /** The rollback itself failed: the app needs a human. The source volumes were never touched. `targetPurgedAt` is
    *  cleared so the needs-attention predicate (FAILED with neither purge stamp) holds; only purge-source lifts it. */
-  private async markFailed(run: MoveRun, id: string, reason: AppMoveFailureReason, detail: string): Promise<void> {
+  private async markFailed(run: MoveRun, id: string, reason: AppMoveFailureReason, detail: string, st: { targetDone: boolean; containerRemoved: boolean } = { targetDone: false, containerRemoved: false }): Promise<void> {
     this.note(run, `rollback failed: ${detail}`);
     const move = await this.load(id);
-    await this.prisma.appMove.update({ where: { id }, data: { phase: "FAILED", failureReason: move.failureReason ?? reason, finishedAt: new Date(), ownerId: null, targetPurgedAt: null } });
+    // the state is rollback_incomplete: what is left, exactly, travels with the move (and the owner's steps are made from it)
+    const left = await this.remainingItems(move, st, true);
+    await this.prisma.appMove.update({
+      where: { id },
+      data: {
+        phase: "FAILED",
+        failureReason: move.failureReason ?? reason,
+        finishedAt: new Date(),
+        ownerId: null,
+        targetPurgedAt: null,
+        rollbackRemaining: { cause: move.failureReason ?? reason, items: left } as unknown as Prisma.InputJsonValue,
+      },
+    });
     await this.prisma.application.updateMany({ where: { id: move.appId }, data: { status: "FAILED" } });
     await this.afterTerminal(run, id, "FAILED");
   }

@@ -2628,6 +2628,8 @@ model AppMove {
   archiveUntil    DateTime?
   sourcePurgedAt  DateTime? // source archive volumes removed (or consumed by a move-back)
   targetPurgedAt  DateTime? // target leftovers of a rolled-back/failed move removed
+  rollbackRemaining Json? // {cause, items[]}: what a rollback that did not finish left behind (kinds + names, never output); cleared when all is gone
+  archiveReminderAt DateTime? // the "safety copy expires soon" notification went out
   createdAt       DateTime      @default(now())
 
   // NOTE: a partial unique index "AppMove_one_active_per_app" ON AppMove(appId) WHERE phase NOT IN
