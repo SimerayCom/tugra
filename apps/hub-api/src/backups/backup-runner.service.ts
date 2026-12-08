@@ -25,7 +25,7 @@ import {
   scrubRunOutput,
 } from "./backup-script";
 import { BackupAlertsService } from "./backup-alerts.service";
-import { parseSize, resolveRunSize } from "./backup-size";
+import { newSizeNonce, parseSize, resolveRunSize } from "./backup-size";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
@@ -295,11 +295,12 @@ export class BackupRunnerService {
     let exitCode: number | null = null;
     let sizeBytes: bigint | null = null;
     let sizeNote: string | null = null;
+    const sizeNonce = newSizeNonce();
     try {
       if (destError) throw new Error(destError);
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBackupScript(this.toSpec(db), filename, dest),
+        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce),
         "backup",
         BACKUP_TIMEOUT_MS,
       );
@@ -312,6 +313,8 @@ export class BackupRunnerService {
           nsId: db.id,
           filename,
           dest,
+          nonce: sizeNonce,
+          cluster: db.engine === "POSTGRES", // only a Postgres logical backup stores more beside its main object
           run: (script) => this.agentWs.sendCommand(db.serverId, script, "backup", 120_000),
         });
         sizeBytes = size.sizeBytes;

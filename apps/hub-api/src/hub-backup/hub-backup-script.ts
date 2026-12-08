@@ -70,8 +70,8 @@ export function hubBackupFilename(ts: string): string {
 }
 
 /** The full hub-backup script: existence-guard prelude → pg_dump → gzip → gpg → sink (S3 mc --quiet pipe or LOCAL file). */
-export function buildHubBackupScript(target: { user: string; db: string; project: string }, filename: string, dest: DestinationSpec): string {
-  return buildDumpUploadScript(hubDumpCommand(target), HUB_NS, filename, dest, hubPgPrelude(target.project));
+export function buildHubBackupScript(target: { user: string; db: string; project: string }, filename: string, dest: DestinationSpec, sizeNonce?: string): string {
+  return buildDumpUploadScript(hubDumpCommand(target), HUB_NS, filename, dest, hubPgPrelude(target.project), { sizeNonce, verifyStored: false });
 }
 
 // ───────────────────────────── restore drill ─────────────────────────────

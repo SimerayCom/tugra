@@ -8,6 +8,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { BackupRunnerService } from "./backup-runner.service";
 import { BackupAlertsService } from "./backup-alerts.service";
 import { PitrClaimsService } from "./pitr-claims.service";
+import { sizeRecordFor } from "./size-fixture";
 
 const db = { id: "db1", name: "shop", teamId: "t1", serverId: "s1", engine: "POSTGRES", version: "16", backupDestinationId: null, credentials: "enc" };
 const spec = { id: "db1", engine: "POSTGRES", image: "postgres:16", port: 5432, hostPort: null, credentials: { username: "tugra", password: "s3cr3tPassw0rd", database: "appdb" } };
@@ -31,8 +32,12 @@ function make(opts: { sendResult?: { output: string; exitCode: number } | Error;
     // pruneBase skips while a PITR replay of this db is RUNNING (it may be streaming a base object)
     restore: { findFirst: jest.fn().mockResolvedValue(opts.replaying ? { id: "r1" } : null) },
   } as unknown as PrismaService;
-  const sr = opts.sendResult ?? { output: "TUGRA_BASE_SEGSIZE 16MB\nwrite-ahead log start point: 0/2000028 on timeline 1\n1048576", exitCode: 0 };
-  const sendCommand = jest.fn(opts.sendImpl ?? ((..._args: unknown[]) => (sr instanceof Error ? Promise.reject(sr) : Promise.resolve(sr))));
+  // by default the agent reports 1 MiB in the record of the nonce the script carries (the hub makes a fresh one per run)
+  const sr = opts.sendResult ?? { output: "TUGRA_BASE_SEGSIZE 16MB\nwrite-ahead log start point: 0/2000028 on timeline 1\n", exitCode: 0 };
+  const sendCommand = jest.fn(
+    opts.sendImpl ??
+      ((...args: unknown[]) => (sr instanceof Error ? Promise.reject(sr) : Promise.resolve(opts.sendResult ? sr : { exitCode: sr.exitCode, output: sr.output + sizeRecordFor(String(args[1]), 1048576) }))),
+  );
   const fireForEvent = jest.fn().mockResolvedValue(undefined);
   const runner = {
     destinationSpecById: jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } }),
@@ -71,17 +76,18 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
     const m = make({
       sendImpl: (...args: unknown[]) => {
         calls.push(String(args[1]));
-        return Promise.resolve(calls.length === 1 ? { output: "TUGRA_BASE_SEGSIZE 16MB\nwrite-ahead log start point: 0/2000028 on timeline 1\nchatter\n…(truncated)", exitCode: 0 } : { output: "\nTUGRA_BACKUP_SIZE=2147483648\n", exitCode: 0 });
+        return Promise.resolve(calls.length === 1 ? { output: "TUGRA_BASE_SEGSIZE 16MB\nwrite-ahead log start point: 0/2000028 on timeline 1\nchatter\n…(truncated)", exitCode: 0 } : { output: sizeRecordFor(String(args[1]), 2147483648), exitCode: 0 });
       },
     });
     await m.svc.runBaseBackup("db1", "u1");
     expect(calls[1]).toContain("/etc/tugra/backups/db1/base/");
+    expect(calls[1]).not.toContain("find "); // a physical base is one object: no sibling prefix is counted
     expect(m.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", sizeBytes: 2147483648n, sizeNote: null, startLsn: "0/2000028" });
     expect(m.fireForEvent).toHaveBeenCalledWith("t1", "backup_success", expect.objectContaining({ sizeBytes: "2147483648" }));
   });
 
   it("a base backup whose size cannot be had says so on its record (no silent empty size)", async () => {
-    const m = make({ sendImpl: (...args: unknown[]) => (String(args[1]).includes("pg_basebackup") ? Promise.resolve({ output: "TUGRA_BASE_SEGSIZE 16MB\nTUGRA_BACKUP_SIZE=unreadable\n", exitCode: 0 }) : Promise.resolve({ output: "", exitCode: 1 })) });
+    const m = make({ sendImpl: (...args: unknown[]) => (String(args[1]).includes("pg_basebackup") ? Promise.resolve({ output: `TUGRA_BASE_SEGSIZE 16MB${sizeRecordFor(String(args[1]), "unreadable")}`, exitCode: 0 }) : Promise.resolve({ output: "", exitCode: 1 })) });
     await m.svc.runBaseBackup("db1", "u1");
     const data = m.update.mock.calls.at(-1)![0].data;
     expect(data).toMatchObject({ status: "SUCCESS", sizeBytes: null, sizeNote: "unreadable" });

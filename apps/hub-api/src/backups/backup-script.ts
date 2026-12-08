@@ -24,6 +24,7 @@ import {
   type DestinationSpec,
   type S3Config,
 } from "./destination";
+import { BOUND_FN, boundedRun } from "./bounded-run";
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
@@ -204,6 +205,8 @@ const gpgDecrypt = (_dest: DestinationSpec): string => GPG_DECRYPT;
  * watcher stops the whole pipe only after `stallSec` seconds without a single byte. A host whose `dd` cannot report progress runs without the
  * watcher (the stage is then a plain `cat`), under the hub's own ceiling.
  */
+export { BOUND_FN, boundedRun, newSizeNonce } from "./bounded-run";
+
 export const XFER_STALL_SEC = 900;
 /** How often the watcher looks at the byte count. */
 const XFER_POLL_SEC = 15;
@@ -249,24 +252,6 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
 }
 
 /**
- * Keeps a stage's stderr out of the run's output: prints at most the first 40 and the last 40 lines of it (a progress meter's `\r` redraws
- * counted as lines of their own, each cut at 300 characters), so what the run says before its size line stays a few KB however long it ran.
- * The head holds what starts a run (pg_basebackup's start point), the tail what ends it (the reason it failed).
- */
-export const BOUND_FN =
-  `__tugra_bound() { [ -s "$1" ] || return 0; tr '\\r' '\\n' < "$1" | awk 'NF' | cut -c1-300 | ` +
-  `awk 'NR<=40{print;next}{r[NR%40]=$0}END{if(NR>80){printf "…(%d lines omitted)\\n",NR-80;for(i=NR-39;i<=NR;i++)print r[i%40]}else for(i=41;i<=NR;i++)print r[i%40]}' >&2; }`;
-
-/** Run `cmd` with its stderr in a file; print the bounded excerpt of it (see {@link BOUND_FN}) and, when `cmd` failed, stop with its exit code. */
-export function boundedStderr(cmd: string): string[] {
-  return [
-    `__e=$(mktemp /tmp/tugra-err.XXXXXX)`,
-    `${cmd} 2>"$__e" || { __rc=$?; __tugra_bound "$__e"; rm -f "$__e"; exit "$__rc"; }`,
-    `__tugra_bound "$__e"; rm -f "$__e"`,
-  ];
-}
-
-/**
  * Shared dump→gzip→(gpg)→sink pipeline, decoupled from the managed-DB shape so the HUB's own Postgres backup
  * can reuse it. `dumpCmd` writes the raw dump to stdout; `nsId` is the storage namespace (the S3 object prefix
  * / local subdir, e.g. a database id or "hub"); `prelude` lines (a readiness/existence check) run first. The
@@ -287,7 +272,11 @@ export function buildDumpUploadScript(
   // does: it keeps the spool copy and re-ships, and the deterministic key means the retry overwrites it).
   // stallSec: run while data moves, stop after this many seconds without a byte (see stallWatchLines); absent keeps the script as it was
   // after: lines that run once the main object is stored, handed the byte-counting stage (null without a watcher)
-  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null) => string[] },
+  // sizeNonce: the run's nonce; the size is then printed as `TUGRA_BACKUP_SIZE.<nonce>=<bytes|unreadable>` (see backup-size.ts)
+  // verifyStored (default on): a stored object whose size cannot be read fails the run, as it always did (the WAL shipper keeps a segment's spool
+  //   copy until this passes); the backups that record their own size and say so when they cannot pass false: a size is never a reason to fail an upload
+  // quiet: print the stage's stderr only when it failed (WAL batches: nothing may crowd out the acknowledgement of each segment)
+  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null) => string[]; sizeNonce?: string; verifyStored?: boolean; quiet?: boolean },
 ): string {
   const lines = ["set -e", "set -o pipefail"];
   if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
@@ -306,29 +295,31 @@ export function buildDumpUploadScript(
     // bash -o pipefail (NOT plain `sh -c`): the inner shell must fail the whole command when the DUMP
     // stage fails — otherwise `mc pipe` still exits 0 after uploading a truncated/empty object and the
     // backup is recorded SUCCESS (silent data loss). The outer script's pipefail does not reach this subshell.
-    lines.push(...boundedStderr(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`));
+    lines.push(...boundedRun(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`, { quiet: opts?.quiet }));
   } else {
     const dir = backupDir(nsId);
     const file = backupPath(nsId, filename);
     lines.push(`mkdir -p ${dir}`);
     if (opts?.atomicLocal) {
-      lines.push(...boundedStderr(`{ ${pipe.join(" | ")} > ${file}.part; }`));
+      lines.push(...boundedRun(`{ ${pipe.join(" | ")} > ${file}.part; }`, { quiet: opts?.quiet }));
       lines.push(`mv ${file}.part ${file}`);
     } else {
-      lines.push(...boundedStderr(`{ ${pipe.join(" | ")} > ${file}; }`));
+      lines.push(...boundedRun(`{ ${pipe.join(" | ")} > ${file}; }`, { quiet: opts?.quiet }));
     }
   }
-  // the size of what was stored, on a line of its own and as the last thing the run says (a cluster backup then adds its total after it)
-  lines.push(...backupSizeLines(nsId, filename, dest, { cluster: false }));
+  // The size of what was stored, in ONE record that is the last thing the run says: the main object's, or — when `after` stores more beside it (the
+  // other databases of a cluster) — the total, printed by `after` once everything is stored.
   if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
+  else lines.push(...backupSizeLines(nsId, filename, dest, { cluster: false, nonce: opts?.sizeNonce }));
+  if (opts?.verifyStored !== false) lines.push(`[ "$__ok" = 1 ] || { echo "TUGRA: the stored object could not be verified" >&2; exit 1; }`);
   return lines.join("\n");
 }
 
-export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec): string {
+export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, sizeNonce?: string): string {
   const prelude = readinessPrelude(db.engine, dbContainerName(db), db.credentials);
   // a Postgres backup takes the whole cluster: every other database and the roles go beside the main object (see pg-cluster.ts)
-  const after = db.engine === "POSTGRES" ? (xfer: string | null) => pgClusterBackupLines(db, db.id, filename, dest, xfer) : undefined;
-  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after });
+  const after = db.engine === "POSTGRES" ? (xfer: string | null) => pgClusterBackupLines(db, db.id, filename, dest, xfer, sizeNonce) : undefined;
+  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after, sizeNonce, verifyStored: false });
 }
 
 export function buildRestoreScript(
@@ -742,7 +733,15 @@ export function scrubRunOutput(output: string, secrets: ReadonlyArray<string | n
   return scrubRestoreOutput(out);
 }
 
-/** Measure a stored backup again (its main object and what is stored beside it): for a run whose own output was too long to carry its size line. */
-export function buildBackupSizeScript(nsId: string, filename: string, dest: DestinationSpec): string {
-  return [...(dest.type === "S3" && dest.s3 ? [MC_INSTALL] : []), ...backupSizeLines(nsId, filename, dest)].join("\n");
+/**
+ * Measure a stored backup again, for a run whose own output could not carry its size. `cluster` counts what is stored beside the main object
+ * (`<file>.d/`) too, and is for a Postgres logical backup only: every other kind stores one object, and a sibling prefix must never add to it.
+ * `localRoot` is where a LOCAL destination keeps its files (volume backups keep theirs elsewhere).
+ */
+export function buildBackupSizeScript(nsId: string, filename: string, dest: DestinationSpec, opts: { cluster: boolean; nonce?: string; localRoot?: string }): string {
+  return [
+    "set -e",
+    ...(dest.type === "S3" && dest.s3 ? [MC_INSTALL] : []),
+    ...backupSizeLines(nsId, filename, dest, { cluster: opts.cluster, nonce: opts.nonce, localRoot: opts.localRoot }),
+  ].join("\n");
 }

@@ -5,6 +5,7 @@ import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
+import { sized } from "../backups/size-fixture";
 
 /** Alerts stub: every failure notifies (no throttle), no recovery. */
 const noAlerts = () =>
@@ -82,7 +83,7 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
   }
 
   it("fires volume_backup_success with the SUMMED, stringified size when every volume succeeds", async () => {
-    const { svc, fireForEvent } = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "1048576" }));
+    const { svc, fireForEvent } = make(jest.fn(sized(1048576)));
     await svc.runBackup("app1", "u1");
     expect(fireForEvent).toHaveBeenCalledWith(
       "t1",
@@ -97,7 +98,7 @@ describe("VolumeBackupRunnerService.runBackup — aggregated notification", () =
     // first volume OK, second exits non-zero → the run is reported as failed
     const send = jest
       .fn()
-      .mockResolvedValueOnce({ exitCode: 0, output: "1048576" })
+      .mockImplementationOnce(sized(1048576))
       .mockResolvedValueOnce({ exitCode: 1, output: "boom" });
     const { svc, fireForEvent } = make(send);
     await svc.runBackup("app1", "u1");
@@ -140,11 +141,21 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
     return { svc, update, fireForEvent, alerts };
   }
 
+  it("SUCCESS volume whose output was cut: measured again (in the volume backups' folder), and when that fails the row says why", async () => {
+    const cut = { exitCode: 0, output: "noise\n…(truncated)" };
+    const send = jest.fn().mockResolvedValueOnce(cut).mockImplementationOnce(sized(4096)).mockResolvedValueOnce(cut).mockResolvedValueOnce({ exitCode: 1, output: "" });
+    const { svc, update } = makeCapture(send);
+    await svc.runBackup("app1", "u1");
+    expect(update.mock.calls[0][0].data).toMatchObject({ status: "SUCCESS", sizeBytes: 4096n, sizeNote: null });
+    expect(String(send.mock.calls[1][1])).toContain("/etc/tugra/volume-backups/app1/data/");
+    expect(update.mock.calls[1][0].data).toMatchObject({ status: "SUCCESS", sizeBytes: null, sizeNote: "output_cut" });
+  });
+
   it("FAILED volume: persists scrubbed errorTail + exitCode + durationMs; SUCCESS volume persists durationMs only", async () => {
     const { svc, update } = makeCapture(
       jest
         .fn()
-        .mockResolvedValueOnce({ exitCode: 0, output: "512" })
+        .mockImplementationOnce(sized(512))
         .mockResolvedValueOnce({ exitCode: 2, output: "tar: write error\nmc: <ERROR> postgres://AKIA1234:sekretkey99@s3/b" }),
     );
     await svc.runBackup("app1", "u1");
@@ -177,7 +188,7 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
     expect(alerts.shouldNotifyFailure).toHaveBeenCalledWith("volume", "app1");
     expect(bad.fireForEvent).not.toHaveBeenCalled();
     expect(alerts.recover).not.toHaveBeenCalled();
-    const ok = makeCapture(jest.fn().mockResolvedValue({ exitCode: 0, output: "1" }));
+    const ok = makeCapture(jest.fn(sized(1)));
     await ok.svc.runBackup("app1", "u1");
     expect(ok.alerts.recover).toHaveBeenCalledWith("volume", "app1", "t1", expect.objectContaining({ appName: "blog" }));
   });
@@ -186,7 +197,7 @@ describe("VolumeBackupRunnerService — persisted run outcome + throttle", () =>
 describe("VolumeBackupRunnerService.runBackup — app move", () => {
   const app = { id: "app1", name: "blog", teamId: "t1", serverId: "s1", volumes: [{ name: "data" }], volumeBackupDestinationId: null, volumeBackupRetention: 7 };
   function make(move: unknown) {
-    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "1" });
+    const sendCommand = jest.fn(sized(1));
     const prisma = { application: { findUnique: jest.fn().mockResolvedValue(app) }, appMove: { findFirst: jest.fn().mockResolvedValue(move) }, volumeBackup: { create: jest.fn(), update: jest.fn(), findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]), delete: jest.fn() } } as unknown as PrismaService;
     const svc = new VolumeBackupRunnerService(prisma, { log: jest.fn() } as unknown as AuditService, {} as unknown as CryptoService, { sendCommand } as unknown as AgentWsServer, { fireForEvent: jest.fn() } as unknown as NotificationsService, noAlerts());
     return { svc, sendCommand, prisma };

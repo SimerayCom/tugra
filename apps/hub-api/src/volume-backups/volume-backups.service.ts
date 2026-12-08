@@ -25,6 +25,7 @@ export const VolumeBackupViewSchema = z.object({
   status: z.string(),
   filename: z.string(),
   sizeBytes: z.string().nullable(),
+  sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(), // which destination stored it (null = local disk)
   destinationType: z.string().nullable(), // "S3" | "LOCAL" | null — only an S3 one can export a migration URL
   hostServerId: z.string().nullable(), // LOCAL backups: the server whose disk holds the file; null = the app's current server
@@ -426,6 +427,7 @@ export class VolumeBackupsService {
       status: b.status,
       filename: b.filename,
       sizeBytes: b.sizeBytes != null ? b.sizeBytes.toString() : null,
+      sizeNote: b.sizeNote,
       destinationId: b.destinationId,
       destinationType,
       hostServerId: b.hostServerId ?? null,

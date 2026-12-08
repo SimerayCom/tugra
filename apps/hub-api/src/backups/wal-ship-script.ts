@@ -90,8 +90,8 @@ export function buildWalListScript(dbId: string): string {
  * FIRST failure echo `TUGRA_WAL_FAIL <name>` and stop (so the destination always holds a contiguous prefix of
  * the chain and the failed segment is retried next tick). The spool file is deleted ONLY after the upload
  * pipeline exited 0 — un-shipped WAL is never dropped. `names` must already be allow-list-validated by the
- * caller. Each upload's own stdout (size line) is discarded; its stderr flows through so a failure's cause is
- * captured for the alert.
+ * caller. Each upload's own stdout (size line) is discarded; a failed upload's stderr (bounded) flows through so its
+ * cause is captured for the alert, and a shipped one's is dropped (see `quiet`).
  */
 export function buildWalShipScript(dbId: string, names: string[], dest: DestinationSpec): string {
   const spoolDir = walHostDir(dbId);
@@ -99,6 +99,9 @@ export function buildWalShipScript(dbId: string, names: string[], dest: Destinat
     const spoolPath = `${spoolDir}/${name}`;
     const upload = buildDumpUploadScript(`cat ${shq(spoolPath)}`, walNs(dbId), walObjectName(name, dest), dest, null, {
       atomicLocal: true,
+      // A segment that shipped says nothing; only the one that failed (the batch stops at it) prints its bounded stderr. A batch's output is then its
+      // acknowledgements plus at most one excerpt — the agent keeps 64 KB, and a later TUGRA_WAL_OK it cut off would count shipped segments as backlog.
+      quiet: true,
     });
     return [
       // Re-check at ship time that the entry is still a plain regular file, not a symlink swapped in since the

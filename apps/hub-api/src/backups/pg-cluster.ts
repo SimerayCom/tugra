@@ -17,6 +17,7 @@ import type { DbSpec } from "../databases/database-script";
 import { dbContainerName } from "../databases/database-script";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport } from "./gpg-key";
 import { mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
+import { boundedRun } from "./bounded-run";
 
 /** The line a script prints for the size of what it stored (see backup-size.ts). */
 export const SIZE_MARKER = "TUGRA_BACKUP_SIZE";
@@ -51,7 +52,7 @@ const NAME_GUARD = `case "$__d" in ''|*[!A-Za-z0-9_.-]*) echo "TUGRA: a database
  * Lines that dump every other database and the globals beside `filename`, then print `TUGRA_BACKUP_SIZE <bytes>`: the main object and
  * everything beside it. `xfer` is the byte-counting stage of the main dump (see backup-script.ts), reused so a stall anywhere stops the run.
  */
-export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string, dest: DestinationSpec, xfer: string | null): string[] {
+export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string, dest: DestinationSpec, xfer: string | null, sizeNonce?: string): string[] {
   const user = shq(db.credentials.username);
   const enc = dest.encryption.enabled ? ` | ${GPG_ENC}` : "";
   const stage = xfer ? ` | ${xfer}` : "";
@@ -60,6 +61,8 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
   const lines: string[] = [];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
+  // Each sidecar runs through the bounded collector and says nothing unless it failed: a cluster of many databases must not fill the run's output
+  // with the chatter of the ones that worked, ahead of the size record.
   if (dest.type === "S3" && dest.s3) {
     const env = mcHostEnv(dest.s3);
     const dir = mcTarget(dest.s3, nsId, clusterDir(filename));
@@ -67,10 +70,9 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       `for __d in $(${otherDbsQuery(db)}); do`,
       `  ${NAME_GUARD}`,
       `  export __d`,
-      `  ${env} bash -o pipefail -c ${shq(`${dump} | mc --quiet pipe ${dir}/"$__d"${dumpSuffix(dest)}`)}`,
+      ...boundedRun(`${env} bash -o pipefail -c ${shq(`${dump} | mc --quiet pipe ${dir}/"$__d"${dumpSuffix(dest)}`)}`, { quiet: true }),
       `done`,
-      `${env} bash -o pipefail -c ${shq(`${globals} | mc --quiet pipe ${dir}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`)}`,
-      ...backupSizeLines(nsId, filename, dest),
+      ...boundedRun(`${env} bash -o pipefail -c ${shq(`${globals} | mc --quiet pipe ${dir}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`)}`, { quiet: true }),
     );
   } else {
     const main = `/etc/tugra/backups/${nsId}/${filename}`;
@@ -79,12 +81,13 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       `mkdir -p ${shq(dir)}`,
       `for __d in $(${otherDbsQuery(db)}); do`,
       `  ${NAME_GUARD}`,
-      `  ${dump} > ${shq(dir)}/"$__d"${dumpSuffix(dest)}`,
+      ...boundedRun(`{ ${dump} > ${shq(dir)}/"$__d"${dumpSuffix(dest)}; }`, { quiet: true }),
       `done`,
-      `${globals} > ${shq(dir)}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`,
-      ...backupSizeLines(nsId, filename, dest),
+      ...boundedRun(`{ ${globals} > ${shq(dir)}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}; }`, { quiet: true }),
     );
   }
+  // ONE size record, after everything is stored: the main object and all of the sidecars
+  lines.push(...backupSizeLines(nsId, filename, dest, { cluster: true, nonce: sizeNonce }));
   return lines;
 }
 
@@ -168,30 +171,50 @@ export function mysqlCompareLines(source: DbSpec, copy: DbSpec): string[] {
   ].filter(() => main.length > 0);
 }
 
+/** The prefix of the line a run's size is printed on: with a nonce `TUGRA_BACKUP_SIZE.<nonce>=`, which no tool's output can produce by accident. */
+export function sizeRecordPrefix(nonce?: string): string {
+  if (nonce !== undefined && !/^[0-9a-f]{8,64}$/.test(nonce)) throw new Error("invalid size nonce");
+  return nonce ? `${SIZE_MARKER}.${nonce}` : SIZE_MARKER;
+}
+
+/** The default root of a LOCAL destination's backups. */
+export const LOCAL_BACKUP_ROOT = "/etc/tugra/backups";
+
 /**
- * Lines that print the size of what a backup stored, on a line of their own: `TUGRA_BACKUP_SIZE=<bytes>`, or `TUGRA_BACKUP_SIZE=unreadable`
- * when the object cannot be measured (never a silent 0). By default the main object and everything stored beside it (`<file>.d/`, none for
- * most engines); `cluster: false` counts the main object alone. Read-only, and it never fails the run: a missing folder counts as nothing,
- * an unreadable main object is reported as such.
+ * Lines that print the size of what a backup stored as ONE record on a line of its own: `TUGRA_BACKUP_SIZE.<nonce>=<bytes>`, or `…=unreadable` when it
+ * cannot be measured (never a silent 0 and never a partial total). By default the main object and everything stored beside it (`<file>.d/`);
+ * `cluster: false` counts the main object alone. Read-only, and it NEVER fails the run: every read is guarded, a listing that fails (even after
+ * returning some entries) makes the whole record `unreadable`, and the sum is done in the shell's own integer arithmetic (a multi-GiB total
+ * through awk's `print s+0` came out as `1.5e+10` on mawk, which bash arithmetic rejects). The lines leave `__ok` (1 when the record is a size) and
+ * `__main` behind, for a caller that still wants to verify the stored object.
  */
-export function backupSizeLines(nsId: string, filename: string, dest: DestinationSpec, opts: { cluster?: boolean } = {}): string[] {
+export function backupSizeLines(nsId: string, filename: string, dest: DestinationSpec, opts: { cluster?: boolean; nonce?: string; localRoot?: string } = {}): string[] {
   const cluster = opts.cluster !== false;
-  const report = `if [ -n "$__main" ]; then printf '\\n${SIZE_MARKER}=%s\\n' "$(( __main + \${__rest:-0} ))"; else printf '\\n${SIZE_MARKER}=unreadable\\n'; fi`;
+  const prefix = sizeRecordPrefix(opts.nonce);
+  const lines: string[] = ["__ok=1; __rest=0"];
+  const sum = (list: string): string[] => [
+    `for __n in $(printf '%s\\n' "$${list}" | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' || true); do`,
+    `  if [ "\${#__n}" -le 15 ]; then __rest=$((__rest + 10#$__n)); else __ok=0; fi`,
+    `done`,
+  ];
   if (dest.type === "S3" && dest.s3) {
     const env = mcHostEnv(dest.s3);
-    const dir = mcTarget(dest.s3, nsId, clusterDir(filename));
-    return [
-      `__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+' || true)`,
-      cluster
-        ? `__rest=$(${env} mc ls --json --recursive ${dir}/ 2>/dev/null | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' | awk '{s+=$1} END {print s+0}' || true)`
-        : `__rest=0`,
-      report,
-    ];
+    lines.push(`__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+' || true)`);
+    if (cluster) {
+      lines.push(`__lst=$(${env} mc ls --json --recursive ${mcTarget(dest.s3, nsId, clusterDir(filename))}/ 2>/dev/null) || __ok=0`, ...sum("__lst"));
+    }
+  } else {
+    const main = `${opts.localRoot ?? LOCAL_BACKUP_ROOT}/${nsId}/${filename}`;
+    lines.push(`__main=$(stat -c %s ${shq(main)} 2>/dev/null || { wc -c < ${shq(main)}; } 2>/dev/null | tr -d ' ' || true)`);
+    if (cluster) {
+      lines.push(`__lst=$(find ${shq(`${main}.d`)} -type f -printf '%s\\n' 2>/dev/null) || __ok=0`, ...sum("__lst"));
+    }
   }
-  const main = `/etc/tugra/backups/${nsId}/${filename}`;
-  return [
-    `__main=$(stat -c %s ${shq(main)} 2>/dev/null || { wc -c < ${shq(main)}; } 2>/dev/null | tr -d ' ' || true)`,
-    cluster ? `__rest=$(find ${shq(`${main}.d`)} -type f -printf '%s\\n' 2>/dev/null | awk '{s+=$1} END {print s+0}' || true)` : `__rest=0`,
-    report,
-  ];
+  lines.push(
+    `case "$__main" in ''|*[!0-9]*) __ok=0;; esac`,
+    `if [ "\${#__main}" -gt 15 ]; then __ok=0; fi`,
+    `if [ "$__ok" = 1 ]; then __sz=$((10#$__main + __rest)); else __sz=unreadable; fi`,
+    `printf '\\n${prefix}=%s\\n' "$__sz"`,
+  );
+  return lines;
 }

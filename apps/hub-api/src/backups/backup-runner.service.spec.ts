@@ -8,6 +8,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
 import { DatabasesService } from "../databases/databases.service";
+import { sized } from "./size-fixture";
 
 /** Alerts stub: every failure notifies (no throttle), no recovery. */
 const noAlerts = () =>
@@ -92,7 +93,7 @@ describe("BackupRunnerService backup-failure notification", () => {
   });
 
   it("fires backup_success (with a STRINGIFIED size) when the dump succeeds", async () => {
-    const { svc, fireForEvent } = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "1048576" }));
+    const { svc, fireForEvent } = make(jest.fn(sized(1048576)));
     await svc.runBackup("db1", "u1");
     expect(fireForEvent).toHaveBeenCalledWith(
       "t1",
@@ -124,7 +125,7 @@ describe("BackupRunnerService backup-failure notification", () => {
       prisma,
       { log: jest.fn() } as unknown as AuditService,
       { decrypt: () => JSON.stringify({ username: "u", password: "p", database: "d" }) } as unknown as CryptoService,
-      { sendCommand: jest.fn().mockResolvedValue({ exitCode: 0, output: "123" }) } as unknown as AgentWsServer,
+      { sendCommand: jest.fn(sized(123)) } as unknown as AgentWsServer,
       { fireForEvent } as unknown as NotificationsService,
       noAlerts(),
       noDbs(),
@@ -205,12 +206,14 @@ describe("BackupRunnerService — persisted run outcome", () => {
   });
 
   it("SUCCESS whose output was cut: measures the stored backup again and records that size", async () => {
-    const send = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "noise\n…(truncated)" }).mockResolvedValueOnce({ exitCode: 0, output: "\nTUGRA_BACKUP_SIZE=2147483648\n" });
+    // the first look came back cut (with a record in it that must NOT be trusted); the second, from its own script, answers to ITS nonce
+    const send = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "noise\nTUGRA_BACKUP_SIZE=5\n…(truncated)" }).mockImplementationOnce(sized(2147483648));
     const { svc, update } = makeCapture(send);
     await svc.runBackup("db1", "u1");
     const data = update.mock.calls[0][0].data;
     expect(data).toMatchObject({ status: "SUCCESS", sizeBytes: 2147483648n, sizeNote: null });
     expect(send).toHaveBeenCalledTimes(2);
+    expect(String(send.mock.calls[1][1])).toContain("find "); // a Postgres logical backup counts its sidecars
   });
 
   it("SUCCESS whose size cannot be read at all: the row says why instead of staying silently empty", async () => {
@@ -221,7 +224,7 @@ describe("BackupRunnerService — persisted run outcome", () => {
   });
 
   it("SUCCESS: persists durationMs + exitCode 0 and NO errorTail", async () => {
-    const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 0, output: "2048" }));
+    const { svc, update } = makeCapture(jest.fn(sized(2048)));
     await svc.runBackup("db1", "u1");
     const data = update.mock.calls[0][0].data;
     expect(data.status).toBe("SUCCESS");
@@ -241,7 +244,7 @@ describe("BackupRunnerService — persisted run outcome", () => {
   });
 
   it("a SUCCESS asks the alerts service for a recovery notice (and never on a failure)", async () => {
-    const ok = makeCapture(jest.fn().mockResolvedValue({ exitCode: 0, output: "1" }));
+    const ok = makeCapture(jest.fn(sized(1)));
     await ok.svc.runBackup("db1", "u1");
     expect(ok.alerts.recover).toHaveBeenCalledWith("database", "db1", "t1", expect.objectContaining({ dbName: "shop" }));
     const bad = makeCapture(jest.fn().mockResolvedValue({ exitCode: 1, output: "x" }));

@@ -5,7 +5,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
-import { BackupRunnerService, parseSize } from "../backups/backup-runner.service";
+import { BackupRunnerService } from "../backups/backup-runner.service";
+import { newSizeNonce, resolveRunSize } from "../backups/backup-size";
 import { backupPath, buildDeleteBackupScript, scrubRestoreOutput } from "../backups/backup-script";
 import { objectKey, type DestinationSpec } from "../backups/destination";
 import { GIB, planRetention } from "../backups/retention";
@@ -91,10 +92,23 @@ export class HubBackupRunnerService {
     let errorText = "";
     let sizeBytes: bigint | null = null;
     try {
-      const r = await this.agentWs.sendCommand(local.id, buildHubBackupScript(target, filename, dest), "backup", HUB_BACKUP_TIMEOUT_MS);
+      const sizeNonce = newSizeNonce();
+      const r = await this.agentWs.sendCommand(local.id, buildHubBackupScript(target, filename, dest, sizeNonce), "backup", HUB_BACKUP_TIMEOUT_MS);
       succeeded = r.exitCode === 0;
       if (!succeeded) errorText = r.output;
-      sizeBytes = succeeded ? parseSize(r.output) : null;
+      // the run's own size record, else the stored object measured again (a long run's output may have lost its record)
+      if (succeeded) {
+        const size = await resolveRunSize(r.output, {
+          nsId: HUB_NS,
+          filename,
+          dest,
+          nonce: sizeNonce,
+          cluster: false,
+          run: (script) => this.agentWs.sendCommand(local.id, script, "backup", 120_000),
+        });
+        sizeBytes = size.sizeBytes;
+        if (size.sizeNote) this.logger.warn(`hub backup ${row.id}: size not recorded (${size.sizeNote})`);
+      }
       await this.prisma.hubBackup.update({
         where: { id: row.id },
         data: { status: succeeded ? "SUCCESS" : "FAILED", sizeBytes, errorTail: succeeded ? null : gpgMissingTail(r.output, r.exitCode, true, [passphrase]) ?? scrubRestoreOutput(r.output), completedAt: new Date() },

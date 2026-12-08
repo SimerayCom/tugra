@@ -1525,6 +1525,8 @@ model VolumeBackup {
   destinationId String?
   objectKey     String?
   sizeBytes     BigInt?
+  // Why sizeBytes is empty on a SUCCESS row: output_cut | unreadable | not_reported (never an empty size without a word)
+  sizeNote      String?
   createdBy     String
   createdAt     DateTime     @default(now())
   completedAt   DateTime?

@@ -6,7 +6,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { type DbEngine } from "../databases/database-script";
 import { BackupRunnerService } from "./backup-runner.service";
-import { resolveRunSize } from "./backup-size";
+import { newSizeNonce, resolveRunSize } from "./backup-size";
 import { BackupAlertsService } from "./backup-alerts.service";
 import { baseBackupFilename, baseNs, buildBaseBackupScript, parseBaseMeta, SUPPORTED_WAL_SEGMENT_SIZE } from "./base-backup-script";
 import { backupPath, buildDeleteBackupScript, scrubRunOutput } from "./backup-script";
@@ -147,11 +147,12 @@ export class BaseBackupRunnerService {
     let exitCode: number | null = null;
     let sizeBytes: bigint | null = null;
     let sizeNote: string | null = null;
+    const sizeNonce = newSizeNonce();
     let meta: { startLsn: string | null; timeline: number | null; walSegmentSize: string | null } = { startLsn: null, timeline: null, walSegmentSize: null };
     try {
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBaseBackupScript(this.runner.toSpec(db), filename, dest, ts),
+        buildBaseBackupScript(this.runner.toSpec(db), filename, dest, ts, sizeNonce),
         "backup",
         BASE_BACKUP_TIMEOUT_MS,
       );
@@ -174,6 +175,8 @@ export class BaseBackupRunnerService {
           nsId: ns,
           filename,
           dest,
+          nonce: sizeNonce,
+          cluster: false, // a physical base is one object
           run: (script) => this.agentWs.sendCommand(db.serverId, script, "backup", 120_000),
         });
         sizeBytes = size.sizeBytes;

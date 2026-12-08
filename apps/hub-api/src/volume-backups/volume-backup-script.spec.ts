@@ -26,16 +26,14 @@ describe("volume-backup-script — encryption, suffix-driven restore, atomic loc
     expect(s).toContain(`export TUGRA_GPG_KEY='k'\\''ey'`);
   });
 
-  it("unencrypted LOCAL / S3 backup scripts stay byte-identical (no preflight, direct write)", () => {
-    expect(buildVolumeBackupScript("a1", "data", "v", "t.tar.gz", LOCAL)).toBe(
-      [
-        "set -e",
-        "set -o pipefail",
-        "mkdir -p /etc/tugra/volume-backups/a1/data",
-        `docker run --rm -v 'v':/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - . | gzip > /etc/tugra/volume-backups/a1/data/t.tar.gz`,
-        "stat -c %s /etc/tugra/volume-backups/a1/data/t.tar.gz",
-      ].join("\n"),
-    );
+  it("unencrypted LOCAL / S3 backup scripts have no preflight and write straight to the destination; the stage's stderr goes through the bounded collector and the size is one record, last", () => {
+    const local = buildVolumeBackupScript("a1", "data", "v", "t.tar.gz", LOCAL, "0123456789abcdef");
+    const lines = local.split("\n");
+    expect(lines.slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
+    expect(lines).toContain("mkdir -p /etc/tugra/volume-backups/a1/data");
+    expect(local).toContain(`{ docker run --rm -v 'v':/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - . | gzip > /etc/tugra/volume-backups/a1/data/t.tar.gz; } 2>&1 1>&4 4>&-`);
+    expect(local).not.toContain(".part");
+    expect(lines[lines.length - 1]).toBe("printf '\\nTUGRA_BACKUP_SIZE.0123456789abcdef=%s\\n' \"$__sz\"");
     expect(buildVolumeBackupScript("a1", "data", "v", "t.tar.gz", S3)).not.toContain("TUGRA_GPG_MISSING");
   });
 
@@ -45,7 +43,7 @@ describe("volume-backup-script — encryption, suffix-driven restore, atomic loc
     expect(s).toContain(`> ${f}.part`);
     expect(s).toContain(`mv ${f}.part ${f}`);
     expect(s.indexOf(`> ${f}.part`)).toBeLessThan(s.indexOf("mv "));
-    expect(s).toContain(`stat -c %s ${f}`);
+    expect(s).toContain(`stat -c %s '${f}'`);
   });
 
   it("an encrypted LOCAL write reaps its own .part on failure and sweeps stale ones; the unencrypted script has neither", () => {
@@ -81,7 +79,7 @@ describe("volume-backup-script", () => {
     expect(s).toContain(`docker run --rm -v 'tugra_appv_a1_data':/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`);
     expect(s).toContain("| gzip");
     expect(s).toContain("> /etc/tugra/volume-backups/a1/data/20260101.tar.gz");
-    expect(s).toContain("stat -c %s /etc/tugra/volume-backups/a1/data/20260101.tar.gz");
+    expect(s).toContain("stat -c %s '/etc/tugra/volume-backups/a1/data/20260101.tar.gz'");
     expect(s).not.toContain("gpg");
   });
 

@@ -7,6 +7,7 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { LOCAL_DEST } from "../backups/destination";
 import { ConfigService } from "@nestjs/config";
+import { sized } from "../backups/size-fixture";
 
 const LOCAL = { id: "s-local", teamId: "t1", isLocal: true, capabilities: ["backup"] };
 
@@ -38,10 +39,19 @@ function make(sendCommand: jest.Mock, over: { local?: unknown; cfg?: unknown } =
 
 describe("HubBackupRunnerService.runBackup", () => {
   it("records SUCCESS + fires backup_success (stringified size) on exit 0", async () => {
-    const { svc, fireForEvent, hubBackup } = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "1048576" }));
+    const { svc, fireForEvent, hubBackup } = make(jest.fn(sized(1048576)));
     await svc.runBackup("u1");
     expect(hubBackup.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", sizeBytes: 1048576n }) }));
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_success", expect.objectContaining({ dbId: "hub", sizeBytes: "1048576" }));
+  });
+
+  it("a run whose output was cut is measured again from the stored object, and never trusts a record the cut output holds", async () => {
+    const send = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "noise\nTUGRA_BACKUP_SIZE=5\n…(truncated)" }).mockImplementationOnce(sized(2147483648));
+    const { svc, hubBackup } = make(send);
+    await svc.runBackup("u1");
+    expect(hubBackup.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", sizeBytes: 2147483648n }) }));
+    expect(String(send.mock.calls[1][1])).toContain("tugra-hub-"); // measured by the stored name
+    expect(String(send.mock.calls[1][1])).not.toContain("find "); // one object, no sidecars
   });
 
   it("records FAILED (scrubbed) + fires backup_failed on a non-zero exit", async () => {
@@ -76,7 +86,7 @@ describe("HubBackupRunnerService.runBackup", () => {
   });
 
   it("writes a second copy to the optional third-copy destination, as its own row, without failing the primary", async () => {
-    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "10" });
+    const sendCommand = jest.fn(sized(10));
     const { svc, hubBackup } = make(sendCommand, { cfg: { id: "singleton", retention: 7, destinationId: "d1", extraDestinationId: "d2" } });
     await svc.runBackup("u1");
     expect(sendCommand).toHaveBeenCalledTimes(2);
@@ -85,13 +95,13 @@ describe("HubBackupRunnerService.runBackup", () => {
   });
 
   it("a failing third copy never fails the primary run", async () => {
-    const sendCommand = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "10" }).mockRejectedValueOnce(new Error("nope"));
+    const sendCommand = jest.fn(sized(10)).mockRejectedValueOnce(new Error("nope"));
     const { svc } = make(sendCommand, { cfg: { id: "singleton", retention: 7, destinationId: null, extraDestinationId: "d2" } });
     await expect(svc.runBackup("u1")).resolves.toBeDefined();
   });
 
   it("does not write the same destination twice", async () => {
-    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "10" });
+    const sendCommand = jest.fn(sized(10));
     const { svc } = make(sendCommand, { cfg: { id: "singleton", retention: 7, destinationId: "d1", extraDestinationId: "d1" } });
     await svc.runBackup("u1");
     expect(sendCommand).toHaveBeenCalledTimes(1);

@@ -9,6 +9,7 @@ import { appVolumeName, type AppVolume } from "../deploy/deploy-script";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "../backups/destination";
 import { resolveDestinationSpec } from "../backups/destination-resolver";
 import { gpgMissingTail, scrubRunOutput } from "../backups/backup-script";
+import { newSizeNonce, resolveRunSize, type ResolvedSize } from "../backups/backup-size";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention, type RetentionRow } from "../backups/retention";
 import { SHARED_POOL, isCarvedOut, policyAlertId, poolBudgetGb, poolKeyOf } from "./policy";
 import { BackupAlertsService } from "../backups/backup-alerts.service";
@@ -16,6 +17,7 @@ import { AppMoveInProgressException, findActiveMove } from "../common/app-move-g
 import {
   buildVolumeBackupScript,
   buildVolumeDeleteScript,
+  VOL_BACKUP_DIR,
   volumeBackupFilename,
   volumeBackupPath,
 } from "./volume-backup-script";
@@ -115,16 +117,29 @@ export class VolumeBackupRunnerService {
         },
       });
       const startedAt = Date.now();
+      const sizeNonce = newSizeNonce();
       try {
         if (destError) throw new Error(destError);
         const r = await this.agentWs.sendCommand(
           app.serverId,
-          buildVolumeBackupScript(app.id, v.name, appVolumeName(app, v.name), filename, dest),
+          buildVolumeBackupScript(app.id, v.name, appVolumeName(app, v.name), filename, dest, sizeNonce),
           "backup",
           BACKUP_TIMEOUT_MS,
         );
         const ok = r.exitCode === 0;
-        const sz = ok ? parseSize(r.output) : null;
+        // the run's own size record, else the stored object measured again; a size that cannot be had says why on the row
+        const size: ResolvedSize = ok
+          ? await resolveRunSize(r.output, {
+              nsId: `${app.id}/${v.name}`,
+              filename,
+              dest,
+              nonce: sizeNonce,
+              cluster: false,
+              localRoot: VOL_BACKUP_DIR,
+              run: (script) => this.agentWs.sendCommand(app.serverId, script, "backup", 120_000),
+            })
+          : { sizeBytes: null, sizeNote: null };
+        const sz = size.sizeBytes;
         if (ok) {
           if (sz != null) totalSize += sz;
         } else {
@@ -137,6 +152,7 @@ export class VolumeBackupRunnerService {
           data: {
             status: ok ? "SUCCESS" : "FAILED",
             sizeBytes: sz,
+            sizeNote: size.sizeNote,
             exitCode: r.exitCode,
             errorTail: ok ? null : gpgMissingTail(r.output, r.exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(r.output, secrets),
             durationMs: completedAt.getTime() - startedAt,
@@ -237,12 +253,4 @@ export class VolumeBackupRunnerService {
       }
     }
   }
-}
-
-function parseSize(output: string): bigint | null {
-  const text = output.trim();
-  const m = text.match(/"size"\s*:\s*(\d+)/);
-  if (m) return BigInt(m[1]);
-  const last = text.split(/\s+/).filter(Boolean).pop();
-  return last && /^\d+$/.test(last) ? BigInt(last) : null;
 }
