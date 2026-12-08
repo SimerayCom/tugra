@@ -172,25 +172,48 @@ func TestScriptFileIsRemoved(t *testing.T) {
 	}
 }
 
-// A host where the private script file cannot be created fails CLOSED: the command does not run, and its text is never handed to the shell
-// as an argument (where every user of the host could read it in /proc/<pid>/cmdline).
-func TestNoPrivateScriptFileFailsClosed(t *testing.T) {
+// A host where the private script file cannot be created: a command the hub marked SENSITIVE fails CLOSED (it does not run, its text is
+// never handed to the shell as an argument); any other command keeps the old fallback and still runs.
+func TestSensitiveCommandFailsClosedWithoutPrivateScriptFile(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "ran")
 	t.Setenv("TMPDIR", filepath.Join(dir, "does-not-exist")) // os.CreateTemp cannot create the file here
 	var chunks []string
 	script := "touch " + marker + "; echo tugra-secret-marker-9c1d"
-	r := RunStreaming(context.Background(), script, 10*time.Second, func(c string) { chunks = append(chunks, c) })
+	r := RunStreamingEnvSensitive(context.Background(), script, 10*time.Second, nil, true, func(c string) { chunks = append(chunks, c) })
 	if r.ExitCode == 0 {
 		t.Fatalf("exit 0: the command ran (%q)", r.Output)
 	}
 	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("the command ran although its private script file could not be created")
+		t.Fatal("the sensitive command ran although its private script file could not be created")
 	}
 	if strings.Contains(r.Output, "tugra-secret-marker-9c1d") || strings.Contains(strings.Join(chunks, ""), "tugra-secret-marker-9c1d") {
 		t.Fatalf("the script text leaked into the result: %q", r.Output)
 	}
 	if !strings.Contains(r.Output, "private script file") {
 		t.Fatalf("the failure does not say why: %q", r.Output)
+	}
+}
+
+// The cleanup that frees a full disk is not sensitive: with no room for a temp file it must still run.
+func TestNonSensitiveCommandStillRunsWithoutPrivateScriptFile(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	t.Setenv("TMPDIR", filepath.Join(dir, "does-not-exist"))
+	for name, run := range map[string]func(string) Result{
+		"Run":             func(c string) Result { return Run(context.Background(), c, 10*time.Second) },
+		"RunStreamingEnv": func(c string) Result { return RunStreamingEnv(context.Background(), c, 10*time.Second, nil, nil) },
+		"Sensitive(false)": func(c string) Result {
+			return RunStreamingEnvSensitive(context.Background(), c, 10*time.Second, nil, false, nil)
+		},
+	} {
+		_ = os.Remove(marker)
+		r := run("touch " + marker + "; echo freed")
+		if r.ExitCode != 0 || strings.TrimSpace(r.Output) != "freed" {
+			t.Fatalf("%s: exit %d output %q", name, r.ExitCode, r.Output)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("%s: the command did not run: %v", name, err)
+		}
 	}
 }

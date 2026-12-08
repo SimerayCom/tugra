@@ -89,6 +89,10 @@ type Auth struct {
 // AGENT_FEATURE_CMD_JOURNAL in packages/shared.
 const FeatureCmdJournal = "cmd_journal_v1"
 
+// FeatureCmdSensitive: this agent understands the signed `sensitive` flag on a command (CanonicalCommandSensitive) and, for such a command,
+// fails closed when it cannot create its private script file. Mirrors AGENT_FEATURE_CMD_SENSITIVE in packages/shared.
+const FeatureCmdSensitive = "cmd_sensitive_v1"
+
 // FeatureLogDrainsV2: this agent accepts the signed, `logs`-capability-gated "log_drains_v2" frame (per-app
 // scope, container match, per-transport options, egress policy) and reports "drain_status". Mirrors
 // AGENT_FEATURE_LOG_DRAINS_V2 in packages/shared. The three transport flags tell the hub which NET drain types
@@ -137,7 +141,7 @@ const (
 var CoolifyRunCapabilities = []string{CapCoolifySecrets, CapCoolifySSH, CapCoolifyTakeover, CapCoolifyCleanup}
 
 // Features is the list this agent advertises in enroll/auth.
-var Features = []string{FeatureCmdJournal, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
+var Features = []string{FeatureCmdJournal, FeatureCmdSensitive, FeatureLogDrainsV2, FeatureDrainSyslog, FeatureDrainGelf, FeatureDrainFluentd, FeatureLogStore, FeatureFs2, FeatureHubOriginEnv, FeatureHubEndpoints, FeatureCoolifySecrets, FeatureCoolifySSH, FeatureCoolifyEnvRow}
 
 // HubEndpointState: Agent -> Hub. Sent right after every successful handshake and as the reply to a "hub_endpoints"
 // frame. It tells the hub which list revision the agent holds and which endpoint this very session is on, so the hub
@@ -373,6 +377,9 @@ type ServerMsg struct {
 	// Durable (type "command"): journal this command (see FeatureCmdJournal). NOT part of CanonicalCommand — the
 	// signed fields are unchanged; it only toggles bookkeeping around the same command (LogStart.Service precedent).
 	Durable bool `json:"durable,omitempty"`
+	// Sensitive (type "command"): the script carries secrets. SIGNED: the hub signs CanonicalCommandSensitive for such a frame (the flag is
+	// inside the signed bytes), so it cannot be stripped or added without the signature failing. Absent = not sensitive (older hub).
+	Sensitive bool `json:"sensitive,omitempty"`
 	// Terminal session fields (term_start / term_input / term_resize / term_close)
 	SessionID string `json:"sessionId"`
 	Target    string `json:"target"`
@@ -585,6 +592,20 @@ func CanonicalHubProof(challenge, hubNonce string) string {
 // CanonicalCommand mirrors @tugra/shared canonicalCommand (byte-identical input).
 func CanonicalCommand(reqID, command string, timeoutMs int, capability string) string {
 	return "cmd\n" + reqID + "\n" + command + "\n" + strconv.Itoa(timeoutMs) + "\n" + capability
+}
+
+// CanonicalCommandSensitive mirrors @tugra/shared canonicalCommandSensitive: the signed bytes of a command marked sensitive (its own prefix).
+func CanonicalCommandSensitive(reqID, command string, timeoutMs int, capability string) string {
+	return "cmds\n" + reqID + "\n" + command + "\n" + strconv.Itoa(timeoutMs) + "\n" + capability
+}
+
+// CanonicalCommandFor is the canonical form a command frame must verify against: the sensitive form when the frame says sensitive, else the
+// plain one. A frame can only verify as what the hub signed it as.
+func CanonicalCommandFor(m ServerMsg) string {
+	if m.Sensitive {
+		return CanonicalCommandSensitive(m.ReqID, m.Command, m.TimeoutMs, m.Capability)
+	}
+	return CanonicalCommand(m.ReqID, m.Command, m.TimeoutMs, m.Capability)
 }
 
 // CanonicalCommandCancel mirrors @tugra/shared canonicalCommandCancel — signs just the reqId of the

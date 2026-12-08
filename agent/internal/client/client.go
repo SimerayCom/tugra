@@ -327,7 +327,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			}
 			switch m.Type {
 			case "command":
-				if !protocol.VerifySig(hubPub, protocol.CanonicalCommand(m.ReqID, m.Command, m.TimeoutMs, m.Capability), m.Sig) {
+				if !protocol.VerifySig(hubPub, protocol.CanonicalCommandFor(m), m.Sig) {
 					fmt.Fprintln(os.Stderr, "rejected command: invalid or missing hub signature")
 					continue
 				}
@@ -350,7 +350,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						continue
 					}
 				}
-				go func(reqID, command, capability string, timeoutMs int, durable bool) {
+				go func(reqID, command, capability string, timeoutMs int, durable, sensitive bool) {
 					to := commandTimeout
 					if timeoutMs > 0 {
 						to = time.Duration(timeoutMs) * time.Millisecond
@@ -368,7 +368,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						reg.Untrack(reqID)
 						cancel()
 					}()
-					r := exec.RunStreamingEnv(cmdCtx, command, to, commandEnvFor(cfg, capability), func(chunk string) {
+					r := exec.RunStreamingEnvSensitive(cmdCtx, command, to, commandEnvFor(cfg, capability), sensitive, func(chunk string) {
 						if durable {
 							reg.Chunk(reqID, chunk)
 						}
@@ -396,7 +396,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						ExitCode: r.ExitCode,
 						Output:   r.Output,
 					})
-				}(m.ReqID, m.Command, m.Capability, m.TimeoutMs, m.Durable)
+				}(m.ReqID, m.Command, m.Capability, m.TimeoutMs, m.Durable, m.Sensitive)
 			case "command_cancel":
 				// Kill a running command's process group. Verified by the hub signature over the reqId; the
 				// command was already capability-gated when it started, so cancelling needs no extra grant.

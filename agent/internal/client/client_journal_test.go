@@ -124,6 +124,19 @@ func (h *fakeHub) command(hc *hubConn, reqID, cmd string, timeoutMs int, durable
 	hc.send(m)
 }
 
+// commandSigned sends a command frame with an explicit flag and an explicitly chosen signed form, so a test can send a tampered one.
+func (h *fakeHub) commandSigned(hc *hubConn, reqID, cmd string, flag, signSensitive bool) {
+	c := protocol.CanonicalCommand(reqID, cmd, 5000, "deploy")
+	if signSensitive {
+		c = protocol.CanonicalCommandSensitive(reqID, cmd, 5000, "deploy")
+	}
+	m := map[string]any{"type": "command", "reqId": reqID, "command": cmd, "timeoutMs": 5000, "capability": "deploy", "sig": h.sign(c)}
+	if flag {
+		m["sensitive"] = true
+	}
+	hc.send(m)
+}
+
 func (h *fakeHub) status(hc *hubConn, reqID string) {
 	hc.send(map[string]any{"type": "command_status", "reqId": reqID, "sig": h.sign(protocol.CanonicalCommandStatus(reqID))})
 }
@@ -413,5 +426,71 @@ func TestAgentShutdownMidCommandJournalsNoVerdict(t *testing.T) {
 	// next agent start: the entry reloads as interrupted → the hub settles it honestly, never as CANCELLED
 	if _, d := journal.New(dir).Status("r6"); d != journal.Interrupted {
 		t.Fatalf("after restart the entry must be interrupted, got %v", d)
+	}
+}
+
+func TestAgentAdvertisesSensitiveFeature(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(t.TempDir()))
+	defer stop()
+	h.nextConn()
+	fs := <-h.feats
+	for _, f := range fs {
+		if f == protocol.FeatureCmdSensitive {
+			return
+		}
+	}
+	t.Fatalf("auth must advertise %s, got %v", protocol.FeatureCmdSensitive, fs)
+}
+
+// The flag is covered by the signature: a command signed as sensitive runs only as sensitive, a stripped or a forged flag is rejected (no run, no
+// reply), and a frame from an older hub (no flag, the plain signature) is a normal, non-sensitive command.
+func TestSensitiveFlagIsCoveredBySignature(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(t.TempDir()))
+	defer stop()
+	hc := h.nextConn()
+	dir := t.TempDir()
+	ran := func(name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+	cmd := func(name string) string { return "touch " + filepath.Join(dir, name) + " && echo ok" }
+
+	h.commandSigned(hc, "ok1", cmd("ok1"), true, true) // signed as sensitive, flagged: runs
+	if res := hc.waitFor(t, "command_result", "ok1", 0, 5*time.Second); res["exitCode"].(float64) != 0 {
+		t.Fatalf("a properly signed sensitive command must run: %v", res)
+	}
+	h.commandSigned(hc, "old1", cmd("old1"), false, false) // an older hub: no flag, plain signature: runs as before
+	if res := hc.waitFor(t, "command_result", "old1", 0, 5*time.Second); res["exitCode"].(float64) != 0 {
+		t.Fatalf("a command from an older hub must run: %v", res)
+	}
+	h.commandSigned(hc, "strip1", cmd("strip1"), false, true) // signed as sensitive, flag stripped in transit
+	h.commandSigned(hc, "forge1", cmd("forge1"), true, false) // plain signature, flag added in transit
+	time.Sleep(300 * time.Millisecond)
+	if hc.count("command_result", "strip1") != 0 || hc.count("command_result", "forge1") != 0 || ran("strip1") || ran("forge1") {
+		t.Fatal("a command whose sensitive flag was stripped or forged must be rejected")
+	}
+}
+
+// End to end: a sensitive command does not run where the agent cannot create its private script file, and a non-sensitive one (the disk cleanup) does.
+func TestSensitiveCommandDoesNotRunWithoutPrivateScriptFile(t *testing.T) {
+	h := newFakeHub(t)
+	stop := startAgent(t, h, journal.New(t.TempDir()))
+	defer stop()
+	hc := h.nextConn()
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
+	h.commandSigned(hc, "s1", "touch "+filepath.Join(dir, "sens")+"; echo tugra-secret-4e2b", true, true)
+	res := hc.waitFor(t, "command_result", "s1", 0, 5*time.Second)
+	if res["exitCode"].(float64) == 0 || strings.Contains(res["output"].(string), "tugra-secret-4e2b") {
+		t.Fatalf("a sensitive command must fail closed without leaking its text: %v", res)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sens")); err == nil {
+		t.Fatal("the sensitive command ran")
+	}
+	h.commandSigned(hc, "c1", "touch "+filepath.Join(dir, "cleanup")+"; echo freed", false, false)
+	if res := hc.waitFor(t, "command_result", "c1", 0, 5*time.Second); res["exitCode"].(float64) != 0 {
+		t.Fatalf("the cleanup command must still run: %v", res)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cleanup")); err != nil {
+		t.Fatal("the non-sensitive command did not run")
 	}
 }

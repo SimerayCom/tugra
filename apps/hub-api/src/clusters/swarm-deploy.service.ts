@@ -307,6 +307,7 @@ export class SwarmDeployService {
     return this.agentWs.sendCommand(managerId, script, "swarm", timeoutMs, onChunk, undefined, {
       reqId: durable.reqId,
       durable: true,
+      sensitive: true, // the swarm deploy script carries the service's environment and registry credentials
       beforeSend: (reqId) => durable.beforeDispatch(reqId, timeoutMs),
     });
   }

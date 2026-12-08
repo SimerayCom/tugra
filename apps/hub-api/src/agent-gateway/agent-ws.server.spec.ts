@@ -1,5 +1,5 @@
 import { ForbiddenException, HttpException, ServiceUnavailableException } from "@nestjs/common";
-import { canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh } from "@tugra/shared";
+import { canonicalCommand, canonicalCommandSensitive, canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { AgentWsServer, CoolifySecretsRemoteException } from "./agent-ws.server";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
@@ -917,6 +917,48 @@ describe("AgentWsServer durable commands + adoption (cmd_journal_v1)", () => {
     await (server as any).onMessage(sock, JSON.stringify({ type: "auth", protocol: 2, serverId: "s2", signature: "x", features: ["cmd_journal_v1", 42, "x".repeat(100)] }));
     expect(server.agentSupports("s2", "cmd_journal_v1")).toBe(true);
     expect((server as any).state.get(sock).features.size).toBe(1);
+  });
+
+  describe("the sensitive flag (cmd_sensitive_v1)", () => {
+    const signedWith = () => (hubSign.sign as jest.Mock).mock.calls.at(-1)![0] as string;
+    it("a sensitive command to an agent that supports it carries the flag AND is signed in the sensitive form (the flag is inside the signature)", async () => {
+      const { server, lastSent } = harness2(["cmd_journal_v1", "cmd_sensitive_v1"]);
+      server.sendCommand("s1", "deploy.sh", "deploy", 5000, undefined, undefined, { reqId: "r1", sensitive: true }).catch(() => undefined);
+      await flush();
+      const frame = lastSent();
+      expect(frame).toMatchObject({ type: "command", reqId: "r1", sensitive: true, sig: "SIG" });
+      expect(signedWith()).toBe(canonicalCommandSensitive("r1", "deploy.sh", 5000, "deploy"));
+      expect(signedWith()).not.toBe(canonicalCommand("r1", "deploy.sh", 5000, "deploy"));
+    });
+
+    it("a command that is not sensitive is signed exactly as before and carries no flag", async () => {
+      const { server, lastSent } = harness2(["cmd_journal_v1", "cmd_sensitive_v1"]);
+      server.sendCommand("s1", "docker image prune -f", "cleanup", 5000, undefined, undefined, { reqId: "r2" }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+      expect(signedWith()).toBe(canonicalCommand("r2", "docker image prune -f", 5000, "cleanup"));
+    });
+
+    it("an agent that does not advertise cmd_sensitive_v1 gets the plain frame and the plain signature (it could not verify the other), even for a sensitive command", async () => {
+      const { server, lastSent } = harness2(["cmd_journal_v1"]);
+      server.sendCommand("s1", "deploy.sh", "deploy", 5000, undefined, undefined, { reqId: "r3", sensitive: true }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+      expect(signedWith()).toBe(canonicalCommand("r3", "deploy.sh", 5000, "deploy"));
+    });
+
+    it("left unsaid, it is decided from the script: a git askpass is sensitive, a cleanup is not; an explicit false wins", async () => {
+      const { server, lastSent } = harness2(["cmd_sensitive_v1"]);
+      server.sendCommand("s1", 'GIT_ASKPASS="$sd/askpass" git ls-remote x', "deploy", 5000, undefined, undefined, { reqId: "r4" }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).toMatchObject({ sensitive: true });
+      server.sendCommand("s1", "rm -rf /etc/tugra/builds/x", "cleanup", 5000, undefined, undefined, { reqId: "r5" }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+      server.sendCommand("s1", 'GIT_ASKPASS="$sd/askpass" git ls-remote x', "deploy", 5000, undefined, undefined, { reqId: "r6", sensitive: false }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+    });
   });
 
   it("sendCommand opts: caller reqId + durable flag on the wire, beforeSend awaited BEFORE the frame, a throw there sends nothing", async () => {

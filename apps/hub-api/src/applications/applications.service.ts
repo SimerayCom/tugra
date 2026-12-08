@@ -1442,7 +1442,7 @@ export class ApplicationsService {
     spec.buildSecrets = this.appBuildSecrets(app);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
-    const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app));
+    const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app), undefined, undefined, { sensitive: true });
     if (res.exitCode !== 0) {
       await this.audit.log({ actor: userId, action: "app.prebuild_failed", target: app.id, meta: { exitCode: res.exitCode } });
       throw new ServiceUnavailableException(`the early build failed (exit ${res.exitCode})`);
@@ -1596,7 +1596,7 @@ export class ApplicationsService {
     const spec = this.toSpec(app);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     const nonce = randomBytes(16).toString("hex");
-    const r = await this.agentWs.sendCommand(host, gitRemoteHeadScript(spec, nonce), "deploy", 30_000);
+    const r = await this.agentWs.sendCommand(host, gitRemoteHeadScript(spec, nonce), "deploy", 30_000, undefined, undefined, { sensitive: true });
     return r.exitCode === 0 ? parseRemoteHead(r.output, nonce) : null;
   }
 
@@ -2349,7 +2349,7 @@ export class ApplicationsService {
     const carryVersion = `carry-${dep.id}`;
     const log = (line: string) => this.deployLogs.push(app.id, `TUGRA: ${line}\n`);
     log("building on the build server; the image is carried to this server afterwards");
-    const br = await this.agentWs.sendCommand(buildServerId, buildBuildOnlyScript(spec, carryVersion, noCache), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk));
+    const br = await this.agentWs.sendCommand(buildServerId, buildBuildOnlyScript(spec, carryVersion, noCache), "deploy", this.deployTimeoutMs(app), (chunk) => this.deployLogs.push(app.id, chunk), undefined, { sensitive: true });
     if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed on the build server");
     const commit = app.source === "GIT" ? parseCommit(br.output) : null;
     let ref: string | null = null;
@@ -2840,6 +2840,8 @@ export class ApplicationsService {
           "deploy",
           this.deployTimeoutMs(app),
           (chunk) => this.deployLogs.push(app.id, chunk),
+          undefined,
+          { sensitive: true },
         );
         buildLog = br.output;
         // Surface the real build error in the persisted record, not just a generic message.
@@ -2924,6 +2926,7 @@ export class ApplicationsService {
         : await this.agentWs.sendCommand(app.serverId, command, "deploy", mainTimeoutMs, onChunk, onStart, {
               reqId: `dep-${dep.id}`,
               durable: true,
+              sensitive: true, // the deploy script carries the app's environment, registry and git credentials
               beforeSend: async (reqId) => {
                 // rolling only consults the DB on exit 3 in the live path; the plan needs the answer up front.
                 const hadPrev = recreate
