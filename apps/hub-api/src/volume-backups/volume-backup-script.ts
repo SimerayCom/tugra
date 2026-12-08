@@ -125,8 +125,13 @@ export type WipeExtractInput =
       hold?: boolean;
     };
 
-/** The file that marks a held snapshot as complete (written last, never restored back into a volume). */
+/**
+ * A HELD snapshot keeps the copy of the volume under `data/` and its completion marker beside it at the snapshot's root, OUTSIDE the copied
+ * data: the marker is written last and can never be copied back into a volume (so nothing has to be removed afterwards, and no removal can
+ * mask a failed copy).
+ */
 export const SNAPSHOT_COMPLETE_MARKER = ".tugra_snapshot_complete";
+export const SNAPSHOT_DATA_DIR = "files";
 
 export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlags: string, input: WipeExtractInput = { kind: "tmp" }): string[] {
   const img = BACKUP_HELPER_IMAGE;
@@ -150,7 +155,9 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
   const vol = shq(dockerVolume);
   const rbq = shq(rb);
   const hold = input.kind === "stream" && input.hold === true;
-  const restoreCmd = `cd /data && find . -mindepth 1 -delete; cp -a /src/. /data/${hold ? `; rm -f /data/${SNAPSHOT_COMPLETE_MARKER}` : ""}`;
+  // Held: EVERY step must succeed (`&&`) - a copy that fails (the volume ran out of space) must be an error, not be followed by a "successful"
+  // clean-up; the snapshot is only ever removed after this command exited 0.
+  const restoreCmd = hold ? `cd /data && find . -mindepth 1 -delete && cp -a /src/${SNAPSHOT_DATA_DIR}/. /data/` : `cd /data && find . -mindepth 1 -delete; cp -a /src/. /data/`;
   // Exit-code contract the hub reads (robust to the agent's output cap — the hub keys off the code, not an
   // end-of-output marker): 0 = success; 72 = aborted BEFORE the wipe (live data intact); 71 = extract
   // failed, rolled back from the snapshot (live data intact); 70 = extract AND rollback failed, snapshot
@@ -175,7 +182,7 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
           `fi`,
           `if ! docker volume inspect ${rbq} >/dev/null 2>&1; then`,
           `  docker volume create --label tugra.restore-rb=${shq(restoreId)} ${rbq} >/dev/null || { echo "snapshot volume create failed" >&2; exit 72; }`,
-          `  docker run --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'cp -a /src/. /dst/ && : > /dst/${SNAPSHOT_COMPLETE_MARKER}' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
+          `  docker run --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'mkdir -p /dst/${SNAPSHOT_DATA_DIR} && cp -a /src/. /dst/${SNAPSHOT_DATA_DIR}/ && : > /dst/${SNAPSHOT_COMPLETE_MARKER}' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
           `fi`,
         ]
       : [

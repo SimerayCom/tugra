@@ -110,7 +110,7 @@ export class ProjectMoveVolumeCarryService {
 
   async carry(i: CarryInput): Promise<void> {
     // built first: a move id that is not a plain id throws here, before anything is sent anywhere
-    const cleanup = buildMoveCleanupScript(i.moveId);
+    const cleanup = buildMoveCleanupScript(i.moveId, { honorApplyLock: true });
     const state = { applySent: false, applied: false };
     try {
       await this.run(i, state);
@@ -160,7 +160,7 @@ export class ProjectMoveVolumeCarryService {
       throw new VolumeCarryError(ProjectMoveVolumeCarryService.offline(e) ? "agent_offline" : "apply_unknown");
     }
     if (applied.exitCode === 73) throw new VolumeCarryError("apply_busy");
-    if (applied.exitCode !== 0) throw new VolumeCarryError(applied.exitCode === 68 ? "entry_mismatch" : applied.exitCode === 70 ? "apply_unknown" : "apply_failed");
+    if (applied.exitCode !== 0) throw new VolumeCarryError(applied.exitCode === 68 ? "entry_mismatch" : applied.exitCode === 72 || applied.exitCode === 71 ? "apply_failed" : "apply_unknown"); // only 72 (before the wipe) and 71 (put back) are known-clean
     if (parseMoveApplyOk(applied.output) !== pk.entries) throw new VolumeCarryError("entry_mismatch");
     state.applied = true;
     // verified: the caller records it, and only THEN is the previous content let go

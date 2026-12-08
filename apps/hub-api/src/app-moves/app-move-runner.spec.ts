@@ -41,7 +41,7 @@ describe("AppMoveRunnerService — forward path", () => {
     expect(w.move.phase).toBe("COMPLETED");
     // command order: prepare on the target; stop + verify on the source; pack/stat/(relay)/drop per part; apply on the target; deploy; cleanup
     const order = kinds(w);
-    expect(order.slice(0, 4)).toEqual(["prepare@s2", "stop@s1", "verify@s1", "pack@s1"]);
+    expect(order.slice(0, 6)).toEqual(["prepare@s2", "stop@s1", "verify@s1", "fence-read@s1", "fence@s1", "pack@s1"]); // the write fence is in place before the first byte is packed
     expect(order.filter((k) => k === "stat@s1")).toHaveLength(3);
     expect(order.filter((k) => k === "drop@s1")).toHaveLength(3);
     expect(w.transferCalls).toBe(3);
@@ -151,7 +151,7 @@ describe("AppMoveRunnerService — STOPPED / FAILED / NEW origins", () => {
     const w = new FakeWorld({ status: "STOPPED" });
     w.running.s1 = true; // the row says STOPPED but a container still runs
     await go(w);
-    expect(kinds(w).slice(0, 5)).toEqual(["prepare@s2", "verify@s1", "stop@s1", "verify@s1", "pack@s1"]);
+    expect(kinds(w).slice(0, 7)).toEqual(["prepare@s2", "verify@s1", "stop@s1", "verify@s1", "fence-read@s1", "fence@s1", "pack@s1"]);
     expect(w.move.phase).toBe("COMPLETED");
   });
 

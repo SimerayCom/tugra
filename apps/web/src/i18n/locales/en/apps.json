@@ -1381,6 +1381,7 @@
   "moveRollbackStep_db_copy": "Remove the database copy {name} on {server} (its page, Remove) once the original database runs again.",
   "moveRollbackStep_db_source": "Start the original database {name} on {server} again (its page, Start) and give it back its name.",
   "moveWarn_prior_archive_kept": "The new server held an older, stopped copy of this app's data (from an earlier move). It was replaced by this move, and the older copy ({snapshot}) is kept until its own removal date. Use Remove old copy now if you are sure you do not need it.",
+  "moveWarn_restart_policy_not_restored": "The app runs on the original server again, but its containers ({containers}) could not get their automatic-restart setting back, so they will not start by themselves after a server restart. Run docker update --restart unless-stopped on them, or redeploy the app.",
   "moveErr_preflight_changed": "The situation changed after the move was planned. Run the checks again.",
   "moveErr_cancelled": "The move was cancelled.",
   "moveErr_agent_offline": "A server's agent went offline during the move.",

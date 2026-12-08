@@ -138,6 +138,9 @@ export function kindOf(script: string): string {
   if (script.includes("TUGRA_STAGED_OK")) return "prebuild-staged";
   if (script.includes("TUGRA_PREBUILD")) return "prebuild";
   if (script.startsWith("docker rmi")) return "prebuild-rm";
+  if (script.includes("TUGRA_VX_FENCE_READ_DONE")) return "fence-read";
+  if (script.includes("TUGRA_VX_FENCE_RESTORED")) return "fence-restore";
+  if (script.includes("TUGRA_VX_FENCE_DONE")) return "fence";
   if (script.includes("TUGRA_VX_CREATED")) return "prepare";
   if (script.includes("TUGRA_VX_PACKED")) return "pack";
   if (script.includes("TUGRA_VX_PART ") && script.includes("stat -c")) return script.includes("head -c") ? "linkfile" : "stat";
@@ -442,6 +445,9 @@ export class FakeWorld {
       case "prebuild": return { exitCode: 0, output: `TUGRA_COMMIT=${/TUGRA_PREBUILD (\S+)/.exec(script)?.[1] ?? ""}\nTUGRA_COMMIT_MSG_B64=\n` };
       case "prebuild-rm": return { exitCode: 0, output: "" };
       case "prebuild-staged": return { exitCode: 0, output: "" }; // no project move built this commit before
+      case "fence-read": return { exitCode: 0, output: `TUGRA_VX_FENCE tugra_${APP_ID} unless-stopped\nTUGRA_VX_FENCE_READ_DONE\n` };
+      case "fence": return { exitCode: 0, output: "TUGRA_VX_FENCE_DONE\n" };
+      case "fence-restore": return { exitCode: 0, output: "TUGRA_VX_FENCE_RESTORED\n" };
       case "pack": return { exitCode: 0, output: "TUGRA_VX_PACKED parts=3 entries=5\n" };
       case "stat": return { exitCode: 0, output: `TUGRA_VX_PART 1024 ${"a".repeat(64)}\n` };
       case "apply": return { exitCode: 0, output: "TUGRA_RESTORE_OK\nTUGRA_VX_APPLY_OK entries=5\n" };

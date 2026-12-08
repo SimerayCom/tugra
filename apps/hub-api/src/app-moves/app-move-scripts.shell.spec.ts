@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,8 +66,9 @@ case "$cmd" in
       out+=("$a")
     done
     flat="\${out[*]}"
+    if [ -n "$FAIL_COUNT" ] && [[ "$flat" == *"wc -l"* ]]; then exit 1; fi
     if [ -n "$FAIL_EXTRACT" ] && [[ "$flat" == *"tar -xf -"* ]]; then cat >/dev/null; exit 1; fi
-    if [ -n "$FAIL_RESTORE" ] && [[ "$flat" == *"-delete; cp -a"* ]]; then exit 1; fi
+    if [ -n "$FAIL_RESTORE" ] && [[ "$flat" == *"-delete"* && "$flat" == *"cp -a"* ]]; then exit 1; fi
     exec "\${out[@]}" ;;
 esac
 exit 1
@@ -90,10 +91,26 @@ const STAT = `#!/bin/bash
 # only the GNU forms the scripts use
 case "$2" in %s) wc -c < "$3" | tr -d ' ' ;; %d) echo 7 ;; *) exit 1 ;; esac
 `;
+// flock(1) on an inherited fd, via the kernel's own flock(2) (python's fcntl): the lock belongs to the open file description, so - exactly as
+// with util-linux - it outlives this helper and is held for as long as the calling shell (and any command it started) keeps the fd open
+const FLOCK = `#!/bin/bash
+[ "$1" = "-n" ] || exit 2
+exec python3 -c "import fcntl,sys
+try: fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError: sys.exit(1)" "$2"
+`;
+// cp that fails when asked to (the volume runs out of space while a snapshot is put back), but never for the snapshot being made
+const CP = `#!/bin/bash
+if [ -n "$FAIL_CP" ]; then last="\${@: -1}"; case "$last" in *tugra_restore_rb_*) ;; *) echo "cp: error writing: No space left on device" >&2; exit 1 ;; esac; fi
+for c in /bin/cp /usr/bin/cp; do [ -x "$c" ] && exec "$c" "$@"; done
+`;
 // GNU sha256sum where it exists (Linux CI), else the macOS shasum with the same output format
 const SHA = `#!/bin/bash
-for c in /usr/bin/sha256sum /usr/local/bin/sha256sum /opt/homebrew/bin/sha256sum; do [ -x "$c" ] && exec "$c" "$@"; done
-exec shasum -a 256 "$@"
+real() { for c in /usr/bin/sha256sum /usr/local/bin/sha256sum /opt/homebrew/bin/sha256sum; do [ -x "$c" ] && { "$c" "$@"; return; }; done; shasum -a 256 "$@"; }
+out=$(real "$@"); rc=$?
+# a LATE publisher: once the named part has been hashed, another attempt replaces that canonical name with a new file
+if [ -n "$SWAP_CANON" ]; then case "\${@: -1}" in */p.00001) printf 'late publisher bytes' > "$SWAP_CANON.late" && mv "$SWAP_CANON.late" "$SWAP_CANON" ;; esac; fi
+echo "$out"; exit $rc
 `;
 
 describe("move scripts executed in a simulated two-host lab", () => {
@@ -103,7 +120,7 @@ describe("move scripts executed in a simulated two-host lab", () => {
     root = mkdtempSync(join(tmpdir(), "tugra-lab-"));
     bin = join(root, "bin");
     mkdirSync(bin);
-    for (const [n, body] of [["docker", DOCKER], ["curl", CURL], ["stat", STAT], ["sha256sum", SHA]] as const) {
+    for (const [n, body] of [["docker", DOCKER], ["curl", CURL], ["stat", STAT], ["sha256sum", SHA], ["flock", FLOCK], ["cp", CP]] as const) {
       writeFileSync(join(bin, n), body);
       chmodSync(join(bin, n), 0o755);
     }
@@ -388,7 +405,7 @@ describe("move scripts executed in a simulated two-host lab", () => {
       expect(r.code).toBe(0);
       expect(r.out).toContain(`TUGRA_VX_SNAPSHOT_HELD ${RB}`);
       expect(existsSync(join(l.dst.vols, RB))).toBe(true);
-      expect(readFileSync(join(l.dst.vols, RB, "precious.txt"), "utf8")).toBe("the earlier archive");
+      expect(readFileSync(join(l.dst.vols, RB, "files", "precious.txt"), "utf8")).toBe("the earlier archive");
       expect(existsSync(join(dstVol, "precious.txt"))).toBe(false); // the volume now holds the new copy
       expect(existsSync(join(l.dst.vols, RB, ".tugra_snapshot_complete"))).toBe(true);
     });
@@ -416,7 +433,7 @@ describe("move scripts executed in a simulated two-host lab", () => {
       const again = apply();
       expect(again.code).toBe(0);
       expect(again.out).toContain("TUGRA_VX_SNAPSHOT_REUSED");
-      expect(readFileSync(join(l.dst.vols, RB, "precious.txt"), "utf8")).toBe("the earlier archive"); // still the ORIGINAL
+      expect(readFileSync(join(l.dst.vols, RB, "files", "precious.txt"), "utf8")).toBe("the earlier archive"); // still the ORIGINAL
     });
 
     it("a replay that then fails its verification still brings the ORIGINAL back, not the wiped state it found", () => {
@@ -445,18 +462,91 @@ describe("move scripts executed in a simulated two-host lab", () => {
       expect(existsSync(join(l.dst.vols, RB))).toBe(true); // the held previous generation is still there
     });
 
-    it("an earlier apply of the same operation that is STILL RUNNING blocks a replay (73); a lock left by a dead one does not", () => {
+    /** Holds the apply lock of `restoreId` on a host, the way a running apply does (a real flock held by another process), until released. */
+    function holdLock(l: ReturnType<typeof lab>, restoreId = `${MOVE_ID}_0`) {
+      const lock = join(l.dst.staging, MOVE_ID, `apply.${restoreId}.lock`);
+      mkdirSync(join(l.dst.staging, MOVE_ID), { recursive: true });
+      const flag = `${lock}.held`;
+      const child = spawn("bash", ["-c", `exec 9>${JSON.stringify(lock)}; flock -n 9 && echo locked > ${JSON.stringify(flag)} && sleep 30`], { env: { PATH: `${bin}:${process.env.PATH}` }, stdio: "ignore", detached: true });
+      const until = Date.now() + 8000;
+      while (!existsSync(flag) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      expect(existsSync(flag)).toBe(true);
+      return { lock, release: () => { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); } };
+    }
+
+    it("a replay that arrives while the earlier apply holds the kernel lock is refused (73) - even before that apply has written anything - and nothing is touched", () => {
+      const { l, apply, dstVol } = held();
+      const h = holdLock(l);
+      try {
+        const busy = apply();
+        expect(busy.code).toBe(73);
+        expect(busy.out).toContain("still running");
+        expect(existsSync(join(l.dst.vols, RB))).toBe(false);
+        expect(readFileSync(join(dstVol, "precious.txt"), "utf8")).toBe("the earlier archive");
+      } finally {
+        h.release();
+      }
+    });
+
+    it("a lock FILE left behind by a process that is gone does not block (the kernel dropped the lock with it)", () => {
       const { l, apply } = held();
-      const lock = join(l.dst.staging, MOVE_ID, `apply.${MOVE_ID}_0.lock`);
-      mkdirSync(lock, { recursive: true });
-      writeFileSync(join(lock, "pid"), String(process.pid)); // a live process
-      const busy = apply();
-      expect(busy.code).toBe(73);
-      expect(busy.out).toContain("still running");
-      expect(existsSync(join(l.dst.vols, RB))).toBe(false); // nothing was touched
-      writeFileSync(join(lock, "pid"), "999999"); // a process that is gone
+      writeFileSync(join(l.dst.staging, MOVE_ID, `apply.${MOVE_ID}_0.lock`), "stale");
       expect(apply().code).toBe(0);
-      expect(existsSync(lock)).toBe(false); // the lock is released at the end
+    });
+
+    it("the cleanup honours the lock: while an apply holds it, nothing is removed (staging and volumes) and every volume reads `kept`", () => {
+      const { l, apply } = held();
+      expect(apply().code).toBe(0);
+      const h = holdLock(l);
+      try {
+        const r = l.dst.run(buildMoveCleanupScript(MOVE_ID, { removeVolumes: [VOL], removeRollbackFor: [`${MOVE_ID}_0`], honorApplyLock: true }));
+        expect(r.code).toBe(0);
+        expect(existsSync(join(l.dst.staging, MOVE_ID))).toBe(true);
+        expect(existsSync(join(l.dst.vols, RB))).toBe(true);
+        expect(parseMoveVolResults(r.out, [VOL, RB])).toEqual({ complete: true, leftover: [VOL, RB] });
+      } finally {
+        h.release();
+      }
+      const after = l.dst.run(buildMoveCleanupScript(MOVE_ID, { removeRollbackFor: [`${MOVE_ID}_0`], honorApplyLock: true }));
+      expect(existsSync(join(l.dst.staging, MOVE_ID))).toBe(false);
+      expect(parseMoveVolResults(after.out, [RB]).leftover).toEqual([]);
+    });
+
+    it("a put-back whose copy FAILS (the volume is out of space) is not masked by a clean-up that succeeds: exit 70, the snapshot is kept - the count-mismatch branch included", () => {
+      const a = held();
+      const r = a.apply({ entries: a.packed.entries + 1, env: { FAIL_CP: "1" } });
+      expect(r.code).toBe(70);
+      expect(r.out).toContain("TUGRA_RESTORE_RECOVERY_REQUIRED");
+      expect(readFileSync(join(a.l.dst.vols, RB, "files", "precious.txt"), "utf8")).toBe("the earlier archive"); // the only intact copy survives
+      expect(existsSync(join(a.l.dst.vols, RB, ".tugra_snapshot_complete"))).toBe(true);
+      const b = held();
+      const r2 = b.apply({ env: { FAIL_EXTRACT: "1", FAIL_CP: "1" } }); // the extract fails, the roll-back's copy fails too
+      expect(r2.code).toBe(70);
+      expect(existsSync(join(b.l.dst.vols, RB))).toBe(true);
+    });
+
+    it("a failed COUNT command is not 'a different count': it is an unknown outcome (70), and the held snapshot stays", () => {
+      const { l, apply } = held();
+      const r = apply({ env: { FAIL_COUNT: "1" } });
+      expect(r.code).toBe(70);
+      expect(r.out).toContain("TUGRA_RESTORE_RECOVERY_REQUIRED");
+      expect(existsSync(join(l.dst.vols, RB, ".tugra_snapshot_complete"))).toBe(true);
+      expect(readFileSync(join(l.dst.vols, RB, "files", "precious.txt"), "utf8")).toBe("the earlier archive");
+    });
+
+    it("the marker sits OUTSIDE the copied data: the snapshot's files/ holds exactly the volume's files and a put-back never has to remove anything", () => {
+      const { l, apply } = held();
+      expect(apply().code).toBe(0);
+      expect(readdirSync(join(l.dst.vols, RB, "files")).sort()).toEqual(["precious.txt"]);
+      expect(readdirSync(join(l.dst.vols, RB)).sort()).toEqual([".tugra_snapshot_complete", "files"]);
+    });
+
+    it("a LATE publisher replacing a canonical part after its verification does not reach the extract: the parts were pinned first", () => {
+      const { l, apply, dstVol, packed } = held();
+      const swapped = apply({ env: { SWAP_CANON: join(l.dst.staging, MOVE_ID, "0", "p.00001") } });
+      expect(swapped.code).toBe(0); // the pinned bytes were read, not the garbage a late attempt put under the canonical name
+      expect(parseMoveApplyOk(swapped.out)).toBe(packed.entries);
+      expect(existsSync(join(dstVol, "random.bin"))).toBe(true);
     });
 
     it("a snapshot that was never completed (no marker) cannot be trusted: it is made again from the intact volume", () => {
@@ -467,7 +557,7 @@ describe("move scripts executed in a simulated two-host lab", () => {
       const r = apply();
       expect(r.code).toBe(0);
       expect(r.out).not.toContain("TUGRA_VX_SNAPSHOT_REUSED");
-      expect(readFileSync(join(l.dst.vols, RB, "precious.txt"), "utf8")).toBe("the earlier archive");
+      expect(readFileSync(join(l.dst.vols, RB, "files", "precious.txt"), "utf8")).toBe("the earlier archive");
       expect(existsSync(join(l.dst.vols, RB, "junk"))).toBe(false);
       void dstVol;
     });

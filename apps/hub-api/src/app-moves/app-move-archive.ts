@@ -127,7 +127,7 @@ export async function retryTargetCleanup(deps: ArchiveDeps, move: AppMove, opts:
   if (!deps.agentWs.isOnline(move.targetServerId)) return "offline";
   try {
     const { removeVolumes, removeRollbackFor } = targetLeftovers(move, opts);
-    const r = await deps.agentWs.sendCommand(move.targetServerId, buildMoveCleanupScript(move.id, { removeVolumes, removeRollbackFor }), "backup", MOVE_TIMEOUTS.prepare);
+    const r = await deps.agentWs.sendCommand(move.targetServerId, buildMoveCleanupScript(move.id, { removeVolumes, removeRollbackFor, honorApplyLock: true }), "backup", MOVE_TIMEOUTS.prepare);
     if (r.exitCode !== 0) return "failed";
     const parsed = parseMoveVolResults(r.output, [...removeVolumes, ...removeRollbackFor.map((id) => `tugra_restore_rb_${id}`)]);
     if (!parsed.complete || parsed.leftover.length) return "partial";

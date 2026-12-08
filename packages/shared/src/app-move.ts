@@ -109,6 +109,8 @@ export const APP_MOVE_WARNING_CODES = [
   "apply_snapshot_kept",
   // The destination held an unexpired archive of an earlier move: its previous generation is kept until that archive's own deadline.
   "prior_archive_kept",
+  // The rollback could not give the source's containers their own restart policy back (they would not start after a reboot).
+  "restart_policy_not_restored",
   // The app is built from Git but no commit it currently runs is known: the move builds the branch HEAD.
   "move_build_unpinned",
 ] as const;

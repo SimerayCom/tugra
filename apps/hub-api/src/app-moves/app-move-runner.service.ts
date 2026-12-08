@@ -20,6 +20,9 @@ import {
   moveDir,
   buildMoveApplyScript,
   buildMoveCleanupScript,
+  buildMoveFenceApplyScript,
+  buildMoveFenceReadScript,
+  buildMoveFenceRestoreScript,
   buildMovePackScript,
   buildMovePartStatScript,
   buildMovePrepareScript,
@@ -27,6 +30,7 @@ import {
   buildMoveVerifyStoppedScript,
   hasMarker,
   parseMoveApplyOk,
+  parseMoveFence,
   parseMovePacked,
   parseMovePart,
   parseMovePrepare,
@@ -270,7 +274,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     return (m.acks && typeof m.acks === "object" ? (m.acks as Partial<MoveAckInput>) : {}) ?? {};
   }
 
-  private plan(m: AppMove): { cheap: boolean; totalBytes: number; partBytes?: number; hostPort?: { from: number | null; to: number | null }; domain?: { to: string | null }; volumes?: { dockerName: string; state: string }[] } {
+  private plan(m: AppMove): { fence?: Array<{ name: string; policy: "no" | "always" | "unless-stopped" | "on-failure" }>; cheap: boolean; totalBytes: number; partBytes?: number; hostPort?: { from: number | null; to: number | null }; domain?: { to: string | null }; volumes?: { dockerName: string; state: string }[] } {
     return (m.plan && typeof m.plan === "object" ? (m.plan as never) : { cheap: false, totalBytes: 0 }) as never;
   }
 
@@ -670,9 +674,51 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     await this.flushLog(run);
   }
 
+  /**
+   * The write fence that holds through the cutover: the app's containers get `--restart=no`, so a reboot of the source (or anything Docker
+   * does by itself) cannot start the app again after the last look. The original policies are recorded in the move BEFORE they are
+   * changed, and put back when the move rolls back (unfenceSource). Done once per move (a resumed run keeps the record it already has).
+   */
+  private async fenceSource(run: MoveRun, id: string): Promise<void> {
+    const move = await this.load(id);
+    if (this.plan(move).fence) return;
+    let read: { exitCode: number; output: string };
+    try {
+      read = await this.cmd(run, move.sourceServerId, buildMoveFenceReadScript(move.appId), "deploy", MOVE_TIMEOUTS.stat);
+    } catch (e) {
+      throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "STOPPING_SOURCE");
+    }
+    const entries = read.exitCode === 0 ? parseMoveFence(read.output) : null;
+    if (!entries) throw new MoveAbort("stop_unverified", "STOPPING_SOURCE", "the app's restart policies could not be read");
+    await this.prisma.appMove.update({ where: { id }, data: { plan: { ...this.plan(move), fence: entries } as unknown as Prisma.InputJsonValue } }); // recorded BEFORE it is changed
+    if (entries.length === 0) return;
+    let applied: { exitCode: number; output: string };
+    try {
+      applied = await this.cmd(run, move.sourceServerId, buildMoveFenceApplyScript(entries), "deploy", MOVE_TIMEOUTS.stat);
+    } catch (e) {
+      throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "STOPPING_SOURCE");
+    }
+    if (applied.exitCode !== 0 || !hasMarker(applied.output, "TUGRA_VX_FENCE_DONE")) throw new MoveAbort("stop_unverified", "STOPPING_SOURCE", "the app could not be fenced against a restart");
+    this.note(run, "source fenced: its containers will not restart by themselves");
+  }
+
+  /** The rollback gives the source's containers their own restart policies back (best effort: a failure is a warning, the app still runs). */
+  private async unfenceSource(run: MoveRun, move: AppMove): Promise<void> {
+    const fence = this.plan(move).fence;
+    if (!fence || fence.length === 0) return;
+    try {
+      const r = await this.cmd(run, move.sourceServerId, buildMoveFenceRestoreScript(fence), "deploy", MOVE_TIMEOUTS.stat);
+      if (r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_FENCE_RESTORED")) return;
+    } catch {
+      /* warned below */
+    }
+    await this.warn(move.id, "restart_policy_not_restored", { containers: fence.map((f) => f.name).join(", ") });
+  }
+
   private async transfer(run: MoveRun, id: string): Promise<void> {
     await this.checkpoint(run, id, "STOPPING_SOURCE");
     await this.setPhase(id, "TRANSFERRING");
+    await this.fenceSource(run, id);
     const move = await this.load(id);
     const vols = asArray<StoredVolume>(move.volumes);
     const src = move.sourceServerId;
@@ -754,13 +800,19 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         throw new MoveAbort(this.offline(e) ? "agent_offline" : "apply_failed", "TRANSFERRING");
       }
       if (ap.exitCode !== 0) {
-        // 70 = extract AND rollback both failed: the snapshot is the only intact copy of what the apply wiped
-        if (ap.exitCode === 70) await this.keepSnapshot(run, id, vols, i);
+        // 72 = aborted before the wipe, 71 = rolled back from the snapshot, 68 = count wrong and the original put back: the volume holds
+        // its old data and the script says so. ANY other code (70 = extract and rollback both failed; a failed count command; a signal)
+        // leaves an outcome nobody has proven: the snapshot is the only intact copy of what the apply may have wiped, so it is kept.
+        if (vol.archiveOverwritten && ![72, 71, 68].includes(ap.exitCode)) await this.keepSnapshot(run, id, vols, i);
+        else if (ap.exitCode === 70) await this.keepSnapshot(run, id, vols, i);
         const reason: AppMoveFailureReason = ({ 72: "apply_aborted", 71: "apply_rolled_back", 70: "apply_rollback_failed", 68: "entry_count_mismatch" } as Record<number, AppMoveFailureReason>)[ap.exitCode] ?? "apply_failed";
         throw new MoveAbort(reason, "TRANSFERRING", `exit ${ap.exitCode}: ${scrubMoveOutput(ap.output).slice(-200)}`);
       }
       const entries = parseMoveApplyOk(ap.output);
-      if (entries == null || entries !== vols[i].entries) throw new MoveAbort("entry_count_mismatch", "TRANSFERRING");
+      if (entries == null || entries !== vols[i].entries) {
+        if (vol.archiveOverwritten) await this.keepSnapshot(run, id, vols, i); // an answer nobody can trust: the snapshot is not let go
+        throw new MoveAbort("entry_count_mismatch", "TRANSFERRING");
+      }
       // The apply is verified (the script compared the count while the snapshot was still held). Record it - and, for an archive the apply
       // replaced, that its previous generation is kept - in ONE durable write; the snapshot is never released by this move.
       if (vol.archiveOverwritten) (run.keptIds ??= new Set()).add(`${id}_${i}`); // even if this write fails, no cleanup may remove it
@@ -1034,7 +1086,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     // (3) staging dirs on both hosts
     for (const server of [move.sourceServerId, move.targetServerId]) {
       try {
-        const r = await this.cmd(run, server, buildMoveCleanupScript(id), "backup", MOVE_TIMEOUTS.prepare);
+        const r = await this.cmd(run, server, buildMoveCleanupScript(id, { honorApplyLock: true }), "backup", MOVE_TIMEOUTS.prepare);
         if (r.exitCode !== 0) throw new Error(`exit ${r.exitCode}`);
       } catch {
         await this.warn(id, "staging_cleanup_failed", { serverId: server });
@@ -1128,6 +1180,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     // 5. bring the app back
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
     if (app) {
+      // the source's own restart policies come back BEFORE the app is started again (a reachable source is needed for either)
+      if (this.agentWs.isOnline(move.sourceServerId)) await this.unfenceSource(run, move);
       if (move.prevStatus === "RUNNING" && stoppedByUs) {
         if (!this.agentWs.isOnline(move.sourceServerId)) throw new MoveDefer();
         const ok = await this.restartSource(run, move, app);
@@ -1272,7 +1326,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       try {
         const lo = targetLeftovers(move);
         lo.removeRollbackFor = lo.removeRollbackFor.filter((x) => !run.keptIds?.has(x));
-        const r = await this.cmd(run, move.targetServerId, buildMoveCleanupScript(move.id, lo), "backup", MOVE_TIMEOUTS.prepare);
+        const r = await this.cmd(run, move.targetServerId, buildMoveCleanupScript(move.id, { ...lo, honorApplyLock: true }), "backup", MOVE_TIMEOUTS.prepare);
         const parsed = parseMoveVolResults(r.output, [...lo.removeVolumes, ...lo.removeRollbackFor.map((x) => `tugra_restore_rb_${x}`)]);
         targetDone = r.exitCode === 0 && parsed.complete && parsed.leftover.length === 0;
         // the image a Git app's pre-build left behind (best effort: only an untag of an image nothing runs)
@@ -1285,7 +1339,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     }
     // source staging dir (the volumes are never touched)
     if (this.agentWs.isOnline(move.sourceServerId)) {
-      await this.cmd(run, move.sourceServerId, buildMoveCleanupScript(move.id), "backup", MOVE_TIMEOUTS.prepare).catch(() => undefined);
+      await this.cmd(run, move.sourceServerId, buildMoveCleanupScript(move.id, { honorApplyLock: true }), "backup", MOVE_TIMEOUTS.prepare).catch(() => undefined);
     }
     return targetDone;
   }
