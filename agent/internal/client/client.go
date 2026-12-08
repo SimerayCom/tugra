@@ -327,7 +327,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		}
 		go func() {
 			defer hostInfoBusy.Store(false)
-			if info, err := hostinfo.Collect(); err == nil && sessCtx.Err() == nil {
+			if info, err := hostinfo.CollectContext(sessCtx); err == nil {
 				_ = sendBestEffort(protocol.HostInfoMsg{Type: "host_info", Info: info})
 			}
 		}()

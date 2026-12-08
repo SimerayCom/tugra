@@ -125,11 +125,23 @@ func HostSSHHostKeyFps(ctx context.Context, image string) []string {
 // The host keys of a machine do not change while the agent runs, so the helper runs once per agent process (an empty answer included):
 // host_info is collected on every interval, and a host with no key file would otherwise start three helpers each time.
 var (
-	hostKeyOnce sync.Once
+	hostKeyMu   sync.Mutex
+	hostKeyDone bool
 	hostKeyFps  []string
 )
 
+// cachedHostSSHHostKeyFps caches the answer of the first run that was not cut short: a cancelled context (the connection that
+// asked went away) must not leave an empty answer cached for the life of the process.
 func cachedHostSSHHostKeyFps(ctx context.Context, image string) []string {
-	hostKeyOnce.Do(func() { hostKeyFps = HostSSHHostKeyFps(ctx, image) })
+	hostKeyMu.Lock()
+	defer hostKeyMu.Unlock()
+	if hostKeyDone {
+		return hostKeyFps
+	}
+	fps := HostSSHHostKeyFps(ctx, image)
+	if ctx.Err() != nil {
+		return fps
+	}
+	hostKeyFps, hostKeyDone = fps, true
 	return hostKeyFps
 }

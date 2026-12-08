@@ -15,20 +15,42 @@ import (
 
 // Collect gathers a single host inventory snapshot. Best-effort: any field that
 // can't be read is left at its zero value rather than failing the whole call.
-func Collect() (protocol.HostInfo, error) {
+func Collect() (protocol.HostInfo, error) { return CollectContext(context.Background()) }
+
+// collectSlot bounds inventory collection process-wide: it shells out to docker and a helper container and can take tens of
+// seconds on a slow host, so a flapping connection (one fresh collection per re-authentication) must not pile them up.
+var collectSlot = make(chan struct{}, 1)
+
+// CollectContext is Collect that waits its turn (one collection at a time in the whole process) and stops when ctx ends:
+// the waiting, the helper commands and the cloud probes all follow it, so a connection that is gone leaves no work behind.
+func CollectContext(ctx context.Context) (protocol.HostInfo, error) {
+	select {
+	case collectSlot <- struct{}{}:
+	case <-ctx.Done():
+		return protocol.HostInfo{}, ctx.Err()
+	}
+	defer func() { <-collectSlot }()
+	info, err := collect(ctx)
+	if err == nil && ctx.Err() != nil {
+		return protocol.HostInfo{}, ctx.Err() // a partial snapshot of an abandoned run is not an inventory
+	}
+	return info, err
+}
+
+func collect(ctx context.Context) (protocol.HostInfo, error) {
 	info := protocol.HostInfo{}
 
-	if h, err := host.Info(); err == nil {
+	if h, err := host.InfoWithContext(ctx); err == nil {
 		info.OS = h.Platform
 		info.OSVersion = h.PlatformVersion
 		info.Kernel = h.KernelVersion
 		info.Arch = h.KernelArch
 		info.BootTime = int64(h.BootTime)
 	}
-	if n, err := cpu.Counts(true); err == nil {
+	if n, err := cpu.CountsWithContext(ctx, true); err == nil {
 		info.CPUCores = n
 	}
-	if vm, err := mem.VirtualMemory(); err == nil {
+	if vm, err := mem.VirtualMemoryWithContext(ctx); err == nil {
 		info.MemTotalBytes = vm.Total
 	}
 	info.ReportedIps = reportedIps()
@@ -50,7 +72,6 @@ func Collect() (protocol.HostInfo, error) {
 			info.SSHHostKeyFp = info.SSHHostKeyFps[0]
 		}
 	}
-	ctx := context.Background()
 	// The installer did not leave the sshd host keys (an older installer, or an agent installed by hand): read them through the helper.
 	if len(info.SSHHostKeyFps) == 0 {
 		if fps := cachedHostSSHHostKeyFps(ctx, os.Getenv("TUGRA_AGENT_IMAGE")); len(fps) > 0 {
