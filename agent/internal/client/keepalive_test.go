@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,14 +49,15 @@ type liveHub struct {
 	pongsOK  atomic.Int32 // hubTerm: pings the agent answered
 	pongsBad atomic.Int32 // hubTerm: pings it did not answer in time
 	termExit chan struct{}
-	ready    chan struct{} // hubTerm: first flood chunk sent
+	ready    chan struct{} // hubTerm: the flood has started
+	shellUp  chan struct{} // hubTerm: the shell printed its marker (raw mode on, about to exec a process that never reads)
 	sig      func(string) string
 }
 
 // newLiveHub starts a hub that authenticates any agent as "s1".
 func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 	t.Helper()
-	h := &liveHub{termExit: make(chan struct{}, 1), ready: make(chan struct{}), sig: k.sign}
+	h := &liveHub{termExit: make(chan struct{}, 1), ready: make(chan struct{}), shellUp: make(chan struct{}), sig: k.sign}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -109,11 +111,22 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 				}
 			}
 		case hubTerm:
-			go func() { // read everything the agent sends (needed for pongs to be processed), note the session's end
+			go func() { // read everything the agent sends (needed for pongs to be processed), note the shell marker and the session's end
+				var seen strings.Builder
+				marked := false
 				for {
 					var m map[string]any
 					if err := wsjson.Read(ctx, c, &m); err != nil {
 						return
+					}
+					if d, _ := m["data"].(string); m["type"] == "term_output" && !marked {
+						if b, err := base64.StdEncoding.DecodeString(d); err == nil {
+							seen.Write(b)
+						}
+						if strings.Contains(seen.String(), "READY-42") { // computed by the shell: never part of the echoed command
+							marked = true
+							close(h.shellUp)
+						}
 					}
 					if m["type"] == "term_exit" {
 						select {
@@ -135,7 +148,12 @@ func newLiveHub(t *testing.T, k hubKeys, mode hubMode) *liveHub {
 					time.Sleep(100 * time.Millisecond)
 				}
 			}()
-			h.startTerm(ctx, c, "stty raw -echo; exec sleep 20\n") // a foreground process that never reads stdin...
+			h.startTerm(ctx, c, "stty raw -echo; echo READY-$((40+2)); exec sleep 20\n") // a foreground process that never reads stdin...
+			select {
+			case <-h.shellUp:
+			case <-time.After(10 * time.Second):
+				return
+			}
 			chunk := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 256<<10)))
 			close(h.ready)
 			for i := 0; i < 80 && ctx.Err() == nil; i++ { // ...and 20 MB of stdin for it
@@ -285,7 +303,6 @@ func TestBlockedTerminalInputDoesNotStallTheConnection(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the hub never started the flood")
 	}
-	time.Sleep(time.Second) // let stdin back up behind the sleeping foreground process
 	okBefore := hub.pongsOK.Load()
 	select {
 	case r := <-done:
@@ -542,5 +559,25 @@ func TestSlowInboundFrameIsNotSilence(t *testing.T) {
 	case r := <-done:
 		t.Fatalf("the session ended %v in while a large frame was still arriving: %v", r.after, r.err)
 	case <-time.After(3 * ka.idleTimeout): // the 120 KB frame needs ~2.4 s at 50 KB/s, longer than the 1.5 s idle window
+	}
+}
+
+// The socket reader is finished — not merely told to stop — when the session returns, so the supervisor never redials
+// while an old reader could still run a handler against shared state.
+func TestSessionReaderIsJoinedBeforeReturn(t *testing.T) {
+	shrinkKeepalive(t)
+	k := newHubKeys(t)
+	for i := 0; i < 3; i++ {
+		ready, done, _ := startSession(t, newLiveHub(t, k, hubSilent).url, k)
+		waitReady(t, ready)
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the session never ended")
+		}
+		buf := make([]byte, 1<<20)
+		if dump := string(buf[:runtime.Stack(buf, true)]); strings.Contains(dump, "client.readJSON(") {
+			t.Fatalf("the session returned while its socket reader was still running:\n%s", dump)
+		}
 	}
 }

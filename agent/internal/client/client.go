@@ -42,6 +42,8 @@ const (
 	hostInfoInterval       = 12 * time.Hour   // refresh hardware/OS inventory periodically
 	fsOpTimeout            = 30 * time.Second // hard wall-clock bound on one sandboxed file op
 
+	readerJoinTimeout = 10 * time.Second // how long teardown waits for the socket reader to finish its current handler
+
 	dialTimeout      = 15 * time.Second // TCP + TLS + WebSocket upgrade of one endpoint (a blackholed address must not stall the rotation)
 	handshakeTimeout = 15 * time.Second // challenge -> auth/enroll reply
 
@@ -108,6 +110,10 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	ka := keepalive
 	live := newLiveness()
 	trackInbound(httpc, live.touch)
+	// Owns everything that belongs to THIS connection (the reader, its terminals and log streams, drains, the senders).
+	// Cancelled on teardown. Commands keep the process context on purpose: a socket drop must not kill a deploy.
+	sessCtx, cancelSess := context.WithCancel(ctx)
+	defer cancelSess()
 	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
 	conn, _, err := websocket.Dial(dialCtx, cfg.HubURL, &websocket.DialOptions{
 		HTTPClient:     httpc,
@@ -123,7 +129,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 
 	// Writes from the metrics loop and command handlers must be serialized (see sender): a write that stops making
 	// progress closes the socket instead of blocking every sender forever; telemetry is dropped when the slot stays busy.
-	snd := newSender(ctx, conn, ka, live.fail)
+	snd := newSender(sessCtx, conn, ka, live.fail)
 	send, sendBestEffort := snd.send, snd.sendBestEffort
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
@@ -300,10 +306,19 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 
 	// Send host inventory right after auth, and refresh it periodically so it
 	// stays current across server upgrades / kernel patches on long sessions.
+	// Collecting runs docker/system commands that can take tens of seconds on a slow host: it must neither delay the socket
+	// reader (which answers the hub's pings) nor the heartbeat loop, so it runs on its own goroutine, one at a time.
+	var hostInfoBusy atomic.Bool
 	sendHostInfo := func() {
-		if info, err := hostinfo.Collect(); err == nil {
-			_ = sendBestEffort(protocol.HostInfoMsg{Type: "host_info", Info: info})
+		if !hostInfoBusy.CompareAndSwap(false, true) {
+			return
 		}
+		go func() {
+			defer hostInfoBusy.Store(false)
+			if info, err := hostinfo.Collect(); err == nil && sessCtx.Err() == nil {
+				_ = sendBestEffort(protocol.HostInfoMsg{Type: "host_info", Info: info})
+			}
+		}()
 	}
 	sendHostInfo()
 	hostTicker := time.NewTicker(hostInfoInterval)
@@ -342,7 +357,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		}()
 		for {
 			var m protocol.ServerMsg
-			if err := readJSON(ctx, conn, &m, live.touch); err != nil {
+			if err := readJSON(sessCtx, conn, &m, live.touch); err != nil {
 				readerErr = err
 				return
 			}
@@ -454,6 +469,9 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					continue
 				}
 				sid := m.SessionID
+				// Start and publish under the lock: the exit callback takes it before deleting, so a shell that exits
+				// instantly cannot be inserted after its own callback already ran.
+				sessMu.Lock()
 				sess, err := terminal.Start(m.Target, m.Cols, m.Rows,
 					func(b []byte) {
 						_ = send(protocol.TermOutput{
@@ -469,13 +487,14 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						_ = send(protocol.TermExit{Type: "term_exit", SessionID: sid, ExitCode: code})
 					},
 				)
+				if err == nil {
+					sessions[sid] = sess
+				}
+				sessMu.Unlock()
 				if err != nil {
 					_ = send(protocol.TermExit{Type: "term_exit", SessionID: sid, ExitCode: -1})
 					continue
 				}
-				sessMu.Lock()
-				sessions[sid] = sess
-				sessMu.Unlock()
 			case "term_input":
 				sessMu.Lock()
 				sess := sessions[m.SessionID]
@@ -515,6 +534,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					continue
 				}
 				sid := m.StreamID
+				sessMu.Lock() // same publication rule as term_start
 				stream, err := logs.Start(m.Target, m.Tail, m.Since, m.Follow, m.Search, m.Service,
 					func(line string) {
 						_ = send(protocol.LogChunk{Type: "log_chunk", StreamID: sid, Chunk: line})
@@ -526,13 +546,14 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 						_ = send(protocol.LogExit{Type: "log_exit", StreamID: sid, ExitCode: code})
 					},
 				)
+				if err == nil {
+					logStreams[sid] = stream
+				}
+				sessMu.Unlock()
 				if err != nil {
 					_ = send(protocol.LogExit{Type: "log_exit", StreamID: sid, ExitCode: -1})
 					continue
 				}
-				sessMu.Lock()
-				logStreams[sid] = stream
-				sessMu.Unlock()
 			case "log_stop":
 				sessMu.Lock()
 				stream := logStreams[m.StreamID]
@@ -541,13 +562,13 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 					stream.Close()
 				}
 			case "log_drains_v2":
-				drainCtl.handleV2(ctx, m)
+				drainCtl.handleV2(sessCtx, m)
 			case "log_drains":
-				drainCtl.handleLegacy(ctx, m)
+				drainCtl.handleLegacy(sessCtx, m)
 			case "capabilities":
 				// Hub pushed an updated granted set → refresh the fail-closed allowlist live.
 				cs.set(m.Capabilities)
-				drainCtl.capabilitiesChanged(ctx) // `logs` revoked → stop every v2 drain sink
+				drainCtl.capabilitiesChanged(sessCtx) // `logs` revoked → stop every v2 drain sink
 			case "agent_update":
 				// Same fail-closed order as command: verify the hub signature, then the capability.
 				if !protocol.VerifySig(hubPub, protocol.CanonicalAgentUpdate(m.ReqID, m.TargetVersion, m.Image, m.Sha256, m.Capability), m.Sig) {
@@ -618,6 +639,23 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			case "hub_endpoints":
 				handleHubEndpoints(cfg, store, hubPub, ident.proofOK, m, send, switchReq)
 			}
+		}
+	}()
+
+	// Leaving: end the connection and wait for the reader before returning (and so before any redial), so a handler it is
+	// still running cannot touch the shared identity or session state while the next connection authenticates. The wait is
+	// bounded: an inline handler that ignores cancellation must not keep the agent from reconnecting forever.
+	defer func() {
+		cancelSess()
+		if live.deadErr() != nil {
+			_ = conn.CloseNow() // the peer cannot answer a close handshake
+		} else {
+			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+		}
+		select {
+		case <-readerDone:
+		case <-time.After(readerJoinTimeout):
+			log.Printf("hub session reader still busy %s after the connection closed; reconnecting anyway", readerJoinTimeout)
 		}
 	}()
 
