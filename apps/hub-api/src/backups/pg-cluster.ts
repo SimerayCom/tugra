@@ -38,6 +38,27 @@ function inCtr(db: DbSpec, cmd: string, stdin = false): string {
   return `docker exec${stdin ? " -i" : ""} -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${cmd}`;
 }
 
+/** How many plain (non-template) databases the cluster holds, the record's own included. */
+function dbCountQuery(db: DbSpec): string {
+  const q = `select count(*) from pg_database where not datistemplate`;
+  return inCtr(db, `psql -X -At -U ${shq(db.credentials.username)} -d ${shq(db.credentials.database)} -c ${shq(q)}`);
+}
+
+/**
+ * Lines that list the cluster's other databases into `__dbs` BEFORE the loop that dumps them. `for x in $(cmd)` hides a failing `cmd`: a psql that
+ * failed after the main dump made the loop run zero times and the backup report success with every other database missing. So the list is a checked
+ * assignment, and a list that is empty while the cluster holds more than the record's own database fails the backup too.
+ */
+function enumerateDbsLines(db: DbSpec): string[] {
+  const fail = (what: string) => `{ echo "TUGRA: could not ${what} of the cluster; the backup would miss databases" >&2; exit 4; }`;
+  return [
+    `__dbs=$(${otherDbsQuery(db)}) || ${fail("list the databases")}`,
+    `__dbn=$(${dbCountQuery(db)}) || ${fail("count the databases")}`,
+    `case "$__dbn" in ''|*[!0-9]*) ${fail("count the databases")};; esac`,
+    `if [ -z "$__dbs" ] && [ "$__dbn" -gt 1 ]; then echo "TUGRA: the list of the cluster's other databases is empty, but the cluster holds $__dbn databases" >&2; exit 4; fi`,
+  ];
+}
+
 /** The plain user databases of the cluster other than the one the record names (templates left out). */
 function otherDbsQuery(db: DbSpec): string {
   const q = `select datname from pg_database where not datistemplate and datname <> ${sqlLit(db.credentials.database)} order by 1`;
@@ -67,7 +88,8 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
     const env = mcHostEnv(dest.s3);
     const dir = mcTarget(dest.s3, nsId, clusterDir(filename));
     lines.push(
-      `for __d in $(${otherDbsQuery(db)}); do`,
+      ...enumerateDbsLines(db),
+      `for __d in $__dbs; do`,
       `  ${NAME_GUARD}`,
       `  export __d`,
       ...boundedRun(`${env} bash -o pipefail -c ${shq(`${dump} | mc --quiet pipe ${dir}/"$__d"${dumpSuffix(dest)}`)}`, { quiet: true }),
@@ -79,7 +101,8 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
     const dir = `${main}.d`;
     lines.push(
       `mkdir -p ${shq(dir)}`,
-      `for __d in $(${otherDbsQuery(db)}); do`,
+      ...enumerateDbsLines(db),
+      `for __d in $__dbs; do`,
       `  ${NAME_GUARD}`,
       ...boundedRun(`{ ${dump} > ${shq(dir)}/"$__d"${dumpSuffix(dest)}; }`, { quiet: true }),
       `done`,
@@ -185,33 +208,45 @@ export const LOCAL_BACKUP_ROOT = "/etc/tugra/backups";
  * Lines that print the size of what a backup stored as ONE record on a line of its own: `TUGRA_BACKUP_SIZE.<nonce>=<bytes>`, or `…=unreadable` when it
  * cannot be measured (never a silent 0 and never a partial total). By default the main object and everything stored beside it (`<file>.d/`);
  * `cluster: false` counts the main object alone. Read-only, and it NEVER fails the run: every read is guarded, a listing that fails (even after
- * returning some entries) makes the whole record `unreadable`, and the sum is done in the shell's own integer arithmetic (a multi-GiB total
- * through awk's `print s+0` came out as `1.5e+10` on mawk, which bash arithmetic rejects). The lines leave `__ok` (1 when the record is a size) and
- * `__main` behind, for a caller that still wants to verify the stored object.
+ * returning some entries) or that holds nothing where the cluster's sidecars must be makes the whole record `unreadable`, and the sum is done in the
+ * shell's own integer arithmetic (a multi-GiB total through awk's `print s+0` came out as `1.5e+10` on mawk, which bash arithmetic rejects).
+ * S3 listings are JSON and local ones are one decimal size per file; both go through the same checked sum. A remote `mc` call gets 60 s of its own, so
+ * a hung one is `unreadable` instead of eating the deadline of an upload that already succeeded. The lines leave `__ok` (1 when the record is a size)
+ * and `__main` behind.
  */
 export function backupSizeLines(nsId: string, filename: string, dest: DestinationSpec, opts: { cluster?: boolean; nonce?: string; localRoot?: string } = {}): string[] {
   const cluster = opts.cluster !== false;
   const prefix = sizeRecordPrefix(opts.nonce);
-  const lines: string[] = ["__ok=1; __rest=0"];
-  const sum = (list: string): string[] => [
-    `for __n in $(printf '%s\\n' "$${list}" | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' || true); do`,
-    `  if [ "\${#__n}" -le 15 ]; then __rest=$((__rest + 10#$__n)); else __ok=0; fi`,
+  const lines: string[] = [`__ok=1; __rest=0; __cnt=0`, `command -v timeout >/dev/null 2>&1 && __to="timeout 60" || __to=""`];
+  // the sizes of a listing, one number per word, validated: a word that is not a plain number makes the record unreadable
+  const sum = (list: string, numbers: string): string[] => [
+    `for __n in ${numbers}; do`,
+    `  case "$__n" in ''|*[!0-9]*) __ok=0;; *) if [ "\${#__n}" -le 15 ]; then __rest=$((__rest + 10#$__n)); __cnt=$((__cnt + 1)); else __ok=0; fi;; esac`,
     `done`,
   ];
   if (dest.type === "S3" && dest.s3) {
     const env = mcHostEnv(dest.s3);
-    lines.push(`__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+' || true)`);
+    lines.push(`__main=$(${env} $__to mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+' || true)`);
     if (cluster) {
-      lines.push(`__lst=$(${env} mc ls --json --recursive ${mcTarget(dest.s3, nsId, clusterDir(filename))}/ 2>/dev/null) || __ok=0`, ...sum("__lst"));
+      lines.push(
+        `__lst=$(${env} $__to mc ls --json --recursive ${mcTarget(dest.s3, nsId, clusterDir(filename))}/ 2>/dev/null) || __ok=0`,
+        ...sum("__lst", `$(printf '%s\\n' "$__lst" | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' || true)`),
+      );
     }
   } else {
     const main = `${opts.localRoot ?? LOCAL_BACKUP_ROOT}/${nsId}/${filename}`;
     lines.push(`__main=$(stat -c %s ${shq(main)} 2>/dev/null || { wc -c < ${shq(main)}; } 2>/dev/null | tr -d ' ' || true)`);
     if (cluster) {
-      lines.push(`__lst=$(find ${shq(`${main}.d`)} -type f -printf '%s\\n' 2>/dev/null) || __ok=0`, ...sum("__lst"));
+      // portable (no find -printf): the sidecars are plain files of one folder; a file that cannot be measured reads as `bad`
+      lines.push(
+        `__lst=$(for __f in ${shq(`${main}.d`)}/*; do if [ -f "$__f" ]; then __s=$({ wc -c < "$__f"; } 2>/dev/null | tr -d ' '); echo "\${__s:-bad}"; fi; done) || __ok=0`,
+        ...sum("__lst", `$__lst`),
+      );
     }
   }
   lines.push(
+    // a cluster backup always has at least its roles beside the main object: a listing with no sizes in it is not a measurement
+    ...(cluster ? [`if [ "$__cnt" -eq 0 ]; then __ok=0; fi`] : []),
     `case "$__main" in ''|*[!0-9]*) __ok=0;; esac`,
     `if [ "\${#__main}" -gt 15 ]; then __ok=0; fi`,
     `if [ "$__ok" = 1 ]; then __sz=$((10#$__main + __rest)); else __sz=unreadable; fi`,

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildBackupScript, buildDumpUploadScript } from "./backup-script";
+import { buildBackupScript, buildBackupSizeScript, buildDumpUploadScript } from "./backup-script";
 import { buildBaseBackupScript, parseBaseMeta } from "./base-backup-script";
 import { LOCAL_DEST, mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 import { parseSize, newSizeNonce } from "./backup-size";
@@ -33,15 +33,24 @@ const s3: DestinationSpec = {
 // what the test hands it and ends with the exit code the test wants (a listing that fails after it returned some entries).
 const FAKE_MC = `#!/bin/bash
 [ "$1" = "--quiet" ] && shift
+target="\${!#}"
 case "$1" in
   pipe)
+    # a failing uploader: for every target, or only the ones that contain STUB_PIPE_FAIL_ON; it drains its stdin first unless STUB_PIPE_EARLY is set
+    if [ -n "$STUB_PIPE_FAIL" ] && { [ -z "$STUB_PIPE_FAIL_ON" ] || [[ "$2" == *"$STUB_PIPE_FAIL_ON"* ]]; }; then
+      [ -n "$STUB_PIPE_EARLY" ] || cat >/dev/null
+      echo "mc: <ERROR> upload failed" >&2
+      exit "$STUB_PIPE_FAIL"
+    fi
     cat > "$STUB_DIR/obj.$(printf %s "$2" | tr '/' '_')"
-    [ -n "$STUB_PIPE_FAIL" ] && { echo "mc: <ERROR> upload failed" >&2; exit "$STUB_PIPE_FAIL"; }
+    awk -v n="\${STUB_MC_STDOUT:-0}" 'BEGIN { for (i = 0; i < n; i++) printf "mc stdout noise line %d that nobody reads at all\\n", i }'
     awk -v n="\${STUB_MC_FRAMES:-0}" 'BEGIN { for (i = 0; i < n; i++) printf "%d.04 GiB / ?  7.05 MiB/s  00:%02d\\r", i, i % 60 }' >&2
     ;;
   stat)
+    [ -n "$STUB_STAT_HANG" ] && exec sleep 30
     [ -n "$STUB_STAT_FAIL" ] && { echo "mc: <ERROR> Unable to stat" >&2; exit 1; }
-    f="$STUB_DIR/obj.$(printf %s "$3" | tr '/' '_')"
+    f="$STUB_DIR/obj.$(printf %s "$target" | tr '/' '_')"
+    [ -n "$STUB_STAT_NOSIZE" ] && { echo '{"status":"success","name":"x"}'; exit 0; }
     printf '{"status":"success","name":"x","lastModified":"2026-12-05T10:00:00Z","size":%s,"etag":"e","type":"file"}\\n' "$(wc -c < "$f" | tr -d ' ')"
     ;;
   ls)
@@ -59,18 +68,21 @@ all="$*"
 lines() { awk -v n="$1" -v w="$2" 'BEGIN { for (i = 0; i < n; i++) printf "%s: chatter line %d with enough text to count for something real\\n", w, i }' >&2; }
 case "$all" in
   *" -D - "*)
+    # a custom image with a translated client: its messages are English only when the script asked for the C locale
+    case "$all" in *"LC_ALL=C"*) msg="write-ahead log start point"; end="write-ahead log end point" ;; *) msg="WAL-Startpunkt"; end="WAL-Endpunkt" ;; esac
     echo "pg_basebackup: initiating base backup, waiting for checkpoint to complete" >&2
     lines "\${STUB_PG_BEFORE:-0}" before
     echo "pg_basebackup: checkpoint completed" >&2
-    echo "pg_basebackup: write-ahead log start point: 0/4000028 on timeline 1" >&2
+    echo "pg_basebackup: $msg: 0/4000028 on timeline 1" >&2
     lines "\${STUB_PG_FRAMES:-0}" after
-    echo "pg_basebackup: write-ahead log end point: 0/4000100" >&2
+    echo "pg_basebackup: $end: 0/4000100" >&2
     head -c "\${STUB_BASE_BYTES:-300000}" /dev/urandom
     ;;
   *"tar -C /data"*) [ -n "$STUB_TAR_FAIL" ] && { echo "tar-broke" >&2; exit "$STUB_TAR_FAIL"; }; lines "\${STUB_DUMP_FRAMES:-0}" tar; head -c 4000 /dev/urandom ;;
   *pg_dumpall*) lines "\${STUB_DUMP_FRAMES:-0}" dumpall; echo "-- globals"; head -c 1000 /dev/urandom ;;
   *"pg_dump -Fc"*) lines "\${STUB_DUMP_FRAMES:-0}" dump; head -c 5000 /dev/urandom ;;
-  *datistemplate*) printf 'other1\\nother2\\n' ;;
+  *"select count(*) from pg_database"*) echo "\${STUB_DBCOUNT:-3}" ;;
+  *datistemplate*) [ -n "$STUB_LIST_FAIL" ] && { echo "psql: error: connection to server failed" >&2; exit 2; }; [ -n "$STUB_LIST_EMPTY" ] || printf 'other1\\nother2\\n' ;;
   *current_setting*) echo "replica,0,16MB" ;;
   *pg_database_size*) echo 0 ;;
 esac
@@ -266,9 +278,68 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(lastLine(r.captured)).toBe(`TUGRA_BACKUP_SIZE.${nn}=unreadable`);
     });
 
-    it("a sidecar that fails fails the run with its exit code", () => {
-      const r = run(buildBackupScript(pg, "t.dump.gz", s3, newSizeNonce()), { STUB_LS: sidecars(1), STUB_PIPE_FAIL: "6" });
+    it("a sidecar that fails AFTER the main upload succeeded fails the run with its exit code (the main object is stored)", () => {
+      const r = run(buildBackupScript(pg, "t.dump.gz", s3, newSizeNonce()), { STUB_LS: sidecars(1), STUB_PIPE_FAIL: "6", STUB_PIPE_FAIL_ON: ".d/" });
       expect(r.status).toBe(6);
+      expect(existsSync(objFor(mainKey))).toBe(true);
+      expect(r.captured).toContain("mc: <ERROR> upload failed");
+      expect(r.captured).not.toContain("TUGRA_BACKUP_SIZE");
+    });
+
+    it("an uploader that exits before it drained its stdin fails the run with ITS exit code, not the producer's SIGPIPE", () => {
+      const r = run(upload(chatty(200)), { STUB_PIPE_FAIL: "9", STUB_PIPE_EARLY: "1" });
+      expect(r.status).toBe(9);
+      const side = run(buildBackupScript(pg, "t.dump.gz", s3, newSizeNonce()), { STUB_LS: sidecars(1), STUB_PIPE_FAIL: "9", STUB_PIPE_FAIL_ON: ".d/", STUB_PIPE_EARLY: "1" });
+      expect(side.status).toBe(9);
+    });
+
+    it("a database list that cannot be read after the main dump fails the backup instead of reporting a cluster with databases missing", () => {
+      const r = run(buildBackupScript(pg, "t.dump.gz", s3, newSizeNonce()), { STUB_LS: sidecars(1), STUB_LIST_FAIL: "1" });
+      expect(r.status).toBe(4);
+      expect(r.captured).toContain("could not list the databases of the cluster");
+      expect(existsSync(objFor(mainKey))).toBe(true); // the main dump was done; the run still fails
+      expect(r.captured).not.toContain("TUGRA_BACKUP_SIZE");
+    });
+
+    it("an empty database list is refused when the cluster holds more than its own database, and fine when it does not", () => {
+      const bad = run(buildBackupScript(pg, "t.dump.gz", s3, newSizeNonce()), { STUB_LS: sidecars(1), STUB_LIST_EMPTY: "1", STUB_DBCOUNT: "3" });
+      expect(bad.status).toBe(4);
+      expect(bad.captured).toContain("the cluster holds 3 databases");
+      const nn = newSizeNonce();
+      const ok = run(buildBackupScript(pg, "t.dump.gz", s3, nn), { STUB_LS: sidecars(10), STUB_LIST_EMPTY: "1", STUB_DBCOUNT: "1" });
+      expect(ok.status).toBe(0);
+      expect(parseSize(ok.captured, nn)).toBe(BigInt(statSync(objFor(mainKey)).size + 10));
+    });
+
+    it("a hung `mc stat` / `mc ls` after the upload costs 60 s at most and reads as `unreadable`: the stored backup does not fail", () => {
+      // a stand-in for coreutils' timeout that gives every call one second, so the 60 s bound is exercised without waiting for it
+      writeFileSync(join(bin, "timeout"), "#!/bin/bash\nshift\n\"$@\" & p=$!\n( sleep 1; kill $p 2>/dev/null ) & w=$!\nwait $p; rc=$?\nkill $w 2>/dev/null\nexit $rc\n");
+      chmodSync(join(bin, "timeout"), 0o755);
+      const nn = newSizeNonce();
+      const script = buildBackupScript(pg, "t.dump.gz", s3, nn);
+      expect(script).toContain('__to="timeout 60"');
+      const t0 = Date.now();
+      const r = run(script, { STUB_LS: sidecars(1), STUB_STAT_HANG: "1" });
+      expect(r.status).toBe(0);
+      expect(lastLine(r.captured)).toBe(`TUGRA_BACKUP_SIZE.${nn}=unreadable`);
+      expect(Date.now() - t0).toBeLessThan(25_000);
+    });
+
+    it("LOCAL: the sidecars' real sizes are in the total, both on the first measurement and on the re-measure", () => {
+      const nn = newSizeNonce();
+      const root = join(dir, "backups");
+      const local = (script: string) => script.replaceAll("/etc/tugra/backups", root);
+      const r = run(local(buildBackupScript(pg, "t.dump.gz", LOCAL_DEST, nn)));
+      expect(r.status).toBe(0);
+      const main = statSync(join(root, "db1", "t.dump.gz")).size;
+      const side = readdirSync(join(root, "db1", "t.dump.gz.d")).map((f) => statSync(join(root, "db1", "t.dump.gz.d", f)).size);
+      expect(side.length).toBe(3); // other1, other2, globals
+      expect(lastLine(r.captured)).toBe(`TUGRA_BACKUP_SIZE.${nn}=${main + side.reduce((a, b) => a + b, 0)}`);
+      const again = newSizeNonce();
+      const re = run(local(buildBackupSizeScript("db1", "t.dump.gz", LOCAL_DEST, { cluster: true, nonce: again })));
+      expect(parseSize(re.captured, again)).toBe(BigInt(main + side.reduce((a, b) => a + b, 0)));
+      const one = newSizeNonce();
+      expect(parseSize(run(local(buildBackupSizeScript("db1", "t.dump.gz", LOCAL_DEST, { cluster: false, nonce: one }))).captured, one)).toBe(BigInt(main));
     });
   });
 
@@ -290,6 +361,18 @@ describe("a backup's size survives a run that says a lot", () => {
     expect(r.captured).not.toContain("before: chatter line 100 "); // the middle is gone…
     expect(parseBaseMeta(r.captured)).toMatchObject({ startLsn: "0/4000028", timeline: 1 }); // …the anchor is not
     expect(parseSize(r.captured, nn)).toBe(BigInt(stored()));
+  });
+
+  it("the anchor survives a translated client (the script asks for the C locale) and an uploader that writes a lot to its stdout", () => {
+    const nn = newSizeNonce();
+    const r = run(buildBaseBackupScript(pg, "t.basebackup.tar.gz", s3, "ts", nn), { STUB_MC_STDOUT: "6000", STUB_PG_BEFORE: "100", STUB_PG_FRAMES: "100" });
+    expect(r.status).toBe(0);
+    expect(r.full.length).toBeLessThan(AGENT_CAP); // the uploader's stdout is dropped, it cannot crowd anything out
+    expect(r.captured).not.toContain("mc stdout noise");
+    expect(parseBaseMeta(r.captured)).toMatchObject({ startLsn: "0/4000028", timeline: 1, walSegmentSize: "16MB" });
+    expect(parseSize(r.captured, nn)).toBe(BigInt(stored()));
+    // without the C locale the same image says it in German, and no parser finds an anchor — the script must have asked for English
+    expect(buildBaseBackupScript(pg, "t.basebackup.tar.gz", s3, "ts", nn)).toContain("docker exec -e LC_ALL=C");
   });
 
   it("the same base backup under the OLD script: the size is gone (the run records SUCCESS with an empty size)", () => {
@@ -329,6 +412,36 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(r.full.length).toBeLessThan(AGENT_CAP);
       expect(parseWalShipped(r.captured).shipped).toEqual(names);
       for (const n of names) expect(existsSync(join(spool, "db1", n))).toBe(false); // every shipped segment left the spool, and every one was acknowledged
+    });
+
+    it("a segment whose stored object cannot be confirmed (mc stat fails) is NOT acknowledged and keeps its spool copy", () => {
+      const names = ["000000010000000000000010"];
+      const spool = spoolOf(names);
+      const r = run(buildWalShipScript("db1", names, s3).replaceAll("/etc/tugra/wal", spool), { STUB_STAT_FAIL: "1" });
+      expect(r.status).not.toBe(0);
+      expect(parseWalShipped(r.captured)).toEqual({ shipped: [], failed: [names[0]] });
+      expect(existsSync(join(spool, "db1", names[0]))).toBe(true);
+    });
+
+    it("an object that exists but whose size cannot be read does not stall shipping: it is acknowledged and leaves the spool", () => {
+      const names = ["000000010000000000000010", "000000010000000000000011"];
+      const spool = spoolOf(names);
+      const r = run(buildWalShipScript("db1", names, s3).replaceAll("/etc/tugra/wal", spool), { STUB_STAT_NOSIZE: "1" });
+      expect(r.status).toBe(0);
+      expect(parseWalShipped(r.captured).shipped).toEqual(names);
+      expect(existsSync(join(spool, "db1", names[0]))).toBe(false);
+    });
+
+    it("a segment whose spool copy cannot be removed is NOT acknowledged (it must stay counted as backlog)", () => {
+      const names = ["000000010000000000000010", "000000010000000000000011"];
+      const spool = spoolOf(names);
+      writeFileSync(join(bin, "rm"), "#!/bin/bash\nexit 1\n");
+      chmodSync(join(bin, "rm"), 0o755);
+      const r = run(buildWalShipScript("db1", names, s3).replaceAll("/etc/tugra/wal", spool));
+      expect(r.status).not.toBe(0);
+      expect(parseWalShipped(r.captured)).toEqual({ shipped: [], failed: [names[0]] });
+      expect(r.captured).not.toContain("TUGRA_WAL_OK");
+      expect(existsSync(join(spool, "db1", names[0]))).toBe(true);
     });
 
     it("a failing segment stops the batch with one bounded excerpt and its FAIL line, and keeps its spool copy", () => {

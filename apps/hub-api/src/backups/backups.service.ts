@@ -87,6 +87,7 @@ export const BaseBackupViewSchema = z.object({
   destinationId: z.string().nullable(),
   pgVersion: z.string().nullable(),
   startLsn: z.string().nullable(), // WAL anchor for the PITR slices (best-effort; may be null)
+  anchorNote: z.string().nullable(), // why a SUCCESS base has no anchor (no_start_point | wal_segment_size): a plain snapshot, never a PITR seed
   timeline: z.number().nullable(),
   createdBy: z.string(),
   createdAt: z.date(),
@@ -556,6 +557,7 @@ export class BackupsService {
       destinationId: b.destinationId,
       pgVersion: b.pgVersion,
       startLsn: b.startLsn,
+      anchorNote: b.anchorNote,
       timeline: b.timeline,
       createdBy: b.createdBy,
       createdAt: b.createdAt,

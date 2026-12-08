@@ -50,7 +50,8 @@ export function baseBackupFilename(ts: string, dest: DestinationSpec): string {
  */
 export function basebackupProducer(containerName: string, creds: DbCredentials, label: string): string {
   const { username, password } = creds;
-  return `docker exec -e PGPASSWORD=${shq(password)} ${containerName} pg_basebackup -U ${shq(username)} -D - -Ft -X fetch -c fast -w -v -l ${shq(label)}`;
+  // LC_ALL=C: the start point is read from the client's own message, and a custom image may carry translations
+  return `docker exec -e LC_ALL=C -e PGPASSWORD=${shq(password)} ${containerName} pg_basebackup -U ${shq(username)} -D - -Ft -X fetch -c fast -w -v -l ${shq(label)}`;
 }
 
 /**

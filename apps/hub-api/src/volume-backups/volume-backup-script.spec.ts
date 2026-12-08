@@ -31,7 +31,7 @@ describe("volume-backup-script — encryption, suffix-driven restore, atomic loc
     const lines = local.split("\n");
     expect(lines.slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
     expect(lines).toContain("mkdir -p /etc/tugra/volume-backups/a1/data");
-    expect(local).toContain(`{ docker run --rm -v 'v':/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - . | gzip > /etc/tugra/volume-backups/a1/data/t.tar.gz; } 2>&1 1>&4 4>&-`);
+    expect(local).toContain(`{ docker run --rm -v 'v':/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - . | gzip > /etc/tugra/volume-backups/a1/data/t.tar.gz; } 2>&1 1>/dev/null`);
     expect(local).not.toContain(".part");
     expect(lines[lines.length - 1]).toBe("printf '\\nTUGRA_BACKUP_SIZE.0123456789abcdef=%s\\n' \"$__sz\"");
     expect(buildVolumeBackupScript("a1", "data", "v", "t.tar.gz", S3)).not.toContain("TUGRA_GPG_MISSING");

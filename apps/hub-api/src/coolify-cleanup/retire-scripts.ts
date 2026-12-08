@@ -123,8 +123,9 @@ export function buildRetireBackupScript(stamp: string, nsId: string, dest: Desti
   ];
   for (const f of RETIRE_BACKUP_FILES) {
     const name = retireObjectName(stamp, f, dest);
-    // each upload is its own `set -e` block (buildDumpUploadScript), run in a subshell so its options cannot leak into the next
-    lines.push(`( ${buildDumpUploadScript(`cat ${dir}/${f}`, nsId, name, dest).split("\n").join("\n  ")}\n) >/dev/null`);
+    // each upload is its own `set -e` block (buildDumpUploadScript), run in a subshell so its options cannot leak into the next. Its stored-object
+    // check is off: the SHA-256 readback below is the stronger proof, and a destination that will not answer a stat must not block retirement
+    lines.push(`( ${buildDumpUploadScript(`cat ${dir}/${f}`, nsId, name, dest, null, { verifyStored: false }).split("\n").join("\n  ")}\n) >/dev/null`);
     lines.push(`echo "${RT.verify}${f} $(${decodeChain(dest, storedObjectSourceCmd(dest, nsId, name), { gzip: true })} | sha256sum | cut -d' ' -f1)"`);
   }
   return lines.join("\n");

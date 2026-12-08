@@ -213,7 +213,7 @@ describe("BackupRunnerService — persisted run outcome", () => {
     const data = update.mock.calls[0][0].data;
     expect(data).toMatchObject({ status: "SUCCESS", sizeBytes: 2147483648n, sizeNote: null });
     expect(send).toHaveBeenCalledTimes(2);
-    expect(String(send.mock.calls[1][1])).toContain("find "); // a Postgres logical backup counts its sidecars
+    expect(String(send.mock.calls[1][1])).toContain("__lst"); // a Postgres logical backup counts its sidecars
   });
 
   it("SUCCESS whose size cannot be read at all: the row says why instead of staying silently empty", async () => {

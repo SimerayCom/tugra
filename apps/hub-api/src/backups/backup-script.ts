@@ -255,6 +255,21 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
 }
 
 /**
+ * The check that an uploaded object is THERE: `mc stat` exits 0 (given 60 s; a hung stat is a failed check, not a hung run) / the file exists. It does
+ * not read a size, so a destination that accepts uploads but will not answer a byte count does not fail the run.
+ */
+export function storedObjectExistsLines(nsId: string, filename: string, dest: DestinationSpec): string[] {
+  const fail = `{ echo "TUGRA: the stored object could not be verified" >&2; exit 1; }`;
+  if (dest.type === "S3" && dest.s3) {
+    return [
+      `command -v timeout >/dev/null 2>&1 && __to="timeout 60" || __to=""`,
+      `${mcHostEnv(dest.s3)} $__to mc stat ${mcTarget(dest.s3, nsId, filename)} >/dev/null 2>&1 || ${fail}`,
+    ];
+  }
+  return [`[ -f ${backupPath(nsId, filename)} ] || ${fail}`];
+}
+
+/**
  * Shared dump→gzip→(gpg)→sink pipeline, decoupled from the managed-DB shape so the HUB's own Postgres backup
  * can reuse it. `dumpCmd` writes the raw dump to stdout; `nsId` is the storage namespace (the S3 object prefix
  * / local subdir, e.g. a database id or "hub"); `prelude` lines (a readiness/existence check) run first. The
@@ -276,10 +291,11 @@ export function buildDumpUploadScript(
   // stallSec: run while data moves, stop after this many seconds without a byte (see stallWatchLines); absent keeps the script as it was
   // after: lines that run once the main object is stored, handed the byte-counting stage (null without a watcher)
   // sizeNonce: the run's nonce; the size is then printed as `TUGRA_BACKUP_SIZE.<nonce>=<bytes|unreadable>` (see backup-size.ts)
-  // verifyStored (default on): a stored object whose size cannot be read fails the run, as it always did (the WAL shipper keeps a segment's spool
-  //   copy until this passes); the backups that record their own size and say so when they cannot pass false: a size is never a reason to fail an upload
+  // verifyStored (default on): the stored object must EXIST (`mc stat` exits 0 / the file is there), whatever its size can be read as — the WAL shipper keeps
+  //   a segment's spool copy until this passes. The backups that record their own size and say so when they cannot pass false: nothing about the size is a
+  //   reason to fail an upload; `size: false` prints no size record (nothing reads it)
   // quiet: print the stage's stderr only when it failed (WAL batches: nothing may crowd out the acknowledgement of each segment)
-  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null) => string[]; sizeNonce?: string; verifyStored?: boolean; quiet?: boolean },
+  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null) => string[]; sizeNonce?: string; verifyStored?: boolean; quiet?: boolean; size?: boolean },
 ): string {
   const lines = ["set -e", "set -o pipefail"];
   if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
@@ -313,8 +329,8 @@ export function buildDumpUploadScript(
   // The size of what was stored, in ONE record that is the last thing the run says: the main object's, or — when `after` stores more beside it (the
   // other databases of a cluster) — the total, printed by `after` once everything is stored.
   if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
-  else lines.push(...backupSizeLines(nsId, filename, dest, { cluster: false, nonce: opts?.sizeNonce }));
-  if (opts?.verifyStored !== false) lines.push(`[ "$__ok" = 1 ] || { echo "TUGRA: the stored object could not be verified" >&2; exit 1; }`);
+  else if (opts?.size !== false) lines.push(...backupSizeLines(nsId, filename, dest, { cluster: false, nonce: opts?.sizeNonce }));
+  if (opts?.verifyStored !== false) lines.push(...storedObjectExistsLines(nsId, filename, dest));
   return lines.join("\n");
 }
 

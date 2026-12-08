@@ -51,7 +51,7 @@ describe("HubBackupRunnerService.runBackup", () => {
     await svc.runBackup("u1");
     expect(hubBackup.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", sizeBytes: 2147483648n }) }));
     expect(String(send.mock.calls[1][1])).toContain("tugra-hub-"); // measured by the stored name
-    expect(String(send.mock.calls[1][1])).not.toContain("find "); // one object, no sidecars
+    expect(String(send.mock.calls[1][1])).not.toContain("__lst"); // one object, no sidecars
   });
 
   it("records FAILED (scrubbed) + fires backup_failed on a non-zero exit", async () => {

@@ -2191,6 +2191,8 @@ model BaseBackup {
   pgVersion     String?
   startLsn      String?
   timeline      Int?
+  // Why a SUCCESS base carries no PITR anchor (startLsn/timeline null): no_start_point | wal_segment_size. It is a plain physical snapshot, never a restore seed.
+  anchorNote    String?
   createdBy     String
   createdAt     DateTime     @default(now())
   completedAt   DateTime?

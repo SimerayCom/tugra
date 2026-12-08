@@ -523,12 +523,12 @@ describe("GPG preflight + encryption check", () => {
     const local = buildDumpUploadScript("DUMP", "db1", "f.gz", LOCAL_DEST).split("\n");
     expect(local.slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
     expect(local).toContain("mkdir -p /etc/tugra/backups/db1");
-    expect(local.some((l) => l.includes("{ DUMP | gzip > /etc/tugra/backups/db1/f.gz; } 2>&1 1>&4 4>&-; } | __tugra_bound >&2"))).toBe(true);
+    expect(local.some((l) => l.includes("{ DUMP | gzip > /etc/tugra/backups/db1/f.gz; } 2>&1 1>/dev/null; } | __tugra_bound"))).toBe(true);
     expect(local.some((l) => l.includes("TUGRA_BACKUP_SIZE=%s"))).toBe(true); // the size record, then the check that the stored object could be read
     expect(local.pop()).toContain("could not be verified");
     const s3 = buildDumpUploadScript("DUMP", "db1", "f.gz", s3Dest);
     expect(s3.split("\n").slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
-    expect(s3).toContain("bash -o pipefail -c 'DUMP | gzip | mc --quiet pipe tdest/my-bucket/tugra/db1/f.gz' 2>&1 1>&4 4>&-; } | __tugra_bound >&2");
+    expect(s3).toContain("bash -o pipefail -c 'DUMP | gzip | mc --quiet pipe tdest/my-bucket/tugra/db1/f.gz' 2>&1 1>/dev/null; } | __tugra_bound");
     expect(s3).toContain("TUGRA_BACKUP_SIZE=%s");
   });
 

@@ -147,6 +147,7 @@ export class BaseBackupRunnerService {
     let exitCode: number | null = null;
     let sizeBytes: bigint | null = null;
     let sizeNote: string | null = null;
+    let anchorNote: string | null = null;
     const sizeNonce = newSizeNonce();
     let meta: { startLsn: string | null; timeline: number | null; walSegmentSize: string | null } = { startLsn: null, timeline: null, walSegmentSize: null };
     try {
@@ -167,6 +168,14 @@ export class BaseBackupRunnerService {
       if (succeeded && meta.walSegmentSize !== SUPPORTED_WAL_SEGMENT_SIZE && (meta.startLsn || meta.timeline != null)) {
         this.logger.warn(`base backup for database ${db.id}: wal_segment_size ${meta.walSegmentSize ?? "unknown"} is not ${SUPPORTED_WAL_SEGMENT_SIZE}; recorded without a PITR anchor`);
         meta = { ...meta, startLsn: null, timeline: null };
+        anchorNote = "wal_segment_size";
+      }
+      // A base without a parsable start point and timeline cannot seed a point-in-time restore. It stays a plain physical snapshot, SUCCESS (the
+      // data is stored), and says why on its row, so it is never mistaken for a usable PITR base (restore and WAL retention only look at anchored ones).
+      if (succeeded && !anchorNote && (!meta.startLsn || meta.timeline == null)) {
+        this.logger.warn(`base backup for database ${db.id}: no start point or timeline in the output; recorded without a PITR anchor`);
+        meta = { ...meta, startLsn: null, timeline: null };
+        anchorNote = "no_start_point";
       }
       // the size comes from the run's own marker line; a run whose output was cut (or said nothing) is measured again from the stored base, and
       // a size that cannot be had either way is recorded as such
@@ -192,6 +201,7 @@ export class BaseBackupRunnerService {
           exitCode,
           startLsn: meta.startLsn,
           timeline: meta.timeline,
+          anchorNote,
           errorTail: succeeded ? null : scrubRunOutput(errorText, secrets),
           durationMs: completedAt.getTime() - startedAt,
           completedAt,

@@ -66,7 +66,7 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
     expect(cap).toBe("backup");
     expect(timeout).toBe(3_600_000);
     const data = update.mock.calls.at(-1)![0].data;
-    expect(data).toMatchObject({ status: "SUCCESS", sizeBytes: 1048576n, startLsn: "0/2000028", timeline: 1 });
+    expect(data).toMatchObject({ status: "SUCCESS", sizeBytes: 1048576n, startLsn: "0/2000028", timeline: 1, anchorNote: null });
     expect(fireForEvent).toHaveBeenCalledWith("t1", "backup_success", expect.objectContaining({ dbName: "shop (base backup)", sizeBytes: "1048576" }));
     expect(alerts.recover).toHaveBeenCalledWith("basebackup", "db1", "t1", expect.anything());
   });
@@ -81,7 +81,7 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
     });
     await m.svc.runBaseBackup("db1", "u1");
     expect(calls[1]).toContain("/etc/tugra/backups/db1/base/");
-    expect(calls[1]).not.toContain("find "); // a physical base is one object: no sibling prefix is counted
+    expect(calls[1]).not.toContain("__lst"); // a physical base is one object: no sibling prefix is counted
     expect(m.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", sizeBytes: 2147483648n, sizeNote: null, startLsn: "0/2000028" });
     expect(m.fireForEvent).toHaveBeenCalledWith("t1", "backup_success", expect.objectContaining({ sizeBytes: "2147483648" }));
   });
@@ -100,6 +100,15 @@ describe("BaseBackupRunnerService.runBaseBackup", () => {
     const unknown = make({ sendResult: { output: "write-ahead log start point: 0/8000028 on timeline 1\n1048576", exitCode: 0 } });
     await unknown.svc.runBaseBackup("db1", "u1");
     expect(unknown.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", startLsn: null, timeline: null });
+  });
+
+  it("a base without a parsable start point is saved as a plain snapshot that says why: never a usable PITR base", async () => {
+    const m = make({ sendResult: { output: "TUGRA_BASE_SEGSIZE 16MB\npg_basebackup: WAL-Startpunkt: 0/2000028 auf Zeitleiste 1\n", exitCode: 0 } });
+    await m.svc.runBaseBackup("db1", "u1");
+    expect(m.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", startLsn: null, timeline: null, anchorNote: "no_start_point" });
+    const seg = make({ sendResult: { output: "TUGRA_BASE_SEGSIZE 64MB\nwrite-ahead log start point: 0/8000028 on timeline 1\n", exitCode: 0 } });
+    await seg.svc.runBaseBackup("db1", "u1");
+    expect(seg.update.mock.calls.at(-1)![0].data).toMatchObject({ status: "SUCCESS", startLsn: null, timeline: null, anchorNote: "wal_segment_size" });
   });
 
   it("NEVER touches the logical backup table (coexistence)", async () => {

@@ -39,7 +39,7 @@ describe("base-backup-script", () => {
   describe("basebackupProducer", () => {
     const cmd = basebackupProducer("tugra_db_db1", { username: "tugra", password: "pw", database: "appdb" }, "tugra-db1-ts");
     it("runs pg_basebackup in the container as a single self-contained tar to stdout", () => {
-      expect(cmd).toContain("docker exec -e PGPASSWORD='pw' tugra_db_db1 pg_basebackup");
+      expect(cmd).toContain("docker exec -e LC_ALL=C -e PGPASSWORD='pw' tugra_db_db1 pg_basebackup");
       expect(cmd).toContain("-U 'tugra'");
       expect(cmd).toContain("-D -");
       expect(cmd).toContain("-Ft");
