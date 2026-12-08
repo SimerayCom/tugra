@@ -4,11 +4,13 @@ import {
   RUNNING_STALE_MS,
   VERIFY_AFTER_MS,
   VERIFY_WINDOW_MS,
+  confirmTargets,
   failAttempt,
   freshRecord,
   helperFailure,
   markRestarting,
   planConverge,
+  redactDiagnostic,
   type ConvergeRecord,
   type PlanInput,
 } from "./updater-converge-state";
@@ -38,16 +40,16 @@ describe("planConverge (when does the hub refresh the update helper)", () => {
   });
 
   it("a helper that is still running is waited for, but only until the verify window ends", () => {
-    const busy = { status: "running", exitCode: null, log: "" };
+    const busy = { id: "a".repeat(12), attempt: "att", status: "running", exitCode: null, code: null, log: "" };
     expect(planConverge(input({ record: restarting(VERIFY_WINDOW_MS - 1000), helper: busy }))).toMatchObject({ action: "wait", why: "verifying" });
     expect(planConverge(input({ record: restarting(VERIFY_WINDOW_MS + 1000), helper: busy })).record).toMatchObject({ phase: "failed", attempts: 1 });
   });
 
   it("the failure carries what the helper left behind", () => {
-    const failed = planConverge(input({ record: restarting(VERIFY_AFTER_MS + 1), helper: { status: "exited", exitCode: 1, log: "Conflict. container name is already in use" } }));
-    expect(failed.record).toMatchObject({ reason: "helper_failed", detail: "Conflict. container name is already in use" });
+    const failed = planConverge(input({ record: restarting(VERIFY_AFTER_MS + 1), helper: { id: "a".repeat(12), attempt: "att", status: "exited", exitCode: 1, code: null, log: "a container name or resource conflict" } }));
+    expect(failed.record).toMatchObject({ reason: "helper_failed", detail: "a container name or resource conflict" });
     expect(helperFailure(null)).toEqual({ reason: "recreate_not_applied", detail: null });
-    expect(helperFailure({ status: "exited", exitCode: 0, log: "pruned" })).toEqual({ reason: "recreate_not_applied", detail: "pruned" });
+    expect(helperFailure({ id: null, attempt: null, status: "exited", exitCode: 0, code: null, log: "pruned" })).toEqual({ reason: "recreate_not_applied", detail: "pruned" });
   });
 
   it("retries after each backoff and gives up after MAX_ATTEMPTS", () => {
@@ -93,5 +95,69 @@ describe("planConverge (when does the hub refresh the update helper)", () => {
     const p = planConverge(input({ record: blocked }));
     expect(p.action).toBe("attempt");
     expect(p.record!.attempts).toBe(0);
+  });
+});
+
+const older = (own: string, other: string | null) => !!other && other < own;
+
+describe("confirmTargets (success needs a fresh look at every recreated service, running the intended release)", () => {
+  const ok = { present: true, running: true, version: OWN };
+  it("confirmed only when every target is present, running and on the release", () => {
+    expect(confirmTargets(["tugra-updater", "agent"], { "tugra-updater": ok, agent: ok }, OWN, older)).toBe("confirmed");
+    expect(confirmTargets(["tugra-updater"], { "tugra-updater": { ...ok, version: "0.1.0-beta.90" } }, OWN, older)).toBe("confirmed");
+  });
+  it("a stopped, absent or unreadable target is inconclusive, never success", () => {
+    expect(confirmTargets(["tugra-updater"], { "tugra-updater": { ...ok, running: false } }, OWN, older)).toBe("inconclusive");
+    expect(confirmTargets(["tugra-updater"], { "tugra-updater": { present: false, running: false, version: null } }, OWN, older)).toBe("inconclusive");
+    expect(confirmTargets(["tugra-updater"], { "tugra-updater": { ...ok, version: null } }, OWN, older)).toBe("inconclusive");
+    expect(confirmTargets(["agent"], { agent: null }, OWN, older)).toBe("inconclusive");
+    expect(confirmTargets(["tugra-updater", "agent"], { "tugra-updater": ok, agent: { ...ok, running: false } }, OWN, older)).toBe("inconclusive");
+  });
+  it("an older release is behind even when it is stopped", () => {
+    expect(confirmTargets(["tugra-updater"], { "tugra-updater": { ...ok, version: "0.1.0-beta.88" } }, OWN, older)).toBe("behind");
+    expect(confirmTargets(["tugra-updater"], { "tugra-updater": { present: true, running: false, version: "0.1.0-beta.88" } }, OWN, older)).toBe("behind");
+  });
+});
+
+describe("planConverge with an inconclusive observation", () => {
+  it("while verifying it waits; past the window it is a failed attempt (not_running), never a success", () => {
+    expect(planConverge(input({ status: "inconclusive", record: restarting(VERIFY_AFTER_MS + 1) }))).toMatchObject({ action: "wait", why: "verifying" });
+    const p = planConverge(input({ status: "inconclusive", record: restarting(VERIFY_WINDOW_MS + 1000) }));
+    expect(p.record).toMatchObject({ phase: "failed", attempts: 1, reason: "not_running" });
+  });
+  it("with no attempt being verified it changes nothing (an install that never had an updater stays as it is)", () => {
+    expect(planConverge(input({ status: "inconclusive", record: null }))).toEqual({ action: "none", record: null });
+  });
+  it("a manual refresh still runs", () => {
+    expect(planConverge(input({ status: "inconclusive", record: restarting(VERIFY_WINDOW_MS + 1000), manual: true })).action).toBe("attempt");
+  });
+});
+
+describe("redactDiagnostic (nothing secret-shaped leaves the script's output)", () => {
+  const SECRETS = ["hunter2-s3cret", "ghp_AbCdEf1234567890AbCdEf1234567890", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig", "c2VjcmV0LXRva2VuLXZhbHVlLXRoYXQtaXMtbG9uZw==", "0123456789abcdef0123456789abcdef01234567"];
+  it("strips URL credentials, KEY=value pairs, bearer/basic tokens, authorization headers and long encoded runs", () => {
+    const text = [
+      "Error: pull access denied for https://deploy:hunter2-s3cret@ghcr.io/v2/simeraycom/tugra-updater",
+      "env: POSTGRES_PASSWORD=hunter2-s3cret REGISTRY_TOKEN=ghp_AbCdEf1234567890AbCdEf1234567890",
+      "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+      "basic c2VjcmV0LXRva2VuLXZhbHVlLXRoYXQtaXMtbG9uZw==",
+      "digest 0123456789abcdef0123456789abcdef01234567",
+    ].join(" ");
+    const out = redactDiagnostic(text);
+    for (const secret of SECRETS) expect(out).not.toContain(secret);
+    expect(out).toContain("://***@ghcr.io");
+    expect(out).toContain("POSTGRES_PASSWORD=***");
+    expect(out.length).toBeLessThanOrEqual(200);
+  });
+  it("what reaches a record is redacted too (failAttempt, blockAttempt, markRestarting)", () => {
+    const leak = "failed https://u:pw-1234567@registry.example/x TOKEN=abcd1234";
+    const base = freshRecord(OWN, T, false);
+    for (const r of [failAttempt(base, T, "pull_failed", leak), markRestarting(base, T, leak)]) {
+      expect(JSON.stringify(r)).not.toContain("pw-1234567");
+      expect(JSON.stringify(r)).not.toContain("abcd1234");
+    }
+  });
+  it("keeps ordinary diagnostics readable", () => {
+    expect(redactDiagnostic("no space left on device")).toBe("no space left on device");
   });
 });

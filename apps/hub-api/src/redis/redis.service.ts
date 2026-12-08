@@ -85,6 +85,43 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * An OWNED lease: SET key token NX EX ttl. True only for the first taker; the token says who holds it, so only that
+   * holder can renew or release it (a lease that lapsed and was taken by someone else is never released by the old holder).
+   */
+  async acquireLease(key: string, token: string, ttlSeconds: number): Promise<boolean> {
+    const r = await this.redis.set(key, token, "EX", ttlSeconds, "NX");
+    return r === "OK";
+  }
+
+  /** Extend a lease, only while `token` still holds it. */
+  async renewLease(key: string, token: string, ttlSeconds: number): Promise<boolean> {
+    const r = await this.redis.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('expire',KEYS[1],ARGV[2]) else return 0 end", 1, key, token, String(ttlSeconds));
+    return Number(r) === 1;
+  }
+
+  /** Release a lease, only while `token` still holds it. */
+  async releaseLease(key: string, token: string): Promise<boolean> {
+    const r = await this.redis.eval("if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end", 1, key, token);
+    return Number(r) === 1;
+  }
+
+  /**
+   * Compare-and-set: write `next` only while the key still holds exactly `expected` (null = the key must not exist).
+   * Returns whether it wrote. Used for records that several passes may race to update.
+   */
+  async compareAndSet(key: string, expected: string | null, next: string, ttlSeconds: number): Promise<boolean> {
+    const r = await this.redis.eval(
+      "local cur = redis.call('get',KEYS[1]); if (cur == false and ARGV[1] == '') or cur == ARGV[1] then redis.call('set',KEYS[1],ARGV[2],'EX',ARGV[3]); return 1 else return 0 end",
+      1,
+      key,
+      expected ?? "",
+      next,
+      String(ttlSeconds),
+    );
+    return Number(r) === 1;
+  }
+
+  /**
    * Append to a capped "held alerts" ledger: the list keeps the newest `cap` entries, a sibling counter keeps the
    * true total (so a flood bigger than the cap still reports its real size). Both expire together. Returns the total.
    */

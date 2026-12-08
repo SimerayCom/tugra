@@ -166,6 +166,12 @@ const KNOWN_REASONS = new Set([
   "helper_start_failed",
   "helper_failed",
   "recreate_not_applied",
+  "not_running",
+  "recovery_required",
+  "half_update",
+  "stack_mismatch",
+  "refresh_running",
+  "lock_busy",
   "agent_error",
 ]);
 

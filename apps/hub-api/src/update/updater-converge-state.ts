@@ -27,6 +27,12 @@ export type ConvergeReason =
   | "helper_start_failed"
   | "helper_failed"
   | "recreate_not_applied"
+  | "not_running"
+  | "recovery_required"
+  | "half_update"
+  | "stack_mismatch"
+  | "refresh_running"
+  | "lock_busy"
   | "agent_error";
 
 export const CONVERGE_REASONS: readonly ConvergeReason[] = [
@@ -44,6 +50,12 @@ export const CONVERGE_REASONS: readonly ConvergeReason[] = [
   "helper_start_failed",
   "helper_failed",
   "recreate_not_applied",
+  "not_running",
+  "recovery_required",
+  "half_update",
+  "stack_mismatch",
+  "refresh_running",
+  "lock_busy",
   "agent_error",
 ];
 
@@ -67,8 +79,14 @@ export interface ConvergeRecord {
   nextAttemptAt: string | null;
   reason: ConvergeReason | null;
   detail: string | null;
-  /** The restart helper's trace as the last probe read it (the probe removes an exited helper, so it is kept here until judged). */
+  /** The restart helper's trace as the last probe read it (kept here BEFORE the exited container is removed). */
   helper: HelperTrace | null;
+  /** This attempt's id (also the helper container's label); a transition belongs to one attempt. */
+  attemptId: string | null;
+  /** The compose services this attempt recreates: what verification must see running the intended release. */
+  services: string[];
+  /** The helper container this attempt started. */
+  containerId: string | null;
   manual: boolean;
 }
 
@@ -83,14 +101,55 @@ export const VERIFY_WINDOW_MS = 5 * 60_000;
 /** The refresh script is bounded by REFRESH_TIMEOUT (12 min); a record "running" for longer died with its hub. */
 export const RUNNING_STALE_MS = 14 * 60_000;
 
-/** What the restart helper left behind, as the probe reads it (null: no helper container at all). */
+/** What the restart helper left behind, as the probe reads it. Never raw output: a fixed code and/or a redacted excerpt. */
 export interface HelperTrace {
+  /** The helper container's id (the one the probe saw; only an owned, labelled container is ever reaped by it). */
+  id: string | null;
+  /** The attempt it belongs to (its label). */
+  attempt: string | null;
   status: string;
   exitCode: number | null;
+  /** A fixed code the helper itself printed (`TUGRA_HELPER error=...`): no-lock | stack-mismatch | up-failed; else null. */
+  code: string | null;
   log: string;
 }
 
-export type ConvergeStatus = "behind" | "current";
+/** One compose service as the probe saw it. `present` false = no container; version null = unreadable/unlabelled. */
+export interface ServiceObs {
+  present: boolean;
+  running: boolean;
+  version: string | null;
+}
+
+/**
+ * Remove what a diagnostic must never carry into Redis, the API or a log: credentials in URLs, KEY=value pairs,
+ * bearer/basic tokens and long base64/hex-looking runs. What is left is a short, plain excerpt.
+ */
+export function redactDiagnostic(text: string): string {
+  return text
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1***@")
+    .replace(/\b(authorization|proxy-authorization)\s*[:=]\s*\S+(\s+\S+)?/gi, "$1: ***")
+    .replace(/\b(bearer|basic)\s+\S+/gi, "$1 ***")
+    .replace(/\b[A-Za-z_][A-Za-z0-9_.-]*=\S+/g, (m) => `${m.slice(0, m.indexOf("="))}=***`)
+    .replace(/[A-Za-z0-9+_-]{24,}={0,2}/g, "***")
+    .replace(/[A-Za-z0-9+/]{48,}={0,2}/g, "***")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+/** What a fixed diagnostic class (printed by the scripts) means, in plain words. */
+export const DIAG_TEXT: Record<string, string> = {
+  disk_full: "no space left on the disk",
+  registry_denied: "the registry refused the request (denied or unauthorized)",
+  image_missing: "the image or tag was not found",
+  network: "a network error (timeout, connection refused or DNS)",
+  name_conflict: "a container name or resource conflict",
+  port_in_use: "a port is already in use",
+};
+
+/** behind: a service runs an older release. current: nothing lags. inconclusive: an attempt is being verified and a target is stopped, absent or unreadable. */
+export type ConvergeStatus = "behind" | "current" | "inconclusive";
 
 export interface PlanInput {
   own: string;
@@ -116,7 +175,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const time = (s: string | null): number => (s ? Date.parse(s) : NaN);
 
 export function freshRecord(target: string, now: number, manual: boolean): ConvergeRecord {
-  return { target, attempts: 0, phase: "idle", startedAt: iso(now), scheduledAt: null, lastAttemptAt: null, nextAttemptAt: null, reason: null, detail: null, helper: null, manual };
+  return { target, attempts: 0, phase: "idle", startedAt: iso(now), scheduledAt: null, lastAttemptAt: null, nextAttemptAt: null, reason: null, detail: null, helper: null, attemptId: null, services: [], containerId: null, manual };
 }
 
 /** Count one failed attempt: the wait before the next one grows; after MAX_ATTEMPTS the hub gives up. Pure. */
@@ -132,23 +191,54 @@ export function failAttempt(rec: ConvergeRecord, now: number, reason: ConvergeRe
     lastAttemptAt: iso(now),
     nextAttemptAt: gaveUp ? null : iso(now + wait),
     reason,
-    detail: detail ? detail.slice(0, 200) : null,
+    detail: detail ? redactDiagnostic(detail) || null : null,
     manual: false, // a manual refresh is one run; whatever follows is the automatic schedule
   };
 }
 
 /** A precondition is missing: shown, not counted, retried on the next pass. Pure. */
 export function blockAttempt(rec: ConvergeRecord, reason: ConvergeReason, detail: string | null = null): ConvergeRecord {
-  return { ...rec, phase: "blocked", reason, detail: detail ? detail.slice(0, 200) : null };
+  return { ...rec, phase: "blocked", reason, detail: detail ? redactDiagnostic(detail) || null : null };
 }
 
 /** The refresh script ran and the detached helper was started: the next probe has to confirm it. Pure. */
-export function markRestarting(rec: ConvergeRecord, now: number, detail: string | null): ConvergeRecord {
-  return { ...rec, phase: "restarting", scheduledAt: iso(now), lastAttemptAt: iso(now), nextAttemptAt: null, reason: null, detail: detail ? detail.slice(0, 200) : null };
+export function markRestarting(rec: ConvergeRecord, now: number, detail: string | null, started: { containerId?: string | null; services?: string[] } = {}): ConvergeRecord {
+  return {
+    ...rec,
+    phase: "restarting",
+    scheduledAt: iso(now),
+    lastAttemptAt: iso(now),
+    nextAttemptAt: null,
+    reason: null,
+    detail: detail ? redactDiagnostic(detail) || null : null,
+    containerId: started.containerId ?? rec.containerId,
+    services: started.services ?? rec.services,
+  };
+}
+
+/**
+ * Is each service the attempt recreated running the intended release? Stopped, absent, unreadable = inconclusive (never
+ * success); an older release = behind. Pure.
+ */
+export function confirmTargets(services: readonly string[], obs: Record<string, ServiceObs | null | undefined>, own: string, isOlder: (own: string, other: string | null) => boolean): "confirmed" | "behind" | "inconclusive" {
+  let inconclusive = false;
+  for (const svc of services) {
+    const o = obs[svc];
+    if (!o || !o.present || !o.running || !o.version) {
+      // an older release that is simply stopped is still behind
+      if (o?.present && o.version && isOlder(own, o.version)) return "behind";
+      inconclusive = true;
+      continue;
+    }
+    if (isOlder(own, o.version)) return "behind";
+  }
+  return inconclusive ? "inconclusive" : "confirmed";
 }
 
 /** Why a helper that was scheduled did not bring the release: what it left behind, else an honest "no trace". */
 export function helperFailure(helper: HelperTrace | null): { reason: ConvergeReason; detail: string | null } {
+  if (helper?.code === "stack-mismatch") return { reason: "stack_mismatch", detail: null };
+  if (helper?.code === "no-lock") return { reason: "lock_busy", detail: null };
   if (helper && helper.status === "exited" && helper.exitCode !== null && helper.exitCode !== 0) {
     return { reason: "helper_failed", detail: helper.log || `the restart helper exited with code ${helper.exitCode}` };
   }
@@ -169,6 +259,17 @@ export function planConverge(i: PlanInput): Plan {
   if (i.manual) {
     const rec = { ...freshRecord(i.own, i.now, true), phase: "running" as const };
     return { action: "attempt", record: rec };
+  }
+  if (i.status === "inconclusive") {
+    // Never a success: wait for a target that is not there yet, and past the window count the attempt as failed.
+    const rec0 = i.record && i.record.target === i.own ? i.record : null;
+    if (!rec0 || rec0.phase !== "restarting") return { action: "none", record: null };
+    const sched = time(rec0.scheduledAt);
+    const el = Number.isFinite(sched) ? i.now - sched : Infinity;
+    if (el < VERIFY_WINDOW_MS) return { action: "wait", record: rec0, why: "verifying" };
+    const f = helperFailure(i.helper);
+    const failed = failAttempt(rec0, i.now, f.reason === "recreate_not_applied" ? "not_running" : f.reason, f.detail);
+    return failed.phase === "gave_up" ? { action: "wait", record: failed, why: "gave-up" } : { action: "wait", record: failed, why: "backoff" };
   }
   let rec = i.record && i.record.target === i.own ? i.record : freshRecord(i.own, i.now, false);
 
