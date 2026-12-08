@@ -3,6 +3,7 @@ import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "node:crypto";
 import * as argon2 from "argon2";
+import { authenticator } from "otplib";
 import { AuthService } from "./auth.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -155,12 +156,14 @@ describe("AuthService login", () => {
 describe("AuthService 2FA recovery codes", () => {
   // Build a service with custom crypto/totp mocks (makeService uses empty stubs).
   function make2fa(prisma: Partial<PrismaService>, totpVerify: jest.Mock) {
+    // the replay claim (conditional updateMany on the user row) succeeds unless a test says otherwise
+    const user = { updateMany: jest.fn().mockResolvedValue({ count: 1 }), ...((prisma as { user?: object }).user ?? {}) };
     return new AuthService(
-      prisma as PrismaService,
+      { ...prisma, user } as unknown as PrismaService,
       new JwtService({}),
       config,
       { decrypt: () => "SECRET", encrypt: (s: string) => s, hmac: (d: string) => createHash("sha256").update(d).digest("hex"), hmacCandidates: (d: string) => [createHash("sha256").update(d).digest("hex")] } as unknown as CryptoService,
-      { verify: totpVerify } as unknown as TotpService,
+      { matchStep: (...a: unknown[]) => (totpVerify(...a) ? 1000 : null) } as unknown as TotpService,
       { log: jest.fn() } as unknown as AuditService,
       new FakeRedis() as unknown as RedisService,
       mail,
@@ -987,5 +990,90 @@ describe("AuthService password reset", () => {
     const svc = makeService(prisma); // one FakeRedis (counter) for the whole test
     for (let i = 0; i < 5; i++) await svc.requestPasswordReset("spam@x.io");
     await expect(svc.requestPasswordReset("spam@x.io")).rejects.toThrow(/too many/);
+  });
+});
+
+describe("AuthService TOTP replay protection (real TotpService + otplib, stateful user row)", () => {
+  const secret = new TotpService().generateSecret();
+  const totpSvc = new TotpService();
+
+  async function build() {
+    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const row: { id: string; email: string; password: string; twoFaEnabled: boolean; twoFaSecret: string; twoFaLastStep: number | null } = {
+      id: "u1", email: "a@b.c", password: passwordHash, twoFaEnabled: true, twoFaSecret: "enc", twoFaLastStep: null,
+    };
+    // the conditional claim of AuthService.verifyTwoFactorCode, evaluated like the database would
+    const updateMany = jest.fn(async ({ where, data }: { where: { OR: ({ twoFaLastStep: null } | { twoFaLastStep: { lt: number } })[] }; data: { twoFaLastStep: number } }) => {
+      const ok = where.OR.some((c) => (c.twoFaLastStep === null ? row.twoFaLastStep === null : row.twoFaLastStep !== null && row.twoFaLastStep < (c.twoFaLastStep as { lt: number }).lt));
+      if (ok) row.twoFaLastStep = data.twoFaLastStep;
+      return { count: ok ? 1 : 0 };
+    });
+    const prisma = {
+      user: { findUnique: jest.fn(async () => ({ ...row })), updateMany },
+      twoFactorRecoveryCode: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn() },
+    } as unknown as PrismaService;
+    const svc = new AuthService(
+      prisma,
+      new JwtService({}),
+      config,
+      { decrypt: () => secret, encrypt: (s: string) => s, hmac: (d: string) => createHash("sha256").update(d).digest("hex"), hmacCandidates: (d: string) => [createHash("sha256").update(d).digest("hex")] } as unknown as CryptoService,
+      totpSvc,
+      { log: jest.fn() } as unknown as AuditService,
+      new FakeRedis() as unknown as RedisService,
+      mail,
+      { get: jest.fn(), update: jest.fn() } as unknown as InstanceSettingsService,
+    );
+    return { svc, row };
+  }
+
+  afterEach(() => jest.useRealTimers());
+
+  it("the same code cannot log in twice", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc } = await build();
+    const code = authenticator.generate(secret);
+    expect((await svc.login("a@b.c", "pw", code) as { tokens: unknown }).tokens).toBeTruthy();
+    await expect(svc.login("a@b.c", "pw", code)).rejects.toThrow(/2FA/);
+  });
+
+  it("the code of the NEXT time-step is accepted after one was used", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc, row } = await build();
+    const first = authenticator.generate(secret);
+    await svc.login("a@b.c", "pw", first);
+    const stepAfterFirst = row.twoFaLastStep!;
+    jest.setSystemTime(1_800_000_000_000 + 31_000); // the next 30 s step
+    const next = authenticator.generate(secret);
+    expect(next).not.toBe(first);
+    expect((await svc.login("a@b.c", "pw", next) as { tokens: unknown }).tokens).toBeTruthy();
+    expect(row.twoFaLastStep).toBeGreaterThan(stepAfterFirst);
+  });
+
+  it("an OLDER step still inside the +-1 window is refused once a newer one was used", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc } = await build();
+    const older = authenticator.generate(secret); // step N
+    jest.setSystemTime(1_800_000_000_000 + 31_000);
+    await svc.login("a@b.c", "pw", authenticator.generate(secret)); // step N+1 used
+    await expect(svc.login("a@b.c", "pw", older)).rejects.toThrow(/2FA/); // N is in window but <= last step
+  });
+
+  it("two concurrent logins with the same code: exactly one wins", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc } = await build();
+    const code = authenticator.generate(secret);
+    const r = await Promise.allSettled([svc.login("a@b.c", "pw", code), svc.login("a@b.c", "pw", code)]);
+    expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("a Unicode-digit spelling of a valid code is refused", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc, row } = await build();
+    const code = authenticator.generate(secret);
+    const fullWidth = [...code].map((d) => String.fromCharCode(0xff10 + Number(d))).join("");
+    const arabicIndic = [...code].map((d) => String.fromCharCode(0x0660 + Number(d))).join("");
+    for (const bad of [fullWidth, arabicIndic]) await expect(svc.login("a@b.c", "pw", bad)).rejects.toThrow(/2FA/);
+    expect(row.twoFaLastStep).toBeNull(); // nothing was consumed
+    expect((await svc.login("a@b.c", "pw", code) as { tokens: unknown }).tokens).toBeTruthy(); // the real one still works
   });
 });

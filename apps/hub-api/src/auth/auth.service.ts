@@ -567,7 +567,7 @@ export class AuthService {
     const secret = this.totp.generateSecret();
     await this.prisma.user.update({
       where: { id: userId },
-      data: { twoFaSecret: this.crypto.encrypt(secret), twoFaEnabled: false },
+      data: { twoFaSecret: this.crypto.encrypt(secret), twoFaEnabled: false, twoFaLastStep: null },
     });
     const otpauthUrl = this.totp.keyUri(user.email, secret);
     return { otpauthUrl, qrDataUrl: await this.totp.qrDataUrl(otpauthUrl) };
@@ -579,7 +579,8 @@ export class AuthService {
       throw new UnauthorizedException("2FA not set up");
     }
     const secret = this.crypto.decrypt(user.twoFaSecret);
-    if (!this.totp.verify(token, secret)) {
+    const step = this.totp.matchStep(token, secret);
+    if (step === null) {
       throw new UnauthorizedException("invalid 2FA code");
     }
     // Issue 10 one-time recovery codes; return them in plaintext ONCE (only their hashes
@@ -588,7 +589,8 @@ export class AuthService {
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: userId },
-        data: { twoFaEnabled: true, twoFaEnabledAt: new Date() },
+        // The code that proved possession is spent: the same code cannot then be replayed as a login code.
+        data: { twoFaEnabled: true, twoFaEnabledAt: new Date(), twoFaLastStep: step },
       });
       await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
       await tx.twoFactorRecoveryCode.createMany({
@@ -609,8 +611,19 @@ export class AuthService {
     user: { id: string; twoFaSecret: string | null },
     code: string,
   ): Promise<{ ok: boolean; remaining: number | null }> {
-    if (this.totp.verify(code, this.crypto.decrypt(user.twoFaSecret as string))) {
-      return { ok: true, remaining: null };
+    const step = this.totp.matchStep(code, this.crypto.decrypt(user.twoFaSecret as string));
+    if (step !== null) {
+      // Replay protection: a TOTP code is valid for ~90 s (window 1), so a code that was shoulder-surfed, phished or read
+      // from a log could be used again. Accept a time-step only if it is newer than the last accepted one, claimed
+      // atomically (the conditional updateMany) so two concurrent requests with the same code cannot both win.
+      const claimed = await this.prisma.user.updateMany({
+        where: { id: user.id, OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: step } }] },
+        data: { twoFaLastStep: step },
+      });
+      if (claimed.count === 1) return { ok: true, remaining: null };
+      // A TOTP-shaped code is never a recovery code: a replayed (or older-step) code is simply refused.
+      await this.audit.log({ actor: user.id, action: "auth.2fa.replay_rejected" });
+      return { ok: false, remaining: null };
     }
     // A code's MAC was written under whichever key was current at the time; during a key rotation the previous
     // key's MAC must still match (the plaintext is gone, so a rotation cannot rewrite it) → match any candidate.
@@ -639,7 +652,7 @@ export class AuthService {
       throw new UnauthorizedException("invalid 2FA code");
     }
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: userId }, data: { twoFaEnabled: false, twoFaSecret: null, twoFaEnabledAt: null } });
+      await tx.user.update({ where: { id: userId }, data: { twoFaEnabled: false, twoFaSecret: null, twoFaEnabledAt: null, twoFaLastStep: null } });
       await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
     });
     await this.audit.log({ actor: userId, action: "auth.2fa.disabled" });

@@ -46,6 +46,8 @@ model User {
   twoFaSecret        String?
   twoFaEnabled       Boolean                 @default(false)
   twoFaEnabledAt     DateTime?
+  // Last accepted TOTP time-step (30 s counter): a code whose step is <= this is a replay and is refused.
+  twoFaLastStep      Int?
   emailVerified      Boolean                 @default(false)
   emailVerifiedAt    DateTime?
   uiMode             String                  @default("fleet") // "fleet" | "home"

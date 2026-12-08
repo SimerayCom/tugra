@@ -20,11 +20,37 @@ export class TotpService {
     return QRCode.toDataURL(otpauthUri);
   }
 
-  verify(token: string, secret: string): boolean {
+  /**
+   * The ASCII-digit code the user typed, or null. Authenticator apps show "123 456", so ASCII whitespace is dropped;
+   * after that the code must be exactly `digits` characters 0-9. Full-width / Arabic-Indic / any other Unicode digit is
+   * refused outright (never normalized): one canonical spelling per code keeps rate limits, audit and replay keys exact.
+   */
+  normalizeCode(token: unknown): string | null {
+    if (typeof token !== "string") return null;
+    const t = token.replace(/[ \t]/g, "");
+    return new RegExp(`^[0-9]{${totp.allOptions().digits ?? 6}}$`).test(t) ? t : null;
+  }
+
+  /**
+   * The TOTP time-step (30 s counter) the code belongs to, or null when it is not valid for `secret`. With window 1 the
+   * previous, current and next step are accepted. The caller must reject a step <= the last accepted one (replay);
+   * see AuthService.verifyTwoFactorCode.
+   */
+  matchStep(token: string, secret: string): number | null {
+    const code = this.normalizeCode(token);
+    if (code === null) return null;
     try {
-      return totp.verify({ token, secret });
+      const delta = totp.checkDelta(code, secret);
+      if (delta === null || delta === undefined) return null;
+      const stepSec = totp.allOptions().step ?? 30;
+      return Math.floor(Date.now() / 1000 / stepSec) + delta;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  /** Stateless validity only (no replay protection): prefer matchStep + a stored last step for any login decision. */
+  verify(token: string, secret: string): boolean {
+    return this.matchStep(token, secret) !== null;
   }
 }
