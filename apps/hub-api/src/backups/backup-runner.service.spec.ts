@@ -204,6 +204,22 @@ describe("BackupRunnerService — persisted run outcome", () => {
     expect(typeof data.durationMs).toBe("number");
   });
 
+  it("SUCCESS whose output was cut: measures the stored backup again and records that size", async () => {
+    const send = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "noise\n…(truncated)" }).mockResolvedValueOnce({ exitCode: 0, output: "\nTUGRA_BACKUP_SIZE=2147483648\n" });
+    const { svc, update } = makeCapture(send);
+    await svc.runBackup("db1", "u1");
+    const data = update.mock.calls[0][0].data;
+    expect(data).toMatchObject({ status: "SUCCESS", sizeBytes: 2147483648n, sizeNote: null });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("SUCCESS whose size cannot be read at all: the row says why instead of staying silently empty", async () => {
+    const send = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "noise\n…(truncated)" }).mockResolvedValueOnce({ exitCode: 1, output: "" });
+    const { svc, update } = makeCapture(send);
+    await svc.runBackup("db1", "u1");
+    expect(update.mock.calls[0][0].data).toMatchObject({ status: "SUCCESS", sizeBytes: null, sizeNote: "output_cut" });
+  });
+
   it("SUCCESS: persists durationMs + exitCode 0 and NO errorTail", async () => {
     const { svc, update } = makeCapture(jest.fn().mockResolvedValue({ exitCode: 0, output: "2048" }));
     await svc.runBackup("db1", "u1");

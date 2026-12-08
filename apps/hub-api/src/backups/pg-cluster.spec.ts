@@ -34,11 +34,13 @@ describe("a Postgres backup covers the whole cluster", () => {
   it("another engine's backup is unchanged", () => {
     const s = buildBackupScript({ ...spec("db1", "app"), engine: "MARIADB" } as DbSpec, "t.sql.gz", LOCAL_DEST);
     expect(s).not.toContain(".d/");
-    expect(s).not.toContain("TUGRA_BACKUP_SIZE");
+    expect(s).not.toContain("find "); // no folder beside the main object to count
+    expect(s.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=%s"); // the main object's size, on a line of its own
   });
 
   it("the size is the total the script reports, else the main object's", () => {
     expect(parseSize('{"size": 529}\nTUGRA_BACKUP_SIZE 139000000\n')).toBe(139000000n);
+    expect(parseSize("\nTUGRA_BACKUP_SIZE=529\nTUGRA_BACKUP_SIZE=139000000\n")).toBe(139000000n); // the last one wins
     expect(parseSize('{"status":"success","size":529}')).toBe(529n);
   });
 

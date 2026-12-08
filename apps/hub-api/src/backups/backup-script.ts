@@ -249,6 +249,24 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
 }
 
 /**
+ * Keeps a stage's stderr out of the run's output: prints at most the first 40 and the last 40 lines of it (a progress meter's `\r` redraws
+ * counted as lines of their own, each cut at 300 characters), so what the run says before its size line stays a few KB however long it ran.
+ * The head holds what starts a run (pg_basebackup's start point), the tail what ends it (the reason it failed).
+ */
+export const BOUND_FN =
+  `__tugra_bound() { [ -s "$1" ] || return 0; tr '\\r' '\\n' < "$1" | awk 'NF' | cut -c1-300 | ` +
+  `awk 'NR<=40{print;next}{r[NR%40]=$0}END{if(NR>80){printf "…(%d lines omitted)\\n",NR-80;for(i=NR-39;i<=NR;i++)print r[i%40]}else for(i=41;i<=NR;i++)print r[i%40]}' >&2; }`;
+
+/** Run `cmd` with its stderr in a file; print the bounded excerpt of it (see {@link BOUND_FN}) and, when `cmd` failed, stop with its exit code. */
+export function boundedStderr(cmd: string): string[] {
+  return [
+    `__e=$(mktemp /tmp/tugra-err.XXXXXX)`,
+    `${cmd} 2>"$__e" || { __rc=$?; __tugra_bound "$__e"; rm -f "$__e"; exit "$__rc"; }`,
+    `__tugra_bound "$__e"; rm -f "$__e"`,
+  ];
+}
+
+/**
  * Shared dump→gzip→(gpg)→sink pipeline, decoupled from the managed-DB shape so the HUB's own Postgres backup
  * can reuse it. `dumpCmd` writes the raw dump to stdout; `nsId` is the storage namespace (the S3 object prefix
  * / local subdir, e.g. a database id or "hub"); `prelude` lines (a readiness/existence check) run first. The
@@ -279,29 +297,30 @@ export function buildDumpUploadScript(
   const pipe = watch ? [dumpCmd, xferStage(watch), "gzip"] : [dumpCmd, "gzip"];
   if (dest.encryption.enabled) pipe.push(gpgEncrypt(dest));
 
+  // The run's own stderr (a dump tool's progress, an upload client's chatter) goes to a file and only a bounded, collapsed excerpt is
+  // printed: the agent keeps the first 64 KB of a run's output, so unbounded noise would push the size line off the end.
+  lines.push(BOUND_FN);
   if (dest.type === "S3" && dest.s3) {
     lines.push(MC_INSTALL);
     const target = mcTarget(dest.s3, nsId, filename);
     // bash -o pipefail (NOT plain `sh -c`): the inner shell must fail the whole command when the DUMP
     // stage fails — otherwise `mc pipe` still exits 0 after uploading a truncated/empty object and the
     // backup is recorded SUCCESS (silent data loss). The outer script's pipefail does not reach this subshell.
-    lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`);
-    // size of the uploaded object
-    lines.push(`${mcHostEnv(dest.s3)} mc stat --json ${target}`);
-    if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
+    lines.push(...boundedStderr(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`));
   } else {
     const dir = backupDir(nsId);
     const file = backupPath(nsId, filename);
     lines.push(`mkdir -p ${dir}`);
     if (opts?.atomicLocal) {
-      lines.push(`${pipe.join(" | ")} > ${file}.part`);
+      lines.push(...boundedStderr(`{ ${pipe.join(" | ")} > ${file}.part; }`));
       lines.push(`mv ${file}.part ${file}`);
     } else {
-      lines.push(`${pipe.join(" | ")} > ${file}`);
+      lines.push(...boundedStderr(`{ ${pipe.join(" | ")} > ${file}; }`));
     }
-    lines.push(`stat -c %s ${file}`);
-    if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
   }
+  // the size of what was stored, on a line of its own and as the last thing the run says (a cluster backup then adds its total after it)
+  lines.push(...backupSizeLines(nsId, filename, dest, { cluster: false }));
+  if (opts?.after) lines.push(...opts.after(watch ? xferStage(watch) : null));
   return lines.join("\n");
 }
 

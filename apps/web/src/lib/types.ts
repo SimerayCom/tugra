@@ -2703,6 +2703,7 @@ export interface Backup {
   status: BackupStatus;
   filename: string;
   sizeBytes: string | null;
+  sizeNote: string | null; // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: string | null; // which destination stored it (null = local disk)
   destinationType: string | null; // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: string;

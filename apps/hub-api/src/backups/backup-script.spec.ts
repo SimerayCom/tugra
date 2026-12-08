@@ -59,7 +59,8 @@ describe("backup-script", () => {
       expect(s).toContain("pg_dump -Fc -Z0 --no-owner --no-acl -U 'tugra' 'appdb'");
       expect(s).toContain("| gzip");
       expect(s).toContain("> /etc/tugra/backups/db1/t.dump.gz");
-      expect(s).toContain("stat -c %s /etc/tugra/backups/db1/t.dump.gz");
+      expect(s).toContain("stat -c %s '/etc/tugra/backups/db1/t.dump.gz'");
+      expect(s.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=");
       expect(s).not.toContain("mc --quiet pipe");
       expect(s).not.toContain("gpg");
     });
@@ -79,7 +80,7 @@ describe("backup-script", () => {
       const s = buildDumpUploadScript("cat /x", "db1/wal", "seg.gz", LOCAL_DEST, null, { atomicLocal: true });
       expect(s).toContain("> /etc/tugra/backups/db1/wal/seg.gz.part");
       expect(s).toContain("mv /etc/tugra/backups/db1/wal/seg.gz.part /etc/tugra/backups/db1/wal/seg.gz");
-      expect(s).toContain("stat -c %s /etc/tugra/backups/db1/wal/seg.gz");
+      expect(s).toContain("stat -c %s '/etc/tugra/backups/db1/wal/seg.gz'");
     });
 
     it("has no effect on the S3 branch (mc --quiet pipe is already atomic)", () => {
@@ -518,13 +519,16 @@ describe("GPG preflight + encryption check", () => {
     expect(buildDumpUploadScript("DUMP", "db1", "f.gz", LOCAL_DEST)).not.toContain("gpg");
   });
 
-  it("unencrypted LOCAL / S3 dump scripts are byte-identical to the pre-change output", () => {
-    expect(buildDumpUploadScript("DUMP", "db1", "f.gz", LOCAL_DEST)).toBe(
-      ["set -e", "set -o pipefail", "mkdir -p /etc/tugra/backups/db1", "DUMP | gzip > /etc/tugra/backups/db1/f.gz", "stat -c %s /etc/tugra/backups/db1/f.gz"].join("\n"),
-    );
+  it("unencrypted LOCAL / S3 dump scripts keep their pipeline, keep its stderr out of the run's output and end with the size line", () => {
+    const local = buildDumpUploadScript("DUMP", "db1", "f.gz", LOCAL_DEST).split("\n");
+    expect(local.slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
+    expect(local).toContain("mkdir -p /etc/tugra/backups/db1");
+    expect(local.some((l) => l.startsWith("{ DUMP | gzip > /etc/tugra/backups/db1/f.gz; } 2>\"$__e\" || "))).toBe(true);
+    expect(local.pop()).toContain("TUGRA_BACKUP_SIZE=%s");
     const s3 = buildDumpUploadScript("DUMP", "db1", "f.gz", s3Dest);
     expect(s3.split("\n").slice(0, 2)).toEqual(["set -e", "set -o pipefail"]);
-    expect(s3).toContain("bash -o pipefail -c 'DUMP | gzip | mc --quiet pipe tdest/my-bucket/tugra/db1/f.gz'");
+    expect(s3).toContain("bash -o pipefail -c 'DUMP | gzip | mc --quiet pipe tdest/my-bucket/tugra/db1/f.gz' 2>\"$__e\" ||");
+    expect(s3.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=%s");
   });
 
   it("a key containing a single quote is shq-safe in the dump and the encryption check", () => {

@@ -17,6 +17,8 @@ export interface BackupRun {
   filename: string;
   volumeName?: string;
   sizeBytes: string | null;
+  /** Why sizeBytes is empty on a successful run (the hub could not measure it); absent for volume backups. */
+  sizeNote?: string | null;
   durationMs: number | null;
   exitCode: number | null;
   errorTail: string | null;
@@ -56,7 +58,7 @@ export function BackupRunModal({
     [t("databases.runStarted"), formatDateTime(run.createdAt)],
     [t("databases.runFinished"), run.completedAt ? formatDateTime(run.completedAt) : "—"],
     [t("databases.runDuration"), formatDuration(run.durationMs)],
-    [t("databases.runSize"), formatSize(run.sizeBytes)],
+    [t("databases.runSize"), run.sizeBytes == null && run.sizeNote ? t("databases.runSizeUnknown") : formatSize(run.sizeBytes)],
     ...(run.exitCode != null ? ([[t("databases.runExitCode"), String(run.exitCode)]] as Array<[string, string]>) : []),
     [t("databases.runDestination"), dest],
     [t("databases.runFile"), run.filename],

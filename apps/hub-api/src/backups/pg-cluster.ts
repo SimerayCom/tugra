@@ -18,6 +18,9 @@ import { dbContainerName } from "../databases/database-script";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport } from "./gpg-key";
 import { mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 
+/** The line a script prints for the size of what it stored (see backup-size.ts). */
+export const SIZE_MARKER = "TUGRA_BACKUP_SIZE";
+
 const shq = (v: string): string => `'${v.replaceAll("'", "'\\''")}'`;
 
 /** The folder (S3 prefix / local directory) beside a backup's main object that holds the cluster's other databases. */
@@ -166,23 +169,29 @@ export function mysqlCompareLines(source: DbSpec, copy: DbSpec): string[] {
 }
 
 /**
- * Lines that print `TUGRA_BACKUP_SIZE <bytes>`: a backup's main object and everything stored beside it (`<file>.d/`, none for most engines).
- * Read-only; a missing folder counts as nothing.
+ * Lines that print the size of what a backup stored, on a line of their own: `TUGRA_BACKUP_SIZE=<bytes>`, or `TUGRA_BACKUP_SIZE=unreadable`
+ * when the object cannot be measured (never a silent 0). By default the main object and everything stored beside it (`<file>.d/`, none for
+ * most engines); `cluster: false` counts the main object alone. Read-only, and it never fails the run: a missing folder counts as nothing,
+ * an unreadable main object is reported as such.
  */
-export function backupSizeLines(nsId: string, filename: string, dest: DestinationSpec): string[] {
+export function backupSizeLines(nsId: string, filename: string, dest: DestinationSpec, opts: { cluster?: boolean } = {}): string[] {
+  const cluster = opts.cluster !== false;
+  const report = `if [ -n "$__main" ]; then printf '\\n${SIZE_MARKER}=%s\\n' "$(( __main + \${__rest:-0} ))"; else printf '\\n${SIZE_MARKER}=unreadable\\n'; fi`;
   if (dest.type === "S3" && dest.s3) {
     const env = mcHostEnv(dest.s3);
     const dir = mcTarget(dest.s3, nsId, clusterDir(filename));
     return [
-      `__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+')`,
-      `__rest=$(${env} mc ls --json --recursive ${dir}/ 2>/dev/null | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' | awk '{s+=$1} END {print s+0}')`,
-      `echo "TUGRA_BACKUP_SIZE $(( \${__main:-0} + \${__rest:-0} ))"`,
+      `__main=$(${env} mc stat --json ${mcTarget(dest.s3, nsId, filename)} 2>/dev/null | grep -Eo '"size": *[0-9]+' | head -n 1 | grep -Eo '[0-9]+' || true)`,
+      cluster
+        ? `__rest=$(${env} mc ls --json --recursive ${dir}/ 2>/dev/null | grep -Eo '"size": *[0-9]+' | grep -Eo '[0-9]+' | awk '{s+=$1} END {print s+0}' || true)`
+        : `__rest=0`,
+      report,
     ];
   }
   const main = `/etc/tugra/backups/${nsId}/${filename}`;
   return [
-    `__main=$(stat -c %s ${shq(main)} 2>/dev/null || echo 0)`,
-    `__rest=$(find ${shq(`${main}.d`)} -type f -printf '%s\\n' 2>/dev/null | awk '{s+=$1} END {print s+0}')`,
-    `echo "TUGRA_BACKUP_SIZE $(( \${__main:-0} + \${__rest:-0} ))"`,
+    `__main=$(stat -c %s ${shq(main)} 2>/dev/null || { wc -c < ${shq(main)}; } 2>/dev/null | tr -d ' ' || true)`,
+    cluster ? `__rest=$(find ${shq(`${main}.d`)} -type f -printf '%s\\n' 2>/dev/null | awk '{s+=$1} END {print s+0}' || true)` : `__rest=0`,
+    report,
   ];
 }

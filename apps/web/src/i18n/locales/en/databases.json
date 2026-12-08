@@ -161,6 +161,7 @@
   "runFinished": "Finished",
   "runDuration": "Duration",
   "runSize": "Size",
+  "runSizeUnknown": "Not measured: the size of this backup could not be read",
   "runExitCode": "Exit code",
   "runDestination": "Destination",
   "runFile": "File",

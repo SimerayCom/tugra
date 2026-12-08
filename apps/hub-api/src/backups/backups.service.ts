@@ -32,6 +32,7 @@ export const BackupViewSchema = z.object({
   status: z.string(),
   filename: z.string(),
   sizeBytes: z.string().nullable(), // BigInt serialized
+  sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(), // which destination stored it (null = local disk)
   destinationType: z.string().nullable(), // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: z.string(),
@@ -82,6 +83,7 @@ export const BaseBackupViewSchema = z.object({
   status: z.string(),
   filename: z.string(),
   sizeBytes: z.string().nullable(), // BigInt serialized
+  sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(),
   pgVersion: z.string().nullable(),
   startLsn: z.string().nullable(), // WAL anchor for the PITR slices (best-effort; may be null)
@@ -550,6 +552,7 @@ export class BackupsService {
       status: b.status,
       filename: b.filename,
       sizeBytes: b.sizeBytes != null ? b.sizeBytes.toString() : null,
+      sizeNote: b.sizeNote,
       destinationId: b.destinationId,
       pgVersion: b.pgVersion,
       startLsn: b.startLsn,
@@ -581,6 +584,7 @@ export class BackupsService {
       status: b.status,
       filename: b.filename,
       sizeBytes: b.sizeBytes != null ? b.sizeBytes.toString() : null,
+      sizeNote: b.sizeNote,
       destinationId: b.destinationId,
       destinationType,
       createdBy: b.createdBy,
