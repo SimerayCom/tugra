@@ -172,6 +172,16 @@ describe("RetentionRunnerService", () => {
     expect(prisma.deployment.findMany.mock.calls[0][0].where.id).toEqual({ notIn: ["d-serving", "d-other"] });
   });
 
+  it("re-reads the serving pointers right before it deletes, and deletes only rows that are still terminal: a deploy that ended and became serving after the scan is spared", async () => {
+    const { svc, prisma, pages } = make({ DEPLOYMENT_RETENTION_DAYS: 90 });
+    prisma.application.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ servingDeploymentId: "d-late" }]);
+    pages.deployment = [[{ id: "d-old" }, { id: "d-late" }]];
+    await svc.prune();
+    const del = prisma.deployment.deleteMany.mock.calls[0][0].where;
+    expect(del.id.in).toEqual(["d-old"]); // d-late became serving between the scan and the delete
+    expect(del.status).toEqual({ in: ["SUCCESS", "FAILED", "CANCELLED"] }); // and a row that went back to QUEUED/RUNNING is never deleted
+  });
+
   it("prunes delivered/failed notifications but never a PENDING one", async () => {
     const { svc, prisma } = make();
     await svc.prune();

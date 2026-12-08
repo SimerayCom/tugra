@@ -730,6 +730,19 @@ export function gitUrlHost(url: string): string | null {
   return m ? m[1].toLowerCase() : null;
 }
 
+/**
+ * An https git URL with its userinfo taken out: `https://user:secret@host/x` or `https://TOKEN@host/x` becomes `https://host/x` and the secret
+ * (the password, else a lone userinfo, as a personal access token is written) comes back separately. Git is never handed a URL that carries a
+ * credential: it would sit in the process arguments (and in a clone's `.git/config`); the caller sends the secret through GIT_ASKPASS instead.
+ */
+export function stripHttpsUserinfo(gitUrl: string): { url: string; secret: string | null } {
+  const m = /^(https:\/\/)([^/@]*)@(.*)$/i.exec(gitUrl ?? "");
+  if (!m) return { url: gitUrl ?? "", secret: null };
+  const colon = m[2].indexOf(":");
+  const secret = colon >= 0 ? m[2].slice(colon + 1) : m[2];
+  return { url: `${m[1]}${m[3]}`, secret: secret || null };
+}
+
 export function gitAuthUrl(gitUrl: string): string {
   return gitUrl.replace(/^https:\/\//i, "https://x-access-token@");
 }
@@ -1047,10 +1060,12 @@ export function staticNginxConf(): string {
 export function gitRemoteHeadScript(app: AppSpec, nonce: string): string {
   if (!isMarkNonce(nonce)) throw new Error("gitRemoteHeadScript: invalid nonce");
   const branch = app.gitBranch || "main";
-  const url = app.gitUrl ?? "";
+  const stripped = stripHttpsUserinfo(app.gitUrl ?? "");
+  const url = stripped.url; // never a credential in git's arguments
+  const gitTokenValue = app.gitToken || stripped.secret;
   const ssh = isSshGitUrl(url);
   const useSsh = !!app.gitSshKey && ssh;
-  const useToken = !!app.gitToken && /^https:\/\//i.test(url);
+  const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
   const steps = ["set -e"];
   let env = "GIT_TERMINAL_PROMPT=0";
   let target = url;
@@ -1065,7 +1080,7 @@ export function gitRemoteHeadScript(app: AppSpec, nonce: string): string {
     target = gitAuthUrl(url);
     steps.push(
       ...secretsDirPrelude(),
-      `printf %s ${shq(b64(app.gitToken!))} | base64 -d > "$sd/token"`,
+      `printf %s ${shq(b64(gitTokenValue!))} | base64 -d > "$sd/token"`,
       'chmod 600 "$sd/token"',
       `printf '%s\\n' '#!/bin/sh' 'cat "$(dirname "$0")/token"' > "$sd/askpass"`,
       'chmod 700 "$sd/askpass"',
@@ -1096,7 +1111,9 @@ export function parseRemoteHead(output: string, nonce: string | null | undefined
  */
 export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   const branch = app.gitBranch || "main";
-  const url = app.gitUrl ?? "";
+  const stripped = stripHttpsUserinfo(app.gitUrl ?? "");
+  const url = stripped.url; // never a URL with a credential in it: git gets the secret through GIT_ASKPASS below
+  const gitTokenValue = app.gitToken || stripped.secret;
   // Pin to a commit → full branch history (drop --depth 1) so the SHA is reachable for checkout; else shallow.
   const depthFlag = app.gitCommit || app.gitShallowClone === false ? "" : "--depth 1 ";
   const shallow = depthFlag !== "";
@@ -1105,7 +1122,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   const wantSub = app.gitSubmodules === true;
   const ssh = isSshGitUrl(url);
   const useSsh = !!app.gitSshKey && ssh;
-  const useToken = !!app.gitToken && /^https:\/\//i.test(url);
+  const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
   const steps = [`rm -rf ${dir} && mkdir -p ${dir}`];
   if (lfsManaged) {
     // Never let a host-global smudge filter pull LFS during clone/checkout/submodule update; deterministic across hosts.
@@ -1135,7 +1152,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
     authEnv = tokEnv;
     steps.push(
       ...secretsDirPrelude(),
-      `printf %s ${shq(b64(app.gitToken!))} | base64 -d > "$sd/token"`,
+      `printf %s ${shq(b64(gitTokenValue!))} | base64 -d > "$sd/token"`,
       'chmod 600 "$sd/token"',
     );
     if (wantSub || wantLfs) {
@@ -1204,9 +1221,20 @@ esac
   return steps;
 }
 
-/** A failed build leaves its isolated tree behind (to debug); sweep this app's own directories and generated files once they are old. */
-function staleBuildDirSteps(appId: string): string[] {
-  return [`find /etc/tugra/builds -maxdepth 1 -name '${appId}-*' -mmin +120 -exec rm -rf {} + 2>/dev/null || true`];
+/**
+ * The invocation's own lock, held for the life of the deploy shell (fd 9, released when the shell and everything it started have exited), and a
+ * sweep of what OTHER invocations of this app left behind. The sweep deletes a checkout and its generated files only when it can take that
+ * invocation's lock (`flock -n`): a build still running holds it, so it is never swept, however long it has been going. The age of a directory
+ * decides nothing, and without `flock` on the host nothing is swept at all.
+ */
+function buildDirLockSteps(appId: string, bid: string): string[] {
+  const lock = `/etc/tugra/builds/${bid}.lock`;
+  return [
+    "mkdir -p /etc/tugra/builds",
+    `TUGRA_LK=${lock}`,
+    `if command -v flock >/dev/null 2>&1; then exec 9>"$TUGRA_LK" || true; flock -n 9 || true; fi`,
+    `if command -v flock >/dev/null 2>&1; then for lk in /etc/tugra/builds/${appId}-*.lock; do [ -e "$lk" ] || continue; [ "$lk" = "$TUGRA_LK" ] && continue; flock -n "$lk" sh -c 'b=\${1%.lock}; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.plan.json" "$b.plan.json.tmp"; rm -f "$1"' sh "$lk" >/dev/null 2>&1 || true; done; fi`,
+  ];
 }
 
 /** Build the prep steps (clone+build, or pull) that produce `tugra_<appId>:<version>`. */
@@ -1299,7 +1327,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     // BASE_DIR (no leading `/`, no `..`, charset bars spaces/metachars), so it is safe unquoted — and when it
     // is null `base === bd`, keeping every build command byte-identical to the pre-monorepo output.
     const base = app.baseDirectory ? `${bd}/${app.baseDirectory}` : bd;
-    const steps = [...(bid !== app.id ? staleBuildDirSteps(app.id) : []), ...gitCloneSteps(app, bd)];
+    const steps = [...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...gitCloneSteps(app, bd)];
     if (app.baseDirectory) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
       // docker/nixpacks would then use as the build context and `COPY . .` would bake host files into the

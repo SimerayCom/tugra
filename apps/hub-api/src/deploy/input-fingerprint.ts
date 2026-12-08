@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 
 /**
- * A fingerprint of everything a deploy of an app is built and run from, other than the git tree: the app's own settings (every column of its
- * row except the ones that change by themselves), the environment as it resolves for the build and the run (app, shared, linked, secret
- * variables), the build args, the build secrets and the compose per-service domains. Two deploys with the same git tree and the same
- * fingerprint produce the same result; a push may be skipped only then.
+ * The fingerprint of a deploy: a SHA-256 of the EXACT spec the hub dispatched (the object that built the deploy command: the app's settings
+ * as stored, the resolved environment, build args and build secrets, the certificate and DNS-01 hydration, the registry destination and
+ * credential, the compose per-service domains), with what differs per invocation normalised out: the marker nonce, the build-disk need, the
+ * short-lived git token, the one-shot label-scrub flag, the move overrides and the deployment id inside tags. It is taken from the same object
+ * that builds the command, so nothing is resolved twice; a later push renders the spec a deploy would dispatch NOW and hashes it the same way.
+ * Equal hashes and an equal git tree mean the deploy would produce what already runs. No value can be read back from a SHA-256.
  *
- * It is a SHA-256 of a canonical text of those inputs, so no value of theirs can be read back from it. It is deliberately a blacklist: a column
- * that is not listed in {@link VOLATILE_APP_COLUMNS} counts. A column that turns out to change by itself costs a skipped skip (the push
- * deploys); a column wrongly left out would skip a deploy that was needed, so the list errs on the side of fewer exclusions.
+ * The app row part is a blacklist: a column not in {@link VOLATILE_APP_COLUMNS} counts. A column that turns out to change by itself costs a
+ * skipped skip (the push deploys); one wrongly left out would skip a deploy that was needed.
  */
 
 /** App columns that move without anyone changing the app's configuration: runtime state and the image-update probe's bookkeeping. */
@@ -29,34 +30,66 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   "imageUpdateNotifiedDigest",
 ]);
 
+/** Spec fields that differ per invocation without changing what a deploy builds or runs. */
+const PER_INVOCATION_SPEC_FIELDS: ReadonlySet<string> = new Set(["markNonce", "buildDiskNeedBytes", "gitToken", "customLabelsScrub", "prebuilt"]);
+
 /**
- * Whether a Dockerfile's COPY or ADD takes the whole build context (`.`, `./`, `*`) or `.git` itself from the checkout, which brings the git
- * directory (its HEAD, its commit ids) into the image. Only a Dockerfile the hub holds can be read (an inline one); a repository's own
- * Dockerfile cannot, which is why the setting's help text warns about it. `COPY --from=` (another stage) is not the checkout.
+ * Whether the inline Dockerfile's COPY/ADD (or a bind-mounting RUN) can put the checkout's `.git` into the image or read it, or its use of
+ * the build context cannot be told. Only a Dockerfile the hub holds can be read (an inline one); a repository's own Dockerfile cannot, which
+ * is why the setting's help text warns about it. A source is known to be harmless only when it is a plain relative path that names one thing
+ * (no glob, no variable, not `.`, not `.git`, not above the context); `COPY --from=` (another stage) is not the context. The JSON form
+ * (`COPY ["a", "b"]`), heredoc forms and anything that does not parse count as reading the context: the answer errs towards "commit-bound".
  */
-export function dockerfileCopiesGit(text: string | null | undefined): boolean {
+export function dockerfileUsesGitContext(text: string | null | undefined): boolean {
   if (!text) return false;
-  const whole = new Set([".", "./", "*", "./*", ".git", ".git/", "./.git", "./.git/", ".git/*"]);
-  for (const raw of text.replace(/\\\r?\n/g, " ").split(/\r?\n/)) {
-    const m = /^\s*(?:COPY|ADD)\s+(.*)$/i.exec(raw);
+  const logical = text.replace(/\\[ \t]*\r?\n/g, " ").split(/\r?\n/);
+  for (const raw of logical) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (/^RUN\b/i.test(line) && /--mount=[^\s]*type=bind/i.test(line) && !/--mount=[^\s]*from=/i.test(line)) return true; // binds the context
+    const m = /^(COPY|ADD)\s+(.*)$/i.exec(line);
     if (!m) continue;
-    const tokens = m[1].trim().split(/\s+/);
-    if (tokens.some((t) => /^--from=/i.test(t))) continue;
-    const args = tokens.filter((t) => !t.startsWith("--"));
-    if (args.length < 2) continue;
-    const sources = args.slice(0, -1).map((t) => t.replace(/^["'\[]|["',\]]$/g, ""));
-    if (sources.some((t) => whole.has(t))) return true;
+    let rest = m[2].trim();
+    const flags: string[] = [];
+    for (;;) {
+      const f = /^(--[A-Za-z-]+(?:=\S*)?)\s+(.*)$/.exec(rest);
+      if (!f) break;
+      flags.push(f[1]);
+      rest = f[2].trim();
+    }
+    if (flags.some((f) => /^--from=/i.test(f))) continue; // from another stage or image: not the context
+    if (rest.startsWith("<<")) return true; // heredoc: the source is inline text, but the target form is unknown: treat as unknown
+    let args: string[];
+    if (rest.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(rest);
+        if (!Array.isArray(parsed) || !parsed.every((x) => typeof x === "string")) return true;
+        args = parsed as string[];
+      } catch {
+        return true; // not valid JSON: unknown
+      }
+    } else {
+      args = rest.split(/\s+/);
+    }
+    if (args.length < 2) return true;
+    const sources = args.slice(0, -1).map((t) => t.replace(/^["']|["']$/g, ""));
+    for (const raw2 of sources) {
+      if (/^https?:\/\//i.test(raw2) || /^git@/i.test(raw2)) continue; // a remote source (ADD url): not the context
+      const src = raw2.replace(/^(\.\/)+/, ""); // "./package.json" is "package.json"; "." and "./" become empty: the whole context
+      if (!src || /[*?[\]${}`]/.test(src) || src === "." || src.startsWith("/") || src.split("/").some((seg) => seg === ".." || seg === ".git" || seg === ".")) return true;
+    }
   }
   return false;
 }
 
 /**
  * What a deploy of the app consumes of the commit's identity (so the git tree alone does not say what it builds or runs): the deployed SHA as
- * `SOURCE_COMMIT` (runtime or build), a `{sha}` alias tag, or an inline Dockerfile that copies the checkout's `.git`. Such an app is never skipped.
+ * `SOURCE_COMMIT` (runtime or build), a `{sha}` alias tag, or an inline Dockerfile whose use of the context can put `.git` in the image or is
+ * not known. Such an app is never skipped.
  */
 export function consumesCommitIdentity(app: { source?: string | null; sourceCommitMode?: string | null; pushToRegistry?: boolean | null; pushImageTag?: string | null; inlineDockerfile?: string | null }): boolean {
   if (app.source === "GIT" && app.sourceCommitMode && app.sourceCommitMode !== "OFF") return true;
-  if (dockerfileCopiesGit(app.inlineDockerfile)) return true;
+  if (dockerfileUsesGitContext(app.inlineDockerfile)) return true;
   return !!app.pushToRegistry && typeof app.pushImageTag === "string" && app.pushImageTag.includes("{sha}");
 }
 
@@ -77,44 +110,33 @@ function canon(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
-/** The resolved inputs of a deploy that are not columns of the app row. */
-export interface ResolvedDeployInputs {
-  /** The environment as it resolves for the run (shared, linked, secret and app variables, flags applied). */
-  env: Record<string, string>;
-  /** The variables that ride the build, and the build secrets (a DOCKERFILE build mounts them). */
-  buildArgs?: Record<string, string> | null;
-  buildSecrets?: Record<string, string> | null;
-  /** Per-variable flags. */
-  envMeta?: unknown;
-  /** A compose app's per-service domains. */
-  serviceDomains?: readonly unknown[] | null;
-  /**
-   * What the app's settings resolve to behind their ids, read by the SAME resolvers a deploy uses: the registry destination (URL, prefix,
-   * username) and a revision of its credential (a hash of the stored blob, never the secret), the effective certificate resolver and DNS-01
-   * settings, and the settings of the servers it builds and runs on that change the build or the runtime.
-   */
-  effective?: unknown;
+/** The app row without the columns that move by themselves. */
+export function stableAppRow(app: Record<string, unknown>): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(app)) if (!VOLATILE_APP_COLUMNS.has(k)) row[k] = v;
+  return row;
 }
 
-export interface DeployInputs {
+export interface DispatchedSpecHash {
   fingerprint: string;
-  /** The deploy consumes the commit's identity: a push may be skipped only when it is the very commit the running deployment built. */
+  /** The deploy consumes the commit's identity: a push is never skipped for such an app. */
   commitBound: boolean;
 }
 
-/** The fingerprint of an app's deploy inputs (see the file comment). `app` is the app row as stored. */
-export function deployInputFingerprint(app: Record<string, unknown>, inputs: ResolvedDeployInputs): DeployInputs {
-  const row: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(app)) if (!VOLATILE_APP_COLUMNS.has(k)) row[k] = v;
-  const text = canon({
-    v: 1,
-    app: row,
-    env: inputs.env ?? {},
-    envMeta: inputs.envMeta ?? null,
-    buildArgs: inputs.buildArgs ?? null,
-    buildSecrets: inputs.buildSecrets ?? null,
-    serviceDomains: inputs.serviceDomains ?? null,
-    effective: inputs.effective ?? null,
-  });
+/**
+ * The fingerprint of the spec a deploy dispatches. `spec` is the object that built the command (an AppSpec), `app` the stored row it was
+ * built from, `depId` the deployment id its tags carry (normalised out, so a rendered spec for a push hashes like the dispatched one).
+ */
+export function dispatchedSpecHash(app: Record<string, unknown>, spec: object, depId: string, serviceDomains: readonly unknown[] = []): DispatchedSpecHash {
+  const rest: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(spec)) if (!PER_INVOCATION_SPEC_FIELDS.has(k)) rest[k] = v;
+  // the deployment id inside tags, as a whole token (never a stray run of the same characters inside another value)
+  const idRe = new RegExp(`(?<![A-Za-z0-9])${depId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "g");
+  const text = canon({ v: 2, app: stableAppRow(app), spec: rest, serviceDomains }).replace(idRe, "<dep>");
   return { fingerprint: createHash("sha256").update(text).digest("hex"), commitBound: consumesCommitIdentity(app) };
+}
+
+/** A hash of arbitrary rows (the cheap input revision a skip decision re-reads under the lock). */
+export function revisionHash(parts: unknown): string {
+  return createHash("sha256").update(canon(parts)).digest("hex");
 }
