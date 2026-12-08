@@ -97,20 +97,30 @@ describe("the stall watcher's phase budgets", () => {
       expect(r.status).toBe(0);
     });
 
-    it("for a PostgreSQL restore the client process alone is NOT evidence: with no active session of the run it is stopped, whatever process runs", () => {
+    it("a healthy restore is not killed after its last byte while its client is alive: quiet probes (no active session, or a probe that fails) do not stop it", () => {
       probeFile("0 0 -");
-      const r = run([bytes, client(40)], { firstByteSec: 60, restore: { probe: probe(), checks: 3 } });
+      const quiet = run([bytes, client(9)], { firstByteSec: 60, restore: { probe: probe(), checks: 3 } });
+      expect(quiet.stderr).not.toContain("TUGRA_STALLED");
+      expect(quiet.status).toBe(0);
+      expect(quiet.secs).toBeGreaterThan(8);
+      // a probe that fails outright (a hung or refused call prints nothing) says nothing about the restore
+      const failing = run([bytes, client(9)], { firstByteSec: 60, restore: { probe: `false`, checks: 3 } });
+      expect(failing.stderr).not.toContain("TUGRA_STALLED");
+      expect(failing.status).toBe(0);
+    });
+
+    it("…but once the client is gone and the database shows no work either, N checks in a row stop it", () => {
+      probeFile("0 0 -");
+      const r = run([bytes, `( ${client(2)} ) ; sleep 40`], { firstByteSec: 60, restore: { probe: probe(), checks: 3 } });
       expect(r.stderr).toContain("TUGRA_STALLED: the restore shows no sign of life after its last byte (3 checks)");
       expect(r.status).not.toBe(0);
     });
 
-    it("an engine without a session probe is kept by its own client process (tagged with the run's id), up to its tail budget", () => {
-      const ok = run([bytes, client(9)], { firstByteSec: 60, tailSec: 30, restore: { probe: null, checks: 3 } });
+    it("an engine without a session probe is kept by its live client for as long as the client lives: no time cap ends it", () => {
+      const ok = run([bytes, client(12)], { firstByteSec: 60, restore: { probe: null, checks: 3 } });
       expect(ok.stderr).not.toContain("TUGRA_STALLED");
       expect(ok.status).toBe(0);
-      const capped = run([bytes, client(40)], { firstByteSec: 60, tailSec: 4, restore: { probe: null, checks: 3 } });
-      expect(capped.stderr).toContain("TUGRA_STALLED: the transfer did not finish within 4s of its last byte");
-      expect(capped.status).not.toBe(0);
+      expect(ok.secs).toBeGreaterThan(11);
     });
 
     it("a process of ANOTHER run, or any docker child, is not evidence that this restore is alive", () => {
@@ -178,6 +188,14 @@ describe("the stall watcher's phase budgets", () => {
       expect(r.status).not.toBe(0);
     });
 
+    it("the deadline is wall clock: the time a slow probe takes counts, it is not a count of polls", () => {
+      // every poll costs a 3 s probe; counted as polls (1 s each) a 6 s deadline would be reached only after ~24 s of real time
+      const r = run([start, bytes, `sleep 40`], { firstByteSec: 60, deadlineSec: 6, restore: { probe: `sleep 3; echo "1 0 -"`, checks: 3 } });
+      expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 6s");
+      expect(r.status).not.toBe(0);
+      expect(r.secs).toBeLessThan(16);
+    });
+
     it("the overall deadline is enforced on its own, with no object in flight (between objects, after the last one)", () => {
       const r = run([start, bytes, end, `sleep 40`], { firstByteSec: 60, deadlineSec: 4 });
       expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 4s");
@@ -234,6 +252,14 @@ describe("the stall watcher's phase budgets", () => {
       expect(s).toContain('$__t30 docker exec -e PGAPPNAME="$__run-probe"'); // so has the liveness probe, under a name of its own
       expect(s).toContain("did not finish within its deadline of 7200s");
       expect(buildRestoreScript(pg, "f.dump.gz", LOCAL_DEST, "src")).not.toContain("outage deadline");
+    });
+
+    it("a restore of an engine without a session probe has no time cap after its last byte: only its client being gone, or the caller's deadline, ends it", () => {
+      const mysql = { id: "dst", engine: "MYSQL", image: "mysql:8", port: 3306, credentials: { username: "tugra", password: "pw", database: "app" } } as never;
+      const s = buildRestoreScript(mysql, "f.sql.gz", LOCAL_DEST, "src");
+      expect(s).toContain("TUGRA_RUN=$__run");
+      expect(s).not.toContain("of its last byte"); // no tail budget
+      expect(s).not.toContain("tugra-cluster-backup"); // (and no Postgres cluster checks)
     });
 
     it("a Postgres backup's cluster restore script and its dump script share the same watcher shape", () => {

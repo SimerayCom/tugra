@@ -243,8 +243,6 @@ export const XFER_TAIL_SEC = 1800;
 export const XFER_DEAD_CHECKS = 4;
 /** A restore session that stays `active` but waits on a lock this long is as good as dead: it is stopped with the lock it waits on in the reason. */
 export const XFER_LOCK_SEC = 600;
-/** An engine without a session probe is judged by its client process alone, which proves little: after its last byte it gets this long. */
-export const XFER_NO_PROBE_TAIL_SEC = 3600;
 
 export { CONTROL_CALL_SEC, CONTROL_KILL_GRACE_SEC, CONTROL_TIMEOUT_LINE };
 
@@ -254,11 +252,13 @@ export interface StallWatchOpts {
   /** After an object's last byte (no counting stage running) stop the run when this many seconds passed: a BACKUP's upload finishing, or an engine without a session probe. */
   tailSec?: number;
   /**
-   * RESTORE: after an object's last byte, the restore is judged alive by evidence, and `checks` polls in a row without it stop the run.
+   * RESTORE: after an object's last byte, the restore is alive while its own client process is (found by the run's tag, `TUGRA_RUN=$__run` on its command
+   * line), and `checks` polls in a row with that client GONE (and no sign of work from the database) stop the run. A live client is never stopped for quiet:
+   * a restore that works for hours after its last byte is what a big database does, and only the caller's deadline (`deadlineSec`) ends it.
    *  - `probe` (PostgreSQL): a shell command printing `<active> <lock-waiting> <wait event>` for the run's own tagged sessions (`application_name` = `$__run`).
-   *    Only an `active` session that is not waiting on a lock is evidence; the tagged client process alone is not. Sessions that wait on a lock count as
-   *    "alive but stuck" for `lockSec`, then the run is stopped saying which lock.
-   *  - no `probe` (other engines): the restore's own client process, found by the run's tag (`TUGRA_RUN=$__run` on its command line) — pair it with `tailSec`.
+   *    An `active` session not waiting on a lock is a sign of work. A probe that fails or prints nothing says nothing (it is not "no work"). Sessions that wait
+   *    on a lock are "alive but stuck": after `lockSec` of that the run is stopped saying which lock, whatever the client does.
+   *  - no `probe` (other engines): the client process is the only evidence there is.
    *  - `cancel`: a shell command that cancels the restore's sessions server-side; on expiry it runs first, then the client process is killed by its tag.
    * `$__run` must be set by the script before the watcher starts.
    */
@@ -309,7 +309,11 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `    __stop() { echo "TUGRA_STALLED: $1" >&2; __cancel; kill -USR2 $$ 2>/dev/null; __kids TERM; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; __kids KILL; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; kill -KILL $$ 2>/dev/null; exit 0; }`,
     // a counting stage (`dd`) is running somewhere below the script
     `    __dd() { pgrep -P "$1" -x dd >/dev/null 2>&1 && return 0; for __c in $(pgrep -P "$1" 2>/dev/null); do __dd "$__c" && return 0; done; return 1; }`,
-    `    __last=-1; __idle=0; __t=0; __seen=0; __pre=0; __tail=0; __dead=0; __lock=0; __lsz=-1; __pns=-1; __el=0`,
+    `    __last=-1; __idle=0; __t=0; __seen=0; __pre=0; __tail=0; __dead=0; __lock=0; __lsz=-1; __pns=-1; __t0=$(date +%s)`,
+    // the deadline is WALL CLOCK (what `date` says, probes and every slow call included), never a count of polls
+    ...(opts.deadlineSec
+      ? [`    __dl() { if [ $(($(date +%s) - __t0)) -ge ${opts.deadlineSec} ]; then ${kill(`the run did not finish within its deadline of ${opts.deadlineSec}s`)}; fi; }`]
+      : []),
     // sleep holds no pipe of the run: the agent waits for the script's output to close, and a watcher's sleep outliving the script
     // would keep it open until the agent gives up on the run. The watcher itself still holds the run's output, so it looks for its
     // script EVERY second and leaves within a second of its end — even when a later `trap … EXIT` replaced the one that kills it
@@ -317,6 +321,7 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     // "WaitDelay expired", so every Redis restore and project move with a Redis failed).
     `    while sleep 1 </dev/null >/dev/null 2>&1; do`,
     `      kill -0 $$ 2>/dev/null || exit 0`,
+    ...(opts.deadlineSec ? [`      __dl`] : []),
     `      __t=$((__t + 1)); [ "$__t" -ge ${pollSec} ] || continue; __t=0`,
     // the file holds dd's progress lines and the script's @start / @end marks: how many objects started and ended, and the last count of the current one
     `      read -r __ns __ne __cur <<< "$(tr '\\r' '\\n' < ${f} 2>/dev/null | awk '/^@start/{s++;c=0;next}/^@end/{e++;next}/^ *[0-9]/{c=$1+0}END{printf "%d %d %.0f\\n",s,e,c}')"`,
@@ -326,10 +331,7 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `      [ "$__cur" != 0 ] && __seen=1`,
     // any new line in the byte-count file (a transfer's last count included, even when it equals the one before) is progress for the quiet-phase budgets
     `      __sz=$(wc -c < ${f} 2>/dev/null | tr -d ' '); [ "$__sz" != "$__lsz" ] && { __lsz=$__sz; __tail=0; __dead=0; __lock=0; }`,
-    // the overall deadline is judged first and on its own: whatever phase the run is in, and whether or not any object is in flight
-    ...(opts.deadlineSec
-      ? [`      __el=$((__el + ${pollSec})); if [ "$__el" -ge ${opts.deadlineSec} ]; then ${kill(`the run did not finish within its deadline of ${opts.deadlineSec}s`)}; fi`]
-      : []),
+    // (the overall deadline is judged at the top of every second, on its own: whatever phase the run is in, and whether or not any object is in flight)
     // an object is in flight from its @start to its @end; a script that marks nothing is one object for its whole run
     `      if [ "$__ns" = 0 ] || [ "$__ns" -gt "$__ne" ]; then`,
     // with a first-byte budget an object that has not moved a byte yet is judged by THAT budget alone (a counter waiting for its first byte must not
@@ -347,15 +349,17 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
             : []),
           ...(rs && probe
             ? [
-                // evidence from the database itself: an active session of this run that is not waiting on a lock. A lock wait is "alive, but stuck" until its budget.
+                // evidence from the database: an active session of this run that is not waiting on a lock is work; sessions waiting on a lock are "alive, but
+                // stuck" until their budget; nothing at all (or a probe that failed) falls back to the client process, which a healthy restore keeps
                 `          read -r __pa __pl __pe <<< "$(${probe})"; __pa=\${__pa:-0}; __pl=\${__pl:-0}; __pe=\${__pe:--}`,
                 `          if [ "$__pa" -gt 0 ] 2>/dev/null; then __dead=0; __lock=0`,
                 `          elif [ "$__pl" -gt 0 ] 2>/dev/null; then __dead=0; __lock=$((__lock + ${pollSec})); if [ "$__lock" -ge ${lockSec} ]; then __stop "the restore has been waiting on a lock (wait event: $__pe) for ${lockSec}s"; fi`,
-                `          else __dead=$((__dead + 1)); __lock=0; fi`,
+                `          else __lock=0; if pgrep -f -- "TUGRA_RUN=$__run( |$)" >/dev/null 2>&1; then __dead=0; else __dead=$((__dead + 1)); fi; fi`,
+                ...(opts.deadlineSec ? [`          __dl`] : []), // the probe took its time: the deadline counts it
               ]
             : rs
               ? [
-                  // no session probe: the tagged client process is the only evidence there is (and the tail budget above bounds it)
+                  // no session probe: the tagged client process is the only evidence there is
                   `          if pgrep -f -- "TUGRA_RUN=$__run( |$)" >/dev/null 2>&1; then __dead=0; else __dead=$((__dead + 1)); fi`,
                 ]
               : []),
@@ -512,7 +516,7 @@ export function buildRestoreScript(
   const watcher = stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, {
     firstByteSec: XFER_FIRST_BYTE_SEC,
     deadlineSec: opts.deadlineSec,
-    ...(tagged ? { restore: { probe, cancel }, ...(probe ? {} : { tailSec: XFER_NO_PROBE_TAIL_SEC }) } : {}),
+    ...(tagged ? { restore: { probe, cancel } } : {}),
   });
   const marks = { start: xferMark(watch, "start"), end: xferMark(watch, "end") };
   return [
