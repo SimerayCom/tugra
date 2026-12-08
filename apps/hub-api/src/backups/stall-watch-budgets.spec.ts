@@ -67,30 +67,61 @@ describe("the stall watcher's phase budgets", () => {
   });
 
   describe("after the last byte of a RESTORE", () => {
-    it("an index build that is provably alive (a non-idle backend answers) keeps running for as long as it needs", () => {
-      writeFileSync(join(dir, "alive"), "");
-      const r = run([bytes, `sleep 9`], { firstByteSec: 60, restore: { alive: `test -f ${dir}/alive`, checks: 3 } });
+    // the probe of a PostgreSQL restore prints `<active> <lock-waiting> <wait event>` for the run's own sessions; here a file stands in for the database
+    const probeFile = (text: string) => writeFileSync(join(dir, "probe"), `${text}\n`);
+    const probe = () => `cat ${dir}/probe`;
+    const client = (secs: number, run = "t-run-1") => `bash -c 'sleep ${secs}; true' TUGRA_RUN=${run} >/dev/null 2>&1`;
+
+    it("an index build that is provably alive (an active session of the run, not waiting on a lock) keeps running for as long as it needs", () => {
+      probeFile("1 0 -");
+      const r = run([bytes, `sleep 9`], { firstByteSec: 60, restore: { probe: probe(), checks: 3, lockSec: 3 } });
       expect(r.stderr).not.toContain("TUGRA_STALLED");
       expect(r.status).toBe(0);
       expect(r.stdout).toContain("DONE");
       expect(r.secs).toBeGreaterThan(8);
     });
 
-    it("…and so does one whose own client process (tagged with the run's id) is still running, with no backend answer at all", () => {
-      const r = run([bytes, `bash -c 'sleep 9; true' TUGRA_RUN=t-run-1`], { firstByteSec: 60, restore: { alive: null, checks: 3 } });
+    it("a restore that is blocked on a lock is stopped once the lock budget runs out, naming the lock, although its client process is alive", () => {
+      probeFile("0 1 transactionid");
+      const r = run([bytes, client(40)], { firstByteSec: 60, restore: { probe: probe(), checks: 3, lockSec: 4 } });
+      expect(r.stderr).toContain("TUGRA_STALLED: the restore has been waiting on a lock (wait event: transactionid) for 4s");
+      expect(r.status).not.toBe(0);
+      expect(r.stdout).not.toContain("DONE");
+      expect(r.secs).toBeLessThan(25);
+    });
+
+    it("a lock wait that clears inside its budget is not stopped", () => {
+      probeFile("0 1 relation");
+      const r = run([bytes, `( sleep 3; echo "1 0 -" > $DIR/probe ) & sleep 9`], { firstByteSec: 60, restore: { probe: probe(), checks: 3, lockSec: 6 } });
       expect(r.stderr).not.toContain("TUGRA_STALLED");
       expect(r.status).toBe(0);
-      expect(r.secs).toBeGreaterThan(8);
+    });
+
+    it("for a PostgreSQL restore the client process alone is NOT evidence: with no active session of the run it is stopped, whatever process runs", () => {
+      probeFile("0 0 -");
+      const r = run([bytes, client(40)], { firstByteSec: 60, restore: { probe: probe(), checks: 3 } });
+      expect(r.stderr).toContain("TUGRA_STALLED: the restore shows no sign of life after its last byte (3 checks)");
+      expect(r.status).not.toBe(0);
+    });
+
+    it("an engine without a session probe is kept by its own client process (tagged with the run's id), up to its tail budget", () => {
+      const ok = run([bytes, client(9)], { firstByteSec: 60, tailSec: 30, restore: { probe: null, checks: 3 } });
+      expect(ok.stderr).not.toContain("TUGRA_STALLED");
+      expect(ok.status).toBe(0);
+      const capped = run([bytes, client(40)], { firstByteSec: 60, tailSec: 4, restore: { probe: null, checks: 3 } });
+      expect(capped.stderr).toContain("TUGRA_STALLED: the transfer did not finish within 4s of its last byte");
+      expect(capped.status).not.toBe(0);
     });
 
     it("a process of ANOTHER run, or any docker child, is not evidence that this restore is alive", () => {
-      const r = run([bytes, `bash -c 'sleep 40; true' TUGRA_RUN=some-other-run`], { firstByteSec: 60, restore: { alive: null, checks: 3 } });
+      const r = run([bytes, client(40, "some-other-run")], { firstByteSec: 60, restore: { probe: null, checks: 3 } });
       expect(r.stderr).toContain("TUGRA_STALLED: the restore shows no sign of life");
       expect(r.status).not.toBe(0);
     });
 
     it("a restore that shows no sign of life for N checks in a row is stopped, with the reason", () => {
-      const r = run([bytes, `sleep 40`], { firstByteSec: 60, restore: { alive: `false`, checks: 3 } });
+      probeFile("0 0 -");
+      const r = run([bytes, `sleep 40`], { firstByteSec: 60, restore: { probe: probe(), checks: 3 } });
       expect(r.status).not.toBe(0);
       expect(r.stdout).not.toContain("DONE");
       expect(r.stderr).toContain("TUGRA_STALLED: the restore shows no sign of life after its last byte (3 checks)");
@@ -98,11 +129,21 @@ describe("the stall watcher's phase budgets", () => {
     });
 
     it("a restore that dies half way through its quiet phase is caught once the evidence is gone", () => {
-      writeFileSync(join(dir, "alive"), "");
-      const r = run([bytes, `( sleep 3; rm -f $DIR/alive ) & sleep 40`], { firstByteSec: 60, restore: { alive: `test -f ${dir}/alive`, checks: 3 } });
+      probeFile("1 0 -");
+      const r = run([bytes, `( sleep 3; rm -f $DIR/probe ) & sleep 40`], { firstByteSec: 60, restore: { probe: probe(), checks: 3 } });
       expect(r.stderr).toContain("TUGRA_STALLED: the restore shows no sign of life");
       expect(r.secs).toBeGreaterThan(5);
-      expect(existsSync(join(dir, "alive"))).toBe(false);
+      expect(existsSync(join(dir, "probe"))).toBe(false);
+    });
+
+    it("on expiry the restore's sessions are cancelled server-side first and its client process is killed by its tag, even where it is no child of the script", () => {
+      probeFile("0 1 relation");
+      // a client that outlives the script's own children: started in a subshell that exits at once, so only its tag can find it
+      const detached = `( bash -c 'sleep 30; true' TUGRA_RUN=t-run-1 >/dev/null 2>&1 & )`;
+      const r = run([detached, bytes, `sleep 30`], { firstByteSec: 60, restore: { probe: probe(), cancel: `touch ${dir}/cancelled`, checks: 3, lockSec: 3 } });
+      expect(r.stderr).toContain("waiting on a lock");
+      expect(existsSync(join(dir, "cancelled"))).toBe(true);
+      expect(spawnSync("pgrep", ["-f", "TUGRA_RUN=t-run-1"], { encoding: "utf8" }).stdout.trim()).toBe("");
     });
   });
 
@@ -119,7 +160,7 @@ describe("the stall watcher's phase budgets", () => {
     });
 
     it("between objects, and after the last one (the size measured, the copy compared), nothing is judged: that is outside the transfer", () => {
-      const r = run([start, bytes, end, `sleep 9`, start, bytes, end, `sleep 9`], { firstByteSec: 3, tailSec: 3, restore: { alive: `false`, checks: 2 } });
+      const r = run([start, bytes, end, `sleep 9`, start, bytes, end, `sleep 9`], { firstByteSec: 3, tailSec: 3, restore: { probe: `echo "0 0 -"`, checks: 2 } });
       expect(r.stderr).not.toContain("TUGRA_STALLED");
       expect(r.status).toBe(0);
       expect(r.secs).toBeGreaterThan(17);
@@ -137,9 +178,16 @@ describe("the stall watcher's phase budgets", () => {
       expect(r.status).not.toBe(0);
     });
 
+    it("the overall deadline is enforced on its own, with no object in flight (between objects, after the last one)", () => {
+      const r = run([start, bytes, end, `sleep 40`], { firstByteSec: 60, deadlineSec: 4 });
+      expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 4s");
+      expect(r.status).not.toBe(0);
+      expect(r.secs).toBeLessThan(25);
+    });
+
     it("a caller's own deadline stops a restore that is alive but taking too long, with the reason (the hook a project move uses for its outage budget)", () => {
-      writeFileSync(join(dir, "alive"), "");
-      const r = run([start, bytes, `sleep 40`], { firstByteSec: 60, deadlineSec: 4, restore: { alive: `test -f ${dir}/alive`, checks: 3 } });
+      writeFileSync(join(dir, "probe"), "1 0 -\n");
+      const r = run([start, bytes, `sleep 40`], { firstByteSec: 60, deadlineSec: 4, restore: { probe: `cat ${dir}/probe`, checks: 3 } });
       expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 4s");
       expect(r.status).not.toBe(0);
       expect(r.secs).toBeLessThan(25);
@@ -159,7 +207,9 @@ describe("the stall watcher's phase budgets", () => {
       const pg = { id: "dst", engine: "POSTGRES", image: "postgres:16", port: 5432, credentials: { username: "tugra", password: "pw", database: "app" } } as never;
       const s = buildRestoreScript(pg, "f.dump.gz", LOCAL_DEST, "src");
       expect(s).toContain(`-ge ${XFER_FIRST_BYTE_SEC} ]`);
-      expect(s).toContain("from pg_stat_activity where application_name = '$__run' and state = 'active'");
+      expect(s).toContain("from pg_stat_activity where application_name = '$__run'");
+      expect(s).toContain("wait_event_type = 'Lock'");
+      expect(s).toContain("pg_cancel_backend");
       expect(s).toContain("TUGRA_RUN=$__run");
       expect(s).toContain(`(${XFER_DEAD_CHECKS} checks)`);
       expect(s).not.toContain("did not finish within");

@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { join } from "node:path";
 import { buildBackupScript, buildBackupSizeScript, buildDumpUploadScript, buildRestoreScript } from "./backup-script";
@@ -25,6 +26,13 @@ function agentCaptured(out: Buffer): string {
   return out.length <= AGENT_CAP ? out.toString("utf8") : `${out.subarray(0, AGENT_CAP).toString("utf8")}\n…(truncated)`;
 }
 
+/** A cluster manifest as a backup writes it: header, `db` lines, `globals`, then the terminal record `end <count> <sha256 of the lines before it>`. */
+function manifestOf(dbs: string[], o: { count?: number; hash?: string; lines?: string[] } = {}): string {
+  const body = `${(o.lines ?? ["tugra-cluster-backup 1", ...dbs.map((d) => `db ${d}`), "globals"]).join("\n")}\n`;
+  const hash = o.hash ?? createHash("sha256").update(body).digest("hex");
+  return `${body}end ${o.count ?? dbs.length} ${hash}\n`;
+}
+
 const s3: DestinationSpec = {
   type: "S3",
   s3: { endpoint: "https://s3.example.com", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null } as never,
@@ -45,6 +53,7 @@ case "$1" in
       echo "mc: <ERROR> upload failed" >&2
       exit "$STUB_PIPE_FAIL"
     fi
+    [ -n "$STUB_PIPE_HANG_ON" ] && [[ "$2" == *"$STUB_PIPE_HANG_ON"* ]] && exec sleep 30
     cat > "$STUB_DIR/obj.$(printf %s "$2" | tr '/' '_')"
     awk -v n="\${STUB_MC_STDOUT:-0}" 'BEGIN { for (i = 0; i < n; i++) printf "mc stdout noise line %d that nobody reads at all\\n", i }'
     awk -v n="\${STUB_MC_FRAMES:-0}" 'BEGIN { for (i = 0; i < n; i++) printf "%d.04 GiB / ?  7.05 MiB/s  00:%02d\\r", i, i % 60 }' >&2
@@ -96,12 +105,29 @@ case "$all" in
   *"pg_dump -Fc"*) lines "\${STUB_DUMP_FRAMES:-0}" dump; head -c 5000 /dev/urandom ;;
   *"select count(*) from pg_database"*) echo "\${STUB_DBCOUNT:-3}" ;;
   *datistemplate*) [ -n "$STUB_LIST_FAIL" ] && { echo "psql: error: connection to server failed" >&2; exit 2; }; [ -n "$STUB_LIST_EMPTY" ] || printf 'other1\\nother2\\n' ;;
-  *pg_restore*) cat >> "$STUB_DIR/restored.log"; echo "--- restored" >> "$STUB_DIR/restored.log" ;;
+  *pg_restore*)
+    # which progress files can this restore see while it runs (two restores of one backup at once), and how long does it take (target A is slow, B fast)
+    ls /tmp | grep -c '^tugra-xfer\.src\.t\.dump\.gz\.' >> "$STUB_DIR/seen.log" || true
+    cat >> "$STUB_DIR/restored.log"; echo "--- restored" >> "$STUB_DIR/restored.log"
+    case "$all" in *tgtA*) sleep 5 ;; *tgtB*) sleep 1 ;; esac
+    ls /tmp | grep -c '^tugra-xfer\.src\.t\.dump\.gz\.' >> "$STUB_DIR/seen.log" || true
+    ;;
   *"from pg_database where datname"*) echo 1 ;;
   *current_setting*) echo "replica,0,16MB" ;;
   *pg_database_size*) echo 0 ;;
 esac
 exit 0
+`;
+
+// a stand-in for coreutils' timeout that gives every call one second (`timeout [-k grace] seconds command…`), so the real bounds are exercised without waiting for them
+const TIMEOUT_STUB = `#!/bin/bash
+[ "$1" = "-k" ] && shift 2
+shift
+"$@" & p=$!
+( sleep 1; pkill -P $p 2>/dev/null; kill $p 2>/dev/null ) & w=$!
+wait $p; rc=$?
+kill $w 2>/dev/null
+exit $rc
 `;
 
 describe("a backup's size survives a run that says a lot", () => {
@@ -328,7 +354,7 @@ describe("a backup's size survives a run that says a lot", () => {
 
     it("a hung `mc stat` / `mc ls` after the upload costs 60 s at most and reads as `unreadable`: the stored backup does not fail", () => {
       // a stand-in for coreutils' timeout that gives every call one second, so the 60 s bound is exercised without waiting for it
-      writeFileSync(join(bin, "timeout"), "#!/bin/bash\nshift\n\"$@\" & p=$!\n( sleep 1; kill $p 2>/dev/null ) & w=$!\nwait $p; rc=$?\nkill $w 2>/dev/null\nexit $rc\n");
+      writeFileSync(join(bin, "timeout"), TIMEOUT_STUB);
       chmodSync(join(bin, "timeout"), 0o755);
       const nn = newSizeNonce();
       const script = buildBackupScript(pg, "t.dump.gz", s3, nn);
@@ -419,7 +445,7 @@ describe("a backup's size survives a run that says a lot", () => {
     const modern = {
       STUB_LS_PARENT: parent("t.dump.gz.d/", "t.dump.gz.manifest"),
       STUB_LS: ls("other1.dump.gz", "other2.dump.gz", "globals.sql.gz"),
-      STUB_MANIFEST: "tugra-cluster-backup 1\ndb other1\ndb other2\nglobals",
+      STUB_MANIFEST: manifestOf(["other1", "other2"]),
     };
 
     it("restores every database the manifest lists, and not the roles", () => {
@@ -461,6 +487,27 @@ describe("a backup's size survives a run that says a lot", () => {
       expect(noFolder.captured).toContain("the folder stored beside the backup is gone");
       const emptyFolder = run(preflight(), { ...modern, STUB_LS: "" });
       expect(emptyFolder.status).toBe(4);
+      expect(restored()).toBe(0);
+    });
+
+    it("a truncated, altered or malformed manifest aborts before the target is touched, whatever the folder still holds", () => {
+      const cases: Array<[string, string, string]> = [
+        ["cut off after the header", "tugra-cluster-backup 1\n", "no terminal record"],
+        ["cut off after a database line", "tugra-cluster-backup 1\ndb other1\n", "no terminal record"],
+        ["cut off inside the terminal record", `${manifestOf(["other1", "other2"]).split("end ")[0]}end 2`, "no terminal record"],
+        ["a wrong checksum", manifestOf(["other1", "other2"], { hash: "0".repeat(64) }), "does not match its own checksum"],
+        ["a database line removed after the fact (checksum no longer fits)", manifestOf(["other1", "other2"]).replace("db other2\n", ""), "does not match its own checksum"],
+        ["a duplicate database line", manifestOf(["other1", "other1"], { lines: ["tugra-cluster-backup 1", "db other1", "db other1", "globals"] }), "malformed, duplicate or unknown record"],
+        ["a wrong database count", manifestOf(["other1", "other2"], { count: 3 }), "malformed, duplicate or unknown record"],
+        ["an unknown record", manifestOf(["other1"], { lines: ["tugra-cluster-backup 1", "db other1", "role admin", "globals"] }), "malformed, duplicate or unknown record"],
+        ["a database name it cannot carry", manifestOf(["x"], { lines: ["tugra-cluster-backup 1", "db we;ird", "globals"], count: 1 }), "malformed, duplicate or unknown record"],
+      ];
+      for (const [name, manifest, reason] of cases) {
+        const r = run(preflight(), { ...modern, STUB_MANIFEST: manifest });
+        expect({ name, status: r.status }).toEqual({ name, status: 4 });
+        expect(r.captured).toContain(reason);
+        expect(r.captured).toContain("before it touches the target");
+      }
       expect(restored()).toBe(0);
     });
 
@@ -519,7 +566,7 @@ describe("a backup's size survives a run that says a lot", () => {
       mkdirSync(join(root, "src", "t.dump.gz.d"));
       writeFileSync(join(root, "src", "t.dump.gz.d", "globals.sql.gz"), "");
       expect(run(script).captured).toContain("has no manifest");
-      writeFileSync(join(root, "src", "t.dump.gz.manifest"), "tugra-cluster-backup 1\ndb other1\nglobals\n");
+      writeFileSync(join(root, "src", "t.dump.gz.manifest"), manifestOf(["other1"]));
       const missing = run(script);
       expect(missing.status).toBe(4);
       expect(missing.captured).toContain("the dump of database other1 is missing");
@@ -532,7 +579,7 @@ describe("a backup's size survives a run that says a lot", () => {
       const root = join(dir, "backups");
       const local = (script: string) => script.replaceAll("/etc/tugra/backups", root);
       expect(run(local(buildBackupScript(pg, "t.dump.gz", LOCAL_DEST, newSizeNonce()))).status).toBe(0);
-      expect(readFileSync(join(root, "db1", "t.dump.gz.manifest"), "utf8")).toBe("tugra-cluster-backup 1\ndb other1\ndb other2\nglobals\n");
+      expect(readFileSync(join(root, "db1", "t.dump.gz.manifest"), "utf8")).toBe(manifestOf(["other1", "other2"]));
       expect(readdirSync(join(root, "db1", "t.dump.gz.d")).sort()).toEqual(["globals.sql.gz", "other1.dump.gz", "other2.dump.gz"]);
       const r = run(local(["set -e", "set -o pipefail", ...pgClusterRestorePreflightLines("db1", "t.dump.gz", LOCAL_DEST, 1), ...pgClusterRestoreLines(pg, "db1", "t.dump.gz", LOCAL_DEST, null, null, 1)].join("\n")));
       expect(r.status).toBe(0);
@@ -546,9 +593,75 @@ describe("a backup's size survives a run that says a lot", () => {
       const nn = newSizeNonce();
       const r = run(buildBackupScript(pg, "t.dump.gz", s3, nn), { STUB_LS: ls("x.dump.gz") });
       expect(r.status).toBe(0);
-      expect(readFileSync(objFor(mcTarget(s3.s3!, "db1", "t.dump.gz.manifest")), "utf8")).toBe("tugra-cluster-backup 1\ndb other1\ndb other2\nglobals\n");
+      expect(readFileSync(objFor(mcTarget(s3.s3!, "db1", "t.dump.gz.manifest")), "utf8")).toBe(manifestOf(["other1", "other2"]));
     });
   });
+
+  describe("control operations have deadlines of their own", () => {
+    const withTimeoutStub = () => {
+      writeFileSync(join(bin, "timeout"), TIMEOUT_STUB);
+      chmodSync(join(bin, "timeout"), 0o755);
+    };
+
+    it("a manifest upload that hangs is killed and fails the backup (a backup without its manifest is not a backup), instead of holding it open", () => {
+      withTimeoutStub();
+      const t0 = Date.now();
+      const r = run(buildBackupScript(pg, "t.dump.gz", s3, newSizeNonce()), { STUB_LS: "", STUB_PIPE_HANG_ON: ".manifest" });
+      expect(r.status).not.toBe(0);
+      expect(r.status).not.toBeNull();
+      expect(r.captured).not.toContain("TUGRA_BACKUP_SIZE");
+      expect(Date.now() - t0).toBeLessThan(25_000);
+    });
+
+    it("the cluster's database enumeration, the manifest upload and the local listings and manifest reads carry an explicit timeout with a kill grace", () => {
+      const script = buildBackupScript(pg, "t.dump.gz", LOCAL_DEST, newSizeNonce());
+      expect(script).toContain('__t30="timeout -k 5 30"');
+      expect(script).toContain('__t120="timeout -k 5 120"');
+      expect(script).toContain("$($__t30 docker exec");
+      expect(script).toContain("$__t120 bash -o pipefail -c");
+      const restore = pgClusterRestorePreflightLines("src", "t.dump.gz", LOCAL_DEST, 1).join("\n");
+      expect(restore).toContain("$($__t30 ls -1");
+      expect(restore).toContain("$__t30 cat ");
+    });
+
+    it("a local listing that hangs aborts the restore, the main database untouched", () => {
+      withTimeoutStub();
+      const root = join(dir, "backups");
+      mkdirSync(join(root, "src", "t.dump.gz.d"), { recursive: true });
+      writeFileSync(join(bin, "ls"), "#!/bin/bash\nexec sleep 30\n");
+      chmodSync(join(bin, "ls"), 0o755);
+      const script = [...pgClusterRestorePreflightLines("src", "t.dump.gz", LOCAL_DEST, null), "echo REACHED"].join("\n").replaceAll("/etc/tugra/backups", root);
+      const t0 = Date.now();
+      const r = run(script);
+      expect(r.status).toBe(4);
+      expect(r.captured).toContain("could not list the folder the backup is stored in");
+      expect(r.captured).not.toContain("REACHED");
+      expect(Date.now() - t0).toBeLessThan(25_000);
+    });
+  });
+
+  it("two restores of the same backup into different targets at once each keep a private progress file: the one that finishes first cannot disturb the other", async () => {
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, STUB_DIR: dir, STUB_LS_PARENT: "[2026-12-05 10:00:00 UTC]  1.0MiB STANDARD t.dump.gz" };
+    const go = (db: DbSpec, name: string) =>
+      new Promise<{ status: number | null; out: string }>((resolve) => {
+        const file = join(dir, `${name}.sh`);
+        writeFileSync(file, buildRestoreScript(db, "t.dump.gz", s3, "src", { format: null }));
+        const child = spawn("bash", ["-c", `bash ${JSON.stringify(file)} 2>&1`], { env });
+        let out = "";
+        child.stdout.on("data", (c) => (out += c));
+        child.on("close", (status) => resolve({ status, out }));
+      });
+    const [a, b] = await Promise.all([go({ ...pg, id: "tgtA" } as DbSpec, "a"), go({ ...pg, id: "tgtB" } as DbSpec, "b")]);
+    expect(a.status).toBe(0);
+    expect(b.status).toBe(0);
+    expect(a.out).not.toContain("TUGRA_STALLED");
+    expect(b.out).not.toContain("TUGRA_STALLED");
+    const seen = readFileSync(join(dir, "seen.log"), "utf8").trim().split("\n").map(Number);
+    expect(Math.max(...seen)).toBe(2); // while both ran there were two files, one each
+    expect(seen[seen.length - 1]).toBe(1); // when B finished, A's file was still there
+    expect(readdirSync("/tmp").filter((n) => n.startsWith("tugra-xfer.src.t.dump.gz."))).toEqual([]); // and both removed their own
+    expect(buildRestoreScript(pg, "t.dump.gz", s3, "src")).toContain('__xf="/tmp/tugra-xfer.src.t.dump.gz.$$.progress"');
+  }, 40_000);
 
   describe("a legacy record (no format: every backup from before manifests) is restored as found", () => {
     const legacy = (dest: DestinationSpec = s3) => [...pgClusterRestorePreflightLines("src", "t.dump.gz", dest, null), ...pgClusterRestoreLines(pg, "src", "t.dump.gz", dest, null, null, null)].join("\n");

@@ -48,7 +48,8 @@ describe("a dump runs while data moves and stops on a stall", () => {
 
   it("a scheduled dump carries the stage and the watcher; the other users of the pipe stay as they were", () => {
     const withWatch = buildDumpUploadScript("pg_dump x", "db1", "f.dump.gz", s3, null, { stallSec: XFER_STALL_SEC });
-    expect(withWatch).toContain("pg_dump x | $TUGRA_XFER 2>>/tmp/tugra-xfer.db1.f.dump.gz.progress | gzip");
+    expect(withWatch).toContain('pg_dump x | $TUGRA_XFER 2>>"$__xf" | gzip');
+    expect(withWatch).toContain('__xf="/tmp/tugra-xfer.db1.f.dump.gz.$$.progress"'); // private to this invocation
     expect(withWatch).toContain(`no data moved for ${XFER_STALL_SEC}s`);
     const plain = buildDumpUploadScript("pg_dump x", "db1", "f.dump.gz", LOCAL_DEST);
     expect(plain).not.toContain("TUGRA_XFER");

@@ -25,7 +25,8 @@ import {
   type S3Config,
 } from "./destination";
 import { BOUND_FN, boundedRun } from "./bounded-run";
-import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgClusterRestorePreflightLines, pgRestoreAliveCommand, clusterManifestName } from "./pg-cluster";
+import { CONTROL_CALL_SEC, CONTROL_KILL_GRACE_SEC, CONTROL_TIMEOUT_LINE } from "./control-timeout";
+import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgClusterRestorePreflightLines, pgRestoreProbeCommand, pgRestoreCancelCommand, clusterManifestName } from "./pg-cluster";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
 
@@ -212,7 +213,13 @@ export const XFER_STALL_SEC = 900;
 const XFER_POLL_SEC = 15;
 
 /** Where one transfer's byte count is written: only [A-Za-z0-9_./-], so it is safe bare inside a quoted trap too. */
-const xferFile = (nsId: string, filename: string): string => `/tmp/tugra-xfer.${nsId.replace(/[^A-Za-z0-9_.-]/g, "_")}.${filename.replace(/[^A-Za-z0-9_.-]/g, "_")}.progress`;
+const xferFile = (): string => `"$__xf"`;
+/**
+ * Defines `__xf`, the byte-count file of THIS invocation: the script's own pid is in its name, so two runs of the same backup (a restore into two
+ * targets at once) never share one — one finishing would otherwise truncate and remove the file the other's watcher is reading.
+ */
+const xferFileLine = (nsId: string, filename: string): string =>
+  `__xf="/tmp/tugra-xfer.${nsId.replace(/[^A-Za-z0-9_.-]/g, "_")}.${filename.replace(/[^A-Za-z0-9_.-]/g, "_")}.$$.progress"; export __xf`;
 
 /** The byte-counting stage of the pipe: `$TUGRA_XFER` is `dd ... status=progress` or `cat` (set by {@link stallWatchLines}). */
 const xferStage = (file: string): string => `$TUGRA_XFER 2>>${file}`;
@@ -234,28 +241,37 @@ const xferStage = (file: string): string => `$TUGRA_XFER 2>>${file}`;
 export const XFER_FIRST_BYTE_SEC = 1800;
 export const XFER_TAIL_SEC = 1800;
 export const XFER_DEAD_CHECKS = 4;
+/** A restore session that stays `active` but waits on a lock this long is as good as dead: it is stopped with the lock it waits on in the reason. */
+export const XFER_LOCK_SEC = 600;
+/** An engine without a session probe is judged by its client process alone, which proves little: after its last byte it gets this long. */
+export const XFER_NO_PROBE_TAIL_SEC = 3600;
 
-/** How long one control call (a listing, a database-exists check, a liveness probe) may take before it counts as failed. */
-export const CONTROL_CALL_SEC = 30;
-/** Defines `__t30` (a `timeout` prefix for control calls, empty where `timeout` is missing). */
-export const CONTROL_TIMEOUT_LINE = `command -v timeout >/dev/null 2>&1 && __t30="timeout ${CONTROL_CALL_SEC}" || __t30=""`;
+export { CONTROL_CALL_SEC, CONTROL_KILL_GRACE_SEC, CONTROL_TIMEOUT_LINE };
 
 export interface StallWatchOpts {
   /** Stop the run when an object moved no byte within this many seconds of its start. */
   firstByteSec?: number;
-  /** BACKUP: stop the run when an object's upload did not finish within this many seconds of its last byte. */
+  /** After an object's last byte (no counting stage running) stop the run when this many seconds passed: a BACKUP's upload finishing, or an engine without a session probe. */
   tailSec?: number;
   /**
-   * RESTORE: after an object's last byte it is alive while a process tagged `TUGRA_RUN=$__run` runs or `alive` (a shell command, exit 0 = alive)
-   * succeeds; `checks` polls in a row without either stop the run. `$__run` must be set by the script before the watcher starts.
+   * RESTORE: after an object's last byte, the restore is judged alive by evidence, and `checks` polls in a row without it stop the run.
+   *  - `probe` (PostgreSQL): a shell command printing `<active> <lock-waiting> <wait event>` for the run's own tagged sessions (`application_name` = `$__run`).
+   *    Only an `active` session that is not waiting on a lock is evidence; the tagged client process alone is not. Sessions that wait on a lock count as
+   *    "alive but stuck" for `lockSec`, then the run is stopped saying which lock.
+   *  - no `probe` (other engines): the restore's own client process, found by the run's tag (`TUGRA_RUN=$__run` on its command line) — pair it with `tailSec`.
+   *  - `cancel`: a shell command that cancels the restore's sessions server-side; on expiry it runs first, then the client process is killed by its tag.
+   * `$__run` must be set by the script before the watcher starts.
    */
-  restore?: { alive?: string | null; checks?: number };
-  /** Stop the run when it is still going after this many seconds in all (a caller's own outage deadline). */
+  restore?: { probe?: string | null; cancel?: string | null; checks?: number; lockSec?: number };
+  /**
+   * Stop the run when it is still going after this many seconds in all, whatever phase it is in or whether any object is in flight. This is the hook for a
+   * caller's own outage budget (a project move that froze its writers passes the longest it may stay frozen); it is read at the call that builds the script.
+   */
   deadlineSec?: number;
 }
 
 /** The line that marks the start (`start`) or the end (`end`) of one object's transfer in the byte-count file (the watcher's phase boundaries). */
-export const xferMark = (file: string, kind: "start" | "end"): string => `echo @${kind} >> ${shq(file)}`;
+export const xferMark = (file: string, kind: "start" | "end"): string => `echo @${kind} >> ${file.startsWith('"') ? file : shq(file)}`;
 
 /**
  * The lines that set up the byte count and its watcher. The watcher runs in the background of the script; when a transfer stalls or one of the
@@ -263,10 +279,12 @@ export const xferMark = (file: string, kind: "start" | "end"): string => `echo @
  * but itself (children first). It ends with the script.
  */
 export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_POLL_SEC, opts: StallWatchOpts = {}): string[] {
-  const f = shq(file);
+  const f = file.startsWith('"') ? file : shq(file);
   const kill = (why: string) => `__stop ${shq(why)}`;
-  const checks = opts.restore?.checks ?? XFER_DEAD_CHECKS;
-  const alive = opts.restore?.alive ? `${opts.restore.alive}` : "false";
+  const rs = opts.restore;
+  const checks = rs?.checks ?? XFER_DEAD_CHECKS;
+  const lockSec = rs?.lockSec ?? XFER_LOCK_SEC;
+  const probe = rs?.probe ?? null;
   return [
     `if dd if=/dev/null of=/dev/null status=progress 2>/dev/null; then TUGRA_XFER="dd bs=64k status=progress"; else TUGRA_XFER=cat; fi; export TUGRA_XFER`,
     `: > ${f}`,
@@ -281,12 +299,17 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `  ( set +e +o pipefail`,
     `    __tk() { for __c in $(pgrep -P "$1" 2>/dev/null); do __tk "$__c" "$2"; done; kill -"\${2:-TERM}" "$1" 2>/dev/null; }`,
     `    __kids() { for __c in $(pgrep -P $$ 2>/dev/null); do [ "$__c" = "$BASHPID" ] || __tk "$__c" "$1"; done; }`,
-    `    __stop() { echo "TUGRA_STALLED: $1" >&2; kill -USR2 $$ 2>/dev/null; __kids TERM; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; __kids KILL; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; kill -KILL $$ 2>/dev/null; exit 0; }`,
+    // a restore's own database client and sessions go first: cancelling the sessions server-side (killing the docker client does not stop what runs in the
+    // container), then the client process, found by the run's tag, even where it is no child of the script
+    ...(rs
+      ? [
+          `    __cancel() { ${rs.cancel ?? "true"}; pkill -TERM -f -- "TUGRA_RUN=$__run( |$)" 2>/dev/null; sleep 1; pkill -KILL -f -- "TUGRA_RUN=$__run( |$)" 2>/dev/null; return 0; }`,
+        ]
+      : [`    __cancel() { return 0; }`]),
+    `    __stop() { echo "TUGRA_STALLED: $1" >&2; __cancel; kill -USR2 $$ 2>/dev/null; __kids TERM; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; __kids KILL; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; kill -KILL $$ 2>/dev/null; exit 0; }`,
     // a counting stage (`dd`) is running somewhere below the script
     `    __dd() { pgrep -P "$1" -x dd >/dev/null 2>&1 && return 0; for __c in $(pgrep -P "$1" 2>/dev/null); do __dd "$__c" && return 0; done; return 1; }`,
-    // the restore is alive: its client process (tagged with this run's id on its command line) runs, or the probe finds its sessions working
-    `    __live() { pgrep -f -- "TUGRA_RUN=$__run( |$)" >/dev/null 2>&1 && return 0; ${alive}; }`,
-    `    __last=-1; __idle=0; __t=0; __seen=0; __pre=0; __tail=0; __dead=0; __lsz=-1; __pns=-1; __el=0`,
+    `    __last=-1; __idle=0; __t=0; __seen=0; __pre=0; __tail=0; __dead=0; __lock=0; __lsz=-1; __pns=-1; __el=0`,
     // sleep holds no pipe of the run: the agent waits for the script's output to close, and a watcher's sleep outliving the script
     // would keep it open until the agent gives up on the run. The watcher itself still holds the run's output, so it looks for its
     // script EVERY second and leaves within a second of its end — even when a later `trap … EXIT` replaced the one that kills it
@@ -299,10 +322,11 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `      read -r __ns __ne __cur <<< "$(tr '\\r' '\\n' < ${f} 2>/dev/null | awk '/^@start/{s++;c=0;next}/^@end/{e++;next}/^ *[0-9]/{c=$1+0}END{printf "%d %d %.0f\\n",s,e,c}')"`,
     `      __ns=\${__ns:-0}; __ne=\${__ne:-0}; __cur=\${__cur:-0}`,
     // a new object starts every clock afresh
-    `      if [ "$__ns" != "$__pns" ]; then __pns=$__ns; __last=-1; __idle=0; __seen=0; __pre=0; __tail=0; __dead=0; fi`,
+    `      if [ "$__ns" != "$__pns" ]; then __pns=$__ns; __last=-1; __idle=0; __seen=0; __pre=0; __tail=0; __dead=0; __lock=0; fi`,
     `      [ "$__cur" != 0 ] && __seen=1`,
     // any new line in the byte-count file (a transfer's last count included, even when it equals the one before) is progress for the quiet-phase budgets
-    `      __sz=$(wc -c < ${f} 2>/dev/null | tr -d ' '); [ "$__sz" != "$__lsz" ] && { __lsz=$__sz; __tail=0; __dead=0; }`,
+    `      __sz=$(wc -c < ${f} 2>/dev/null | tr -d ' '); [ "$__sz" != "$__lsz" ] && { __lsz=$__sz; __tail=0; __dead=0; __lock=0; }`,
+    // the overall deadline is judged first and on its own: whatever phase the run is in, and whether or not any object is in flight
     ...(opts.deadlineSec
       ? [`      __el=$((__el + ${pollSec})); if [ "$__el" -ge ${opts.deadlineSec} ]; then ${kill(`the run did not finish within its deadline of ${opts.deadlineSec}s`)}; fi`]
       : []),
@@ -315,22 +339,31 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     ...(opts.firstByteSec
       ? [`        if [ "$__seen" = 0 ]; then __pre=$((__pre + ${pollSec})); if [ "$__pre" -ge ${opts.firstByteSec} ]; then ${kill(`no byte was moved within ${opts.firstByteSec}s of the start`)}; fi; fi`]
       : []),
-    ...(opts.tailSec || opts.restore
+    ...(opts.tailSec || rs
       ? [
           `        if [ "$__seen" = 1 ] && ! __dd $$; then`,
           ...(opts.tailSec
             ? [`          __tail=$((__tail + ${pollSec})); if [ "$__tail" -ge ${opts.tailSec} ]; then ${kill(`the transfer did not finish within ${opts.tailSec}s of its last byte`)}; fi`]
             : []),
-          ...(opts.restore
+          ...(rs && probe
             ? [
-                `          if __live; then __dead=0; else __dead=$((__dead + 1)); fi`,
-                `          if [ "$__dead" -ge ${checks} ]; then ${kill(`the restore shows no sign of life after its last byte (${checks} checks)`)}; fi`,
+                // evidence from the database itself: an active session of this run that is not waiting on a lock. A lock wait is "alive, but stuck" until its budget.
+                `          read -r __pa __pl __pe <<< "$(${probe})"; __pa=\${__pa:-0}; __pl=\${__pl:-0}; __pe=\${__pe:--}`,
+                `          if [ "$__pa" -gt 0 ] 2>/dev/null; then __dead=0; __lock=0`,
+                `          elif [ "$__pl" -gt 0 ] 2>/dev/null; then __dead=0; __lock=$((__lock + ${pollSec})); if [ "$__lock" -ge ${lockSec} ]; then __stop "the restore has been waiting on a lock (wait event: $__pe) for ${lockSec}s"; fi`,
+                `          else __dead=$((__dead + 1)); __lock=0; fi`,
               ]
-            : []),
-          `        else __tail=0; __dead=0; fi`,
+            : rs
+              ? [
+                  // no session probe: the tagged client process is the only evidence there is (and the tail budget above bounds it)
+                  `          if pgrep -f -- "TUGRA_RUN=$__run( |$)" >/dev/null 2>&1; then __dead=0; else __dead=$((__dead + 1)); fi`,
+                ]
+              : []),
+          ...(rs ? [`          if [ "$__dead" -ge ${checks} ]; then ${kill(`the restore shows no sign of life after its last byte (${checks} checks)`)}; fi`] : []),
+          `        else __tail=0; __dead=0; __lock=0; fi`,
         ]
       : []),
-    `      else __idle=0; __pre=0; __tail=0; __dead=0; fi`,
+    `      else __idle=0; __pre=0; __tail=0; __dead=0; __lock=0; fi`,
     `    done ) &`,
     `  TUGRA_WATCH=$!; disown "$TUGRA_WATCH" 2>/dev/null || true`,
     `  trap 'kill "$TUGRA_WATCH" 2>/dev/null; rm -f ${file}' EXIT`,
@@ -387,13 +420,14 @@ export function buildDumpUploadScript(
   //   a segment's spool copy until this passes. The backups that record their own size and say so when they cannot pass false: nothing about the size is a
   //   reason to fail an upload; `size: false` prints no size record (nothing reads it)
   // quiet: print the stage's stderr only when it failed (WAL batches: nothing may crowd out the acknowledgement of each segment)
-  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null, marks: XferMarks | null) => string[]; sizeNonce?: string; verifyStored?: boolean; quiet?: boolean; size?: boolean },
+  // deadlineSec: the longest the whole run may take, enforced by the watcher on its own (see StallWatchOpts.deadlineSec)
+  opts?: { atomicLocal?: boolean; stallSec?: number; pollSec?: number; after?: (xfer: string | null, marks: XferMarks | null) => string[]; sizeNonce?: string; verifyStored?: boolean; quiet?: boolean; size?: boolean; deadlineSec?: number },
 ): string {
-  const lines = ["set -e", "set -o pipefail"];
+  const lines = ["set -e", "set -o pipefail", CONTROL_TIMEOUT_LINE];
   if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
   if (prelude) lines.push(prelude);
-  const watch = opts?.stallSec ? xferFile(nsId, filename) : null;
-  if (watch) lines.push(...stallWatchLines(watch, opts!.stallSec!, opts?.pollSec, { firstByteSec: XFER_FIRST_BYTE_SEC, tailSec: XFER_TAIL_SEC }));
+  const watch = opts?.stallSec ? xferFile() : null;
+  if (watch) lines.push(xferFileLine(nsId, filename), ...stallWatchLines(watch, opts!.stallSec!, opts?.pollSec, { firstByteSec: XFER_FIRST_BYTE_SEC, tailSec: XFER_TAIL_SEC, deadlineSec: opts?.deadlineSec }));
   const pipe = watch ? [dumpCmd, xferStage(watch), "gzip"] : [dumpCmd, "gzip"];
   if (dest.encryption.enabled) pipe.push(gpgEncrypt(dest));
   const marks: XferMarks | null = watch ? { start: xferMark(watch, "start"), end: xferMark(watch, "end") } : null;
@@ -459,7 +493,7 @@ export function buildRestoreScript(
   // (`.sql.gz`); newer ones are `.dump.gz`. Both are OUR dumps of a single DB,
   // so the plain path can safely run atomically (--single-transaction).
   const pgMode: PgMode = filename.includes(".dump") ? "custom" : "sql-atomic";
-  const watch = xferFile(storageDbId, filename);
+  const watch = xferFile();
   const cluster = (marks: XferMarks): string[] =>
     db.engine === "POSTGRES"
       ? [...pgClusterRestoreLines(db, storageDbId, filename, dest, xferStage(watch), marks, opts.format ?? null), ...(opts.verifyAgainst ? pgClusterCompareLines(opts.verifyAgainst, db) : [])]
@@ -469,18 +503,22 @@ export function buildRestoreScript(
   // Every client of this restore that does the real work carries the run's id (see StallWatchOpts.restore): its command line (`TUGRA_RUN=`) for the process, its
   // `application_name` for the sessions. After an object's last byte (pg_restore building indexes, hours on a big table) the restore is kept while one of them is alive.
   const tagged = db.engine === "POSTGRES" || db.engine === "MYSQL" || db.engine === "MARIADB" || db.engine === "MONGO";
-  const alive = db.engine === "POSTGRES" ? pgRestoreAliveCommand(db) : null;
+  // PostgreSQL has a session probe (active sessions of this run, lock waits told apart) and a cancel; the others are judged by their client process alone, which is
+  // bounded by a budget of its own
+  const probe = db.engine === "POSTGRES" ? pgRestoreProbeCommand(db) : null;
+  const cancel = db.engine === "POSTGRES" ? pgRestoreCancelCommand(db) : null;
   // a Postgres cluster's sidecars are checked against its manifest BEFORE the main restore touches the target (see pgClusterRestorePreflightLines)
   const preflight = db.engine === "POSTGRES" ? pgClusterRestorePreflightLines(storageDbId, filename, dest, opts.format ?? null) : [];
   const watcher = stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, {
     firstByteSec: XFER_FIRST_BYTE_SEC,
     deadlineSec: opts.deadlineSec,
-    ...(tagged ? { restore: { alive } } : {}),
+    ...(tagged ? { restore: { probe, cancel }, ...(probe ? {} : { tailSec: XFER_NO_PROBE_TAIL_SEC }) } : {}),
   });
   const marks = { start: xferMark(watch, "start"), end: xferMark(watch, "end") };
   return [
     `__run="tugra-restore-$$-$(date +%s)"`,
     CONTROL_TIMEOUT_LINE,
+    xferFileLine(storageDbId, filename),
     ...watcher,
     ...preflight,
     marks.start,

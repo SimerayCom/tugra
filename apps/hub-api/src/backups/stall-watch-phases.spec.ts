@@ -52,7 +52,7 @@ describe("the stall watcher judges a transfer only while one is running", () => 
 
   it("the restore script counts the cluster's other databases through the same stage as the main one", () => {
     const script = buildRestoreScript({ id: "dst", engine: "POSTGRES", image: "postgres:16", port: 5432, credentials: { username: "tugra", password: "pw", database: "app" } }, "f.dump.gz", LOCAL_DEST, "src");
-    const stage = "$TUGRA_XFER 2>>/tmp/tugra-xfer.src.f.dump.gz.progress";
+    const stage = '$TUGRA_XFER 2>>"$__xf"';
     // the main object's pipe and the loop over the other databases both carry the stage
     expect(script.split(stage).length - 1).toBe(2);
   });

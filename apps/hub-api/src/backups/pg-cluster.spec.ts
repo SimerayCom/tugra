@@ -26,7 +26,7 @@ describe("a Postgres backup covers the whole cluster", () => {
     expect(s).toContain("mc --quiet pipe tdest/bk/tugra/db1/t.dump.gz.gpg.d/globals.sql.gz.gpg");
     expect(s).toContain("TUGRA_BACKUP_SIZE");
     // the other databases go through the same stall watcher and the passphrase never rides as an argument
-    expect(s).toContain(`"$__d" | $TUGRA_XFER 2>>/tmp/tugra-xfer.db1.t.dump.gz.gpg.progress | gzip`);
+    expect(s).toContain(`"$__d" | $TUGRA_XFER 2>>"$__xf" | gzip`);
     expect(s).not.toContain("--passphrase 'k3y'");
     expect(s).toContain("export TUGRA_GPG_KEY='k3y'");
   });

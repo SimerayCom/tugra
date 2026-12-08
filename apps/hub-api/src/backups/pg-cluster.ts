@@ -18,6 +18,7 @@ import { dbContainerName } from "../databases/database-script";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport } from "./gpg-key";
 import { mcHostEnv, mcTarget, type DestinationSpec } from "./destination";
 import { boundedRun } from "./bounded-run";
+import { CONTROL_TIMEOUT_LINE } from "./control-timeout";
 
 /** The line a script prints for the size of what it stored (see backup-size.ts). */
 export const SIZE_MARKER = "TUGRA_BACKUP_SIZE";
@@ -63,23 +64,35 @@ function dbCountQuery(db: DbSpec): string {
 function enumerateDbsLines(db: DbSpec): string[] {
   const fail = (what: string) => `{ echo "TUGRA: could not ${what} of the cluster; the backup would miss databases" >&2; exit 4; }`;
   return [
-    `__dbs=$(${otherDbsQuery(db)}) || ${fail("list the databases")}`,
-    `__dbn=$(${dbCountQuery(db)}) || ${fail("count the databases")}`,
+    `__dbs=$($__t30 ${otherDbsQuery(db)}) || ${fail("list the databases")}`,
+    `__dbn=$($__t30 ${dbCountQuery(db)}) || ${fail("count the databases")}`,
     `case "$__dbn" in ''|*[!0-9]*) ${fail("count the databases")};; esac`,
     `if [ -z "$__dbs" ] && [ "$__dbn" -gt 1 ]; then echo "TUGRA: the list of the cluster's other databases is empty, but the cluster holds $__dbn databases" >&2; exit 4; fi`,
   ];
 }
 
 /**
- * A shell command that exits 0 while THIS restore's own PostgreSQL sessions are doing something: a backend whose `application_name` is the run's id
- * (`$__run`, set on the restore's clients through PGAPPNAME) is `active` in `pg_stat_activity`. A restore building indexes shows as one; a long query of
- * some other session does not count, and neither does the probe's own backend (it has an application_name of its own). The call has its own 30 s: a probe
- * that hangs is a failed check, not a hung watcher.
+ * The restore's liveness probe, a shell command that prints `<active> <lock-waiting> <wait event>` for THIS restore's own PostgreSQL sessions (those whose
+ * `application_name` is the run's id, set on the restore's clients through PGAPPNAME): how many are `active` and not waiting on a lock, how many are active
+ * but waiting on a lock, and which lock wait events. A restore building indexes shows as active; one that waits for a lock does not count as progress. A
+ * long query of some other session is not counted, and neither is the probe's own backend (it runs under a name of its own). The call has its own 30 s: a
+ * probe that hangs prints nothing, which the watcher counts as a dead check.
  */
-export function pgRestoreAliveCommand(db: DbSpec): string {
-  const q = `select 1 from pg_stat_activity where application_name = '$__run' and state = 'active' limit 1`;
+export function pgRestoreProbeCommand(db: DbSpec): string {
+  const q =
+    `select count(*) filter (where state = 'active' and coalesce(wait_event_type, '') <> 'Lock'), ` +
+    `count(*) filter (where state = 'active' and wait_event_type = 'Lock'), ` +
+    `coalesce(string_agg(distinct wait_event, ',') filter (where wait_event_type = 'Lock'), '-') ` +
+    `from pg_stat_activity where application_name = '$__run'`;
+  const psql = `psql -X -At -F' ' -U ${shq(db.credentials.username)} -d ${shq(db.credentials.database)} -c "${q}"`;
+  return `$__t30 docker exec -e PGAPPNAME="$__run-probe" -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${psql} 2>/dev/null`;
+}
+
+/** Cancels, server-side, whatever the restore's tagged sessions are running (`pg_cancel_backend`): the watcher runs it on expiry before it kills the client process. */
+export function pgRestoreCancelCommand(db: DbSpec): string {
+  const q = `select pg_cancel_backend(pid) from pg_stat_activity where application_name = '$__run' and pid <> pg_backend_pid()`;
   const psql = `psql -X -At -U ${shq(db.credentials.username)} -d ${shq(db.credentials.database)} -c "${q}"`;
-  return `$__t30 docker exec -e PGAPPNAME="$__run-probe" -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${psql} 2>/dev/null | grep -q 1`;
+  return `$__t30 docker exec -e PGAPPNAME="$__run-cancel" -e PGPASSWORD=${shq(db.credentials.password)} ${dbContainerName(db)} ${psql} >/dev/null 2>&1`;
 }
 
 /** The plain user databases of the cluster other than the one the record names (templates left out). */
@@ -92,9 +105,22 @@ const sqlLit = (v: string): string => `'${v.replaceAll("'", "''")}'`;
 
 const NAME_GUARD = `case "$__d" in ''|*[!A-Za-z0-9_.-]*) echo "TUGRA: a database name the backup cannot carry: $__d" >&2; exit 4;; esac`;
 
-/** The manifest text in `__man` (exported for the sub-shell that uploads it): the header, every database that was stored, the globals. */
+/** A sha-256 of stdin, as a function in the script: coreutils' `sha256sum`, else the BSD `shasum -a 256`. */
+const SHA256_FN = `__sha256() { sha256sum 2>/dev/null || shasum -a 256; }`;
+
+/**
+ * The manifest text in `__man` (exported for the sub-shell that uploads it): the header, every database that was stored, the globals, and a TERMINAL
+ * record `end <count> <sha256 of every line before it>`. A manifest cut off anywhere (after the header, after a database line) has no valid terminal
+ * record, so a restore can tell it from a complete one.
+ */
 function manifestLines(): string[] {
-  return [`__man=$(printf '%s\\n' ${shq(CLUSTER_MANIFEST_HEADER)}; for __d in $__dbs; do printf 'db %s\\n' "$__d"; done; printf 'globals\\n')`, `export __man`];
+  return [
+    SHA256_FN,
+    `__cnt=0; for __d in $__dbs; do __cnt=$((__cnt + 1)); done`,
+    `__body=$(printf '%s\\n' ${shq(CLUSTER_MANIFEST_HEADER)}; for __d in $__dbs; do printf 'db %s\\n' "$__d"; done; printf 'globals\\n')`,
+    `__man=$(printf '%s\\n' "$__body"; printf 'end %s %s\\n' "$__cnt" "$(printf '%s\\n' "$__body" | __sha256 | cut -d' ' -f1)")`,
+    `export __man`,
+  ];
 }
 
 /**
@@ -130,7 +156,7 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       ...(marks ? [marks.end] : []),
       // the manifest comes last: a backup that failed half way has none, and a restore refuses a folder without one
       ...manifestLines(),
-      ...boundedRun(`${env} bash -o pipefail -c ${shq(`printf '%s\\n' "$__man"${enc} | mc --quiet pipe ${mcTarget(dest.s3, nsId, clusterManifestName(filename, dest))}`)}`, { quiet: true }),
+      ...boundedRun(`${env} $__t120 bash -o pipefail -c ${shq(`printf '%s\\n' "$__man"${enc} | mc --quiet pipe ${mcTarget(dest.s3, nsId, clusterManifestName(filename, dest))}`)}`, { quiet: true }),
     );
   } else {
     const main = `/etc/tugra/backups/${nsId}/${filename}`;
@@ -148,7 +174,7 @@ export function pgClusterBackupLines(db: DbSpec, nsId: string, filename: string,
       ...boundedRun(`{ ${globals} > ${shq(dir)}/globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}; }`, { quiet: true }),
       ...(marks ? [marks.end] : []),
       ...manifestLines(),
-      ...boundedRun(`{ printf '%s\\n' "$__man"${enc} > ${shq(`${main}.manifest${dest.encryption.enabled ? ".gpg" : ""}`)}; }`, { quiet: true }),
+      ...boundedRun(`$__t120 bash -o pipefail -c ${shq(`printf '%s\\n' "$__man"${enc} > ${shq(`${main}.manifest${dest.encryption.enabled ? ".gpg" : ""}`)}`)}`, { quiet: true }),
     );
   }
   // ONE size record, after everything is stored: the main object and all of the sidecars
@@ -171,7 +197,7 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
   const globalsName = `globals.sql.gz${dest.encryption.enabled ? ".gpg" : ""}`;
   const manifest = clusterManifestName(filename, dest);
   const abort = (what: string) => `{ echo "TUGRA: ${what}; the restore stops before it touches the target" >&2; exit 4; }`;
-  const lines: string[] = [`set -e`, `set -o pipefail`, `command -v timeout >/dev/null 2>&1 && __t30="timeout 30" || __t30=""`, `__mdbs=""`];
+  const lines: string[] = [`set -e`, `set -o pipefail`, SHA256_FN, CONTROL_TIMEOUT_LINE, `__mdbs=""`];
   const key = gpgKeyExport(dest);
   if (key) lines.push(key);
   const dec = dest.encryption.enabled ? ` | ${GPG_DEC}` : "";
@@ -191,9 +217,9 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
     listSidecars = `__fs=$(${env} $__t30 mc ls ${dir}/ 2>&1) || ${abort("could not list the databases stored beside the backup")}; __fs=$(printf '%s\\n' "$__fs" | awk 'NF{print $NF}' | sed 's#/$##')`;
   } else {
     const root = `/etc/tugra/backups/${storageDbId}`;
-    present = [`__names=$(ls -1 ${shq(root)} 2>/dev/null) || ${abort("could not list the folder the backup is stored in")}`];
-    readManifest = `cat ${shq(`${root}/${manifest}`)}${dec}`;
-    listSidecars = `__fs=$(ls -1 ${shq(`${root}/${clusterDir(filename)}`)}) || ${abort("could not list the databases stored beside the backup")}`;
+    present = [`__names=$($__t30 ls -1 ${shq(root)} 2>/dev/null) || ${abort("could not list the folder the backup is stored in")}`];
+    readManifest = `$__t30 cat ${shq(`${root}/${manifest}`)}${dec}`;
+    listSidecars = `__fs=$($__t30 ls -1 ${shq(`${root}/${clusterDir(filename)}`)}) || ${abort("could not list the databases stored beside the backup")}`;
   }
   lines.push(
     ...present,
@@ -210,6 +236,14 @@ export function pgClusterRestorePreflightLines(storageDbId: string, filename: st
       `else`,
       `  __man=$(${readManifest}) || ${abort("could not read the backup's manifest")}`,
       `  [ "$(printf '%s\\n' "$__man" | head -n 1)" = ${shq(CLUSTER_MANIFEST_HEADER)} ] || ${abort("the backup's manifest is of an unknown format")}`,
+      // the manifest must be COMPLETE: a terminal record `end <count> <sha256 of the lines before it>`, a count that matches, no malformed, duplicate or
+      // unknown record. A manifest cut off anywhere has none of that, and restoring from what survived would load fewer databases than were backed up.
+      `  __end=$(printf '%s\\n' "$__man" | tail -n 1)`,
+      `  __pre=$(printf '%s\\n' "$__man" | sed '$d')`,
+      `  __en=$(printf '%s\\n' "$__end" | awk 'NF == 3 && $1 == "end" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9a-f]{64}$/ { print $2 }')`,
+      `  [ -n "$__en" ] || ${abort("the backup's manifest has no terminal record (it was cut off)")}`,
+      `  [ "$(printf '%s\\n' "$__end" | awk '{ print $3 }')" = "$(printf '%s\\n' "$__pre" | __sha256 | cut -d' ' -f1)" ] || ${abort("the backup's manifest does not match its own checksum")}`,
+      `  printf '%s\\n' "$__pre" | awk -v n="$__en" -v hdr=${shq(CLUSTER_MANIFEST_HEADER)} 'NR == 1 { if ($0 != hdr) bad = 1; next } $1 == "db" && NF == 2 && $2 ~ /^[A-Za-z0-9_.-]+$/ { if (seen[$2]++) bad = 1; c++; next } $0 == "globals" { g++; next } { bad = 1 } END { exit (bad || g != 1 || c != n) }' || ${abort("the backup's manifest has a malformed, duplicate or unknown record, or a wrong database count")}`,
       `  [ "$__hasd" = 1 ] || ${abort("the backup's manifest lists databases but the folder stored beside the backup is gone")}`,
       `  ${listSidecars}`,
       `  printf '%s\\n' "$__fs" | grep -Fx ${shq(globalsName)} >/dev/null || ${abort("the roles (globals) are missing beside the backup")}`,

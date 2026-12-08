@@ -513,7 +513,7 @@ describe("scrubRunOutput — credential-free run output (backup errorTail)", () 
 describe("GPG preflight + encryption check", () => {
   it("is the FIRST line of an encrypted dump script and absent for unencrypted ones", () => {
     const enc = buildDumpUploadScript("DUMP", "db1", "f.gz.gpg", s3Encrypted);
-    expect(enc.split("\n")[2]).toBe(GPG_PREFLIGHT);
+    expect(enc.split("\n")[3]).toBe(GPG_PREFLIGHT);
     expect(enc).toContain("TUGRA_GPG_MISSING");
     expect(buildDumpUploadScript("DUMP", "db1", "f.gz", s3Dest)).not.toContain("TUGRA_GPG_MISSING");
     expect(buildDumpUploadScript("DUMP", "db1", "f.gz", LOCAL_DEST)).not.toContain("gpg");
