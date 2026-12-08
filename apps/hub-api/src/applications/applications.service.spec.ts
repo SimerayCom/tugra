@@ -2092,9 +2092,9 @@ describe("ApplicationsService", () => {
     const isOnline = jest.fn().mockReturnValue(true);
     const svc = make(prisma, access, { sendCommand, isOnline } as unknown as AgentWsServer);
     await svc.start("u1", "app1");
-    expect(sendCommand).toHaveBeenCalledWith("s1", "docker start tugra_app1", "deploy", 120_000);
+    expect(sendCommand).toHaveBeenCalledWith("s1", "docker start tugra_app1", "deploy", 120_000, undefined, undefined, { sensitive: false }); // a bare docker start carries nothing: any agent runs it
     await svc.restart("u1", "app1");
-    expect(sendCommand).toHaveBeenCalledWith("s1", "docker restart tugra_app1", "deploy", 120_000);
+    expect(sendCommand).toHaveBeenCalledWith("s1", "docker restart tugra_app1", "deploy", 120_000, undefined, undefined, { sensitive: false });
     expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "RUNNING" } }));
   });
 
@@ -3400,10 +3400,10 @@ describe("ApplicationsService", () => {
     };
     const custom = mk(600);
     await custom.svc.deploy("u1", "app1");
-    expect(custom.sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 600000, expect.any(Function), expect.any(Function));
+    expect(custom.sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 600000, expect.any(Function), expect.any(Function), { sensitive: true });
     const def = mk(null);
     await def.svc.deploy("u1", "app1");
-    expect(def.sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 300000, expect.any(Function), expect.any(Function));
+    expect(def.sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 300000, expect.any(Function), expect.any(Function), { sensitive: true });
   });
 
   it("rejects an unknown template slug", async () => {
@@ -6987,8 +6987,9 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     const d = deps();
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "ok" });
     await make(d.prisma, d.access, { sendCommand, agentSupports: jest.fn().mockReturnValue(false) }).deploy("u1", "app1");
-    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 300000, expect.any(Function), expect.any(Function));
-    expect(sendCommand.mock.calls[0]).toHaveLength(6);
+    // the legacy shape stays (no reqId/durable/beforeSend), plus the one new key: the deploy script carries the environment, so it is flagged sensitive
+    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "deploy", 300000, expect.any(Function), expect.any(Function), { sensitive: true });
+    expect(sendCommand.mock.calls[0]).toHaveLength(7);
     expect(dispatchCalls(d.updateMany)).toEqual([]);
   });
 
@@ -9572,7 +9573,7 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       expect(r.resolvedCompose).toContain("${A}");
       expect(r.redactions).toBe(2);
       expect(r.sha256).toBe(createHash("sha256").update(r.resolvedCompose).digest("hex"));
-      expect(send).toHaveBeenCalledWith("s1", expect.stringContaining("config --no-interpolate"), "deploy", 120_000);
+      expect(send).toHaveBeenCalledWith("s1", expect.stringContaining("config --no-interpolate"), "deploy", 120_000, undefined, undefined, { sensitive: true });
       expect(lastAudit()).toMatchObject({ action: "app.compose.preview", target: "app1", meta: { bytes: Buffer.byteLength(r.resolvedCompose) } });
       expect(JSON.stringify(auditLog.mock.calls)).not.toContain("nginx");
     });

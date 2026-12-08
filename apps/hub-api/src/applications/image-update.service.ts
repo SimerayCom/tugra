@@ -312,7 +312,7 @@ export class ImageUpdateService {
   private async probeChunk(serverId: string, auth: RegistryAuth | null, refs: string[]): Promise<Map<string, ImageProbeVerdict>> {
     const nonce = randomBytes(8).toString("hex");
     const script = buildImageUpdateScript(refs.map((ref, idx) => ({ idx, ref })), auth, nonce);
-    const r = await this.agentWs.sendCommand(serverId, script, "deploy", CMD_BASE_TIMEOUT_MS + CMD_PER_ITEM_TIMEOUT_MS * refs.length);
+    const r = await this.agentWs.sendCommand(serverId, script, "deploy", CMD_BASE_TIMEOUT_MS + CMD_PER_ITEM_TIMEOUT_MS * refs.length, undefined, undefined, { sensitive: true }); // registry logins for private images
     const parsed = parseImageUpdateOutput(r.output, nonce);
     if (parsed.size === 0) throw new Error("no markers in probe output");
     const out = new Map<string, ImageProbeVerdict>();

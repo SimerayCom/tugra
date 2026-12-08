@@ -486,7 +486,7 @@ describe("BackupRunnerService.verifyBackup — restore-verify drill", () => {
     expect(input).toMatchObject({ serverId: "s1", engine: "POSTGRES", version, database: "verifydb" });
     expect(input.image).toBeUndefined(); // a standard image is NOT forwarded (no apps:config demanded)
     // The restore command goes to the SOURCE server; the row is VERIFY, homed on the SOURCE db.
-    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "backup", RESTORE_TIMEOUT_MS);
+    expect(sendCommand).toHaveBeenCalledWith("s1", expect.any(String), "backup", RESTORE_TIMEOUT_MS, undefined, undefined, { sensitive: true });
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ kind: "VERIFY", databaseId: "db1", backupId: "bk", createdBy: "u1" }) }));
     expect(row).toMatchObject({ kind: "VERIFY", status: "SUCCESS" });
   });

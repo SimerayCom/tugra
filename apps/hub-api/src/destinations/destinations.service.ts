@@ -74,7 +74,7 @@ export class DestinationsService {
     let message = "Local destination — encryption check passed";
     if (dest.type === "S3") {
       try {
-        const r = await this.agentWs.sendCommand(server.id, buildDestinationTestScript(this.toS3Config(dest)), "backup", 30_000);
+        const r = await this.agentWs.sendCommand(server.id, buildDestinationTestScript(this.toS3Config(dest)), "backup", 30_000, undefined, undefined, { sensitive: true }); // the S3 credentials ride MC_HOST_*
         if (r.exitCode !== 0) {
           return { ok: false, message: (r.output || "").trim().slice(0, 300) || "Test failed", encryption: "SKIPPED" };
         }
@@ -93,7 +93,7 @@ export class DestinationsService {
       return { ok: false, message: "The destination's encryption key cannot be read with the loaded secrets key", encryption: "FAILED" };
     }
     try {
-      const r = await this.agentWs.sendCommand(server.id, buildEncryptionCheckScript(key), "backup", 30_000);
+      const r = await this.agentWs.sendCommand(server.id, buildEncryptionCheckScript(key), "backup", 30_000, undefined, undefined, { sensitive: true }); // carries the backup encryption key
       if (r.exitCode === 0 && r.output.includes("TUGRA_ENC_OK")) return { ok: true, message, encryption: "OK" };
       const msg = r.exitCode === 5 || r.output.includes("TUGRA_GPG_MISSING")
         ? "gpg is not installed on the host"

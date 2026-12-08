@@ -1,4 +1,4 @@
-import { GatewayTimeoutException, ServiceUnavailableException } from "@nestjs/common";
+import { ConflictException, GatewayTimeoutException, ServiceUnavailableException } from "@nestjs/common";
 
 /**
  * Thrown when an operation needs a connected agent but the server's agent isn't online.
@@ -42,5 +42,17 @@ export class AgentDisconnectedException extends ServiceUnavailableException {
 export class AgentCommandTimeoutException extends GatewayTimeoutException {
   constructor(message = "command timed out") {
     super(message);
+  }
+}
+
+/**
+ * Thrown BEFORE a command that carries secrets is signed or sent to an agent that cannot protect it: an agent without `cmd_sensitive_v1` falls back
+ * to putting the script on a shell command line when it cannot create its private script file, where every user of the host can read it. The
+ * command is refused instead of downgraded; the fix is to update the agent on that server (the agent update itself is never refused).
+ * 409 with the code `agent_update_required`.
+ */
+export class AgentUpdateRequiredException extends ConflictException {
+  constructor(message = "This server's agent is too old to receive a command that carries secrets safely. Update the agent on this server, then try again.") {
+    super({ statusCode: 409, message, code: "agent_update_required" });
   }
 }

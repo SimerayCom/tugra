@@ -127,7 +127,7 @@ export class RegistriesService {
     if (!online) throw new BadRequestException("no online server available to test the registry login");
     const auth: RegistryAuth = { url: r.url ?? undefined, user: r.username, token: this.crypto.decrypt(r.passwordEnc) };
     const script = ["set -e", ...registryLoginPrelude(auth), ...registryLogoutSteps(auth), "echo TUGRA_REGISTRY_OK"].join("\n");
-    const res = await this.agentWs.sendCommand(online.id, script, "deploy", 30_000);
+    const res = await this.agentWs.sendCommand(online.id, script, "deploy", 30_000, undefined, undefined, { sensitive: true }); // the registry password
     if (res.exitCode !== 0) throw new BadRequestException("registry login failed — check the host, username and password/token");
     await this.audit.log({ actor: userId, action: "registry.test", target: id });
     return { ok: true };

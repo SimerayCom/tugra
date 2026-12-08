@@ -2890,6 +2890,8 @@ export class ApplicationsService {
           "deploy",
           this.deployTimeoutMs(app),
           (chunk) => this.deployLogs.push(app.id, chunk),
+          undefined,
+          { sensitive: true }, // clones with the app's git credential
         );
         if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${rr.output}`);
         const rendered = parseRenderedCompose(rr.output);
@@ -2944,7 +2946,7 @@ export class ApplicationsService {
       const onChunk = (chunk: string) => this.deployLogs.push(app.id, chunk);
       const onStart = (reqId: string) => this.activeDeployCommands.set(dep.id, { serverId: app.serverId, reqId });
       const r = !durable
-        ? await this.agentWs.sendCommand(app.serverId, command, "deploy", mainTimeoutMs, onChunk, onStart) // legacy call shape, unchanged
+        ? await this.agentWs.sendCommand(app.serverId, command, "deploy", mainTimeoutMs, onChunk, onStart, { sensitive: true }) // no journal on this agent; the deploy script still carries the environment and credentials
         : await this.agentWs.sendCommand(app.serverId, command, "deploy", mainTimeoutMs, onChunk, onStart, {
               reqId: `dep-${dep.id}`,
               durable: true,
@@ -3457,6 +3459,8 @@ export class ApplicationsService {
         "deploy",
         this.deployTimeoutMs(app) + this.opsBudgetMs(spec, false), // buildRunScript now contains a graceful stop
         (chunk) => this.deployLogs.push(app.id, chunk),
+        undefined,
+        { sensitive: true }, // a rollback re-runs the cached image with the app's environment (and its registry login when it pulls)
       );
       const ok = r.exitCode === 0;
       // The rollback script refuses (exit 7) when the target's LOCAL image is gone, WITHOUT removing the live
@@ -3723,7 +3727,7 @@ export class ApplicationsService {
       // falsely reporting RUNNING (see stop()). Pre-check online for a clean 503 rather than an opaque 500.
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
       const cmd = app.source === "COMPOSE" ? buildComposeStartScript(await this.composeOpSpec(app)) : buildStartScript(app);
-      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", LIFECYCLE_TIMEOUT_MS);
+      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", LIFECYCLE_TIMEOUT_MS, undefined, undefined, { sensitive: app.source === "COMPOSE" }); // a compose start renders the app's environment; a bare `docker start` carries nothing and must work on any agent
       if (res.exitCode !== 0) throw new ServiceUnavailableException(`start failed (exit ${res.exitCode}) — the app's status is unchanged`);
     }
     await this.prisma.application.update({ where: { id }, data: { status: AppStatus.RUNNING } });
@@ -3741,7 +3745,7 @@ export class ApplicationsService {
       // falsely reporting RUNNING (see stop()). Pre-check online for a clean 503 rather than an opaque 500.
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
       const cmd = app.source === "COMPOSE" ? buildComposeRestartScript(await this.composeOpSpec(app)) : buildRestartScript(app);
-      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", this.lifecycleTimeoutMs(app));
+      const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", this.lifecycleTimeoutMs(app), undefined, undefined, { sensitive: app.source === "COMPOSE" }); // a compose restart renders the app's environment; a bare `docker restart` carries nothing and must work on any agent
       if (res.exitCode !== 0) throw new ServiceUnavailableException(`restart failed (exit ${res.exitCode}) — the app's status is unchanged`);
     }
     await this.prisma.application.update({ where: { id }, data: { status: AppStatus.RUNNING } });
@@ -5062,7 +5066,7 @@ export class ApplicationsService {
         throw e;
       }
       // Offline / disconnected agents surface as the same typed 503/504 as every other agent-bound call.
-      const r = await this.agentWs.sendCommand(app.serverId, script, "deploy", 120_000);
+      const r = await this.agentWs.sendCommand(app.serverId, script, "deploy", 120_000, undefined, undefined, { sensitive: true }); // clones with the app's git credential and interpolates its environment
       if (r.exitCode === 2 && r.output.includes(PREVIEW_UNSUPPORTED_MARKER)) {
         throw new UnprocessableEntityException("update Docker Compose on the agent (it does not support `config --no-interpolate`)");
       }

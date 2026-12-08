@@ -482,13 +482,15 @@ describe("SwarmDeployService.deploy — durable (hub-restart-surviving) mode", (
     await svc.deploy(app(), spec(), "dep1", { timeoutMs: 300_000, durable: h.durable });
     expect(h.durable.prepare).not.toHaveBeenCalled();
     expect(h.durable.beforeDispatch).not.toHaveBeenCalled();
-    expect(send.mock.calls.at(-1)).toHaveLength(5);
+    expect(send.mock.calls.at(-1)).toHaveLength(7); // the legacy 5 arguments + the sensitive flag
+    expect(send.mock.calls.at(-1)![6]).toEqual({ sensitive: true });
   });
 
   it("no hooks supplied (rollback / other callers): the legacy call shape regardless of the agent", async () => {
     const { svc, send } = make({ journal: true });
     await svc.deploy(app(), spec(), "dep1", { timeoutMs: 300_000 });
-    expect(send.mock.calls.at(-1)).toHaveLength(5);
+    expect(send.mock.calls.at(-1)).toHaveLength(7); // the legacy 5 arguments + the sensitive flag
+    expect(send.mock.calls.at(-1)![6]).toEqual({ sensitive: true });
   });
 
   it("a beforeDispatch failure (lost lease) aborts before the command is sent", async () => {

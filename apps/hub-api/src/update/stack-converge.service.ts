@@ -180,7 +180,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
 
     let probe: StackProbe;
     try {
-      const r = await this.agentWs.sendCommand(local.id, buildProbeScript(project), "deploy", PROBE_TIMEOUT_MS);
+      const r = await this.agentWs.sendCommand(local.id, buildProbeScript(project), "deploy", PROBE_TIMEOUT_MS, undefined, undefined, { sensitive: false }); // the updater path is never sensitive: an old agent must always be able to update
       probe = parseProbeOutput(r.output);
     } catch (e) {
       this.logger.warn(`could not inspect the updater through the local agent: ${String((e as Error)?.message ?? e)}`);
@@ -222,7 +222,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         hostFilesDigest: refreshUpdater ? entry?.hostFilesDigest : undefined,
       };
       await this.redis.set(MARKER_KEY, own, MARKER_FAILED_TTL_S);
-      const r = await this.agentWs.sendCommand(local.id, buildRefreshScript(plan), "deploy", REFRESH_TIMEOUT_MS);
+      const r = await this.agentWs.sendCommand(local.id, buildRefreshScript(plan), "deploy", REFRESH_TIMEOUT_MS, undefined, undefined, { sensitive: false }); // never sensitive: a refused refresh would leave an old agent un-updatable
       const res = parseRefreshOutput(r.exitCode, r.output);
       if (!res.ok) {
         this.logger.warn(`updater refresh to ${own} did not start: ${res.error ?? "unknown"}`);

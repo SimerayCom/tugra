@@ -689,6 +689,9 @@ export class DatabasesService {
         }),
         "database",
         PROVISION_TIMEOUT_MS,
+        undefined,
+        undefined,
+        { sensitive: true }, // the provisioning script carries the database's passwords
       );
       exitCode = r.exitCode;
       output = r.output;

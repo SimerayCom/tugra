@@ -146,6 +146,9 @@ export class TunnelService {
         buildTunnelSetupScript({ token: connectorToken }),
         "deploy",
         AGENT_TIMEOUT_MS,
+        undefined,
+        undefined,
+        { sensitive: true }, // the Cloudflare connector token
       );
       row = await this.prisma.serverTunnel.update({
         where: { serverId },

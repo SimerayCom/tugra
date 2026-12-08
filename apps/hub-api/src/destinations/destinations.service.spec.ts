@@ -143,7 +143,7 @@ describe("DestinationsService.testConnection", () => {
     const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "" });
     const res = await make(prisma, writeAccess, { sendCommand }).testConnection("u1", "d1");
     expect(res.ok).toBe(true);
-    expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("mc ls"), "backup", 30_000);
+    expect(sendCommand).toHaveBeenCalledWith("s1", expect.stringContaining("mc ls"), "backup", 30_000, undefined, undefined, { sensitive: true }); // MC_HOST_* carries the S3 credentials
   });
 
   it("reports failure with the command output when mc ls exits non-zero", async () => {

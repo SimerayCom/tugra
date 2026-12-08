@@ -81,7 +81,7 @@ export class BackupRunnerService {
 
     let r: { exitCode: number; output: string };
     try {
-      r = await this.agentWs.sendCommand(db.serverId, command, "backup", RESTORE_TIMEOUT_MS);
+      r = await this.agentWs.sendCommand(db.serverId, command, "backup", RESTORE_TIMEOUT_MS, undefined, undefined, { sensitive: true }); // storage credentials and the encryption key
     } catch (e) {
       await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });
@@ -300,6 +300,9 @@ export class BackupRunnerService {
         buildBackupScript(this.toSpec(db), filename, dest),
         "backup",
         BACKUP_TIMEOUT_MS,
+        undefined,
+        undefined,
+        { sensitive: true }, // storage credentials, the database password and the encryption key
       );
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
