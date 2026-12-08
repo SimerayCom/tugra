@@ -32,18 +32,19 @@ describe("a rollback that does not finish says exactly what is left (row 90) and
     expect(viewOf(w.move, false).rollback).toBeNull(); // names are for writers
   });
 
-  it("the target is unreachable after the cutover: the container, the volume, the kept snapshot name and the staging dir are all listed with their server, in the order to remove them", async () => {
+  it("the target is unreachable after the cutover and the move is given up: the app's record, the container, the volume, the kept snapshot name and the staging dir are all listed with their server, in the order to deal with them", async () => {
     const w = new FakeWorld();
     w.deployOutcomes.move = "FAILED";
-    w.deployOutcomes.rb = "FAILED";
-    w.handlers.start = [only("s1", fail(1))];
+    w.timingOverride = { agentReconnectWaitMs: 10 };
     w.handlers.remove = [(_n, server) => (server === "s2" ? ((w.online.s2 = false), offlineErr()) : undefined)];
     await go(w);
+    expect(w.move.phase).toBe("ROLLING_BACK"); // the source is NOT started while the target is unconfirmed (app-move-fence.spec)
+    await w.runner.failNeedsAttention(MOVE_ID, "deadline_exceeded"); // the recovery gives up past the deadline
     expect(w.move.phase).toBe("FAILED");
     const items = (w.move.rollbackRemaining as { items: { kind: string; server?: string; name?: string }[] }).items;
     expect(items).toEqual(
       expect.arrayContaining([
-        { kind: "app_not_restarted", server: "alpha", name: `tugra_${APP_ID}` },
+        { kind: "app_on_target", server: "beta", name: "blog" },
         { kind: "container", server: "beta", name: `tugra_${APP_ID}` },
         { kind: "volume", server: "beta", name: SRC_VOL },
         { kind: "snapshot", server: "beta", name: `tugra_restore_rb_${MOVE_ID}_0` },
@@ -51,7 +52,7 @@ describe("a rollback that does not finish says exactly what is left (row 90) and
       ]),
     );
     const steps = viewOf(w.move).rollback!.steps;
-    expect(steps.map((s) => s.code)).toEqual(["app_not_restarted", "container", "volume", "snapshot", "staging"]);
+    expect(steps.map((s) => s.code)).toEqual(["app_on_target", "container", "volume", "snapshot", "staging"]);
     expect(steps.find((s) => s.code === "container")).toMatchObject({ server: "beta", command: `docker rm -f tugra_${APP_ID}` });
     expect(steps.find((s) => s.code === "volume")).toMatchObject({ command: `docker volume rm ${SRC_VOL}` });
     expect(JSON.stringify(w.move.rollbackRemaining)).not.toMatch(/agent-vx|sig=|token|secret/i);

@@ -52,9 +52,11 @@ export class AppMoveRecoveryService implements OnApplicationBootstrap, OnModuleD
     for (const m of rows) {
       if (this.runner.isRunning(m.id)) continue;
       // The agent this phase needs: the source to bring the app back (rollback), the target while deploying.
+      // A rollback after the cutover must fence the target (prove its container is gone) before it restarts the source: it needs both.
       const needed = m.phase === "DEPLOYING" ? m.targetServerId : m.phase === "FINALIZING" ? null : m.sourceServerId;
+      const alsoNeeded = m.phase === "ROLLING_BACK" && m.cutoverAt ? m.targetServerId : null;
       const pastDeadline = !!m.deadlineAt && m.deadlineAt.getTime() < now;
-      if (needed && pastDeadline && !this.agentWs.isOnline(needed)) {
+      if (needed && pastDeadline && (!this.agentWs.isOnline(needed) || (alsoNeeded && !this.agentWs.isOnline(alsoNeeded)))) {
         await this.runner.failNeedsAttention(m.id, "deadline_exceeded");
         continue;
       }

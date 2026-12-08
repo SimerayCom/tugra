@@ -1041,15 +1041,21 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     // 2. the target's move deploy must not run: cancel it (and wait for the RUNNING slot to free up)
     if (afterCutover) await this.cancelMoveDeploys(id, move.appId);
 
-    // 3. restore the app row (CAS on the target server id)
+    // 3. FENCE the target BEFORE anything is pointed or started back at the source: two live copies that both accept writes are
+    //    worse than a move that stays unfinished. The source is only restarted after the target's container is proven gone; while the
+    //    target's state is unknown (its agent is away, a deploy of the move is still live) the move stays ROLLING_BACK with both copies
+    //    untouched, and the recovery loop runs this again when the agent is back.
     let containerRemoved = true; // nothing ran on the target before the cutover
     if (afterCutover) {
+      if (!(await this.fenceTarget(run, move))) {
+        this.note(run, "the new server's copy of the app is not confirmed stopped: the rollback waits and keeps both copies");
+        await this.flushLog(run);
+        throw new MoveDefer();
+      }
       const restored = await this.restoreApp(id);
       if (!restored) return this.markFailed(run, id, "internal_error", "the app row could not be restored", { targetDone: false, containerRemoved: false });
       const failedSyncs = await this.apps.syncAfterMove(move.appId, [move.sourceServerId, move.targetServerId]).catch(() => ["sync"]);
       if (failedSyncs.length) await this.warn(id, "post_cutover_sync_failed", { steps: failedSyncs });
-      // remove the target's container (never its volumes: they are cleaned below, label-checked)
-      containerRemoved = await this.removeTargetContainer(run, move);
     }
 
     // 4. target + source staging cleanup (target leftovers retried by the sweeper when an agent is offline). The
@@ -1122,6 +1128,23 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       },
       { timeout: 30_000 },
     );
+  }
+
+  /**
+   * Positive confirmation that the app is NOT running on the target: no move deploy of it is still live, the target's agent answered, its
+   * container was removed AND a second look finds nothing of the app running. False for anything less (an offline agent included).
+   */
+  private async fenceTarget(run: MoveRun, move: AppMove): Promise<boolean> {
+    const live = await this.prisma.deployment.count({ where: { appId: move.appId, idempotencyKey: `move:${move.id}`, status: { in: ["QUEUED", "RUNNING"] } } });
+    if (live > 0) return false;
+    if (!(await this.waitForAgents(run, move.id, null, [move.targetServerId]).catch(() => false))) return false;
+    if (!(await this.removeTargetContainer(run, move))) return false;
+    try {
+      const r = await this.cmd(run, move.targetServerId, buildMoveVerifyStoppedScript(move.appId), "deploy", 60_000);
+      return r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
+    } catch {
+      return false;
+    }
   }
 
   /** True when the target no longer has the app's container (or never had one). */
