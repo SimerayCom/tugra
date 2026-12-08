@@ -20,3 +20,5 @@ process.env.SECRETS_ENCRYPTION_KEY ??= "test-secrets-encryption-key-0123456789";
 process.env.TUGRA_UPDATE_CHECKS ??= "0";
 // Same zod message wording the real hub boots with (AppModule loads it), for specs that never import AppModule.
 import "./common/zod-compat";
+// supertest's bare listen(0) binds loopback, so a foreign 127.0.0.1 listener on the same port can never answer a spec.
+import "./testing/loopback-listen";
