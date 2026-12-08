@@ -106,8 +106,10 @@ describe("volume and network ownership: resources belong to the app", () => {
     expect(() => eff(top("networks:\n  back:\n    internal: true\n    ipam:\n      config:\n        - subnet: 10.9.0.0/24"))).not.toThrow();
   });
   it("network_mode may not name an existing network", () => {
-    expect(() => eff(svc("    network_mode: tugra-proxy"))).toThrow(/network_mode joins a named network/);
-    expect(() => eff(svc("    network_mode: bridge"))).not.toThrow();
+    expect(() => eff(svc("    network_mode: tugra-proxy"))).toThrow(/network_mode joins a shared or named network/);
+    // the daemon-wide default bridge is shared by every container (and every team) on the host: not for tenant services
+    expect(() => eff(svc("    network_mode: bridge"))).toThrow(/shared or named network/);
+    expect(() => eff(svc("    network_mode: default"))).toThrow(/shared or named network/);
     expect(() => eff(svc("    network_mode: none"))).not.toThrow();
   });
 });

@@ -7,7 +7,7 @@ describe("assertSafeCompose", () => {
   it("accepts an ordinary, contained compose (block + common safe binds)", () => {
     for (const c of [
       'services:\n  app:\n    image: "nginx:latest"\n    ports:\n      - "20001:80"\n    volumes:\n      - "app-data:/var/www"\n    cap_add:\n      - CHOWN\n      - SETUID\nvolumes:\n  app-data:\n',
-      wrap("    network_mode: bridge\n    environment:\n      - TZ=UTC"),
+      wrap("    network_mode: none\n    environment:\n      - TZ=UTC"),
       wrap('    volumes:\n      - "conf:/etc/app"'), // NAMED volume mounted at /etc/app — source is a name, fine
       wrap('    volumes:\n      - "/etc/localtime:/etc/localtime:ro"\n      - "/etc/timezone:/etc/timezone:ro"'), // ubiquitous + safe
       wrap('    cap_add:\n      - NET_BIND_SERVICE'),
