@@ -103,8 +103,14 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	if err != nil {
 		return err
 	}
+	// Anything the hub sends (a message, its keepalive ping, a pong to ours) proves the path works; see keepalive.go.
+	live := newLiveness()
 	dialCtx, cancelDial := context.WithTimeout(ctx, dialTimeout)
-	conn, _, err := websocket.Dial(dialCtx, cfg.HubURL, &websocket.DialOptions{HTTPClient: httpc})
+	conn, _, err := websocket.Dial(dialCtx, cfg.HubURL, &websocket.DialOptions{
+		HTTPClient:     httpc,
+		OnPingReceived: func(context.Context, []byte) bool { live.touch(); return true },
+		OnPongReceived: func(context.Context, []byte) { live.touch() },
+	})
 	cancelDial()
 	if err != nil {
 		return err
@@ -112,12 +118,13 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	conn.SetReadLimit(maxMessageBytes)
 	defer conn.Close(websocket.StatusNormalClosure, "bye")
 
-	// Writes from the metrics loop and command handlers must be serialized.
+	// Writes from the metrics loop and command handlers must be serialized. Each one is time-bounded (writeJSON): a write
+	// stuck on a dead path closes the socket instead of holding this lock — and with it every sender — forever.
 	var writeMu sync.Mutex
 	send := func(v any) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		return wsjson.Write(ctx, conn, v)
+		return writeJSON(ctx, conn, v)
 	}
 	// Handshake reads are bounded: an endpoint that accepts the TCP connection and then says nothing must not hang
 	// the rotation (the live reader below is unbounded on purpose).
@@ -234,6 +241,13 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 	if onReady != nil {
 		onReady()
 	}
+	// Half-open detection: ping on a schedule and drop the socket when the hub has been silent for the idle window, so
+	// this function returns and Supervise reconnects (an outage that swallows packets raises no error on its own).
+	live.touch()
+	idleCh := make(chan error, 1)
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
+	go live.watch(watchCtx, conn, func(err error) { idleCh <- err })
 	// From here this connection is the one journaled commands report on: a command started on an earlier
 	// connection emits its command_log/command_result through the registry's sink, which now points at us.
 	// Detached on exit so a dead socket is never written to (the journal keeps the result for command_status).
@@ -321,7 +335,7 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 		}()
 		for {
 			var m protocol.ServerMsg
-			if err := wsjson.Read(ctx, conn, &m); err != nil {
+			if err := readJSON(ctx, conn, &m, live.touch); err != nil {
 				readerErr = err
 				return
 			}
@@ -665,7 +679,14 @@ func runOnce(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store *co
 			if !busy && reg.Running() == 0 && cfg.ProbePrimary(ctx) {
 				return errPrimaryBack
 			}
+		case err := <-idleCh:
+			return err
 		case <-readerDone:
+			select { // the watchdog closed the socket: report the real reason, not the read error it caused
+			case err := <-idleCh:
+				return err
+			default:
+			}
 			// The reason (close code / reset / timeout) tells a hub that closed the socket from a proxy or network path that dropped it.
 			if readerErr != nil {
 				return fmt.Errorf("connection closed by hub: %w", readerErr)
