@@ -41,7 +41,11 @@ describe("buildComposeGitRenderScript", () => {
     expect(s).toContain(`git clone --depth 1 --branch 'main' -- 'https://github.com/u/r.git' ${CLONE}`);
     expect(s).toContain("find \"$CLONE\" -type l"); // symlink-escape guard present
     expect(s).toContain("refusing to deploy a git compose stack");
-    expect(s).toContain(`docker compose -p tugra_abc -f '${CLONE}/docker-compose.yml' config 2>/dev/null`);
+    // rendered from the compose file's own directory, with an explicit project directory (the same one `up` derives) and
+    // a scrubbed environment (no agent secrets reach the interpolation)
+    expect(s).toContain(`cd '${CLONE}' && env -i PATH="$PATH" HOME="\${HOME:-/root}" docker compose --project-directory '${CLONE}' -p tugra_abc -f '${CLONE}/docker-compose.yml' config 2>/dev/null`);
+    expect(s).toContain("tugra_render_guard"); // the static include / env_file pre-check runs before the render
+    expect(s.indexOf("tugra_render_guard \"$CLONE\"")).toBeLessThan(s.indexOf("docker compose --project-directory"));
   });
 
   it("emits the rendered-compose and sha markers", () => {
@@ -77,7 +81,7 @@ describe("buildComposeGitUpScript", () => {
 
   it("brings the stack up building from the clone, recreating, removing orphans", () => {
     expect(s).toContain(`docker compose --progress plain -p tugra_abc -f '${CLONE}/docker-compose.yml' up -d --build --force-recreate --remove-orphans`);
-    expect(s).toContain(`docker compose -p tugra_abc -f '${CLONE}/docker-compose.yml'`);
+    expect(s).toContain(`-p tugra_abc -f '${CLONE}/docker-compose.yml'`);
     expect(s).toContain("ps");
   });
 
@@ -145,7 +149,7 @@ describe("compose-git — git/build toggles (raw specs only)", () => {
 
 describe("compose-git — per-variable env flags", () => {
   const flagged: AppSpec = { ...base, env: { PLAIN: "p", PW: "a$b", PEM: "x\ny" }, envMeta: { PW: { literal: true }, PEM: { multiline: true } } };
-  const composeLines = (s: string) => s.split("\n").flatMap((l) => l.match(/(?:env (?:\S+="\$TUGRA_ML_\d+" )+)?docker compose [^\n]*/g) ?? []);
+  const composeLines = (s: string) => s.split("\n").flatMap((l) => l.match(/(?:env (?:-i |\S+="[^"]*" )+)?docker compose [^\n]*/g) ?? []);
 
   it("flag-free: identical to no meta", () => {
     expect(buildComposeGitRenderScript({ ...base, env: { A: "1" }, envMeta: {} })).toBe(buildComposeGitRenderScript({ ...base, env: { A: "1" } }));
@@ -158,8 +162,9 @@ describe("compose-git — per-variable env flags", () => {
     expect(prelude(render)).toHaveLength(3);
     expect(prelude(up)).toEqual(prelude(render));
     const prefix = 'env PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" ';
-    expect(render).toContain(`$(${prefix}docker compose -p tugra_abc`);
-    expect(up).toContain(`$(${prefix}docker compose -p tugra_abc`);
+    const scrubbed = `env -i PATH="$PATH" HOME="\${HOME:-/root}" PEM="$TUGRA_ML_0" PW="$TUGRA_ML_1" docker compose --project-directory '${CLONE}' -p tugra_abc`;
+    expect(render).toContain(`$(cd '${CLONE}' && ${scrubbed}`);
+    expect(up).toContain(`$(cd '${CLONE}' && ${scrubbed}`);
     expect(up).toContain(`${prefix}docker compose --progress plain`);
     for (const s of [render, up]) {
       const withEnvFile = composeLines(s).filter((l) => l.includes("--env-file"));

@@ -17,6 +17,7 @@
 
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import {
   gitCloneSteps,
   registryLoginPrelude,
@@ -28,6 +29,7 @@ import {
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile } from "./compose-script";
 import { composeRestartServices } from "./compose-restart";
+import { renderGuardSteps } from "./compose-render-guard";
 import { composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
@@ -77,6 +79,9 @@ function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; pref
     `CLONE=${clone}`,
     ...gitCloneSteps(app, clone),
     ...symlinkGuardSteps(),
+    // Refuse BEFORE `docker compose config` reads anything: `include:` and an env_file / extends / label_file outside the
+    // checkout would inline host files into the rendered output (see compose-render-guard.ts).
+    ...renderGuardSteps('$CLONE', shq(composeFileArg(app))),
   ];
   if (hasEnv) {
     lines.push(
@@ -94,7 +99,16 @@ function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; pref
  *  off stdout so only the canonical YAML is captured. */
 function renderExpr(app: AppSpec, envArg: string, prefix: string): string {
   const proj = composeProject(app);
-  return `${prefix}docker compose -p ${proj} -f ${shq(composeFileArg(app))} ${envArg}config 2>/dev/null`;
+  const file = composeFileArg(app);
+  // The project directory is passed explicitly but is the SAME one compose derives by default (the compose file's own
+  // directory): `up` runs without the flag, so the render must resolve relative paths exactly as `up` will.
+  const dir = shq(posix.dirname(file));
+  // The render runs in a scrubbed environment: only PATH / HOME survive (plus the app's own multiline variables from
+  // `prefix`), so `${TUGRA_TOKEN}`-style references in the repo's compose cannot interpolate the agent's secrets.
+  const clean = 'env -i PATH="$PATH" HOME="${HOME:-/root}" ';
+  const run = prefix ? `${clean}${prefix.replace(/^env /, "")}` : clean;
+  // (no parentheses: this is spliced into `$(...)`, and `$((` would open an arithmetic expansion; cd stays local to it)
+  return `cd ${dir} && ${run}docker compose --project-directory ${dir} -p ${proj} -f ${shq(file)} ${envArg}config 2>/dev/null`;
 }
 
 /**
