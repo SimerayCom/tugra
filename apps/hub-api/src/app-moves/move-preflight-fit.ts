@@ -148,6 +148,11 @@ export function carryBlock(running: FitProbe["running"] | undefined, targetArch:
   return null;
 }
 
+/** The one check that needs no agent (database facts only), so a never-deployed app is judged too. */
+export function dns01Finding(app: Pick<FitApp, "needsDns01">, target: Pick<FitServer, "name" | "dns01">): { code: "dns01_unavailable"; details: Record<string, unknown> } | null {
+  return app.needsDns01 && !target.dns01 ? { code: "dns01_unavailable", details: { server: target.name } } : null;
+}
+
 export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
   const findings: FitFinding[] = [];
   const blocker = (code: string, details?: Record<string, unknown>): void => void findings.push({ kind: "blocker", code, message: msg(code), ...(details ? { details } : {}) });
@@ -157,7 +162,8 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
   const sides: Side[] = ["source", "target"];
 
   // ── DB-fact checks (no agent needed) ──
-  if (app.needsDns01 && !f.server.target.dns01) blocker("dns01_unavailable", { server: f.server.target.name });
+  const dns = dns01Finding(app, f.server.target);
+  if (dns) blocker(dns.code, dns.details);
 
   for (const side of sides) {
     const srv = f.server[side];
@@ -205,14 +211,14 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
       if (st === "auth" || st === "gone") {
         if (f.carryRegistryImages && sourceHasCopy) warning("image_carried", { image: ref, reason: st });
         else blocker("image_not_pullable", { image: ref, reason: st, sourceHasCopy });
-      } else if (st === "noarch") blocker("arch_mismatch", { image: ref, targetArch: targetArch ?? "unknown", kind: "registry" });
+      } else if (st === "noarch") blocker("arch_mismatch", { image: ref, targetArch: targetArch ?? "unknown", reason: "registry" });
       else warning("registry_unverified", { image: ref });
     }
   }
   if (src && targetArch) {
     for (const ref of app.localRefs) {
       const a = normArch(src.images[ref]?.arch);
-      if (a && a !== targetArch) blocker("arch_mismatch", { image: ref, imageArch: a, targetArch, kind: "local" });
+      if (a && a !== targetArch) blocker("arch_mismatch", { image: ref, imageArch: a, targetArch, reason: "local" });
     }
   }
 
@@ -234,7 +240,7 @@ export function evaluateFit(app: FitApp, f: FitFacts): FitResult {
         warning("image_will_be_built", { reason: why ?? "unreadable", ...(app.pinSha ? { commit: app.pinSha.slice(0, 12) } : {}) });
       } else {
         if (why === "too_large" && run) blocker("image_too_large", { sizeBytes: run.sizeBytes ?? 0, maxBytes: f.maxImageBytes });
-        if (why === "arch" && run) blocker("arch_mismatch", { image: "running", imageArch: normArch(run.arch) ?? "unknown", targetArch: targetArch ?? "unknown", kind: "running" });
+        if (why === "arch" && run) blocker("arch_mismatch", { image: "running", imageArch: normArch(run.arch) ?? "unknown", targetArch: targetArch ?? "unknown", reason: "running" });
       }
     }
   }

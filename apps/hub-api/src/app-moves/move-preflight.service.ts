@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { Application, Server } from "@prisma/client";
 import { AGENT_FEATURE_HUB_ORIGIN_ENV } from "@tugra/shared";
@@ -7,7 +7,9 @@ import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import {
+  DOCKER_ROOT,
   LINK_PROBE_BYTES,
+  MOVE_STAGING_ROOT,
   MOVE_TIMEOUTS,
   buildMoveCleanupScript,
   buildMoveLinkProbeFileScript,
@@ -32,6 +34,13 @@ import {
   type PreflightFacts,
 } from "./move-preflight";
 import { adoptedCompose } from "../deploy/compose-script";
+import { GitSourcesService } from "../git-sources/git-sources.service";
+import { MAX_IMAGE_BYTES, localImageRefsIn } from "../image-carry/image-carry.service";
+import { MOVE_SHA_RE, isGitSourced, movePrebuildEligible } from "../applications/move-build";
+import { moveBuildHost } from "./move-build-carry";
+import { MOVE_EXTRA_TOOLS, carryBlock, evaluateFit, hostArch, type FitApp, type FitFacts, type FitServer, type GitFit } from "./move-preflight-fit";
+import { FIT_REF_RE, buildFitProbeScript, buildGitCheckScript, parseFitProbe, parseGitCheck, type FitProbe, type FitProbeInput } from "./move-preflight-probe";
+import { runTag } from "../deploy/deploy-script";
 import { asArray } from "./move-types";
 import type { MoveAckInput, MoveAppPreflightResult } from "./dto";
 
@@ -48,6 +57,7 @@ export class MovePreflightService {
     private readonly crypto: CryptoService,
     private readonly config: ConfigService,
     private readonly transfers: PartTransferService,
+    @Optional() private readonly gitSources?: GitSourcesService,
   ) {}
 
   /** The instance-owner predicate the owner-override endpoint uses (InstanceOwnerGuard). */
@@ -75,7 +85,154 @@ export class MovePreflightService {
       facts.probeFailed = { source: sp.failed, target: tp.failed };
       if (probeLink) facts.link = await this.probeLinkBetween(source, target);
     }
+    facts.fit = await this.gatherFit(app, source, target, facts, cheap, !!excludeMoveId);
     return assemblePreflight(facts);
+  }
+
+  // ───────────────────────────── the fit checks ─────────────────────────────
+
+  /**
+   * The host-only fit checks for a project move that carries databases (or no app at all): agent, engine, tools (`gpg` for the encrypted
+   * backup a database travels in), and whether the target reaches the hub. Findings per server NAME; an offline server is left to its own blocker.
+   */
+  async hostFindings(source: Server, target: Server, needTools: readonly string[]): Promise<Array<{ server: string; findings: Array<{ code: string; details?: Record<string, unknown> }> }>> {
+    const tools = [...new Set([...MOVE_EXTRA_TOOLS, ...needTools])];
+    const [sp, tp] = await Promise.all([this.fitProbe(source, { tools }), this.fitProbe(target, { tools, hub: true })]);
+    const fitFacts: FitFacts = {
+      server: { source: this.fitServer(source), target: this.fitServer(target) },
+      probe: { source: sp.probe, target: tp.probe },
+      failed: { source: sp.failed, target: tp.failed },
+      git: { state: "skipped" },
+      needTools: { source: tools, target: tools },
+      maxImageBytes: MAX_IMAGE_BYTES,
+      carryRegistryImages: false,
+      live: true,
+    };
+    const res = evaluateFit({ name: "", source: "IMAGE", prebuildEligible: false, pinSha: null, gitBranch: null, hasGitCredentials: false, registryRefs: [], localRefs: [], needsDns01: false }, fitFacts);
+    const out: Array<{ server: string; findings: Array<{ code: string; details?: Record<string, unknown> }> }> = [];
+    for (const side of ["source", "target"] as const) {
+      const srv = side === "source" ? source : target;
+      const findings: Array<{ code: string; details?: Record<string, unknown> }> = res.findings.filter((x) => x.kind === "blocker" && x.details?.side === side).map((x) => ({ code: x.code, details: x.details }));
+      if (res.missingTools[side].length) findings.push({ code: "no_tool", details: { server: srv.name, side, tools: res.missingTools[side] } });
+      if (findings.length) out.push({ server: srv.name, findings });
+    }
+    return out;
+  }
+
+  /**
+   * Sizes (bytes) of docker volumes on the source, and what the target has free, for a project's aggregate disk check. A volume that
+   * does not exist counts 0; one whose size could not be read is null (the caller says "unknown", never "fits"). Null result = a probe failed.
+   */
+  async measureVolumes(source: Server, target: Server, names: string[]): Promise<{ sizes: Record<string, number | null>; targetDockerFreeBytes: number | null; targetStagingFreeBytes: number | null; sameDevice: boolean } | null> {
+    const [sp, tp] = await Promise.all([this.probe(source, { dockerVolumes: names }), this.probe(target, { dockerVolumes: [] })]);
+    if (!sp.probe || !tp.probe) return null;
+    const sizes: Record<string, number | null> = {};
+    for (const n of names) {
+      const v = sp.probe.vols[n];
+      sizes[n] = !v || !v.exists ? 0 : v.kb == null ? null : v.kb * 1024;
+    }
+    const dock = tp.probe.df[DOCKER_ROOT];
+    const stage = tp.probe.df[MOVE_STAGING_ROOT];
+    return {
+      sizes,
+      targetDockerFreeBytes: dock?.availKb != null ? dock.availKb * 1024 : null,
+      targetStagingFreeBytes: stage?.availKb != null ? stage.availKb * 1024 : null,
+      // an unknown device id is sized as one shared disk (the stricter rule), as in the app preflight
+      sameDevice: !stage?.dev || !dock?.dev || stage.dev === dock.dev,
+    };
+  }
+
+  private fitServer(s: Server): FitServer {
+    return { id: s.id, name: s.name, online: this.agentWs.isOnline(s.id), agentVersion: s.agentVersion ?? null, arch: s.arch, dns01: !!s.dnsProvider && !!s.dnsCredsEnc };
+  }
+
+  /** The app's side of the fit facts (database only): which images the target pulls, which are Tugra-owned, what builds it. */
+  private async fitApp(app: Application): Promise<FitApp> {
+    const local = localImageRefsIn(app.image, app.composeFile);
+    const text = app.source === "IMAGE" ? [app.image ?? ""] : app.source === "COMPOSE" ? [...(app.composeFile ?? "").matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)].map((m) => m[1]) : [];
+    // a private-registry image needs its login (the deploy does it): not checkable anonymously; a variable cannot be resolved here
+    const registryRefs = app.registryAuthEnc ? [] : [...new Set(text.filter((r) => !!r && !r.includes("$") && !r.startsWith("localhost/") && FIT_REF_RE.test(r)))].slice(0, 12);
+    let pinSha: string | null = null;
+    if (app.source === "GIT") {
+      const cur = await this.prisma.deployment.findFirst({
+        where: { appId: app.id, status: "SUCCESS", kind: { in: ["DEPLOY", "ROLLBACK"] }, OR: [{ idempotencyKey: null }, { NOT: { idempotencyKey: { startsWith: "move:" } } }] },
+        orderBy: { createdAt: "desc" },
+        select: { commitSha: true },
+      });
+      pinSha = cur?.commitSha && MOVE_SHA_RE.test(cur.commitSha) ? cur.commitSha : null;
+    }
+    return {
+      name: app.name,
+      source: app.source,
+      prebuildEligible: movePrebuildEligible(app),
+      pinSha,
+      gitBranch: app.gitBranch,
+      hasGitCredentials: !!app.gitTokenEnc || !!app.gitSourceId || !!app.gitSshKeyEnc,
+      registryRefs,
+      localRefs: local,
+      needsDns01: app.certType === "le-dns" || app.dnsChallenge || [app.domain, ...(app.extraDomains ?? [])].some((d) => !!d && d.startsWith("*.")),
+    };
+  }
+
+  /** What the two hosts and the build source say about the move (see move-preflight-fit.ts). Never throws: a failed read is a flag the checks turn into a blocker. */
+  private async gatherFit(app: Application, source: Server, target: Server, facts: PreflightFacts, cheap: boolean, live: boolean): Promise<FitFacts & { app: FitApp }> {
+    const fitApp = await this.fitApp(app);
+    const needGit = isGitSourced(app);
+    const base: FitFacts & { app: FitApp } = {
+      app: fitApp,
+      server: { source: this.fitServer(source), target: this.fitServer(target) },
+      probe: { source: null, target: null },
+      failed: { source: false, target: false },
+      git: { state: "skipped" },
+      needTools: { source: MOVE_EXTRA_TOOLS, target: needGit ? [...MOVE_EXTRA_TOOLS, "git"] : MOVE_EXTRA_TOOLS },
+      maxImageBytes: MAX_IMAGE_BYTES,
+      carryRegistryImages: false, // the move runner carries only Tugra-owned local images; flip when it also carries a registry image the registry stopped serving
+      live,
+    };
+    if (cheap) return base;
+    const hosts = [...new Set(fitApp.registryRefs.map(registryHostOf))];
+    const srcIn: FitProbeInput = {
+      tools: [...base.needTools.source],
+      ...(live ? {} : { ...(fitApp.source === "GIT" && fitApp.prebuildEligible ? { runningContainer: runTag(app, "x").split(":")[0] } : {}), imageRefs: [...fitApp.localRefs, ...fitApp.registryRefs] }),
+    };
+    const dstIn: FitProbeInput = { tools: [...base.needTools.target], hub: true, ...(live ? {} : { registryRefs: fitApp.registryRefs, netHosts: hosts }) };
+    const [sp, tp] = await Promise.all([this.fitProbe(source, srcIn), this.fitProbe(target, dstIn)]);
+    base.probe = { source: sp.probe, target: tp.probe };
+    base.failed = { source: sp.failed, target: tp.failed };
+    if (!live && sp.probe && fitApp.source === "GIT" && fitApp.prebuildEligible && carryBlock(sp.probe.running, hostArch(tp.probe, base.server.target), MAX_IMAGE_BYTES) !== null) {
+      base.git = await this.gitCheck(app, source, target, fitApp);
+    }
+    return base;
+  }
+
+  private async fitProbe(srv: Server, input: FitProbeInput): Promise<{ probe: FitProbe | null; failed: boolean }> {
+    if (!this.agentWs.isOnline(srv.id) || !srv.capabilities.includes("backup")) return { probe: null, failed: false }; // reported as agent_offline_* / capability_missing
+    try {
+      const r = await this.agentWs.sendCommand(srv.id, buildFitProbeScript(input), "backup", MOVE_TIMEOUTS.probe);
+      if (r.exitCode !== 0) return { probe: null, failed: true };
+      const parsed = parseFitProbe(r.output, input);
+      return parsed ? { probe: parsed, failed: false } : { probe: null, failed: true };
+    } catch {
+      return { probe: null, failed: true };
+    }
+  }
+
+  /** On the host that would build the app: is the branch still there, does the stored access work, is the commit it runs still in the history? */
+  private async gitCheck(app: Application, source: Server, target: Server, fitApp: FitApp): Promise<GitFit> {
+    const host = moveBuildHost(source.memTotalBytes, target.memTotalBytes) === "source" ? source : target;
+    if (!app.gitUrl || !this.agentWs.isOnline(host.id) || !host.capabilities.includes("deploy")) return { state: "failed" };
+    try {
+      let token: string | null = null;
+      if (app.gitTokenEnc) token = this.crypto.decrypt(app.gitTokenEnc);
+      else if (app.gitSourceId && this.gitSources) token = (await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl)) || null;
+      const sshKey = app.gitSshKeyEnc ? this.crypto.decrypt(app.gitSshKeyEnc) : null;
+      const script = buildGitCheckScript({ url: app.gitUrl, branch: app.gitBranch || "main", sha: fitApp.pinSha, token, sshKey });
+      const r = await this.agentWs.sendCommand(host.id, script, "deploy", MOVE_TIMEOUTS.probe);
+      const check = r.exitCode === 0 ? parseGitCheck(r.output) : null;
+      return check ? { state: "read", check } : { state: "failed" };
+    } catch {
+      return { state: "failed" };
+    }
   }
 
   /** Run the read-only probe on one host. `failed` = it was attempted and gave no usable result (fail closed). */
@@ -308,4 +465,10 @@ export class MovePreflightService {
       .map(([k]) => k)
       .sort();
   }
+}
+
+/** The registry host an image reference names (`registry-1.docker.io` for a Docker Hub reference). */
+export function registryHostOf(ref: string): string {
+  const first = ref.split("/")[0];
+  return ref.includes("/") && (first.includes(".") || first.includes(":") || first === "localhost") ? first.split(":")[0] : "registry-1.docker.io";
 }

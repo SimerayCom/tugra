@@ -4,16 +4,18 @@ import { AGENT_FEATURE_HUB_ORIGIN_ENV } from "@tugra/shared";
 import { AppMovesService } from "./app-moves.service";
 import { MovePreflightService } from "./move-preflight.service";
 import { DOCKER_ROOT, MOVE_STAGING_ROOT } from "./app-move-scripts";
+import { fitAnswer, isFitScript } from "./testing/fit-answers";
 
 const APP = {
   id: "capp", teamId: "t1", environmentId: "env1", name: "blog", source: "IMAGE", serverId: "s1", status: "RUNNING", clusterId: null, isPreview: false,
   dbNetwork: false, hostPort: null, extraPorts: null, portMappings: null, containerAlias: null, networkAliases: [], networks: [], volumes: [{ name: "data", path: "/data" }],
   composeFile: null, configMounts: null, templateSlug: null, hostMounts: null, gpus: null, cpusetCpus: null, allowPrivilegedDockerOptions: false, domain: null,
   domainKind: "none", certType: "http", tunnelExposed: false, certPem: null, pushToRegistry: false, buildServerId: null, extraDomains: [], envEnc: null, env: {},
+  image: "nginx:1", registryAuthEnc: null, dnsChallenge: false, gitUrl: null, gitBranch: "main", gitTokenEnc: null, gitSshKeyEnc: null, gitSourceId: null, composePath: null,
 };
 const srv = (id: string, over: Record<string, unknown> = {}) => ({
   id, name: id, teamId: "t1", publicIp: id === "s1" ? "1.2.3.4" : "5.6.7.8", publicIpv6: null, wildcardDomain: null, magicSuffix: null, proxyBind: "all", cpuCores: 8,
-  gpuInventory: null, swarmRole: null, capabilities: ["deploy", "backup"], ...over,
+  gpuInventory: null, swarmRole: null, capabilities: ["deploy", "backup"], agentVersion: "0.1.0-beta.89", arch: "amd64", dnsProvider: null, dnsCredsEnc: null, memTotalBytes: null, ...over,
 });
 
 const PROBE_OUT = (vol: string, kb: number) =>
@@ -34,16 +36,16 @@ const TARGET_PROBE = (vol: string) =>
 
 const LINK_SHA = "c".repeat(64);
 
-function make(opts: { transfer?: jest.Mock; app?: Record<string, unknown> | null; perms?: Set<string>; member?: boolean; targetTeam?: string; owner?: boolean; send?: jest.Mock; online?: Record<string, boolean>; supports?: boolean; moves?: Record<string, unknown>[]; importTasks?: Record<string, unknown>[] } = {}) {
+function make(opts: { servers?: Record<string, Record<string, unknown>>; transfer?: jest.Mock; app?: Record<string, unknown> | null; perms?: Set<string>; member?: boolean; targetTeam?: string; owner?: boolean; send?: jest.Mock; online?: Record<string, boolean>; supports?: boolean; moves?: Record<string, unknown>[]; importTasks?: Record<string, unknown>[] } = {}) {
   const app = opts.app === undefined ? APP : opts.app && { ...APP, ...opts.app };
-  const servers: Record<string, ReturnType<typeof srv>> = { s1: srv("s1"), s2: srv("s2", { teamId: opts.targetTeam ?? "t1" }) };
+  const servers: Record<string, ReturnType<typeof srv>> = { s1: srv("s1", opts.servers?.s1), s2: srv("s2", { teamId: opts.targetTeam ?? "t1", ...opts.servers?.s2 }) };
   const prisma = {
     application: { findUnique: jest.fn().mockResolvedValue(app), findMany: jest.fn().mockResolvedValue([]) },
     server: { findUnique: jest.fn(({ where }: { where: { id: string } }) => Promise.resolve(servers[where.id] ?? null)) },
     user: { findUnique: jest.fn().mockResolvedValue({ isInstanceOwner: !!opts.owner }) },
     appDatabaseLink: { count: jest.fn().mockResolvedValue(0) },
     rolloutTarget: { count: jest.fn().mockResolvedValue(0) },
-    deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+    deployment: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue({ commitSha: "abcdef0123456789abcdef0123456789abcdef01" }) },
     bulkTask: { findMany: jest.fn().mockResolvedValue(opts.importTasks ?? []) },
     appMove: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -78,6 +80,7 @@ function make(opts: { transfer?: jest.Mock; app?: Record<string, unknown> | null
     jest.fn(async (id: string, script: string) => {
       if (script.includes("head -c")) return { exitCode: 0, output: `TUGRA_VX_PART 16777216 ${LINK_SHA}\n` }; // link-probe file on the source
       if (script.includes("TUGRA_VX_CLEANUP_DONE")) return { exitCode: 0, output: "TUGRA_VX_CLEANUP_DONE\n" };
+      if (isFitScript(script)) return { exitCode: 0, output: fitAnswer(script) };
       return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
     });
   const transfers = { transfer: opts.transfer ?? jest.fn().mockResolvedValue({ ok: true, bytes: 16777216 }) };
@@ -135,20 +138,26 @@ describe("AppMovesService.preflight — assembly with live probes", () => {
     const r = await t.svc.preflight("u1", "capp", input);
     expect(r.ok).toBe(true);
     expect(r.plan.volumes[0]).toMatchObject({ dockerName: "tugra_appv_capp_data", sizeBytes: 2048 * 1024, state: "move" });
-    expect(t.send).toHaveBeenCalledTimes(2);
-    for (const call of t.send.mock.calls) {
+    const probes = t.send.mock.calls.filter((c) => !isFitScript(c[1]));
+    const fits = t.send.mock.calls.filter((c) => isFitScript(c[1]));
+    expect(probes).toHaveLength(2);
+    for (const call of probes) {
       expect(call[2]).toBe("backup");
       expect(call[1]).toContain("TUGRA_PROBE_END");
       expect(call[3]).toBe(600_000);
     }
-    expect(t.send.mock.calls.map((c) => c[0]).sort()).toEqual(["s1", "s2"]);
+    expect(probes.map((c) => c[0]).sort()).toEqual(["s1", "s2"]);
+    // the fit probe: the same read-only discipline on both hosts, under the backup capability
+    expect(fits.map((c) => c[0]).sort()).toEqual(["s1", "s2"]);
+    for (const call of fits) expect(call[2]).toBe("backup");
+    expect(r.plan.image).toEqual({ mode: "pull", sizeBytes: null });
   });
 
   it("an offline agent is a blocker and is never probed", async () => {
     const t = make({ online: { s1: true, s2: false } });
     const r = await t.svc.preflight("u1", "capp", input);
     expect(r.blockers.map((b) => b.code)).toEqual(["agent_offline_target"]);
-    expect(t.send.mock.calls.map((c) => c[0])).toEqual(["s1"]);
+    expect(t.send.mock.calls.map((c) => c[0])).toEqual(["s1", "s1"]); // the move probe and the fit probe, both on the online side only
   });
 
   it("an agent without hub_origin_env_v1 is agent_too_old on both sides", async () => {
@@ -381,7 +390,7 @@ describe("AppMovesService.start", () => {
     const t = make();
     const r = await t.svc.start("u1", "capp", startInput);
     expect(r).toEqual({ moveId: "mvNEW", phase: "QUEUED" });
-    expect(t.send).toHaveBeenCalledTimes(2); // both hosts probed again server-side
+    expect(t.send).toHaveBeenCalledTimes(4); // both hosts probed again server-side (the move probe and the fit probe each)
     const data = (t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data;
     expect(data).toMatchObject({ appId: "capp", appName: "blog", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", prevStatus: "RUNNING", repointDns: false, retainDays: 7 });
     expect(data.plan).toMatchObject({ cheap: false, totalBytes: 2048 * 1024, partBytes: 64 * 1024 * 1024 });
@@ -418,7 +427,7 @@ describe("AppMovesService.start", () => {
     expect(t.prisma.appMove.create).not.toHaveBeenCalled();
     expect(t.runner.run).not.toHaveBeenCalled();
     // with the ack it starts (the target probe also reports the bind-mount path)
-    const withHostPath = jest.fn(async (id: string) => ({ exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data").replace("TUGRA_PROBE_END", "TUGRA_HOSTPATH /mnt/x 1\nTUGRA_PROBE_END") }));
+    const withHostPath = jest.fn(async (id: string, script: string) => isFitScript(script) ? { exitCode: 0, output: fitAnswer(script) } : ({ exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data").replace("TUGRA_PROBE_END", "TUGRA_HOSTPATH /mnt/x 1\nTUGRA_PROBE_END") }));
     const ok = await make({ send: withHostPath as never, app: { hostMounts: [{ hostPath: "/mnt/x", containerPath: "/x" }] } }).svc.start("u1", "capp", { ...(startInput as object), acknowledge: { hostMounts: true } } as never);
     expect(ok.moveId).toBe("mvNEW");
   });
@@ -601,5 +610,138 @@ describe("AppMovesService.purgeSource", () => {
     expect(t.prisma.appMove.update).toHaveBeenCalledWith({ where: { id: MVID }, data: { targetPurgedAt: expect.any(Date) } });
     const live = setup(move({ phase: "TRANSFERRING" }));
     expect(((await live.svc.purgeSource("u1", "capp", MVID).catch((x: unknown) => x)) as ConflictException).getResponse()).toMatchObject({ code: "move_active" });
+  });
+});
+
+
+describe("AppMovesService.preflight — the fit checks end to end", () => {
+  const GIT_APP = { source: "GIT", image: null, gitUrl: "https://git.example.com/o/r.git", gitBranch: "main", gitTokenEnc: "SECRET-TOKEN-VALUE" };
+  const sendWith = (fit: (id: string, script: string) => string | { exitCode: number; output: string }) =>
+    jest.fn(async (id: string, script: string) => {
+      if (isFitScript(script)) {
+        const o = fit(id, script);
+        return typeof o === "string" ? { exitCode: 0, output: o } : o;
+      }
+      if (script.includes("TUGRA_GIT_END")) return { exitCode: 0, output: "TUGRA_GIT_BRANCH OK\nTUGRA_GIT_COMMIT OK\nTUGRA_GIT_END\n" };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+  const codesOf = (r: { blockers: { code: string }[] }) => r.blockers.map((b) => b.code);
+
+  it("MinIO: an IMAGE app whose registry no longer serves its image is blocked before anything stops, naming the image", async () => {
+    const image = "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    const send = sendWith((id, script) => fitAnswer(script, id === "s2" ? { [`TUGRA_FIT_REG ${image}`]: `TUGRA_FIT_REG ${image} AUTH` } : {}));
+    const t = make({ app: { image }, send: send as never });
+    const r = await t.svc.preflight("u1", "capp", input);
+    expect(r.blockers.find((b) => b.code === "image_not_pullable")!.details).toEqual({ image, reason: "auth", sourceHasCopy: false });
+    expect(r.ok).toBe(false);
+    const target = send.mock.calls.find((c) => c[0] === "s2" && isFitScript(c[1]))![1];
+    expect(target).toContain("docker manifest inspect");
+    expect(target).toContain("net_check registry-1.docker.io");
+    expect(target).not.toMatch(/docker pull/);
+  });
+
+  it("a compose app: the images of its file are asked of the registry (variables and Tugra-owned images are not)", async () => {
+    const compose = "services:\n  a:\n    image: minio/minio:x\n  b:\n    image: ${OTHER}\n  c:\n    image: localhost/tugra-exact/service-c1:0123456789ab\n  d:\n    image: 'ghcr.io/o/p:1'\n";
+    const send = sendWith((_id, script) => fitAnswer(script));
+    await make({ app: { source: "COMPOSE", image: null, composeFile: compose }, send: send as never }).svc.preflight("u1", "capp", input);
+    const target = send.mock.calls.find((c) => c[0] === "s2" && isFitScript(c[1]))![1];
+    expect(target).toContain("TUGRA_FIT_REG minio/minio:x");
+    expect(target).toContain("TUGRA_FIT_REG ghcr.io/o/p:1");
+    expect(target).toContain("net_check ghcr.io");
+    expect(target).not.toContain("OTHER");
+    expect(target).not.toContain("TUGRA_FIT_REG localhost/");
+  });
+
+  it("an image from a private registry is not asked anonymously", async () => {
+    const send = sendWith((_id, script) => fitAnswer(script));
+    await make({ app: { image: "registry.example.com/team/app:1", registryAuthEnc: "x" }, send: send as never }).svc.preflight("u1", "capp", input);
+    expect(send.mock.calls.find((c) => c[0] === "s2" && isFitScript(c[1]))![1]).not.toContain("TUGRA_FIT_REG");
+  });
+
+  it("a Git app with a running image: the image is carried, the repository is never asked", async () => {
+    const running = `TUGRA_FIT_RUNNING sha256:${"a".repeat(64)} 1048576 amd64`;
+    const send = sendWith((id, script) => fitAnswer(script, id === "s1" ? { "TUGRA_FIT_RUNNING": running } : {}));
+    const t = make({ app: GIT_APP, send: send as never });
+    const r = await t.svc.preflight("u1", "capp", input);
+    expect(r.ok).toBe(true);
+    expect(r.plan.image).toEqual({ mode: "carry", sizeBytes: 1048576 });
+    expect(send.mock.calls.some((c) => c[1].includes("TUGRA_GIT_END"))).toBe(false);
+    const source = send.mock.calls.find((c) => c[0] === "s1" && isFitScript(c[1]))![1];
+    expect(source).toContain("name=^/tugra_capp$");
+  });
+
+  it("rows 38/47/48: nothing runs, so the repository is asked ON THE BUILD HOST with the deploy capability and the stored token never appears in clear", async () => {
+    const send = jest.fn(async (id: string, script: string, cap: string) => {
+      if (isFitScript(script)) return { exitCode: 0, output: fitAnswer(script) };
+      if (script.includes("TUGRA_GIT_END")) return { exitCode: 0, output: "TUGRA_GIT_BRANCH AUTH\nTUGRA_GIT_COMMIT NA\nTUGRA_GIT_END\n" };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+    const t = make({ app: GIT_APP, send: send as never });
+    const r = await t.svc.preflight("u1", "capp", input);
+    expect(codesOf(r)).toEqual(["git_auth_failed"]);
+    const git = send.mock.calls.find((c) => c[1].includes("TUGRA_GIT_END"))!;
+    expect(git[0]).toBe("s2"); // the target builds (both servers' memory unknown)
+    expect(git[2]).toBe("deploy");
+    expect(git[1]).not.toContain("SECRET-TOKEN-VALUE");
+    expect(git[1]).toContain("abcdef0123456789abcdef0123456789abcdef01");
+    expect(JSON.stringify(r)).not.toContain("SECRET-TOKEN-VALUE");
+  });
+
+  it("the build host follows the memory rule: a small target is built on the source", async () => {
+    const send = sendWith((_id, script) => fitAnswer(script));
+    const t = make({ app: GIT_APP, send: send as never, servers: { s1: { memTotalBytes: 16n * 1024n ** 3n }, s2: { memTotalBytes: 2n * 1024n ** 3n } } });
+    await t.svc.preflight("u1", "capp", input);
+    expect(send.mock.calls.find((c) => c[1].includes("TUGRA_GIT_END"))![0]).toBe("s1");
+  });
+
+  it("a repository check that gave nothing usable is git_unverified, never a pass", async () => {
+    const send = jest.fn(async (id: string, script: string) => {
+      if (isFitScript(script)) return { exitCode: 0, output: fitAnswer(script) };
+      if (script.includes("TUGRA_GIT_END")) return { exitCode: 0, output: "garbage" };
+      return { exitCode: 0, output: id === "s1" ? PROBE_OUT("tugra_appv_capp_data", 2048) : TARGET_PROBE("tugra_appv_capp_data") };
+    });
+    expect(codesOf(await make({ app: GIT_APP, send: send as never }).svc.preflight("u1", "capp", input))).toEqual(["git_unverified"]);
+  });
+
+  it("a fit probe that failed is fit_probe_failed on that side", async () => {
+    const send = sendWith((id, script) => (id === "s2" ? { exitCode: 0, output: "garbage" } : fitAnswer(script)));
+    const r = await make({ send: send as never }).svc.preflight("u1", "capp", input);
+    expect(r.blockers.filter((b) => b.code === "fit_probe_failed").map((b) => b.details?.side)).toEqual(["target"]);
+  });
+
+  it("row 80/85/86 through the agents: old agent, old Docker, missing tool", async () => {
+    const send = sendWith((id, script) => fitAnswer(script, id === "s2" ? { "TUGRA_FIT_DOCKER": "TUGRA_FIT_DOCKER 19.03.1", "TUGRA_FIT_TOOL gunzip": "TUGRA_FIT_TOOL gunzip 0" } : {}));
+    const t = make({ send: send as never, servers: { s1: { agentVersion: "0.1.0-beta.40" } } });
+    const r = await t.svc.preflight("u1", "capp", input);
+    expect(codesOf(r).sort()).toEqual(["agent_version_too_old", "docker_too_old", "no_tool"]);
+    expect(r.blockers.find((b) => b.code === "no_tool")!.details).toMatchObject({ server: "s2", tools: ["gunzip"] });
+  });
+
+  it("row 69: a DNS-01 app needs DNS provider credentials on the target", async () => {
+    const send = sendWith((_id, script) => fitAnswer(script));
+    const app = { certType: "le-dns", domain: "app.example.com", domainKind: "custom" };
+    const ack = { ...(input as object), acknowledge: { domainChanges: true } } as never;
+    expect(codesOf(await make({ app, send: send as never }).svc.preflight("u1", "capp", ack))).toContain("dns01_unavailable");
+    expect(codesOf(await make({ app, send: send as never, servers: { s2: { dnsProvider: "cloudflare", dnsCredsEnc: "x" } } }).svc.preflight("u1", "capp", ack))).not.toContain("dns01_unavailable");
+    expect(codesOf(await make({ app: { domain: "*.example.com", domainKind: "custom", certType: "le-http" }, send: send as never }).svc.preflight("u1", "capp", ack))).toContain("dns01_unavailable");
+  });
+
+  it("a NEW app still gets the DNS-01 verdict without touching an agent", async () => {
+    const t = make({ app: { status: "NEW", certType: "le-dns", domain: "a.example.com", domainKind: "custom" }, online: { s1: false, s2: false } });
+    const r = await t.svc.preflight("u1", "capp", { ...(input as object), acknowledge: { domainChanges: true } } as never);
+    expect(codesOf(r)).toEqual(["dns01_unavailable"]);
+    expect(t.send).not.toHaveBeenCalled();
+  });
+
+  it("inside a live move (the runner's re-check) only the host checks are asked", async () => {
+    const send = sendWith((_id, script) => fitAnswer(script));
+    const t = make({ app: { image: "minio/minio:x" }, send: send as never });
+    const app = (await t.prisma.application.findUnique({} as never)) as never;
+    const target = (await t.prisma.server.findUnique({ where: { id: "s2" } })) as never;
+    await t.pre.computePreflight(app, target, {}, "u1", false, "mvLIVE");
+    const fit = send.mock.calls.filter((c) => isFitScript(c[1])).map((c) => c[1]).join("\n");
+    expect(fit).not.toContain("manifest inspect");
+    expect(fit).not.toContain("TUGRA_FIT_RUNNING");
+    expect(fit).toContain("net_check hub");
   });
 });

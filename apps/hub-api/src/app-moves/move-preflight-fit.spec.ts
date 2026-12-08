@@ -123,12 +123,12 @@ describe("MinIO: a registry image that cannot be pulled any more", () => {
 describe("row 44: architecture", () => {
   it("a manifest list without the target's architecture blocks", () => {
     const r = evaluateFit(app({ registryRefs: ["x/y:1"] }), facts({ probe: { source: probe(), target: probe({ arch: "arm64", registry: { "x/y:1": "noarch" } }) } }));
-    expect(r.findings).toEqual([expect.objectContaining({ code: "arch_mismatch", details: { image: "x/y:1", targetArch: "arm64", kind: "registry" } })]);
+    expect(r.findings).toEqual([expect.objectContaining({ code: "arch_mismatch", details: { image: "x/y:1", targetArch: "arm64", reason: "registry" } })]);
   });
   it("a Tugra-owned local image built for the other architecture blocks; same or unknown architecture passes", () => {
     const ref = "localhost/tugra-exact/app-c1:0123456789ab";
     const mk = (a: string | null) => facts({ probe: { source: probe({ images: { [ref]: { id: ID, sizeBytes: 1, arch: a } } }), target: probe({ arch: "arm64" }) } });
-    expect(evaluateFit(app({ localRefs: [ref] }), mk("amd64")).findings).toEqual([expect.objectContaining({ code: "arch_mismatch", details: { image: ref, imageArch: "amd64", targetArch: "arm64", kind: "local" } })]);
+    expect(evaluateFit(app({ localRefs: [ref] }), mk("amd64")).findings).toEqual([expect.objectContaining({ code: "arch_mismatch", details: { image: ref, imageArch: "amd64", targetArch: "arm64", reason: "local" } })]);
     expect(blockers(evaluateFit(app({ localRefs: [ref] }), mk("arm64")))).toEqual([]);
     expect(blockers(evaluateFit(app({ localRefs: [ref] }), mk(null)))).toEqual([]);
   });
@@ -187,7 +187,7 @@ describe("rows 38, 43, 44, 47, 48: the image of a Git app", () => {
     const f = (git: FitFacts["git"]) => facts({ probe: { source: probe({ running: arm }), target: probe({ arch: "amd64" }) }, git });
     expect(evaluateFit(gitApp(), f(read("ok", "ok"))).findings[0]).toMatchObject({ code: "image_will_be_built", details: { reason: "arch" } });
     const stuck = evaluateFit(gitApp(), f(read("gone", "na")));
-    expect(stuck.findings.find((x) => x.code === "arch_mismatch")!.details).toEqual({ image: "running", imageArch: "arm64", targetArch: "amd64", kind: "running" });
+    expect(stuck.findings.find((x) => x.code === "arch_mismatch")!.details).toEqual({ image: "running", imageArch: "arm64", targetArch: "amd64", reason: "running" });
   });
   it("only a plain Git app built on its deploy server is judged here; image and compose apps never get git findings", () => {
     expect(evaluateFit(app({ source: "GIT", prebuildEligible: false }), withRunning({ state: "none" })).findings).toEqual([]);
