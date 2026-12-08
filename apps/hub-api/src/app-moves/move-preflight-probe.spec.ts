@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildFitProbeScript, buildGitCheckScript, parseFitProbe, parseGitCheck, type FitProbeInput } from "./move-preflight-probe";
+import { gitSshCommand } from "../deploy/deploy-script";
+import { buildDiskProbeScript, buildFitProbeScript, buildGitCheckScript, parseDiskProbe, parseFitProbe, parseGitCheck, type FitProbeInput } from "./move-preflight-probe";
 
 const ID = `sha256:${"a".repeat(64)}`;
 const ID2 = `sha256:${"b".repeat(64)}`;
@@ -233,6 +234,112 @@ esac`;
     expect(parseGitCheck(r.stdout)).toEqual({ branch: "ok", commit: "na" });
     expect(readFileSync(join(l.dir, "bin", "git"), "utf8")).toContain("ls-remote");
     expect(spawnSync("ls", ["-A", builds], { encoding: "utf8" }).stdout.trim()).toBe("");
+    l.done();
+  });
+});
+
+describe("git check script: secrets and arguments", () => {
+  const ok = { url: "https://git.example.com/o/r.git", branch: "main", sha: "abc1234", token: null, sshKey: null };
+  const b64 = (v: string) => Buffer.from(v, "utf8").toString("base64");
+
+  it("the token and the key appear only as base64 on the one line that writes them to the private dir, never in plaintext or in a git command", () => {
+    const t = buildGitCheckScript({ ...ok, token: "ghs_SECRETVALUE" });
+    expect(t).not.toContain("ghs_SECRETVALUE");
+    const lines = t.split("\n").filter((l) => l.includes(b64("ghs_SECRETVALUE")));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^printf %s '[A-Za-z0-9+/=]+' \| base64 -d > "\$D\/token"$/);
+    expect(t.split("\n").filter((l) => l.includes("git ")).some((l) => l.includes(b64("ghs_SECRETVALUE")))).toBe(false);
+    const k = buildGitCheckScript({ ...ok, url: "git@git.example.com:o/r.git", sshKey: "-----BEGIN KEY-----\nSECRETKEY\n-----END KEY-----" });
+    expect(k).not.toContain("SECRETKEY");
+    expect(k.split("\n").filter((l) => l.includes(b64("-----BEGIN KEY-----\nSECRETKEY\n-----END KEY-----")))).toHaveLength(1);
+  });
+
+  it("its temp dir is a `.sec.*` dir in /etc/tugra/builds: the one the deploy scripts sweep when a killed run left it behind", () => {
+    const t = buildGitCheckScript({ ...ok, token: "x" });
+    expect(t).toContain("mktemp -d /etc/tugra/builds/.sec.XXXXXX");
+    expect(t).not.toContain(".chk.");
+  });
+
+  it("only https and ssh addresses; never an option, a local path or another transport", () => {
+    for (const url of ["-oProxyCommand=evil", "--upload-pack=evil", "file:///etc/passwd", "git://host/o/r.git", "http://host/o/r.git", "ext::sh -c evil", "/srv/repo", "ftp://host/r"]) {
+      expect(() => buildGitCheckScript({ ...ok, url })).toThrow(/address/);
+    }
+    for (const url of ["https://git.example.com/o/r.git", "ssh://git@git.example.com/o/r.git", "git@git.example.com:o/r.git"]) expect(() => buildGitCheckScript({ ...ok, url })).not.toThrow();
+  });
+
+  it("every git command ends its options with `--` before the address", () => {
+    const t = buildGitCheckScript({ ...ok, token: "x" });
+    expect(t).toMatch(/git ls-remote --exit-code --heads -- '/);
+    expect(t).toMatch(/git clone --bare --filter=blob:none -- '/);
+  });
+
+  it("ssh: the very command the build uses, with its persistent known_hosts (the host key the build pinned), not a fresh file", () => {
+    const t = buildGitCheckScript({ ...ok, url: "git@git.example.com:o/r.git", sshKey: "KEYTEXT" });
+    expect(t).toContain(`export GIT_SSH_COMMAND="${gitSshCommand("$D/id")}"`);
+    expect(t).toContain("UserKnownHostsFile=/etc/tugra/ssh/known_hosts");
+    expect(t).toContain("mkdir -p /etc/tugra/ssh");
+    expect(t).not.toContain("$D/known_hosts");
+  });
+});
+
+describe("registry checks: ports and platforms", () => {
+  it("a registry host with a port is a valid host to reach, and is reached with its port", () => {
+    const s = buildFitProbeScript({ tools: [], netHosts: ["registry.example.com:5000"], registryRefs: ["registry.example.com:5000/team/app:1"] });
+    expect(s).toContain("net_check registry.example.com:5000 'https://registry.example.com:5000/v2/'");
+    expect(() => buildFitProbeScript({ tools: [], netHosts: ["a:99999999"] })).toThrow(/host/);
+    expect(() => buildFitProbeScript({ tools: [], netHosts: ["a:b"] })).toThrow(/host/);
+  });
+
+  it("a single manifest is PLATFORM_UNKNOWN, apart from a manifest list that confirms the platform (OK)", () => {
+    const input: FitProbeInput = { tools: [], registryRefs: ["single/img:1", "list/img:1"] };
+    const out = ["TUGRA_FIT_DOCKER 27.0.0", "TUGRA_FIT_ARCH amd64", "TUGRA_FIT_REG single/img:1 PLATFORM_UNKNOWN", "TUGRA_FIT_REG list/img:1 OK", "TUGRA_FIT_END"].join("\n");
+    expect(parseFitProbe(out, input)!.registry).toEqual({ "single/img:1": "platform_unknown", "list/img:1": "ok" });
+  });
+});
+
+describe("registry platform check under bash", () => {
+  const l = lab({
+    docker: `case "$1" in
+  version) echo 27.3.1 ;;
+  info) case "$*" in *Architecture*) echo x86_64 ;; *) echo ok ;; esac ;;
+  image) exit 1 ;;
+  manifest) shift; shift; case "$1" in single/img:1) echo '{"schemaVersion":2,"config":{"digest":"sha256:x"}}' ;; list/img:1) echo '{"manifests":[{"platform":{"architecture":"amd64"}}]}' ;; *) exit 1 ;; esac ;;
+esac`,
+  });
+  afterAll(() => l.done());
+  it("tells a single manifest (platform unknown) from a list that names the host's platform", () => {
+    const input: FitProbeInput = { tools: [], registryRefs: ["single/img:1", "list/img:1"] };
+    expect(parseFitProbe(l.run(buildFitProbeScript(input)).stdout, input)!.registry).toEqual({ "single/img:1": "platform_unknown", "list/img:1": "ok" });
+  });
+});
+
+describe("disk probe", () => {
+  const input = { dockerVolumes: ["tugra_dbv_c1", "tugra_dbv_c1_wal"] };
+
+  it("is its own script: no listening-port inventory, read-only", () => {
+    const s = buildDiskProbeScript(input);
+    expect(s).not.toContain("TUGRA_PORT");
+    expect(s).not.toMatch(/docker (pull|rm|rmi|stop|start|create)\b/);
+    expect(s.trimEnd().endsWith("echo TUGRA_DISK_END")).toBe(true);
+    expect(() => buildDiskProbeScript({ dockerVolumes: ["a b"] })).toThrow(/volume name/);
+  });
+
+  it("reads free space, devices and sizes; fails closed on anything missing", () => {
+    const good = ["TUGRA_DISK_DF /var/lib/docker 1000 7", "TUGRA_DISK_DF /etc/tugra/app-moves 900 -", "TUGRA_DISK_VOL tugra_dbv_c1 EXISTS 2048", "TUGRA_DISK_VOL tugra_dbv_c1_wal ABSENT", "TUGRA_DISK_END"];
+    expect(parseDiskProbe(good.join("\n"), input)).toEqual({
+      df: { "/var/lib/docker": { availKb: 1000, dev: "7" }, "/etc/tugra/app-moves": { availKb: 900, dev: null } },
+      vols: { tugra_dbv_c1: { exists: true, kb: 2048 }, tugra_dbv_c1_wal: { exists: false, kb: null } },
+    });
+    expect(parseDiskProbe(good.slice(0, -1).join("\n"), input)).toBeNull();
+    expect(parseDiskProbe(good.filter((x) => !x.includes("_wal")).join("\n"), input)).toBeNull();
+    expect(parseDiskProbe(good.filter((x) => !x.includes("app-moves")).join("\n"), input)).toBeNull();
+    expect(parseDiskProbe([...good.slice(0, -1), "TUGRA_DISK_WAT 1", "TUGRA_DISK_END"].join("\n"), input)).toBeNull();
+  });
+
+  it("under bash with no listing of ports at all it still reads the disk", () => {
+    const l = lab({ docker: `case "$1" in info) echo /var/lib/docker ;; image) exit 1 ;; volume) exit 1 ;; esac` });
+    const out = l.run(buildDiskProbeScript({ dockerVolumes: [] })).stdout;
+    expect(parseDiskProbe(out, { dockerVolumes: [] })).not.toBeNull();
     l.done();
   });
 });

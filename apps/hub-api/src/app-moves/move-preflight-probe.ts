@@ -12,14 +12,15 @@
  *   - {@link buildGitCheckScript}: on the host that would BUILD the app: is the branch still on the remote, does the stored access still work
  *     and does the commit the app runs still exist.
  */
-import { gitAuthUrl, isSshGitUrl } from "../deploy/deploy-script";
+import { SSH_DIR, gitAuthUrl, gitSshCommand, isSshGitUrl } from "../deploy/deploy-script";
+import { BACKUP_HELPER_IMAGE } from "../volume-backups/volume-backup-script";
 import { shq } from "./app-move-scripts";
 
 const TOOL_RE = /^[a-z][a-z0-9._-]{0,31}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /** A docker image reference we are willing to hand to a shell: no spaces, quotes, `$` or backticks. */
 export const FIT_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
-const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?$/;
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,199}$/;
 const SHA_RE = /^[0-9a-fA-F]{7,64}$/;
 
@@ -52,7 +53,7 @@ function assertAll<T>(list: readonly T[] | undefined, re: RegExp, what: string, 
  *   TUGRA_FIT_TOOL <name> <0|1>
  *   TUGRA_FIT_RUNNING NONE | - | <sha256:id> <size bytes|-> <arch|->     (only when `runningContainer` was given)
  *   TUGRA_FIT_IMG <ref> ABSENT | <sha256:id> <size bytes|-> <arch|->
- *   TUGRA_FIT_REG <ref> LOCAL|OK|AUTH|GONE|NOARCH|UNKNOWN
+ *   TUGRA_FIT_REG <ref> LOCAL|OK|PLATFORM_UNKNOWN|AUTH|GONE|NOARCH|UNKNOWN
  *   TUGRA_FIT_NET <hub|host> <http code> <curl exit>
  */
 export function buildFitProbeScript(input: FitProbeInput): string {
@@ -84,7 +85,7 @@ export function buildFitProbeScript(input: FitProbeInput): string {
   for (const ref of images) L.push(`o=$(${describe} ${shq(ref)} 2>/dev/null) && echo "TUGRA_FIT_IMG ${ref} $o" || echo "TUGRA_FIT_IMG ${ref} ABSENT"`);
   if (regs.length) {
     // `docker manifest inspect` only talks to the registry (nothing is downloaded). A manifest LIST names its platforms: one that does not
-    // include this host's architecture can never run here (NOARCH); a single manifest says nothing about its platform, so it is just OK.
+    // include this host's architecture can never run here (NOARCH); a single manifest says nothing about its platform (PLATFORM_UNKNOWN, reported apart from a confirmed OK).
     L.push(
       "reg_check() {",
       '  if docker image inspect "$1" >/dev/null 2>&1; then echo LOCAL; return; fi',
@@ -92,7 +93,7 @@ export function buildFitProbeScript(input: FitProbeInput): string {
       '  if [ $rc -eq 0 ]; then',
       '    if printf %s "$o" | grep -q \'"architecture"\'; then',
       '      if printf %s "$o" | grep -Eq "\\"architecture\\": *\\"$AR\\""; then echo OK; else echo NOARCH; fi',
-      "    else echo OK; fi",
+      "    else echo PLATFORM_UNKNOWN; fi",
       "  elif printf %s \"$o\" | grep -Eqi 'unauthorized|denied|authentication required|requires authentication|status: 40[13]'; then echo AUTH",
       "  elif printf %s \"$o\" | grep -Eqi 'no such manifest|manifest unknown|not found|status: 404'; then echo GONE",
       "  else echo UNKNOWN; fi",
@@ -126,7 +127,8 @@ export interface FitImage {
   sizeBytes: number | null;
   arch: string | null;
 }
-export type FitRegistryState = "local" | "ok" | "auth" | "gone" | "noarch" | "unknown";
+/** `ok`: a manifest list that names the host's platform; `platform_unknown`: a single manifest, which says nothing about its platform. */
+export type FitRegistryState = "local" | "ok" | "platform_unknown" | "auth" | "gone" | "noarch" | "unknown";
 
 export interface FitProbe {
   /** The Docker engine's version string, or null when it could not be read. */
@@ -149,7 +151,7 @@ const ARCH_LINE_RE = /^TUGRA_FIT_ARCH (\S+)$/;
 const TOOL_LINE_RE = /^TUGRA_FIT_TOOL (\S+) ([01])$/;
 const RUNNING_RE = new RegExp(`^TUGRA_FIT_RUNNING (NONE|-|${IMG_FIELDS})$`);
 const IMG_RE = new RegExp(`^TUGRA_FIT_IMG (\\S+) (ABSENT|${IMG_FIELDS})$`);
-const REG_RE = /^TUGRA_FIT_REG (\S+) (LOCAL|OK|AUTH|GONE|NOARCH|UNKNOWN)$/;
+const REG_RE = /^TUGRA_FIT_REG (\S+) (LOCAL|OK|PLATFORM_UNKNOWN|AUTH|GONE|NOARCH|UNKNOWN)$/;
 const NET_RE = /^TUGRA_FIT_NET (\S+) (\d{3}) (\d{1,3})$/;
 
 function img(id: string, size: string, arch: string): FitImage {
@@ -244,7 +246,8 @@ const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
 export function buildGitCheckScript(i: GitCheckInput): string {
   if (!BRANCH_RE.test(i.branch)) throw new Error("invalid branch name");
   if (i.sha !== null && !SHA_RE.test(i.sha)) throw new Error("invalid commit");
-  if (typeof i.url !== "string" || !/^[A-Za-z0-9+.@:/_~%-]{1,500}$/.test(i.url)) throw new Error("invalid repository address");
+  // https:// or ssh (ssh:// or user@host:path) only; never a leading '-' (an option) and no other transport (file, ext, git, http)
+  if (typeof i.url !== "string" || i.url.startsWith("-") || !/^[A-Za-z0-9+.@:/_~%-]{1,500}$/.test(i.url) || !(/^https:\/\//i.test(i.url) || isSshGitUrl(i.url))) throw new Error("invalid repository address");
   const ssh = isSshGitUrl(i.url);
   const useSsh = ssh && !!i.sshKey;
   const useToken = !ssh && !!i.token && /^https:\/\//i.test(i.url);
@@ -253,7 +256,9 @@ export function buildGitCheckScript(i: GitCheckInput): string {
     "set +e",
     "export LC_ALL=C GIT_TERMINAL_PROMPT=0",
     "mkdir -p /etc/tugra/builds 2>/dev/null",
-    "D=$(mktemp -d /etc/tugra/builds/.chk.XXXXXX 2>/dev/null)",
+    // `.sec.*` in /etc/tugra/builds: the very directories the deploy scripts sweep when they are older than any live run, so a probe that was killed
+    // (its trap cannot run on SIGKILL) does not leave a token or key behind for long
+    "D=$(mktemp -d /etc/tugra/builds/.sec.XXXXXX 2>/dev/null)",
     'if [ -z "$D" ]; then echo "TUGRA_GIT_BRANCH UNKNOWN"; echo "TUGRA_GIT_COMMIT NA"; echo TUGRA_GIT_END; exit 0; fi',
     "trap 'rm -rf \"$D\"' EXIT INT TERM HUP",
     'chmod 700 "$D"',
@@ -265,7 +270,8 @@ export function buildGitCheckScript(i: GitCheckInput): string {
     L.push(
       `printf %s ${shq(b64(i.sshKey!))} | base64 -d > "$D/id"`,
       'chmod 600 "$D/id"',
-      'export GIT_SSH_COMMAND="ssh -F /dev/null -i $D/id -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$D/known_hosts"',
+      `mkdir -p ${SSH_DIR}`,
+      `export GIT_SSH_COMMAND="${gitSshCommand("$D/id")}"`,
     );
   } else if (ssh) {
     // An SSH repository with no deploy key cannot be cloned at all: nothing to ask the remote.
@@ -277,14 +283,14 @@ export function buildGitCheckScript(i: GitCheckInput): string {
     "  elif grep -Eqi 'not found|does not exist|error: 404|no such repository' \"$1\"; then echo NOREPO",
     "  else echo UNKNOWN; fi",
     "}",
-    `$T \${T:+60} git ls-remote --exit-code --heads ${shq(url)} ${shq(`refs/heads/${i.branch}`)} >"$D/o" 2>"$D/e"; rc=$?`,
+    `$T \${T:+60} git ls-remote --exit-code --heads -- ${shq(url)} ${shq(`refs/heads/${i.branch}`)} >"$D/o" 2>"$D/e"; rc=$?`,
     'if [ $rc -eq 0 ]; then B=OK; elif [ $rc -eq 2 ]; then B=GONE; else B=$(cls "$D/e"); fi',
     'echo "TUGRA_GIT_BRANCH $B"',
   );
   if (i.sha) {
     L.push(
       'if [ "$B" != OK ]; then echo "TUGRA_GIT_COMMIT NA"; else',
-      `  $T \${T:+180} git clone --bare --filter=blob:none ${shq(url)} "$D/r" >"$D/o" 2>"$D/e"; rc=$?`,
+      `  $T \${T:+180} git clone --bare --filter=blob:none -- ${shq(url)} "$D/r" >"$D/o" 2>"$D/e"; rc=$?`,
       '  if [ $rc -ne 0 ]; then echo "TUGRA_GIT_COMMIT UNKNOWN"',
       `  elif git -C "$D/r" cat-file -e ${shq(`${i.sha}^{commit}`)} 2>/dev/null; then echo "TUGRA_GIT_COMMIT OK"`,
       '  else echo "TUGRA_GIT_COMMIT GONE"; fi',
@@ -320,4 +326,91 @@ export function parseGitCheck(output: string): GitCheck | null {
     } else return null;
   }
   return ended && branch && commit ? { branch, commit } : null;
+}
+
+// ───────────────────────────── disk probe (a project's totals) ─────────────────────────────
+
+export interface DiskProbeInput {
+  /** Docker volumes to size (validated). */
+  dockerVolumes: string[];
+}
+
+export interface DiskProbe {
+  /** Free KB and the device id behind Docker's root and the move staging area; null = could not be read. */
+  df: Record<string, { availKb: number | null; dev: string | null }>;
+  /** Per volume: absent (no data), or its size in KB (null = could not be measured). */
+  vols: Record<string, { exists: boolean; kb: number | null }>;
+}
+
+const DISK_INNER_SH = `a=$(df -Pk /x 2>/dev/null | awk 'NR==2{print $4}'); d=$(stat -c %d /x 2>/dev/null); echo "\${a:--} \${d:--}"`;
+
+/**
+ * (either host, read-only) ONLY the disk facts a project's totals need: free space and device behind Docker's root and the staging area,
+ * and the size of the named volumes. Its own script, so an unrelated reading (the listening ports the app move's probe also needs) can
+ * never invalidate a disk measurement that was readable. Markers: `TUGRA_DISK_DF <key> <availKB|-> <dev|->` (keys `/var/lib/docker` and
+ * `/etc/tugra/app-moves`), `TUGRA_DISK_VOL <name> ABSENT | EXISTS <kb|->`, then `TUGRA_DISK_END`.
+ */
+export function buildDiskProbeScript(input: DiskProbeInput): string {
+  const vols = assertAll(input.dockerVolumes, NAME_RE, "volume name", 200);
+  const L = [
+    "set +e",
+    "export LC_ALL=C",
+    // the image the host-view containers run: the pinned helper when the host has it, else the agent's own; never pulled
+    `HI=; if docker image inspect ${BACKUP_HELPER_IMAGE} >/dev/null 2>&1; then HI=${BACKUP_HELPER_IMAGE}; elif [ -n "$TUGRA_AGENT_IMAGE" ] && docker image inspect "$TUGRA_AGENT_IMAGE" >/dev/null 2>&1; then HI="$TUGRA_AGENT_IMAGE"; fi`,
+    "host_df() {",
+    "  o=",
+    `  [ -n "$HI" ] && o=$(docker run --rm --pull=never --mount "type=bind,src=$2,dst=/x,readonly" --entrypoint sh "$HI" -c ${shq(DISK_INNER_SH)} 2>/dev/null)`,
+    '  if printf \'%s\\n\' "$o" | grep -Eq \'^[0-9]+ [0-9]+$\'; then echo "TUGRA_DISK_DF $1 $o"; else',
+    '    p="$2"; while [ ! -e "$p" ] && [ "$p" != "/" ]; do p=$(dirname "$p"); done',
+    `    a=$(df -Pk "$p" 2>/dev/null | awk 'NR==2{print $4}'); echo "TUGRA_DISK_DF $1 \${a:--} -"`,
+    "  fi",
+    "}",
+    `DR=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); [ -n "$DR" ] || DR=/var/lib/docker`,
+    'host_df /var/lib/docker "$DR"',
+    "host_df /etc/tugra/app-moves /etc/tugra",
+  ];
+  for (const v of vols) {
+    const q = shq(v);
+    L.push(
+      `if docker volume inspect ${q} >/dev/null 2>&1; then`,
+      `  kb=; [ -n "$HI" ] && kb=$(docker run --rm --pull=never -v ${q}:/d:ro --entrypoint du "$HI" -sk /d 2>/dev/null | awk '{print $1}')`,
+      `  [ -n "$kb" ] || kb=$(du -sk "$(docker volume inspect -f '{{.Mountpoint}}' ${q} 2>/dev/null)" 2>/dev/null | awk '{print $1}')`,
+      `  echo "TUGRA_DISK_VOL ${v} EXISTS \${kb:--}"`,
+      "else",
+      `  echo "TUGRA_DISK_VOL ${v} ABSENT"`,
+      "fi",
+    );
+  }
+  L.push("echo TUGRA_DISK_END");
+  return L.join("\n");
+}
+
+const DISK_DF_RE = /^TUGRA_DISK_DF (\/\S+) (\d+|-) (\d+|-)$/;
+const DISK_VOL_RE = /^TUGRA_DISK_VOL (\S+) (ABSENT|EXISTS (\d+|-))$/;
+
+/** Strictly parse the disk probe; null (fail closed) on anything missing, duplicated or malformed. */
+export function parseDiskProbe(output: string, expected: DiskProbeInput): DiskProbe | null {
+  const out: DiskProbe = { df: {}, vols: {} };
+  const want = new Set(expected.dockerVolumes);
+  let ended = false;
+  for (const raw of (output ?? "").split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (!line.startsWith("TUGRA_DISK_")) continue;
+    if (ended) return null;
+    if (line === "TUGRA_DISK_END") {
+      ended = true;
+      continue;
+    }
+    let m: RegExpExecArray | null;
+    if ((m = DISK_DF_RE.exec(line))) {
+      if (m[1] in out.df) return null;
+      out.df[m[1]] = { availKb: m[2] === "-" ? null : Number(m[2]), dev: m[3] === "-" ? null : m[3] };
+    } else if ((m = DISK_VOL_RE.exec(line))) {
+      if (!want.has(m[1]) || m[1] in out.vols) return null;
+      out.vols[m[1]] = m[2] === "ABSENT" ? { exists: false, kb: null } : { exists: true, kb: m[3] === "-" ? null : Number(m[3]) };
+    } else return null;
+  }
+  if (!ended || !("/var/lib/docker" in out.df) || !("/etc/tugra/app-moves" in out.df)) return null;
+  for (const v of want) if (!(v in out.vols)) return null;
+  return out;
 }
