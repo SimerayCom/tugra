@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -168,5 +169,28 @@ func TestScriptFileIsRemoved(t *testing.T) {
 	path := strings.TrimSpace(r.Output)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("script file %q still exists (err=%v)", path, err)
+	}
+}
+
+// A host where the private script file cannot be created fails CLOSED: the command does not run, and its text is never handed to the shell
+// as an argument (where every user of the host could read it in /proc/<pid>/cmdline).
+func TestNoPrivateScriptFileFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	t.Setenv("TMPDIR", filepath.Join(dir, "does-not-exist")) // os.CreateTemp cannot create the file here
+	var chunks []string
+	script := "touch " + marker + "; echo tugra-secret-marker-9c1d"
+	r := RunStreaming(context.Background(), script, 10*time.Second, func(c string) { chunks = append(chunks, c) })
+	if r.ExitCode == 0 {
+		t.Fatalf("exit 0: the command ran (%q)", r.Output)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the command ran although its private script file could not be created")
+	}
+	if strings.Contains(r.Output, "tugra-secret-marker-9c1d") || strings.Contains(strings.Join(chunks, ""), "tugra-secret-marker-9c1d") {
+		t.Fatalf("the script text leaked into the result: %q", r.Output)
+	}
+	if !strings.Contains(r.Output, "private script file") {
+		t.Fatalf("the failure does not say why: %q", r.Output)
 	}
 }

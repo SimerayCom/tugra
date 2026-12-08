@@ -84,13 +84,18 @@ func RunStreamingEnv(ctx context.Context, command string, timeout time.Duration,
 
 	// The script goes to the shell as a private file, not as `-c <script>`: an argument is readable by every user of the host in
 	// /proc/<pid>/cmdline for as long as the script runs, and a script carries credentials (a database password, an S3 key, a
-	// backup passphrase). The file is 0600, owned by the agent's user, and removed when the run ends. A host where the file cannot
-	// be written still runs the command the old way.
-	args := []string{"-c", command}
-	if f, err := writeScript(command); err == nil {
-		defer os.Remove(f)
-		args = []string{f}
+	// backup passphrase, a git token, the deploy's marker nonce). The file is 0600, owned by the agent's user, and removed when the
+	// run ends. A host where the file cannot be written FAILS CLOSED: the command is not run, and never handed to the shell as an argument.
+	f, err := writeScript(command)
+	if err != nil {
+		msg := "the agent could not create its private script file, so it did not run the command (it will not pass a script on the command line): " + err.Error()
+		if onChunk != nil {
+			onChunk(msg)
+		}
+		return Result{ExitCode: -1, Output: msg}
 	}
+	defer os.Remove(f)
+	args := []string{f}
 	cmd := exec.CommandContext(c, shellBin, args...)
 	if len(extraEnv) > 0 {
 		cmd.Env = append(os.Environ(), extraEnv...)
@@ -105,7 +110,7 @@ func RunStreamingEnv(ctx context.Context, command string, timeout time.Duration,
 	cmd.Stdout = cw
 	cmd.Stderr = cw
 
-	err := cmd.Run()
+	err = cmd.Run()
 	out := cw.buf.String()
 
 	code := 0
