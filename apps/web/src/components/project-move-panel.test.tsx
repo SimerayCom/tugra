@@ -301,6 +301,24 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("m1"));
   });
 
+  it("a database being dumped or restored shows the bytes moved so far, as bytes (never a percentage), and nothing when the server cannot count", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({
+        items: [
+          { kind: "database", refId: "d1", name: "main-db", childId: null, phase: "backing_up", tempAddress: null, bytes: { stage: "backup", done: 2.5 * 1024 ** 3 } },
+          { kind: "database", refId: "d2", name: "cache-db", childId: null, phase: "restoring", tempAddress: null, bytes: { stage: "restore", done: 3 * 1024 ** 2 } },
+          { kind: "database", refId: "d3", name: "other-db", childId: null, phase: "backing_up", tempAddress: null },
+        ],
+      }),
+    ]);
+    show();
+    await screen.findByText("Moving");
+    expect(screen.getByText("Backed up so far: 2.5 GB")).toBeTruthy();
+    expect(screen.getByText("Restored so far: 3 MB")).toBeTruthy();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(screen.getAllByText(/so far/)).toHaveLength(2);
+  });
+
   it("opening the move says the team's servers are loading until they arrive", async () => {
     let finish: (s: ServerView[]) => void = () => undefined;
     vi.spyOn(api, "listServers").mockImplementation(() => new Promise((r) => { finish = r; }));

@@ -6,6 +6,7 @@ import type { ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
+import { fmtBytes } from "../lib/fleet";
 import { formatDateTime } from "../lib/format-time";
 import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
@@ -83,6 +84,8 @@ function Progress({ move }: { move: ProjectMoveView }) {
             <strong>{i.name}</strong>
             <Badge tone={i.phase === "moved" ? "ok" : i.phase === "stopped" ? "danger" : "muted"}>{t(`projectMove.itemPhase.${i.phase}`)}</Badge>
             {i.tempAddress && <span className="mono" style={dim}>{t("projectMove.tempAddress", { address: i.tempAddress })}</span>}
+            {/* bytes the pipe has moved so far: a dump has no known size until it ends, so never a percentage */}
+            {i.bytes && i.bytes.done > 0 && <span style={dim}>{t(`projectMove.itemBytes.${i.bytes.stage}`, { size: fmtBytes(i.bytes.done) })}</span>}
           </li>
         ))}
       </ul>

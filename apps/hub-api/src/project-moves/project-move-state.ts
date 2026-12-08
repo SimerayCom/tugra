@@ -24,6 +24,8 @@ export interface StoredDb {
   sourceStopped?: boolean;
   /** What the comparison of the restored copy with the source found (MySQL / MariaDB, MongoDB, Redis / KeyDB): counts and names only. */
   consistency?: { countsOk: boolean; schemaOk: boolean; usersOk: boolean; summary: DbConsistencySummary };
+  /** The bytes the running dump or restore has moved so far (see db-transfer-progress.ts); gone once the stage is over. */
+  transfer?: { stage: "backup" | "restore"; bytes: number };
 }
 
 /**

@@ -155,5 +155,9 @@
   "none": "No move yet. Nothing changes until you start one.",
   "dnsWait": "Leave DNS as it is until the move is verified: the old server keeps serving until then.",
   "retry": "Try again",
-  "ackMongoReplicaSet": "I understand the MongoDB replica set becomes a single node on the new server."
+  "ackMongoReplicaSet": "I understand the MongoDB replica set becomes a single node on the new server.",
+  "itemBytes": {
+    "backup": "Backed up so far: {size}",
+    "restore": "Restored so far: {size}"
+  }
 }

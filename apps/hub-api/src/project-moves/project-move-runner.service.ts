@@ -16,6 +16,7 @@ import { DatabasesService } from "../databases/databases.service";
 import { BackupsService } from "../backups/backups.service";
 import { OtherDbConsistencyService, mismatchDetail } from "./db-consistency-other";
 import { OtherDbCopyService } from "./db-copy-other";
+import { XFER_POLL_MS, stallReason, watchTransferBytes } from "./db-transfer-progress";
 import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
@@ -53,6 +54,8 @@ export class ProjectMoveRunnerService {
   private readonly log = new Logger(ProjectMoveRunnerService.name);
   /** Poll interval; tests set it to 0. */
   pollMs = POLL_MS;
+  /** How often the bytes of a running dump or restore are read; tests make it short. */
+  xferPollMs = XFER_POLL_MS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -257,13 +260,22 @@ export class ProjectMoveRunnerService {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly) continue;
       if (st.stage === "provisioned") {
+        // the bytes the dump has moved so far are shown while it runs (the pipe counts them on the source server)
+        const stop = watchTransferBytes(this.agentWs, row.sourceServerId, it.refId, async (bytes) => {
+          st.transfer = { stage: "backup", bytes };
+          await save();
+        }, this.xferPollMs);
         const b = await this.backups.backupNow(row.actorId, it.refId).catch(async (e: unknown) => {
           plan.failureInfo = { app: it.name, detail: "backup: the backup could not run" }; // an exception's own words may carry a secret: never stored
           await save();
           throw this.wrap(e, "db_backup_failed");
+        }).finally(() => {
+          stop();
+          delete st.transfer;
         });
         if (b.status !== "SUCCESS") {
-          plan.failureInfo = { app: it.name, detail: oneLine(`backup: ${(b as { errorTail?: string | null }).errorTail ?? b.status}`) };
+          const errorTail = (b as { errorTail?: string | null }).errorTail;
+          plan.failureInfo = { app: it.name, detail: stallReason(errorTail) ? `backup: ${stallReason(errorTail)}` : oneLine(`backup: ${errorTail ?? b.status}`) };
           await save();
           throw new StepError("db_backup_failed");
         }
@@ -272,12 +284,19 @@ export class ProjectMoveRunnerService {
         await save();
       }
       if (st.stage === "backed_up" && st.backupId && st.targetDbId) {
-        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId, { carry: true }).catch(async (e: unknown) => {
+        const stopRestore = watchTransferBytes(this.agentWs, row.targetServerId, it.refId, async (bytes) => {
+          st.transfer = { stage: "restore", bytes };
+          await save();
+        }, this.xferPollMs);
+        await this.backups.restoreTo(row.actorId, it.refId, st.backupId, st.targetDbId, { carry: true }).finally(() => {
+          stopRestore();
+          delete st.transfer;
+        }).catch(async (e: unknown) => {
           // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
           const last = await this.prisma.restore
             .findFirst({ where: { databaseId: st.targetDbId! }, orderBy: { createdAt: "desc" }, select: { errorTail: true } })
             .catch(() => null);
-          plan.failureInfo = { app: it.name, detail: last?.errorTail ? oneLine(`restore: ${last.errorTail}`) : "restore: the restore could not run" }; // the Restore row's output is scrubbed; an exception's words are not
+          plan.failureInfo = { app: it.name, detail: last?.errorTail ? (stallReason(last.errorTail) ? `restore: ${stallReason(last.errorTail)}` : oneLine(`restore: ${last.errorTail}`)) : "restore: the restore could not run" }; // the Restore row's output is scrubbed; an exception's words are not
           await save();
           throw this.wrap(e, "db_restore_failed");
         });
@@ -828,7 +847,7 @@ export class ProjectMoveRunnerService {
                   : st.stage === "backed_up"
                     ? "restoring"
                     : "copying";
-        return { ...i, phase, childId: st?.targetDbId ?? i.childId };
+        return { ...i, phase, childId: st?.targetDbId ?? i.childId, ...(st?.transfer ? { bytes: { stage: st.transfer.stage, done: st.transfer.bytes } } : {}) };
       }
       const st = plan.apps[i.refId];
       const phase = !st ? i.phase : st.stage === "pending" ? "pending" : st.stage === "unlinked" || st.stage === "unlinking" ? "preparing" : st.stage === "redeployed" ? "moved" : "moving";

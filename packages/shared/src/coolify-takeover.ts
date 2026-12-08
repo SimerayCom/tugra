@@ -807,6 +807,11 @@ export interface ProjectMoveItemView {
   phase: string;
   /** Where the item answers on the target right after its move, before DNS changes (the target's address or the app's generated host). */
   tempAddress?: string | null;
+  /**
+   * A database whose data is being dumped or restored: the bytes moved so far, counted by the pipe itself. Bytes only, never a percentage
+   * (a dump has no known size until it ends); absent when the server cannot count.
+   */
+  bytes?: { stage: "backup" | "restore"; done: number } | null;
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */

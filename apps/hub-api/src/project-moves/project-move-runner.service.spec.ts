@@ -13,7 +13,7 @@ interface World {
   dbs: Map<string, Row>;
   links: Array<{ id: string; appId: string; databaseId: string; envVar: string }>;
   appMoves: Map<string, Row>;
-  restores: Array<{ databaseId: string; status: string }>;
+  restores: Array<{ databaseId: string; status: string; errorTail?: string }>;
   calls: string[];
   audits: Array<{ action: string; meta?: Record<string, unknown> }>;
 }
@@ -47,6 +47,10 @@ interface Opts {
   prebuild?: { failApp?: string };
   /** The source database's backup settings. */
   dbBackups?: Row;
+  /** The dump and the restore run for a while (they are asked about their bytes meanwhile); the dump's errorTail when it fails. */
+  slowTransfer?: boolean;
+  backupErrorTail?: string;
+  restoreErrorTail?: string;
   /** Give the runner the step that makes a replica-set member's copy a standalone. */
   copyPrep?: boolean;
   /** What the comparison of the restored copy with the source finds (absent = the engine has no such check). */
@@ -113,12 +117,12 @@ function make(o: Opts = {}) {
       ),
     },
     backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
-    restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && r.status === where.status) ?? null) },
+    restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status?: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && (where.status === undefined || r.status === where.status)) ?? null) },
   };
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
-    sendCommand: jest.fn(async () => ({ exitCode: 0, output: o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" })),
+    sendCommand: jest.fn(async (_server: string, command: string) => ({ exitCode: 0, output: command.includes("tugra-xfer") ? `TUGRA_XFER_BYTES ${command.includes("d1") ? 4_200_000 : 0}\n` : o.storageUnreachable ? "TUGRA_REACH 000" : "TUGRA_REACH 403" })),
   };
   const apps = {
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.stop:${id}`); w.apps.get(id)!.status = "STOPPED"; }),
@@ -161,10 +165,24 @@ function make(o: Opts = {}) {
   const backups = {
     setSchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`schedule:${id}:${cfg.enabled ? `on:${cfg.cron ?? cfg.intervalHours}:${cfg.retention}:${cfg.destinationId}` : "off"}`)),
     setVerifySchedule: jest.fn(async (_u: string, id: string, cfg: Row) => void w.calls.push(`verify:${id}:${cfg.enabled ? `on:${cfg.cron}` : "off"}`)),
-    backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
+    backupNow: jest.fn(async (_u: string, id: string) => {
+      w.calls.push(`backup:${id}`);
+      if (o.slowTransfer) {
+        await new Promise((r) => setTimeout(r, 60));
+        w.calls.push(`during-backup:${JSON.stringify(((w.move.items as Array<{ refId: string; bytes?: unknown }>).find((i) => i.refId === id) ?? {}).bytes ?? null)}`);
+      }
+      return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS", errorTail: o.backupErrorTail };
+    }),
     restoreTo: jest.fn(async (_u: string, src: string, _b: string, tgt: string) => {
       w.calls.push(`restore:${src}->${tgt}`);
-      if (o.failRestore) throw new Error(`pg said ${CANARY}`);
+      if (o.slowTransfer) {
+        await new Promise((r) => setTimeout(r, 60));
+        w.calls.push(`during-restore:${JSON.stringify(((w.move.items as Array<{ refId: string; bytes?: unknown }>).find((i) => i.refId === src) ?? {}).bytes ?? null)}`);
+      }
+      if (o.failRestore) {
+        w.restores.push({ databaseId: tgt, status: "FAILED", errorTail: o.restoreErrorTail });
+        throw new Error(`pg said ${CANARY}`);
+      }
       w.restores.push({ databaseId: tgt, status: "SUCCESS" });
     }),
   };
@@ -210,6 +228,7 @@ function make(o: Opts = {}) {
   const otherCopy = o.copyPrep ? { standaloneCopy: jest.fn(async (_u: string, id: string) => void w.calls.push(`copy.standalone:${id}`)) } : undefined;
   const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, otherConsistency as never, otherCopy as never);
   svc.pollMs = 0;
+  svc.xferPollMs = 10;
   return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, otherConsistency };
 }
 
@@ -356,6 +375,48 @@ describe("ProjectMoveRunnerService: a replica-set member's copy is a standalone 
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("db_copy_failed");
+  });
+});
+
+describe("ProjectMoveRunnerService: a big database over a slow link (row 15)", () => {
+  const during = (w: World, what: "backup" | "restore") => JSON.parse(w.calls.find((c) => c.startsWith(`during-${what}:`))!.slice(`during-${what}:`.length));
+
+  it("shows the bytes the dump and then the restore have moved, as bytes, and nothing once each is over", async () => {
+    const { svc, w, agentWs } = make({ slowTransfer: true });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(during(w, "backup")).toEqual({ stage: "backup", done: 4_200_000 });
+    expect(during(w, "restore")).toEqual({ stage: "restore", done: 4_200_000 });
+    // the dump is counted on the source server, the restore on the target
+    const asked = agentWs.sendCommand.mock.calls.filter((c) => String(c[1]).includes("tugra-xfer")).map((c) => c[0]);
+    expect(asked).toContain("s1");
+    expect(asked).toContain("s2");
+    // never a percentage, never left behind
+    expect(JSON.stringify(w.move.items)).not.toContain("percent");
+    expect((w.move.items as Array<{ bytes?: unknown }>).every((i) => i.bytes === undefined)).toBe(true);
+    expect(planOf(w).dbs.d1.transfer).toBeUndefined();
+  });
+
+  it("a dump the watcher stopped for a stall fails the move with that reason in words", async () => {
+    const { svc, w } = make({ failBackup: true, backupErrorTail: "mysqldump: Got errno 32\nTUGRA_STALLED: no data moved for 900s\nTerminated" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_backup_failed");
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "backup: stalled, no data moved for 900s" });
+  });
+
+  it("so does a restore", async () => {
+    const { svc, w } = make({ failRestore: true, restoreErrorTail: "TUGRA_STALLED: no data moved for 900s" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("db_restore_failed");
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "restore: stalled, no data moved for 900s" });
+    expect(JSON.stringify([w.move.plan, w.audits])).not.toContain(CANARY);
+  });
+
+  it("any other failure keeps its own words", async () => {
+    const { svc, w } = make({ failBackup: true, backupErrorTail: "mysqldump: Got error: 1045: Access denied" });
+    await svc.run("pm1");
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo!.detail).toBe("backup: mysqldump: Got error: 1045: Access denied");
   });
 });
 
