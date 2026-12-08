@@ -238,6 +238,8 @@ export interface DomainEvidence {
   reason: TakeoverCheckReason;
   coolify: DomainAnswer | null;
   tugra: DomainAnswer | null;
+  /** How many looks the verdict rests on, when the hub said (absent for a record of an older hub). */
+  attempts?: number;
 }
 
 type ItemDomain = TakeoverItemView["domains"][number];
@@ -256,7 +258,7 @@ const answerOf = (a: TakeoverAnswer | null | undefined): DomainAnswer | null => 
 export function domainEvidence(d: ItemDomain): DomainEvidence | null {
   const c = d.check;
   if (!c || c.reason === "ok") return null;
-  return { reason: c.reason, coolify: answerOf(c.coolify), tugra: answerOf(c.tugra) };
+  return { reason: c.reason, coolify: answerOf(c.coolify), tugra: answerOf(c.tugra), ...(typeof c.attempts === "number" && c.attempts > 0 ? { attempts: c.attempts } : {}) };
 }
 
 /** The Tugra app behind an item (for its favicon) and the key of its image's brand icon, when the hub sent them. */

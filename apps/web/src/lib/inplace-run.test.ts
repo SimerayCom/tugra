@@ -133,6 +133,10 @@ describe("domainEvidence and icon hints read what the hub sends (check, appId, i
     expect(domainEvidence({ ...dom("failed"), check: { reason: "not_ready", coolify: { status: 200, bytes: null, location: null }, tugra: null } })).toEqual({ reason: "not_ready", coolify: { status: 200, bytes: null, location: null }, tugra: null });
     expect(domainEvidence({ ...dom("failed"), check: { reason: "unreachable", coolify: { status: null, bytes: null, location: null }, tugra: null } })).toEqual({ reason: "unreachable", coolify: null, tugra: null });
   });
+  it("carries how many looks the verdict rests on, when the hub says", () => {
+    const d = { ...dom("failed"), check: { reason: "not_ready" as const, coolify: null, tugra: { status: 502, bytes: 0, location: null }, attempts: 19 } };
+    expect(domainEvidence(d)).toMatchObject({ reason: "not_ready", attempts: 19 });
+  });
   it("says nothing when the hub kept no check, or the check passed", () => {
     expect(domainEvidence(dom("failed"))).toBeNull();
     expect(domainEvidence({ ...dom("ok"), check: { reason: "ok", coolify: null, tugra: null } })).toBeNull();

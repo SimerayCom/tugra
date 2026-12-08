@@ -122,6 +122,8 @@ export class InPlaceRunSteps {
             app: item?.name ?? "",
             item: gate.itemRef ?? "",
             reason: check?.reason ?? "",
+            // how many looks the verdict rests on (a copy that did not answer yet counts each; a difference needs several in a row)
+            attempts: check?.attempts ?? null,
             // what each side answered (status, bytes, where a redirect goes): no body, no query string
             coolifyStatus: check?.coolify?.status ?? null,
             coolifyBytes: check?.coolify?.bytes ?? null,

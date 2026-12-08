@@ -428,6 +428,11 @@ export interface TakeoverDomainCheck {
   reason: TakeoverCheckReason;
   coolify: TakeoverAnswer | null;
   tugra: TakeoverAnswer | null;
+  /**
+   * How many times the domain was looked at before this verdict (a copy that did not answer yet counts each look; a different answer is only a
+   * verdict after several in a row). Absent in a record written by an older hub.
+   */
+  attempts?: number;
 }
 
 export interface TakeoverItemView {

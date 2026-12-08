@@ -268,6 +268,10 @@ export class Box implements InPlaceWorld {
   appExits = new Set<string>();
   /** hosts whose app answers 502 through Tugra for the next N probes even though its container is up (a server that listens late) */
   warm = new Map<string, number>();
+  /** the same through the proxy that owns the box's ports (the check right after the switch): 502 for the next N probes */
+  warmFinal = new Map<string, number>();
+  /** hosts that answer different content through the proxy that owns the ports for the next N probes (a page that is still rendering), then the real one */
+  differsFinal = new Map<string, number>();
   /** hosts that answer a redirect through Tugra */
   redirects = new Map<string, string>();
   noCurl = false;
@@ -1122,6 +1126,13 @@ export class Box implements InPlaceWorld {
       if (dark && (this.warm.get(h) ?? 0) > 0) {
         this.warm.set(h, (this.warm.get(h) as number) - 1);
         a = { status: 502, hash: sha("bad gateway") };
+      }
+      if (!dark && who === "tugra" && (this.warmFinal.get(h) ?? 0) > 0) {
+        this.warmFinal.set(h, (this.warmFinal.get(h) as number) - 1);
+        a = { status: 502, hash: sha("bad gateway") };
+      } else if (!dark && who === "tugra" && (this.differsFinal.get(h) ?? 0) > 0) {
+        this.differsFinal.set(h, (this.differsFinal.get(h) as number) - 1);
+        a = { status: a.status, hash: sha("half rendered") };
       }
       const b = twice ? this.answer(h, who, 2) : a;
       const redirect = dark ? this.redirects.get(h) : undefined;

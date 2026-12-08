@@ -157,7 +157,7 @@ describe("the page of an in-place run is short", () => {
     vi.spyOn(api, "getRunInPlace").mockResolvedValue(view({ items: [item({ itemRef: "app:s:a", name: "app", domains: [bad] })] }));
     wrap();
     const ev = await screen.findByTestId("in-place-evidence");
-    expect(within(ev).getByTestId("in-place-reason").textContent).toBe("The app's container is not up yet.");
+    expect(within(ev).getByTestId("in-place-reason").textContent).toBe("Tugra's copy is not ready yet: it is not up, or it does not answer yet.");
     expect(within(ev).getByText("No answer")).toBeTruthy();
     expect(within(ev).getByText("Answer 200")).toBeTruthy();
   });
