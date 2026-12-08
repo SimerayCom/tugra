@@ -59,6 +59,7 @@ type Session struct {
 	in        chan []byte   // ordered stdin chunks, drained by inputLoop
 	inBytes   atomic.Int64  // bytes queued in `in`
 	closed    chan struct{} // closed by Close: stops inputLoop even while it is blocked on a full PTY
+	inputDone chan struct{} // closed when inputLoop has returned
 	ptmx      *os.File
 	cmd       *exec.Cmd
 	closeOnce sync.Once
@@ -96,7 +97,7 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 		return nil, err
 	}
 
-	s := &Session{ptmx: ptmx, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{})}
+	s := &Session{ptmx: ptmx, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{})}
 	go s.inputLoop()
 	go func() {
 		buf := make([]byte, 32*1024)
@@ -112,6 +113,13 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 			}
 		}
 		code := s.reap()
+		// However the shell ended, release the session (input worker, PTY, helper) BEFORE telling the caller it is over:
+		// the caller drops its reference on exit, so nothing else would ever stop them.
+		s.teardown()
+		select { // the worker leaves promptly once closed; never hold up the exit notice for a wedged write
+		case <-s.inputDone:
+		case <-time.After(2 * time.Second):
+		}
 		if onExit != nil {
 			onExit(code)
 		}
@@ -146,6 +154,7 @@ func (s *Session) Input(p []byte) error {
 // inputLoop is the only writer of queued input. A write blocked on a full PTY ends when Close kills the shell and closes
 // the PTY.
 func (s *Session) inputLoop() {
+	defer close(s.inputDone)
 	for {
 		select {
 		case <-s.closed:
@@ -171,10 +180,14 @@ func (s *Session) Resize(cols, rows int) error {
 	return pty.Setsize(s.ptmx, &pty.Winsize{Cols: clampSize(cols, 80), Rows: clampSize(rows, 24)})
 }
 
-// Close terminates the shell and releases the PTY (idempotent). The reader
-// goroutine then hits EOF, reaps the process and fires onExit — no zombies,
-// no double Wait.
-func (s *Session) Close() {
+// Close terminates the shell and releases the PTY (idempotent). The reader goroutine
+// then hits EOF, reaps the process and fires onExit — no zombies, no double Wait.
+func (s *Session) Close() { s.teardown() }
+
+// teardown is the one idempotent release path: explicit Close, input overflow and the shell ending by itself all end
+// here. It stops the input worker (also when it is blocked on a full PTY), kills the shell if it is still running,
+// closes the PTY and removes the host-shell helper container.
+func (s *Session) teardown() {
 	s.closeOnce.Do(func() {
 		close(s.closed)
 		if s.cmd.Process != nil {
