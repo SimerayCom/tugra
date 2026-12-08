@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitSshCommand } from "../deploy/deploy-script";
-import { buildDiskProbeScript, buildFitProbeScript, buildGitCheckScript, parseDiskProbe, parseFitProbe, parseGitCheck, type FitProbeInput } from "./move-preflight-probe";
+import { buildDiskProbeScript, buildFitProbeScript, buildGitCheckScript, isValidGitBranch, parseDiskProbe, parseFitProbe, parseGitCheck, type FitProbeInput } from "./move-preflight-probe";
 
 const ID = `sha256:${"a".repeat(64)}`;
 const ID2 = `sha256:${"b".repeat(64)}`;
@@ -341,5 +341,27 @@ describe("disk probe", () => {
     const out = l.run(buildDiskProbeScript({ dockerVolumes: [] })).stdout;
     expect(parseDiskProbe(out, { dockerVolumes: [] })).not.toBeNull();
     l.done();
+  });
+});
+
+
+describe("repository and branch validation follow what the build accepts", () => {
+  const base = { branch: "main", sha: null, token: null, sshKey: null };
+
+  it("addresses the application settings accept are accepted here: ssh with a port, GitLab subgroups, IPv6 in both ssh forms", () => {
+    for (const url of ["ssh://git@host.example.com:2222/x", "https://gitlab.example.com/group/sub/deeper/proj.git", "ssh://git@[2001:db8::1]:2222/x.git", "git@[2001:db8::1]:o/r.git", "git@gitlab.example.com:group/sub/proj.git"]) {
+      expect(() => buildGitCheckScript({ ...base, url })).not.toThrow();
+    }
+  });
+
+  it("branches are judged by git's ref rules: _release, release/2.x and feature/#12 are valid", () => {
+    for (const b of ["_release", "release/2.x", "feature/#12", "v1.0.0", "a@b", "ünï"]) expect(isValidGitBranch(b)).toBe(true);
+    for (const b of ["-x", "a..b", "x.lock", "a/b.lock", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "@", "a//b", "/a", "a/", "a.", "x@{1}", ".hidden", "a/.b", "", "a\nb"]) expect(isValidGitBranch(b)).toBe(false);
+    expect(() => buildGitCheckScript({ ...base, url: "https://g.example/o/r.git", branch: "_release" })).not.toThrow();
+  });
+
+  it("a valid-but-odd branch is still quoted and never reaches the shell bare", () => {
+    const s = buildGitCheckScript({ ...base, url: "https://g.example/o/r.git", branch: "feature/#12" });
+    expect(s).toContain("'refs/heads/feature/#12'");
   });
 });

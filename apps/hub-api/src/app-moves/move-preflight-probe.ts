@@ -21,7 +21,6 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /** A docker image reference we are willing to hand to a shell: no spaces, quotes, `$` or backticks. */
 export const FIT_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$/;
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?$/;
-const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/@+-]{0,199}$/;
 const SHA_RE = /^[0-9a-fA-F]{7,64}$/;
 
 export interface FitProbeInput {
@@ -37,6 +36,24 @@ export interface FitProbeInput {
   hub?: boolean;
   /** Hosts whose registry endpoint (`https://<host>/v2/`) must answer (target side). */
   netHosts?: string[];
+}
+
+/**
+ * Is this a name git accepts for a branch (`git check-ref-format refs/heads/<name>`)? Its rules, not a character list: `_release`, `release/2.x`
+ * and `feature/#12` are valid; a leading `-`, `..`, `@{`, a trailing `.lock` or `/`, control characters and the characters git reserves are not.
+ * (Shell quoting and `--` stay in the script either way.)
+ */
+export function isValidGitBranch(name: unknown): name is string {
+  if (typeof name !== "string" || name.length < 1 || name.length > 255) return false;
+  if (name.startsWith("-") || name === "@" || name.startsWith("/") || name.endsWith("/") || name.endsWith(".")) return false;
+  if (/[\u0000-\u0020\u007f~^:?*[\\]/.test(name) || name.includes("..") || name.includes("@{") || name.includes("//")) return false;
+  return name.split("/").every((c) => !c.startsWith(".") && !c.endsWith(".lock"));
+}
+
+/** A repository address the build clones: https, ssh:// or a `user@host:path` / `git@[v6]:path` form, never an option or another transport. */
+export function isCloneableGitUrl(url: unknown): url is string {
+  if (typeof url !== "string" || url.length < 1 || url.length > 2048 || /[\u0000-\u0020\u007f'"`\\]/.test(url)) return false;
+  return /^(https:\/\/|ssh:\/\/|git@)/i.test(url) || isSshGitUrl(url);
 }
 
 function assertAll<T>(list: readonly T[] | undefined, re: RegExp, what: string, max: number): string[] {
@@ -244,10 +261,10 @@ const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
  *   TUGRA_GIT_BRANCH OK|GONE|AUTH|NOREPO|UNKNOWN     TUGRA_GIT_COMMIT OK|GONE|UNKNOWN|NA     TUGRA_GIT_END
  */
 export function buildGitCheckScript(i: GitCheckInput): string {
-  if (!BRANCH_RE.test(i.branch)) throw new Error("invalid branch name");
+  if (!isValidGitBranch(i.branch)) throw new Error("invalid branch name");
   if (i.sha !== null && !SHA_RE.test(i.sha)) throw new Error("invalid commit");
-  // https:// or ssh (ssh:// or user@host:path) only; never a leading '-' (an option) and no other transport (file, ext, git, http)
-  if (typeof i.url !== "string" || i.url.startsWith("-") || !/^[A-Za-z0-9+.@:/_~%-]{1,500}$/.test(i.url) || !(/^https:\/\//i.test(i.url) || isSshGitUrl(i.url))) throw new Error("invalid repository address");
+  // the build's own rule (applications/dto.ts): https://, ssh:// or git@host:path; never a leading '-', a local path or another transport
+  if (!isCloneableGitUrl(i.url)) throw new Error("invalid repository address");
   const ssh = isSshGitUrl(i.url);
   const useSsh = ssh && !!i.sshKey;
   const useToken = !ssh && !!i.token && /^https:\/\//i.test(i.url);
