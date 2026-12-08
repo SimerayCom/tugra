@@ -65,7 +65,8 @@ export function budgetVerdict(history: Reservation[], hostnames: string[], now: 
     if (ra) out.push({ ok: false, why: "retry_after", until: ra, hostname: h });
     const failed = after(mine.filter((r) => r.outcome !== "issued"), HOUR);
     if (failed.length >= FAILED_PER_HOSTNAME_HOUR_MAX) out.push({ ok: false, why: "hourly", until: new Date(failed[failed.length - FAILED_PER_HOSTNAME_HOUR_MAX].reservedAt.getTime() + HOUR), hostname: h });
-    const issued = after(mine.filter((r) => r.outcome === "issued"), 7 * DAY);
+    // an ask whose result is not read yet may have issued: it counts toward the week's duplicate limit like an issued one
+    const issued = after(mine.filter((r) => r.outcome !== "failed"), 7 * DAY);
     if (issued.length >= PER_IDENTIFIER_SET_WEEK_MAX) out.push({ ok: false, why: "identifier_set", until: new Date(issued[0].reservedAt.getTime() + 7 * DAY), hostname: h });
     const rd = registeredDomainOf(h);
     registered.set(rd, (registered.get(rd) ?? 0) + 1);
@@ -93,10 +94,27 @@ export function parseRetryAfter(log: string, host: string): Date | null {
   return best;
 }
 
+export interface BookRow {
+  serverId: string;
+  hostname: string;
+  kind: "nudge" | "deploy";
+  moveId?: string;
+}
+
 /** The store the cert round talks to; the real one is Prisma (acme-reservations.ts), tests use memory. */
 export interface AcmeStore {
   history(hostnames: string[], now: Date): Promise<Reservation[]>;
-  /** Written before the proxy is reloaded. Returns ids to settle. */
-  reserve(rows: Array<{ serverId: string; hostname: string; kind: "nudge" | "deploy"; moveId?: string }>, now: Date): Promise<string[]>;
+  /** Written as a fact (an order the deploy itself triggered). Returns ids to settle. */
+  reserve(rows: BookRow[], now: Date): Promise<string[]>;
+  /**
+   * Check the budget for these names and book one ask each, as ONE atomic step: two workers cannot both see room for the last ask. When
+   * the budget has no room nothing is booked and the verdict says when it frees up.
+   */
+  book(rows: BookRow[], now: Date): Promise<{ ok: true; ids: string[] } | { ok: false; verdict: Extract<BudgetVerdict, { ok: false }> }>;
   settle(id: string, outcome: Exclude<ReservationOutcome, "reserved">, retryAfter: Date | null, now: Date): Promise<void>;
+  /**
+   * Reconcile asks whose result was not read when they were made: `issued` turns the newest unsettled ask of the name into an issuance (the
+   * older ones failed); `failed` closes the unsettled asks made before `before`, with the Retry-After the proxy logged, when there is one.
+   */
+  reconcile(hostname: string, outcome: "issued" | "failed", opts: { before?: Date; retryAfter?: Date | null }, now: Date): Promise<void>;
 }

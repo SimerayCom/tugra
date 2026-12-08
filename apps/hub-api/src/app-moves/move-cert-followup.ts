@@ -34,6 +34,9 @@ export const TICK_MS = 60 * 1000;
 export const MAX_DUE_MOVES = 50;
 export const MAX_DUE_NAMES_PER_SERVER = 40;
 const CMD_TIMEOUT_MS = 30_000;
+/** An offline agent: the due rows come back after this, and rows older than the window plus this grace are closed as expired. */
+const OFFLINE_RETRY_MS = 5 * 60_000;
+const OFFLINE_GRACE_MS = 6 * 3600 * 1000;
 
 export type FollowOutcome = "ok" | "nudged" | "unreadable" | "skipped" | "waiting" | "expired";
 
@@ -89,6 +92,13 @@ export class MoveCertFollowup implements OnApplicationBootstrap, OnModuleDestroy
       transport: this.transport,
       sendAgent: (serverId, script) => this.send(serverId, script),
       store: this.store,
+      serverHosts: async (id) => {
+        const apps = await this.prisma.application.findMany({
+          where: { serverId: id, clusterId: null, https: true, certPem: null, dnsChallenge: false, status: "RUNNING" },
+          select: { domain: true, extraDomains: true, domainRedirect: true, domains: { select: { hostname: true } } },
+        });
+        return [...new Set(apps.flatMap((a) => hostsOfApp(a)))];
+      },
       now: () => now,
       sleep: () => Promise.resolve(),
     };
@@ -97,7 +107,6 @@ export class MoveCertFollowup implements OnApplicationBootstrap, OnModuleDestroy
   }
 
   private async serverPass(serverId: string, now: Date, deps: CertDeps): Promise<FollowOutcome> {
-    if (!this.agentWs.isOnline(serverId)) return "skipped";
     // one nudge reloads the whole server: every move with an open name on it takes part, due or not (the newest move of an app only)
     const moves = await this.prisma.appMove.findMany({
       where: { phase: "COMPLETED", targetServerId: serverId, certNextAt: { not: null } },
@@ -108,6 +117,7 @@ export class MoveCertFollowup implements OnApplicationBootstrap, OnModuleDestroy
     const newest = new Map<string, (typeof moves)[number]>();
     for (const m of moves) if (!newest.has(m.appId)) newest.set(m.appId, m);
     const list = [...newest.values()];
+    if (!this.agentWs.isOnline(serverId)) return this.offlinePass(list, now);
     // running apps still on this server (not in a cluster); a stopped or moved-away app has nothing to follow any more
     const apps = await this.prisma.application.findMany({
       where: { id: { in: list.map((m) => m.appId) }, serverId, clusterId: null, status: "RUNNING" },
@@ -130,7 +140,7 @@ export class MoveCertFollowup implements OnApplicationBootstrap, OnModuleDestroy
       const expired = move.finishedAt ? now.getTime() - move.finishedAt.getTime() >= FOLLOW_MS : false;
       for (const host of hostsOfApp(app)) {
         const e = report?.domains.find((x) => x.hostname === host);
-        const ok = e?.dns?.outcome === "repointed" || e?.dns?.outcome === "already_target";
+        const ok = e?.dns?.outcome === "repointed" || e?.dns?.outcome === "already_target" || e?.dns?.outcome === "repointed_back";
         entries.push({ moveId: move.id, expired, h: { host, proxied: e?.dns?.proxied ?? null, providerOk: ok, customCert: !!app.certPem, dnsChallenge: app.dnsChallenge, magic: host === magic, prior: e?.cert } });
       }
     }
@@ -174,6 +184,28 @@ export class MoveCertFollowup implements OnApplicationBootstrap, OnModuleDestroy
     }
     if (nudged) this.logger.log(`asked the proxy on ${serverId} again for a certificate (a moved domain serves none yet)`);
     return unreadable ? "unreadable" : nudged ? "nudged" : expired ? "expired" : waiting ? "waiting" : "ok";
+  }
+
+  /**
+   * The agent is offline: nothing can be read or asked, but the queue must not keep these rows due every minute for ever. A row is pushed back a few
+   * minutes; one that is past the follow-up window plus a grace period is closed as `expired` (reason: the agent could not be reached), so the last
+   * look is recorded as what it was: never made.
+   */
+  private async offlinePass(list: Array<{ id: string; finishedAt: Date | null; domainsReport: unknown; certNextAt: Date | null }>, now: Date): Promise<FollowOutcome> {
+    let expired = false;
+    for (const m of list) {
+      if (m.certNextAt && m.certNextAt.getTime() > now.getTime() && !(m.finishedAt && now.getTime() - m.finishedAt.getTime() >= FOLLOW_MS + OFFLINE_GRACE_MS)) continue; // not due yet
+      const lapsed = m.finishedAt ? now.getTime() - m.finishedAt.getTime() >= FOLLOW_MS + OFFLINE_GRACE_MS : false;
+      let report = parseReport(m.domainsReport);
+      if (lapsed && report) {
+        for (const d of report.domains) if (d.cert && (d.cert.state === "pending" || d.cert.state === "waiting_dns")) report = withDomain(report, d.hostname, { cert: { ...d.cert, state: "expired", reason: "agent_unreachable", nextAttemptAt: null, lastCheckedAt: now.toISOString() } }, now);
+        expired = true;
+        await this.prisma.appMove.update({ where: { id: m.id }, data: { domainsReport: report as unknown as Prisma.InputJsonValue, certNextAt: null } });
+      } else {
+        await this.prisma.appMove.update({ where: { id: m.id }, data: { certNextAt: new Date(now.getTime() + OFFLINE_RETRY_MS) } });
+      }
+    }
+    return expired ? "expired" : "skipped";
   }
 
   private async send(serverId: string, script: string): Promise<string | null> {

@@ -93,8 +93,11 @@ export const realTransport: PageTransport = (t) =>
         port: https ? 443 : 80,
         path: t.path,
         method: "GET",
-        headers: { Host: t.host, "User-Agent": "tugra-verify", Accept: "text/html,application/json;q=0.9,*/*;q=0.5", "Accept-Encoding": "identity" },
+        headers: { Host: t.host, Connection: "close", "User-Agent": "tugra-verify", Accept: "text/html,application/json;q=0.9,*/*;q=0.5", "Accept-Encoding": "identity" },
         lookup: t.ip ? pinnedLookup(t.ip) : t.publicOnly ? publicOnlyLookup : guardedLookup,
+        // never a pooled socket: a kept-alive connection opened for the same host by another caller (one whose policy allows private addresses) would
+        // skip this request's lookup and its address checks altogether
+        agent: false,
         timeout: TIMEOUT_MS,
         ...(https ? { servername: t.host, rejectUnauthorized: false } : {}),
       },

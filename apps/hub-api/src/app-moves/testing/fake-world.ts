@@ -488,6 +488,7 @@ export class FakeWorld {
           return { public: { "1.1.1.1": ok, "8.8.8.8": ok, "9.9.9.9": ok }, authoritative: { ...ok, ns: [] } };
         },
         resolveCaa: async () => [],
+        delegation: this.provider.lookup().delegation,
       },
       transport: async (t: { host: string; ip?: string }) => {
         const p = this.pages(t.host, t.ip);

@@ -122,6 +122,27 @@ describe("MoveCertFollowup", () => {
     expect(m.nudges()).toBe(0);
   });
 
+  it("r2: an offline agent does not leave the row due every minute: it is pushed back, and the lookups and the proxy are not touched", async () => {
+    const m = make({ online: false });
+    expect(await m.svc.tick(T0)).toEqual({ s2: "skipped" });
+    expect(m.moves[0].certNextAt).toEqual(min(5));
+    expect(m.sent).toHaveLength(0);
+    // a row that is not due is not moved at all
+    m.moves[0].certNextAt = min(60);
+    const due = make({ online: false, moves: [{ id: "m1", appId: "a1", targetServerId: "s2", finishedAt: T0, domainsReport: null, certNextAt: T0 }, { id: "m2", appId: "a2", targetServerId: "s2", finishedAt: T0, domainsReport: null, certNextAt: min(60) }] });
+    await due.svc.tick(T0);
+    expect(due.moves[0].certNextAt).toEqual(min(5));
+    expect(due.moves[1].certNextAt).toEqual(min(60));
+  });
+
+  it("r2: an agent that stays offline past the follow-up window plus its grace expires the open names (the final look was never made) and the queue empties", async () => {
+    const open = { v: 1 as const, updatedAt: T0.toISOString(), domains: [{ hostname: "isbul.example.com", cert: { state: "pending" as const, attempts: 3, attemptTimes: [min(-3000).toISOString()], nextAttemptAt: min(-1).toISOString(), lastCheckedAt: min(-2000).toISOString() } }] };
+    const m = make({ online: false, finishedAt: new Date(T0.getTime() - FOLLOW_MS - 7 * 3_600_000), report: open });
+    expect(await m.svc.tick(T0)).toEqual({ s2: "expired" });
+    expect(m.report().domains[0].cert).toMatchObject({ state: "expired", reason: "agent_unreachable", nextAttemptAt: null });
+    expect(m.moves[0].certNextAt).toBeNull();
+  });
+
   it("while the name does not point at the new server nothing is asked of Let's Encrypt; DNS is only looked at again", async () => {
     const m = make({ dns: ["1.2.3.4"], served: (h) => DEFAULT(h) });
     expect(await m.svc.tick(T0)).toEqual({ s2: "waiting" });
@@ -209,15 +230,15 @@ describe("MoveCertFollowup", () => {
 
   it("row 67: behind the Cloudflare proxy, a blocked challenge path is named as the reason, with what it answered", async () => {
     const ok2 = { outcome: "repointed" as const, records: [], proxied: true };
-    const m = make({ served: (h) => DEFAULT(h), probe: { status: 403, cfMitigated: true }, report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "isbul.example.com", dns: ok2 }, { hostname: "api.isbul.example.com", dns: ok2 }] } });
+    const m = make({ dns: ["104.16.1.1"], served: (h) => DEFAULT(h), probe: { status: 403, cfMitigated: true }, report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "isbul.example.com", dns: ok2 }, { hostname: "api.isbul.example.com", dns: ok2 }] } });
     await m.svc.tick(T0);
     await m.svc.tick(min(2));
     expect(m.report().domains.find((d) => d.hostname === "isbul.example.com")!.cert).toMatchObject({ state: "pending", reason: "challenge_blocked", probe: { status: 403 } });
-    expect(m.lookup.observe).not.toHaveBeenCalled(); // a proxied name is judged by its provider record, not by public DNS
+    expect(m.lookup.observe).toHaveBeenCalled(); // and the provider's record is not enough alone: public DNS must show the proxy's edge addresses
   });
 
   it("row 67: a redirect to https in front of the challenge path is named as the reason", async () => {
-    const m = make({ served: (h) => DEFAULT(h), probe: { status: 301, location: "https://isbul.example.com/.well-known/acme-challenge/tugra-probe" }, report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "isbul.example.com", dns: { outcome: "repointed", records: [], proxied: true } }] } });
+    const m = make({ dns: ["104.16.1.1"], served: (h) => DEFAULT(h), probe: { status: 301, location: "https://isbul.example.com/.well-known/acme-challenge/tugra-probe" }, report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "isbul.example.com", dns: { outcome: "repointed", records: [], proxied: true } }] } });
     await m.svc.tick(T0);
     await m.svc.tick(min(2));
     expect(m.report().domains.find((d) => d.hostname === "isbul.example.com")!.cert).toMatchObject({ reason: "proxy_redirect" });

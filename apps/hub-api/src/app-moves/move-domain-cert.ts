@@ -94,6 +94,8 @@ export interface CertDeps {
   sendAgent(serverId: string, script: string): Promise<string | null>;
   /** The durable Let's Encrypt budget. */
   store: AcmeStore;
+  /** Every name the proxy of this server has a route for (apps on it that use Let's Encrypt): a reload reconsiders all of them, tracked or not. */
+  serverHosts?(serverId: string): Promise<string[]>;
   now(): Date;
   sleep(ms: number): Promise<void>;
 }
@@ -128,7 +130,16 @@ const subset = (xs: string[], of: Set<string>): boolean => xs.every((x) => of.ha
  * did not answer makes the whole answer unknown.
  */
 export async function dnsReadiness(lookup: CertLookup, host: string, to: TargetIps, cfg: { proxied: boolean | null; providerOk: boolean }): Promise<DnsReadiness> {
-  if (cfg.proxied === true) return { ready: cfg.providerOk, proxied: true, unknown: !cfg.providerOk, seen: [] };
+  if (cfg.proxied === true) {
+    // the provider's record says "proxied, pointing at the new server"; public DNS must AGREE (edge addresses, every resolver answering), or the proxy is off or stale
+    if (!cfg.providerOk) return { ready: false, proxied: true, unknown: true, seen: [] };
+    const [pa, pg] = await Promise.all([lookup.observe(host, "A").catch(() => null), lookup.observe(host, "AAAA").catch(() => null)]);
+    if (!pa || !pg) return { ready: false, proxied: true, unknown: true, seen: [] };
+    const all = [...Object.values(pa.public), pa.authoritative, ...Object.values(pg.public), pg.authoritative];
+    const edge = [...new Set(all.flatMap((x) => (x.ok ? x.addresses : [])))];
+    if (all.some((x) => !x.ok)) return { ready: false, proxied: true, unknown: true, seen: edge };
+    return { ready: edge.length > 0 && edge.every((x) => isCloudflareEdgeIp(x)), proxied: true, unknown: false, seen: edge };
+  }
   const [a, g] = await Promise.all([lookup.observe(host, "A").catch(() => null), lookup.observe(host, "AAAA").catch(() => null)]);
   if (!a || !g) return { ready: false, proxied: false, unknown: true, seen: [] };
   const answers = [...Object.values(a.public), a.authoritative, ...Object.values(g.public), g.authoritative];
@@ -251,26 +262,39 @@ export async function runCertRound(deps: CertDeps, serverId: string, to: TargetI
     }
     asking = still;
   }
+  await reconcileAsks(deps, serverId, out, new Set(hosts.filter((h) => !h.prior || h.prior.state === "pending" || h.prior.state === "waiting_dns").map((h) => h.host)));
   if (asking.length === 0) return out;
   const now = deps.now();
   const defer = (until: Date, reason: MoveCertReason) => {
     for (const h of asking) out.set(h.host, { ...out.get(h.host)!, reason, nextAttemptAt: until.toISOString() });
   };
-  // the reload reconsiders every open name of the server, so every open name is part of the ask
-  const affected = [...out.entries()].filter(([, c]) => isOpen(c)).map(([host]) => host);
+  // the reload reconsiders every route of the server that has no certificate: the names we follow that are open, AND any other name of an app on
+  // the server whose certificate is not valid. All of them are part of the ask, booked before the reload.
+  const open = [...out.entries()].filter(([, c]) => isOpen(c)).map(([host]) => host);
   const asked = new Set(asking.map((h) => h.host));
   const inBackoff = [...out.entries()].filter(([host, c]) => !asked.has(host) && c.state === "pending" && c.attempts > 0 && c.nextAttemptAt && new Date(c.nextAttemptAt).getTime() > now.getTime());
   if (inBackoff.length > 0) {
     defer(new Date(Math.max(...inBackoff.map(([, c]) => new Date(c.nextAttemptAt!).getTime()))), "budget");
     return out;
   }
-  const verdict = budgetVerdict(await deps.store.history(affected, now), affected, now);
-  if (!verdict.ok) {
-    defer(verdict.until, "budget");
+  const others: string[] = [];
+  for (const h of (await deps.serverHosts?.(serverId).catch(() => null)) ?? []) {
+    if (out.has(h) || h.endsWith(".invalid")) continue;
+    const served = await readServedCert(deps.sendAgent, serverId, h);
+    if (!served || served.state === "noopenssl") {
+      // the set a reload would order for cannot be known: no reload now
+      defer(new Date(now.getTime() + AGENT_RETRY_MS), "agent_unreachable");
+      return out;
+    }
+    if (!servedCertVerdict(served).ok) others.push(h);
+  }
+  const affected = [...new Set([...open, ...others])];
+  const booked = await deps.store.book(affected.map((host) => ({ serverId, hostname: host, kind: "nudge" as const, ...(opts.moveId ? { moveId: opts.moveId } : {}) })), now);
+  if (!booked.ok) {
+    defer(booked.verdict.until, "budget");
     return out;
   }
-  // booked in the database BEFORE the reload: any worker, restart or later move sees it
-  const ids = await deps.store.reserve(affected.map((host) => ({ serverId, hostname: host, kind: "nudge" as const, ...(opts.moveId ? { moveId: opts.moveId } : {}) })), now);
+  const ids = booked.ids;
   const sent = await deps.sendAgent(serverId, buildAcmeNudgeScript());
   if (!sent?.includes("TUGRA_ACME_NUDGED")) {
     for (const id of ids) await deps.store.settle(id, "unknown", null, deps.now()).catch(() => undefined);
@@ -279,15 +303,33 @@ export async function runCertRound(deps: CertDeps, serverId: string, to: TargetI
   }
   // a pending name took part in the reload (its attempt counts); one waiting for DNS has no schedule to move
   for (const [host, c] of [...out]) if (c.state === "pending" && affected.includes(host)) out.set(host, afterAsk(c, now));
-  if ((opts.settleMs ?? 0) > 0) await deps.sleep(opts.settleMs!);
-  const log = await deps.sendAgent(serverId, buildAcmeLogScript());
-  for (let i = 0; i < affected.length; i++) {
-    const host = affected[i];
-    const cur = out.get(host)!;
-    const served = (opts.settleMs ?? 0) > 0 ? await readServedCert(deps.sendAgent, serverId, host) : null;
-    const issued = !!served && servedCertVerdict(served).ok;
-    if (issued && served?.state === "served") out.set(host, { ...cur, state: "issued", reason: undefined, nextAttemptAt: null, lastCheckedAt: deps.now().toISOString(), issuer: served.issuer });
-    await deps.store.settle(ids[i], issued ? "issued" : "failed", issued ? null : parseRetryAfter(log ?? "", host), deps.now()).catch(() => undefined);
+  if ((opts.settleMs ?? 0) > 0) {
+    await deps.sleep(opts.settleMs!);
+    const log = await deps.sendAgent(serverId, buildAcmeLogScript());
+    for (let i = 0; i < affected.length; i++) {
+      const host = affected[i];
+      const cur = out.get(host);
+      const served = await readServedCert(deps.sendAgent, serverId, host);
+      const issued = !!served && servedCertVerdict(served).ok;
+      if (issued && served?.state === "served" && cur) out.set(host, { ...cur, state: "issued", reason: undefined, nextAttemptAt: null, lastCheckedAt: deps.now().toISOString(), issuer: served.issuer });
+      await deps.store.settle(ids[i], issued ? "issued" : "failed", issued ? null : parseRetryAfter(log ?? "", host), deps.now()).catch(() => undefined);
+    }
   }
+  // without a settle time the asks stay "reserved": they count toward every limit until a later look reconciles them with what was issued
   return out;
+}
+
+/** Close the asks whose result nobody read when they were made: a certificate that is there settles the newest as issued; a name still without one, five minutes after its last ask, closes them as failed (with the Retry-After the proxy logged). */
+async function reconcileAsks(deps: CertDeps, serverId: string, out: Map<string, MoveDomainCert>, only: Set<string>): Promise<void> {
+  const now = deps.now();
+  let log: string | null | undefined;
+  for (const [host, c] of out) {
+    if (!only.has(host)) continue;
+    if (c.state === "issued") {
+      await deps.store.reconcile(host, "issued", {}, now).catch(() => undefined);
+    } else if (c.attemptTimes.length > 0 && now.getTime() - lastAsk(c) >= LAST_ASK_SETTLE_MS) {
+      log ??= (await deps.sendAgent(serverId, buildAcmeLogScript())) ?? "";
+      await deps.store.reconcile(host, "failed", { before: new Date(lastAsk(c)), retryAfter: parseRetryAfter(log, host) }, now).catch(() => undefined);
+    }
+  }
 }

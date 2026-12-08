@@ -3,6 +3,7 @@ import { unwrapHostScript } from "../common/host-exec";
 import type { Observed } from "../dns/dns-lookup.service";
 import { memoryAcmeStore } from "./acme-reservations";
 import { captureDomainBaseline, finalizeDomains, nextCertDue, reportDomainsAfterRollback, type DomainsDeps } from "./move-domains";
+import { emptyReport, snapOf, withDomain } from "./move-domain-plan";
 import { FakeDnsProvider } from "./testing/fake-dns-provider";
 
 const T0 = new Date("2026-12-12T10:00:00Z");
@@ -20,6 +21,8 @@ interface Opts {
   certPem?: string | null;
   otherApps?: Array<Record<string, unknown>>;
   rows?: Array<{ hostname: string; dnsCredentialId: string | null; zoneId: string | null }>;
+  /** the forward move this one undoes (an owner undo): its stored report */
+  forwardReport?: MoveDomainsReport | null;
 }
 
 function world(o: Opts = {}) {
@@ -28,17 +31,23 @@ function world(o: Opts = {}) {
   provider.credentials = []; // no provider connected unless a test says so
   let report: unknown = o.report ?? null;
   let certNextAt: unknown;
-  const move = { prevStatus: "RUNNING", id: "m1", appId: "a1", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", repointDns: o.repointDns ?? true };
+  let forwardReport: unknown = o.forwardReport ?? null;
+  const move = { createdAt: new Date(T0.getTime() + 1000), prevStatus: "RUNNING", id: "m1", appId: "a1", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", repointDns: o.repointDns ?? true };
   const hosts = o.hosts ?? ["shop.example.com"];
   const app = { id: "a1", teamId: "t1", serverId: o.appServerId ?? "s2", https: true, certPem: o.certPem ?? null, dnsChallenge: false, domain: hosts[0], domainKind: o.domainKind ?? "custom", extraDomains: hosts.slice(1), domainRedirect: o.domainRedirect ?? null, domains: [] as Array<{ hostname: string }> };
   const servers: Record<string, { publicIp: string; publicIpv6: null; reportedIps: string[] }> = { s1: { publicIp: "1.2.3.4", publicIpv6: null, reportedIps: [] }, s2: { publicIp: "5.6.7.8", publicIpv6: null, reportedIps: [] } };
   const prisma = {
     appMove: {
       findUnique: async () => ({ ...move, domainsReport: report }),
-      update: async ({ data }: { data: { domainsReport: unknown; certNextAt: unknown } }) => {
+      update: async ({ where, data }: { where?: { id: string }; data: { domainsReport: unknown; certNextAt: unknown } }) => {
+        if (where?.id === "mfwd") {
+          forwardReport = data.domainsReport;
+          return;
+        }
         report = data.domainsReport;
         certNextAt = data.certNextAt;
       },
+      findFirst: async () => (o.forwardReport ? { id: "mfwd", domainsReport: forwardReport } : null),
     },
     application: { findUnique: async () => app, findMany: async () => o.otherApps ?? [] },
     server: { findUnique: async ({ where }: { where: { id: string } }) => servers[where.id] },
@@ -63,6 +72,7 @@ function world(o: Opts = {}) {
         return { public: { "1.1.1.1": ok(...a), "8.8.8.8": ok(...a), "9.9.9.9": ok(...a) }, authoritative: { ...(dns.auth?.(h) ?? ok(...a)), ns: ["ns1"] } };
       },
       resolveCaa: async () => [],
+      delegation: provider.lookup().delegation,
     },
     transport: async (t) => {
       if (t.path.startsWith("/.well-known/")) return { status: 404, contentType: null, location: null, body: Buffer.alloc(0), truncated: false };
@@ -89,7 +99,16 @@ function world(o: Opts = {}) {
     propagationPollMs: 0,
     settleMs: 1,
   };
-  return { deps, provider, dns, served, pages, pageCalls, log, store, getReport: () => report as MoveDomainsReport, getCertNextAt: () => certNextAt, setReport: (r: unknown) => (report = r), app, servers, nudges: () => nudges, move };
+  /** The evidence a started move holds: the provider's records at each name, as of now (what captureDomainBaseline stores). */
+  const seed = (...names: string[]) => {
+    let r = (report as MoveDomainsReport | null) ?? emptyReport(T0);
+    for (const host of names) {
+      const recs = provider.zones.flatMap((z) => provider.zone(z.id)).filter((x) => x.name === host);
+      r = withDomain(r, host, { baseline: { at: T0.toISOString(), dnsAt: "source", proxied: null, resolved: [], status: null, hash: null, title: null, location: null, error: null, providerRecords: snapOf(recs) } }, T0);
+    }
+    report = r;
+  };
+  return { deps, provider, seed, getForward: () => forwardReport as MoveDomainsReport, dns, served, pages, pageCalls, log, store, getReport: () => report as MoveDomainsReport, getCertNextAt: () => certNextAt, setReport: (r: unknown) => (report = r), app, servers, nudges: () => nudges, move };
 }
 
 const entry = (r: MoveDomainsReport, host: string) => r.domains.find((d) => d.hostname === host)!;
@@ -160,6 +179,7 @@ describe("row 65: repointDns repoints through the provider, with a result per re
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", proxied: true, ttl: 1 });
     w.provider.add({ type: "A", name: "www.shop.example.com", content: "1.2.3.4", ttl: 120 });
     w.dns.a = (h) => (h === "shop.example.com" ? ["104.16.1.1"] : ["5.6.7.8"]);
+    w.seed("shop.example.com", "www.shop.example.com");
     const warns = await finalizeDomains(w.deps, "m1");
     expect(warns.find((x) => x.code === "dns_repoint_failed")).toBeUndefined();
     const r = w.getReport();
@@ -173,6 +193,7 @@ describe("row 65: repointDns repoints through the provider, with a result per re
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "r1", ttl: 120 });
     let seen: unknown;
     w.provider.beforeWrite = () => void (seen ??= JSON.parse(JSON.stringify(entry(w.getReport(), "shop.example.com").ledger ?? null)));
+    w.seed("shop.example.com");
     await finalizeDomains(w.deps, "m1");
     expect(seen).toMatchObject({ credentialId: "c1", zoneId: "zone-example.com", steps: [{ recordId: "r1", written: false, old: { content: "1.2.3.4", ttl: 120 }, new: { content: "5.6.7.8", ttl: 120 } }] });
     expect(entry(w.getReport(), "shop.example.com").ledger!.steps[0].written).toBe(true);
@@ -183,6 +204,7 @@ describe("row 65: repointDns repoints through the provider, with a result per re
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
     w.provider.failWriteAt = 0;
+    w.seed("shop.example.com");
     const warns = await finalizeDomains(w.deps, "m1");
     expect(warns).toEqual(expect.arrayContaining([{ code: "dns_repoint_failed", details: { hostnames: ["shop.example.com"] } }]));
     expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "failed", reason: "provider_error" });
@@ -193,6 +215,7 @@ describe("row 65: repointDns repoints through the provider, with a result per re
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4" });
     w.dns.a = () => ["5.6.7.8"];
+    w.seed("shop.example.com");
     await finalizeDomains(w.deps, "m1");
     const writes = w.provider.writes.length;
     await finalizeDomains(w.deps, "m1");
@@ -201,7 +224,7 @@ describe("row 65: repointDns repoints through the provider, with a result per re
   });
 
   it("item 3: a crash after the provider accepted the write is finished from the stored ledger, by record id", async () => {
-    const w = world({ report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "r1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, written: false }] } }] } });
+    const w = world({ report: { v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "r1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, intent: true, written: false }], after: [{ type: "A", recordId: "r1", content: "5.6.7.8", ttl: 120, proxied: false }] } }] } });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "r1", ttl: 120 }); // landed, the answer was lost
     w.dns.a = () => ["5.6.7.8"];
@@ -215,6 +238,7 @@ describe("row 65: repointDns repoints through the provider, with a result per re
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "www.shop.example.com", content: "1.2.3.4" });
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "bare" }); // another app may own the bare name
+    w.seed("www.shop.example.com");
     const warns = await finalizeDomains(w.deps, "m1");
     expect(w.provider.writes.map((x) => x.id)).not.toContain("bare");
     expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "alias", records: [] });
@@ -286,6 +310,7 @@ describe("rows 67 and 68: the certificate on the new server", () => {
   const pointed = (w: ReturnType<typeof world>, proxied = false) => {
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", proxied, ttl: proxied ? 1 : 300 });
+    w.seed("shop.example.com");
   };
 
   it("row 68, proxy off: DNS is written first, the propagation is waited for, only then is the proxy asked, and the name ends with a certificate", async () => {
@@ -438,7 +463,7 @@ describe("row 72: the page by address", () => {
 
 describe("item 3 / row 71: the rollback restores only what this move wrote, and reports the rest for the owner", () => {
   const ledgerReport = (w: ReturnType<typeof world>, content = "5.6.7.8") =>
-    ({ v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "r1", old: { content: "1.2.3.4", ttl: 120, proxied: true }, new: { content, ttl: 120, proxied: true }, written: true }] } }] }) as MoveDomainsReport;
+    ({ v: 1, updatedAt: T0.toISOString(), domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "r1", old: { content: "1.2.3.4", ttl: 120, proxied: true }, new: { content, ttl: 120, proxied: true }, intent: true, written: true }], after: [{ type: "A", recordId: "r1", content, ttl: 120, proxied: true }] } }] }) as MoveDomainsReport;
 
   it("restores by the ledger even though public DNS still shows the cached old address", async () => {
     const w = world({ appServerId: "s1" });
@@ -499,5 +524,92 @@ describe("item 3 / row 71: the rollback restores only what this move wrote, and 
     w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "r1", ttl: 120, proxied: true });
     w.provider.failWriteAt = 0;
     expect(await reportDomainsAfterRollback(w.deps, "m1")).toEqual([{ code: "dns_repoint_back_failed", details: { hostnames: ["shop.example.com"] } }]);
+  });
+});
+
+describe("r2: evidence, not an address", () => {
+  it("without the snapshot taken when the move started, a record that holds the old server's address is not written", async () => {
+    const w = world();
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "r1" });
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes).toHaveLength(0);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "unverified" });
+  });
+
+  it("the baseline stores the provider's records as evidence, and a move that started with them can write", async () => {
+    const w = world();
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "r1", ttl: 120 });
+    await captureDomainBaseline(w.deps, "m1");
+    expect(entry(w.getReport(), "shop.example.com").baseline!.providerRecords).toEqual([{ type: "A", recordId: "r1", content: "1.2.3.4", ttl: 120, proxied: false }]);
+    w.dns.a = () => ["5.6.7.8"];
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.records[0].content).toBe("5.6.7.8");
+  });
+
+  it("a record that changed after the baseline is drift: nothing is written and the owner is told", async () => {
+    const w = world();
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "1.2.3.4", id: "r1", ttl: 120 });
+    await captureDomainBaseline(w.deps, "m1");
+    w.provider.records[0].ttl = 30;
+    const warns = await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes).toHaveLength(0);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "changed_meanwhile" });
+    expect(warns).toEqual(expect.arrayContaining([{ code: "dns_review_required", details: { hostnames: ["shop.example.com"] } }]));
+  });
+
+  it("no AAAA deletion instruction is ever produced from a resolver's answer (no exact-record evidence)", async () => {
+    const w = world();
+    w.servers.s1.reportedIps = [];
+    w.servers.s2.reportedIps = ["5.6.7.8"]; // IPv6 absence is established on the new server
+    w.dns.aaaa = () => ["2001:db8::1"];
+    await finalizeDomains(w.deps, "m1");
+    const d = entry(w.getReport(), "shop.example.com").dns!;
+    expect(d.records.some((r) => r.newValue === null)).toBe(false);
+  });
+});
+
+describe("r2: an owner undo restores what the forward move wrote, a deleted AAAA included", () => {
+  const forwardFactory = (): MoveDomainsReport => ({
+    v: 1,
+    updatedAt: T0.toISOString(),
+    domains: [
+      {
+        hostname: "shop.example.com",
+        ledger: {
+          credentialId: "c1",
+          zoneId: "zone-example.com",
+          direction: "forward",
+          steps: [
+            { type: "A", name: "shop.example.com", recordId: "a1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, intent: true, written: true },
+            { type: "AAAA", name: "shop.example.com", recordId: "g1", old: { content: "2001:db8::1", ttl: 120, proxied: false }, new: null, intent: true, written: true },
+          ],
+          after: [{ type: "A", recordId: "a1", content: "5.6.7.8", ttl: 120, proxied: false }],
+        },
+      },
+    ],
+  });
+
+  it("the undo puts back the A and recreates the AAAA from the forward ledger", async () => {
+    const w = world({ forwardReport: forwardFactory() });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    const warns = await finalizeDomains(w.deps, "m1");
+    expect(w.provider.records.map((r) => `${r.type}:${r.content}`).sort()).toEqual(["A:1.2.3.4", "AAAA:2001:db8::1"]);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "repointed_back" });
+    expect(entry(w.getForward(), "shop.example.com").ledger!.steps.every((s) => s.restored)).toBe(true);
+    expect(warns.find((x) => x.code === "dns_repoint_failed")).toBeUndefined();
+  });
+
+  it("the undo meets the same RRset check: a replacement AAAA is a conflict for the owner, not undone", async () => {
+    const w = world({ forwardReport: forwardFactory() });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    w.provider.add({ type: "AAAA", name: "shop.example.com", content: "2001:db8::77", id: "newg", ttl: 120 });
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes).toHaveLength(0);
+    expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "changed_meanwhile" });
   });
 });

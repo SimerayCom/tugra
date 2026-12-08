@@ -4,6 +4,7 @@ import { unwrapHostScript } from "../common/host-exec";
 import { memoryAcmeStore } from "./acme-reservations";
 import { buildServedCertScript, dnsReadiness, parseServedCert, runCertRound, servedCertVerdict, type CertDeps, type CertHost } from "./move-domain-cert";
 import { afterAsk, freshCert, MAX_CERT_ATTEMPTS } from "./move-domain-plan";
+import type { AcmeStore } from "./acme-budget";
 
 const T0 = new Date("2026-12-12T10:00:00Z");
 const TO = { v4: ["5.6.7.8"], v6: [] as string[] };
@@ -40,6 +41,17 @@ describe("dnsReadiness (item 6: explicit evidence for both families)", () => {
   it("one resolver still on the old address is not ready", async () => {
     const stale = answers({ ...pubAll(ok("5.6.7.8")), "8.8.8.8": ok("1.2.3.4") }, { ...ok("5.6.7.8"), ns: ["n"] });
     expect((await dnsReadiness(lookup(stale, noV6), "a.example.com", TO, { proxied: false, providerOk: false })).ready).toBe(false);
+  });
+
+  it("r2: a proxied record also needs PUBLIC evidence: edge addresses on every resolver; a proxy that is off, stale or unanswered is not ready", async () => {
+    const edge = answers(pubAll(ok("104.16.1.1")), { ...ok("104.16.1.1"), ns: ["n"] });
+    expect(await dnsReadiness(lookup(edge, noV6), "a.example.com", TO, { proxied: true, providerOk: true })).toMatchObject({ ready: true, proxied: true });
+    const direct = answers(pubAll(ok("1.2.3.4")), { ...ok("1.2.3.4"), ns: ["n"] });
+    expect(await dnsReadiness(lookup(direct, noV6), "a.example.com", TO, { proxied: true, providerOk: true })).toMatchObject({ ready: false, unknown: false });
+    const oneDown = answers({ ...pubAll(ok("104.16.1.1")), "9.9.9.9": { ok: false } }, { ...ok("104.16.1.1"), ns: ["n"] });
+    expect(await dnsReadiness(lookup(oneDown, noV6), "a.example.com", TO, { proxied: true, providerOk: true })).toMatchObject({ ready: false, unknown: true });
+    const noAnswer = answers(pubAll(ok()), { ...ok(), ns: ["n"] });
+    expect((await dnsReadiness(lookup(noAnswer, noV6), "a.example.com", TO, { proxied: true, providerOk: true })).ready).toBe(false);
   });
 
   it("a proxied record is ready only when the PROVIDER's record, read back, holds the new address; public edge answers say nothing", async () => {
@@ -95,15 +107,15 @@ describe("the served certificate is checked for host, validity and chain, not on
 
 // ── the round: the ask is booked first, held back by anything on the server, settled by what came of it ──
 
-function world(o: { dnsOk?: (host: string) => boolean; served?: (host: string, asked: boolean) => string; log?: string; now?: () => Date } = {}) {
+function world(o: { dnsOk?: (host: string) => boolean; served?: (host: string, asked: boolean) => string; log?: string; now?: () => Date; serverHosts?: string[] } = {}) {
   const events: string[] = [];
   const store = memoryAcmeStore();
   let asked = false;
   let now = T0;
-  const rawReserve = store.reserve.bind(store);
-  store.reserve = async (rows, n) => {
+  const rawBook = store.book.bind(store);
+  store.book = async (rows, n) => {
     events.push(`reserve:${rows.map((r) => r.hostname).join(",")}`);
-    return rawReserve(rows, n);
+    return rawBook(rows, n);
   };
   const deps: CertDeps = {
     lookup: {
@@ -125,6 +137,7 @@ function world(o: { dnsOk?: (host: string) => boolean; served?: (host: string, a
       return (o.served ?? ((h: string, a: boolean) => (a ? LEOK(h) : DEFAULT(h))))(host, asked);
     },
     store,
+    serverHosts: async () => o.serverHosts ?? [],
     now: () => o.now?.() ?? now,
     sleep: async () => undefined,
   };
@@ -234,5 +247,70 @@ describe("runCertRound: item 5", () => {
     const w = world({ served: (h) => LEOK(h) });
     const r = await runCertRound(w.deps, "s2", TO, [host("a.example.com", afterAsk(freshCert("pending", T0), new Date(T0.getTime() - 30 * 60_000)))], { final: true });
     expect(r.get("a.example.com")!.state).toBe("issued");
+  });
+});
+
+describe("r2: the check and the booking are one atomic step, and the reload's whole set is booked", () => {
+  it("two rounds racing for the last ask of a name: exactly one nudges", async () => {
+    const w = world({ served: (h) => DEFAULT(h) });
+    for (let i = 0; i < 3; i++) await w.store.reserve([{ serverId: "s2", hostname: "a.example.com", kind: "nudge" }], new Date(T0.getTime() - (10 + i) * 60_000));
+    const slowHistory = w.store.history.bind(w.store);
+    // a store whose history read takes time: a check-then-book that is not atomic would let both rounds pass the check
+    (w.store as AcmeStore).history = async (h, n) => {
+      const r = await slowHistory(h, n);
+      await new Promise((x) => setImmediate(x));
+      return r;
+    };
+    const run = () => runCertRound(w.deps, "s2", TO, [host("a.example.com")], { force: true });
+    await Promise.all([run(), run()]);
+    expect(w.events.filter((e) => e === "nudge")).toHaveLength(1);
+  });
+
+  it("a reload also reconsiders names the move does not follow: an untracked name of an app on the server without a valid certificate is booked, and its budget counts", async () => {
+    const w = world({ served: (h, asked) => (h === "healthy.example.org" ? LEOK(h) : h === "other.example.net" ? DEFAULT(h) : asked ? LEOK(h) : DEFAULT(h)), serverHosts: ["a.example.com", "other.example.net", "healthy.example.org"] });
+    await runCertRound(w.deps, "s2", TO, [host("a.example.com")], { force: true, settleMs: 1 });
+    expect(w.store.rows.map((r) => r.hostname).sort()).toEqual(["a.example.com", "other.example.net"]);
+    const blocked = world({ served: (h) => DEFAULT(h), serverHosts: ["a.example.com", "other.example.net"] });
+    for (let i = 0; i < 4; i++) await blocked.store.reserve([{ serverId: "s2", hostname: "other.example.net", kind: "deploy" }], new Date(T0.getTime() - (5 + i) * 60_000));
+    const r = await runCertRound(blocked.deps, "s2", TO, [host("a.example.com")], { force: true, settleMs: 1 });
+    expect(blocked.events).not.toContain("nudge");
+    expect(r.get("a.example.com")).toMatchObject({ reason: "budget" });
+  });
+
+  it("when the server's other names cannot be read, nothing is reloaded: the set it would order for is unknown", async () => {
+    const w = world({ served: (h) => DEFAULT(h), serverHosts: ["a.example.com", "other.example.net"] });
+    const inner = w.deps.sendAgent;
+    w.deps.sendAgent = async (s, raw) => (unwrapHostScript(raw).includes("H='other.example.net'") ? null : inner(s, raw));
+    const r = await runCertRound(w.deps, "s2", TO, [host("a.example.com")], { force: true });
+    expect(w.events).not.toContain("nudge");
+    expect(r.get("a.example.com")).toMatchObject({ reason: "agent_unreachable" });
+  });
+});
+
+describe("r2: asks stay unknown until reconciled with the issuance outcome, and unresolved asks count toward the weekly limits", () => {
+  it("a nudge without a settle time leaves the ask reserved (not failed); the next look that finds the certificate settles it as issued", async () => {
+    const w = world({ served: (h, asked) => (asked ? LEOK(h) : DEFAULT(h)) });
+    const first = await runCertRound(w.deps, "s2", TO, [host("a.example.com")], { force: true });
+    expect(w.store.rows[0].outcome).toBe("reserved");
+    expect(first.get("a.example.com")!.state).toBe("pending");
+    w.setNow(new Date(T0.getTime() + 2 * 60_000));
+    await runCertRound(w.deps, "s2", TO, [host("a.example.com", first.get("a.example.com"))], { force: true });
+    expect(w.store.rows[0].outcome).toBe("issued");
+  });
+
+  it("a name still without a certificate five minutes after its ask closes the ask as failed, with the Retry-After the proxy logged", async () => {
+    const w = world({ served: (h) => DEFAULT(h), log: 'error="retry after 2026-12-12 13:00:00 UTC" domains="a.example.com"' });
+    const first = await runCertRound(w.deps, "s2", TO, [host("a.example.com")], { force: true });
+    w.setNow(new Date(T0.getTime() + 6 * 60_000));
+    await runCertRound(w.deps, "s2", TO, [host("a.example.com", first.get("a.example.com"))], { force: true });
+    expect(w.store.rows[0]).toMatchObject({ outcome: "failed", retryAfter: new Date("2026-12-12T13:00:00Z") });
+  });
+
+  it("unresolved asks count toward the weekly limits (registered domain and duplicate certificates)", async () => {
+    const w = world({ served: (h) => DEFAULT(h) });
+    for (let i = 0; i < 45; i++) await w.store.reserve([{ serverId: "s2", hostname: `n${i}.example.com`, kind: "nudge" }], new Date(T0.getTime() - (3 + i) * 3_600_000 - 7_000_000));
+    const r = await runCertRound(w.deps, "s2", TO, [host("fresh.example.com")], { force: true });
+    expect(w.events).not.toContain("nudge");
+    expect(r.get("fresh.example.com")).toMatchObject({ reason: "budget" });
   });
 });

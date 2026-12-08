@@ -9,8 +9,8 @@ import { realTransport, samplePageAt, type PageTransport } from "../migration-sa
 import { memoryAcmeStore, prismaAcmeStore } from "./acme-reservations";
 import type { AcmeStore } from "./acme-budget";
 import { dnsReadiness, runCertRound, type CertDeps, type CertHost } from "./move-domain-cert";
-import { aliasHostsOf, baselineOf, customHostsOf, emptyReport, hostsOfApp, parseReport, planFromPublic, serverIps, tempCheck, whereHostPoints, withDomain, type PublicObservation } from "./move-domain-plan";
-import { readProviderRecords, repointDomains, restoreDomains, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
+import { aliasHostsOf, baselineOf, customHostsOf, emptyReport, hostsOfApp, parseReport, planFromPublic, serverIps, snapOf, tempCheck, whereHostPoints, withDomain, type PublicObservation } from "./move-domain-plan";
+import { readProviderRecords, repointDomains, restoreDomains, type DelegationLookup, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
 
 /**
  * The domain work of a move, in three moments: before anything stops (what each name points at and what its page looks like on the old
@@ -28,11 +28,13 @@ export interface MoveWarningOut {
 export interface DomainsDeps {
   prisma: PrismaService;
   dns: MoveDnsApi;
-  lookup: CertDeps["lookup"] & { resolve4(h: string): Promise<string[]>; resolveCname(h: string): Promise<string[]> };
+  lookup: CertDeps["lookup"] & DelegationLookup & { resolve4(h: string): Promise<string[]>; resolveCname(h: string): Promise<string[]> };
   transport: PageTransport;
   sendAgent: CertDeps["sendAgent"];
   /** The durable Let's Encrypt budget. */
   store: AcmeStore;
+  /** Every name the new server's proxy has a route for (see CertDeps.serverHosts). */
+  serverHosts?(serverId: string): Promise<string[]>;
   now(): Date;
   sleep(ms: number): Promise<void>;
   /** How long the finishing step waits for the new address to be seen before leaving the rest to the follow-up. */
@@ -57,6 +59,13 @@ export function makeDomainsDeps(base: { prisma: PrismaService; dns: MoveDnsApi; 
       }
     },
     store: base.prisma.acmeReservation ? prismaAcmeStore(base.prisma) : memoryAcmeStore(),
+    serverHosts: async (serverId) => {
+      const apps = await base.prisma.application.findMany({
+        where: { serverId, clusterId: null, https: true, certPem: null, dnsChallenge: false, status: "RUNNING" },
+        select: { domain: true, extraDomains: true, domainRedirect: true, domains: { select: { hostname: true } } },
+      });
+      return [...new Set(apps.flatMap((a) => hostsOfApp({ domain: a.domain, extraDomains: a.extraDomains, domainRedirect: a.domainRedirect, domains: a.domains })))];
+    },
     now: () => new Date(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     propagationWaitMs: process.env.NODE_ENV === "test" ? 0 : 90_000,
@@ -156,7 +165,7 @@ export async function captureDomainBaseline(d: DomainsDeps, moveId: string): Pro
     const early: string[] = [];
     const sourceIp = l.from.v4[0] ?? l.from.v6[0];
     const probes = await inBatches(hosts, async (host) => {
-      const recs = await readProviderRecords({ db: d.prisma as never, dns: d.dns }, { appId: l.app!.id, teamId: l.app!.teamId, actorUserId: l.move.requestedBy }, host);
+      const recs = await readProviderRecords({ db: d.prisma as never, dns: d.dns, lookup: d.lookup }, { appId: l.app!.id, teamId: l.app!.teamId, actorUserId: l.move.requestedBy }, host);
       const obs = await observeHost(d, host);
       const seen = [...obs.a, ...obs.aaaa];
       const provider = recs ? recs.filter((r) => r.type === "A" || r.type === "AAAA") : [];
@@ -165,12 +174,12 @@ export async function captureDomainBaseline(d: DomainsDeps, moveId: string): Pro
       const sample = sourceIp
         ? await samplePageAt(host, "/", sourceIp, d.transport, { publicOnly: true }).catch(() => ({ status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unreachable" }))
         : { status: null, hash: null, bytes: 0, title: null, location: null, truncated: false, error: "unknown" };
-      return { host, seen, proxied, dnsAt, sample };
+      return { host, seen, proxied, dnsAt, sample, records: recs ? snapOf(recs) : undefined };
     });
     for (const p of probes) {
       const isEarly = p.dnsAt === "target" || (p.dnsAt === "mixed" && p.seen.some((a) => [...l.to.v4, ...l.to.v6].includes(a)));
       if (isEarly) early.push(p.host);
-      report = withDomain(report, p.host, { baseline: baselineOf(p.sample, { dnsAt: p.dnsAt, proxied: p.proxied, resolved: p.seen, now: d.now(), from: sourceIp ? "source_ip" : "unknown" }), ...(isEarly ? { early: true } : {}) }, d.now());
+      report = withDomain(report, p.host, { baseline: baselineOf(p.sample, { dnsAt: p.dnsAt, proxied: p.proxied, resolved: p.seen, now: d.now(), from: sourceIp ? "source_ip" : "unknown", ...(p.records ? { providerRecords: p.records } : {}) }), ...(isEarly ? { early: true } : {}) }, d.now());
     }
     await save(d, moveId, report);
     return early.length ? [{ code: "dns_switched_early", details: { hostnames: early } }] : [];
@@ -206,28 +215,59 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     const direction = "forward" as const;
 
     // 1. DNS. A name already done by an earlier pass of this step (a restart) is not planned again; a half-written one is finished by its ledger.
-    const done = (h: string) => ["repointed", "already_target"].includes(report.domains.find((x) => x.hostname === h)?.dns?.outcome ?? "");
-    const todo = custom.filter((h) => !done(h));
+    const done = (h: string) => ["repointed", "already_target", "repointed_back"].includes(report.domains.find((x) => x.hostname === h)?.dns?.outcome ?? "");
+    let todo = custom.filter((h) => !done(h));
     const competing = await competingHosts(d, app, [...custom, ...aliases]).catch(() => new Set<string>(custom));
-    const results = await repointDomains(
-      { db: d.prisma as never, dns: d.dns },
-      {
-        appId: app.id,
-        teamId: app.teamId,
-        actorUserId: move.requestedBy,
-        hosts: todo,
-        aliases: aliases.filter((h) => !report.domains.find((x) => x.hostname === h)?.dns),
-        competing,
-        from,
-        to,
-        requested: move.repointDns,
-        direction,
-        ledgers: ledgersOf(report),
-        onLedger: async (host, ledger) => {
-          report = withDomain(report, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
-          await save(d, moveId, report);
+    const results: DomainDnsResult[] = [];
+
+    // an undo (the owner moves the app back): what the forward move wrote is put back from ITS ledger, with the same RRset check as a rollback.
+    // That restores a deleted AAAA too, which a fresh plan toward an IPv4-only target could never know about.
+    if (move.repointDns) {
+      const fwd = await d.prisma.appMove
+        .findFirst({ where: { appId: move.appId, sourceServerId: move.targetServerId, targetServerId: move.sourceServerId, phase: "COMPLETED", finishedAt: { lt: move.createdAt } }, orderBy: { finishedAt: "desc" }, select: { id: true, domainsReport: true } })
+        .catch(() => null);
+      let fwdReport = parseReport(fwd?.domainsReport);
+      const ledgers = new Map([...ledgersOf(fwdReport ?? emptyReport(d.now()))].filter(([h, g]) => todo.includes(h) && g.steps.some((x) => (x.written || x.intent) && !x.restored)));
+      if (fwd && fwdReport && ledgers.size > 0) {
+        results.push(
+          ...(await restoreDomains(
+            { dns: d.dns },
+            {
+              actorUserId: move.requestedBy,
+              ledgers,
+              onLedger: async (host, ledger) => {
+                fwdReport = withDomain(fwdReport, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
+                await d.prisma.appMove.update({ where: { id: fwd.id }, data: { domainsReport: fwdReport as unknown as Prisma.InputJsonValue } });
+              },
+            },
+          )),
+        );
+        todo = todo.filter((h) => !ledgers.has(h));
+      }
+    }
+    const snapshots = new Map(report.domains.filter((x) => x.baseline?.providerRecords).map((x) => [x.hostname, x.baseline!.providerRecords!]));
+    results.push(
+      ...(await repointDomains(
+        { db: d.prisma as never, dns: d.dns, lookup: d.lookup },
+        {
+          appId: app.id,
+          teamId: app.teamId,
+          actorUserId: move.requestedBy,
+          hosts: todo,
+          aliases: aliases.filter((h) => !report.domains.find((x) => x.hostname === h)?.dns),
+          competing,
+          from,
+          to,
+          requested: move.repointDns,
+          direction,
+          snapshots,
+          ledgers: ledgersOf(report),
+          onLedger: async (host, ledger) => {
+            report = withDomain(report, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
+            await save(d, moveId, report);
+          },
         },
-      },
+      )),
     );
     for (const r of results) {
       let res = r;
@@ -263,7 +303,7 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
         return {
           host,
           proxied: dn?.proxied ?? null,
-          providerOk: dn?.outcome === "repointed" || dn?.outcome === "already_target",
+          providerOk: dn?.outcome === "repointed" || dn?.outcome === "already_target" || dn?.outcome === "repointed_back",
           customCert: !!app.certPem,
           dnsChallenge: app.dnsChallenge,
           magic: host === magic,
