@@ -25,6 +25,34 @@ describe("TotpService", () => {
     expect(svc.matchStep(at(-90_000), secret)).toBeNull(); // outside the window
   });
 
+  it("one clock reading drives both the check and the counter (a 30 s boundary between the reads cannot split them)", () => {
+    const secret = svc.generateSecret();
+    const stepMs = 30_000;
+    const boundary = 60_000_000 * stepMs; // a step boundary
+    const justBefore = boundary - 5; // the last milliseconds of step N-1
+    const code = authenticator.clone({ epoch: justBefore }).generate(secret);
+    // The clock reads "just before the boundary" for the first n reads and "just after" for every later one, for every n:
+    // wherever the boundary falls between the verifier's reads, a code of step N-1 must be reported as step N-1. (With two
+    // separate reads - the check and the counter - some n yields step N: one code, two counters, two monotonic claims.)
+    for (let n = 0; n <= 12; n++) {
+      let reads = 0;
+      const spy = jest.spyOn(Date, "now").mockImplementation(() => (reads++ < n ? justBefore : boundary + 5));
+      try {
+        expect(`n=${n}:${svc.matchStep(code, secret)}`).toBe(`n=${n}:${boundary / stepMs - 1}`);
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  });
+
+  it("matchStep with an explicit clock reading", () => {
+    const secret = svc.generateSecret();
+    const t = 1_800_000_000_000;
+    const code = authenticator.clone({ epoch: t }).generate(secret);
+    expect(svc.matchStep(code, secret, t)).toBe(Math.floor(t / 30_000));
+    expect(svc.matchStep(code, secret, t + 90_000)).toBeNull();
+  });
+
   it("normalizes to ASCII digits: spaces are dropped, every other spelling is refused", () => {
     const secret = svc.generateSecret();
     const code = authenticator.generate(secret);

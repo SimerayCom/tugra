@@ -565,16 +565,22 @@ export class AuthService {
       throw new ConflictException("2FA is already enabled — disable it first to re-enroll");
     }
     const secret = this.totp.generateSecret();
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { twoFaSecret: this.crypto.encrypt(secret), twoFaEnabled: false, twoFaLastStep: null },
+    // A new enrollment: bump the version so a code verified against the previous secret can neither enable this one nor be
+    // claimed against it. Conditional on still being un-enabled (a concurrent enable must not be overwritten).
+    const started = await this.prisma.user.updateMany({
+      where: { id: userId, twoFaEnabled: false },
+      data: { twoFaSecret: this.crypto.encrypt(secret), twoFaEnabled: false, twoFaLastStep: null, twoFaEnrollVersion: { increment: 1 } },
     });
+    if (started.count !== 1) throw new ConflictException("2FA is already enabled — disable it first to re-enroll");
     const otpauthUrl = this.totp.keyUri(user.email, secret);
     return { otpauthUrl, qrDataUrl: await this.totp.qrDataUrl(otpauthUrl) };
   }
 
   async enable2FA(userId: string, token: string): Promise<{ recoveryCodes: string[] }> {
     const user = await this.requireUser(userId);
+    // Enabling is a transition OUT of "pending enrollment" only. On an account that already has 2FA this endpoint would
+    // otherwise accept an in-window code, hand out a fresh set of recovery codes and rewrite the replay counter.
+    if (user.twoFaEnabled) throw new ConflictException("2FA is already enabled");
     if (!user.twoFaSecret) {
       throw new UnauthorizedException("2FA not set up");
     }
@@ -587,11 +593,19 @@ export class AuthService {
     // are stored). Replace any codes from a previous 2FA setup.
     const recoveryCodes = generateRecoveryCodes(10);
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
-        // The code that proved possession is spent: the same code cannot then be replayed as a login code.
+      // Conditional on the exact enrollment that was verified (secret + version) still being pending, and never lowering the
+      // replay counter. The code that proved possession is spent: it cannot then be replayed as a login code.
+      const enabled = await tx.user.updateMany({
+        where: {
+          id: userId,
+          twoFaEnabled: false,
+          twoFaSecret: user.twoFaSecret,
+          twoFaEnrollVersion: user.twoFaEnrollVersion ?? 0,
+          OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: step } }],
+        },
         data: { twoFaEnabled: true, twoFaEnabledAt: new Date(), twoFaLastStep: step },
       });
+      if (enabled.count !== 1) throw new ConflictException("the 2FA enrollment changed while it was being confirmed - start the setup again");
       await tx.twoFactorRecoveryCode.deleteMany({ where: { userId } });
       await tx.twoFactorRecoveryCode.createMany({
         data: recoveryCodes.map((code) => ({ userId, codeHash: this.crypto.hmac(recoveryHashInput(userId, code)) })),
@@ -608,7 +622,7 @@ export class AuthService {
    * (so callers can flag "running low"). The `auth.2fa.recovery_used` audit is logged here.
    */
   private async verifyTwoFactorCode(
-    user: { id: string; twoFaSecret: string | null },
+    user: { id: string; twoFaSecret: string | null; twoFaEnrollVersion: number },
     code: string,
   ): Promise<{ ok: boolean; remaining: number | null }> {
     const step = this.totp.matchStep(code, this.crypto.decrypt(user.twoFaSecret as string));
@@ -616,8 +630,16 @@ export class AuthService {
       // Replay protection: a TOTP code is valid for ~90 s (window 1), so a code that was shoulder-surfed, phished or read
       // from a log could be used again. Accept a time-step only if it is newer than the last accepted one, claimed
       // atomically (the conditional updateMany) so two concurrent requests with the same code cannot both win.
+      // The claim also pins the state it verified against (2FA enabled, the same secret, the same enrollment version): a
+      // concurrent disable or re-enrollment invalidates it instead of being overwritten.
       const claimed = await this.prisma.user.updateMany({
-        where: { id: user.id, OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: step } }] },
+        where: {
+          id: user.id,
+          twoFaEnabled: true,
+          twoFaSecret: user.twoFaSecret,
+          twoFaEnrollVersion: user.twoFaEnrollVersion ?? 0,
+          OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: step } }],
+        },
         data: { twoFaLastStep: step },
       });
       if (claimed.count === 1) return { ok: true, remaining: null };

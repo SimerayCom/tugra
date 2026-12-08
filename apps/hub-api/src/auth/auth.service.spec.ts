@@ -174,16 +174,22 @@ describe("AuthService 2FA recovery codes", () => {
   it("enable2FA issues 10 recovery codes and stores their hashes (plaintext returned once)", async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 10 });
     const deleteMany = jest.fn().mockResolvedValue({ count: 0 });
-    const userUpdate = jest.fn().mockResolvedValue({});
+    const userUpdate = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", twoFaSecret: "enc" }) },
+      user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", twoFaSecret: "enc", twoFaEnabled: false, twoFaEnrollVersion: 3 }) },
       $transaction: jest.fn(async (cb: (tx: unknown) => unknown) =>
-        cb({ user: { update: userUpdate }, twoFactorRecoveryCode: { deleteMany, createMany } }),
+        cb({ user: { updateMany: userUpdate }, twoFactorRecoveryCode: { deleteMany, createMany } }),
       ),
     } as unknown as PrismaService;
     const res = await make2fa(prisma, jest.fn().mockReturnValue(true)).enable2FA("u1", "123456");
     expect(res.recoveryCodes).toHaveLength(10);
-    expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ twoFaEnabled: true }) }));
+    expect(userUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // a conditional transition out of the pending enrollment that was verified (secret + version), counter never lowered
+        where: expect.objectContaining({ id: "u1", twoFaEnabled: false, twoFaSecret: "enc", twoFaEnrollVersion: 3, OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: 1000 } }] }),
+        data: expect.objectContaining({ twoFaEnabled: true, twoFaLastStep: 1000 }),
+      }),
+    );
     expect(deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
     // stored rows are HASHES, never the plaintext codes
     const rows = createMany.mock.calls[0][0].data as { codeHash: string }[];
@@ -1075,5 +1081,60 @@ describe("AuthService TOTP replay protection (real TotpService + otplib, statefu
     for (const bad of [fullWidth, arabicIndic]) await expect(svc.login("a@b.c", "pw", bad)).rejects.toThrow(/2FA/);
     expect(row.twoFaLastStep).toBeNull(); // nothing was consumed
     expect((await svc.login("a@b.c", "pw", code) as { tokens: unknown }).tokens).toBeTruthy(); // the real one still works
+  });
+});
+
+describe("AuthService 2FA enrollment transitions", () => {
+  const codeFor = (secret: string, now: number) => authenticator.clone({ epoch: now }).generate(secret);
+  const T0 = 1_800_000_000_000;
+
+  function build(rows: { user: Record<string, unknown>; claimCount?: number }) {
+    const state = { ...rows.user };
+    const userUpdateMany = jest.fn(async () => ({ count: rows.claimCount ?? 1 }));
+    const createMany = jest.fn().mockResolvedValue({ count: 10 });
+    const deleteMany = jest.fn().mockResolvedValue({ count: 0 });
+    const prisma = {
+      user: { findUnique: jest.fn(async () => ({ ...state })), updateMany: userUpdateMany },
+      $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({ user: { updateMany: userUpdateMany }, twoFactorRecoveryCode: { deleteMany, createMany } })),
+    } as unknown as PrismaService;
+    const secret = new TotpService().generateSecret();
+    const svc = new AuthService(
+      prisma,
+      new JwtService({}),
+      config,
+      { decrypt: () => secret, encrypt: (s: string) => s, hmac: (d: string) => createHash("sha256").update(d).digest("hex"), hmacCandidates: (d: string) => [createHash("sha256").update(d).digest("hex")] } as unknown as CryptoService,
+      new TotpService(),
+      { log: jest.fn() } as unknown as AuditService,
+      new FakeRedis() as unknown as RedisService,
+      mail,
+      { get: jest.fn(), update: jest.fn() } as unknown as InstanceSettingsService,
+    );
+    return { svc, secret, userUpdateMany, createMany, deleteMany };
+  }
+  afterEach(() => jest.useRealTimers());
+
+  it("enable2FA on an account that already has 2FA is refused: no recovery codes, no counter write", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
+    const b = build({ user: { id: "u1", twoFaSecret: "enc", twoFaEnabled: true, twoFaEnrollVersion: 1, twoFaLastStep: 99 } });
+    await expect(b.svc.enable2FA("u1", codeFor(b.secret, T0))).rejects.toThrow(/already enabled/);
+    expect(b.userUpdateMany).not.toHaveBeenCalled();
+    expect(b.createMany).not.toHaveBeenCalled();
+  });
+
+  it("enable2FA fails (and issues nothing) when the pending enrollment changed under it", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
+    const b = build({ user: { id: "u1", twoFaSecret: "enc", twoFaEnabled: false, twoFaEnrollVersion: 1, twoFaLastStep: null }, claimCount: 0 });
+    await expect(b.svc.enable2FA("u1", codeFor(b.secret, T0))).rejects.toThrow(/enrollment changed/);
+    expect(b.createMany).not.toHaveBeenCalled(); // the transaction threw before the codes were written
+  });
+
+  it("the login claim pins enabled state, secret and enrollment version", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
+    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const b = build({ user: { id: "u1", email: "a@b.c", password: passwordHash, twoFaSecret: "enc", twoFaEnabled: true, twoFaEnrollVersion: 7, twoFaLastStep: null } });
+    await b.svc.login("a@b.c", "pw", codeFor(b.secret, T0));
+    expect(b.userUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ id: "u1", twoFaEnabled: true, twoFaSecret: "enc", twoFaEnrollVersion: 7 }) }),
+    );
   });
 });

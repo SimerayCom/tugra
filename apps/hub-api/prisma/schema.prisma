@@ -48,6 +48,9 @@ model User {
   twoFaEnabledAt     DateTime?
   // Last accepted TOTP time-step (30 s counter): a code whose step is <= this is a replay and is refused.
   twoFaLastStep      Int?
+  // Bumped on every 2FA (re)enrollment (setup2FA). enable2FA and the login step-claim are conditional on it, so a code
+  // verified against an earlier enrollment can neither activate nor be claimed against a newer one.
+  twoFaEnrollVersion Int                     @default(0)
   emailVerified      Boolean                 @default(false)
   emailVerifiedAt    DateTime?
   uiMode             String                  @default("fleet") // "fleet" | "home"

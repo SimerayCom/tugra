@@ -35,15 +35,20 @@ export class TotpService {
    * The TOTP time-step (30 s counter) the code belongs to, or null when it is not valid for `secret`. With window 1 the
    * previous, current and next step are accepted. The caller must reject a step <= the last accepted one (replay);
    * see AuthService.verifyTwoFactorCode.
+   *
+   * ONE clock reading drives both the check and the counter: otplib samples Date.now() inside checkDelta, and a second
+   * sample for the counter could land on the other side of a 30 s boundary, giving one code two different counters
+   * across two requests (and so two monotonic claims). The epoch is pinned in the verifier options instead.
    */
-  matchStep(token: string, secret: string): number | null {
+  matchStep(token: string, secret: string, now: number = Date.now()): number | null {
     const code = this.normalizeCode(token);
     if (code === null) return null;
     try {
-      const delta = totp.checkDelta(code, secret);
+      const pinned = totp.clone({ epoch: now });
+      const delta = pinned.checkDelta(code, secret);
       if (delta === null || delta === undefined) return null;
-      const stepSec = totp.allOptions().step ?? 30;
-      return Math.floor(Date.now() / 1000 / stepSec) + delta;
+      const stepSec = pinned.allOptions().step ?? 30;
+      return Math.floor(now / 1000 / stepSec) + delta;
     } catch {
       return null;
     }
