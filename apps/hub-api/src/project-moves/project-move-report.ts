@@ -77,31 +77,46 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
         ...(d?.temp ? { temp: d.temp } : {}),
         ...(d?.cert ? { cert: d.cert } : {}),
       });
-      // a repoint the owner asked for that failed is not a finished move: it ends in the report, not in a quiet line
-      if (f.repointDns && d?.dns?.outcome === "failed") add("dns_repointed", a.id, host, false);
+      // a repoint the owner asked for that failed is open work for the owner, shown with the DNS list: the workloads and the data are on the new
+      // server, so the move completes, flagged as action required (never a quiet line, and never FAILED, which would hide the list)
+      if (f.repointDns && d?.dns?.outcome === "failed") checks.push({ code: "dns_repointed", itemRef: a.id, name: host, ok: false, advisory: true });
     }
   }
-  return { checks, dns, warnings: f.warnings };
+  // the plain "Now repoint DNS" list (manual, with records) is the normal finish; open work is what automation or the list cannot settle
+  const needsAction = (s: ProjectMoveDnsStep) => s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target";
+  const actionRequired = dns.some(needsAction) || checks.some((c) => !c.ok && c.advisory);
+  return { checks, dns, warnings: f.warnings, ...(actionRequired ? { actionRequired: true } : {}) };
 }
 
-export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok);
+/** The move's own facts hold. Advisory checks (DNS the owner has to finish) are open work, not a failed move. */
+export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok || c.advisory);
 
 /**
- * The report with the part that keeps changing after the move finished (the certificate of each name) taken fresh from the app moves,
- * and, for a move that ended badly, the names that point at the new server and must go back.
+ * The report with the part that keeps changing after the move finished (the certificate of each name) taken fresh from the app moves, and,
+ * for a move that ended badly, the names that point at the new server and must go back. After the owner's undo the names come from the
+ * REVERSE moves (the undo's own app moves), marked as reverse: the records then point the name back at the old server.
  */
-export function overlayDomains(report: ProjectMoveReport | null, children: Array<MoveDomainsReport | null>, targetIp: string | null): ProjectMoveReport | null {
+export function overlayDomains(report: ProjectMoveReport | null, children: Array<MoveDomainsReport | null>, targetIp: string | null, reverse: Array<MoveDomainsReport | null> = []): ProjectMoveReport | null {
   const live = new Map(children.flatMap((c) => c?.domains ?? []).map((d) => [d.hostname, d]));
-  const dns = (report?.dns ?? []).map((s) => {
+  const back = new Map(reverse.flatMap((c) => c?.domains ?? []).filter((d) => d.dns).map((d) => [d.hostname, d]));
+  const dns: ProjectMoveDnsStep[] = (report?.dns ?? []).filter((s) => !back.has(s.hostname)).map((s) => {
     const d = live.get(s.hostname);
     return d?.cert ? { ...s, cert: d.cert } : s;
   });
   const have = new Set(dns.map((s) => s.hostname));
   // names only a rollback knows about: still pointing at the new server, or pointed back
   for (const d of live.values()) {
-    if (have.has(d.hostname) || !d.dns || (d.dns.outcome !== "points_at_target" && d.dns.outcome !== "repointed_back" && !(d.early && d.dns.outcome !== "already_target"))) continue;
-    dns.push({ hostname: d.hostname, targetIp, repointed: false, outcome: d.dns.outcome, ...(d.dns.reason ? { reason: d.dns.reason } : {}), records: d.dns.records, ...(d.early ? { early: true } : {}) });
+    if (have.has(d.hostname) || back.has(d.hostname) || !d.dns || (d.dns.outcome !== "points_at_target" && d.dns.outcome !== "repointed_back" && !(d.early && d.dns.outcome !== "already_target"))) continue;
+    dns.push({ hostname: d.hostname, targetIp, repointed: false, outcome: d.dns.outcome, ...(d.dns.reason ? { reason: d.dns.reason } : {}), records: d.dns.records, ...(d.dns.observed?.length ? { observed: d.dns.observed } : {}), ...(d.dns.direction ? { direction: d.dns.direction } : {}), ...(d.early ? { early: true } : {}) });
+  }
+  // after an undo: the instructions are the reverse moves' own, and say which way they point
+  for (const d of back.values()) {
+    const first = d.dns!.records.find((r) => r.newValue !== null)?.newValue ?? null;
+    const proven = d.dns!.outcome === "repointed" || d.dns!.outcome === "already_target";
+    dns.push({ hostname: d.hostname, targetIp: first, repointed: proven, direction: "reverse", outcome: d.dns!.outcome, ...(d.dns!.reason ? { reason: d.dns!.reason } : {}), records: d.dns!.records, ...(d.dns!.observed?.length ? { observed: d.dns!.observed } : {}), ...(d.temp ? { temp: d.temp } : {}), ...(d.cert ? { cert: d.cert } : {}) });
   }
   if (!report && dns.length === 0) return null;
-  return { checks: report?.checks ?? [], dns, warnings: report?.warnings ?? [] };
+  const needs = dns.some((s) => s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target");
+  const stale = report?.checks.some((c) => !c.ok && c.advisory) && !back.size;
+  return { checks: back.size ? (report?.checks ?? []).filter((c) => c.code !== "dns_repointed") : (report?.checks ?? []), dns, warnings: report?.warnings ?? [], ...(needs || stale ? { actionRequired: true } : {}) };
 }

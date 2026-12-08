@@ -224,7 +224,7 @@ describe("ProjectMoveRunnerService: the good path", () => {
     expect((w.move.items as Array<{ tempAddress: string }>)[1].tempAddress).toBe("a1.sslip.io");
   });
 
-  it("the report carries what each app's own move proved for its names, and a failed repoint the owner asked for ends the move FAILED, not completed", async () => {
+  it("the report carries what each app's own move proved for its names, and a failed repoint the owner asked for completes the move as ACTION REQUIRED, not FAILED", async () => {
     const proof = { v: 1, updatedAt: "2026-12-12T10:00:00.000Z", domains: [{ hostname: "web.example.com", dns: { outcome: "repointed", records: [{ type: "A", name: "web.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: true, ttl: 1 }], proxied: true }, cert: { state: "pending", attempts: 0, attemptTimes: [], nextAttemptAt: null, lastCheckedAt: null } }] };
     const ok = make({ plan: { repointDns: true } });
     ok.appMoves.start.mockImplementation(async (_u: string, appId: string) => {
@@ -247,9 +247,11 @@ describe("ProjectMoveRunnerService: the good path", () => {
     });
     bad.w.move.repointDns = true;
     await bad.svc.run("pm1");
-    expect(bad.w.move.phase).toBe("FAILED");
-    expect(bad.w.move.failureReason).toBe("verify_failed");
-    expect(planOf(bad.w).report?.checks.filter((c) => !c.ok)).toEqual([{ code: "dns_repointed", itemRef: "a1", name: "web.example.com", ok: false }]);
+    // item 8: the data and the apps are on the new server: the move COMPLETES with explicit open work, it is not FAILED (that would hide the DNS list)
+    expect(bad.w.move.phase).toBe("COMPLETED");
+    expect(planOf(bad.w).report?.actionRequired).toBe(true);
+    expect(planOf(bad.w).report?.checks.filter((c) => !c.ok)).toEqual([{ code: "dns_repointed", itemRef: "a1", name: "web.example.com", ok: false, advisory: true }]);
+    expect(planOf(bad.w).report?.dns[0]).toMatchObject({ outcome: "failed", repointed: false });
   });
 
   it("the app move is asked with the project's own options: target, acknowledgements, DNS flag, retention and the app's exact name", async () => {

@@ -272,9 +272,11 @@ export class ProjectMovesService {
     try {
       const plan = parsePlan(row.plan);
       const ids = Object.values(plan.apps).map((a) => a.moveId).filter((x): x is string => !!x);
-      if (ids.length === 0 || !["COMPLETED", "FAILED", "ROLLED_BACK"].includes(row.phase)) return view;
-      const moves = await this.prisma.appMove.findMany({ where: { id: { in: ids } }, select: { domainsReport: true } });
-      const report = overlayDomains(view.report, moves.map((m) => parseReport(m.domainsReport)), plan.targetIp);
+      const undoIds = Object.values(plan.undo?.apps ?? {}).map((a) => a.moveId).filter((x): x is string => !!x);
+      if (ids.length + undoIds.length === 0 || !["COMPLETED", "FAILED", "ROLLED_BACK"].includes(row.phase)) return view;
+      const moves = await this.prisma.appMove.findMany({ where: { id: { in: [...ids, ...undoIds] } }, select: { id: true, domainsReport: true } });
+      const reportOf = (set: string[]) => moves.filter((m) => set.includes(m.id)).map((m) => parseReport(m.domainsReport));
+      const report = overlayDomains(view.report, reportOf(ids), plan.targetIp, reportOf(undoIds));
       return report ? { ...view, report } : view;
     } catch {
       return view;
