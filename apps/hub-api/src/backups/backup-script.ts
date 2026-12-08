@@ -27,6 +27,7 @@ import {
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines } from "./pg-cluster";
 import { companionDecode, companionObject } from "./companion-object";
 import { MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
+import { REDIS_ACL_OBJECT, redisAclBackupAfterLines, redisAclRestoreLines } from "./redis-move";
 import { GPG_DECRYPT, GPG_ENCRYPT, GPG_KEY_FD, GPG_KEY_IN, gpgKeyExport, gpgKeyExportOf } from "./gpg-key";
 export { gpgKeyExport } from "./gpg-key";
 
@@ -319,7 +320,9 @@ export function buildBackupScript(db: DbSpec, filename: string, dest: Destinatio
       ? (xfer: string | null) => pgClusterBackupLines(db, db.id, filename, dest, xfer)
       : db.engine === "MYSQL" || db.engine === "MARIADB"
         ? () => mysqlBackupAfterLines(db, db.id, filename, dest, backupSizeLines(db.id, filename, dest))
-        : undefined;
+        : db.engine === "REDIS" || db.engine === "KEYDB"
+          ? () => redisAclBackupAfterLines(db, db.id, filename, dest, backupSizeLines(db.id, filename, dest))
+          : undefined;
   return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after });
 }
 
@@ -354,6 +357,11 @@ export function buildRestoreScript(
     const key = gpgKeyExport(dest);
     const lines = ["set -e", "set -o pipefail", ...(key ? [key] : []), ...mysqlCarryRestoreLines(db, { decoded, users, usersDecode: companionDecode(dest, users), readiness: readinessPrelude(db.engine, dbContainerName(db), db.credentials) })];
     return [...stallWatchLines(watch, XFER_STALL_SEC), ...lines].join("\n");
+  }
+  // a move's restore also carries the ACL users of a Redis / KeyDB server (see redis-move.ts)
+  if (opts.carry && (db.engine === "REDIS" || db.engine === "KEYDB")) {
+    const users = companionObject(dest, storageDbId, filename, REDIS_ACL_OBJECT);
+    cluster.push(...redisAclRestoreLines(db, { users, usersDecode: companionDecode(dest, users) }));
   }
   return [...stallWatchLines(watch, XFER_STALL_SEC), restorePipeline(db, `${source} | ${xferStage(watch)}`, dest, true, pgMode), ...cluster].join("\n");
 }
