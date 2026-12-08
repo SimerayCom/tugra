@@ -167,13 +167,14 @@
       "verify_failed": "The provider does not show the new record.",
       "alias": "It is only the other half of a www and root pair; nothing says its DNS belongs to this app, so it was not touched.",
       "competing_claim": "Another app is also set up with this name, so it was not touched.",
-      "unverified": "Its DNS could not be shown to be this app's own at exactly this name, so it was not touched.",
+      "unverified": "Nothing shows that this record belongs to this app, or it changed since the move started, so it was not touched.",
       "edge_answer": "It answers with proxy addresses, not with your server's, so nothing could be checked.",
       "zone_ambiguous": "More than one DNS zone could hold this name, so it was not touched.",
       "zone_inactive": "The DNS zone of this name is not active at the provider, so it was not touched.",
       "changed_meanwhile": "A record was changed by someone while the move ran, so it was not touched.",
       "ipv6_unverified": "It has an IPv6 record and the new server's IPv6 setup is not known, so it was not touched.",
-      "unreadable": "DNS could not be read for this name right now."
+      "unreadable": "DNS could not be read for this name right now.",
+      "zone_not_delegated": "The DNS zone at your provider is not the one your domain's nameservers point to, so the name was not touched."
     },
     "early": "This name already pointed at the new server before the move finished.",
     "record": "{type} {name}: {old} to {new}",

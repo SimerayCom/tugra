@@ -82,8 +82,9 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
       if (f.repointDns && d?.dns?.outcome === "failed") checks.push({ code: "dns_repointed", itemRef: a.id, name: host, ok: false, advisory: true });
     }
   }
-  // the plain "Now repoint DNS" list (manual, with records) is the normal finish; open work is what automation or the list cannot settle
-  const needsAction = (s: ProjectMoveDnsStep) => s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target";
+  // the plain "Now repoint DNS" list (manual, with records) is the normal finish; open work is what automation or the list cannot settle, and a
+  // name with no recorded outcome at all (nothing proves what happened to it) is open work too
+  const needsAction = (s: ProjectMoveDnsStep) => s.outcome === undefined || s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target";
   const actionRequired = dns.some(needsAction) || checks.some((c) => !c.ok && c.advisory);
   return { checks, dns, warnings: f.warnings, ...(actionRequired ? { actionRequired: true } : {}) };
 }
@@ -96,10 +97,12 @@ export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) =>
  * for a move that ended badly, the names that point at the new server and must go back. After the owner's undo the names come from the
  * REVERSE moves (the undo's own app moves), marked as reverse: the records then point the name back at the old server.
  */
-export function overlayDomains(report: ProjectMoveReport | null, children: Array<MoveDomainsReport | null>, targetIp: string | null, reverse: Array<MoveDomainsReport | null> = []): ProjectMoveReport | null {
+export function overlayDomains(report: ProjectMoveReport | null, children: Array<MoveDomainsReport | null>, targetIp: string | null, reverse: Array<MoveDomainsReport | null> = [], undone = false): ProjectMoveReport | null {
   const live = new Map(children.flatMap((c) => c?.domains ?? []).map((d) => [d.hostname, d]));
   const back = new Map(reverse.flatMap((c) => c?.domains ?? []).filter((d) => d.dns).map((d) => [d.hostname, d]));
   const dns: ProjectMoveDnsStep[] = (report?.dns ?? []).filter((s) => !back.has(s.hostname)).map((s) => {
+    // after an undo a forward row says nothing about where the name points now: with no reverse result for it, it is open work, never "done"
+    if (undone) return { hostname: s.hostname, targetIp: null, repointed: false, direction: "reverse" as const, outcome: "review" as const, reason: "unverified" as const, records: [] };
     const d = live.get(s.hostname);
     return d?.cert ? { ...s, cert: d.cert } : s;
   });
@@ -112,11 +115,11 @@ export function overlayDomains(report: ProjectMoveReport | null, children: Array
   // after an undo: the instructions are the reverse moves' own, and say which way they point
   for (const d of back.values()) {
     const first = d.dns!.records.find((r) => r.newValue !== null)?.newValue ?? null;
-    const proven = d.dns!.outcome === "repointed" || d.dns!.outcome === "already_target";
+    const proven = d.dns!.outcome === "repointed" || d.dns!.outcome === "already_target" || d.dns!.outcome === "repointed_back";
     dns.push({ hostname: d.hostname, targetIp: first, repointed: proven, direction: "reverse", outcome: d.dns!.outcome, ...(d.dns!.reason ? { reason: d.dns!.reason } : {}), records: d.dns!.records, ...(d.dns!.observed?.length ? { observed: d.dns!.observed } : {}), ...(d.temp ? { temp: d.temp } : {}), ...(d.cert ? { cert: d.cert } : {}) });
   }
   if (!report && dns.length === 0) return null;
-  const needs = dns.some((s) => s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target");
-  const stale = report?.checks.some((c) => !c.ok && c.advisory) && !back.size;
-  return { checks: back.size ? (report?.checks ?? []).filter((c) => c.code !== "dns_repointed") : (report?.checks ?? []), dns, warnings: report?.warnings ?? [], ...(needs || stale ? { actionRequired: true } : {}) };
+  const needs = dns.some((s) => s.outcome === undefined || s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target");
+  const stale = report?.checks.some((c) => !c.ok && c.advisory) && !undone;
+  return { checks: undone ? (report?.checks ?? []).filter((c) => c.code !== "dns_repointed") : (report?.checks ?? []), dns, warnings: report?.warnings ?? [], ...(needs || stale ? { actionRequired: true } : {}) };
 }

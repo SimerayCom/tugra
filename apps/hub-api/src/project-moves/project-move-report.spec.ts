@@ -95,6 +95,16 @@ describe("buildReport", () => {
     expect(withDomains([dom({ dns: { outcome: "manual", reason: "no_provider", records: [{ type: "A", name: "web.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: null, ttl: null }], proxied: null } })]).actionRequired).toBeUndefined();
   });
 
+  it("r2: a name with no recorded outcome at all (nothing proves what happened to it) is action required, not a quiet pass", () => {
+    const r = withDomains([]);
+    expect(r.dns[0]).toMatchObject({ hostname: "web.example.com", repointed: false });
+    expect(r.dns[0].outcome).toBeUndefined();
+    expect(r.actionRequired).toBe(true);
+    expect(reportOk(r)).toBe(true);
+    const some = withDomains([dom({ dns: { outcome: "repointed", records: [], proxied: null } })], { apps: [{ id: "a1", name: "web", serverId: "s2", status: "RUNNING", wasRunning: true, hostnames: ["web.example.com", "api.example.com"], domains: { v: 1, updatedAt: T, domains: [dom({ dns: { outcome: "repointed", records: [], proxied: null } })] } }] });
+    expect(some.actionRequired).toBe(true); // api.example.com has no outcome
+  });
+
   it("item 8: a move's own facts still fail the report (a stopped app is not hidden behind the advisory rule)", () => {
     expect(reportOk(withDomains([], { apps: [{ id: "a1", name: "web", serverId: "s1", status: "RUNNING", wasRunning: true, hostnames: [] }] }))).toBe(false);
   });
@@ -130,15 +140,27 @@ describe("overlayDomains (the part that keeps changing, and a move that ended ba
     const report = { checks: [{ code: "dns_repointed" as const, itemRef: "a1", name: "web.example.com", ok: false, advisory: true }], warnings: [], actionRequired: true, dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "manual" as const, records: [fwd] }] };
     const forward: MoveDomainsReport = { v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", dns: { outcome: "manual", records: [fwd], proxied: null } }] };
     const reverse: MoveDomainsReport = { v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", dns: { outcome: "manual", reason: "no_provider", records: [back], proxied: null } }] };
-    const r = overlayDomains(report, [forward], "5.6.7.8", [reverse])!;
+    const r = overlayDomains(report, [forward], "5.6.7.8", [reverse], true)!;
     expect(r.dns).toHaveLength(1);
     expect(r.dns[0]).toMatchObject({ hostname: "web.example.com", direction: "reverse", records: [back], targetIp: "1.2.3.4", repointed: false });
     expect(r.checks.some((c) => c.code === "dns_repointed")).toBe(false); // the stale forward failure is gone
     expect(JSON.stringify(r.dns)).not.toContain("5.6.7.8\",\"newValue\":\"5.6.7.8"); // no forward copy instructions survive
     // a reverse move that repointed the name is proven done
-    const done = overlayDomains(report, [forward], "5.6.7.8", [{ v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", dns: { outcome: "repointed", records: [back], proxied: null } }] }])!;
+    const done = overlayDomains(report, [forward], "5.6.7.8", [{ v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", dns: { outcome: "repointed", records: [back], proxied: null } }] }], true)!;
     expect(done.dns[0]).toMatchObject({ direction: "reverse", repointed: true });
     expect(done.actionRequired).toBeUndefined();
+  });
+
+  it("r2: after an undo, a name with NO reverse result is not shown as done (nor as a forward instruction): it is open work in the reverse direction", () => {
+    const fwdRec = { type: "A" as const, name: "web.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: null, ttl: null };
+    const report = { checks: [], warnings: [], dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: true, outcome: "repointed" as const, records: [fwdRec] }, { hostname: "api.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "manual" as const, records: [{ ...fwdRec, name: "api.example.com" }] }] };
+    const noneYet = overlayDomains(report, [], "5.6.7.8", [], true)!;
+    expect(noneYet.dns.map((d) => [d.hostname, d.outcome, d.direction, d.repointed, d.records])).toEqual([["web.example.com", "review", "reverse", false, []], ["api.example.com", "review", "reverse", false, []]]);
+    expect(noneYet.actionRequired).toBe(true);
+    // one reverse result for one name: the other is still open
+    const some = overlayDomains(report, [], "5.6.7.8", [{ v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", dns: { outcome: "repointed_back", records: [], proxied: null } }] }], true)!;
+    expect(some.dns.find((d) => d.hostname === "api.example.com")).toMatchObject({ outcome: "review", direction: "reverse" });
+    expect(some.dns.find((d) => d.hostname === "web.example.com")).toMatchObject({ outcome: "repointed_back", repointed: true });
   });
 
   it("nothing to say, no report", () => {

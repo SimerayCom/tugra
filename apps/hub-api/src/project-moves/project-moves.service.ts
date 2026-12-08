@@ -276,7 +276,7 @@ export class ProjectMovesService {
       if (ids.length + undoIds.length === 0 || !["COMPLETED", "FAILED", "ROLLED_BACK"].includes(row.phase)) return view;
       const moves = await this.prisma.appMove.findMany({ where: { id: { in: [...ids, ...undoIds] } }, select: { id: true, domainsReport: true } });
       const reportOf = (set: string[]) => moves.filter((m) => set.includes(m.id)).map((m) => parseReport(m.domainsReport));
-      const report = overlayDomains(view.report, reportOf(ids), plan.targetIp, reportOf(undoIds));
+      const report = overlayDomains(view.report, reportOf(ids), plan.targetIp, reportOf(undoIds), Object.keys(plan.undo?.apps ?? {}).length > 0);
       return report ? { ...view, report } : view;
     } catch {
       return view;
