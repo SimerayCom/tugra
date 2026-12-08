@@ -1,4 +1,4 @@
-import { judgeProbe, type CheckReason } from "./inplace-plan";
+import { judgeProbe, pairOk, type CheckReason } from "./inplace-plan";
 import type { ProbeResult } from "./inplace-scripts";
 
 /**
@@ -75,8 +75,12 @@ export interface DarkHostOutcome {
 
 export type DarkResult = { hosts: Record<string, DarkHostOutcome> } | { fail: DarkFail };
 
-/** Is this a live answer a copy can be held against: some status, and not a server error? */
-export const isHealthy = (p: ProbeResult | undefined): boolean => !!p && p.status !== null && p.status < 500;
+/**
+ * Is this a live answer a copy can be held against: some status, not a server error, and (when the site was fetched twice) the same status both
+ * times? A pair of one good fetch and one error or timeout is not a reading of the page, so it never replaces a yardstick and never shows that
+ * the page varies.
+ */
+export const isHealthy = (p: ProbeResult | undefined): boolean => !!p && p.status !== null && p.status < 500 && pairOk(p);
 
 /** Does the copy answer: some status, and not a server error (unless the live site fails the same way: then it only has to answer). */
 export function isReady(baseline: ProbeResult | undefined, candidate: ProbeResult | undefined): boolean {
@@ -92,6 +96,8 @@ interface HostState {
   /** Looks compared with the yardstick; `mismatches` of them in a row did not match. */
   comparisons: number;
   mismatches: number;
+  /** Looks that carried no row for the host: not a comparison and not a mismatch, only a look that told nothing. */
+  missing: number;
   baseline?: ProbeResult;
   candidate?: ProbeResult;
   reason: CheckReason;
@@ -116,7 +122,7 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
   const deadline = prober.now() + (opts.budgetMs ?? DARK_READY_BUDGET_MS);
   const remaining = (): number => deadline - prober.now();
   const st = new Map<string, HostState>();
-  for (const h of hosts) st.set(h, { ready: opts.waitReady === false, waits: 0, comparisons: 0, mismatches: 0, ...(baseline[h] ? { baseline: baseline[h] } : {}), reason: "not_ready" });
+  for (const h of hosts) st.set(h, { ready: opts.waitReady === false, waits: 0, comparisons: 0, mismatches: 0, missing: 0, ...(baseline[h] ? { baseline: baseline[h] } : {}), reason: "not_ready" });
   const open = (): string[] => hosts.filter((h) => !st.get(h)!.done);
   const outcome = (s: HostState, state: DarkHostOutcome["state"], reason: CheckReason): DarkHostOutcome => ({
     state,
@@ -141,7 +147,8 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
   const finish = (): void => {
     for (const h of open()) {
       const s = st.get(h)!;
-      s.done = s.ready ? outcome(s, "pending", s.mismatches > 0 ? s.reason : "no_answer") : outcome(s, "not_ready", "not_ready");
+      // a copy that was never looked at (no time) or whose looks told nothing is not "not ready": nothing was seen
+      s.done = s.ready ? outcome(s, "pending", s.mismatches > 0 ? s.reason : "no_answer") : s.waits > 0 ? outcome(s, "not_ready", "not_ready") : outcome(s, "pending", "no_answer");
     }
   };
 
@@ -155,18 +162,23 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     }
   }
 
+  /** A yardstick the copy can be compared with: read, and its two fetches agree. */
+  const usable = (s: HostState): boolean => !!s.baseline && pairOk(s.baseline);
+
   let unreadable = 0;
-  let refresh = false;
+  let refresh = hosts.some((h) => !!st.get(h)!.baseline && !pairOk(st.get(h)!.baseline));
   while (open().length > 0) {
     if (remaining() < DARK_MIN_LOOK_MS) break;
     const todo = open();
     if (refresh) {
-      const fail = await refreshBaseline(todo.filter((h) => st.get(h)!.mismatches > 0));
+      const fail = await refreshBaseline(todo.filter((h) => st.get(h)!.mismatches > 0 || !usable(st.get(h)!)));
       if (fail) return { fail };
       refresh = false;
       if (remaining() < DARK_MIN_LOOK_MS) break;
     }
     const look = await prober.candidate(todo, remaining());
+    // a verdict that comes after the deadline is not taken: the lock was held long enough, and what is left is picked up by the next call
+    if (remaining() < 0) break;
     if ("fail" in look) {
       // a look that could not be read at all is tried again; a missing proxy or curl will not get better by waiting
       if (look.fail !== "unreadable" || ++unreadable >= DARK_UNREADABLE_ATTEMPTS) return { fail: look.fail };
@@ -179,7 +191,12 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     for (const h of todo) {
       const s = st.get(h)!;
       const answer = look.hosts[h];
-      if (answer) s.candidate = answer;
+      // the host's row did not come: that tells nothing (not "not ready", not a mismatch) and counts for neither
+      if (!answer) {
+        s.missing += 1;
+        continue;
+      }
+      s.candidate = answer;
       if (s.ready) continue;
       if (isReady(s.baseline, answer)) {
         s.ready = true;
@@ -193,7 +210,7 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     if (fail) return { fail };
     for (const h of todo) {
       const s = st.get(h)!;
-      if (!s.ready) continue;
+      if (!s.ready || !look.hosts[h] || !usable(s)) continue;
       s.comparisons += 1;
       const v = judgeProbe(s.baseline, look.hosts[h]);
       if (v.ok) {
@@ -210,7 +227,7 @@ export async function compareWhenReady(prober: DarkProber, hosts: readonly strin
     // a pause that would leave no time for a look ends the call now instead
     if (remaining() - pause < DARK_MIN_LOOK_MS) break;
     await prober.sleep(pause);
-    refresh = left.some((s) => s.mismatches > 0);
+    refresh = left.some((s) => s.mismatches > 0 || (s.ready && !usable(s)));
   }
   finish();
   const out: Record<string, DarkHostOutcome> = {};

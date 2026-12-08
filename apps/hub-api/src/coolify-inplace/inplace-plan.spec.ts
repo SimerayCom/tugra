@@ -155,6 +155,18 @@ describe("swapGate", () => {
     expect(swapGate([item({ itemRef: "a", exclusive: true, domains: pending })])).toEqual({ ok: true });
     expect(swapGate([item({ itemRef: "a", exclusive: true, domains: pending, state: "planned" })])).toMatchObject({ ok: false, code: "item_not_ready" });
   });
+  it("a hostname routed at two paths (or at a path and at its root) is refused, naming it: one look per hostname cannot stand for both", () => {
+    const at = (host: string, path?: string) => [{ host, ...(path ? { path } : {}), tempCheck: "ok" as const, finalCheck: "pending" as const, cert: "pending" as const }];
+    expect(swapGate([item({ itemRef: "a", domains: at("x.example.com", "/shop") }), item({ itemRef: "b", domains: at("x.example.com", "/admin") })])).toEqual({ ok: false, code: "route_ambiguous", itemRef: "b", host: "x.example.com" });
+    expect(swapGate([item({ itemRef: "a", domains: at("x.example.com") }), item({ itemRef: "b", domains: at("x.example.com", "/admin") })])).toMatchObject({ ok: false, code: "route_ambiguous" });
+    expect(swapGate([item({ itemRef: "a", domains: at("x.example.com", "/shop") }), item({ itemRef: "b", domains: at("x.example.com", "/shop") })])).toEqual({ ok: true });
+    expect(swapGate([item({ itemRef: "a", domains: at("x.example.com", "/shop") }), item({ itemRef: "b", domains: at("y.example.com", "/admin") })])).toEqual({ ok: true });
+  });
+  it("an unfinished test or one that could not be made leaves nothing standing", () => {
+    expect(swapGate([item({ itemRef: "a" })], "test_open")).toMatchObject({ ok: false, code: "not_tested", itemRef: "a" });
+    expect(swapGate([item({ itemRef: "a" })], "probe_unavailable")).toMatchObject({ ok: false, code: "not_tested" });
+    expect(swapGate([item({ itemRef: "a" })], null)).toEqual({ ok: true });
+  });
   it("a skipped item is ignored, even with a failed domain", () => {
     expect(swapGate([item({ itemRef: "a" }), item({ itemRef: "b", state: "skipped", domains: [{ host: "b.example.com", tempCheck: "failed", finalCheck: "pending", cert: "pending" }] })])).toEqual({ ok: true });
   });

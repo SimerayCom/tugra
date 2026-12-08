@@ -487,6 +487,31 @@ describe("CUTOVER of an in-place run", () => {
     // the step never reverses by itself: the server is still Tugra's until the owner decides
     expect(r.box.tugraProxy.published).toBe(true);
   });
+  it("a host that is still pending after the switch does not end the freeze, and is named by the host deadline: pending is not passed", async () => {
+    const { r, s } = await ready();
+    // the verify pass ran out of time for api (its check is pending, not failed) while every other domain passed and the certificates are done
+    const pend = <T extends { status: string; items: Array<{ name: string; domains: Array<{ finalCheck: string }> }> }>(st: T): T => (st.status !== "SWAPPED" && st.status !== "VERIFIED" ? st : { ...st, status: "SWAPPED" as const, verified: false, items: st.items.map((i) => (i.name === "api" ? { ...i, domains: i.domains.map((d) => ({ ...d, finalCheck: "pending" as const })) } : i)) });
+    const verify = r.svc.runVerify.bind(r.svc);
+    const state = r.svc.runState.bind(r.svc);
+    jest.spyOn(r.svc, "runVerify").mockImplementation(async (...a: Parameters<typeof verify>) => pend(await verify(...a)) as never);
+    jest.spyOn(r.svc, "runState").mockImplementation(async (...a: Parameters<typeof state>) => {
+      const st = await state(...a);
+      return st ? (pend(st) as never) : null;
+    });
+    const c = ctxOf();
+    expect(await s.cut.act(c.ctx, await obsOf(s, c))).toEqual({ outcome: "continue", pollAfterMs: 15_000 });
+    expect(c.patches.map((p) => Object.keys(p)[0])).toEqual(["freezeStartedAt"]); // the window of downtime is not closed while a host has not passed
+    const late = ctxOf({ now: new Date("2026-11-26T10:10:00Z"), step: { compensation: { inPlaceSwapAt: "2026-11-26T10:00:00Z" } } });
+    await expect(s.cut.act(late.ctx, await obsOf(s, late))).rejects.toMatchObject({ code: "cutover.inplace-host-not-verified", params: { hosts: ["api.example.com"] }, retryable: true });
+  });
+  it("a step whose ports were found lost does not complete, whatever its domains passed before", async () => {
+    const { r, s } = await ready();
+    // the first pass leaves the takeover SWAPPED with every domain passed; the timer then finds Coolify's proxy back on the ports (`swap_lost`)
+    const real = r.svc.runVerify.bind(r.svc);
+    jest.spyOn(r.svc, "runVerify").mockImplementationOnce(async (...a: Parameters<typeof real>) => ({ ...(await real(...a)), status: "SWAPPED" as const, failureCode: "swap_lost" as const, verified: true }));
+    const c = ctxOf();
+    await expect(s.cut.act(c.ctx, await obsOf(s, c))).rejects.toMatchObject({ code: "cutover.inplace-swap-lost", retryable: true });
+  });
   it("certificates that never come end in a retryable failure naming the domains once the attempts are used up", async () => {
     const { r, s } = await ready();
     r.box.leWorks = false;

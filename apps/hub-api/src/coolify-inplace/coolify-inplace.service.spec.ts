@@ -85,6 +85,11 @@ const swapRun = async (t: ReturnType<typeof build>) => {
   await t.svc.runSwap(ACTOR, "run1");
   return (await t.svc.runView(ACTOR, "run1")).id;
 };
+/** What the guided run reads of the takeover (the gate and whether it counts as verified). */
+const runState = async (t: ReturnType<typeof build>, id: string) => {
+  const x = t.svc as unknown as { rowOf(id: string): Promise<unknown>; stateOf(r: unknown): { gate: { ok: boolean; code?: string; host?: string }; verified: boolean; failureCode: string | null } };
+  return x.stateOf(await x.rowOf(id));
+};
 const swapOk = async (t: ReturnType<typeof build>) => {
   const p = await plan(t);
   await t.svc.test(ACTOR, p.id);
@@ -281,7 +286,7 @@ describe("test", () => {
     t.box.warm.set("web.example.com", 30);
     const p = await plan(t);
     const first = (await t.svc.test(ACTOR, p.id)).items[0].domains[0];
-    expect(first).toMatchObject({ tempCheck: "pending", check: { reason: "not_ready", tugra: { status: 502 }, checks: { readyPolls: 18, comparisons: 0 } } });
+    expect(first).toMatchObject({ tempCheck: "pending", check: { reason: "not_ready", tugra: { status: 502 }, checks: { readyPolls: 16, comparisons: 0 } } });
     expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
   });
   it("a copy that never answers fails as not ready, with how often it was looked at, once the window is over: never as different", async () => {
@@ -291,7 +296,7 @@ describe("test", () => {
     await t.svc.test(ACTOR, p.id);
     t.box.clock = new Date(t.box.clock.getTime() + 4 * 60_000);
     const d = (await t.svc.test(ACTOR, p.id)).items[0].domains[0];
-    expect(d).toMatchObject({ tempCheck: "failed", check: { reason: "not_ready", tugra: { status: 502 }, checks: { readyPolls: 36, comparisons: 0 } } });
+    expect(d).toMatchObject({ tempCheck: "failed", check: { reason: "not_ready", tugra: { status: 502 }, checks: { readyPolls: 34, comparisons: 0 } } });
     await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_test_failed", host: "web.example.com" } });
   });
   it("a test that cannot be made at all does not leave an earlier pass standing: the domain is untested again and the swap is refused", async () => {
@@ -304,6 +309,50 @@ describe("test", () => {
     expect(again.failureCode).toBe("probe_unavailable");
     expect(again.items[0].domains[0]).toMatchObject({ tempCheck: "pending", check: { reason: "no_answer" } });
     await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested", host: "web.example.com" } });
+  });
+  it("a retest that is interrupted takes the old passes with it: they are untested in what was saved, and the swap is refused until a test completes", async () => {
+    const t = build();
+    const p = await plan(t);
+    expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
+    jest.spyOn(t.svc as unknown as { measure: () => Promise<unknown> }, "measure").mockRejectedValueOnce(new Error("agent gone")); // the test dies half way
+    await expect(t.svc.test(ACTOR, p.id)).rejects.toThrow("agent gone");
+    const saved = (t.rows.get(p.id)!.items as Array<{ domains: Array<{ tempCheck: string }> }>)[0].domains[0];
+    expect(saved.tempCheck).toBe("pending");
+    expect(t.rows.get(p.id)!.failureCode ?? null).toBeNull(); // nothing was written about the failure: the old pass is all that could have been believed
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested" } });
+    // a test that completes writes its verdicts and clears the mark: the switch is open again
+    expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+  });
+  it("two apps on one hostname at different paths are not taken over: one pass would stand for both routes", async () => {
+    const t = build();
+    const p = await plan(t);
+    const items = t.rows.get(p.id)!.items as Array<{ domains: Array<{ host: string; path?: string }> }>;
+    items[1].domains[0].host = items[0].domains[0].host; // api is served on web's hostname, at another path
+    items[0].domains[0].path = "/shop";
+    await t.svc.test(ACTOR, p.id);
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_route_ambiguous", host: "web.example.com" } });
+    expect((await runState(t, p.id)).gate).toMatchObject({ ok: false, code: "route_ambiguous", host: "web.example.com" });
+  });
+  it("a live site whose re-read answers once and then fails does not turn a real difference into a pass", async () => {
+    const t = build();
+    t.box.differs.add("web.example.com");
+    t.box.coolifyOutage.set("web.example.com", [false, "second", "second", "second", "second", "second", "second", "second"]); // read twice fine, then first fetch ok and second 502
+    const p = await plan(t);
+    expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0]).toMatchObject({ tempCheck: "pending", check: { reason: "content_differs" } });
+  });
+  it("an answer that comes after the call's deadline is not taken: the domain stays untested", async () => {
+    const t = build();
+    const p = await plan(t);
+    const exec = t.box.exec.bind(t.box);
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      const r = await exec(s, c, ...rest);
+      if (c.includes("tugra-proxy") && c.includes("TUGRA_IP_PROBE")) t.box.clock = new Date(t.box.clock.getTime() + 200_000); // the command ran far past its limit
+      return r;
+    };
+    const d = (await t.svc.test(ACTOR, p.id)).items[0].domains[0];
+    expect(d.tempCheck).toBe("pending");
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested" } });
   });
   it("the swap itself requires a conclusive latest test, whatever an earlier pass left on the domains", async () => {
     const t = build();
@@ -1691,6 +1740,51 @@ describe("the ports are watched after the swap", () => {
     await t.svc.sweepFallbacks();
     expect(t.rows.get(v.id)).toMatchObject({ status: "SWAPPED", failureCode: "swap_lost" });
     expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ meta: expect.objectContaining({ failure: "swap_lost", auto: true }) }));
+  });
+});
+
+describe("an answer is credited only while Tugra's proxy is seen holding the ports", () => {
+  it("Tugra loses :443 during the check right after the switch and Coolify's proxy serves the same page: nothing is credited and the takeover says swap_lost", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const exec = t.box.exec.bind(t.box);
+    let flipped = false;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      if (!flipped && c.includes("TUGRA_IP_PROBE") && c.includes("IP=127.0.0.1")) {
+        flipped = true;
+        t.box.coolifyProxy.running = true; // Coolify takes the ports back, and answers the same page Coolify always did
+        t.box.tugraProxy = { state: "running", published: false };
+      }
+      return exec(s, c, ...rest);
+    };
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    expect(v.failureCode).toBe("swap_lost");
+    expect((await runState(t, p.id)).verified).toBe(false);
+    for (const d of v.items.flatMap((i) => i.domains)) expect(d.finalCheck).toBe("pending");
+  });
+  it("a box whose proxies cannot be read proves nothing: a verify pass credits no domain", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    t.box.booting.set("appdb", 40);
+    await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    t.box.booting.delete("appdb");
+    const exec = t.box.exec.bind(t.box);
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => (c.includes("TUGRA_SWAP_STATUS_END") ? { exitCode: 0, output: "garbage" } : exec(s, c, ...rest));
+    const v = await t.svc.verify(ACTOR, p.id);
+    expect(v.items.find((i) => i.itemRef === data.itemRef)?.domains[0].finalCheck).toBe("pending");
+    expect(v.failureCode ?? null).toBeNull(); // not a loss either: not proven
+  });
+  it("a takeover whose ports were found lost is not verified, whatever its domains passed before", async () => {
+    const t = build();
+    const v = await swapOk(t);
+    await t.svc.verify(ACTOR, v.id);
+    expect(t.rows.get(v.id)!.status).toBe("VERIFIED");
+    t.box.coolifyProxy.running = true;
+    const lost = await t.svc.verify(ACTOR, v.id);
+    expect(lost.failureCode).toBe("swap_lost");
+    expect((await runState(t, v.id)).verified).toBe(false);
   });
 });
 

@@ -108,7 +108,7 @@ import {
   toItemView,
   type TakeoverItem,
 } from "./inplace-plan";
-import { DARK_FINAL_BUDGET_MS, DARK_READY_BUDGET_MS, DARK_VERIFY_BUDGET_MS, compareWhenReady, conclusive, isHealthy, sumChecks, type DarkProber, type DarkHostOutcome } from "./dark-readiness";
+import { DARK_FINAL_BUDGET_MS, DARK_MIN_LOOK_MS, DARK_READY_BUDGET_MS, DARK_VERIFY_BUDGET_MS, compareWhenReady, conclusive, isHealthy, sumChecks, type DarkProber, type DarkHostOutcome } from "./dark-readiness";
 import { validateHostMounts } from "../deploy/docker-options-safety";
 
 /** Would the app's own host-folder setting take this mount (absolute paths, no docker socket, no protected system path)? */
@@ -287,6 +287,8 @@ interface Rollback {
   darkStarted: boolean;
   exclusiveStopped: boolean;
   swapStarted: boolean;
+  /** A test of the domains has begun and not finished (it was interrupted, or is running): no earlier pass stands, and the switch is refused until a test completes. */
+  testOpen?: boolean;
 }
 
 type UndoResult = { ok: true; networksLeft: number } | { ok: false; step: string };
@@ -911,7 +913,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       // as unreadable and skip the app forever. A guided run puts the takeover back and plans again (runPrepare); this endpoint says so, before touching anything
       if (!viaRun && (await this.sourceRedeployed(row.serverId, items))) throw new ConflictException({ statusCode: 409, message: "takeover_source_redeployed", code: "takeover_source_redeployed" });
       const rb = this.rollbackOf(row);
-      await this.setStatus(row, "TESTING", null);
+      // The test begins by taking back what an earlier test passed, in ONE write with the marker that a test is open: if this one is interrupted (a
+      // refusal, an error, the hub restarting) no old pass is left standing for the switch, and a test that completes writes its verdicts and its
+      // failure code together
+      rb.testOpen = true;
+      for (const i of items) for (const d of i.domains) if (d.tempCheck === "ok") d.tempCheck = "pending";
+      await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { status: "TESTING", failureCode: null, items: items as unknown as Prisma.InputJsonValue, rollback: rb as unknown as Prisma.InputJsonValue } });
+      row.status = "TESTING";
 
       if (!rb.darkStarted) {
         // recorded before the effect: whatever happens next, the give-back knows what the proxy was
@@ -964,8 +972,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         await this.setPhase(row.id, null);
       }
       const active = items.filter((i) => i.state !== "skipped");
-      await this.saveItems(row.id, items);
-      await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { failureCode: failure } });
+      rb.testOpen = false;
+      await this.prisma.coolifyTakeover.update({ where: { id: row.id }, data: { items: items as unknown as Prisma.InputJsonValue, failureCode: failure, rollback: rb as unknown as Prisma.InputJsonValue } });
       await this.audit.log({ actor: userId, action: "coolify.takeover.test", target: row.id, meta: { apps: active.length, ready: active.filter((i) => i.state === "prepared").length, domains: domainsOf(items).length, failure } });
       return this.fresh(row.id);
     });
@@ -1936,7 +1944,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * still starting); one whose container exited, or that has not come up long after it was started, is `not_ready` and fails. Recomputed
    * on every call, so a retry after a fix starts from what the box shows now.
    */
-  private async settle(serverId: string, side: TakeoverItem[]): Promise<void> {
+  private async settle(serverId: string, side: TakeoverItem[], deadline: number): Promise<void> {
     const gated = side.filter(needsReadyGate);
     const waiting = gated.filter((i) => !i.readyAt);
     if (waiting.length === 0) return;
@@ -1945,8 +1953,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const dead = new Set<string>();
     let prev: MemberProbe[] | null = null;
     let fresh = false;
-    for (let n = 0; n < APP_READY_POLLS; n++) {
-      const probes = await this.run(serverId, buildAppReadyScript(order), parseAppReady);
+    const left = (): number => deadline - this.world.now().getTime();
+    // the one deadline of the test call covers this wait too: an app not up when it ends is left for the next call (its start time is kept), never held for
+    for (let n = 0; n < APP_READY_POLLS && left() >= DARK_MIN_LOOK_MS; n++) {
+      const probes = await this.run(serverId, buildAppReadyScript(order), parseAppReady, undefined, Math.min(HOST_T, left()));
       if (probes) {
         const cur: MemberProbe[] = probes.map((p) => ({ service: p.name, ...p }));
         const verdict = judgeReady(prev, cur, order);
@@ -1960,9 +1970,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         for (const d of verdict.dead) dead.add(d);
         if (waiting.every((i) => i.readyAt || dead.has(nameOf(i)))) break;
       }
-      await this.world.sleep(READY_POLL_MS);
+      await this.world.sleep(Math.min(READY_POLL_MS, Math.max(0, left())));
     }
-    if (fresh) await this.world.sleep(SETTLE_MS);
+    if (fresh) await this.world.sleep(Math.min(SETTLE_MS, Math.max(0, left())));
     const now = this.world.now().getTime();
     for (const i of waiting) {
       if (i.readyAt) continue;
@@ -2017,26 +2027,29 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     const inconclusive = (): TakeoverFailureCode => {
       for (const i of ready.filter((x) => !x.exclusive && !x.afterSwitch)) {
         for (const d of i.domains) {
-          if (d.tempCheck !== "ok") continue;
+          if (d.tempCheck === "failed" || d.check) continue;
           d.tempCheck = "pending";
           d.check = checkOf("no_answer", i.baseline[d.host], undefined);
         }
       }
       return "probe_unavailable";
     };
-    const baseline = await this.probe(serverId, "coolify", all, true, pathsOf(ready));
+    // ONE deadline for the whole call, from here: the first read of Coolify, the wait for the apps and the comparison all draw on it, because the
+    // takeover is busy (a give-back is refused) until this returns
+    const deadline = this.world.now().getTime() + DARK_READY_BUDGET_MS;
+    const baseline = await this.probe(serverId, "coolify", all, true, pathsOf(ready), DARK_READY_BUDGET_MS);
     if ("fail" in baseline) return inconclusive();
     // what Coolify answers now is the yardstick; a live site that errors or does not answer at this moment does not replace a healthy answer read before
     for (const i of ready) for (const d of i.domains) if (baseline.hosts[d.host] && (isHealthy(baseline.hosts[d.host]) || !isHealthy(i.baseline[d.host]))) i.baseline[d.host] = baseline.hosts[d.host];
     const side = ready.filter((i) => !i.exclusive && !i.afterSwitch);
-    await this.settle(serverId, side);
+    await this.settle(serverId, side, deadline);
     const judged = side.filter((i) => !needsReadyGate(i) || i.readyAt);
     const clock = this.world.now().toISOString();
     for (const i of judged) i.readyAt ??= clock; // a service was waited for already: its window starts now
     const known: Record<string, ProbeResult> = {};
     for (const i of judged) for (const d of i.domains) if (i.baseline[d.host]) known[d.host] = i.baseline[d.host];
     const todo = [...new Set(judged.flatMap((i) => i.domains.map((d) => d.host)))];
-    const result = await compareWhenReady(this.darkProber(serverId, "tugra-dark", pathsOf(ready)), todo, known, { budgetMs: DARK_READY_BUDGET_MS, requireBaseline: true });
+    const result = await compareWhenReady(this.darkProber(serverId, "tugra-dark", pathsOf(ready)), todo, known, { budgetMs: Math.max(0, deadline - this.world.now().getTime()), requireBaseline: true });
     if ("fail" in result) return inconclusive();
     const now = this.world.now().getTime();
     for (const i of judged) {
@@ -2534,7 +2547,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
 
   private async swapSteps(userId: string, row: Row, server: { id: string; name: string }): Promise<TakeoverView> {
     const items = this.itemsOf(row);
-    const gate = swapGate(items, (row.failureCode as string | null) ?? null);
+    const gate = swapGate(items, this.latestTest(row));
     if (!gate.ok) throw new ConflictException({ statusCode: 409, message: `takeover_${gate.code}`, code: `takeover_${gate.code}`, ...(gate.itemRef ? { itemRef: gate.itemRef } : {}), ...(gate.host ? { host: gate.host } : {}) });
     // The proxy that will be stopped is the one recorded at the plan. One recreated since (an update, a restart policy, the owner) has another id: the
     // stop and the give-back address the recorded one, so the switch would fail after the databases are stopped and could never start it again
@@ -2882,7 +2895,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     for (const i of active) i.state = "switched";
     await this.saveItems(row.id, items);
     await this.setStatus(row, "SWAPPED", null);
-    await this.checkFinal(server.id, items, booting, true);
+    await this.checkFinalOwned(userId, row, server.id, items, booting, true, false);
     await this.saveItems(row.id, items);
     await this.audit.log({ actor: userId, action: "coolify.takeover.swap", target: row.id, meta: { apps: active.length, switched: ex.length, domains: hosts.length, fallbacks: items.flatMap((i) => i.domains).filter((d) => d.cert === "fallback").length, ...(fallbackUnread > 0 ? { fallbackUnread } : {}), ...(row.runId ? { runId: row.runId } : {}) } });
     return this.fresh(row.id);
@@ -2957,6 +2970,29 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         d.finalCheck = conclusive(o, checks) ? "failed" : "pending";
       }
     }
+  }
+
+  /** Positive evidence that Tugra's proxy publishes :80/:443 and Coolify's does not run. A box that cannot be read is no evidence. */
+  private async holdsPorts(row: Row, serverId: string): Promise<boolean> {
+    const held = await swapHostState(this.host, serverId, this.planOf(row).proxy.containerId).catch(() => null);
+    return !!held && held.sourceRunning !== true && held.target === "running" && targetPublishesWeb(held);
+  }
+
+  /**
+   * {@link checkFinal}, credited only when Tugra's proxy is positively seen holding the ports before AND after the look: through `127.0.0.1` the
+   * probe reaches whichever proxy owns them, so an answer that came while Coolify's proxy held them (or while nothing could be read) is not Tugra's.
+   * `lost`: the ports are found taken (the takeover is SWAPPED with `swap_lost`); `unknown`: not proven either way. Neither credits anything: the
+   * domains stay `pending`.
+   */
+  private async checkFinalOwned(userId: string, row: Row, serverId: string, items: TakeoverItem[], booting: ReadonlySet<string>, waitReady: boolean, auto: boolean): Promise<"owned" | "lost" | "unknown"> {
+    const uncredited = async (): Promise<"lost" | "unknown"> => {
+      for (const i of items) for (const d of i.domains) if (i.state === "switched" && !booting.has(i.itemRef) && d.finalCheck !== "pending") d.finalCheck = "pending";
+      return (await this.portsLost(userId, row, serverId, auto)) ? "lost" : "unknown";
+    };
+    if (!(await this.holdsPorts(row, serverId))) return uncredited();
+    await this.checkFinal(serverId, items, booting, waitReady);
+    if (!(await this.holdsPorts(row, serverId))) return uncredited();
+    return "owned";
   }
 
   // ───────────────────────────── verify (re-check and new certificates) ─────────────────────────────
@@ -3067,10 +3103,9 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     // Who holds :80/:443 right now. The domain probes below go through whichever proxy answers, so they cannot tell Tugra's from Coolify's:
     // when Coolify's proxy runs again (or Tugra's lost the ports) nothing below is judged as if Tugra served it.
     if (await this.portsLost(userId, row, server.id, auto)) return this.fresh(row.id);
-    await this.checkFinal(server.id, items);
-    // the pauses of a retry give Coolify time to take the ports back: an answer that came from its proxy is not Tugra's, so nothing of this pass
-    // is kept (it was not saved) and no certificate work starts on it
-    if (await this.portsLost(userId, row, server.id, auto)) return this.fresh(row.id);
+    // an answer is credited only when Tugra's proxy is positively seen holding the ports before and after the look (the pauses of a retry give Coolify
+    // time to take them back, and a box that cannot be read proves nothing): otherwise nothing of this pass is kept (it is not saved) and no certificate work starts
+    if ((await this.checkFinalOwned(userId, row, server.id, items, new Set(), false, auto)) !== "owned") return this.fresh(row.id);
     await this.checkMembers(server.id, items);
     const late = await this.recognizeLate(server.id, items);
     const now = this.world.now();
@@ -3570,10 +3605,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       status: row.status as TakeoverStatus,
       failureCode: (row.failureCode as TakeoverFailureCode | null) ?? null,
       items: items.map(toItemView),
-      gate: swapGate(items, row.failureCode ?? null),
+      gate: swapGate(items, this.latestTest(row)),
       pending: active.filter((i) => i.state === "planned").length,
       certWorkLeft: certWorkLeft(items),
-      verified: isVerified(items),
+      // a takeover whose ports were found lost is not verified, whatever its domains passed before
+      verified: isVerified(items) && row.failureCode !== "swap_lost",
       proxy: this.planOf(row).proxy,
       bindBefore: this.rollbackOf(row).bindBefore,
       coolifySide: this.sideView(row),
@@ -3639,7 +3675,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
         const left = deadline - this.world.now().getTime();
         if (left < 1_000) return { fail: "unreadable" };
         fetchSecs = Math.max(1, Math.min(10, Math.floor(left / 1_000 / ((hosts.length - n) * fetches))));
-        timeout = Math.min(timeout, left + 2_000);
+        timeout = Math.min(timeout, left);
       }
       let parsed: ReturnType<typeof parseInPlaceProbe> = null;
       try {
@@ -3752,6 +3788,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   private planOf(row: Row): PlanDoc {
     return row.plan as unknown as PlanDoc;
   }
+  /** What the latest test left: `test_open` while one is running or was interrupted, else the failure code it ended with. */
+  private latestTest(row: Row): string | null {
+    return this.rollbackOf(row).testOpen ? "test_open" : ((row.failureCode as string | null) ?? null);
+  }
+
   private rollbackOf(row: Row): Rollback {
     return { ...emptyRollback(), ...((row.rollback ?? {}) as Partial<Rollback>) };
   }

@@ -28,6 +28,7 @@ export const INPLACE_RUN_CODES = [
   "deploy-dark.inplace-refused",
   "deploy-dark.inplace-probe-unavailable",
   "deploy-dark.inplace-test-failed",
+  "deploy-dark.inplace-route-ambiguous",
   "deploy-dark.inplace-no-apps",
   "deploy-dark.inplace-db-login",
   "deploy-dark.inplace-db-spec",
@@ -461,16 +462,21 @@ export function planDrift(reviewedHosts: readonly string[], fresh: RunTakeoverSt
 /** The refs of the apps a takeover takes over (what a reviewed plan is remembered by). */
 export const activeRefs = (state: Pick<RunTakeoverState, "items">): string[] => state.items.filter((i) => !i.skipped).map((i) => i.itemRef).sort();
 
-/** Hosts that fail their check through the proxy that now owns the box, and the domains that still wait for a new certificate. */
-export function afterSwapFindings(state: RunTakeoverState): { checkFailed: string[]; noCert: string[] } {
+/**
+ * Hosts that fail their check through the proxy that now owns the box (`checkFailed`), hosts that have not passed it (`unverified`: failed or
+ * still pending, which is what the freeze and the host deadline go by), and the domains that still wait for a new certificate.
+ */
+export function afterSwapFindings(state: RunTakeoverState): { checkFailed: string[]; unverified: string[]; noCert: string[] } {
   const checkFailed: string[] = [];
+  const unverified: string[] = [];
   const noCert: string[] = [];
   for (const i of state.items) {
     if (i.skipped) continue;
     for (const d of i.domains) {
+      if (d.finalCheck !== "ok") unverified.push(d.host);
       if (d.finalCheck === "failed") checkFailed.push(d.host);
       if (!certDone(d.cert)) noCert.push(d.host);
     }
   }
-  return { checkFailed, noCert };
+  return { checkFailed, unverified, noCert };
 }

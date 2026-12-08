@@ -162,6 +162,7 @@
     "takeover_host_unreadable": "The server could not be read. Try again.",
     "takeover_rebuild_needs_side_by_side": "An app that shares data with Coolify's copy cannot be rebuilt next to it.",
     "takeover_not_tested": "Test it first.",
+    "takeover_route_ambiguous": "A domain is served at more than one path, and each path cannot be tested yet.",
     "takeover_test_failed": "A domain failed its test. Fix it and test again.",
     "takeover_item_not_ready": "An app is not ready yet. Test again.",
     "takeover_no_items": "Nothing is left to take over.",

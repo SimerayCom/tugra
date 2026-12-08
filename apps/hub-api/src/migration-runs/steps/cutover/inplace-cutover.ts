@@ -300,14 +300,18 @@ export class InPlaceCutover {
     // the verify put the swap back by itself (a domain, certificate or database check failed): Coolify serves and runs its jobs again
     if (st.status === "GIVEN_BACK" || st.status === "FAILED") await this.reholdSettings(ctx);
     const found = afterSwapFindings(st);
-    if (found.checkFailed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
+    // the ports were found lost: nothing below completes the step, whatever the domains passed before (Coolify's proxy may be serving them)
+    if (st.failureCode === "swap_lost") throw new StepFailure(CUTOVER_FAILURE.swap_lost, dbFailureParams(st), true);
+    // the freeze ends only when every active host has passed its check through Tugra's own proxy: one still pending is not served yet
+    const notPassed = st.status === "SWAPPED" || st.status === "VERIFIED" ? found.unverified : found.checkFailed;
+    if (notPassed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
     if (st.verified) {
       await this.releaseSettings(ctx);
       await this.releaseAutoDeploy(ctx);
       return { outcome: "done" };
     }
 
-    if (found.checkFailed.length > 0 && age > INPLACE_VERIFY_DEADLINE_MS) throw new StepFailure("cutover.inplace-host-not-verified", { hosts: found.checkFailed.slice(0, 20), minutes: Math.round(INPLACE_VERIFY_DEADLINE_MS / 60_000) }, true);
+    if (notPassed.length > 0 && age > INPLACE_VERIFY_DEADLINE_MS) throw new StepFailure("cutover.inplace-host-not-verified", { hosts: [...new Set(notPassed)].slice(0, 20), minutes: Math.round(INPLACE_VERIFY_DEADLINE_MS / 60_000) }, true);
     if (st.failureCode && st.failureCode !== "fallback_overdue") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
     // attempts used up (or the deadline passed): Coolify's certificate stays on those domains and the owner decides; never a quiet stop
     if ((!st.certWorkLeft && found.noCert.length > 0) || age > INPLACE_CERT_DEADLINE_MS) throw new StepFailure("cutover.inplace-certs-pending", { domains: found.noCert.slice(0, 20) }, true);

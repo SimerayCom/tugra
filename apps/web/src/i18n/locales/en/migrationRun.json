@@ -1622,6 +1622,7 @@
     "deploy-dark_inplace-server-busy": "Another takeover or guided run holds this server. Wait for it to finish, then try again.",
     "deploy-dark_inplace-refused": "The takeover could not start on this server ({reason}).",
     "deploy-dark_inplace-probe-unavailable": "The server could not run the checks (curl is missing or Tugra's proxy is not up). Fix that and try again.",
+    "deploy-dark_inplace-route-ambiguous": "{host} is served at more than one path. Tugra cannot test each path yet, so this server is not taken over in place. Give each path its own domain, or move the apps another way.",
     "deploy-dark_inplace-test-failed": "{host} does not answer through Tugra the way it answers through Coolify. Fix the app, then try again.",
     "deploy-dark_inplace-no-apps": "No app of this server can be taken over in place.",
     "deploy-dark_inplace-reuse-ready": "{server} was imported before, so this run found nothing new to take over. Use the button below to take that earlier import over. Nothing was changed on the server.",

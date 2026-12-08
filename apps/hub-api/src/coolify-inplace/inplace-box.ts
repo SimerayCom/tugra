@@ -274,8 +274,8 @@ export class Box implements InPlaceWorld {
   tugraPage = new Map<string, string>();
   /** a page Coolify serves instead of the usual one (the live site changed meanwhile), by host */
   coolifyPage = new Map<string, string>();
-  /** per host: for each next probe of Coolify's proxy, true = it answers 502 (an outage of the live site), false = as usual; consumed one per probe */
-  coolifyOutage = new Map<string, boolean[]>();
+  /** per host: for each next probe of Coolify's proxy, true = it answers 502 (an outage of the live site), "second" = the first fetch is fine and the second fails (502), false = as usual; consumed one per probe */
+  coolifyOutage = new Map<string, Array<boolean | "second">>();
   /** hosts that answer different content through the proxy that owns the ports for the next N probes (a page that is still rendering), then the real one */
   differsFinal = new Map<string, number>();
   /** hosts that answer a redirect through Tugra */
@@ -1142,14 +1142,16 @@ export class Box implements InPlaceWorld {
       }
       let b = twice ? this.answer(h, who, 2) : a;
       const outage = !dark && who === "coolify" ? this.coolifyOutage.get(h) : undefined;
-      if (outage?.length && outage.shift()) {
+      const hit = outage?.length ? outage.shift() : false;
+      if (hit === "second") b = { status: 502, hash: sha("bad gateway") };
+      else if (hit) {
         a = { status: 502, hash: sha("bad gateway") };
         b = a;
       }
       const redirect = dark ? this.redirects.get(h) : undefined;
       const status = redirect ? 301 : a.status;
       const size = status === 502 ? 11 : redirect ? 0 : 1000 + h.length;
-      return `TUGRA_IP_PROBE|${h}|${status}|${a.hash}|${b.hash}|${size}|${redirect ?? ""}`;
+      return `TUGRA_IP_PROBE|${h}|${status}|${a.hash}|${b.hash}|${size}|${redirect ?? ""}|${redirect ? 301 : b.status}`;
     });
     this.events.push(`probe:${dark ? "dark" : who === "tugra" ? "local" : "coolify"}`);
     return [...out, "TUGRA_IP_PROBE_END"].join("\n");

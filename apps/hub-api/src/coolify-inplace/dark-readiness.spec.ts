@@ -8,11 +8,13 @@ import {
   DARK_VERIFY_BUDGET_MS,
   compareWhenReady,
   conclusive,
+  isHealthy,
   isReady,
   sumChecks,
   type DarkProber,
   type ProbeBatch,
 } from "./dark-readiness";
+import { judgeProbe, pairOk } from "./inplace-plan";
 import type { ProbeResult } from "./inplace-scripts";
 
 const HOST = "app.example.com";
@@ -262,5 +264,88 @@ describe("isReady", () => {
     expect(isReady(LIVE, NO_ANSWER)).toBe(false);
     expect(isReady(LIVE, undefined)).toBe(false);
     expect(isReady(page("down", 500), page("down", 500))).toBe(true);
+  });
+});
+
+/** The live site fetched twice: the first fetch is fine (page A), the second one failed or was an error page. */
+const MIXED: ProbeResult = { status: 200, status2: 502, hash: "live", hash2: "bad gateway", size: 1000 };
+const MIXED_TIMEOUT: ProbeResult = { status: 200, status2: null, hash: "live", hash2: null, size: 1000 };
+
+describe("a pair of two different fetches is not a reading of the page", () => {
+  it("is not a healthy yardstick, and the unequal bodies it holds do not show that the page varies", () => {
+    expect(pairOk(MIXED)).toBe(false);
+    expect(pairOk({ ...LIVE, status2: 200 })).toBe(true);
+    expect(pairOk(LIVE)).toBe(true); // a read of an older hub carries no second status
+    expect(isHealthy(MIXED)).toBe(false);
+    expect(isHealthy(MIXED_TIMEOUT)).toBe(false);
+    // judged as if the page varied, Tugra's different page B would pass as `status_only`; it is no verdict at all
+    expect(judgeProbe(MIXED, page("page B"))).toEqual({ ok: false, reason: "no_answer" });
+  });
+
+  it("a re-read of one good and one failed fetch does not replace a stable yardstick: the copy's other page still differs", async () => {
+    const f = fake([page("page B")], { baseline: [MIXED, MIXED_TIMEOUT] });
+    const r = await compareWhenReady(f.prober, [HOST], { [HOST]: LIVE });
+    expect(r).toEqual({ hosts: { [HOST]: expect.objectContaining({ state: "differs", reason: "content_differs", baseline: LIVE }) } });
+  });
+
+  it("a yardstick that was read as such a pair at the start is read again; with a good pair the copy is compared, with none it stays pending (never `same`)", async () => {
+    const good = fake([SAME], { baseline: [LIVE] });
+    expect(await compareWhenReady(good.prober, [HOST], { [HOST]: MIXED })).toMatchObject({ hosts: { [HOST]: { state: "same", baseline: LIVE } } });
+    const none = fake([SAME], { baseline: [MIXED] });
+    const r = await compareWhenReady(none.prober, [HOST], { [HOST]: MIXED });
+    expect(r).toMatchObject({ hosts: { [HOST]: { state: "pending", reason: "no_answer", checks: { comparisons: 0 } } } });
+  });
+});
+
+describe("a row that did not come is no evidence", () => {
+  it("two looks without the host's row, then one real mismatch: one comparison, one mismatch, never `differs`", async () => {
+    const f = fake([{}, {}, OFF, SAME]);
+    const r = await compareWhenReady(f.prober, [HOST], { [HOST]: LIVE }, { waitReady: false });
+    expect(r).toMatchObject({ hosts: { [HOST]: { state: "same", checks: { readyPolls: 0, comparisons: 2 } } } });
+    const g = fake([{}, {}, OFF], { probeMs: 0 });
+    const d = await compareWhenReady(g.prober, [HOST], { [HOST]: LIVE }, { waitReady: false, budgetMs: 12_000 });
+    const o = (d as { hosts: Record<string, { state: string; checks: { comparisons: number } }> }).hosts[HOST];
+    expect(o.state).not.toBe("differs");
+    expect(o.checks.comparisons).toBeLessThanOrEqual(1);
+  });
+
+  it("a copy that is waited for and whose row never comes is not 'not ready' on that evidence: nothing was seen", async () => {
+    const r = await compareWhenReady(fake([{}]).prober, [HOST], { [HOST]: LIVE });
+    expect(r).toMatchObject({ hosts: { [HOST]: { state: "pending", reason: "no_answer", checks: { readyPolls: 0, comparisons: 0 } } } });
+  });
+});
+
+describe("a probe that runs past its limit", () => {
+  /** A prober like production's: the look may take longer than it was given (a command that is slow to stop), and the clock shows it. */
+  function overrunning(answer: ProbeResult, takesMs: number) {
+    let t = 0;
+    const prober: DarkProber = {
+      now: () => t,
+      async candidate(hosts): Promise<ProbeBatch> {
+        t += takesMs;
+        return { hosts: Object.fromEntries(hosts.map((h) => [h, answer])) };
+      },
+      async baseline(hosts): Promise<ProbeBatch> {
+        t += takesMs;
+        return { hosts: Object.fromEntries(hosts.map((h) => [h, LIVE])) };
+      },
+      async sleep(ms) {
+        t += ms;
+      },
+    };
+    return { prober, elapsed: () => t };
+  }
+
+  it("a verdict that arrives after the deadline is not taken: the copy is not called the same", async () => {
+    const f = overrunning(SAME, 200_000);
+    const r = await compareWhenReady(f.prober, [HOST], { [HOST]: LIVE });
+    expect(r).toMatchObject({ hosts: { [HOST]: { state: "pending" } } });
+    expect(f.elapsed()).toBe(200_000); // one overrun and the call ends: no second look is started
+  });
+
+  it("an overrun does not turn a mismatch into a difference either", async () => {
+    const f = overrunning(OFF, 100_000);
+    const r = await compareWhenReady(f.prober, [HOST], { [HOST]: LIVE });
+    expect(r).toMatchObject({ hosts: { [HOST]: { state: expect.stringMatching(/pending|not_ready/) } } });
   });
 });

@@ -255,7 +255,7 @@ printf '%s %s %s' "\${CODE:-200}" "\${SIZE:-10}" "\${LOC:-}"
     const want = createHash("sha256").update("same page\n").digest("hex");
     expect(parseInPlaceProbe(r.stdout, ["a.example.com", "b.example.com"])).toEqual({
       kind: "ok",
-      hosts: { "a.example.com": { status: 200, hash: want, hash2: want, size: 10, location: null }, "b.example.com": { status: 200, hash: want, hash2: want, size: 10, location: null } },
+      hosts: { "a.example.com": { status: 200, status2: 200, hash: want, hash2: want, size: 10, location: null }, "b.example.com": { status: 200, status2: 200, hash: want, hash2: want, size: 10, location: null } },
     });
     expect(r.stdout).not.toContain("same page");
     const log = readFileSync(join(dir, "log"), "utf8");
@@ -281,7 +281,15 @@ printf '%s %s %s' "\${CODE:-200}" "\${SIZE:-10}" "\${LOC:-}"
   it("a failing curl is status 000, not a pass", () => {
     writeBin("curl", "exit 7");
     const r = run(buildInPlaceProbeScript({ via: "local", hosts: ["a.example.com"], path: "/" }), { FAKE_LOG: join(dir, "log"), FAKE_DIR: dir });
-    expect(parseInPlaceProbe(r.stdout, ["a.example.com"])).toEqual({ kind: "ok", hosts: { "a.example.com": { status: null, hash: expect.any(String), hash2: expect.any(String), size: 0, location: null } } });
+    expect(parseInPlaceProbe(r.stdout, ["a.example.com"])).toEqual({ kind: "ok", hosts: { "a.example.com": { status: null, status2: null, hash: expect.any(String), hash2: expect.any(String), size: 0, location: null } } });
+  });
+  it("carries the status of the second fetch, so a pair of one good fetch and one failed fetch is told from a pair of two good ones", () => {
+    const H = "a".repeat(64);
+    const G = "b".repeat(64);
+    const out = [`TUGRA_IP_PROBE|a.example.com|200|${H}|${G}|10||502`, `TUGRA_IP_PROBE|b.example.com|200|${H}|${H}|10||200`, "TUGRA_IP_PROBE_END"].join("\n");
+    expect(parseInPlaceProbe(out, ["a.example.com", "b.example.com"])).toMatchObject({ hosts: { "a.example.com": { status: 200, status2: 502 }, "b.example.com": { status: 200, status2: 200 } } });
+    // a row of an older hub has no second status: nothing to disagree
+    expect((parseInPlaceProbe(`TUGRA_IP_PROBE|a.example.com|200|${H}|${H}|10|\nTUGRA_IP_PROBE_END`, ["a.example.com"]) as { hosts: Record<string, object> }).hosts["a.example.com"]).not.toHaveProperty("status2");
   });
   it("reports the size and where a redirect goes, without its query string or fragment", () => {
     writeBin("curl", fakeCurl);
