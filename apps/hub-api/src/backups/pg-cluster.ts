@@ -59,6 +59,16 @@ function enumerateDbsLines(db: DbSpec): string[] {
   ];
 }
 
+/**
+ * A shell command that exits 0 while the target cluster has a backend ACTIVELY running a statement for some client (a restore building indexes shows
+ * as one), read from `pg_stat_activity` with the query's own backend left out. The stall watcher uses it as one of two signs that a restore is alive
+ * after its last byte (the other is the restore's own client process).
+ */
+export function pgRestoreAliveCommand(db: DbSpec): string {
+  const q = `select 1 from pg_stat_activity where state = 'active' and backend_type = 'client backend' and pid <> pg_backend_pid() limit 1`;
+  return `${inCtr(db, `psql -X -At -U ${shq(db.credentials.username)} -d ${shq(db.credentials.database)} -c ${shq(q)}`)} 2>/dev/null | grep -q 1`;
+}
+
 /** The plain user databases of the cluster other than the one the record names (templates left out). */
 function otherDbsQuery(db: DbSpec): string {
   const q = `select datname from pg_database where not datistemplate and datname <> ${sqlLit(db.credentials.database)} order by 1`;
