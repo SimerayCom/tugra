@@ -788,6 +788,11 @@ export interface CommandStatusMsg {
   sig?: string;
 }
 
+/** The `command_state` an agent answers when its reply queue is saturated and it cannot look the command up right now.
+ *  It says NOTHING about the command (which may be running): treat it as retryable — keep the live result listener, ask
+ *  again with backoff — and never as `unknown`/failed. Agents that predate it never send it. */
+export const COMMAND_STATE_BUSY = "busy" as const;
+
 /** Agent -> Hub: reply to command_status. `running` = still executing on this agent (its command_result will
  *  follow on this connection); `done` = finished, exitCode/output carry the journaled result; `interrupted` = the
  *  agent process itself restarted while the command ran, so the outcome is unknown; `unknown` = no journal
@@ -795,7 +800,7 @@ export interface CommandStatusMsg {
 export interface CommandStateMsg {
   type: "command_state";
   reqId: string;
-  state: "running" | "done" | "interrupted" | "unknown";
+  state: "running" | "done" | "interrupted" | "unknown" | typeof COMMAND_STATE_BUSY;
   exitCode?: number;
   /** Journaled combined output (head + tail of the stream; the end is kept so trailing markers survive). */
   output?: string;

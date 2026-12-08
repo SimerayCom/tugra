@@ -8,6 +8,7 @@ import {
 } from "@nestjs/common";
 import { HttpAdapterHost } from "@nestjs/core";
 import { randomUUID } from "node:crypto";
+import { COMMAND_STATE_BUSY } from "@tugra/shared";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
   AgentCapability,
@@ -116,6 +117,14 @@ interface StatePending {
   timer: NodeJS.Timeout;
 }
 
+/** How many `command_status` lookups may be outstanding per agent. The agent answers each from a bounded reply queue; a
+ *  window keeps a burst of recoveries from saturating it (it would then answer `busy`). The rest wait their turn. */
+export const MAX_STATE_QUERIES_IN_FLIGHT = 32;
+
+/** Backoff between status lookups after the agent answered `busy` (it could not look right now — the command is untouched).
+ *  The last step repeats until the adoption deadline. */
+const BUSY_RETRY_BACKOFF_MS = [250, 500, 1_000, 2_000, 4_000, 5_000];
+
 /** Extra hub-side slack over the agent's own timeout for a durable command, so the agent's timeout result (a
  *  real exit code + output) arrives before the hub gives up on its own. */
 export const DURABLE_TIMEOUT_SLACK_MS = 15_000;
@@ -201,6 +210,8 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly fs2Reserved = new Map<string, number>(); // serverId → slots held ahead of a send (see reserveFs2)
   private readonly coolifySecretsPending = new Map<string, CoolifySecretsPending>(); // reqId → sealed-secrets collector
   private readonly statePending = new Map<string, StatePending>(); // reqId → command_status resolver
+  private readonly stateInflight = new Map<string, number>(); // serverId → command_status lookups awaiting an answer (≤ MAX_STATE_QUERIES_IN_FLIGHT)
+  private readonly stateQueue = new Map<string, Array<() => void>>(); // serverId → lookups waiting for a free slot (FIFO)
   private readonly chunkListeners = new Map<string, (chunk: string) => void>(); // reqId → live log sink
   private readonly logListeners = new Map<string, LogListener>(); // streamId → live container-log sink
   private readonly logStreamsByServer = new Map<string, Set<string>>(); // serverId → streamIds (disconnect teardown)
@@ -536,6 +547,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
           if (!p || p.serverId !== st.serverId) return;
           clearTimeout(p.timer);
           this.statePending.delete(msg.reqId);
+          this.releaseStateSlot(st.serverId);
           p.resolve(msg);
           return;
         }
@@ -668,14 +680,57 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     const socket = this.sockets.get(serverId);
     if (!socket || socket.readyState !== WebSocket.OPEN) throw new AgentOfflineException();
     return new Promise<CommandStateMsg | null>((resolve) => {
-      const timer = setTimeout(() => {
-        this.statePending.delete(reqId);
-        resolve(null);
-      }, timeoutMs);
-      timer.unref?.();
-      this.statePending.set(reqId, { serverId, resolve, timer });
-      this.send(socket, this.signOutbound({ type: "command_status", reqId }));
+      // At most MAX_STATE_QUERIES_IN_FLIGHT outstanding per agent; the timeout starts when the lookup is actually sent.
+      this.takeStateSlot(serverId, () => {
+        const sock = this.sockets.get(serverId);
+        if (!sock || sock.readyState !== WebSocket.OPEN) {
+          this.releaseStateSlot(serverId);
+          resolve(null); // the connection went away while this lookup waited its turn; the caller's own pending carries the drop
+          return;
+        }
+        const prev = this.statePending.get(reqId);
+        if (prev) {
+          clearTimeout(prev.timer);
+          this.releaseStateSlot(prev.serverId);
+          prev.resolve(null);
+        }
+        const timer = setTimeout(() => {
+          if (this.statePending.get(reqId)?.timer === timer) {
+            this.statePending.delete(reqId);
+            this.releaseStateSlot(serverId);
+          }
+          resolve(null);
+        }, timeoutMs);
+        timer.unref?.();
+        this.statePending.set(reqId, { serverId, resolve, timer });
+        this.send(sock, this.signOutbound({ type: "command_status", reqId }));
+      });
     });
+  }
+
+  private takeStateSlot(serverId: string, start: () => void): void {
+    const n = this.stateInflight.get(serverId) ?? 0;
+    if (n < MAX_STATE_QUERIES_IN_FLIGHT) {
+      this.stateInflight.set(serverId, n + 1);
+      start();
+      return;
+    }
+    const q = this.stateQueue.get(serverId) ?? [];
+    q.push(start); // the slot is handed to it by releaseStateSlot (the count stays)
+    this.stateQueue.set(serverId, q);
+  }
+
+  private releaseStateSlot(serverId: string): void {
+    const q = this.stateQueue.get(serverId);
+    const next = q?.shift();
+    if (q && q.length === 0) this.stateQueue.delete(serverId);
+    if (next) {
+      next();
+      return;
+    }
+    const n = (this.stateInflight.get(serverId) ?? 1) - 1;
+    if (n <= 0) this.stateInflight.delete(serverId);
+    else this.stateInflight.set(serverId, n);
   }
 
   /**
@@ -713,45 +768,69 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
     // Race the status query against the live outcome: a command_result (or a drop / the deadline) that lands
     // while we ask must win immediately rather than wait out the query timer.
     type Step = { t: "state"; s: CommandStateMsg | null } | { t: "out"; o: AdoptedCommand } | { t: "err"; e: unknown };
-    const step: Step = await Promise.race([
-      this.queryCommand(serverId, reqId).then(
-        (s): Step => ({ t: "state", s }),
-        (e): Step => ({ t: "err", e }),
-      ),
+    const asOutcome = (): Promise<Step> =>
       outcome.then(
         (o): Step => ({ t: "out", o }),
         (e): Step => ({ t: "err", e }),
-      ),
-    ]);
-    if (step.t === "out") {
-      this.dropStatePending(reqId);
-      return step.o;
-    }
-    if (step.t === "err") {
-      this.dropPending(reqId);
-      this.dropStatePending(reqId);
-      throw step.e;
-    }
-    const state = step.s;
-    if (!this.pending.has(reqId)) return outcome; // the live result already landed while we asked
-    if (!state) {
-      this.dropPending(reqId);
-      return { kind: "no_reply" };
-    }
-    switch (state.state) {
-      case "done":
+      );
+    for (let attempt = 0; ; attempt++) {
+      const step: Step = await Promise.race([
+        this.queryCommand(serverId, reqId).then(
+          (s): Step => ({ t: "state", s }),
+          (e): Step => ({ t: "err", e }),
+        ),
+        asOutcome(),
+      ]);
+      if (step.t === "out") {
+        this.dropStatePending(reqId);
+        return step.o;
+      }
+      if (step.t === "err") {
         this.dropPending(reqId);
-        return { kind: "result", exitCode: state.exitCode ?? -1, output: state.output ?? "", killed: state.killed === true };
-      case "running":
-        // Seed the live stream with what ran so far, then wait for command_result (or the deadline / a drop).
-        if (state.output) onChunk(state.output);
-        return outcome;
-      case "interrupted":
+        this.dropStatePending(reqId);
+        throw step.e;
+      }
+      const state = step.s;
+      if (!this.pending.has(reqId)) return outcome; // the live result already landed while we asked
+      if (!state) {
         this.dropPending(reqId);
-        return { kind: "interrupted", output: state.output ?? "" };
-      default:
-        this.dropPending(reqId);
-        return { kind: "unknown" };
+        return { kind: "no_reply" };
+      }
+      switch (state.state) {
+        case "done":
+          this.dropPending(reqId);
+          return { kind: "result", exitCode: state.exitCode ?? -1, output: state.output ?? "", killed: state.killed === true };
+        case "running":
+          // Seed the live stream with what ran so far, then wait for command_result (or the deadline / a drop).
+          if (state.output) onChunk(state.output);
+          return outcome;
+        case "interrupted":
+          this.dropPending(reqId);
+          return { kind: "interrupted", output: state.output ?? "" };
+        case COMMAND_STATE_BUSY: {
+          // The agent could not look the command up right now (its reply queue is saturated). That says NOTHING about the
+          // command: keep the live result listener registered and ask again after a backoff — until the live result
+          // arrives, the lookup answers, or the adoption deadline (the pending timer) ends it as a no-reply. Never "unknown".
+          const wait = BUSY_RETRY_BACKOFF_MS[Math.min(attempt, BUSY_RETRY_BACKOFF_MS.length - 1)];
+          let nap: NodeJS.Timeout | undefined;
+          const napped = new Promise<Step | null>((res) => {
+            nap = setTimeout(() => res(null), wait);
+            nap.unref?.();
+          });
+          const next = await Promise.race([napped, asOutcome()]);
+          clearTimeout(nap);
+          if (next === null) continue; // time to ask again
+          if (next.t === "out") return next.o;
+          if (next.t === "err") {
+            this.dropPending(reqId);
+            throw next.e;
+          }
+          continue;
+        }
+        default:
+          this.dropPending(reqId);
+          return { kind: "unknown" };
+      }
     }
   }
 
@@ -771,8 +850,11 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
 
   private dropStatePending(reqId: string): void {
     const p = this.statePending.get(reqId);
-    if (p) clearTimeout(p.timer);
-    this.statePending.delete(reqId);
+    if (p) {
+      clearTimeout(p.timer);
+      this.statePending.delete(reqId);
+      this.releaseStateSlot(p.serverId);
+    }
   }
 
   private dropPending(reqId: string): void {
@@ -1288,6 +1370,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
       if (p.serverId !== serverId) continue;
       clearTimeout(p.timer);
       this.statePending.delete(reqId);
+      this.releaseStateSlot(serverId);
       p.resolve(null); // no answer from a connection that is gone; adoptCommand's own pending reject carries the drop
     }
   }
