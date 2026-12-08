@@ -58,6 +58,13 @@ type Manager struct {
 	mu   sync.Mutex
 	path string
 	st   State
+	// seq numbers the published snapshots; saveMu serializes writes of the state file (never held together with mu) and
+	// savedSeq is the newest snapshot already on disk, so a late write of an older one is skipped.
+	seq      uint64
+	saveMu   sync.Mutex
+	savedSeq uint64
+	// writeFile writes the state file (nil: os.WriteFile). A seam for tests.
+	writeFile func(name string, b []byte, perm os.FileMode) error
 }
 
 // Open loads the persisted list and reconciles it with the bootstrap endpoint of this run. A path of "" keeps the
@@ -142,8 +149,11 @@ func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 	m.st.Rev = rev
 	m.st.List = clean
 	after := orderOf(m.st)
-	err = m.saveLocked()
+	b, seq := m.snapshotLocked()
 	m.mu.Unlock()
+	// The new list is already visible to readers (Order, Primary, ...); the disk write happens outside the lock, so a stalled
+	// filesystem can delay the save but never a redial.
+	err = m.persist(b, seq)
 	return !equal(before, after), err
 }
 
@@ -203,26 +213,45 @@ func (m *Manager) validate(list []Endpoint) ([]Endpoint, error) {
 
 func (m *Manager) save() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.saveLocked()
+	b, seq := m.snapshotLocked()
+	m.mu.Unlock()
+	return m.persist(b, seq)
 }
 
-func (m *Manager) saveLocked() error {
+// snapshotLocked serializes the current state and numbers it. Callers hold mu.
+func (m *Manager) snapshotLocked() ([]byte, uint64) {
+	b, _ := json.Marshal(m.st) // State holds only strings, numbers and bools: it cannot fail
+	m.seq++
+	return b, m.seq
+}
+
+// persist writes one snapshot. It never takes mu; writes are serialized by saveMu, and a snapshot older than the one already
+// on disk is dropped, so completion order cannot roll the file back.
+func (m *Manager) persist(b []byte, seq uint64) error {
 	if m.path == "" {
+		return nil
+	}
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	if seq < m.savedSeq {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(m.path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(m.st)
-	if err != nil {
-		return err
-	}
 	tmp := m.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	wf := m.writeFile
+	if wf == nil {
+		wf = os.WriteFile
+	}
+	if err := wf(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, m.path)
+	if err := os.Rename(tmp, m.path); err != nil {
+		return err
+	}
+	m.savedSeq = seq
+	return nil
 }
 
 // IsPlain reports whether the URL is a plaintext ws:// (or http://) endpoint.
