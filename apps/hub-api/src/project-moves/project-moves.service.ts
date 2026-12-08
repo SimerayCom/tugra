@@ -350,20 +350,24 @@ export class ProjectMovesService {
 
   /**
    * Hourly: tell the team, once, that a completed move's safety copy is removed within 48 h (`move_archive_expiring`). The copy is only
-   * ever removed AFTER `archiveUntil` (purgeDue); the reminder stamps the app moves the project move started, so their own 24 h reminder
-   * does not repeat it. Returns the ids it announced.
+   * ever removed AFTER `archiveUntil` (purgeDue). The project move owns the policy of its app moves' archives: they never announce or
+   * purge on their own. Returns the ids it announced.
    */
   async remindDue(now = new Date()): Promise<string[]> {
     if (!this.notifications) return [];
-    const soon = await this.prisma.projectMove.findMany({ where: { phase: "COMPLETED", archiveUntil: { gt: now, lte: new Date(now.getTime() + REMIND_BEFORE_MS) } }, take: 50 });
+    // eligibility is decided IN THE DATABASE (so a page of rows is never crowded out by ones that cannot be announced)...
+    const soon = await this.prisma.projectMove.findMany({
+      where: { phase: "COMPLETED", reminderAt: null, archiveUntil: { gt: now, lte: new Date(now.getTime() + REMIND_BEFORE_MS) } },
+      orderBy: { archiveUntil: "asc" },
+      take: 50,
+    });
     const done: string[] = [];
     for (const row of soon) {
-      const plan = parsePlan(row.plan);
-      if (plan.safetyPurged || plan.safetyRemindedAt || !row.archiveUntil) continue;
-      plan.safetyRemindedAt = now.toISOString();
-      await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
-      const childIds = Object.values(plan.apps).map((a) => a.moveId).filter((x): x is string => !!x);
-      if (childIds.length) await this.prisma.appMove.updateMany({ where: { id: { in: childIds }, archiveReminderAt: null }, data: { archiveReminderAt: now } });
+      // ...and the announcement is CLAIMED atomically on its own column: of two sweeps over the same row, one wins and sends. The plan is
+      // never rewritten here, so nothing can restore an older plan over a purge's `safetyPurged`.
+      const won = await this.prisma.projectMove.updateMany({ where: { id: row.id, phase: "COMPLETED", reminderAt: null }, data: { reminderAt: now } });
+      if (won.count !== 1 || !row.archiveUntil) continue;
+      if (parsePlan(row.plan).safetyPurged) continue; // already removed: nothing to announce (the claim keeps it out of every later page)
       const project = await this.prisma.project.findUnique({ where: { id: row.projectId }, select: { name: true } });
       await this.notifications
         .fireForEvent(row.teamId, "move_archive_expiring", { kind: "project", projectId: row.projectId, name: project?.name ?? row.projectId, archiveUntil: row.archiveUntil.toISOString(), hours: Math.max(1, Math.round((row.archiveUntil.getTime() - now.getTime()) / 3600_000)) })

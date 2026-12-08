@@ -5,11 +5,11 @@ const NOW = new Date("2026-12-10T10:00:00.000Z");
 type Row = Record<string, unknown>;
 const mv = (id: string, hoursLeft: number, over: Row = {}): Row => ({
   id, appId: `app-${id}`, appName: `blog-${id}`, teamId: "t1", phase: "COMPLETED", sourceServerId: "s1", targetServerId: "s2",
-  volumes: [{ name: "data", dockerName: "tugra_appv_x_data", state: "APPLIED" }], archiveUntil: new Date(NOW.getTime() + hoursLeft * H), sourcePurgedAt: null, archiveReminderAt: null, ...over,
+  volumes: [{ name: "data", dockerName: "tugra_appv_x_data", state: "APPLIED" }], parentId: null, archiveUntil: new Date(NOW.getTime() + hoursLeft * H), sourcePurgedAt: null, archiveReminderAt: null, ...over,
 });
 
 /** Prisma that really applies the filters the sweeper uses (phase, stamps, archiveUntil gt/lt/lte). */
-function make(rows: Row[], withNotifications = true) {
+function make(rows: Row[], withNotifications = true, parents: Record<string, Row> = {}) {
   const sent: { server: string; script: string }[] = [];
   const fired: { teamId: string; type: string; ctx: Row }[] = [];
   const cmp = (v: unknown, c: Row): boolean => (!("gt" in c) || (v as Date) > (c.gt as Date)) && (!("lte" in c) || (v as Date) <= (c.lte as Date)) && (!("lt" in c) || (v as Date) < (c.lt as Date));
@@ -27,6 +27,7 @@ function make(rows: Row[], withNotifications = true) {
       }),
     },
     application: { findUnique: jest.fn(async () => ({ serverId: "s2" })) },
+    projectMove: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => parents[where.id] ?? null) },
   };
   const agentWs = { isOnline: () => true, sendCommand: jest.fn(async (server: string, script: string) => (sent.push({ server, script }), { exitCode: 0, output: "TUGRA_VX_VOL tugra_appv_x_data removed\nTUGRA_VX_CLEANUP_DONE\n" })) };
   const notifications = { fireForEvent: jest.fn(async (teamId: string, type: string, ctx: Row) => void fired.push({ teamId, type, ctx })) };
@@ -73,3 +74,39 @@ describe("the safety copy of an app move (row 92)", () => {
     expect(t.rows[0].sourcePurgedAt).toBeInstanceOf(Date);
   });
 });
+
+describe("a project move owns the retention of its apps' archives (finding 7)", () => {
+  const later = new Date(NOW.getTime() + 3 * H + 1000);
+  const parent = (over: Row = {}): Row => ({ phase: "COMPLETED", archiveUntil: new Date(NOW.getTime() + 48 * H), ...over });
+
+  it("an app move that belongs to a project move is NOT purged at its own deadline while the project's deadline has not come (a later app may still be moving)", async () => {
+    const t = make([mv("child", 3, { parentId: "pm1" })], true, { pm1: parent() });
+    const out = await t.sweeper.sweep(later);
+    expect(out.child).toBeUndefined();
+    expect(t.sent).toEqual([]);
+    expect(t.rows[0].sourcePurgedAt).toBeNull();
+  });
+
+  it("...nor while the project move is unfinished, failed or undone (its outcome is not known): a timer never removes a safety copy a human may need", async () => {
+    for (const phase of ["MOVING", "FAILED", "ROLLED_BACK", "ROLLING_BACK"]) {
+      const t = make([mv("child", 3, { parentId: "pm1" })], true, { pm1: parent({ phase, archiveUntil: null }) });
+      await t.sweeper.sweep(later);
+      expect(t.sent).toEqual([]);
+    }
+    const gone = make([mv("child", 3, { parentId: "pm-gone" })]);
+    await gone.sweeper.sweep(later);
+    expect(gone.sent).toEqual([]); // a parent that cannot be found: not a reason to delete
+  });
+
+  it("once the project move is COMPLETED and ITS deadline has passed, the archive is removed as usual", async () => {
+    const t = make([mv("child", 3, { parentId: "pm1" })], true, { pm1: parent({ archiveUntil: new Date(NOW.getTime() + 2 * H) }) });
+    const out = await t.sweeper.sweep(later);
+    expect(out.child).toBe("archive:purged");
+  });
+
+  it("an app move of a project never announces its own deadline (the project's reminder covers it, with the project's date)", async () => {
+    const t = make([mv("child", 5, { parentId: "pm1" }), mv("alone", 5)]);
+    expect(await t.sweeper.remind(NOW)).toEqual(["alone"]);
+  });
+});
+

@@ -43,7 +43,12 @@ export class AppMoveArchiveSweeper implements OnApplicationBootstrap, OnModuleDe
     const deps = { prisma: this.prisma as never, agentWs: this.agentWs as never };
     for (const id of await this.remind(now)) out[id] = "reminder";
     const due = await this.prisma.appMove.findMany({ where: { phase: "COMPLETED", sourcePurgedAt: null, archiveUntil: { lt: now } } });
-    for (const m of due) out[m.id] = `archive:${await purgeMoveSource(deps, m, { stampWhenLive: true })}`;
+    for (const m of due) {
+      // An app move of a PROJECT move does not own its archive: the project's own purge removes it at the project's deadline, and an
+      // unfinished, failed or undone project move never loses the safety copy of any of its apps to a timer.
+      if (m.parentId && !(await this.parentDeadlinePassed(m.parentId, now))) continue;
+      out[m.id] = `archive:${await purgeMoveSource(deps, m, { stampWhenLive: true })}`;
+    }
     // the previous generation of an archive a move replaced: released only once THAT archive's own deadline has passed
     const held = await this.prisma.appMove.findMany({ where: { phase: "COMPLETED", warnings: { array_contains: [{ code: "prior_archive_kept" }] } } });
     for (const m of held) {
@@ -55,11 +60,17 @@ export class AppMoveArchiveSweeper implements OnApplicationBootstrap, OnModuleDe
     return out;
   }
 
+  /** The project move that owns an archive is COMPLETED and its own retention is over (anything else: nothing is removed automatically). */
+  private async parentDeadlinePassed(parentId: string, now: Date): Promise<boolean> {
+    const parent = await this.prisma.projectMove.findUnique({ where: { id: parentId }, select: { phase: true, archiveUntil: true } });
+    return !!parent && parent.phase === "COMPLETED" && !!parent.archiveUntil && parent.archiveUntil.getTime() < now.getTime();
+  }
+
   /** Tell the team, once, that a completed move's safety copy is removed within 24 h. Returns the moves it announced. */
   async remind(now = new Date()): Promise<string[]> {
     if (!this.notifications) return [];
     const soon = await this.prisma.appMove.findMany({
-      where: { phase: "COMPLETED", sourcePurgedAt: null, archiveReminderAt: null, archiveUntil: { gt: now, lte: new Date(now.getTime() + ARCHIVE_REMIND_BEFORE_MS) } },
+      where: { phase: "COMPLETED", sourcePurgedAt: null, archiveReminderAt: null, parentId: null, archiveUntil: { gt: now, lte: new Date(now.getTime() + ARCHIVE_REMIND_BEFORE_MS) } },
     });
     const done: string[] = [];
     for (const m of soon) {
