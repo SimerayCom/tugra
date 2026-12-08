@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -142,4 +143,68 @@ func TestNaturalExitReleasesTheInputWorkerAndPty(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the shell never exited")
 	}
+}
+
+// A descendant that outlives the shell, ignores the hangup and keeps the slave PTY open leaves both the input write and the
+// output read blocked on the master after the shell is killed. Closing the session must still release every goroutine of
+// it: master I/O is cancellable, and the session's processes are cleaned up.
+func TestCloseReleasesPtyIoHeldOpenByADescendant(t *testing.T) {
+	out := &collector{}
+	exited := make(chan struct{})
+	var once sync.Once
+	s, err := Start("", 80, 24, out.add, func(int) { once.Do(func() { close(exited) }) })
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Close()
+	// A background sleep that ignores SIGHUP keeps the slave open; the shell itself is replaced by a sleep that never reads.
+	if err := s.Input([]byte("stty raw -echo; trap '' HUP; sleep 60 & echo READY-$((40+2)); exec sleep 60\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return outputHas(out, "READY-42") })
+	chunk := []byte(strings.Repeat("x", 256<<10))
+	for i := 0; i < 64 && s.Input(chunk) == nil; i++ { // keep the input worker blocked in a PTY write
+	}
+	time.Sleep(200 * time.Millisecond)
+
+	s.Close()
+	for name, ch := range map[string]chan struct{}{"input worker": s.inputDone, "output reader": s.outputDone, "exit callback": exited} {
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("the %s is still running 3 s after Close: a goroutine is left blocked on the PTY", name)
+		}
+	}
+}
+
+// Close takes down what the shell started in its process group, not just the shell: a background job of a shell without job
+// control (it shares the shell's group) must be gone after Close.
+func TestCloseKillsTheShellsProcessGroup(t *testing.T) {
+	out := &collector{}
+	s, err := Start("", 80, 24, out.add, nil)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Close()
+	// History expansion (which eats `$!`) and job control are switched off first, on their own line: both act when a line is read.
+	if err := s.Input([]byte("set +H +m; trap '' HUP\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Input([]byte("sleep 61 & echo BGPID-$!-$((40+2))\n")); err != nil {
+		t.Fatal(err)
+	}
+	var pid int
+	waitFor(t, func() bool {
+		for _, l := range strings.Split(strings.ReplaceAll(out.string(), "\r", ""), "\n") {
+			if n, _ := fmt.Sscanf(l, "BGPID-%d-42", &pid); n == 1 && strings.HasSuffix(l, "-42") {
+				return true
+			}
+		}
+		return false
+	})
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("the background job %d is not running before Close: %v", pid, err)
+	}
+	s.Close()
+	waitFor(t, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
 }

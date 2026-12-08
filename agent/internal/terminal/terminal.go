@@ -14,7 +14,9 @@ import (
 	"regexp"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 )
@@ -56,16 +58,17 @@ var ErrInputQueueFull = errors.New("terminal input queue full: the shell is not 
 
 // Session is a single live PTY-backed shell.
 type Session struct {
-	in        chan []byte   // ordered stdin chunks, drained by inputLoop
-	inBytes   atomic.Int64  // bytes queued in `in`
-	closed    chan struct{} // closed by Close: stops inputLoop even while it is blocked on a full PTY
-	inputDone chan struct{} // closed when inputLoop has returned
-	ptmx      *os.File
-	cmd       *exec.Cmd
-	closeOnce sync.Once
-	reapOnce  sync.Once
-	exitCode  int
-	helper    string // host-shell helper container to remove on Close ("" = none)
+	in         chan []byte   // ordered stdin chunks, drained by inputLoop
+	inBytes    atomic.Int64  // bytes queued in `in`
+	closed     chan struct{} // closed by Close: stops inputLoop even while it is blocked on a full PTY
+	inputDone  chan struct{} // closed when inputLoop has returned
+	outputDone chan struct{} // closed when the output reader goroutine has returned
+	ptmx       *os.File
+	cmd        *exec.Cmd
+	closeOnce  sync.Once
+	reapOnce   sync.Once
+	exitCode   int
+	helper     string // host-shell helper container to remove on Close ("" = none)
 }
 
 // Start launches a shell on a PTY. target=="" runs a host shell; otherwise it
@@ -97,12 +100,13 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 		return nil, err
 	}
 
-	s := &Session{ptmx: ptmx, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{})}
+	s := &Session{ptmx: pollable(ptmx), cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{}), outputDone: make(chan struct{})}
 	go s.inputLoop()
 	go func() {
+		defer close(s.outputDone)
 		buf := make([]byte, 32*1024)
 		for {
-			n, readErr := ptmx.Read(buf)
+			n, readErr := s.ptmx.Read(buf)
 			if n > 0 && onData != nil {
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
@@ -163,6 +167,7 @@ func (s *Session) inputLoop() {
 			_, err := s.ptmx.Write(p)
 			s.inBytes.Add(-int64(len(p)))
 			if err != nil {
+				s.teardown() // the PTY is unusable: end the session the same way as any other failure
 				return
 			}
 		}
@@ -177,7 +182,7 @@ func (s *Session) Write(p []byte) (int, error) {
 
 // Resize updates the PTY window size.
 func (s *Session) Resize(cols, rows int) error {
-	return pty.Setsize(s.ptmx, &pty.Winsize{Cols: clampSize(cols, 80), Rows: clampSize(rows, 24)})
+	return setWinsize(s.ptmx, &pty.Winsize{Cols: clampSize(cols, 80), Rows: clampSize(rows, 24)})
 }
 
 // Close terminates the shell and releases the PTY (idempotent). The reader goroutine
@@ -190,9 +195,17 @@ func (s *Session) Close() { s.teardown() }
 func (s *Session) teardown() {
 	s.closeOnce.Do(func() {
 		close(s.closed)
-		if s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+		if p := s.cmd.Process; p != nil {
+			// The shell is a session leader (pty.Start): signal its whole process group, so what it started in that group
+			// goes too, then the shell itself.
+			if p.Pid > 0 {
+				_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
+			}
+			_ = p.Kill()
 		}
+		// A descendant may still hold the slave open (a background job that ignores the hangup): wake any read or write
+		// blocked on the master BEFORE closing it, so no goroutine stays behind.
+		_ = s.ptmx.SetDeadline(time.Now())
 		_ = s.ptmx.Close()
 		// Killing the docker CLI does not stop the helper it started: remove it so no host shell outlives the session.
 		if s.helper != "" {
@@ -225,4 +238,45 @@ func clampSize(v, fallback int) uint16 {
 		return uint16(fallback)
 	}
 	return uint16(v)
+}
+
+// pollable returns the PTY master registered with the runtime poller, so a read or write blocked on it can be cancelled
+// (SetDeadline) and Close wakes it. The pty library calls Fd() while opening, which leaves the master in blocking mode, where
+// neither works: a descendant that keeps the slave open would then pin the goroutines for good.
+func pollable(f *os.File) *os.File {
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		return f
+	}
+	syscall.CloseOnExec(fd)
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		_ = syscall.Close(fd)
+		return f
+	}
+	nf := os.NewFile(uintptr(fd), f.Name())
+	if err := nf.SetDeadline(time.Time{}); err != nil { // not registered with the poller on this platform: stay blocking
+		_ = syscall.SetNonblock(fd, false)
+		_ = nf.Close()
+		return f
+	}
+	_ = f.Close()
+	return nf
+}
+
+// setWinsize is pty.Setsize without f.Fd(), which would put the poller-registered master back into blocking mode.
+func setWinsize(f *os.File, ws *pty.Winsize) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var errno syscall.Errno
+	if err := rc.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(ws)))
+	}); err != nil {
+		return err
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
