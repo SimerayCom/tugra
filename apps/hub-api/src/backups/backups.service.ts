@@ -19,7 +19,7 @@ import { isStandardDbImage, supportsBackup, type DbEngine } from "../databases/d
 import { buildBackupExportUrlScript, buildDeleteBackupScript, buildImportScript, buildRestoreScript } from "./backup-script";
 import { baseNs } from "./base-backup-script";
 import { parseShareUrl } from "./destination";
-import { BackupRunnerService } from "./backup-runner.service";
+import { BackupRunnerService, secondsLeft } from "./backup-runner.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import { BackupAlertsService } from "./backup-alerts.service";
@@ -127,12 +127,12 @@ export class BackupsService {
     return rows.map((r) => this.restoreView(r));
   }
 
-  async backupNow(userId: string, dbId: string): Promise<BackupView> {
+  async backupNow(userId: string, dbId: string, limit: { deadlineAt?: number } = {}): Promise<BackupView> {
     const db = await this.requireWrite(userId, dbId);
     if (!supportsBackup(db.engine as DbEngine)) {
       throw new BadRequestException(`backup not supported for ${db.engine} yet`);
     }
-    const backup = await this.runner.runBackup(dbId, userId);
+    const backup = limit.deadlineAt === undefined ? await this.runner.runBackup(dbId, userId) : await this.runner.runBackup(dbId, userId, undefined, limit);
     return (await this.toViews([backup], true))[0]; // requireWrite above → the caller is a writer
   }
 
@@ -201,7 +201,19 @@ export class BackupsService {
    * `carry` (a project move): the accounts and grants (MySQL / MariaDB) or ACL users (Redis / KeyDB) travel with the data, and a MongoDB
    * archive is restored with its users merged (see backups/mysql-move.ts, redis-move.ts, mongo-move.ts).
    */
-  async restoreTo(userId: string, sourceId: string, backupId: string, targetId: string, opts: { carry?: boolean; /** MySQL / MariaDB: objects of a definer nobody has go to the target's application login */ mapOrphanDefiners?: boolean } = {}): Promise<void> {
+  async restoreTo(
+    userId: string,
+    sourceId: string,
+    backupId: string,
+    targetId: string,
+    opts: {
+      carry?: boolean;
+      /** MySQL / MariaDB: objects of a definer nobody has go to the target's application login */
+      mapOrphanDefiners?: boolean;
+      /** A caller's absolute deadline (epoch ms; a project move's outage budget): refused when it has passed, and the restore stops itself at it. */
+      deadlineAt?: number;
+    } = {},
+  ): Promise<void> {
     const source = await this.requireWrite(userId, sourceId);
     const target = await this.requireWrite(userId, targetId);
     const backup = await this.prisma.backup.findFirst({ where: { id: backupId, databaseId: sourceId } });
@@ -214,11 +226,13 @@ export class BackupsService {
       throw new BadRequestException("cross-server restore needs an S3 backup destination");
     }
     const dest = await this.runner.destinationSpecById(backup.destinationId);
+    const deadlineSec = secondsLeft(opts.deadlineAt); // after the checks, right before anything is recorded or sent
     await this.runner.runRestore({
       db: target,
+      ...(deadlineSec !== undefined ? { deadlineSec } : {}),
       // The backup object/file lives under the SOURCE db's id, but we restore into the TARGET container —
       // pass the source id as the storage id so the S3 object key / local path resolves to where it was saved.
-      command: buildRestoreScript(this.runner.toSpec(target), backup.filename, dest, backup.databaseId, { format: backup.format, carry: opts.carry === true, ...(opts.mapOrphanDefiners ? { orphanDefiner: `\`${this.runner.toSpec(target).credentials.username.replaceAll("`", "``")}\`@\`%\`` } : {}) }),
+      command: buildRestoreScript(this.runner.toSpec(target), backup.filename, dest, backup.databaseId, { format: backup.format, carry: opts.carry === true, ...(deadlineSec !== undefined ? { deadlineSec } : {}), ...(opts.mapOrphanDefiners ? { orphanDefiner: `\`${this.runner.toSpec(target).credentials.username.replaceAll("`", "``")}\`@\`%\`` } : {}) }),
       kind: RestoreKind.RESTORE_TO,
       createdBy: userId,
       backupId: backup.id,

@@ -67,6 +67,8 @@ export class BackupRunnerService {
     // Receives the created Restore row's id as soon as it exists (before the command runs, so it fires on
     // EVERY outcome including a thrown failure). The verify drill uses it to pin the exact attestation row.
     onRecord?: (id: string) => void;
+    /** The restore script's own deadline (see buildRestoreScript): the command's timer ends a little after it instead of at the general ceiling. */
+    deadlineSec?: number;
   }): Promise<void> {
     const { db, command, kind, createdBy, auditAction, auditMeta } = opts;
     const rec = await this.prisma.restore.create({
@@ -83,7 +85,7 @@ export class BackupRunnerService {
 
     let r: { exitCode: number; output: string };
     try {
-      r = await this.agentWs.sendCommand(db.serverId, command, "backup", RESTORE_TIMEOUT_MS, undefined, undefined, { sensitive: true }); // storage credentials and the encryption key
+      r = await this.agentWs.sendCommand(db.serverId, command, "backup", commandTimeoutMs(RESTORE_TIMEOUT_MS, opts.deadlineSec), undefined, undefined, { sensitive: true }); // storage credentials and the encryption key
     } catch (e) {
       await this.failRestore(rec.id, db, null, e instanceof Error ? e.message : String(e));
       await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "FAILED" } });
@@ -246,7 +248,14 @@ export class BackupRunnerService {
   /** Run a dump for the database, record it, then prune to the retention limit. */
   /** `retry`: a scheduled run's place in its retry chain — `retryInMin` is when the next try comes if this one fails (shown in the
    *  failure notice), `retried` is how many earlier tries of this chain failed (shown in the recovery notice). */
-  async runBackup(databaseId: string, actor = "scheduler", retry?: { retryInMin?: number | null; retried?: number }): Promise<Backup> {
+  async runBackup(
+    databaseId: string,
+    actor = "scheduler",
+    retry?: { retryInMin?: number | null; retried?: number },
+    /** A caller's absolute deadline (epoch ms; a project move's freeze): nothing starts after it, and the run itself stops at it (see buildBackupScript). */
+    limit: { deadlineAt?: number } = {},
+  ): Promise<Backup> {
+    const deadlineSec = secondsLeft(limit.deadlineAt);
     const db = await this.prisma.database.findUnique({ where: { id: databaseId } });
     if (!db) throw new Error("database not found");
     if (!supportsBackup(db.engine as DbEngine)) {
@@ -303,9 +312,9 @@ export class BackupRunnerService {
       if (destError) throw new Error(destError);
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce),
+        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, deadlineSec !== undefined ? { deadlineSec } : {}),
         "backup",
-        BACKUP_TIMEOUT_MS,
+        commandTimeoutMs(BACKUP_TIMEOUT_MS, deadlineSec),
         undefined,
         undefined,
         { sensitive: true }, // storage credentials, the database password and the encryption key
@@ -449,4 +458,31 @@ export { parseSize };
 export function restoreNote(output: string): string | null {
   const m = /^TUGRA_RESTORE_MODE legacy-unverified databases=(\d+)$/m.exec(output);
   return m ? `legacy_unverified:${m[1]}` : null;
+}
+
+/** The hub's own grace past a run's deadline: the script stops itself at the deadline and needs a moment to say so and end. */
+const DEADLINE_GRACE_SEC = 60;
+
+/**
+ * Whole seconds left until an absolute deadline (epoch ms); undefined without one. A deadline already reached throws {@link DeadlinePassedError}:
+ * nothing is dispatched after it.
+ */
+export function secondsLeft(deadlineAt: number | undefined, now = Date.now()): number | undefined {
+  if (deadlineAt === undefined || !Number.isFinite(deadlineAt)) return undefined;
+  const left = Math.floor((deadlineAt - now) / 1000);
+  if (left <= 0) throw new DeadlinePassedError();
+  return left;
+}
+
+/** The command's timer: the general ceiling, or the run's own deadline plus a grace when that comes first. */
+export function commandTimeoutMs(ceilingMs: number, deadlineSec: number | undefined): number {
+  return deadlineSec === undefined ? ceilingMs : Math.min(ceilingMs, (deadlineSec + DEADLINE_GRACE_SEC) * 1000);
+}
+
+/** A run asked for after its caller's deadline: refused before anything is recorded or dispatched. */
+export class DeadlinePassedError extends Error {
+  constructor() {
+    super("the deadline of this run has passed, so it was not started");
+    this.name = "DeadlinePassedError";
+  }
 }

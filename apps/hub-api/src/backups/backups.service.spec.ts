@@ -1,7 +1,7 @@
 import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException } from "@nestjs/common";
 import { BackupsService } from "./backups.service";
 import { resolveImage } from "../databases/database-script";
-import { BackupRunnerService } from "./backup-runner.service";
+import { BackupRunnerService, DeadlinePassedError } from "./backup-runner.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import type { BackupAlertsService } from "./backup-alerts.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
@@ -452,6 +452,25 @@ describe("BackupsService.restoreTo (cross-resource)", () => {
     const plain = setup({ source: { engine: "MYSQL" }, target: { engine: "MYSQL" }, spec: my });
     await plain.svc.restoreTo("u1", "A", "bk", "B");
     expect(plain.runRestore.mock.calls[0][0].command).not.toContain("users.sql");
+  });
+
+  it("a caller's deadline (a project move's outage budget) reaches the restore: the script stops itself at it, and the command's timer ends with it", async () => {
+    const { svc, runRestore } = setup({});
+    await svc.restoreTo("u1", "A", "bk", "B", { deadlineAt: Date.now() + 600_000 });
+    const call = runRestore.mock.calls[0][0];
+    expect(call.deadlineSec).toBeGreaterThan(590);
+    expect(call.deadlineSec).toBeLessThanOrEqual(600);
+    expect(call.command).toMatch(/did not finish within its deadline of (59\d|600)s/);
+  });
+
+  it("a restore asked for after the caller's deadline is refused before anything is recorded or sent; without a deadline nothing changes", async () => {
+    const late = setup({});
+    await expect(late.svc.restoreTo("u1", "A", "bk", "B", { deadlineAt: Date.now() - 1 })).rejects.toBeInstanceOf(DeadlinePassedError);
+    expect(late.runRestore).not.toHaveBeenCalled();
+    const plain = setup({});
+    await plain.svc.restoreTo("u1", "A", "bk", "B");
+    expect(plain.runRestore.mock.calls[0][0].deadlineSec).toBeUndefined();
+    expect(plain.runRestore.mock.calls[0][0].command).not.toContain("within its deadline");
   });
 
   it("restores a backup from A into a compatible B (delegates with the target db + source link)", async () => {

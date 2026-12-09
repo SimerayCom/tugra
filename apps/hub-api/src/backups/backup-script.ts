@@ -502,7 +502,8 @@ export function buildDumpUploadScript(
   return lines.join("\n");
 }
 
-export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, sizeNonce?: string): string {
+/** `deadlineSec`: the longest the whole backup may take (a project move's freeze passes what is left of it); absent, only the stall rules apply. */
+export function buildBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, sizeNonce?: string, opts: { deadlineSec?: number } = {}): string {
   // the password reaches the dump command and every producer after it through the script's environment, never an argument (see dumpEnvLines)
   const envLines = dumpEnvLines(db.engine, db.credentials);
   const prelude = [...envLines, readinessPrelude(db.engine, dbContainerName(db), db.credentials, { env: envLines.length > 0 })].filter((l): l is string => !!l).join("\n") || null;
@@ -516,7 +517,7 @@ export function buildBackupScript(db: DbSpec, filename: string, dest: Destinatio
         : db.engine === "REDIS" || db.engine === "KEYDB"
           ? () => redisAclBackupAfterLines(db, db.id, filename, dest, backupSizeLines(db.id, filename, dest, { nonce: sizeNonce }))
           : undefined;
-  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after, sizeNonce, verifyStored: false });
+  return buildDumpUploadScript(dumpToStdout(db), db.id, filename, dest, prelude, { stallSec: XFER_STALL_SEC, after, sizeNonce, verifyStored: false, ...(opts.deadlineSec ? { deadlineSec: opts.deadlineSec } : {}) });
 }
 
 export function buildRestoreScript(

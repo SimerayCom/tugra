@@ -15,6 +15,7 @@ import { AppMoveRunnerService, MoveAbort } from "../app-moves/app-move-runner.se
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupsService } from "../backups/backups.service";
+import { DeadlinePassedError } from "../backups/backup-runner.service";
 import { OtherDbConsistencyService, mismatchDetail } from "./db-consistency-other";
 import { OtherDbCopyService } from "./db-copy-other";
 import { FenceError, OtherDbFenceService, type FenceState } from "./db-fence-other";
@@ -181,7 +182,10 @@ export class ProjectMoveRunnerService {
     // the restore runs under the same absolute deadline as everything else the writers wait for (its own command timer is far longer): at the
     // deadline it is given up on - the destination is replaced wholesale by the replay, which reconciles first - and the writers are not held for it
     const until = this.activeDeadline(parsePlan((await this.load(row.id))?.plan)) ?? Infinity;
-    await this.beforeFreezeEnds(until, this.backups.restoreTo(row.actorId, sourceId, backupId, targetId, opts));
+    // the restore is handed the same deadline: refused when it has passed, and it stops itself at it on the host (never runs on after the hub gave up)
+    await this.beforeFreezeEnds(until, this.backups.restoreTo(row.actorId, sourceId, backupId, targetId, { ...opts, ...(Number.isFinite(until) ? { deadlineAt: until } : {}) })).catch((e: unknown) => {
+      throw e instanceof DeadlinePassedError ? new StepError("timeout") : e;
+    });
   }
 
   /** Wait (bounded) until nothing on the host is still running a command against this database's container. */
@@ -1007,12 +1011,13 @@ export class ProjectMoveRunnerService {
       if (Date.now() >= until) await fail("timeout", "backup: the writers have been stopped for longer than the move may take, so it is given up");
       let tail = "";
       try {
-        const b = await this.beforeFreezeEnds(until, this.backups.backupNow(row.actorId, it.refId));
+        const b = await this.beforeFreezeEnds(until, this.backups.backupNow(row.actorId, it.refId, Number.isFinite(until) ? { deadlineAt: until } : {}));
         if (b.status === "SUCCESS") return b;
         tail = (b as { errorTail?: string | null }).errorTail ?? b.status;
       } catch (e) {
         if (e instanceof StepError) throw e; // the freeze deadline
         if (e instanceof AgentOfflineException) throw new StepError("agent_offline");
+        if (e instanceof DeadlinePassedError) await fail("timeout", "backup: the writers have been stopped for longer than the move may take, so it is given up");
         tail = e instanceof Error ? e.message : "";
       }
       stalled = transferFailure(tail);

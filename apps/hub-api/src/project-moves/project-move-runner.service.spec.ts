@@ -1,3 +1,4 @@
+import { DeadlinePassedError } from "../backups/backup-runner.service";
 import { FenceError } from "./db-fence-other";
 import { ProjectMoveRunnerService, StepError } from "./project-move-runner.service";
 import { VolumeCarryError } from "./project-move-volume-carry.service";
@@ -462,7 +463,7 @@ describe("ProjectMoveRunnerService: the good path", () => {
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
     expect(backups.restoreTo).toHaveBeenCalledTimes(1);
-    expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true, mapOrphanDefiners: false }]);
+    expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true, mapOrphanDefiners: false, deadlineAt: expect.any(Number) }]);
   });
 
   it("the report carries what each app's own move proved for its names, and a failed repoint the owner asked for completes the move as ACTION REQUIRED, not FAILED", async () => {
@@ -1234,7 +1235,7 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
     expect(w.move.failureReason).toBe("rolled_back_by_owner");
     expect(inOrder(w, "app.stop:a1", "link.remove:a1:l9", "backup:d1copy", "restore:d1copy->d1", "appmove.start:a1", "link.create:a1:d1:DATABASE_URL", "app.deploy:a1", "app.start:a2", "db.remove:d1copy")).toBe(true);
     // the way back is a restore of a move too: objects the copy now has under another definer load into the source as the forward ones did
-    expect(t.backups.restoreTo.mock.calls.at(-1)).toEqual(["u1", "d1copy", "b1", "d1", { carry: true, mapOrphanDefiners: false }]);
+    expect(t.backups.restoreTo.mock.calls.at(-1)).toEqual(["u1", "d1copy", "b1", "d1", { carry: true, mapOrphanDefiners: false, deadlineAt: expect.any(Number) }]);
     // the app is back on the source, linked to the SOURCE database, which runs and has its own name; the copy is gone
     expect(w.apps.get("a1")).toMatchObject({ serverId: "s1", status: "RUNNING" });
     expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" })]);
@@ -2491,6 +2492,25 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
     const until = new Date(planOf(t.w).freezeUntil!).getTime();
     expect(until).toBeGreaterThanOrEqual(before + 60_000);
     expect(until).toBeLessThanOrEqual(Date.now() + 60_000);
+  });
+
+  it("the dump and the restore are handed that same absolute deadline, so they stop themselves on the host instead of running on after the hub gave up", async () => {
+    const t = make();
+    t.svc.freezeBudgetMs = 60_000;
+    await t.svc.run("pm1");
+    const until = new Date(planOf(t.w).freezeUntil!).getTime();
+    expect((t.backups.backupNow.mock.calls[0] as unknown[])[2]).toEqual({ deadlineAt: until });
+    expect((t.backups.restoreTo.mock.calls[0] as unknown[])[4]).toMatchObject({ deadlineAt: until, carry: true });
+  });
+
+  it("a dump refused because the deadline had passed (DeadlinePassedError) ends the move as a timeout, like the hub's own timer", async () => {
+    const t = make();
+    t.svc.freezeBudgetMs = 60_000;
+    t.backups.backupNow.mockImplementation(async () => {
+      throw new DeadlinePassedError();
+    });
+    await t.svc.run("pm1");
+    expect(t.w.move.failureReason).toBe("timeout");
   });
 
   it("a backup that fails for a reason a wait could heal is NOT tried again once the freeze deadline has passed: the move rolls back with `timeout`", async () => {

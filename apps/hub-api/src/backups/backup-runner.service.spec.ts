@@ -1,5 +1,5 @@
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
-import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS } from "./backup-runner.service";
+import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -623,5 +623,42 @@ describe("dump and restore budget", () => {
     expect(BACKUP_TIMEOUT_MS).toBe(14 * 24 * 3_600_000);
     expect(RESTORE_TIMEOUT_MS).toBe(14 * 24 * 3_600_000);
     expect(BACKUP_TIMEOUT_MS).toBeLessThan(2 ** 31); // a timer cannot hold more
+  });
+});
+
+describe("BackupRunnerService.runBackup — a caller's deadline (a project move's freeze)", () => {
+  it("the backup script stops itself at the deadline and the command's timer ends a minute after it, not at the general ceiling", async () => {
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_BACKUP_SIZE=10\n" });
+    const { svc } = make(sendCommand);
+    await svc.runBackup("db1", "u1", undefined, { deadlineAt: Date.now() + 300_000 });
+    const [, script, , timeoutMs] = sendCommand.mock.calls[0];
+    expect(script).toMatch(/did not finish within its deadline of (29\d|300)s/);
+    expect(timeoutMs).toBeLessThanOrEqual(360_000);
+    expect(timeoutMs).toBeGreaterThan(340_000);
+  });
+
+  it("a backup asked for after the deadline is refused: no row, no command", async () => {
+    const sendCommand = jest.fn();
+    const { svc } = make(sendCommand);
+    await expect(svc.runBackup("db1", "u1", undefined, { deadlineAt: Date.now() - 1000 })).rejects.toBeInstanceOf(DeadlinePassedError);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it("without a deadline the script and the timer are as they always were", async () => {
+    const sendCommand = jest.fn().mockResolvedValue({ exitCode: 0, output: "TUGRA_BACKUP_SIZE=10\n" });
+    const { svc } = make(sendCommand);
+    await svc.runBackup("db1", "u1");
+    expect(sendCommand.mock.calls[0][1]).not.toContain("within its deadline");
+    expect(sendCommand.mock.calls[0][3]).toBe(BACKUP_TIMEOUT_MS);
+  });
+
+  it("secondsLeft and commandTimeoutMs", () => {
+    expect(secondsLeft(undefined)).toBeUndefined();
+    expect(secondsLeft(Infinity)).toBeUndefined();
+    expect(secondsLeft(10_500, 0)).toBe(10);
+    expect(() => secondsLeft(500, 0)).toThrow(DeadlinePassedError);
+    expect(commandTimeoutMs(1_000_000, undefined)).toBe(1_000_000);
+    expect(commandTimeoutMs(1_000_000, 10)).toBe(70_000);
+    expect(commandTimeoutMs(50_000, 10)).toBe(50_000);
   });
 });
