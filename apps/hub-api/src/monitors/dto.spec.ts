@@ -42,3 +42,20 @@ describe("CreateMonitorSchema — new monitor kinds and options", () => {
     expect(UpdateMonitorSchema.safeParse({ maxRedirects: 99 }).success).toBe(false);
   });
 });
+
+describe("recoveryChecks", () => {
+  const ok = { ...base, type: "HTTP", target: "https://example.com" };
+
+  it("is optional and limited to 1..10 whole checks on create", () => {
+    expect(CreateMonitorSchema.safeParse(ok).success).toBe(true);
+    for (const n of [1, 2, 10]) expect(CreateMonitorSchema.safeParse({ ...ok, recoveryChecks: n }).success).toBe(true);
+    for (const n of [0, -1, 11, 1.5]) expect(CreateMonitorSchema.safeParse({ ...ok, recoveryChecks: n }).success).toBe(false);
+  });
+
+  it("has the same range on update", () => {
+    expect(UpdateMonitorSchema.safeParse({ recoveryChecks: 3 }).success).toBe(true);
+    expect(UpdateMonitorSchema.safeParse({ recoveryChecks: 0 }).success).toBe(false);
+    expect(UpdateMonitorSchema.safeParse({ recoveryChecks: 11 }).success).toBe(false);
+  });
+});
+

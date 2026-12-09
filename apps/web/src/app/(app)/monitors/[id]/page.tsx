@@ -7,12 +7,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../../../lib/api";
 import { ErrorState } from "../../../../components/error-state";
 import { scopeByTeam } from "../../../../lib/team-scope";
-import { monitorColor, uptimeText, heartbeatSummary, cloudflareReasonKey, limitFields, monitorLimit } from "../../../../lib/monitors";
+import { monitorColor, uptimeText, heartbeatSummary, cloudflareReasonKey, limitFields, monitorLimit, clampRecoveryChecks } from "../../../../lib/monitors";
 import type { Monitor } from "../../../../lib/types";
 import { useT } from "../../../../i18n/provider";
 import { Btn, Card, Spinner } from "../../../../components/ui";
 import { PageHeader } from "../../../../components/page-header";
 import { Field, TextInput } from "../../../../components/form";
+import { RecoveryChecksField } from "../../../../components/recovery-checks-field";
 import { useToast } from "../../../../components/toast";
 import { MonitorFavicon } from "../../../../components/monitor-favicon";
 
@@ -127,6 +128,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
 
   const [intervalSec, setIntervalSec] = useState(String(monitor.intervalSec));
   const [retries, setRetries] = useState(String(monitor.retries));
+  const [recoveryChecks, setRecoveryChecks] = useState(String(monitor.recoveryChecks ?? 2));
   const [timeoutMs, setTimeoutMs] = useState(String(monitor.timeoutMs));
   const lim = monitorLimit(monitor);
   const [limit, setLimit] = useState(lim ? String(lim.value) : "");
@@ -138,6 +140,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
       api.updateMonitor(monitor.id, {
         intervalSec: Math.max(10, Number(intervalSec) || 30),
         retries: Math.max(0, Number(retries) || 0),
+        recoveryChecks: clampRecoveryChecks(recoveryChecks),
         timeoutMs: Math.max(1000, Number(timeoutMs) || 10000),
         ...(lim && limit.trim() ? limitFields(lim.metric, limit) : {}),
         enabled,
@@ -159,6 +162,7 @@ function MonitorSettings({ monitor }: { monitor: Monitor }) {
         <Field label={t("monitors.retries")}>
           <TextInput type="number" min={0} value={retries} onChange={(e) => setRetries(e.target.value)} />
         </Field>
+        <RecoveryChecksField value={recoveryChecks} onChange={setRecoveryChecks} />
         <Field label={t("monitors.timeoutMs")}>
           <TextInput type="number" min={1000} value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} />
         </Field>

@@ -71,6 +71,41 @@ describe("MonitorDetailPage — feedback", () => {
   });
 });
 
+describe("MonitorDetailPage — recovery checks field", () => {
+  it("shows the field with its hint, defaulting to 2 for a monitor that does not carry the value", async () => {
+    show();
+    const input = (await screen.findByLabelText("Recovery checks")) as HTMLInputElement;
+    expect(input.value).toBe("2");
+    // No native min/max/step: the create form uses the same field, and both clamp instead of blocking.
+    expect(input.min).toBe("");
+    expect(input.max).toBe("");
+    expect(input.getAttribute("inputmode")).toBe("numeric");
+    expect(screen.getByText(/Good checks in a row before a down monitor counts as recovered/)).toBeTruthy();
+  });
+
+  it("starts from the monitor's stored value and sends the edited value on save", async () => {
+    vi.mocked(api.getMonitor).mockResolvedValue({ ...MON, recoveryChecks: 3 } as Monitor);
+    const update = vi.spyOn(api, "updateMonitor").mockResolvedValue(MON);
+    show();
+    const input = (await screen.findByLabelText("Recovery checks")) as HTMLInputElement;
+    expect(input.value).toBe("3");
+    fireEvent.change(input, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0][1]).toMatchObject({ recoveryChecks: 5, retries: 0 });
+  });
+
+  it.each([["50", 10], ["2.5", 3], ["0", 1], ["", 2]])("sends %j as %i", async (typed, sent) => {
+    const update = vi.spyOn(api, "updateMonitor").mockResolvedValue(MON);
+    show();
+    const input = (await screen.findByLabelText("Recovery checks")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update.mock.calls[0][1].recoveryChecks).toBe(sent);
+  });
+});
+
 describe("MonitorDetailPage — Cloudflare origin failures", () => {
   it("labels a 522 heartbeat as Cloudflare <-> origin with the likely cause", async () => {
     vi.spyOn(api, "getHeartbeats").mockResolvedValue([

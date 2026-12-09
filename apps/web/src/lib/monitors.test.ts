@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { monitorColor, uptimeText, CHANNEL_FIELDS, heartbeatSummary, cloudflareReasonKey, defaultChannelSelection, defaultMonitorSelection, limitFields, monitorLimit, metricUnit } from "./monitors";
+import { monitorColor, uptimeText, CHANNEL_FIELDS, heartbeatSummary, cloudflareReasonKey, defaultChannelSelection, defaultMonitorSelection, limitFields, monitorLimit, metricUnit, clampRecoveryChecks } from "./monitors";
 import type { Heartbeat, KumaPlan } from "./types";
 
 const beat = (status: Heartbeat["status"]): Heartbeat => ({ ts: 0, status, ms: 100, msg: null, important: false });
@@ -86,3 +86,22 @@ describe("metric limits", () => {
     expect(metricUnit("TEMP")).toBe("°C");
   });
 });
+
+describe("clampRecoveryChecks", () => {
+  it("keeps whole numbers from 1 to 10 and falls back to 2 for blank or non-numeric text", () => {
+    expect(clampRecoveryChecks("1")).toBe(1);
+    expect(clampRecoveryChecks("10")).toBe(10);
+    expect(clampRecoveryChecks("4")).toBe(4);
+    expect(clampRecoveryChecks("")).toBe(2);
+    expect(clampRecoveryChecks("  ")).toBe(2);
+    expect(clampRecoveryChecks("abc")).toBe(2);
+  });
+
+  it("clamps out-of-range and fractional values", () => {
+    expect(clampRecoveryChecks("0")).toBe(1);
+    expect(clampRecoveryChecks("-3")).toBe(1);
+    expect(clampRecoveryChecks("99")).toBe(10);
+    expect(clampRecoveryChecks("2.6")).toBe(3);
+  });
+});
+

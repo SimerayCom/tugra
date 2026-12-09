@@ -8,12 +8,13 @@ import { Activity } from "lucide-react";
 import { api } from "../../../lib/api";
 import { scopeByTeam } from "../../../lib/team-scope";
 import { writableIds } from "../../../lib/fleet";
-import { MANUAL_MONITOR_TYPES, METRIC_KINDS, METRIC_NAME_KEY, isPctMetric, limitFields, metricUnit, monitorColor, monitorLimit, unitSuffix, type MetricKind } from "../../../lib/monitors";
+import { MANUAL_MONITOR_TYPES, clampRecoveryChecks, METRIC_KINDS, METRIC_NAME_KEY, isPctMetric, limitFields, metricUnit, monitorColor, monitorLimit, unitSuffix, type MetricKind } from "../../../lib/monitors";
 import type { MonitorType } from "../../../lib/types";
 import { useT } from "../../../i18n/provider";
 import { Btn, Card, EmptyState } from "../../../components/ui";
 import { ErrorState } from "../../../components/error-state";
 import { Field, Select, TextInput } from "../../../components/form";
+import { RecoveryChecksField } from "../../../components/recovery-checks-field";
 import { TeamPicker } from "../../../components/team-picker";
 import { MonitorFavicon } from "../../../components/monitor-favicon";
 import { MonitorChannelsBulkModal } from "../../../components/monitor-channels-bulk-modal";
@@ -82,11 +83,13 @@ export default function MonitorsPage() {
     setChannelIds((cur) => (cur.includes(cid) ? cur.filter((x) => x !== cid) : [...cur, cid]));
   const [intervalSec, setIntervalSec] = useState("30");
   const [retries, setRetries] = useState("1");
+  const [recoveryChecks, setRecoveryChecks] = useState("2");
   const [timeoutMs, setTimeoutMs] = useState("10000");
 
   const tuning = {
     intervalSec: Math.max(10, Number(intervalSec) || 30),
     retries: Math.max(0, Number(retries) || 0),
+    recoveryChecks: clampRecoveryChecks(recoveryChecks),
     timeoutMs: Math.max(1000, Number(timeoutMs) || 10000),
   };
   const isPct = isPctMetric(metric);
@@ -209,6 +212,7 @@ export default function MonitorsPage() {
             <Field label={t("monitors.retries")}>
               <TextInput type="number" min={0} value={retries} onChange={(e) => setRetries(e.target.value)} />
             </Field>
+            <RecoveryChecksField value={recoveryChecks} onChange={setRecoveryChecks} />
             <Field label={t("monitors.timeoutMs")}>
               <TextInput type="number" min={1000} value={timeoutMs} onChange={(e) => setTimeoutMs(e.target.value)} />
             </Field>

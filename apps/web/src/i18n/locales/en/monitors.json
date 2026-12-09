@@ -14,6 +14,8 @@
   "intervalSec": "Interval (sec)",
   "intervalHint": "How often to check (min 10s)",
   "retries": "Retries",
+  "recoveryChecks": "Recovery checks",
+  "recoveryChecksHint": "Good checks in a row before a down monitor counts as recovered (1 to 10)",
   "timeoutMs": "Timeout (ms)",
   "needServer": "Metric monitors need a server.",
   "addServer": "Add a server →",
