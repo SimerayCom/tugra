@@ -280,6 +280,8 @@ export class Box implements InPlaceWorld {
   differsFinal = new Map<string, number>();
   /** hosts that answer a redirect through Tugra */
   redirects = new Map<string, string>();
+  /** hosts whose live Coolify answers a redirect (302) to this place */
+  coolifyRedirects = new Map<string, string>();
   noCurl = false;
   noOpenssl = false;
   failProxyStop = false;
@@ -1148,10 +1150,12 @@ export class Box implements InPlaceWorld {
         a = { status: 502, hash: sha("bad gateway") };
         b = a;
       }
-      const redirect = dark ? this.redirects.get(h) : undefined;
-      const status = redirect ? 301 : a.status;
+      const viaCoolify = !dark && who === "coolify" ? this.coolifyRedirects.get(h) : undefined;
+      const redirect = dark ? this.redirects.get(h) : viaCoolify;
+      const code = viaCoolify ? 302 : 301;
+      const status = redirect ? code : a.status;
       const size = status === 502 ? 11 : redirect ? 0 : 1000 + h.length;
-      return `TUGRA_IP_PROBE|${h}|${status}|${a.hash}|${b.hash}|${size}|${redirect ?? ""}|${redirect ? 301 : b.status}`;
+      return `TUGRA_IP_PROBE|${h}|${status}|${a.hash}|${b.hash}|${size}|${redirect ?? ""}|${redirect ? code : b.status}`;
     });
     this.events.push(`probe:${dark ? "dark" : who === "tugra" ? "local" : "coolify"}`);
     return [...out, "TUGRA_IP_PROBE_END"].join("\n");

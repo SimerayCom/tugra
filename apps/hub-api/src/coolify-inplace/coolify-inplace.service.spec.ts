@@ -421,6 +421,42 @@ describe("test", () => {
     await t.svc.test(ACTOR, p.id);
     expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
   });
+  it("a pass that expires DURING the preflight of the swap does not authorize it: the gate is judged again right before the switch, and nothing is stopped", async () => {
+    const t = build();
+    const p = await plan(t);
+    await t.svc.test(ACTOR, p.id);
+    const exec = t.box.exec.bind(t.box);
+    let aged = false;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      // the first look at Coolify's proxy files happens in the preflight, after the gate at the door; it takes long enough for the pass to go stale
+      if (!aged && c.includes("TUGRA_IP_PXCFG")) {
+        aged = true;
+        t.box.clock = new Date(t.box.clock.getTime() + 11 * 60_000);
+      }
+      return exec(s, c, ...rest);
+    };
+    await expect(t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).rejects.toMatchObject({ response: { code: "takeover_not_tested" } });
+    expect(aged).toBe(true);
+    expect(t.rows.get(p.id)!.status).toBe("TESTING");
+    expect(t.box.coolifyProxy.running).toBe(true); // Coolify still serves: nothing was stopped
+    await t.svc.test(ACTOR, p.id);
+    expect((await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" })).status).toBe("SWAPPED");
+  });
+  it("a redirect whose TARGET changed between two reads of Coolify is a changed answer: the old dark pass is not restored against it", async () => {
+    const t = build();
+    t.box.coolifyRedirects.set("web.example.com", "https://web.example.com/old");
+    t.box.redirects.set("web.example.com", "https://web.example.com/old");
+    const p = await plan(t);
+    expect((await t.svc.test(ACTOR, p.id)).items[0].domains[0].tempCheck).toBe("ok");
+    const row = t.rows.get(p.id)!;
+    const items = row.items as Array<{ domains: Array<{ tempCheck: string; passedAt?: string }>; baselineAt?: Record<string, string> }>;
+    items[0].domains[0].passedAt = new Date(t.box.clock.getTime() - 5 * 60_000).toISOString();
+    items[0].baselineAt = { "web.example.com": new Date(t.box.clock.getTime() - 15 * 60_000).toISOString() };
+    (row.rollback as { testPartial?: boolean }).testPartial = true;
+    t.box.coolifyRedirects.set("web.example.com", "https://web.example.com/new"); // same status, same body, another destination
+    const d = (await t.svc.test(ACTOR, p.id)).items[0].domains[0];
+    expect(d.tempCheck).not.toBe("ok"); // Tugra still redirects to /old: that is not what Coolify serves now
+  });
   it("a pass that is restored from an earlier call is not restored when Coolify's own answer changed in this call", async () => {
     const t = build();
     const p = await plan(t);
@@ -1991,6 +2027,43 @@ describe("an answer is credited only while Tugra's proxy is seen holding the por
     }
     expect(okCount(cur)).toBe(25);
     expect(passes).toBeLessThanOrEqual(3);
+  });
+  it("ports found lost throw away what a partial pass credited: after they are regained every domain is looked at again, none is skipped on an old pass", async () => {
+    const t = build({ apps: fleetApps(25) });
+    const p = await plan(t);
+    const exec = t.box.exec.bind(t.box);
+    let probed: string[] = [];
+    t.box.exec = async (s: string, c: string, timeoutMs?: number, ...rest: never[]) => {
+      if (!c.includes("TUGRA_IP_PROBE")) return exec(s, c, timeoutMs as never, ...rest);
+      if (c.includes("IP=127.0.0.1")) probed.push(c);
+      const cost = t.box.tugraProxy.published ? 25_000 : 3_000;
+      if (timeoutMs !== undefined && cost > timeoutMs) {
+        t.box.clock = new Date(t.box.clock.getTime() + timeoutMs);
+        return { exitCode: 124, output: "" };
+      }
+      t.box.clock = new Date(t.box.clock.getTime() + cost);
+      return exec(s, c, timeoutMs as never, ...rest);
+    };
+    await t.svc.test(ACTOR, p.id);
+    const v = await t.svc.swap(ACTOR, p.id, { confirm: "edge-box" });
+    const doms = (x: typeof v) => x.items.flatMap((i) => i.domains);
+    const credited = doms(v).filter((d) => d.finalCheck === "ok").map((d) => d.host);
+    expect(credited.length).toBeGreaterThan(0);
+    expect(credited.length).toBeLessThan(25); // a partial pass: some credited, the rest still pending
+    expect((t.rows.get(p.id)!.rollback as { finalPartial?: boolean }).finalPartial).toBe(true);
+
+    t.box.coolifyProxy.running = true; // Coolify takes the ports back: the verify pass finds it and returns
+    const lost = await t.svc.verify(ACTOR, p.id);
+    expect(lost.failureCode).toBe("swap_lost");
+    const stored = (t.rows.get(p.id)!.items as Array<{ domains: Array<{ finalCheck: string; finalPassedAt?: string }> }>).flatMap((i) => i.domains);
+    expect(stored.every((d) => d.finalCheck === "pending")).toBe(true); // back to pending, not the old verdicts
+    expect(stored.some((d) => d.finalPassedAt !== undefined)).toBe(false);
+    expect((t.rows.get(p.id)!.rollback as { finalPartial?: boolean }).finalPartial).toBeFalsy(); // and no continuation marker
+
+    t.box.coolifyProxy.running = false; // regained: a domain that was credited before must be probed again
+    probed = [];
+    await t.svc.verify(ACTOR, p.id);
+    expect(credited.some((h) => probed.some((c) => c.includes(h)))).toBe(true);
   });
   it("a takeover whose ports were found lost is not verified, whatever its domains passed before", async () => {
     const t = build();
