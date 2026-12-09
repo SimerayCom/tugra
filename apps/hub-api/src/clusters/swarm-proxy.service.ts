@@ -269,7 +269,7 @@ export class SwarmProxyService {
   async teardown(managerId: string, clusterId?: string): Promise<boolean> {
     const secretPrefix = clusterId ? `tugra-swarm-dns-${clusterId}` : undefined;
     const r = await this.agentWs
-      .sendCommand(managerId, buildSwarmProxyTeardownScript(secretPrefix), "swarm")
+      .sendCommand(managerId, buildSwarmProxyTeardownScript(secretPrefix), "swarm", undefined, undefined, undefined, { sensitive: false }) // names the secrets to remove, carries none
       .catch(() => ({ exitCode: 1, output: "" }));
     return r.exitCode === 0 && /(^|\s)GONE(\s|$)/.test(r.output);
   }

@@ -173,6 +173,10 @@ export type TeamPermission = (typeof TEAM_PERMISSIONS)[number];
  * Canonical strings the hub signs (ed25519) and the agent verifies. Fixed,
  * delimited format (NOT JSON) so TS and Go produce byte-identical input.
  * The Go agent mirrors these exactly.
+ *
+ * The fields are newline-delimited BY DESIGN for this canonical version: the request id is validated on both sides (it cannot carry a newline,
+ * see REQ_ID_RE) and the capability is a fixed word, so the one free-text field (the script) sits between fields that cannot shift its boundary.
+ * A length-prefixed form is the next canonical version, not a change to this one: both ends and every released agent sign and verify these bytes.
  */
 export function canonicalCommand(
   reqId: string,

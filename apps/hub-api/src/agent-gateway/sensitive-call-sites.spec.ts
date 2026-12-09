@@ -62,6 +62,17 @@ describe("dispatches that carry secrets say so", () => {
     }
   });
 
+  it("every swarm leave goes through the credential-free path (sensitive: false); no other swarm script does", () => {
+    const text = src("clusters/swarm.service.ts");
+    const leaves = text.match(/this\.\w+\([^()]*buildSwarmLeaveScript\(/g) ?? [];
+    expect(leaves.length).toBeGreaterThan(0);
+    for (const l of leaves) expect(l).toMatch(/^this\.runCredentialFree\(/);
+    expect((text.match(/this\.runCredentialFree\(/g) ?? []).length).toBe(leaves.length);
+    const from = text.indexOf("private runCredentialFree(");
+    const body = text.slice(from, text.indexOf("\n  }\n", from));
+    expect(body).toMatch(/sendCommand\([^;]*\{ sensitive: false \}\)/);
+  });
+
   it("the updater's probe and refresh say sensitive: false, so an old agent can always be updated", () => {
     const text = src("update/stack-converge.service.ts");
     for (const anchor of ["buildProbeScript(project)", "buildRefreshScript(plan)"]) {

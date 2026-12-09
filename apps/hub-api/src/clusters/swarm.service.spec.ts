@@ -267,6 +267,45 @@ describe("SwarmService.dissolve", () => {
     });
   });
 
+  it("a worker whose local leave FAILS (non-zero exit, or the agent refuses) is not recorded as cleanly left: its membership is cleared with a recorded warning and the cluster says some nodes were not cleanly removed", async () => {
+    for (const how of ["exit", "throw"]) {
+      const base = agentMock();
+      const sendCommand = jest.fn(async (serverId: string, command: string, ...rest: unknown[]) => {
+        if (serverId === "w1" && command.includes("swarm leave")) {
+          if (how === "throw") throw new Error("agent too old");
+          return { exitCode: 1, output: "" };
+        }
+        return (base as unknown as { sendCommand: (...a: unknown[]) => Promise<{ exitCode: number; output: string }> }).sendCommand(serverId, command, ...rest);
+      });
+      const { svc, clusterUpdate, serverUpdate } = make({
+        swarmStatus: "ACTIVE",
+        swarmManagerId: "mgr",
+        members: [member({ id: "mgr", swarmRole: "MANAGER" }), member({ id: "w1", swarmRole: "WORKER" })],
+        agent: { sendCommand } as unknown as AgentWsServer,
+      });
+      await svc.dissolve("u1", "c1");
+      const w1 = (serverUpdate as unknown as jest.Mock).mock.calls.filter((c) => c[0].where.id === "w1").map((c) => c[0].data);
+      expect(w1.at(-1)).toMatchObject({ swarmRole: null, swarmNodeId: null, swarmError: expect.stringMatching(/leave/i) }); // never swarmError: null after a failed leave
+      expect(clusterUpdate).toHaveBeenCalledWith({ where: { id: "c1" }, data: expect.objectContaining({ swarmLastError: expect.stringContaining("could not be cleanly removed") }) });
+    }
+  });
+
+  it("a worker that left cleanly is cleared with no error, and the credential-free leave scripts are dispatched EXPLICITLY non-sensitive", async () => {
+    const agent = agentMock();
+    const { svc, serverUpdate } = make({
+      swarmStatus: "ACTIVE",
+      swarmManagerId: "mgr",
+      members: [member({ id: "mgr", swarmRole: "MANAGER" }), member({ id: "w1", swarmRole: "WORKER" })],
+      agent,
+    });
+    await svc.dissolve("u1", "c1");
+    const w1 = (serverUpdate as unknown as jest.Mock).mock.calls.filter((c) => c[0].where.id === "w1").map((c) => c[0].data);
+    expect(w1.at(-1)).toEqual({ swarmRole: null, swarmNodeId: null, swarmError: null });
+    const leaves = (agent as unknown as { sendCommand: jest.Mock }).sendCommand.mock.calls.filter((c) => (c[1] as string).includes("swarm leave"));
+    expect(leaves.map((c) => c[0]).sort()).toEqual(["mgr", "w1"]);
+    for (const c of leaves) expect(c[6]).toEqual({ sensitive: false });
+  });
+
   it("dead manager (abandon path): cluster → NONE but the manager KEEPS its role + gets a marker", async () => {
     const { svc, clusterUpdate, serverUpdate } = make({
       swarmStatus: "ACTIVE",
