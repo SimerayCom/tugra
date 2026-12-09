@@ -21,6 +21,8 @@ import { FenceError, OtherDbFenceService, type FenceState } from "./db-fence-oth
 import { XFER_POLL_MS, transferFailure, transferFailureText, watchTransferBytes } from "./db-transfer-progress";
 import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
+import { envFingerprint } from "./project-move-env";
+import { gatherAppExtras } from "./project-move-extras";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import { hostsOfApp, parseReport } from "../app-moves/move-domain-plan";
 import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-volume-carry.service";
@@ -707,6 +709,7 @@ export class ProjectMoveRunnerService {
         // Record everything rollback needs BEFORE the first link is touched, in its own stage: a failure or a restart half-way through the
         // removals still leaves a stored list to put back (rollback restores any app past "pending").
         st.links = links.map((l) => ({ envVar: l.envVar, databaseId: l.databaseId }));
+        st.env = await this.envPrintOf(it.refId); // names and a count only, taken before the first link is removed
         st.hadDbNetwork = app.dbNetwork;
         st.wasRunning = app.status === "RUNNING" || plan.frozen.includes(it.refId);
         st.stage = "unlinking";
@@ -827,6 +830,17 @@ export class ProjectMoveRunnerService {
     }
   }
 
+  /** The app's variables as a fingerprint (names only); undefined when this hub cannot read them (the report then has no line for it). */
+  private async envPrintOf(appId: string): Promise<ReturnType<typeof envFingerprint> | undefined> {
+    try {
+      const reader = (this.apps as { envKeyNames?: (id: string) => Promise<string[] | null> }).envKeyNames;
+      const names = reader ? await reader.call(this.apps, appId) : null;
+      return names ? envFingerprint(names) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   private async waitForAppMove(moveId: string, projectMoveId: string): Promise<string> {
     const deadline = Date.now() + APP_MOVE_DEADLINE_MS;
     for (;;) {
@@ -847,6 +861,7 @@ export class ProjectMoveRunnerService {
     });
     // what each app's own move recorded for its names (DNS, certificate, page by address)
     const domainReports = new Map(await Promise.all(Object.entries(plan.apps).map(async ([id, st]) => [id, st.moveId ? parseReport((await this.prisma.appMove.findUnique({ where: { id: st.moveId }, select: { domainsReport: true } }))?.domainsReport) : null] as const)));
+    const extras = await gatherAppExtras({ prisma: this.prisma, apps: this.apps }, appRows, row.targetServerId);
     const apps: ReportApp[] = appRows.map((a) => ({
       id: a.id,
       name: a.name,
@@ -856,6 +871,8 @@ export class ProjectMoveRunnerService {
       hostnames: hostsOfApp(a), // the one inventory the app's own move uses too (redirect pair partners included)
       domains: domainReports.get(a.id) ?? null,
       magicHost: a.domainKind === "magic" ? a.domain : null,
+      envBefore: plan.apps[a.id]?.env ?? null,
+      ...extras.get(a.id),
     }));
     const dbs: ReportDb[] = [];
     for (const [sourceId, st] of Object.entries(plan.dbs)) {

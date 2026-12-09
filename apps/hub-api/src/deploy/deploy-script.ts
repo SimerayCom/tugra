@@ -1303,6 +1303,8 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
     return [
       ...registryLoginPrelude(app.registryPull.auth),
       ...pullOrLocalSteps(app.registryPull.ref),
+      // a move's pull by the recorded digest (IMAGE app) keeps the digest on the new deployment row: the next move and a rollback need it
+      ...(app.source === "IMAGE" && /^[A-Za-z0-9][A-Za-z0-9._/:-]{0,200}@sha256:[a-f0-9]{64}$/.test(app.registryPull.ref) ? [`echo ${shq(`TUGRA_DIGEST=${app.registryPull.ref}`)}`] : []),
       `docker tag ${shq(app.registryPull.ref)} ${tag}`,
       ...registryLogoutSteps(app.registryPull.auth),
     ];

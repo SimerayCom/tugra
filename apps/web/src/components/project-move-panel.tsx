@@ -120,12 +120,13 @@ function Progress({ move }: { move: ProjectMoveView }) {
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {move.report.checks.map((c, idx) => (
               <li key={`${c.code}:${c.itemRef}:${idx}`} style={li}>
-                <Badge tone={c.ok ? "ok" : "danger"}>{c.ok ? "OK" : "!"}</Badge>
+                <Badge tone={c.ok ? "ok" : c.blocking === false ? "warn" : "danger"}>{c.ok ? "OK" : "!"}</Badge>
                 <span>{t(`projectMove.check.${c.code}`)}</span>
                 <strong>{c.name}</strong>
                 {c.consistency && c.code === "db_counts_match" && <span style={dim}>{consistencyLine(t, c.consistency)}</span>}
                 {c.consistency && c.code === "db_users_match" && <span style={dim}>{t("projectMove.report.usersCarried", { count: c.consistency.users })}</span>}
                 {c.consistency && c.code === "db_schema_match" && c.consistency.definersRewritten > 0 && <span style={dim}>{t("projectMove.report.definersRewritten", { count: c.consistency.definersRewritten })}</span>}
+                {c.detail && <span style={dim}>{t("projectMove.report.checkDetail", c.detail)}</span>}
               </li>
             ))}
           </ul>

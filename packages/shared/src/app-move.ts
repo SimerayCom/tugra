@@ -161,6 +161,8 @@ export const APP_MOVE_WARNING_CODES = [
   "cert_pending",
   "cert_failed",
   "temp_check_differs",
+  // A compose app's running image could not be given its ref on the target: the target already holds another image under it, which the move never replaces.
+  "compose_image_differs",
 ] as const;
 export type AppMoveWarningCode = (typeof APP_MOVE_WARNING_CODES)[number];
 

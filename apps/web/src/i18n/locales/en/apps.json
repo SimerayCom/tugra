@@ -1354,6 +1354,7 @@
   "moveWarn_history_splits": "Metrics and traffic history split at the move: older data stays under the old server.",
   "moveWarn_image_may_differ": "The image tag is pulled again on the new server; a mutable tag (like latest) may resolve to a newer image.",
   "moveWarn_git_rebuild": "The app is rebuilt from Git on the new server, from the same commit it runs now. The build runs before the app is stopped, so it does not add to the downtime.",
+  "moveWarn_compose_image_differs": "The new server already holds a different image under {refs}; the move did not replace it, so the stack uses that one.",
   "moveWarn_move_build_unpinned": "Tugra does not know which commit this app runs now, so the new server builds the latest commit of the branch. It may differ from the running build.",
   "moveWarn_downtime_estimate": "Estimated downtime: {lowSec} to {highSec} seconds.",
   "moveWarn_tunnel_resync": "The Cloudflare tunnel ingress is re-synced for the new server.",

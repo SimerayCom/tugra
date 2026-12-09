@@ -1,5 +1,6 @@
 import type { DbConsistencySummary, MoveDomainsReport, ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveJobsResult, ProjectMoveReport, ProjectMoveRolesResult } from "@tugra/shared";
 import type { DbPost } from "./project-move-state";
+import { sameEnv, type EnvPrint } from "./project-move-env";
 
 /**
  * The verification report of a finished project move (lane H), pure. One check per fact the owner would otherwise have to go and look at.
@@ -17,6 +18,14 @@ export interface ReportApp {
   domains?: MoveDomainsReport | null;
   /** The app's generated host: it follows the server by itself and is not a DNS step. */
   magicHost?: string | null;
+  /** The variables (names fingerprinted, never values) before the first link was touched and after the move; null = could not be read, absent = not asked. */
+  envBefore?: EnvPrint | null;
+  envAfter?: EnvPrint | null;
+  /** The app's own log drains, and how many of them now sit on the target server (absent = not looked up). */
+  drainsTotal?: number;
+  drainsOnTarget?: number;
+  /** Its uptime monitor names the app's current address (null = the app has no address; absent = not looked up). */
+  monitorPointsAtApp?: boolean | null;
 }
 export interface ReportDb {
   sourceId: string;
@@ -51,6 +60,12 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
   const add = (code: ProjectMoveCheck["code"], itemRef: string, name: string, ok: boolean, consistency?: DbConsistencySummary) => checks.push({ code, itemRef, name, ok, ...(consistency ? { consistency } : {}) });
 
   for (const a of f.apps) add("app_running", a.id, a.name, a.serverId === f.targetServerId && (!a.wasRunning || a.status === "RUNNING"));
+  // What the apps carry along. Variables: counts and a hash of the names, compared; a lost one fails the move. Drains and monitors are said, not blocking.
+  for (const a of f.apps) {
+    if (a.envBefore && a.envAfter) checks.push({ code: "env_integrity", itemRef: a.id, name: a.name, ok: sameEnv(a.envBefore, a.envAfter), detail: { before: a.envBefore.count, after: a.envAfter.count } });
+    if (a.drainsTotal && a.drainsOnTarget !== undefined) checks.push({ code: "log_drains_moved", itemRef: a.id, name: a.name, ok: a.drainsOnTarget === a.drainsTotal, blocking: false, detail: { before: a.drainsTotal, after: a.drainsOnTarget } });
+    if (a.monitorPointsAtApp !== undefined && a.monitorPointsAtApp !== null) checks.push({ code: "monitor_target", itemRef: a.id, name: a.name, ok: a.monitorPointsAtApp, blocking: false });
+  }
   for (const d of f.dbs) {
     // A database that was never deployed has nothing running to check: it only has to sit on the target.
     const up = d.target !== null && (d.configOnly ? d.target.status === "NEW" || d.target.status === "RUNNING" : d.target.status === "RUNNING");
@@ -109,8 +124,11 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
   return { checks, dns, warnings: f.warnings, ...(actionRequired ? { actionRequired: true } : {}), ...(jobs.length ? { jobs } : {}), ...(pitr.length ? { pitr } : {}), ...(consistency.length ? { consistency } : {}), ...(roles.length ? { roles } : {}) };
 }
 
-/** The move's own facts hold. Advisory checks (DNS the owner has to finish) are open work, not a failed move. */
-export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok || c.advisory);
+/**
+ * The move's own facts hold. Advisory checks (DNS the owner has to finish) are open work, not a failed move; a line marked `blocking: false` is shown
+ * but does not stop the move from completing either.
+ */
+export const reportOk = (r: ProjectMoveReport): boolean => r.checks.every((c) => c.ok || c.advisory || c.blocking === false);
 
 /**
  * The report with the part that keeps changing after the move finished (the certificate of each name) taken fresh from the app moves, and,

@@ -4,6 +4,7 @@ import type { DbConsistencySummary } from "@tugra/shared";
 import type { FenceState } from "./db-fence-other";
 import type { MoveAckInput } from "../app-moves/dto";
 import type { SourceJobs } from "./db-move-jobs";
+import type { EnvPrint } from "./project-move-env";
 
 /**
  * What a project move remembers between steps (`ProjectMove.plan`, JSON). Ids, names and fixed stages only: no env value, no credential, no
@@ -118,6 +119,8 @@ export interface StoredApp {
   links: Array<{ envVar: string; databaseId: string }>;
   hadDbNetwork: boolean;
   wasRunning: boolean;
+  /** The app's variables (count and a hash of the names, never a name or a value) before its first link was touched: the report compares them after the move. */
+  env?: EnvPrint;
 }
 
 export interface StoredPlan {

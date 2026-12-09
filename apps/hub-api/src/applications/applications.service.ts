@@ -57,6 +57,7 @@ import type { PushAlias } from "../deploy/push-ref";
 import { injectableBuildArgs } from "../deploy/build-args";
 import { buildLogHistoryScript, type LogHistoryQuery } from "./log-history";
 import { MOVE_SHA_RE, isGitSourced, moveForwardKeyId, movePrebuildEligible, movePrebuildVersion, type MoveBuildPlan, type MovePin } from "./move-build";
+import { moveImagePull } from "./move-image-pin";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import type { SetPlacementInput } from "./dto";
 import { PlacementConstraintSchema } from "./dto";
@@ -1530,7 +1531,7 @@ export class ApplicationsService {
   private async buildDeploySpec(
     app: Application,
     depId: string,
-    o: { dispatch: boolean; markNonce?: string; moveBuild?: { sha: string; message: string | null; prebuiltVersion: string | null } | null; serviceDomains: Awaited<ReturnType<ApplicationsService["loadServiceDomains"]>> },
+    o: { dispatch: boolean; markNonce?: string; /** An app move of an IMAGE app: the digest ref the target pulls (see moveImageRef). */ movePull?: string | null; moveBuild?: { sha: string; message: string | null; prebuiltVersion: string | null } | null; serviceDomains: Awaited<ReturnType<ApplicationsService["loadServiceDomains"]>> },
   ): Promise<AppSpec> {
     const isCompose = app.source === "COMPOSE";
     const isGitCompose = isCompose && !!app.composePath && !!app.gitUrl;
@@ -1544,6 +1545,10 @@ export class ApplicationsService {
       if (o.moveBuild.prebuiltVersion) spec.prebuilt = { version: o.moveBuild.prebuiltVersion, sha: o.moveBuild.sha, message: o.moveBuild.message };
     }
     if (isCompose && o.serviceDomains.length > 0) spec.serviceDomains = o.serviceDomains;
+    if (o.movePull) {
+      spec.registryPull = { auth: spec.registryAuth, ref: o.movePull };
+      if (o.dispatch) this.deployLogs.push(app.id, "TUGRA: the move deploys the exact image the app ran (its recorded digest), not what its tag points at now\n");
+    }
     const resolved = await this.attachResolvedEnv(app, spec, { withBuild: true }); // shared vars + app env (app wins) + flags; build-time vars
     if (o.dispatch) this.logAutoMultiline(app.id, resolved.autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app); // BuildKit secret mounts (DOCKERFILE builds)
@@ -2242,6 +2247,21 @@ export class ApplicationsService {
     return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app), nonce: spec.markNonce };
   }
 
+  /** The digest ref the move's FORWARD deploy of an IMAGE app pulls (see moveImagePull), from the newest good deploy of the app (the move's own rows excluded); null for any other deploy. */
+  private async moveImageRef(dep: Deployment, app: Application): Promise<string | null> {
+    const moveId = dep.trigger === "move" && app.source === "IMAGE" ? moveForwardKeyId(dep.idempotencyKey) : null;
+    if (!moveId) return null;
+    const own = [`move:${moveId}`, `move:${moveId}:rb`];
+    const cur = await this.prisma.deployment.findFirst({
+      where: { appId: app.id, status: "SUCCESS", kind: { in: ["DEPLOY", "ROLLBACK"] }, OR: [{ idempotencyKey: null }, { idempotencyKey: { notIn: own } }] },
+      orderBy: { createdAt: "desc" },
+      select: { imageDigest: true, configSnapshot: true },
+    });
+    if (!cur) return null;
+    const snap = cur.configSnapshot as { image?: string | null } | null;
+    return moveImagePull(app, { imageDigest: cur.imageDigest, image: snap?.image ?? null });
+  }
+
   /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a
    *  container uses keeps its other tag. */
   movePrebuildRemoveScript(app: Application, moveId: string): string | null {
@@ -2261,6 +2281,27 @@ export class ApplicationsService {
     await this.drain(appId);
   }
 
+  /**
+   * The NAMES of every variable an app runs with (the team's shared variables, its own, its database links), sorted and distinct; never a
+   * value. A project move fingerprints it before and after to prove nothing was lost. Null when the app is gone or its variables cannot be read.
+   */
+  async envKeyNames(appId: string): Promise<string[] | null> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    if (!app) return null;
+    let own: string[];
+    try {
+      const v: unknown = app.envEnc ? JSON.parse(this.crypto.decrypt(app.envEnc)) : app.env;
+      if (v == null) own = [];
+      else if (typeof v === "object" && !Array.isArray(v)) own = Object.keys(v);
+      else return null;
+    } catch {
+      return null;
+    }
+    const shared = await this.prisma.sharedVariable.findMany({ where: { teamId: app.teamId }, select: { key: true } });
+    const links = app.isPreview ? [] : await this.prisma.appDatabaseLink.findMany({ where: { appId }, select: { envVar: true } });
+    return [...new Set([...shared.map((v) => v.key), ...own, ...links.map((l) => l.envVar)])].sort();
+  }
+
   /** Re-sync everything derived from "which server is the app on": log drains, tunnel ingress (when exposed) and the
    *  uptime monitor. Best-effort per step; returns the failed step names so the move can record a warning. */
   async syncAfterMove(appId: string, serverIds: string[]): Promise<string[]> {
@@ -2272,7 +2313,20 @@ export class ApplicationsService {
       for (const id of [...new Set(serverIds)]) await this.syncTunnelIngress(id).catch(() => failed.push("tunnel"));
     }
     await this.syncMonitor(appId).catch(() => failed.push("monitor"));
+    await this.repointMonitors(app.id, app.serverId, serverIds).catch(() => failed.push("monitor_targets"));
     return failed;
+  }
+
+  /** The app's own monitors that name the address of the server it just left follow it: `serverIds` are the two servers of the move, `currentServerId` the one the app row says it is on now (after a rollback that is the source again). */
+  private async repointMonitors(appId: string, currentServerId: string, serverIds: string[]): Promise<void> {
+    const servers = await this.prisma.server.findMany({ where: { id: { in: [...new Set(serverIds)] } }, select: { id: true, publicIp: true, publicIpv6: true } });
+    const now = servers.find((s) => s.id === currentServerId);
+    const left = servers.filter((s) => s.id !== currentServerId);
+    for (const kind of ["publicIp", "publicIpv6"] as const) {
+      const to = now?.[kind];
+      const from = left.map((s) => s[kind]).filter((x): x is string => !!x);
+      if (to && from.length) await this.monitors.repointForApp(appId, from, to);
+    }
   }
 
   /** System-side cancel of ANY non-terminal deploy of a move (the move's authority replaces a user's): a QUEUED row is
@@ -2734,7 +2788,9 @@ export class ApplicationsService {
       // The ONE place the deploy's spec is built (the same method renders the spec a push would dispatch, for the skip decision): settings, resolved
       // env, build args and secrets, certificate and DNS-01 hydration, git credential, registry destination. What is hashed for the SUCCESS row below
       // is this very object, so nothing is resolved twice.
-      const spec = await this.buildDeploySpec(app, dep.id, { dispatch: true, markNonce, moveBuild: this.moveBuildOverride(dep, app), serviceDomains });
+      // App move of an IMAGE app: the target pulls the digest the app ran (its registry credentials ride the same private login), never what the tag points at today.
+      const movePull = !app.buildServerId && !(app.pushToRegistry && app.registryId) ? await this.moveImageRef(dep, app) : null;
+      const spec = await this.buildDeploySpec(app, dep.id, { dispatch: true, markNonce, moveBuild: this.moveBuildOverride(dep, app), movePull, serviceDomains });
       // The fingerprint of the exact spec this deploy dispatches (deploy/input-fingerprint.ts), recorded on its SUCCESS row and compared by a later push
       // (pushMatchesRunning). An app move's deploy builds a pinned commit with its own overrides and a preview is its own app: never a skip target (null).
       const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, dep.id, serviceDomains).fingerprint;

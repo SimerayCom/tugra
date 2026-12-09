@@ -15,6 +15,8 @@ interface Opts {
   active?: boolean;
   move?: Row | null;
   dbRows?: Record<string, Row>;
+  /** The project's environments (default one: e1). */
+  envs?: string[];
   linkCounts?: Record<string, number>;
   due?: Row[];
   childActive?: boolean;
@@ -50,7 +52,7 @@ function make(o: Opts = {}) {
   const dbRows: Record<string, Row> = o.dbRows ?? {};
   const prisma = {
     project: { findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (where.id === "p1" ? projectRow : null)) },
-    environment: { findMany: jest.fn(async () => [{ id: "e1" }]) },
+    environment: { findMany: jest.fn(async () => (o.envs ?? ["e1"]).map((id) => ({ id }))) },
     application: { findMany: jest.fn(async () => apps) },
     database: {
       findMany: jest.fn(async () => dbs),
@@ -598,5 +600,44 @@ describe("ProjectMovesService.preview: the databases' own preflight", () => {
     const off = make({ online: { s2: false }, dbPre: { blockers: [], warnings: [] } });
     await off.svc.preview("u1", { projectId: "p1", targetServerId: "s2", acknowledge: {} } as never);
     expect(off.dbPre.check).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProjectMovesService: what a project move takes along (environments, previews, replicas)", () => {
+  it("every environment of the project moves together: apps and databases are read across all of them, never one environment only", async () => {
+    const t = make({ envs: ["e-prod", "e-staging", "e-dev"] });
+    await t.svc.preview("u1", PREVIEW);
+    const appWhere = (t.prisma.application.findMany as jest.Mock).mock.calls[0][0].where;
+    expect(appWhere.environmentId).toEqual({ in: ["e-prod", "e-staging", "e-dev"] });
+    expect(appWhere.teamId).toBe("t1");
+    expect((t.prisma.database.findMany as jest.Mock).mock.calls[0][0].where.environmentId).toEqual({ in: ["e-prod", "e-staging", "e-dev"] });
+    expect((t.prisma.environment.findMany as jest.Mock).mock.calls[0][0].where).toEqual({ projectId: "p1" });
+  });
+
+  it("the plan lists the apps and databases of every environment as items, in one move", async () => {
+    const apps = [
+      { id: "a-prod", name: "web-prod", serverId: "s1", status: "RUNNING" },
+      { id: "a-stg", name: "web-staging", serverId: "s1", status: "RUNNING" },
+    ];
+    const t = make({ envs: ["e-prod", "e-staging"], apps });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(p.items.filter((i) => i.kind === "application").map((i) => i.name)).toEqual(["web-prod", "web-staging"]);
+  });
+
+  it("a preview deployment is never an item of its own (it follows its parent): the query excludes them, and a parent that still has previews is refused with a named blocker", async () => {
+    const t = make({ preflight: (id) => (id === "a1" ? ["previews_exist"] : []) });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect((t.prisma.application.findMany as jest.Mock).mock.calls[0][0].where.isPreview).toBe(false);
+    expect(p.blockers).toContainEqual({ code: "app_preflight_failed", ref: "web", codes: ["previews_exist"] });
+    await expect(t.svc.start("u1", START)).rejects.toBeInstanceOf(ConflictException);
+    expect(t.created).toEqual([]);
+  });
+
+  it("an app scaled over a swarm cluster (several replicas) is refused by name, never moved as one replica", async () => {
+    const t = make({ preflight: (id) => (id === "a2" ? ["cluster_app"] : []) });
+    const p = await t.svc.preview("u1", PREVIEW);
+    expect(p.blockers).toContainEqual({ code: "app_preflight_failed", ref: "worker", codes: ["cluster_app"] });
+    await expect(t.svc.start("u1", START)).rejects.toBeInstanceOf(ConflictException);
+    expect(t.runner.run).not.toHaveBeenCalled();
   });
 });

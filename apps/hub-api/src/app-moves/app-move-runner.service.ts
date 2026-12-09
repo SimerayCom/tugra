@@ -41,6 +41,7 @@ import { MovePreflightService } from "./move-preflight.service";
 import { describeBuildFailure } from "./build-failure";
 import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
+import { carryComposeImages } from "./move-compose-images";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
@@ -409,6 +410,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
     if (!app || app.serverId !== move.sourceServerId) throw new MoveAbort("changed_under_us", "PRECHECK");
+    if (app.source === "COMPOSE") await this.carryComposeRunning(run, app, id, move.sourceServerId, move.targetServerId, 0);
     const bp = await this.apps.moveBuildPlan(app, id);
     if (bp.git && !bp.pin) await this.warn(id, "move_build_unpinned");
     if (!bp.prebuild || !bp.pin) return;
@@ -434,6 +436,10 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number): Promise<"built" | "skipped"> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) return "skipped";
+    if (app.source === "COMPOSE") {
+      const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
+      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx)) > 0 ? "built" : "skipped";
+    }
     const bp = await this.apps.moveBuildPlan(app, stagingId);
     if (!bp.prebuild || !bp.pin) return "skipped";
     const version = stagedPrebuildVersion(bp.pin.sha);
@@ -501,6 +507,37 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (host === "source") await this.carryPrebuilt(run, app, version, srcServerId, dstServerId, carry);
     this.note(run, host === "source" ? "image built on the source and carried to the target" : "image built on the target");
     await this.flushLog(run);
+  }
+
+  /**
+   * A compose app moves with the images its containers run (see move-compose-images.ts), carried before anything stops. Nothing to carry,
+   * no carrier in this hub or an image that cannot travel leaves the stack to pull as it always did; an agent that goes offline aborts
+   * the move while the source still serves. Returns how many images travelled.
+   */
+  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number): Promise<number> {
+    const images = this.images;
+    if (!images) return 0;
+    try {
+      const r = await carryComposeImages(
+        {
+          cmd: (server, script) => this.cmd(run, server, script, "deploy", MOVE_TIMEOUTS.stat),
+          ensure: (ref, n) => images.ensureOnTarget({ moveId: id, idx: imageIdx(n), srcServerId, dstServerId, ref }).then(() => undefined),
+          note: (line) => this.note(run, line),
+        },
+        app,
+        srcServerId,
+        dstServerId,
+        idx,
+      );
+      if (r.kept.length) await this.warn(id, "compose_image_differs", { refs: r.kept });
+      await this.flushLog(run);
+      return r.carried;
+    } catch (e) {
+      if (this.offline(e) || (e as { reason?: unknown }).reason === "agent_offline") throw new MoveAbort("agent_offline", "PRECHECK");
+      this.note(run, "the stack's running images could not be carried: the target pulls them");
+      await this.flushLog(run);
+      return 0;
+    }
   }
 
   /** Carry the image the app's container runs on the source to the target, named as the move's pre-built image. False when there is

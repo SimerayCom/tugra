@@ -193,3 +193,33 @@ describe("taskExecCommand (a stack's task runs in its compose service)", () => {
     expect(cmd).not.toContain("compose.service=");
   });
 });
+
+describe("ScheduledTaskRunnerService: a moved app's tasks keep running, now on the new server", () => {
+  const moved = { application: { id: "app1", name: "blog", teamId: "t1", serverId: "s2" } };
+
+  it("a task is the app's, not the server's: after the cutover (serverId flipped, same app id) the next tick sends the same command to the target", async () => {
+    const before = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "" }));
+    await before.svc.runTask("tk1");
+    const after = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "" }), moved);
+    await after.svc.runTask("tk1");
+    expect(before.sendCommand.mock.calls[0][0]).toBe("s1");
+    expect(after.sendCommand.mock.calls[0][0]).toBe("s2");
+    expect(after.sendCommand.mock.calls[0][1]).toBe(before.sendCommand.mock.calls[0][1]); // same container name, same command
+    expect(after.sendCommand.mock.calls[0][2]).toBe("schedule");
+  });
+
+  it("a stack's task finds its compose service by the project label, which the move keeps (the project is named after the app id)", async () => {
+    const compose = { application: { id: "app1", name: "shop", teamId: "t1", serverId: "s2", source: "COMPOSE", composeAdopt: null }, container: "worker" };
+    const t = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "" }), compose);
+    await t.svc.runTask("tk1");
+    expect(t.sendCommand.mock.calls[0][0]).toBe("s2");
+    expect(t.sendCommand.mock.calls[0][1]).toContain("label=com.docker.compose.project=tugra_app1");
+    expect(t.sendCommand.mock.calls[0][1]).toContain("label=com.docker.compose.service=worker");
+  });
+
+  it("the task's schedule, zone, timeout and enabled flag are on the task row, which a move never rewrites: a disabled task stays disabled on the target", async () => {
+    const t = make(jest.fn().mockResolvedValue({ exitCode: 0, output: "" }), { ...moved, enabled: false });
+    await t.svc.runTask("tk1");
+    expect(t.sendCommand).not.toHaveBeenCalled();
+  });
+});

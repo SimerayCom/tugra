@@ -93,6 +93,11 @@ interface Opts {
   copyVersion?: string | null;
   /** What the comparison of the restored copy with the source finds (absent = the engine has no such check). */
   consistency?: "ok" | "estimated" | "mismatch" | "unavailable" | "throws";
+  /** The variable NAMES of an app: `nth` counts the reads of that app (0 = before the move, 1 = after). Gives the apps service its envKeyNames. */
+  envKeys?: (appId: string, nth: number) => string[] | null;
+  /** App-scoped log drains, uptime monitors (the runner's verification looks them up). */
+  logDrains?: Array<{ appId: string; serverId: string }>;
+  monitors?: Array<{ appId: string; target: string }>;
 }
 
 function make(o: Opts = {}) {
@@ -124,6 +129,7 @@ function make(o: Opts = {}) {
   w.move = { id: "pm1", teamId: "t1", actorId: "u1", projectId: "p1", sourceServerId: "s1", targetServerId: "s2", phase: "QUEUED", plan, items, retainDays: 7, repointDns: false, archiveUntil: null, failureReason: null, cancelRequested: o.cancel === true, ownerId: o.ownerId ?? null, heartbeatAt: null, startedAt: null, finishedAt: null, createdAt: new Date(), ...o.moveRow };
 
   let seq = 0;
+  const reads = new Map<string, number>();
   const prisma = {
     projectMove: {
       findUnique: jest.fn(async () => ({ ...w.move })),
@@ -162,6 +168,8 @@ function make(o: Opts = {}) {
     backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
     backup: { findUnique: jest.fn(async () => ({ filename: "f.dump.gz", destinationId: "dest1", databaseId: "d1", sizeBytes: BigInt(1000) })) },
     restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status?: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && (where.status === undefined || r.status === where.status)) ?? null) },
+    ...(o.logDrains ? { logDrain: { findMany: jest.fn(async () => o.logDrains) } } : {}),
+    ...(o.monitors ? { monitor: { findMany: jest.fn(async () => o.monitors) } } : {}),
   };
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
   const agentWs = {
@@ -216,6 +224,15 @@ function make(o: Opts = {}) {
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.stop:${id}`); w.apps.get(id)!.status = "STOPPED"; }),
     start: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.start:${id}`); w.apps.get(id)!.status = "RUNNING"; }),
     deploy: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.deploy:${id}`); w.apps.get(id)!.status = o.appStaysStopped ? "STOPPED" : "RUNNING"; }),
+    ...(o.envKeys
+      ? {
+          envKeyNames: jest.fn(async (id: string) => {
+            const nth = reads.get(id) ?? 0;
+            reads.set(id, nth + 1);
+            return o.envKeys!(id, nth);
+          }),
+        }
+      : {}),
   };
   const links = {
     remove: jest.fn(async (_u: string, appId: string, linkId: string) => { w.calls.push(`link.remove:${appId}:${linkId}`); w.links = w.links.filter((l) => l.id !== linkId); }),
@@ -2577,3 +2594,60 @@ describe("ProjectMoveRunnerService: a restore or a copy cannot outrun the freeze
   });
 });
 
+describe("ProjectMoveRunnerService: what the apps carry along is checked in the report", () => {
+  const same = (id: string) => (id === "a1" ? ["DATABASE_URL", "SECRET_KEY", "PORT"] : ["QUEUE_URL"]);
+
+  it("the variables are fingerprinted before the first link is touched (names and count only) and compared after the move", async () => {
+    const { svc, w } = make({ envKeys: (id) => same(id) });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const stored = planOf(w).apps.a1 as unknown as { env?: { count: number; hash: string } };
+    expect(stored.env).toEqual({ count: 3, hash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const check = planOf(w).report!.checks.find((c) => c.code === "env_integrity" && c.itemRef === "a1");
+    expect(check).toMatchObject({ ok: true, detail: { before: 3, after: 3 } });
+    // the stored plan holds no variable name (the link's own variable name was already there) and no value
+    expect(JSON.stringify(w.move.plan)).not.toMatch(/SECRET_KEY|"PORT"/);
+  });
+
+  it("a variable that is gone after the move ends the move FAILED (verify_failed) and the report says how many were lost", async () => {
+    const { svc, w } = make({ envKeys: (id, nth) => (id === "a1" && nth > 0 ? ["DATABASE_URL", "PORT"] : same(id)) });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("FAILED");
+    expect(w.move.failureReason).toBe("verify_failed");
+    expect(planOf(w).report!.checks.find((c) => c.code === "env_integrity" && c.itemRef === "a1")).toMatchObject({ ok: false, detail: { before: 3, after: 2 } });
+  });
+
+  it("variables that cannot be read leave no env line and never fail the move", async () => {
+    const { svc, w } = make({ envKeys: () => null });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report!.checks.some((c) => c.code === "env_integrity")).toBe(false);
+  });
+
+  it("an apps service without the variable reader (an older hub piece) leaves the move as it was", async () => {
+    const { svc, w } = make();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report!.checks.some((c) => c.code === "env_integrity")).toBe(false);
+  });
+
+  it("log drains that did not follow the app and a monitor that names the old address are said in the report but do not fail the move", async () => {
+    const { svc, w } = make({
+      logDrains: [{ appId: "a1", serverId: "s2" }, { appId: "a1", serverId: "s1" }],
+      monitors: [{ appId: "a1", target: "https://web.old.example.net" }],
+    });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const checks = planOf(w).report!.checks;
+    expect(checks.find((c) => c.code === "log_drains_moved")).toMatchObject({ itemRef: "a1", ok: false, blocking: false, detail: { before: 2, after: 1 } });
+    expect(checks.find((c) => c.code === "monitor_target")).toMatchObject({ itemRef: "a1", ok: false, blocking: false });
+  });
+
+  it("drains and the monitor on the target are green", async () => {
+    const { svc, w } = make({ logDrains: [{ appId: "a1", serverId: "s2" }], monitors: [{ appId: "a1", target: "https://web.example.com" }] });
+    await svc.run("pm1");
+    const checks = planOf(w).report!.checks;
+    expect(checks.find((c) => c.code === "log_drains_moved")).toMatchObject({ ok: true });
+    expect(checks.find((c) => c.code === "monitor_target")).toMatchObject({ ok: true });
+  });
+});
