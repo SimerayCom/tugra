@@ -9,6 +9,9 @@ const BATCH = 5000;
 // breather between them so a first prune after an upgrade (hours of now-expired raw rows) never holds a long lock or starves ingest.
 const METRIC_BATCH = 20_000;
 const METRIC_PAUSE_MS = 25;
+/** Important (status-change) heartbeats are rare and carry the incident history: kept this many times as long as the others, and never less than the status page's incident window. */
+const IMPORTANT_HEARTBEAT_FACTOR = 12;
+const INCIDENT_WINDOW_DAYS = 90;
 
 /** The time-series tables the batched prune may touch, with the indexed column its cutoff applies to (never user input). */
 const METRIC_TABLES = {
@@ -26,7 +29,8 @@ type MetricTable = keyof typeof METRIC_TABLES;
  * and the 1-minute / 5-minute rollups). Tiers (metrics/metric-tiers.ts): raw host samples
  * METRICS_RAW_RETENTION_HOURS, raw container samples METRICS_CONTAINER_RAW_RETENTION_HOURS, 1-minute rollups
  * METRICS_ROLLUP_1M_RETENTION_HOURS, 5-minute rollups METRICS_ROLLUP_RETENTION_DAYS; non-important heartbeats
- * for HEARTBEAT_RETENTION_DAYS — `important` (status-change) beats are NEVER pruned. Deletes run in small
+ * for HEARTBEAT_RETENTION_DAYS, `important` (status-change) beats for 12 times that (a year by default, never under the 90 days the
+ * status page reads incidents from). Deletes run in small
  * batches so a large backlog never becomes one long, table-locking DELETE.
  */
 @Injectable()
@@ -74,6 +78,7 @@ export class RetentionRunnerService {
     const hostRawCutoff = new Date(Date.now() - tiers.hostRawMs);
     const containerRawCutoff = new Date(Date.now() - tiers.containerRawMs);
     const hbCutoff = new Date(Date.now() - hbDays * 86_400_000);
+    const importantHbCutoff = new Date(Date.now() - Math.max(hbDays * IMPORTANT_HEARTBEAT_FACTOR, INCIDENT_WINDOW_DAYS) * 86_400_000);
     const rollup1mCutoff = new Date(Date.now() - tiers.rollup1mMs);
     const rollup5mCutoff = new Date(Date.now() - tiers.rollup5mMs);
     const deployCutoff = new Date(Date.now() - deployDays * 86_400_000);
@@ -82,11 +87,16 @@ export class RetentionRunnerService {
 
     const metric = await this.pruneBatched("Metric", hostRawCutoff);
     const containerMetric = await this.pruneBatched("ContainerMetric", containerRawCutoff);
-    // Preserve `important` beats (monitor up/down transitions) regardless of age.
-    const heartbeat = await this.pruneOlderThan(
+    // `important` beats (monitor up/down transitions) are the incident history: they outlive the others, but are bounded too.
+    const routineBeats = await this.pruneOlderThan(
       (take) => this.prisma.heartbeat.findMany({ where: { ts: { lt: hbCutoff }, important: false }, select: { id: true }, take }),
       (ids) => this.prisma.heartbeat.deleteMany({ where: { id: { in: ids } } }),
     );
+    const importantBeats = await this.pruneOlderThan(
+      (take) => this.prisma.heartbeat.findMany({ where: { ts: { lt: importantHbCutoff }, important: true }, select: { id: true }, take }),
+      (ids) => this.prisma.heartbeat.deleteMany({ where: { id: { in: ids } } }),
+    );
+    const heartbeat = routineBeats + importantBeats;
     // The 1-minute rollups are only the input of the 5-minute tier: never drop a minute the 5-minute roll has not
     // folded yet. The 5-minute tier is filled newest-first after an upgrade (the recent days first, then backwards), so
     // "folded" is the span [oldest 5-minute bucket, newest 5-minute bucket]:

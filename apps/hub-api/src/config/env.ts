@@ -196,7 +196,7 @@ export const envSchema = z
   // METRICS_RAW_RETENTION_HOURS (default 26: a 24 h chart keeps full fidelity) and raw CONTAINER samples older than
   // METRICS_CONTAINER_RAW_RETENTION_HOURS (default 6: all the live charts need). The 1-minute rollups are kept
   // METRICS_ROLLUP_1M_RETENTION_HOURS (48), the 5-minute rollups METRICS_ROLLUP_RETENTION_DAYS (28); longer chart
-  // ranges are served from those. Non-important heartbeats are kept HEARTBEAT_RETENTION_DAYS.
+  // ranges are served from those. Non-important heartbeats are kept HEARTBEAT_RETENTION_DAYS; important (status-change) ones 12 times that, never under 90 days.
   METRICS_RAW_RETENTION_HOURS: z.coerce.number().int().positive().optional(), // unset = 26; an explicit value also covers containers until the next variable is set
   METRICS_CONTAINER_RAW_RETENTION_HOURS: z.coerce.number().int().positive().optional(), // unset = 6 (or METRICS_RAW_RETENTION_HOURS when that is set)
   METRICS_ROLLUP_1M_RETENTION_HOURS: z.coerce.number().int().positive().default(48),

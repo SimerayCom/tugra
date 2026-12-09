@@ -82,6 +82,35 @@ describe("RetentionRunnerService", () => {
     expect(hbCut.getTime()).toBeLessThan(cutoffOf(forTable(statements, "MetricRollup5m")[0]).getTime() + 3 * 86_400_000);
   });
 
+  describe("important heartbeats (monitor status changes)", () => {
+    const hbWhere = (prisma: { heartbeat: { findMany: jest.Mock } }, n: number) => prisma.heartbeat.findMany.mock.calls[n]?.[0]?.where;
+
+    it("are pruned too, but only after much longer than the other heartbeats: 12 times HEARTBEAT_RETENTION_DAYS (a year by default)", async () => {
+      const { svc, prisma } = make();
+      const t0 = Date.now();
+      await svc.prune();
+      const w = hbWhere(prisma, 1);
+      expect(w?.important).toBe(true);
+      expect((t0 - (w.ts.lt as Date).getTime()) / 86_400_000).toBeCloseTo(360, 1);
+      expect(hbWhere(prisma, 0).important).toBe(false);
+    });
+
+    it("never fall under the 90 days the status page reads incidents from, whatever the heartbeat setting", async () => {
+      const { svc, prisma } = make({ HEARTBEAT_RETENTION_DAYS: 3 });
+      const t0 = Date.now();
+      await svc.prune();
+      expect((t0 - (hbWhere(prisma, 1).ts.lt as Date).getTime()) / 86_400_000).toBeCloseTo(90, 1);
+    });
+
+    it("are deleted by id in batches and counted with the heartbeats", async () => {
+      const { svc, prisma, pages } = make();
+      pages.heartbeat = [[{ id: "h1" }], [{ id: "h2" }, { id: "h3" }]];
+      const res = await svc.prune();
+      expect(prisma.heartbeat.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["h2", "h3"] } } });
+      expect(res.heartbeat).toBe(3);
+    });
+  });
+
   it("honours the configured retention overrides", async () => {
     const { svc, statements } = make({ METRICS_RAW_RETENTION_HOURS: 48, METRICS_CONTAINER_RAW_RETENTION_HOURS: 12, METRICS_ROLLUP_1M_RETENTION_HOURS: 72, METRICS_ROLLUP_RETENTION_DAYS: 14 }, { newest5m: { bucket: new Date(Date.now() + 86_400_000) } });
     const t0 = Date.now();
