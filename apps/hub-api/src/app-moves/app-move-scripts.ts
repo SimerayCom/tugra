@@ -117,7 +117,7 @@ export const PORTS_END_MARKER = "TUGRA_PORTS_END";
 
 /** POSIX sh run INSIDE a `--network host` container: the host's listening ports from netstat (BusyBox helper) or, in an
  *  image without netstat (the agent image), from the host's /proc/net/tcp{,6}. Ends with the marker only on success. */
-const PORTS_INNER_SH = [
+export const PORTS_INNER_SH = [
   `if command -v netstat >/dev/null 2>&1 && L=$(netstat -tln 2>/dev/null) && [ -n "$L" ]; then printf '%s\\n' "$L" | awk '${NETSTAT_PORTS_AWK}'; echo ${PORTS_END_MARKER};`,
   `elif [ -r /proc/net/tcp ]; then cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '${PROC_TCP_PORTS_AWK}'; echo ${PORTS_END_MARKER}; fi`,
 ].join(" ");
