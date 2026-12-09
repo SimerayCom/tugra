@@ -27,6 +27,9 @@ const RETRY_BACKOFF_MAX_MS = 60_000;
 /** The biggest image (as docker sizes it, uncompressed) a move carries. Larger is refused before anything is sent. */
 export const MAX_IMAGE_BYTES = 40 * GIB;
 
+/** A size in words: GiB when it is that big, MiB or bytes below (a limit can be set small). */
+const sizeWords = (n: number): string => (n >= GIB ? `${Math.ceil(n / GIB)} GiB` : n >= 1024 ** 2 ? `${Math.ceil(n / 1024 ** 2)} MiB` : `${n} bytes`);
+
 /** Why an image could not be carried. `reason` is a fixed code; the message is a worded sentence (names and ids, never script output). */
 export type ImageCarryReason = "agent_offline" | "not_local_image" | "source_missing" | "source_unreadable" | "too_large" | "no_space" | "pack_failed" | "part_failed" | "transfer_failed" | "transfer_stalled" | "load_failed" | "id_mismatch";
 
@@ -84,6 +87,8 @@ export class ImageCarryService {
   /** Back-off after a failed attempt of a part (doubles, up to the max); tests set it to 0. */
   retryBackoffMs = RETRY_BACKOFF_MS;
   retryBackoffMaxMs = RETRY_BACKOFF_MAX_MS;
+  /** The biggest image (as docker sizes it) this service carries; tests set a small one. */
+  maxImageBytes = MAX_IMAGE_BYTES;
 
   constructor(
     private readonly agentWs: AgentWsServer,
@@ -128,7 +133,7 @@ export class ImageCarryService {
           out.push({ ref, state: "unavailable", sizeBytes: src.sizeBytes, reason: "id_mismatch" });
           continue;
         }
-        if (src.sizeBytes > MAX_IMAGE_BYTES) {
+        if (src.sizeBytes > this.maxImageBytes) {
           out.push({ ref, state: "unavailable", sizeBytes: src.sizeBytes, reason: "too_large" });
           continue;
         }
@@ -148,7 +153,7 @@ export class ImageCarryService {
     const src = await this.probe(i.srcServerId, i.ref);
     if (!src.present) throw new ImageCarryError("source_missing", `the image "${i.ref}" is not on the source server any more, so the move cannot give the target the identical image`);
     if (!idMatchesTag(src.id, i.ref)) throw new ImageCarryError("id_mismatch", `the tag "${i.ref}" does not name the image the source server holds under it (${src.id.slice(0, 19)}), so it is not carried`);
-    if (src.sizeBytes > MAX_IMAGE_BYTES) throw new ImageCarryError("too_large", `the image "${i.ref}" is ${Math.ceil(src.sizeBytes / GIB)} GiB, more than the ${MAX_IMAGE_BYTES / GIB} GiB a move carries`);
+    if (src.sizeBytes > this.maxImageBytes) throw new ImageCarryError("too_large", `the image "${i.ref}" is ${sizeWords(src.sizeBytes)}, more than the ${sizeWords(this.maxImageBytes)} a move carries`);
 
     const dst = await this.probe(i.dstServerId, i.ref);
     if (dst.present) {
