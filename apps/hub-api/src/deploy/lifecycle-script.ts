@@ -35,13 +35,20 @@ export function artifactGate(file: string, marker: string): string {
 export function labelLifecycleSteps(project: string, workingDir: string | null, op: LifecycleOp): string[] {
   const filters = `--filter label=com.docker.compose.project=${project}${workingDir ? ` --filter label=com.docker.compose.project.working_dir=${shq(workingDir)}` : ""}`;
   const ids = `TUGRA_IDS=$(docker ps -aq ${filters} 2>/dev/null)`;
+  // START / RESTART must find the stack: an empty match (the stack is gone) or a failed Docker lookup is a FAILURE, never "nothing to do"
+  // (the API would otherwise mark a missing stack RUNNING). stop / logs / down stay idempotent.
+  const found = (verb: string): string[] => [
+    `TUGRA_IDS=$(docker ps -aq ${filters}) || { echo "TUGRA: could not look up this stack's containers (the Docker lookup failed)" >&2; exit 1; }`,
+    `[ -n "$TUGRA_IDS" ] || { echo "TUGRA: no container of this stack was found on this server, so nothing was ${verb}ed" >&2; exit 1; }`,
+    `docker ${verb} $TUGRA_IDS`,
+  ];
   switch (op.kind) {
     case "stop":
       return [ids, `[ -z "$TUGRA_IDS" ] || docker stop $TUGRA_IDS`];
     case "start":
-      return [ids, `[ -z "$TUGRA_IDS" ] || docker start $TUGRA_IDS`];
+      return found("start");
     case "restart":
-      return [ids, `[ -z "$TUGRA_IDS" ] || docker restart $TUGRA_IDS`];
+      return found("restart");
     case "logs":
       return [ids, `for TUGRA_C in $TUGRA_IDS; do docker logs --tail ${op.tail} "$TUGRA_C" 2>&1; done`];
     case "down": {
