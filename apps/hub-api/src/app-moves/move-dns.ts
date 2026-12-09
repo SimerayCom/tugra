@@ -231,6 +231,23 @@ async function apply(dns: MoveDnsApi, input: RepointInput, host: string, ledger:
 }
 
 /**
+ * Is the zone a stored ledger wrote into still the zone public DNS delegates the name to (the same evidence {@link locateZone} asks for before a
+ * write: public delegation read, credential still the team's, zone name = the delegated apex, nameservers the delegated ones, zone active)? A
+ * ledger is history: before it is replayed the name must still be where it was written.
+ */
+export async function ledgerZoneDelegated(deps: { dns: MoveDnsApi; lookup: DelegationLookup }, input: { teamId: string; actorUserId: string }, host: string, ledger: MoveDnsLedger): Promise<boolean> {
+  const d = await deps.lookup.delegation(host).catch(() => ({ ok: false as const }));
+  if (!d.ok) return false;
+  try {
+    if (!(await deps.dns.credentialInTeam(input.actorUserId, ledger.credentialId, input.teamId))) return false;
+    const info = await deps.dns.zoneInfo(input.actorUserId, ledger.credentialId, ledger.zoneId);
+    return info.name === d.apex && nsMatch(info.nameServers, d.ns) && info.status === "active";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Put back what a move wrote, judged by its ledger (never by what a resolver shows): only while the whole RRset at the name is exactly what the
  * move left, so a record the owner replaced or added since (a new AAAA included) is a conflict for the owner, not something to undo or recreate.
  */

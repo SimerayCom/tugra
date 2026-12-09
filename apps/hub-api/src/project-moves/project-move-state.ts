@@ -107,7 +107,7 @@ export type UndoAppStage = "pending" | "stopped" | "unlinked" | "moving" | "move
 export type UndoDbStage = "pending" | "synced" | "unset" | "copy_removed";
 export interface UndoState {
   apps: Record<string, { stage: UndoAppStage; moveId?: string }>;
-  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** The fence on the COPY while its data goes back. */ engineFence?: FenceState; /** When the restore back into the source was first dispatched (recorded BEFORE it is). */ restoreSince?: string; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
+  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** The fence on the COPY while its data goes back. */ engineFence?: FenceState; /** The undo is about to stop the fenced copy (set after its fence was proven live, BEFORE the stop): a retry that finds the copy stopped finishes the confirmation instead of asking a stopped server for its fence. */ copyStopIntent?: boolean; /** The copy was stopped, and the stop confirmed, while its fence was proven: nothing can write to it, so it may be removed without a live fence check (a stopped server holds none). Valid only while the copy is not running. */ copyStopped?: boolean; /** When the restore back into the source was first dispatched (recorded BEFORE it is). */ restoreSince?: string; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
 }
 
 /** `unlinking`: the links and flags are recorded, removal is under way (a crash here still leaves what rollback needs). */

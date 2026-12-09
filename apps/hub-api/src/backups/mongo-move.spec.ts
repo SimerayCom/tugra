@@ -70,16 +70,30 @@ describe("MongoDB move (rows 18 and 19)", () => {
       const roles = new Map<string, Doc>((over.roles ?? []).map((r) => [r, mkDoc(r)] as [string, Doc]));
       const authz: Record<string, { users: Doc[]; roles: Doc[] }> = {};
       const journal: Array<Record<string, unknown>> = [];
+      /** the collections of the internal \`local\` database: name -> documents (null once dropped) */
+      const local: Record<string, Doc[] | Array<Record<string, unknown>>> = {};
+      const asked: string[] = [];
+      let snap: { users: string[]; roles: string[] } | undefined;
       const authzOf = (n: string) => (authz[n] ??= { users: n.endsWith("_authz") && n.startsWith("tugra_stg_") ? [mkDoc("admin.root"), ...(over.stagedUsers ?? []).map(mkDoc)] : [], roles: n.endsWith("_authz") && n.startsWith("tugra_stg_") ? (over.stagedRoles ?? []).map(mkDoc) : [] });
       const cur = (docs: Doc[]) => ({ toArray: () => docs, find: undefined });
       const finder = (src: () => Doc[], q?: { _id?: { $ne: string } }) => cur(src().filter((d) => d._id !== q?._id?.$ne));
-      const handle = (name: string): Record<string, unknown> => ({
+      const handle = (name: string): Record<string, unknown> => (asked.push(name), {
         getCollectionInfos: (f: { name?: string }) =>
           Object.entries(dbs[name] ?? {}).filter(([n]) => !f.name || n === f.name).map(([n, c]) => ({ name: n, type: c.type, options: c.type === "view" ? { viewOn: c.viewOn, pipeline: c.pipeline } : {} })),
         getCollection: (c: string) => {
           if (name === "admin" && c === "system.users") return { findOne: () => users.get("admin.root"), find: (q?: { _id?: { $ne: string } }) => finder(() => [...users.values()], q) };
           if (name === "admin" && c === "system.roles") return { find: () => finder(() => [...roles.values()]) };
-          if (name.includes("_journal") && c === "ops") return { insertOne: (d: Record<string, unknown>) => { journal.push(d); calls.push(`journal ${String(d.k)}`); } };
+          if (name === "local" && /^tugra_sw_[0-9a-f]+_ops$/.test(c)) return { insertOne: (d: Record<string, unknown>) => { journal.push(d); (local[c] ??= []).push(d as never); calls.push(`journal ${String(d.k)}`); }, drop: () => { calls.push(`drop local.${c}`); delete local[c]; } };
+          if (name === "local" && /^tugra_sw_[0-9a-f]+_(users|roles)$/.test(c)) {
+            const get = () => (local[c] ??= []) as Doc[];
+            return {
+              find: (q?: { _id?: { $ne: string } }) => finder(get, q),
+              deleteMany: () => { local[c] = []; },
+              insertMany: (d: Doc[]) => { if (!over.journalLoses) local[c] = [...get(), ...d]; },
+              countDocuments: () => get().length,
+              drop: () => { calls.push(`drop local.${c}`); delete local[c]; },
+            };
+          }
           if (name.endsWith("_authz") && (c === "users" || c === "roles")) {
             const a = authzOf(name);
             const k = c as "users" | "roles";
@@ -92,7 +106,11 @@ describe("MongoDB move (rows 18 and 19)", () => {
           }
           return { drop: () => { calls.push(`drop ${name}.${c}`); delete dbs[name]?.[c]; } };
         },
-        dropUser: (u: string) => { calls.push("dropUser " + u); users.delete(name + "." + u); },
+        dropUser: (u: string) => {
+          calls.push("dropUser " + u);
+          snap ??= { users: ((local["tugra_sw_ab12cd34_users"] ?? []) as Doc[]).map((d) => d._id), roles: ((local["tugra_sw_ab12cd34_roles"] ?? []) as Doc[]).map((d) => d._id) };
+          users.delete(name + "." + u);
+        },
         dropRole: (r: string) => { calls.push("dropRole " + r); roles.delete(name + "." + r); },
         createView: (n: string, on: string, pipeline: unknown[]) => { calls.push(`createView ${name}.${n}`); if (over.failCreateView === `${name}.${n}`) throw new Error("boom"); (dbs[name] ??= {})[n] = { type: "view", viewOn: on, pipeline }; },
         dropDatabase: () => { calls.push("dropDatabase " + name); delete dbs[name]; },
@@ -114,16 +132,19 @@ describe("MongoDB move (rows 18 and 19)", () => {
             merges += 1;
             calls.push(`merge drop=${String(c.drop)} from=${String(c.tempUsersCollection)}`);
             if (over.mergeFails || over.failMergeNo === merges) return { ok: 0 };
-            const from = String(c.tempUsersCollection).replace(/\.users$/, "");
-            for (const d of authzOf(from).users) if (!users.has(d._id)) users.set(d._id, d);
-            for (const d of authzOf(from).roles) if (!roles.has(d._id)) roles.set(d._id, d);
+            const tu = String(c.tempUsersCollection);
+            const tr = String(c.tempRolesCollection);
+            const fromUsers = tu.startsWith("local.") ? ((local[tu.slice(6)] ?? []) as Doc[]) : authzOf(tu.replace(/\.users$/, "")).users;
+            const fromRoles = tr.startsWith("local.") ? ((local[tr.slice(6)] ?? []) as Doc[]) : authzOf(tr.replace(/\.roles$/, "")).roles;
+            for (const d of fromUsers) if (!users.has(d._id)) users.set(d._id, d);
+            for (const d of fromRoles) if (!roles.has(d._id)) roles.set(d._id, d);
           }
           return { ok: 1 };
         },
       });
       const ctx = { print: (x: string) => printed.push(x), quit: () => { quit = true; }, process: { env: { TUGRA_DB_PW: "x" } }, db: { getSiblingDB: handle }, U: "root", S: "tugra_stg_ab12cd34", RUN: "ab12cd34", JSON, Object, Array, Error };
       vm.runInNewContext(`var admin=db.getSiblingDB("admin");` + MONGO_STAGE_SWITCH_JS.replace(/^.*?var staged=function\(\)/s, "var staged=function()"), ctx);
-      return { printed, calls, dbs, quit, users, roles, journal, authz };
+      return { printed, calls, dbs, quit, users, roles, journal, authz, local, asked, snap: () => snap };
     }
     const names = (d: Record<string, Coll> | undefined) => Object.keys(d ?? {}).sort();
 
@@ -143,8 +164,8 @@ describe("MongoDB move (rows 18 and 19)", () => {
       const w = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { users: ["shop.old"], stagedUsers: ["shop.new"], roles: ["shop.oldrole"] });
       expect(w.journal.map((j) => j.k)).toEqual(["rn", "rn"]);
       expect(w.calls.indexOf("journal rn")).toBeLessThan(w.calls.indexOf("rename shop.orders tugra_old_ab12cd34_shop.orders"));
-      expect(w.authz["tugra_old_ab12cd34_authz"].users.map((u) => u._id)).toEqual(["shop.old"]); // never the login the move runs as
-      expect(w.authz["tugra_old_ab12cd34_authz"].roles.map((u) => u._id)).toEqual(["shop.oldrole"]);
+      // the copy of what is replaced (never the login the move runs as) was complete when the first user was dropped
+      expect(w.snap()).toEqual({ users: ["shop.old"], roles: ["shop.oldrole"] });
       // the copy is read back before the first user is dropped
       const first = w.calls.indexOf("dropUser old");
       expect(first).toBeGreaterThan(w.calls.lastIndexOf("journal rn"));
@@ -200,6 +221,38 @@ describe("MongoDB move (rows 18 and 19)", () => {
       expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR journal"]);
       expect(w.calls.some((c) => c.startsWith("dropUser"))).toBe(false);
       expect([...w.users.keys()]).toContain("shop.old");
+    });
+
+    it("r3 H1: the switch journal and the saved authorization are kept in the internal `local` database, never in a regular database the consistency gate inventories", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: {} }, { users: ["shop.old"], stagedUsers: ["shop.new"] });
+      expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_DONE 0"]);
+      expect(w.journal.length).toBeGreaterThan(0);
+      expect(w.asked.filter((n) => /^tugra_old_.*_(journal|authz)$/.test(n))).toEqual([]);
+      expect(Object.keys(w.dbs).filter((n) => /_(journal|authz)$/.test(n) && !n.startsWith("tugra_stg_"))).toEqual([]);
+      expect(w.asked).toContain("local");
+    });
+
+    it("r3 M: after a committed switch the saved users, roles and journal are gone", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { users: ["shop.old"], stagedUsers: ["shop.new"], roles: ["shop.oldrole"] });
+      expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_DONE 1"]);
+      expect(w.local).toEqual({});
+      expect(Object.keys(w.dbs).filter((n) => n.startsWith("tugra_old_") && /authz|journal/.test(n))).toEqual([]);
+    });
+
+    it("r3 M: after a verified rollback the saved users, roles and journal are gone too; after a rollback that failed they are kept", () => {
+      const back = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { users: ["shop.old"], stagedUsers: ["shop.new"], failMergeNo: 1 });
+      expect(back.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR authz"]);
+      expect([...back.users.keys()].sort()).toEqual(["admin.root", "shop.old"]);
+      expect(back.local).toEqual({});
+      const lost = world({ tugra_stg_ab12cd34_shop: { orders: C() }, tugra_stg_ab12cd34_authz: {}, shop: {} }, { users: ["shop.old"], stagedUsers: ["shop.new"], mergeFails: true });
+      expect(lost.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR revert"]);
+      expect(Object.keys(lost.local).sort()).toEqual(["tugra_sw_ab12cd34_ops", "tugra_sw_ab12cd34_roles", "tugra_sw_ab12cd34_users"]);
+    });
+
+    it("r3 M: a rename that fails before any user was touched also leaves no journal behind once the renames are back", () => {
+      const w = world({ tugra_stg_ab12cd34_shop: { orders: C(), users: C() }, tugra_stg_ab12cd34_authz: {}, shop: { orders: C() } }, { failRename: "shop.users" });
+      expect(w.printed).toEqual(["TUGRA_MONGO_STAGE_ERROR rename"]);
+      expect(w.local).toEqual({});
     });
 
     it("an authorization that cannot be merged, or whose result is not what was staged, fails with a fixed code", () => {

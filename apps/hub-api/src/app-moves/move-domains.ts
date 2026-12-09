@@ -10,7 +10,7 @@ import { memoryAcmeStore, prismaAcmeStore } from "./acme-reservations";
 import type { AcmeStore } from "./acme-budget";
 import { dnsReadiness, runCertRound, type CertDeps, type CertHost } from "./move-domain-cert";
 import { aliasHostsOf, baselineOf, customHostsOf, emptyReport, hostsOfApp, parseReport, planFromPublic, serverIps, snapOf, tempCheck, whereHostPoints, withDomain, type PublicObservation } from "./move-domain-plan";
-import { readProviderRecords, repointDomains, restoreDomains, type DelegationLookup, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
+import { ledgerZoneDelegated, readProviderRecords, repointDomains, restoreDomains, type DelegationLookup, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
 
 /**
  * The domain work of a move, in three moments: before anything stops (what each name points at and what its page looks like on the old
@@ -221,13 +221,21 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     const results: DomainDnsResult[] = [];
 
     // an undo (the owner moves the app back): what the forward move wrote is put back from ITS ledger, with the same RRset check as a rollback.
-    // That restores a deleted AAAA too, which a fresh plan toward an IPv4-only target could never know about.
-    if (move.repointDns) {
+    // That restores a deleted AAAA too, which a fresh plan toward an IPv4-only target could never know about. Only the undo operation does this,
+    // and it names the forward move it reverses (written with its own row): an ordinary move back is planned afresh, never from history.
+    const undoOf = typeof (move.plan as { undoOf?: unknown } | null)?.undoOf === "string" ? (move.plan as { undoOf: string }).undoOf : null;
+    if (move.repointDns && undoOf) {
       const fwd = await d.prisma.appMove
-        .findFirst({ where: { appId: move.appId, sourceServerId: move.targetServerId, targetServerId: move.sourceServerId, phase: "COMPLETED", finishedAt: { lt: move.createdAt } }, orderBy: { finishedAt: "desc" }, select: { id: true, domainsReport: true } })
+        .findFirst({ where: { id: undoOf, appId: move.appId, sourceServerId: move.targetServerId, targetServerId: move.sourceServerId, phase: "COMPLETED" }, select: { id: true, domainsReport: true } })
         .catch(() => null);
       let fwdReport = parseReport(fwd?.domainsReport);
-      const ledgers = new Map([...ledgersOf(fwdReport ?? emptyReport(d.now()))].filter(([h, g]) => todo.includes(h) && g.steps.some((x) => (x.written || x.intent) && !x.restored)));
+      // a name another app claims now, or whose zone is no longer the delegated one, is not restored from history: it is planned afresh below
+      // (where the same claim and delegation guards leave it to the owner)
+      const ledgers = new Map<string, MoveDnsLedger>();
+      for (const [h, g] of ledgersOf(fwdReport ?? emptyReport(d.now()))) {
+        if (!todo.includes(h) || !g.steps.some((x) => (x.written || x.intent) && !x.restored) || competing.has(h)) continue;
+        if (await ledgerZoneDelegated({ dns: d.dns, lookup: d.lookup }, { teamId: app.teamId, actorUserId: move.requestedBy }, h, g)) ledgers.set(h, g);
+      }
       if (fwd && fwdReport && ledgers.size > 0) {
         results.push(
           ...(await restoreDomains(

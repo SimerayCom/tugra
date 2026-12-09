@@ -1383,7 +1383,28 @@ export class ProjectMoveRunnerService {
             if (vols.some((v) => !back.has(v.name))) {
               for (const id of [sourceId, st.targetDbId]) {
                 const cur = await this.prisma.database.findUnique({ where: { id }, select: { status: true } });
-                if (cur?.status === "RUNNING") await this.stopDatabaseVerified(row, id, id === sourceId ? row.sourceServerId : row.targetServerId, st.oldName, plan, save);
+                if (id === sourceId) {
+                  if (cur?.status === "RUNNING") await this.stopDatabaseVerified(row, id, row.sourceServerId, st.oldName, plan, save);
+                  continue;
+                }
+                // The copy is fenced: it may only be stopped while that fence is proven live (continuity up to the stop), and the confirmed stop is
+                // stored. A stopped server holds no fence, so the removal in step 6 and every retry rest on that stored stop, not on a live check.
+                const running = cur?.status === "RUNNING";
+                if (running) {
+                  d.copyStopped = false; // a copy that was started again is no longer the stopped one
+                  if (d.engineFence?.on && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) {
+                    plan.failureInfo = { app: st.oldName ?? sourceId, detail: "undo: the copy was no longer locked against writes, so it was kept (it may hold writes the original lacks)" };
+                    await save();
+                    throw new StepError("rollback_incomplete");
+                  }
+                }
+                if (running || (d.copyStopIntent === true && d.copyStopped !== true)) {
+                  d.copyStopIntent = true;
+                  await save();
+                  await this.stopDatabaseVerified(row, id, row.targetServerId, st.oldName, plan, save);
+                  d.copyStopped = true;
+                  await save();
+                }
               }
               for (const v of vols) {
                 if (back.has(v.name)) continue;
@@ -1421,7 +1442,7 @@ export class ProjectMoveRunnerService {
         if (!app) continue;
         if (u.stage === "unlinked") {
           if (app.serverId === row.targetServerId) {
-            const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name }, { parentId: row.id });
+            const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name }, { parentId: row.id, ...(st.moveId ? { undoOf: st.moveId } : {}) });
             u.moveId = started.moveId;
             u.stage = "moving";
             await save();
@@ -1475,9 +1496,11 @@ export class ProjectMoveRunnerService {
           await this.databases.moveToServer(actor, sourceId, row.sourceServerId).catch(() => undefined);
           await this.dbx?.restorePort(sourceId, st).catch(() => undefined);
         } else {
-          const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
-          // the copy was read under a fence: if that fence is gone, something may have written to it since, and removing it would lose that write
-          if (exists && d.engineFence?.on && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) {
+          const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true, status: true } });
+          // the copy was read under a fence: if that fence is gone, something may have written to it since, and removing it would lose that write.
+          // A copy the undo itself stopped under its proven fence (stored) holds no fence and takes no write: the stored stop stands for the check.
+          const stoppedUnderFence = d.copyStopped === true && exists?.status !== "RUNNING";
+          if (exists && d.engineFence?.on && !stoppedUnderFence && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) {
             plan.failureInfo = { app: st.oldName ?? sourceId, detail: "undo: the copy was no longer locked against writes, so it was kept (it may hold writes the original lacks)" };
             await save();
             throw new StepError("rollback_incomplete");
