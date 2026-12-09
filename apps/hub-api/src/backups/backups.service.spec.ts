@@ -320,18 +320,30 @@ describe("BackupsService.restore / removeBackup — use the backup's own destina
   const backup = { id: "bk", databaseId: "db1", status: "SUCCESS", filename: "old.sql", destinationId: "oldDest" };
   const dbNow = { ...db, backupDestinationId: "newDest" };
 
-  function setup() {
+  function setup(format: number | null = null) {
     const prisma = {
       database: { findUnique: jest.fn().mockResolvedValue(dbNow) },
-      backup: { findFirst: jest.fn().mockResolvedValue(backup), delete: jest.fn().mockResolvedValue({}) },
+      backup: { findFirst: jest.fn().mockResolvedValue({ ...backup, format }), delete: jest.fn().mockResolvedValue({}) },
       restore: { create: jest.fn().mockResolvedValue({ id: "r1" }), update: jest.fn().mockResolvedValue({}) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const destinationSpecById = jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } });
-    const runner = { toSpec: jest.fn().mockReturnValue({ engine: "POSTGRES", credentials: { username: "u", password: "p", database: "d" } }), destinationSpecById, runRestore: jest.fn().mockResolvedValue(undefined) } as unknown as BackupRunnerService;
+    const runRestore = jest.fn().mockResolvedValue(undefined);
+    const runner = { toSpec: jest.fn().mockReturnValue({ engine: "POSTGRES", credentials: { username: "u", password: "p", database: "d" } }), destinationSpecById, runRestore } as unknown as BackupRunnerService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ output: "", exitCode: 0 }) } as unknown as AgentWsServer;
-    return { svc: make(prisma, access, runner, {}, agentWs), destinationSpecById };
+    return { svc: make(prisma, access, runner, {}, agentWs), destinationSpecById, runRestore };
   }
+
+  it("restore() hands the backup row's format to the script: a format-1 record is checked against its manifest, a legacy one (null) is restored as found", async () => {
+    const strict = setup(1);
+    await strict.svc.restore("u1", "db1", "bk");
+    expect(strict.runRestore.mock.calls[0][0].command).toContain("tugra-cluster-backup 1");
+    expect(strict.runRestore.mock.calls[0][0].command).not.toContain("legacy-unverified");
+    const legacy = setup(null);
+    await legacy.svc.restore("u1", "db1", "bk");
+    expect(legacy.runRestore.mock.calls[0][0].command).not.toContain("tugra-cluster-backup 1");
+    expect(legacy.runRestore.mock.calls[0][0].command).toContain("TUGRA_RESTORE_MODE legacy-unverified");
+  });
 
   it("restore() reads the backup row's destinationId, not the DB's current one", async () => {
     const { svc, destinationSpecById } = setup();

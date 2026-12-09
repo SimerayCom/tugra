@@ -5,7 +5,8 @@ import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { NotificationsService } from "../notifications/notifications.service";
 import { type DbEngine } from "../databases/database-script";
-import { BackupRunnerService, parseSize } from "./backup-runner.service";
+import { BackupRunnerService } from "./backup-runner.service";
+import { newSizeNonce, resolveRunSize } from "./backup-size";
 import { BackupAlertsService } from "./backup-alerts.service";
 import { baseBackupFilename, baseNs, buildBaseBackupScript, parseBaseMeta, SUPPORTED_WAL_SEGMENT_SIZE } from "./base-backup-script";
 import { backupPath, buildDeleteBackupScript, scrubRunOutput } from "./backup-script";
@@ -43,7 +44,7 @@ const REPLAY_GUARD_MS = 14 * 3_600_000;
  * Runs a PHYSICAL base backup (pg_basebackup) of a managed Postgres database and records it in BaseBackup.
  * Mirrors BackupRunnerService.runBackup / HubBackupRunnerService.runBackup but for the sibling physical-base
  * family. It NEVER touches prisma.backup, so the logical backup / verify / prune / watchdog paths are
- * byte-identical. Injects BackupRunnerService (for destinationSpecById/toSpec, and parseSize) — never the
+ * byte-identical. Injects BackupRunnerService (for destinationSpecById/toSpec) — never the
  * reverse — so the DI graph stays acyclic.
  */
 @Injectable()
@@ -145,18 +146,20 @@ export class BaseBackupRunnerService {
     let errorText = "";
     let exitCode: number | null = null;
     let sizeBytes: bigint | null = null;
+    let sizeNote: string | null = null;
+    let anchorNote: string | null = null;
+    const sizeNonce = newSizeNonce();
     let meta: { startLsn: string | null; timeline: number | null; walSegmentSize: string | null } = { startLsn: null, timeline: null, walSegmentSize: null };
     try {
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBaseBackupScript(this.runner.toSpec(db), filename, dest, ts),
+        buildBaseBackupScript(this.runner.toSpec(db), filename, dest, ts, sizeNonce),
         "backup",
         BASE_BACKUP_TIMEOUT_MS,
       );
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
       if (!succeeded) errorText = r.output;
-      sizeBytes = succeeded ? parseSize(r.output) : null;
       meta = parseBaseMeta(r.output);
       // The anchor (start LSN → segment name) is only trusted for the default segment size: the window, the
       // replay seed and the WAL retention cutoff all derive segment names from it. Anything else (or an unknown
@@ -165,6 +168,28 @@ export class BaseBackupRunnerService {
       if (succeeded && meta.walSegmentSize !== SUPPORTED_WAL_SEGMENT_SIZE && (meta.startLsn || meta.timeline != null)) {
         this.logger.warn(`base backup for database ${db.id}: wal_segment_size ${meta.walSegmentSize ?? "unknown"} is not ${SUPPORTED_WAL_SEGMENT_SIZE}; recorded without a PITR anchor`);
         meta = { ...meta, startLsn: null, timeline: null };
+        anchorNote = "wal_segment_size";
+      }
+      // A base without a parsable start point and timeline cannot seed a point-in-time restore. It stays a plain physical snapshot, SUCCESS (the
+      // data is stored), and says why on its row, so it is never mistaken for a usable PITR base (restore and WAL retention only look at anchored ones).
+      if (succeeded && !anchorNote && (!meta.startLsn || meta.timeline == null)) {
+        this.logger.warn(`base backup for database ${db.id}: no start point or timeline in the output; recorded without a PITR anchor`);
+        meta = { ...meta, startLsn: null, timeline: null };
+        anchorNote = "no_start_point";
+      }
+      // the size comes from the run's own marker line; a run whose output was cut (or said nothing) is measured again from the stored base, and
+      // a size that cannot be had either way is recorded as such
+      if (succeeded) {
+        const size = await resolveRunSize(r.output, {
+          nsId: ns,
+          filename,
+          dest,
+          nonce: sizeNonce,
+          cluster: false, // a physical base is one object
+          run: (script) => this.agentWs.sendCommand(db.serverId, script, "backup", 120_000),
+        });
+        sizeBytes = size.sizeBytes;
+        sizeNote = size.sizeNote;
       }
       const completedAt = new Date();
       await this.prisma.baseBackup.update({
@@ -172,9 +197,11 @@ export class BaseBackupRunnerService {
         data: {
           status: succeeded ? "SUCCESS" : "FAILED",
           sizeBytes,
+          sizeNote,
           exitCode,
           startLsn: meta.startLsn,
           timeline: meta.timeline,
+          anchorNote,
           errorTail: succeeded ? null : scrubRunOutput(errorText, secrets),
           durationMs: completedAt.getTime() - startedAt,
           completedAt,

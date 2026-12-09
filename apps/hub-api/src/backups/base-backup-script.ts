@@ -50,7 +50,8 @@ export function baseBackupFilename(ts: string, dest: DestinationSpec): string {
  */
 export function basebackupProducer(containerName: string, creds: DbCredentials, label: string): string {
   const { username, password } = creds;
-  return `docker exec -e PGPASSWORD=${shq(password)} ${containerName} pg_basebackup -U ${shq(username)} -D - -Ft -X fetch -c fast -w -v -l ${shq(label)}`;
+  // LC_ALL=C: the start point is read from the client's own message, and a custom image may carry translations
+  return `docker exec -e LC_ALL=C -e PGPASSWORD=${shq(password)} ${containerName} pg_basebackup -U ${shq(username)} -D - -Ft -X fetch -c fast -w -v -l ${shq(label)}`;
 }
 
 /**
@@ -134,11 +135,11 @@ export function baseSlotLines(containerName: string, creds: DbCredentials, dbId:
 }
 
 /** Build the full base-backup script: preflight → slot → pg_basebackup | gzip | (gpg) → LOCAL file / mc pipe, size last. */
-export function buildBaseBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, ts: string): string {
+export function buildBaseBackupScript(db: DbSpec, filename: string, dest: DestinationSpec, ts: string, sizeNonce?: string): string {
   const container = dbContainerName(db);
   const label = `tugra-${db.id}-${ts}`;
   const prelude = [basebackupPrelude(container, db.credentials, { local: dest.type !== "S3" }), ...baseSlotLines(container, db.credentials, db.id)].join("\n");
-  return buildDumpUploadScript(basebackupProducer(container, db.credentials, label), baseNs(db.id), filename, dest, prelude);
+  return buildDumpUploadScript(basebackupProducer(container, db.credentials, label), baseNs(db.id), filename, dest, prelude, { sizeNonce, verifyStored: false });
 }
 
 /**

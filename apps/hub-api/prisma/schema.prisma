@@ -1527,6 +1527,8 @@ model VolumeBackup {
   destinationId String?
   objectKey     String?
   sizeBytes     BigInt?
+  // Why sizeBytes is empty on a SUCCESS row: output_cut | unreadable | not_reported (never an empty size without a word)
+  sizeNote      String?
   createdBy     String
   createdAt     DateTime     @default(now())
   completedAt   DateTime?
@@ -2169,6 +2171,8 @@ model Restore {
   status           RestoreStatus @default(RUNNING)
   exitCode         Int?
   errorTail        String? // last ~2KB of output; writer-only exposure
+  // What the restore wants said about itself on a SUCCESS row, e.g. `legacy_unverified:3` (restored in legacy mode, without manifest verification, 3 other databases)
+  note             String?
   createdBy        String
   createdAt        DateTime      @default(now())
   completedAt      DateTime?
@@ -2190,12 +2194,16 @@ model BaseBackup {
   destinationId String?
   objectKey     String?
   sizeBytes     BigInt?
+  // Why sizeBytes is empty on a SUCCESS row: output_cut | unreadable | not_reported (never an empty size without a word)
+  sizeNote      String?
   // Physical-base anchor metadata for the WAL/PITR slices. pgVersion is a snapshot of Database.version (a
   // physical base restores only into the same major); startLsn/timeline come from pg_basebackup -v and are
   // nullable — a parse miss never fails the backup (backup_label inside the tar is authoritative).
   pgVersion     String?
   startLsn      String?
   timeline      Int?
+  // Why a SUCCESS base carries no PITR anchor (startLsn/timeline null): no_start_point | wal_segment_size. It is a plain physical snapshot, never a restore seed.
+  anchorNote    String?
   createdBy     String
   createdAt     DateTime     @default(now())
   completedAt   DateTime?
@@ -2218,6 +2226,11 @@ model Backup {
   destinationId String?
   objectKey     String?
   sizeBytes     BigInt?
+  // Why sizeBytes is empty on a SUCCESS row: output_cut | unreadable | not_reported (never an empty size without a word)
+  sizeNote      String?
+  // How the backup is laid out in storage: 1 = a Postgres cluster backup written WITH its manifest (restore checks it strictly); null = written before
+  // manifests existed (every row from before this column) — restored in legacy mode, see pgClusterRestorePreflightLines.
+  format        Int?
   createdBy     String
   createdAt     DateTime     @default(now())
   completedAt   DateTime?

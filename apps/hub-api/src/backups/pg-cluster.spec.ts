@@ -26,7 +26,7 @@ describe("a Postgres backup covers the whole cluster", () => {
     expect(s).toContain("mc --quiet pipe tdest/bk/tugra/db1/t.dump.gz.gpg.d/globals.sql.gz.gpg");
     expect(s).toContain("TUGRA_BACKUP_SIZE");
     // the other databases go through the same stall watcher and the passphrase never rides as an argument
-    expect(s).toContain(`"$__d" | $TUGRA_XFER 2>>/tmp/tugra-xfer.db1.t.dump.gz.gpg.progress | gzip`);
+    expect(s).toContain(`"$__d" | $TUGRA_XFER 2>>"$__xf" | gzip`);
     expect(s).not.toContain("--passphrase 'k3y'");
     expect(s).toContain("export TUGRA_GPG_KEY='k3y'");
   });
@@ -34,27 +34,49 @@ describe("a Postgres backup covers the whole cluster", () => {
   it("another engine's backup is unchanged", () => {
     const s = buildBackupScript({ ...spec("db1", "app"), engine: "MARIADB" } as DbSpec, "t.sql.gz", LOCAL_DEST);
     expect(s).not.toContain(".d/");
-    expect(s).not.toContain("TUGRA_BACKUP_SIZE");
+    expect(s).not.toContain("find "); // no folder beside the main object to count
+    expect(s.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=%s"); // the main object's size, on a line of its own
   });
 
   it("the size is the total the script reports, else the main object's", () => {
     expect(parseSize('{"size": 529}\nTUGRA_BACKUP_SIZE 139000000\n')).toBe(139000000n);
+    expect(parseSize("\nTUGRA_BACKUP_SIZE=529\nTUGRA_BACKUP_SIZE=139000000\n")).toBe(139000000n); // the last one wins
     expect(parseSize('{"status":"success","size":529}')).toBe(529n);
   });
 
-  it("a restore loads every database stored beside the main one, creating a missing one, and never applies the roles", () => {
-    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1");
+  it("a restore loads every database its manifest lists, creating a missing one, and never applies the roles", () => {
+    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1", { format: 1 });
+    expect(s).toContain("mc cat tdest/bk/tugra/db1/t.dump.gz.gpg.manifest.gpg");
     expect(s).toContain("mc ls tdest/bk/tugra/db1/t.dump.gz.gpg.d/");
-    expect(s).toContain(`__d="\${__f%.dump.gz.gpg}"`);
+    expect(s).toContain("for __d in $__mdbs; do");
+    expect(s).toContain(`__f="$__d.dump.gz.gpg"`);
     expect(s).toContain(`CREATE DATABASE \\"$__d\\"`);
     expect(s).toContain(`pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d "$__d"`);
-    expect(s).not.toContain("globals.sql");
+    expect(s).not.toContain("globals.sql.gz.gpg | gunzip"); // the roles are checked to be there, never loaded
     expect(s).not.toContain("TUGRA_VERIFY_MISMATCH"); // only the drill compares
+  });
+
+  it("a record without a format (every backup from before manifests) is restored as found, and says so", () => {
+    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1");
+    expect(s).not.toContain("tugra-cluster-backup 1");
+    expect(s).toContain("TUGRA_RESTORE_MODE legacy-unverified databases=");
+    expect(s).toContain("for __d in $__mdbs; do");
+    expect(s.indexOf("mc ls tdest/bk/tugra/db1/t.dump.gz.gpg.d/")).toBeLessThan(s.indexOf("pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d 'verifydb'")); // listed (and checked) before the main restore
+  });
+
+  it("the manifest and the folder are checked BEFORE the main restore touches the target", () => {
+    const s = buildRestoreScript(spec("db2", "verifydb"), "t.dump.gz.gpg", s3, "db1", { format: 1 });
+    const check = s.indexOf("tugra-cluster-backup 1");
+    const main = s.indexOf("pg_restore --no-owner --clean --if-exists --single-transaction -U 'postgres' -d 'verifydb'");
+    expect(check).toBeGreaterThan(0);
+    expect(main).toBeGreaterThan(check);
   });
 
   it("deleting a backup removes what is stored beside it too", () => {
     expect(buildDeleteBackupScript("db1", "t.dump.gz.gpg", s3)).toContain(`mc rm --recursive --force tdest/bk/tugra/db1/${clusterDir("t.dump.gz.gpg")}/`);
+    expect(buildDeleteBackupScript("db1", "t.dump.gz.gpg", s3)).toContain("mc rm tdest/bk/tugra/db1/t.dump.gz.gpg.manifest.gpg");
     expect(buildDeleteBackupScript("db1", "t.dump.gz", LOCAL_DEST)).toContain("rm -rf /etc/tugra/backups/db1/t.dump.gz.d");
+    expect(buildDeleteBackupScript("db1", "t.dump.gz", LOCAL_DEST)).toContain("/etc/tugra/backups/db1/t.dump.gz.manifest");
   });
 });
 
@@ -137,10 +159,18 @@ describe("the MySQL / MariaDB drill flags a schema the backup does not carry", (
 describe("measuring a stored backup again", () => {
   it("adds the main object and what is stored beside it, and prints one total the runner reads", async () => {
     const { buildBackupSizeScript } = await import("./backup-script");
-    const s = buildBackupSizeScript("db1", "t.dump.gz.gpg", s3);
+    const s = buildBackupSizeScript("db1", "t.dump.gz.gpg", s3, { cluster: true, nonce: "0123456789abcdef" });
     expect(s).toContain("mc stat --json tdest/bk/tugra/db1/t.dump.gz.gpg");
     expect(s).toContain("mc ls --json --recursive tdest/bk/tugra/db1/t.dump.gz.gpg.d/");
-    expect(s).toContain("TUGRA_BACKUP_SIZE");
+    expect(s).toContain("TUGRA_BACKUP_SIZE.0123456789abcdef=%s");
     expect(parseSize("TUGRA_BACKUP_SIZE 4500000000\n")).toBe(4500000000n);
+  });
+
+  it("counts the main object alone for every other kind of backup, so a sibling prefix can never add to it", async () => {
+    const { buildBackupSizeScript } = await import("./backup-script");
+    const s = buildBackupSizeScript("db1/base", "t.basebackup.tar.gz", s3, { cluster: false });
+    expect(s).toContain("mc stat --json tdest/bk/tugra/db1/base/t.basebackup.tar.gz");
+    expect(s).not.toContain("mc ls");
+    expect(s).not.toContain(".d/");
   });
 });

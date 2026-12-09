@@ -6,7 +6,8 @@
  * → sink, never through the 64KB exec channel.
  */
 import { mcHostEnv, mcTarget, MC_INSTALL, type DestinationSpec } from "../backups/destination";
-import { GPG_PREFLIGHT } from "../backups/backup-script";
+import { BOUND_FN, GPG_PREFLIGHT, boundedRun } from "../backups/backup-script";
+import { backupSizeLines } from "../backups/pg-cluster";
 import { DestinationKeyError } from "../backups/destination-key-error";
 import { GPG_DECRYPT, GPG_ENCRYPT, gpgKeyExport, gpgKeyExportOf } from "../backups/gpg-key";
 // Shared mc-output parser (also used by DB backups) — re-exported so existing importers keep working.
@@ -53,9 +54,13 @@ export function buildVolumeBackupScript(
   dockerVolume: string,
   filename: string,
   dest: DestinationSpec,
+  // the run's size nonce (see backups/backup-size.ts): the size is printed as one record carrying it, the last thing the run says
+  sizeNonce?: string,
 ): string {
   const lines = ["set -e", "set -o pipefail"];
   if (dest.encryption.enabled) lines.push(GPG_PREFLIGHT, gpgKeyExport(dest)!);
+  // docker's and the upload client's stderr go through the bounded collector, so a noisy successful run still ends with its size record
+  lines.push(BOUND_FN);
   const pipe = [`docker run --rm -v ${shq(dockerVolume)}:/data:ro ${BACKUP_HELPER_IMAGE} tar -C /data -cf - .`, "gzip"];
   if (dest.encryption.enabled) pipe.push(gpgEncrypt(dest));
 
@@ -64,8 +69,7 @@ export function buildVolumeBackupScript(
     const target = mcTarget(dest.s3, ns(appId, volumeName), filename);
     // bash -o pipefail so a failed tar/dump stage fails the whole command (plain `sh -c` would let
     // `mc pipe` exit 0 after uploading a truncated object → backup wrongly recorded SUCCESS).
-    lines.push(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`);
-    lines.push(`${mcHostEnv(dest.s3)} mc stat --json ${target}`);
+    lines.push(...boundedRun(`${mcHostEnv(dest.s3)} bash -o pipefail -c ${shq(`${pipe.join(" | ")} | mc --quiet pipe ${target}`)}`));
   } else {
     const dir = volumeBackupDir(appId, volumeName);
     const file = volumeBackupPath(appId, volumeName, filename);
@@ -77,13 +81,14 @@ export function buildVolumeBackupScript(
       // the backup timeout) are swept before the next write.
       lines.push(`find ${dir} -maxdepth 1 -name '*.part' -mmin +1440 -delete 2>/dev/null || true`);
       lines.push(`trap 'rm -f ${file}.part' EXIT`);
-      lines.push(`${pipe.join(" | ")} > ${file}.part`);
+      lines.push(...boundedRun(`{ ${pipe.join(" | ")} > ${file}.part; }`));
       lines.push(`mv ${file}.part ${file}`);
     } else {
-      lines.push(`${pipe.join(" | ")} > ${file}`);
+      lines.push(...boundedRun(`{ ${pipe.join(" | ")} > ${file}; }`));
     }
-    lines.push(`stat -c %s ${file}`);
   }
+  // one size record, last; a size that cannot be read is said so in it and never fails an uploaded backup
+  lines.push(...backupSizeLines(ns(appId, volumeName), filename, dest, { cluster: false, nonce: sizeNonce, localRoot: VOL_BACKUP_DIR }));
   return lines.join("\n");
 }
 

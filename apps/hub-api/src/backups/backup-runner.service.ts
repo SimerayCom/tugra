@@ -25,14 +25,16 @@ import {
   scrubRunOutput,
 } from "./backup-script";
 import { BackupAlertsService } from "./backup-alerts.service";
+import { newSizeNonce, parseSize, resolveRunSize } from "./backup-size";
 import { LOCAL_DEST, objectKey, type DestinationSpec } from "./destination";
 import { resolveDestinationSpec } from "./destination-resolver";
 import { GIB, MIGRATION_SNAPSHOT_PREFIX, planRetention } from "./retention";
 
-// A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size.
-// This is only the outer ceiling for one that keeps trickling: a day.
-export const BACKUP_TIMEOUT_MS = 24 * 3_600_000;
-export const RESTORE_TIMEOUT_MS = 24 * 3_600_000;
+// A dump or restore runs while data moves and stops after XFER_STALL_SEC without a byte (see backup-script.ts), whatever the database's size: a
+// multi-day transfer of a huge database is fine, a true stall is not. This is only the outer ceiling (two weeks, below the 2^31 ms a timer can
+// hold), there so that a script that hangs where no byte is counted (before the first byte, or in a stage after the last one) cannot hang forever.
+export const BACKUP_TIMEOUT_MS = 14 * 24 * 3_600_000;
+export const RESTORE_TIMEOUT_MS = 14 * 24 * 3_600_000;
 
 @Injectable()
 export class BackupRunnerService {
@@ -94,7 +96,7 @@ export class BackupRunnerService {
     }
     await this.prisma.restore.update({
       where: { id: rec.id },
-      data: { status: RestoreStatus.SUCCESS, exitCode: 0, completedAt: new Date() },
+      data: { status: RestoreStatus.SUCCESS, exitCode: 0, note: restoreNote(r.output), completedAt: new Date() },
     });
     await this.audit.log({ actor: createdBy, action: auditAction, target: db.id, meta: { ...auditMeta, status: "SUCCESS" } });
   }
@@ -158,7 +160,7 @@ export class BackupRunnerService {
             // throwaway container, while the restore pipeline targets the throwaway's own spec.
             db: src,
             // the drill also compares the copy with the source cluster, so an empty dump cannot pass (see pg-cluster.ts)
-            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { verifyAgainst: this.toSpec(src) }),
+            command: buildRestoreScript(this.toSpec(ephDb), backup.filename, dest, backup.databaseId, { verifyAgainst: this.toSpec(src), format: backup.format }),
             kind: RestoreKind.VERIFY,
             createdBy,
             backupId: backup.id,
@@ -276,6 +278,8 @@ export class BackupRunnerService {
         path,
         destinationId: db.backupDestinationId,
         objectKey: key,
+        // a Postgres backup writes its cluster manifest (see pg-cluster.ts), and its restore checks it strictly
+        format: db.engine === "POSTGRES" ? 1 : null,
         createdBy: actor,
       },
     });
@@ -293,11 +297,13 @@ export class BackupRunnerService {
     let errorText = "";
     let exitCode: number | null = null;
     let sizeBytes: bigint | null = null;
+    let sizeNote: string | null = null;
+    const sizeNonce = newSizeNonce();
     try {
       if (destError) throw new Error(destError);
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBackupScript(this.toSpec(db), filename, dest),
+        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce),
         "backup",
         BACKUP_TIMEOUT_MS,
         undefined,
@@ -307,13 +313,18 @@ export class BackupRunnerService {
       succeeded = r.exitCode === 0;
       exitCode = r.exitCode;
       if (!succeeded) errorText = r.output;
-      sizeBytes = succeeded ? parseSize(r.output) : null;
-      // a long run's output is cut at the agent's limit and may lose its size line: measure the stored backup instead
-      if (succeeded && sizeBytes === null) {
-        sizeBytes = await this.agentWs
-          .sendCommand(db.serverId, buildBackupSizeScript(db.id, filename, dest), "backup", 120_000)
-          .then((m) => (m.exitCode === 0 ? parseSize(m.output) : null))
-          .catch(() => null);
+      // a long run's output is cut at the agent's limit and may lose its size line: measure the stored backup instead, and say why when even that fails
+      if (succeeded) {
+        const size = await resolveRunSize(r.output, {
+          nsId: db.id,
+          filename,
+          dest,
+          nonce: sizeNonce,
+          cluster: db.engine === "POSTGRES", // only a Postgres logical backup stores more beside its main object
+          run: (script) => this.agentWs.sendCommand(db.serverId, script, "backup", 120_000),
+        });
+        sizeBytes = size.sizeBytes;
+        sizeNote = size.sizeNote;
       }
       const completedAt = new Date();
       await this.prisma.backup.update({
@@ -321,6 +332,7 @@ export class BackupRunnerService {
         data: {
           status: succeeded ? "SUCCESS" : "FAILED",
           sizeBytes,
+          sizeNote,
           exitCode,
           errorTail: succeeded ? null : gpgMissingTail(errorText, exitCode, dest.encryption.enabled, secrets) ?? scrubRunOutput(errorText, secrets),
           durationMs: completedAt.getTime() - startedAt,
@@ -428,17 +440,13 @@ export class BackupRunnerService {
   }
 }
 
+export { parseSize };
+
 /**
- * The backup script's last line is the size: `stat -c %s` (a number) for LOCAL,
- * or `mc stat --json` (a JSON object with a numeric `size`) for S3.
+ * What a successful restore wants said about itself: `legacy_unverified:<n>` when it ran in legacy mode (a backup from before manifests: restored as
+ * found, nothing to verify it against) and restored <n> other databases beside the main one, else null.
  */
-export function parseSize(output: string): bigint | null {
-  const text = output.trim();
-  // a cluster backup reports its main object and everything stored beside it as one total
-  const total = text.match(/^TUGRA_BACKUP_SIZE (\d+)$/m);
-  if (total) return BigInt(total[1]);
-  const m = text.match(/"size"\s*:\s*(\d+)/);
-  if (m) return BigInt(m[1]);
-  const last = text.split(/\s+/).filter(Boolean).pop();
-  return last && /^\d+$/.test(last) ? BigInt(last) : null;
+export function restoreNote(output: string): string | null {
+  const m = /^TUGRA_RESTORE_MODE legacy-unverified databases=(\d+)$/m.exec(output);
+  return m ? `legacy_unverified:${m[1]}` : null;
 }

@@ -191,7 +191,7 @@ export class SnapshotService {
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = backupFilename(db.engine as DbEngine, ts, dest);
     const key = dest.type === "S3" && dest.s3 ? objectKey(dest.s3, db.id, filename) : null;
-    const row = await this.prisma.backup.create({ data: { databaseId: db.id, status: "RUNNING", filename, path: backupPath(db.id, filename), destinationId: snap.destinationId, objectKey: key, createdBy: CREATED_BY(snap.runId) } });
+    const row = await this.prisma.backup.create({ data: { databaseId: db.id, status: "RUNNING", filename, path: backupPath(db.id, filename), destinationId: snap.destinationId, objectKey: key, format: db.engine === "POSTGRES" ? 1 : null, createdBy: CREATED_BY(snap.runId) } });
     const secrets = [dest.s3?.accessKey, dest.s3?.secretKey, dest.encryption?.key];
     const base = { kind: "database" as const, ref: db.id, name: db.name, rowId: row.id };
     try {

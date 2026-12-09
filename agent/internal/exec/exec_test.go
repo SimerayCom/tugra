@@ -217,3 +217,56 @@ func TestNonSensitiveCommandStillRunsWithoutPrivateScriptFile(t *testing.T) {
 		}
 	}
 }
+
+// The cap keeps the first maxOutput bytes. A write that fills the buffer EXACTLY is not a cut by itself, but the next write is dropped whole:
+// that output must say it was cut (the hub re-measures a backup's size from a cut output instead of trusting it).
+// what the agent leaves at the end of a cut output (the hub reads it)
+const markForTest = "\n…(truncated)"
+
+func TestChunkWriterMarksTruncationAtTheExactBoundary(t *testing.T) {
+	w := &chunkWriter{}
+	if _, err := w.Write([]byte(strings.Repeat("a", maxOutput))); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(w.buf.String(), "truncated") {
+		t.Fatalf("an output that exactly fills the cap is not cut yet")
+	}
+	if n, _ := w.Write([]byte("more")); n != 4 {
+		t.Fatalf("Write must report the whole chunk as taken, got %d", n)
+	}
+	if !strings.HasSuffix(w.buf.String(), "…(truncated)") {
+		t.Fatalf("a dropped write after an exactly full buffer must leave the truncation mark, got tail %q", w.buf.String()[maxOutput:])
+	}
+	w.Write([]byte("again"))
+	if strings.Count(w.buf.String(), "…(truncated)") != 1 {
+		t.Fatalf("the mark is written once")
+	}
+	if len(w.buf.String()) != maxOutput+len(markForTest) {
+		t.Fatalf("nothing but the first %d bytes and the mark is kept, got %d", maxOutput, len(w.buf.String()))
+	}
+}
+
+func TestChunkWriterMarksTruncationInsideAWrite(t *testing.T) {
+	w := &chunkWriter{}
+	w.Write([]byte(strings.Repeat("a", maxOutput-10)))
+	w.Write([]byte(strings.Repeat("b", 100)))
+	out := w.buf.String()
+	if !strings.HasSuffix(out, "…(truncated)") || len(out) != maxOutput+len(markForTest) {
+		t.Fatalf("a write that crosses the cap keeps what fits and the mark, got len %d", len(out))
+	}
+}
+
+// The real run, at the boundary: a command that prints exactly maxOutput bytes and then one more write.
+func TestRunMarksTruncationWhenALaterWriteIsDropped(t *testing.T) {
+	r := Run(context.Background(), fmt.Sprintf("head -c %d /dev/zero | tr '\\0' x; sleep 0.2; echo tail", maxOutput), 10*time.Second)
+	if r.ExitCode != 0 {
+		t.Fatalf("exit %d", r.ExitCode)
+	}
+	if !strings.HasSuffix(r.Output, "…(truncated)") {
+		t.Fatalf("expected the truncation mark after a later write was dropped, got tail %q", r.Output[len(r.Output)-20:])
+	}
+	exact := Run(context.Background(), fmt.Sprintf("head -c %d /dev/zero | tr '\\0' x", maxOutput), 10*time.Second)
+	if strings.Contains(exact.Output, "truncated") || len(exact.Output) != maxOutput {
+		t.Fatalf("an output of exactly the cap is whole, got len %d", len(exact.Output))
+	}
+}

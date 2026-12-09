@@ -2376,6 +2376,7 @@ export interface VolumeBackup {
   status: BackupStatus;
   filename: string;
   sizeBytes: string | null;
+  sizeNote: string | null; // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: string | null; // set → stored on a destination
   destinationType: string | null; // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: string;
@@ -2730,6 +2731,7 @@ export interface Backup {
   status: BackupStatus;
   filename: string;
   sizeBytes: string | null;
+  sizeNote: string | null; // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: string | null; // which destination stored it (null = local disk)
   destinationType: string | null; // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: string;
@@ -2755,6 +2757,8 @@ export interface Restore {
   status: RestoreStatus;
   exitCode: number | null;
   errorTail: string | null;
+  /** Set on a SUCCESS row that wants something said, e.g. `legacy_unverified:3` (restored from a backup written before manifests, without verification, 3 other databases). */
+  note?: string | null;
   backupId: string | null;
   createdAt: string;
   completedAt: string | null;

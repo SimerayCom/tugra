@@ -28,7 +28,11 @@ type chunkWriter struct {
 	buf     strings.Builder
 	total   int
 	capped  bool
+	marked  bool
 }
+
+// truncatedMark ends a Result.Output that was cut at maxOutput. The hub reads it as "this output is not the whole run".
+const truncatedMark = "\n…(truncated)"
 
 func (w *chunkWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
@@ -44,9 +48,15 @@ func (w *chunkWriter) Write(p []byte) (int, error) {
 		} else {
 			w.buf.Write(p[:room])
 			w.total += room
-			w.buf.WriteString("\n…(truncated)")
 			w.capped = true
 		}
+	} else if len(p) > 0 {
+		// The buffer was filled EXACTLY by an earlier write and this one is dropped whole: still a cut output.
+		w.capped = true
+	}
+	if w.capped && !w.marked {
+		w.buf.WriteString(truncatedMark)
+		w.marked = true
 	}
 	return len(p), nil
 }

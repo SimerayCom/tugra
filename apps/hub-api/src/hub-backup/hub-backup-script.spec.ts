@@ -72,7 +72,7 @@ describe("buildHubBackupScript", () => {
     expect(s).toContain("exit 3"); // prelude runs next
     expect(s).toContain("gzip | gpg --batch --yes --passphrase-fd 3 --symmetric --cipher-algo AES256 3<<<\"${TUGRA_GPG_KEY:?the backup passphrase is not set}\"");
     expect(s).toContain(`/etc/tugra/backups/hub/${filename}`);
-    expect(s).toContain(`stat -c %s /etc/tugra/backups/hub/${filename}`);
+    expect(s).toContain(`stat -c %s '/etc/tugra/backups/hub/${filename}'`);
   });
 
   it("S3: mc install + bash -o pipefail pipeline into mc pipe, then mc stat --json", () => {

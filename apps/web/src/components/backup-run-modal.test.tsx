@@ -46,6 +46,11 @@ describe("BackupRunModal", () => {
     expect(screen.getByText("dump.sql.gz")).toBeTruthy();
   });
 
+  it("a successful run whose size could not be measured says so instead of showing an empty size", () => {
+    show({ sizeBytes: null, sizeNote: "output_cut" });
+    expect(screen.getByText("Not measured: the size of this backup could not be read")).toBeTruthy();
+  });
+
   it("a FAILED run shows its failure reason (errorTail)", () => {
     show({ status: "FAILED", errorTail: "pg_dump: error: connection refused", exitCode: 1, sizeBytes: null });
     expect(screen.getByText("Failure reason")).toBeTruthy();

@@ -86,12 +86,12 @@ export function buildWalListScript(dbId: string): string {
 
 /**
  * Ship the given segments IN ORDER, each through the shared upload sink (gzip → [gpg] → mc --quiet pipe / atomic LOCAL
- * write). For each segment: on a clean upload echo `TUGRA_WAL_OK <name>` and delete the spool copy; on the
+ * write). For each segment: on a clean, verified upload delete the spool copy and then echo `TUGRA_WAL_OK <name>`; on the
  * FIRST failure echo `TUGRA_WAL_FAIL <name>` and stop (so the destination always holds a contiguous prefix of
  * the chain and the failed segment is retried next tick). The spool file is deleted ONLY after the upload
  * pipeline exited 0 — un-shipped WAL is never dropped. `names` must already be allow-list-validated by the
- * caller. Each upload's own stdout (size line) is discarded; its stderr flows through so a failure's cause is
- * captured for the alert.
+ * caller. Each upload's own stdout (size line) is discarded; a failed upload's stderr (bounded) flows through so its
+ * cause is captured for the alert, and a shipped one's is dropped (see `quiet`).
  */
 export function buildWalShipScript(dbId: string, names: string[], dest: DestinationSpec): string {
   const spoolDir = walHostDir(dbId);
@@ -99,6 +99,12 @@ export function buildWalShipScript(dbId: string, names: string[], dest: Destinat
     const spoolPath = `${spoolDir}/${name}`;
     const upload = buildDumpUploadScript(`cat ${shq(spoolPath)}`, walNs(dbId), walObjectName(name, dest), dest, null, {
       atomicLocal: true,
+      // A segment that shipped says nothing; only the one that failed (the batch stops at it) prints its bounded stderr. A batch's output is then its
+      // acknowledgements plus at most one excerpt — the agent keeps 64 KB, and a later TUGRA_WAL_OK it cut off would count shipped segments as backlog.
+      quiet: true,
+      // WAL records no size, so none is measured; what the batch relies on is that the object is THERE (`mc stat` exits 0 / the file exists, see
+      // storedObjectExistsLines), which holds whether or not a byte count could be read from it (verifyStored is on by default)
+      size: false,
     });
     return [
       // Re-check at ship time that the entry is still a plain regular file, not a symlink swapped in since the
@@ -114,9 +120,16 @@ export function buildWalShipScript(dbId: string, names: string[], dest: Destinat
       upload,
       `) >/dev/null`,
       `rc=$?`,
+      // acknowledged only once the spool copy is really gone: a segment that stays in the spool must stay counted as backlog (the disable path
+      // purges the spool on a zero backlog), and it is shipped again next tick (the key is deterministic, the retry overwrites it)
       `if [ "$rc" -eq 0 ]; then`,
-      `  echo "TUGRA_WAL_OK ${name}"`,
-      `  rm -f ${shq(spoolPath)}`,
+      `  if rm -f ${shq(spoolPath)} && [ ! -e ${shq(spoolPath)} ]; then`,
+      `    echo "TUGRA_WAL_OK ${name}"`,
+      `  else`,
+      `    echo "TUGRA_WAL_FAIL ${name}"`,
+      `    echo "TUGRA: the shipped segment could not be removed from the spool" >&2`,
+      `    exit 1`,
+      `  fi`,
       `else`,
       `  echo "TUGRA_WAL_FAIL ${name}"`,
       `  exit 1`,

@@ -86,7 +86,8 @@ describe("wal-ship-script", () => {
     it("re-checks the entry is not a symlink at ship time (TOCTOU), then deletes ONLY on success", () => {
       expect(s).toContain("[ -L '/etc/tugra/wal/db1/000000010000000000000003' ]"); // ship-time symlink re-check
       // rm appears after the OK marker; FAIL marker is followed by exit 1 (contiguous-prefix guarantee).
-      expect(s).toMatch(/echo "TUGRA_WAL_OK 000000010000000000000003"\n {2}rm -f '\/etc\/tugra\/wal\/db1\/000000010000000000000003'/);
+      // the spool copy is removed FIRST, and the segment is acknowledged only when it is really gone
+      expect(s).toMatch(/if rm -f '\/etc\/tugra\/wal\/db1\/000000010000000000000003' && \[ ! -e '\/etc\/tugra\/wal\/db1\/000000010000000000000003' \]; then\n {4}echo "TUGRA_WAL_OK 000000010000000000000003"/);
       expect(s).toMatch(/TUGRA_WAL_FAIL 000000010000000000000003"\n {2}exit 1/);
       expect(s).not.toContain("mc pipe"); // LOCAL
     });

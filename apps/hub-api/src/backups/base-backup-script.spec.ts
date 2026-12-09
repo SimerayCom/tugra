@@ -39,7 +39,7 @@ describe("base-backup-script", () => {
   describe("basebackupProducer", () => {
     const cmd = basebackupProducer("tugra_db_db1", { username: "tugra", password: "pw", database: "appdb" }, "tugra-db1-ts");
     it("runs pg_basebackup in the container as a single self-contained tar to stdout", () => {
-      expect(cmd).toContain("docker exec -e PGPASSWORD='pw' tugra_db_db1 pg_basebackup");
+      expect(cmd).toContain("docker exec -e LC_ALL=C -e PGPASSWORD='pw' tugra_db_db1 pg_basebackup");
       expect(cmd).toContain("-U 'tugra'");
       expect(cmd).toContain("-D -");
       expect(cmd).toContain("-Ft");
@@ -84,21 +84,23 @@ describe("base-backup-script", () => {
   });
 
   describe("buildBaseBackupScript", () => {
-    it("LOCAL: preflight → pg_basebackup | gzip > /etc/tugra/backups/db1/base/<f>, stat size LAST, no mc, no gpg", () => {
+    it("LOCAL: preflight → pg_basebackup | gzip > /etc/tugra/backups/db1/base/<f>, size marker LAST (read by stat), no mc, no gpg", () => {
       const s = buildBaseBackupScript(pgSpec(), "t.basebackup.tar.gz", LOCAL_DEST, "ts");
       expect(s).toContain("set -o pipefail");
       expect(s).toContain("pg_basebackup");
       expect(s).toContain("mkdir -p /etc/tugra/backups/db1/base");
       expect(s).toContain("| gzip > /etc/tugra/backups/db1/base/t.basebackup.tar.gz");
-      expect(s.trim().split("\n").pop()).toContain("stat -c %s /etc/tugra/backups/db1/base/t.basebackup.tar.gz");
+      expect(s).toContain("stat -c %s '/etc/tugra/backups/db1/base/t.basebackup.tar.gz'");
+      expect(s.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=%s");
       expect(s).not.toContain("mc pipe");
       expect(s).not.toContain("gpg");
     });
-    it("S3: streams via mc --quiet pipe to <bucket>/tugra/db1/base/<f> inside bash -o pipefail, mc stat LAST", () => {
+    it("S3: streams via mc --quiet pipe to <bucket>/tugra/db1/base/<f> inside bash -o pipefail, size marker LAST (read from mc stat)", () => {
       const s = buildBaseBackupScript(pgSpec(), "t.basebackup.tar.gz", s3Dest, "ts");
       expect(s).toContain("bash -o pipefail -c");
       expect(s).toContain("mc --quiet pipe tdest/my-bucket/tugra/db1/base/t.basebackup.tar.gz");
-      expect(s.trim().split("\n").pop()).toContain("mc stat --json tdest/my-bucket/tugra/db1/base/t.basebackup.tar.gz");
+      expect(s).toContain("mc stat --json tdest/my-bucket/tugra/db1/base/t.basebackup.tar.gz");
+      expect(s.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=%s");
     });
     it("encrypted S3: gpg comes AFTER gzip in the pipe", () => {
       const s = buildBaseBackupScript(pgSpec(), "t.basebackup.tar.gz.gpg", s3Encrypted, "ts");

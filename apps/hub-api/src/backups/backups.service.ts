@@ -32,6 +32,7 @@ export const BackupViewSchema = z.object({
   status: z.string(),
   filename: z.string(),
   sizeBytes: z.string().nullable(), // BigInt serialized
+  sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(), // which destination stored it (null = local disk)
   destinationType: z.string().nullable(), // "S3" | "LOCAL" | null — only an S3 backup can export a migration URL
   createdBy: z.string(),
@@ -64,6 +65,7 @@ export const RestoreViewSchema = z.object({
   status: z.nativeEnum(RestoreStatus),
   exitCode: z.number().nullable(),
   errorTail: z.string().nullable(), // writer-only (may hold command error output)
+  note: z.string().nullable(), // e.g. `legacy_unverified:3`: restored in legacy mode, without manifest verification, 3 other databases
   backupId: z.string().nullable(),
   // Which database the row is homed on and, for cross-database restores, the other side. A PITR replay is homed
   // on the SOURCE and names the NEW database it produced plus the moment and base used.
@@ -82,9 +84,11 @@ export const BaseBackupViewSchema = z.object({
   status: z.string(),
   filename: z.string(),
   sizeBytes: z.string().nullable(), // BigInt serialized
+  sizeNote: z.string().nullable(), // why sizeBytes is empty on a SUCCESS row (output_cut | unreadable | not_reported)
   destinationId: z.string().nullable(),
   pgVersion: z.string().nullable(),
   startLsn: z.string().nullable(), // WAL anchor for the PITR slices (best-effort; may be null)
+  anchorNote: z.string().nullable(), // why a SUCCESS base has no anchor (no_start_point | wal_segment_size): a plain snapshot, never a PITR seed
   timeline: z.number().nullable(),
   createdBy: z.string(),
   createdAt: z.date(),
@@ -179,7 +183,7 @@ export class BackupsService {
     const dest = await this.runner.destinationSpecById(backup.destinationId);
     await this.runner.runRestore({
       db,
-      command: buildRestoreScript(this.runner.toSpec(db), backup.filename, dest, backup.databaseId),
+      command: buildRestoreScript(this.runner.toSpec(db), backup.filename, dest, backup.databaseId, { format: backup.format }),
       kind: RestoreKind.RESTORE,
       createdBy: userId,
       backupId: backup.id,
@@ -211,7 +215,7 @@ export class BackupsService {
       db: target,
       // The backup object/file lives under the SOURCE db's id, but we restore into the TARGET container —
       // pass the source id as the storage id so the S3 object key / local path resolves to where it was saved.
-      command: buildRestoreScript(this.runner.toSpec(target), backup.filename, dest, backup.databaseId),
+      command: buildRestoreScript(this.runner.toSpec(target), backup.filename, dest, backup.databaseId, { format: backup.format }),
       kind: RestoreKind.RESTORE_TO,
       createdBy: userId,
       backupId: backup.id,
@@ -268,6 +272,7 @@ export class BackupsService {
       targetDatabaseId: r.targetDatabaseId,
       targetTime: r.targetTime,
       baseBackupId: r.baseBackupId,
+      note: r.note,
       createdAt: r.createdAt,
       completedAt: r.completedAt,
     };
@@ -550,9 +555,11 @@ export class BackupsService {
       status: b.status,
       filename: b.filename,
       sizeBytes: b.sizeBytes != null ? b.sizeBytes.toString() : null,
+      sizeNote: b.sizeNote,
       destinationId: b.destinationId,
       pgVersion: b.pgVersion,
       startLsn: b.startLsn,
+      anchorNote: b.anchorNote,
       timeline: b.timeline,
       createdBy: b.createdBy,
       createdAt: b.createdAt,
@@ -581,6 +588,7 @@ export class BackupsService {
       status: b.status,
       filename: b.filename,
       sizeBytes: b.sizeBytes != null ? b.sizeBytes.toString() : null,
+      sizeNote: b.sizeNote,
       destinationId: b.destinationId,
       destinationType,
       createdBy: b.createdBy,
