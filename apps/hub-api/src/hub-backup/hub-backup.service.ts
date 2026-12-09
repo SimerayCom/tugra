@@ -3,6 +3,7 @@ import { HubBackup } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { buildDeleteBackupScript, buildDestinationTestScript } from "../backups/backup-script";
 import { HUB_NS } from "./hub-backup-script";
@@ -141,7 +142,10 @@ export class HubBackupService {
     const row = await this.prisma.hubBackup.findUnique({ where: { id } });
     if (!row) throw new NotFoundException("backup not found");
     const spec = await this.backups.destinationSpecById(row.destinationId);
-    await this.agentWs.sendCommand(local.id, buildDeleteBackupScript(HUB_NS, row.filename, spec), "backup").catch(() => undefined);
+    // a refusal (the local agent is too old to carry the S3 keys, nothing was sent) propagates and the row stays; an unreachable agent stays best-effort
+    await this.agentWs.sendCommand(local.id, buildDeleteBackupScript(HUB_NS, row.filename, spec), "backup").catch((e: unknown) => {
+      if (e instanceof AgentUpdateRequiredException) throw e;
+    });
     await this.prisma.hubBackup.delete({ where: { id } });
     await this.audit.log({ actor: userId, action: "hub.backup.delete", target: "hub" });
   }

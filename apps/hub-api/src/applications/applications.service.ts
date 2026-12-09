@@ -19,7 +19,7 @@ import { Application, AppStatus, Deployment, Prisma, Role } from "@prisma/client
 import type { FsEntry, TeamPermission } from "@tugra/shared";
 import { AGENT_FEATURE_CMD_JOURNAL, isResourceIconKey } from "@tugra/shared";
 import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common/app-move-guard";
-import { AgentDisconnectedException, AgentOfflineException } from "../agent-gateway/agent-offline.exception";
+import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
 import { INTERRUPTED_DEPLOY_NOTE } from "./deployment-reconcile.service";
 import { decideDeployOutcome, isDispatchPlan, isSwarmDispatch, type DispatchPlan } from "./deploy-outcome";
@@ -3174,7 +3174,10 @@ export class ApplicationsService {
         // machine) leaves a running app serving — don't write status at all (and don't clobber a concurrent
         // Stop/Start). Once the git-compose render, a swarm dispatch or the main deploy command has started,
         // swapAttempted is true and a throw stays FAILED (conservative: the live state is then unknown).
-        if (swapAttempted || !wasRunning) {
+        // A command REFUSED because the server's agent is too old (AgentUpdateRequiredException) was never signed or sent: nothing
+        // reached the live app, so its status stays whatever it was (it is still serving); only this deployment fails, with the
+        // update-the-agent reason from the exception's message.
+        if ((swapAttempted || !wasRunning) && !(e instanceof AgentUpdateRequiredException)) {
           await this.prisma.application.update({
             where: { id: app.id },
             data: { status: AppStatus.FAILED },
@@ -3513,7 +3516,8 @@ export class ApplicationsService {
         where: { id: dep.id },
         data: { status: "FAILED", logs: e instanceof Error ? e.message : "failed", ...this.finishStamp(dep) },
       });
-      if (dispatched || !wasRunning) {
+      // (a command refused for an agent that is too old was never sent: the live app is untouched, whatever `dispatched` says)
+      if ((dispatched || !wasRunning) && !(e instanceof AgentUpdateRequiredException)) {
         await this.prisma.application.update({
           where: { id: app.id },
           data: { status: AppStatus.FAILED },
@@ -3598,7 +3602,8 @@ export class ApplicationsService {
       this.notifyDeploy(app, dep, ok ? "deploy_success" : "deploy_failed").catch(() => {});
     } catch (e) {
       await this.prisma.deployment.update({ where: { id: dep.id }, data: { status: "FAILED", logs: e instanceof Error ? e.message : "failed", ...this.finishStamp(dep) } });
-      await this.prisma.application.update({ where: { id: app.id }, data: { status: AppStatus.FAILED } });
+      // a command refused for an agent that is too old was never sent: the service keeps serving, so its status stays
+      if (!(e instanceof AgentUpdateRequiredException)) await this.prisma.application.update({ where: { id: app.id }, data: { status: AppStatus.FAILED } });
       this.deployLogs.finish(app.id, { status: "FAILED", exitCode: -1, deploymentId: dep.id });
     } finally {
       void this.drain(app.id); // resume deploys queued behind the rollback

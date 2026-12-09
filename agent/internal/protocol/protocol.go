@@ -590,7 +590,9 @@ func CanonicalHubProof(challenge, hubNonce string) string {
 	return "hubid\n" + challenge + "\n" + hubNonce
 }
 
-// CanonicalCommand mirrors @tugra/shared canonicalCommand (byte-identical input).
+// CanonicalCommand mirrors @tugra/shared canonicalCommand (byte-identical input). Newline-delimited by design for this canonical version
+// (the request id is validated and the capability is a fixed word, so neither can shift the script's boundary); a length-prefixed form is the
+// next canonical version, never a change to these bytes.
 func CanonicalCommand(reqID, command string, timeoutMs int, capability string) string {
 	return "cmd\n" + reqID + "\n" + command + "\n" + strconv.Itoa(timeoutMs) + "\n" + capability
 }

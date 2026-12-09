@@ -6946,6 +6946,17 @@ describe("ApplicationsService — rollbackDetached (fleet rollback seam)", () =>
     expect(pre.prisma.application.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
   });
 
+  it("a rollback REFUSED because the agent is too old (nothing was sent) fails the row with the update-the-agent reason; the serving app's status is not touched", async () => {
+    const { AgentUpdateRequiredException: UpdateRequired } = jest.requireActual("../agent-gateway/agent-offline.exception") as typeof import("../agent-gateway/agent-offline.exception");
+    const d = deps();
+    d.sendCommand.mockRejectedValue(new UpdateRequired());
+    await make(d.prisma, d.access, d.agentWs).rollbackDetached("u1", "app1", "base", { key: "k-old-agent" });
+    await new Promise((r) => setImmediate(r));
+    expect(d.sendCommand).toHaveBeenCalledTimes(1);
+    expect((d.prisma.deployment.update as jest.Mock).mock.calls.at(-1)![0].data).toMatchObject({ status: "FAILED", logs: expect.stringMatching(/Update the agent on this server/) });
+    expect(d.prisma.application.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
+  });
+
   it("is at-most-once per key: a prior row with the key is returned (ours) or refused (foreign); a busy app is a 409 before any row is written", async () => {
     const ours = deps({ prior: { id: "rbPrior", status: "RUNNING", trigger: "rollout", requestedBy: "u1" } });
     expect((await make(ours.prisma, ours.access, ours.agentWs).rollbackDetached("u1", "app1", "base", { key: "k" })).id).toBe("rbPrior");
@@ -7061,6 +7072,17 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
     expect(d.depUpdate.mock.calls.map((c) => c[0].data?.status).filter(Boolean)).toEqual([]);
     expect(d.appUpdate).not.toHaveBeenCalled();
     expect(hook).toHaveBeenCalledWith("s1");
+  });
+
+  it("a deploy REFUSED because the agent is too old (nothing was sent) fails the deployment with the update-the-agent reason but leaves the serving app's status alone", async () => {
+    const { AgentUpdateRequiredException: UpdateRequired } = jest.requireActual("../agent-gateway/agent-offline.exception") as typeof import("../agent-gateway/agent-offline.exception");
+    for (const journaling of [false, true]) {
+      const d = deps({ status: "RUNNING" });
+      const sendCommand = jest.fn().mockRejectedValue(new UpdateRequired()); // the gateway refuses before beforeSend, before anything is signed or written
+      await make(d.prisma, d.access, { sendCommand, agentSupports: jest.fn().mockReturnValue(journaling) }).deploy("u1", "app1");
+      expect(d.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", logs: expect.stringMatching(/Update the agent on this server/) }) }));
+      expect(d.appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } })); // it is still serving: nothing reached it
+    }
   });
 
   it("a socket drop on an OLD agent (nothing journaled) keeps today's behaviour: FAILED + app FAILED (live state unknown)", async () => {
@@ -7252,6 +7274,16 @@ describe("ApplicationsService — durable dispatch + hub-crash adoption (ACTION-
       expect(d.depUpdate.mock.calls.map((c) => c[0].data?.status).filter(Boolean)).toEqual([]);
       expect(d.appUpdate).not.toHaveBeenCalled();
       expect(hook).toHaveBeenCalledWith("mgr1");
+    });
+
+    it("a swarm deploy REFUSED because the manager's agent is too old: the deployment fails with the update-the-agent reason, the live service keeps its status", async () => {
+      const { AgentUpdateRequiredException: UpdateRequired } = jest.requireActual("../agent-gateway/agent-offline.exception") as typeof import("../agent-gateway/agent-offline.exception");
+      const d = deps({ ...swarmApp, status: "RUNNING" });
+      const svc = make(d.prisma, d.access, { sendCommand: jest.fn(), agentSupports: jest.fn().mockReturnValue(true) });
+      sd(svc).deploy.mockRejectedValue(new UpdateRequired());
+      await svc.deploy("u1", "app1");
+      expect(d.depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", logs: expect.stringMatching(/Update the agent on this server/) }) }));
+      expect(d.appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
     });
 
     it("a drop BEFORE dispatch (still building) is an ordinary failure — nothing was journaled, so it is FAILED like any in-process error (a hub RESTART there re-queues instead; see reconcile)", async () => {
@@ -8726,6 +8758,31 @@ describe("ApplicationsService — per-variable env flags", () => {
       await broken.svc.remove("u1", "app1");
       expect(broken.sent[0]).toBe("docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
       expect(broken.sent[1]).toContain("down");
+    });
+
+    it("a swarm rollback REFUSED because the agent is too old leaves the live service's status alone and says to update the agent", async () => {
+      const { AgentUpdateRequiredException: UpdateRequired } = jest.requireActual("../agent-gateway/agent-offline.exception") as typeof import("../agent-gateway/agent-offline.exception");
+      const row = { ...baseApp, status: "RUNNING", source: "IMAGE", image: "ghcr.io/o/a:2", clusterId: "c1" };
+      const depUpdate = jest.fn().mockResolvedValue({});
+      const appUpdate = jest.fn().mockResolvedValue({});
+      const prisma = {
+        application: { findUnique: jest.fn().mockResolvedValue(row), update: appUpdate },
+        deployment: {
+          findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) => Promise.resolve(where.status === "RUNNING" ? null : { id: "target", status: "SUCCESS", imageTag: null, registryImage: "ghcr.io/o/a:1", imageDigest: null, commitSha: null, commitMessage: null })),
+          create: jest.fn().mockResolvedValue({ id: "roll1", createdAt: new Date() }),
+          update: depUpdate,
+          findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "FAILED" }),
+          count: jest.fn().mockResolvedValue(0),
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      } as unknown as PrismaService;
+      const svc = make(prisma, accessWith({}), {} as AgentWsServer);
+      (svc as unknown as { audit: { log: jest.Mock } }).audit = { log: jest.fn().mockResolvedValue(undefined) };
+      (svc as unknown as { swarmDeploy: { rollbackTo: jest.Mock } }).swarmDeploy = { rollbackTo: jest.fn().mockRejectedValue(new UpdateRequired()) };
+      await svc.rollback("u1", "app1", "target");
+      expect(depUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED", logs: expect.stringMatching(/Update the agent on this server/) }) }));
+      expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: { status: "FAILED" } }));
     });
 
     it("swarm rollback applies the flags: a build-only variable is not attached, a multiline one is marked", async () => {

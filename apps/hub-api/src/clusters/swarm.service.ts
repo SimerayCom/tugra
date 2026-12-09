@@ -469,7 +469,7 @@ export class SwarmService {
       // we always note it (covers both offline and capability-revoked, not just offline).
       const localLeaveSkipped = !(node.status === "ONLINE" && node.capabilities.includes("swarm"));
       if (!localLeaveSkipped) {
-        await this.run(node.id, buildSwarmLeaveScript(false), JOIN_WS_TIMEOUT_MS).catch(() => undefined);
+        await this.runCredentialFree(node.id, buildSwarmLeaveScript(false), JOIN_WS_TIMEOUT_MS).catch(() => undefined);
       }
       const offlineNote = localLeaveSkipped
         ? "local swarm leave was not attempted for this node — if it is still reachable and locally part of the swarm, run 'docker swarm leave --force' on it to clear stale swarm state"
@@ -722,8 +722,15 @@ export class SwarmService {
     // to leave but also doesn't block the rest.
     for (const w of workers) {
       if (w.status === "ONLINE" && w.capabilities.includes("swarm")) {
-        await this.run(w.id, buildSwarmLeaveScript(false)).catch(() => undefined);
-        await this.markServer(w.id, { swarmRole: null, swarmNodeId: null, swarmError: null });
+        // Cleared as cleanly left only after the leave was CONFIRMED (exit 0). A leave that failed or was refused still lets the dissolve go on
+        // (the manager's leave ends the swarm), but the node is flagged with a warning and the cluster says some nodes were not cleanly removed.
+        const left = await this.runCredentialFree(w.id, buildSwarmLeaveScript(false)).then((r) => r.exitCode === 0, () => false);
+        if (left) {
+          await this.markServer(w.id, { swarmRole: null, swarmNodeId: null, swarmError: null });
+        } else {
+          await this.markServer(w.id, { swarmRole: null, swarmNodeId: null, swarmError: "worker leave failed during dissolve; local swarm state may remain" });
+          abandoned = true;
+        }
       } else {
         await this.markServer(w.id, {
           swarmRole: null,
@@ -758,7 +765,7 @@ export class SwarmService {
     for (const m of managers) {
       const carriesProxyWarn = m.id === cluster.swarmManagerId ? proxyWarn : null;
       if (m.status === "ONLINE" && m.capabilities.includes("swarm")) {
-        const res = await this.run(m.id, buildSwarmLeaveScript(true)).catch(() => ({ exitCode: 1, output: "" }));
+        const res = await this.runCredentialFree(m.id, buildSwarmLeaveScript(true)).catch(() => ({ exitCode: 1, output: "" }));
         if (res.exitCode === 0) {
           // Clear the role but preserve any proxy warning (a successful leave must not mask an orphaned proxy).
           await this.markServer(m.id, { swarmRole: null, swarmNodeId: null, swarmError: carriesProxyWarn });
@@ -830,6 +837,11 @@ export class SwarmService {
 
   private run(serverId: string, script: string, timeoutMs?: number): Promise<{ exitCode: number; output: string }> {
     return this.agentWs.sendCommand(serverId, script, "swarm", timeoutMs, undefined, undefined, { sensitive: true }); // join and rotate scripts carry the swarm tokens
+  }
+
+  /** A script that carries no credential (`swarm leave`): explicitly not sensitive, so an agent that cannot protect secrets never refuses it (a refusal there would leave a node joined). */
+  private runCredentialFree(serverId: string, script: string, timeoutMs?: number): Promise<{ exitCode: number; output: string }> {
+    return this.agentWs.sendCommand(serverId, script, "swarm", timeoutMs, undefined, undefined, { sensitive: false });
   }
 
   private async markServer(

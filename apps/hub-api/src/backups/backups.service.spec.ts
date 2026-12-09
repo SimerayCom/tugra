@@ -330,7 +330,7 @@ describe("BackupsService.restore / removeBackup — use the backup's own destina
     const destinationSpecById = jest.fn().mockResolvedValue({ type: "LOCAL", encryption: { enabled: false, key: "" } });
     const runner = { toSpec: jest.fn().mockReturnValue({ engine: "POSTGRES", credentials: { username: "u", password: "p", database: "d" } }), destinationSpecById, runRestore: jest.fn().mockResolvedValue(undefined) } as unknown as BackupRunnerService;
     const agentWs = { sendCommand: jest.fn().mockResolvedValue({ output: "", exitCode: 0 }) } as unknown as AgentWsServer;
-    return { svc: make(prisma, access, runner, {}, agentWs), destinationSpecById };
+    return { svc: make(prisma, access, runner, {}, agentWs), destinationSpecById, prisma, agentWs };
   }
 
   it("restore() reads the backup row's destinationId, not the DB's current one", async () => {
@@ -344,6 +344,21 @@ describe("BackupsService.restore / removeBackup — use the backup's own destina
     const { svc, destinationSpecById } = setup();
     await svc.removeBackup("u1", "db1", "bk");
     expect(destinationSpecById).toHaveBeenCalledWith("oldDest");
+  });
+
+  it("removeBackup() on an agent too old to carry the S3 credentials is REFUSED: the refusal propagates and the catalog row stays until the object is really gone", async () => {
+    const { AgentUpdateRequiredException } = jest.requireActual("../agent-gateway/agent-offline.exception") as typeof import("../agent-gateway/agent-offline.exception");
+    const { svc, prisma, agentWs } = setup();
+    (agentWs.sendCommand as jest.Mock).mockRejectedValue(new AgentUpdateRequiredException());
+    await expect(svc.removeBackup("u1", "db1", "bk")).rejects.toBeInstanceOf(AgentUpdateRequiredException);
+    expect(prisma.backup.delete).not.toHaveBeenCalled();
+  });
+
+  it("removeBackup() still drops the row when the server is simply unreachable (best-effort, as before)", async () => {
+    const { svc, prisma, agentWs } = setup();
+    (agentWs.sendCommand as jest.Mock).mockRejectedValue(new Error("agent offline"));
+    await svc.removeBackup("u1", "db1", "bk");
+    expect(prisma.backup.delete).toHaveBeenCalledWith({ where: { id: "bk" } });
   });
 });
 

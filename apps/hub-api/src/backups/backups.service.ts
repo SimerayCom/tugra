@@ -13,6 +13,7 @@ import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
 import { loadProjectCtx } from "../common/resource-project";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
+import { AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { NotificationsService } from "../notifications/notifications.service";
 import { isStandardDbImage, supportsBackup, type DbEngine } from "../databases/database-script";
 import { buildBackupExportUrlScript, buildDeleteBackupScript, buildImportScript, buildRestoreScript } from "./backup-script";
@@ -326,9 +327,14 @@ export class BackupsService {
     if (!backup) throw new NotFoundException("backup not found");
     // Delete from the backup's OWN destination, not the DB's current one.
     const dest = await this.runner.destinationSpecById(backup.destinationId);
+    // An S3 deletion carries the bucket's keys, so an agent too old to protect them REFUSES it (AgentUpdateRequiredException, nothing sent):
+    // that propagates and the catalog row stays, or the object would sit in the bucket with nothing left that points at it. Any other
+    // failure (the server unreachable) stays best-effort, as before.
     await this.agentWs
       .sendCommand(db.serverId, buildDeleteBackupScript(dbId, backup.filename, dest), "backup")
-      .catch(() => undefined);
+      .catch((e: unknown) => {
+        if (e instanceof AgentUpdateRequiredException) throw e;
+      });
     await this.prisma.backup.delete({ where: { id: backup.id } });
     await this.audit.log({ actor: userId, action: "database.backup.remove", target: dbId });
   }

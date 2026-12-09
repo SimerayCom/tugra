@@ -22,7 +22,7 @@ function make(over: { local?: unknown; dest?: unknown } = {}) {
   const apply = jest.fn().mockResolvedValue(undefined);
   const scheduler = { apply } as unknown as HubBackupSchedulerService;
   const backups = { destinationSpecById: jest.fn() } as unknown as BackupRunnerService;
-  return { svc: new HubBackupService(prisma, audit, agentWs, runner, scheduler, backups, { list: jest.fn().mockResolvedValue([]) } as never, { get: jest.fn() } as never), upsert, apply };
+  return { svc: new HubBackupService(prisma, audit, agentWs, runner, scheduler, backups, { list: jest.fn().mockResolvedValue([]) } as never, { get: jest.fn() } as never), upsert, apply, prisma, agentWs, backups };
 }
 
 describe("HubBackupService.get offBox", () => {
@@ -66,5 +66,29 @@ describe("HubBackupService.update", () => {
   it("400s when the destination does not exist", async () => {
     const { svc } = make({ dest: null });
     await expect(svc.update("u1", { enabled: true, intervalHours: 24, retention: 7, destinationId: "d1" })).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe("HubBackupService.deleteItem", () => {
+  const row = { id: "hb1", filename: "hub-1.tar.gz", destinationId: "d1" };
+  function withRow() {
+    const t = make();
+    (t.prisma.hubBackup as unknown as Record<string, jest.Mock>).findUnique = jest.fn().mockResolvedValue(row);
+    (t.prisma.hubBackup as unknown as Record<string, jest.Mock>).delete = jest.fn().mockResolvedValue({});
+    (t.backups.destinationSpecById as jest.Mock).mockResolvedValue({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: "" }, encryption: { enabled: false, key: "" } });
+    return t;
+  }
+  it("a refusal from an agent too old to carry the S3 credentials propagates and the catalog row stays", async () => {
+    const { AgentUpdateRequiredException } = jest.requireActual("../agent-gateway/agent-offline.exception") as typeof import("../agent-gateway/agent-offline.exception");
+    const t = withRow();
+    (t.agentWs.sendCommand as jest.Mock).mockRejectedValue(new AgentUpdateRequiredException());
+    await expect(t.svc.deleteItem("u1", "hb1")).rejects.toBeInstanceOf(AgentUpdateRequiredException);
+    expect((t.prisma.hubBackup as unknown as Record<string, jest.Mock>).delete).not.toHaveBeenCalled();
+  });
+  it("an unreachable agent still lets the row go (best-effort, as before)", async () => {
+    const t = withRow();
+    (t.agentWs.sendCommand as jest.Mock).mockRejectedValue(new Error("agent offline"));
+    await t.svc.deleteItem("u1", "hb1");
+    expect((t.prisma.hubBackup as unknown as Record<string, jest.Mock>).delete).toHaveBeenCalledWith({ where: { id: "hb1" } });
   });
 });

@@ -327,3 +327,13 @@ describe("SwarmProxyService ingress HA", () => {
     expect(send.mock.calls.some((c) => (c[1] as string).includes("docker ps --filter name=^/tugra-proxy$"))).toBe(false);
   });
 });
+
+describe("SwarmProxyService.teardown", () => {
+  it("is a credential-free teardown: dispatched EXPLICITLY non-sensitive, so an older agent can still take it (nothing in it needs protecting)", async () => {
+    const { svc, send } = make();
+    await svc.teardown("mgr", "c1");
+    const call = send.mock.calls.find((c) => (c[1] as string).includes("tugra-swarm-proxy"));
+    expect(call).toBeDefined();
+    expect((call as unknown[])[6]).toEqual({ sensitive: false });
+  });
+});
