@@ -130,7 +130,7 @@ export class AppMovesService {
               targetServerId: target.id,
               prevStatus: app.status,
               // an undo names the forward move it reverses: only that move's DNS ledger may be restored by this one (see move-domains.ts)
-              plan: { ...pre.plan, ...(opts.undoOf ? { undoOf: opts.undoOf } : {}) } as unknown as Prisma.InputJsonValue,
+              plan: { ...pre.plan, ...(opts.undoOf ? { undoOf: opts.undoOf } : {}), ...(input.shortOutage ? { precopy: true } : {}) } as unknown as Prisma.InputJsonValue,
               acks: input.acknowledge as unknown as Prisma.InputJsonValue,
               repointDns: input.repointDns,
               retainDays: input.archiveRetainDays,

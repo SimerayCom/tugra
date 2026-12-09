@@ -33,6 +33,8 @@ export const StartAppMoveSchema = z
     repointDns: z.boolean().default(false),
     archiveRetainDays: z.number().int().min(0).max(90).default(7),
     confirmName: z.string().min(1).max(128),
+    // matrix row 97 (opt-in): the volumes are copied once while the app still runs, and only what changed travels while it is stopped
+    shortOutage: z.boolean().optional(),
   })
   .strict();
 export type StartAppMoveInput = z.infer<typeof StartAppMoveSchema>;

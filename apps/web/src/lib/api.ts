@@ -1906,7 +1906,7 @@ export const api = {
   previewAppMove(id: string, body: { targetServerId: string; acknowledge?: MoveAcks; probeLink?: boolean }) {
     return apiFetch<MovePreflightResult>(`/apps/${id}/move/preflight`, { method: "POST", body: JSON.stringify(body) });
   },
-  startAppMove(id: string, body: { targetServerId: string; acknowledge: MoveAcks; repointDns: boolean; archiveRetainDays: number; confirmName: string }) {
+  startAppMove(id: string, body: { targetServerId: string; acknowledge: MoveAcks; repointDns: boolean; archiveRetainDays: number; confirmName: string; shortOutage?: boolean }) {
     return apiFetch<{ moveId: string; phase: AppMovePhase }>(`/apps/${id}/move`, { method: "POST", body: JSON.stringify(body) });
   },
   getAppMoves(id: string, opts?: { active?: boolean; limit?: number }) {

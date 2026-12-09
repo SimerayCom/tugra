@@ -1387,3 +1387,67 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     expect(w.commands.some((c) => c.kind === "stop")).toBe(false);
   });
 });
+
+
+describe("AppMoveRunnerService — a short outage: the volumes travel while the app runs, only the delta after the stop (matrix row 97)", () => {
+  const shortOutage = (o: ConstructorParameters<typeof FakeWorld>[0] = {}) => {
+    const w = new FakeWorld(o);
+    w.move.plan = { ...(w.move.plan as object), precopy: true };
+    return w;
+  };
+  const idx = (w: FakeWorld, kind: string) => w.commands.findIndex((c) => c.kind === kind);
+  const after = (w: FakeWorld, kind: string, ref: string) => w.commands.filter((c, i) => c.kind === kind && i > idx(w, ref));
+
+  it("the volume is packed, carried and applied BEFORE the source stops; after the stop only the delta is packed and applied, never the full pack", async () => {
+    const w = shortOutage();
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(idx(w, "precopy")).toBeGreaterThan(-1);
+    expect(idx(w, "precopy")).toBeLessThan(idx(w, "stop"));
+    const preApply = w.commands.findIndex((c) => c.kind === "apply" && c.script.includes("_0_pre"));
+    expect(preApply).toBeGreaterThan(-1);
+    expect(preApply).toBeLessThan(idx(w, "stop"));
+    expect(after(w, "delta-pack", "stop")).toHaveLength(1);
+    expect(after(w, "delta-apply", "stop")).toHaveLength(1);
+    expect(after(w, "pack", "stop")).toHaveLength(0);
+    expect(w.move.logTail).toContain("2 changed and 1 deleted paths sent after the stop");
+  });
+
+  it("a delta that does not prove equal (69) is never accepted: the full copy runs, with the source still stopped", async () => {
+    const w = shortOutage();
+    w.handlers["delta-apply"] = [() => ({ exitCode: 69, output: "the volume does not match the source after the delta" })];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(after(w, "pack", "stop")).toHaveLength(1);
+    expect(w.commands.filter((c, i) => c.kind === "apply" && !c.script.includes("_0_pre") && i > idx(w, "stop"))).toHaveLength(1);
+    expect(w.move.logTail).toContain("did not prove equal");
+  });
+
+  it("a volume that cannot be pre-copied (75) is copied in full after the stop; nothing is pre-copied for a volume that replaces an earlier move's archive", async () => {
+    const w = shortOutage();
+    w.handlers.precopy = [() => ({ exitCode: 75, output: "a name in the volume holds a newline: no delta copy" })];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(idx(w, "delta-pack")).toBe(-1);
+    expect(after(w, "pack", "stop")).toHaveLength(1);
+
+    const a = shortOutage();
+    a.handlers.prepare = [() => ({ exitCode: 0, output: "TUGRA_VX_CREATED tugra_appv_ckappabcdefghijklmnopqrstu_data 0\n" })];
+    guard(a);
+    await go(a);
+    expect(idx(a, "precopy")).toBe(-1);
+  });
+
+  it("without the option nothing changes: no pre-copy, the full copy after the stop", async () => {
+    const w = new FakeWorld();
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(idx(w, "precopy")).toBe(-1);
+    expect(idx(w, "delta-pack")).toBe(-1);
+    expect(after(w, "pack", "stop")).toHaveLength(1);
+  });
+});
