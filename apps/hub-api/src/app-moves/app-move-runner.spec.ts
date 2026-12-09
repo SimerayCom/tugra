@@ -1062,7 +1062,7 @@ describe("AppMoveRunnerService — the image strategy is asked again at move tim
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   const GB = 1024 ** 3;
   const IMG = `sha256:${"c".repeat(64)}`;
-  const world = (srcArch: string, dstArch: string) => {
+  const world = (srcArch: string, dstArch: string, runningArch: string = srcArch, facts?: string) => {
     const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
     // a small target: by memory alone the SOURCE would build and the image would travel
     w.servers.s1.memTotalBytes = BigInt(16 * GB);
@@ -1072,7 +1072,7 @@ describe("AppMoveRunnerService — the image strategy is asked again at move tim
     w.handlers.other = [
       (_n, server, script) =>
         script.includes("TUGRA_RUNNING_FACTS")
-          ? { exitCode: 0, output: `TUGRA_RUNNING_FACTS ${IMG} ${srcArch} 123456789\n` }
+          ? { exitCode: 0, output: facts ?? `TUGRA_RUNNING_FACTS ${IMG} ${runningArch} 123456789\n` }
           : script.includes("TUGRA_ARCH")
             ? { exitCode: 0, output: `TUGRA_ARCH ${server === "s1" ? srcArch : dstArch}\n` }
             : script.includes("TUGRA_BUILT_ID")
@@ -1093,6 +1093,23 @@ describe("AppMoveRunnerService — the image strategy is asked again at move tim
     expect(carried).toEqual([]);
     expect(w.commands.findIndex((c) => c.kind === "prebuild")).toBeLessThan(w.commands.findIndex((c) => c.kind === "stop"));
     expect(w.move.logTail).toContain("built for another CPU than the target's");
+  });
+
+  it("an image the source cannot describe decides nothing: on the same CPUs the running image is still carried by its id, as before", async () => {
+    const { w } = world("amd64", "amd64", "amd64", "TUGRA_RUNNING_UNREADABLE\n");
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.commands.some((c) => c.script.includes("TUGRA_RUNNING_TAGGED"))).toBe(true);
+  });
+
+  it("a carry that was allowed (an amd64 image running emulated on an arm64 source, for an amd64 target) but failed is rebuilt on the TARGET, never on the source of the other CPU", async () => {
+    const { w } = world("arm64", "amd64", "amd64");
+    (w.images as { ensureOnTarget: jest.Mock }).ensureOnTarget.mockImplementationOnce(async () => { throw new Error("relay down"); });
+    guard(w);
+    await go(w);
+    const build = w.commands.find((c) => c.kind === "prebuild");
+    expect(build?.server).toBe("s2");
   });
 
   it("the same CPU on both sides: the running image travels as it is, nothing is built", async () => {

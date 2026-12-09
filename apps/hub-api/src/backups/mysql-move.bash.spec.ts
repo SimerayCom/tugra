@@ -72,6 +72,7 @@ if [ -n "$q" ]; then
   esac
   exit 0
 fi
+[ -n "$SLOW_SESSION" ] && { cat >/dev/null; sleep 30; }
 { echo "--- session $(basename "$0") $*"; cat; } >> "$log"
 if [ -n "$FAIL_SESSION" ] && grep -q "$FAIL_SESSION" "$log"; then
   echo "ERROR 1064 (42000) at line 2: You have an error in your SQL syntax; check the manual near 'IDENTIFIED WITH caching_sha2_password AS ${HASH}' at line 1" >&2
@@ -263,3 +264,20 @@ describe("MySQL / MariaDB move: the carry restore (rows 16 and 17)", () => {
 });
 
 const gz = (text: string): Buffer => gzipSync(Buffer.from(text));
+
+describe("a carry restore stopped by its watcher stops what it started inside the database container too (Codex wiring r1 H3)", () => {
+  it("at the deadline the import's server sessions are killed through the container (killing the host's docker client alone leaves them running)", () => {
+    expect(backup("MYSQL").status).toBe(0);
+    const t0 = Date.now();
+    const r = lab.run(buildRestoreScript({ ...spec("MYSQL"), id: "dst1" }, "t.sql.gz", LOCAL_DEST, "src1", { carry: true, deadlineSec: 3 }), { SLOW_SESSION: "1" });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 3s");
+    expect((Date.now() - t0) / 1000).toBeLessThan(25);
+    expect(lab.read("queries.log")).toContain("FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root' AND command = 'Query'");
+  });
+
+  it("a MongoDB carry restore's cancel stops the staged mongorestore inside the container; other engines have nothing to stop", () => {
+    const mongo = buildRestoreScript({ id: "dst1", engine: "MONGO", image: "mongo:7", port: 27017, hostPort: null, credentials: { username: "root", password: "pw", database: "admin" } } as DbSpec, "t.archive.gz", LOCAL_DEST, "src1", { carry: true });
+    expect(mongo).toMatch(/__cancel\(\) \{ .*docker exec tugra_db_dst1 sh -c .*mongorestore/);
+  });
+});

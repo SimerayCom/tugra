@@ -470,6 +470,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     // travels only when it is readable, within the carry limit and built for the target's CPU; otherwise it is built, on the target when the two CPUs
     // differ (only it makes an image it can run), else where the memory is (a small target builds nothing: the source builds and the image travels).
     let strategy: ImageStrategy | null = null;
+    let archDiffers = false;
     if (app.source === "GIT" && this.images) {
       const [facts, srcArch, dstArch] = await Promise.all([
         this.cmd(run, srcServerId, runningFactsScript(app), "deploy", MOVE_TIMEOUTS.stat).then((r) => parseRunningFacts(r.output), (e: unknown) => { if (this.offline(e)) throw new MoveAbort("agent_offline", "PRECHECK"); return null; }),
@@ -478,7 +479,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       ]);
       const sourceArch = normArch(srcArch) ?? normArch(src?.arch);
       const targetArch = normArch(dstArch) ?? normArch(dst?.arch);
-      strategy = facts
+      archDiffers = !!sourceArch && !!targetArch && sourceArch !== targetArch;
+      // an image the source cannot describe (unreadable) decides nothing: the carry decides as before (it names the container's image by id)
+      strategy = facts && facts.state !== "unknown"
         ? decideImageStrategy({ source: "GIT", prebuildEligible: true, running: facts, sourceArch, targetArch, sourceMemBytes: src?.memTotalBytes, targetMemBytes: dst?.memTotalBytes, maxImageBytes: MAX_IMAGE_BYTES })
         : // no readable answer about the running image (an older agent's output): the carry decides as before, but two hosts of different CPUs
           // never carry - the target builds
@@ -491,7 +494,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     // What runs today travels as it is (its exact image id): nothing is rebuilt, and a commit the branch no longer has does not matter.
     // A build is only the fallback, when no container of the app runs on the source or its image cannot (or must not) be carried.
     if (app.source !== "COMPOSE" && this.images && (strategy === null || strategy.mode === "carry") && (await this.carryRunningImage(run, app, version, srcServerId, dstServerId, carry))) return;
-    const host = strategy?.mode === "build" && strategy.buildHost ? strategy.buildHost : this.images && app.source === "GIT" ? moveBuildHost(src?.memTotalBytes, dst?.memTotalBytes) : "target";
+    // the build host: the strategy's; after a carry that failed, still the target when the two CPUs differ (only it builds an image it can run)
+    const host = strategy?.mode === "build" && strategy.buildHost ? strategy.buildHost : archDiffers ? "target" : this.images && app.source === "GIT" ? moveBuildHost(src?.memTotalBytes, dst?.memTotalBytes) : "target";
     const buildServerId = host === "source" ? srcServerId : dstServerId;
     const buildServer = host === "source" ? src : dst;
     this.note(

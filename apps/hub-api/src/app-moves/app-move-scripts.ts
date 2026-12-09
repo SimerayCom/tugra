@@ -711,6 +711,8 @@ export function buildMoveCleanupScript(moveId: string, input: CleanupInput = {})
     if (!/^[A-Za-z0-9_]{1,80}$/.test(r)) throw new Error("invalid restore id");
     one(`tugra_restore_rb_${r}`, "tugra.restore-rb", r);
   }
+  // the move lock is ours (held exclusive since the start): removed on the way out; the next apply or cleanup creates it again
+  if (input.honorApplyLock) lines.push(`[ -n "$BUSY" ] || rm -f ${shq(moveLockFile(moveId))}`);
   lines.push("echo TUGRA_VX_CLEANUP_DONE");
   return lines.join("\n");
 }
