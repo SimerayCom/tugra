@@ -24,6 +24,9 @@ export interface StoredVolume {
   /** The destination held an unexpired archive of an earlier move and the apply replaced it: its snapshot (the previous generation) is HELD
    *  until `priorArchiveUntil` (that archive's own deadline) or until the owner disposes of it. */
   priorArchiveKept?: boolean;
+  /** Matrix row 97: the volume was copied once while the app still ran (see app-move-delta.ts); after the stop only a delta is sent. Cleared when
+   *  the delta cannot be used, and the full copy runs instead. */
+  precopied?: boolean;
   priorArchiveUntil?: string | null;
 }
 

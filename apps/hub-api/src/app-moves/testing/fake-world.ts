@@ -151,6 +151,9 @@ export function kindOf(script: string): string {
   if (script.includes("TUGRA_VX_FENCE_RESTORED")) return "fence-restore";
   if (script.includes("TUGRA_VX_FENCE_DONE")) return "fence";
   if (script.includes("TUGRA_VX_CREATED")) return "prepare";
+  if (script.includes("TUGRA_VX_DELTA_OK")) return "delta-apply";
+  if (script.includes("TUGRA_VX_DELTA ")) return "delta-pack";
+  if (script.includes("TUGRA_VX_PACKED") && script.includes('"$T0"')) return "precopy";
   if (script.includes("TUGRA_VX_PACKED")) return "pack";
   if (script.includes("TUGRA_VX_PART ") && script.includes("stat -c")) return script.includes("head -c") ? "linkfile" : "stat";
   if (script.includes("TUGRA_VX_SEND_OK")) return "send";
@@ -471,6 +474,9 @@ export class FakeWorld {
       case "fence": return { exitCode: 0, output: "TUGRA_VX_FENCE_DONE\n" };
       case "fence-restore": return { exitCode: 0, output: "TUGRA_VX_FENCE_RESTORED\n" };
       case "pack": return { exitCode: 0, output: "TUGRA_VX_PACKED parts=3 entries=5\n" };
+      case "precopy": return { exitCode: 0, output: "TUGRA_VX_PACKED parts=3 entries=5\n" };
+      case "delta-pack": return { exitCode: 0, output: `TUGRA_VX_DELTA parts=1 changed=2 deleted=1 entries=5 verify=${"c".repeat(64)}\n` };
+      case "delta-apply": return { exitCode: 0, output: "TUGRA_VX_DELTA_OK entries=5\n" };
       case "stat": return { exitCode: 0, output: `TUGRA_VX_PART 1024 ${"a".repeat(64)}\n` };
       case "apply": return { exitCode: 0, output: "TUGRA_RESTORE_OK\nTUGRA_VX_APPLY_OK entries=5\n" };
       case "verify": return this.running[server] ? { exitCode: 1, output: "TUGRA_VX_RUNNING\n" } : { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" };

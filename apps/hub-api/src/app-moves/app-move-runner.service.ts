@@ -38,6 +38,7 @@ import {
   scrubMoveOutput,
 } from "./app-move-scripts";
 import { MovePreflightService } from "./move-preflight.service";
+import { buildMoveDeltaApplyScript, buildMoveDeltaPackScript, buildMovePrecopyPackScript, parseMoveDeltaApplied, parseMoveDeltaPacked } from "./app-move-delta";
 import { describeBuildFailure } from "./build-failure";
 import { DAEMON_ARCH_SCRIPT, adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, parseDaemonArch, parseRunningFacts, runningFactsScript, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { decideImageStrategy, normArch, type ImageStrategy } from "./move-preflight-fit";
@@ -301,7 +302,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     return (m.acks && typeof m.acks === "object" ? (m.acks as Partial<MoveAckInput>) : {}) ?? {};
   }
 
-  private plan(m: AppMove): { fence?: Array<{ name: string; policy: "no" | "always" | "unless-stopped" | "on-failure" }>; cheap: boolean; totalBytes: number; partBytes?: number; hostPort?: { from: number | null; to: number | null }; domain?: { to: string | null }; volumes?: { dockerName: string; state: string }[] } {
+  private plan(m: AppMove): { precopy?: boolean; fence?: Array<{ name: string; policy: "no" | "always" | "unless-stopped" | "on-failure" }>; cheap: boolean; totalBytes: number; partBytes?: number; hostPort?: { from: number | null; to: number | null }; domain?: { to: string | null }; volumes?: { dockerName: string; state: string }[] } {
     return (m.plan && typeof m.plan === "object" ? (m.plan as never) : { cheap: false, totalBytes: 0 }) as never;
   }
 
@@ -317,6 +318,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         // A Git app's image is built on the target BEFORE the source is stopped: a failed build rolls back with the app
         // never having stopped, and the downtime window holds only the data sync + start + switch.
         await this.prebuild(run, id);
+        // matrix row 97 (opt-in): the volumes travel once while the app still serves; only the delta waits for the stop
+        if (this.plan(move).precopy === true) await this.precopyVolumes(run, id);
         await this.stopSource(run, id);
         await this.transfer(run, id);
       }
@@ -823,6 +826,13 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       const size = vol.sizeBytes ?? 0;
       await this.checkpoint(run, id, "TRANSFERRING");
 
+      // 0. a pre-copied volume: only the delta travels, and the target must prove equal to the stopped source; otherwise the full copy below
+      if (vol.precopied && vol.state === "PENDING") {
+        if (await this.deltaVolume(run, id, vols, i, partBytes)) continue;
+        vols[i] = { ...vols[i], precopied: false };
+        await this.setVolumes(id, vols);
+      }
+
       // 1. pack on the source
       if (vol.state === "PENDING") {
         let r: { exitCode: number; output: string };
@@ -915,6 +925,105 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       if (vol.archiveOverwritten) await this.warn(id, "prior_archive_kept", { volume: vol.name, snapshot: `tugra_restore_rb_${id}_${i}`, until: vols[i].priorArchiveUntil ?? null }).catch(() => undefined);
       this.note(run, `volume ${vol.name} applied (${entries} entries)`);
       await this.flushLog(run);
+    }
+  }
+
+  /**
+   * Matrix row 97: copy each volume once while the app still runs (see app-move-delta.ts). Best effort: a volume that cannot be pre-copied (a name
+   * with a newline, a failed pack, transfer or apply) is simply copied in full after the stop. A volume that would overwrite an earlier move's archive
+   * is never pre-copied (its held snapshot belongs to the full apply). An agent that is gone ends the move as it would at any other step.
+   */
+  private async precopyVolumes(run: MoveRun, id: string): Promise<void> {
+    await this.checkpoint(run, id, "PRECHECK");
+    const move = await this.load(id);
+    const vols = asArray<StoredVolume>(move.volumes);
+    const src = move.sourceServerId;
+    const dst = move.targetServerId;
+    const partBytes = Math.min(this.plan(move).partBytes ?? DEFAULT_PART_BYTES, MAX_PART_MIB * 1024 * 1024);
+    for (let i = 0; i < vols.length; i++) {
+      const vol = vols[i];
+      if (vol.state !== "PENDING" || vol.archiveOverwritten || vol.precopied) continue;
+      await this.checkpoint(run, id, "PRECHECK");
+      try {
+        const r = await this.cmd(run, src, buildMovePrecopyPackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", MOVE_TIMEOUTS.pack(vol.sizeBytes ?? 0));
+        const packed = r.exitCode === 0 ? parseMovePacked(r.output) : null;
+        if (!packed) {
+          this.note(run, `volume ${vol.name}: no copy while the app runs (${r.exitCode === 75 ? "a name the delta cannot list" : "the pack failed"}); it is copied in full after the stop`);
+          continue;
+        }
+        const manifest: Array<{ size: number; sha256: string }> = [];
+        for (let p = 0; p < packed.parts; p++) {
+          const st = await this.cmd(run, src, buildMovePartStatScript(id, i, p), "backup", MOVE_TIMEOUTS.stat);
+          const info = st.exitCode === 0 ? parseMovePart(st.output) : null;
+          if (!info) throw new Error("part stat failed");
+          await this.transferPart(run, id, i, p, info, src, dst);
+          await this.cmd(run, src, buildMoveSourcePartDropScript(id, i, p), "backup", MOVE_TIMEOUTS.drop).catch(() => undefined);
+          manifest[p] = { size: info.size, sha256: info.sha256 };
+        }
+        const ap = await this.cmd(run, dst, buildMoveApplyScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, restoreId: `${id}_${i}_pre`, expectedEntries: packed.entries, parts: manifest }), "backup", MOVE_TIMEOUTS.apply(vol.sizeBytes ?? 0));
+        if (ap.exitCode !== 0 || parseMoveApplyOk(ap.output) !== packed.entries) {
+          this.note(run, `volume ${vol.name}: the copy made while the app runs did not apply; it is copied in full after the stop`);
+          continue;
+        }
+        vols[i] = { ...vols[i], precopied: true };
+        await this.setVolumes(id, vols);
+        this.note(run, `volume ${vol.name} copied while the app runs (${packed.entries} entries); only what changes from here travels after the stop`);
+      } catch (e) {
+        // what ends the move ends it here too; anything else only costs the optimisation (a part that failed, a reconnect check made for a
+        // stopped source): the volume is copied in full after the stop
+        if (e instanceof MoveAbort && (e.reason === "cancelled" || e.reason === "agent_offline" || e.reason === "deadline_exceeded")) throw e;
+        if (this.offline(e)) throw new MoveAbort("agent_offline", "PRECHECK");
+        this.note(run, `volume ${vol.name}: the copy while the app runs failed; it is copied in full after the stop`);
+      }
+      await this.flushLog(run);
+    }
+  }
+
+  /**
+   * Matrix row 97, after the stop: the delta of a pre-copied volume (the changed and deleted paths only) is packed, carried and applied, and the target
+   * must prove equal to the stopped source (see app-move-delta.ts). True when it did; false when the full copy must run instead (nothing here is ever
+   * accepted without the proof). An agent that is gone, a cancel and the deadline end the move as at any other step.
+   */
+  private async deltaVolume(run: MoveRun, id: string, vols: StoredVolume[], i: number, partBytes: number): Promise<boolean> {
+    const move = await this.load(id);
+    const src = move.sourceServerId;
+    const dst = move.targetServerId;
+    const vol = vols[i];
+    try {
+      await this.assertFence(run, id);
+      const packLimit = await this.withinDeadline(run, id, MOVE_TIMEOUTS.pack(vol.sizeBytes ?? 0));
+      const r = await this.cmd(run, src, buildMoveDeltaPackScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, partBytes }), "backup", packLimit);
+      const packed = r.exitCode === 0 ? parseMoveDeltaPacked(r.output) : null;
+      if (!packed) return false;
+      const manifest: Array<{ size: number; sha256: string }> = [];
+      for (let p = 0; p < packed.parts; p++) {
+        await this.checkpoint(run, id, "TRANSFERRING");
+        const st = await this.cmd(run, src, buildMovePartStatScript(id, i, p), "backup", MOVE_TIMEOUTS.stat);
+        const info = st.exitCode === 0 ? parseMovePart(st.output) : null;
+        if (!info) return false;
+        await this.transferPart(run, id, i, p, info, src, dst);
+        await this.cmd(run, src, buildMoveSourcePartDropScript(id, i, p), "backup", MOVE_TIMEOUTS.drop).catch(() => undefined);
+        manifest[p] = { size: info.size, sha256: info.sha256 };
+      }
+      await this.assertFence(run, id); // the source must still be stopped: a delta of a source that ran again is stale
+      const applyLimit = await this.withinDeadline(run, id, MOVE_TIMEOUTS.apply(vol.sizeBytes ?? 0));
+      const ap = await this.cmd(run, dst, buildMoveDeltaApplyScript({ moveId: id, idx: i, dockerVolume: vol.dockerName, parts: manifest, verify: packed.verify }), "backup", applyLimit);
+      const entries = ap.exitCode === 0 ? parseMoveDeltaApplied(ap.output) : null;
+      if (entries === null || entries !== packed.entries) {
+        this.note(run, `volume ${vol.name}: the delta did not prove equal to the source (exit ${ap.exitCode}); copying it in full`);
+        await this.flushLog(run);
+        return false;
+      }
+      vols[i] = { ...vols[i], state: "APPLIED", entries };
+      await this.setVolumes(id, vols);
+      this.note(run, `volume ${vol.name}: ${packed.changed} changed and ${packed.deleted} deleted paths sent after the stop; the target equals the source (${entries} entries)`);
+      await this.flushLog(run);
+      return true;
+    } catch (e) {
+      // the fence lost, a cancel, a lost agent, the deadline: as at any other step. A part that failed only costs the delta (the full copy runs)
+      if (e instanceof MoveAbort && ["cancelled", "agent_offline", "deadline_exceeded", "source_restarted", "stop_unverified"].includes(e.reason)) throw e;
+      if (this.offline(e)) throw new MoveAbort("agent_offline", "TRANSFERRING");
+      return false;
     }
   }
 

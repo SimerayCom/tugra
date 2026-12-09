@@ -1257,6 +1257,8 @@
   "moveAckDomainChanges": "I understand the app's domain(s) change or must be pointed at the new server.",
   "moveOptions": "Options",
   "moveRepointDns": "Repoint the DNS records Tugra manages for this app's domains",
+  "moveShortOutage": "Copy the volumes while the app still runs",
+  "moveShortOutageHint": "The data is copied once before the app stops; while it is stopped only what changed since is sent, and the new server is checked file by file against the stopped one. If that check fails, the data is copied in full instead.",
   "moveRetainDays": "Keep the old copy of the data for",
   "moveRetainOption_0": "Remove right away",
   "moveRetainOption_n": "{n} day(s)",

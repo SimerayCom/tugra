@@ -57,6 +57,7 @@ export function MoveAppModal({
   const [result, setResult] = useState<MovePreflightResult | undefined>();
   const [acks, setAcks] = useState<Record<string, boolean>>({});
   const [repointDns, setRepointDns] = useState(false);
+  const [shortOutage, setShortOutage] = useState(false);
   const [retain, setRetain] = useState(7);
   const [typed, setTyped] = useState("");
 
@@ -72,7 +73,7 @@ export function MoveAppModal({
   });
   const start = useMutation({
     mutationFn: () =>
-      api.startAppMove(appId, { targetServerId: targetId, acknowledge: ackPayload(result, acks), repointDns, archiveRetainDays: retain, confirmName: typed }),
+      api.startAppMove(appId, { targetServerId: targetId, acknowledge: ackPayload(result, acks), repointDns, archiveRetainDays: retain, confirmName: typed, shortOutage }),
     onSuccess: (r) => {
       toast(t("apps.moveStarted"), "success");
       onStarted?.(r.moveId);
@@ -97,6 +98,7 @@ export function MoveAppModal({
     setResult(undefined);
     setAcks({});
     setRepointDns(false);
+    setShortOutage(false);
     setTyped("");
   };
 
@@ -232,6 +234,12 @@ export function MoveAppModal({
           <div style={sectionTitle}>{t("apps.moveOptions")}</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <Checkbox checked={repointDns} onChange={setRepointDns} label={t("apps.moveRepointDns")} />
+            {!cheap && result.plan.totalBytes > 0 && (
+              <div>
+                <Checkbox checked={shortOutage} onChange={setShortOutage} label={t("apps.moveShortOutage")} />
+                <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "4px 0 0 26px", lineHeight: 1.5 }}>{t("apps.moveShortOutageHint")}</p>
+              </div>
+            )}
             {!cheap && (
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--c-tx2)", flexWrap: "wrap" }}>
                 {t("apps.moveRetainDays")}

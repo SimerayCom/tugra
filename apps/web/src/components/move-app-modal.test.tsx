@@ -164,7 +164,7 @@ describe("MoveAppModal", () => {
     expect(submit).toHaveProperty("disabled", false);
     fireEvent.click(submit);
     await waitFor(() =>
-      expect(start).toHaveBeenCalledWith("a1", { targetServerId: "s2", acknowledge: { hostMounts: true, domainChanges: true }, repointDns: false, archiveRetainDays: 7, confirmName: "blog" }),
+      expect(start).toHaveBeenCalledWith("a1", { targetServerId: "s2", acknowledge: { hostMounts: true, domainChanges: true }, repointDns: false, archiveRetainDays: 7, confirmName: "blog", shortOutage: false }),
     );
     await waitFor(() => expect(onStarted).toHaveBeenCalledWith("mv1"));
     expect(onClose).toHaveBeenCalled();
@@ -204,6 +204,17 @@ describe("MoveAppModal", () => {
     fireEvent.change(await screen.findByLabelText("Type the app name to confirm"), { target: { value: "blog" } });
     fireEvent.click(screen.getByRole("button", { name: "Move app" }));
     await waitFor(() => expect(start).toHaveBeenCalledWith("a1", expect.objectContaining({ repointDns: true, archiveRetainDays: 30 })));
+  });
+
+  it("options: the short outage (volumes copied while the app runs, matrix row 97) is offered for a move with data, explained, and sent", async () => {
+    show();
+    await pickTargetAndContinue();
+    fireEvent.click(await screen.findByLabelText("Copy the volumes while the app still runs"));
+    expect(screen.getByText(/only what changed since is sent/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.change(await screen.findByLabelText("Type the app name to confirm"), { target: { value: "blog" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move app" }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith("a1", expect.objectContaining({ shortOutage: true })));
   });
 
   it("'Test link speed' re-runs the preflight with probeLink and shows the measured speed", async () => {
