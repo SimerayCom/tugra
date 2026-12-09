@@ -136,7 +136,7 @@ export function curlReason(exit: number): "no_origin" | "timeout" | "dns" | "ref
   return "other";
 }
 
-const normArch = (a: string | null | undefined): string | null => {
+export const normArch = (a: string | null | undefined): string | null => {
   if (!a) return null;
   const x = a.toLowerCase();
   return x === "x86_64" ? "amd64" : x === "aarch64" ? "arm64" : x;

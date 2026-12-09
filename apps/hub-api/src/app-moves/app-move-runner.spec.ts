@@ -1058,6 +1058,52 @@ describe("AppMoveRunnerService — an image a project move built before anything
 });
 
 
+describe("AppMoveRunnerService — the image strategy is asked again at move time (M3: decideImageStrategy and the platform)", () => {
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  const GB = 1024 ** 3;
+  const IMG = `sha256:${"c".repeat(64)}`;
+  const world = (srcArch: string, dstArch: string) => {
+    const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
+    // a small target: by memory alone the SOURCE would build and the image would travel
+    w.servers.s1.memTotalBytes = BigInt(16 * GB);
+    w.servers.s2.memTotalBytes = BigInt(Math.round(3.8 * GB));
+    const carried: Array<{ ref: string; srcServerId: string; dstServerId: string }> = [];
+    w.images = { ensureOnTarget: jest.fn(async (i: { ref: string; srcServerId: string; dstServerId: string }) => { carried.push(i); return { transferred: true, imageId: "x", sizeBytes: 1 }; }) };
+    w.handlers.other = [
+      (_n, server, script) =>
+        script.includes("TUGRA_RUNNING_FACTS")
+          ? { exitCode: 0, output: `TUGRA_RUNNING_FACTS ${IMG} ${srcArch} 123456789\n` }
+          : script.includes("TUGRA_ARCH")
+            ? { exitCode: 0, output: `TUGRA_ARCH ${server === "s1" ? srcArch : dstArch}\n` }
+            : script.includes("TUGRA_BUILT_ID")
+              ? { exitCode: 0, output: `TUGRA_BUILT_ID sha256:${"ab12cd34ef56".padEnd(64, "0")}\n` }
+              : undefined,
+    ];
+    return { w, carried };
+  };
+
+  it("a running image built for another CPU than the target's never travels: the TARGET builds it (not the bigger source), before the source stops", async () => {
+    const { w, carried } = world("arm64", "x86_64");
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.commands.some((c) => c.script.includes("TUGRA_RUNNING_TAGGED"))).toBe(false); // the running image is not even named for travel
+    const build = w.commands.find((c) => c.kind === "prebuild")!;
+    expect(build.server).toBe("s2");
+    expect(carried).toEqual([]);
+    expect(w.commands.findIndex((c) => c.kind === "prebuild")).toBeLessThan(w.commands.findIndex((c) => c.kind === "stop"));
+    expect(w.move.logTail).toContain("built for another CPU than the target's");
+  });
+
+  it("the same CPU on both sides: the running image travels as it is, nothing is built", async () => {
+    const { w } = world("amd64", "amd64");
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.commands.some((c) => c.script.includes("TUGRA_RUNNING_TAGGED"))).toBe(true);
+  });
+});
+
 describe("AppMoveRunnerService — a small target: the source builds, the image travels", () => {
   const SHA = "0123456789abcdef0123456789abcdef01234567";
   const GB = 1024 ** 3;

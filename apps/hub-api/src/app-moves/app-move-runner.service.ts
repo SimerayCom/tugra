@@ -39,8 +39,9 @@ import {
 } from "./app-move-scripts";
 import { MovePreflightService } from "./move-preflight.service";
 import { describeBuildFailure } from "./build-failure";
-import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
-import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
+import { DAEMON_ARCH_SCRIPT, adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, parseDaemonArch, parseRunningFacts, runningFactsScript, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
+import { decideImageStrategy, normArch, type ImageStrategy } from "./move-preflight-fit";
+import { ImageCarryError, ImageCarryService, MAX_IMAGE_BYTES, imageIdx } from "../image-carry/image-carry.service";
 import { carryComposeImages, dropAppExactTagsScript, dropComposeCarryScript } from "./move-compose-images";
 import { parseCarryServices } from "../deploy/compose-carry";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
@@ -461,15 +462,36 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     version: string,
     carry: { stagingId: string; idx: number },
   ): Promise<void> {
-    // What runs today travels as it is (its exact image id): nothing is rebuilt, and a commit the branch no longer has does not matter.
-    // A build is only the fallback, when no container of the app runs on the source or its image cannot be carried.
-    if (app.source !== "COMPOSE" && this.images && (await this.carryRunningImage(run, app, version, srcServerId, dstServerId, carry))) return;
     const [src, dst] = await Promise.all([
-      this.prisma.server.findUnique({ where: { id: srcServerId }, select: { name: true, memTotalBytes: true } }),
-      this.prisma.server.findUnique({ where: { id: dstServerId }, select: { name: true, memTotalBytes: true } }),
+      this.prisma.server.findUnique({ where: { id: srcServerId }, select: { name: true, memTotalBytes: true, arch: true } }),
+      this.prisma.server.findUnique({ where: { id: dstServerId }, select: { name: true, memTotalBytes: true, arch: true } }),
     ]);
-    // A small target (chosen to run the app, not to compile it) builds nothing: the source builds and the image travels.
-    const host = this.images && app.source === "GIT" ? moveBuildHost(src?.memTotalBytes, dst?.memTotalBytes) : "target";
+    // THE image strategy (decideImageStrategy, the preflight's own rule), asked again NOW with what the hosts say at this moment: the running image
+    // travels only when it is readable, within the carry limit and built for the target's CPU; otherwise it is built, on the target when the two CPUs
+    // differ (only it makes an image it can run), else where the memory is (a small target builds nothing: the source builds and the image travels).
+    let strategy: ImageStrategy | null = null;
+    if (app.source === "GIT" && this.images) {
+      const [facts, srcArch, dstArch] = await Promise.all([
+        this.cmd(run, srcServerId, runningFactsScript(app), "deploy", MOVE_TIMEOUTS.stat).then((r) => parseRunningFacts(r.output), (e: unknown) => { if (this.offline(e)) throw new MoveAbort("agent_offline", "PRECHECK"); return null; }),
+        this.cmd(run, srcServerId, DAEMON_ARCH_SCRIPT, "deploy", MOVE_TIMEOUTS.stat).then((r) => parseDaemonArch(r.output), () => null),
+        this.cmd(run, dstServerId, DAEMON_ARCH_SCRIPT, "deploy", MOVE_TIMEOUTS.stat).then((r) => parseDaemonArch(r.output), () => null),
+      ]);
+      const sourceArch = normArch(srcArch) ?? normArch(src?.arch);
+      const targetArch = normArch(dstArch) ?? normArch(dst?.arch);
+      strategy = facts
+        ? decideImageStrategy({ source: "GIT", prebuildEligible: true, running: facts, sourceArch, targetArch, sourceMemBytes: src?.memTotalBytes, targetMemBytes: dst?.memTotalBytes, maxImageBytes: MAX_IMAGE_BYTES })
+        : // no readable answer about the running image (an older agent's output): the carry decides as before, but two hosts of different CPUs
+          // never carry - the target builds
+          sourceArch && targetArch && sourceArch !== targetArch
+          ? { mode: "build", buildHost: "target", why: "arch", sizeBytes: null }
+          : null;
+      if (strategy?.mode === "build" && strategy.why === "arch") this.note(run, "the image the app runs is built for another CPU than the target's: building it on the target instead of carrying it");
+      if (strategy?.mode === "build" && strategy.why === "too_large") this.note(run, "the image the app runs is over the carry limit: building it instead");
+    }
+    // What runs today travels as it is (its exact image id): nothing is rebuilt, and a commit the branch no longer has does not matter.
+    // A build is only the fallback, when no container of the app runs on the source or its image cannot (or must not) be carried.
+    if (app.source !== "COMPOSE" && this.images && (strategy === null || strategy.mode === "carry") && (await this.carryRunningImage(run, app, version, srcServerId, dstServerId, carry))) return;
+    const host = strategy?.mode === "build" && strategy.buildHost ? strategy.buildHost : this.images && app.source === "GIT" ? moveBuildHost(src?.memTotalBytes, dst?.memTotalBytes) : "target";
     const buildServerId = host === "source" ? srcServerId : dstServerId;
     const buildServer = host === "source" ? src : dst;
     this.note(
