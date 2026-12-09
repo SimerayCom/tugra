@@ -1,4 +1,4 @@
-import type { ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveJobsResult, ProjectMoveReport, ProjectMoveRolesResult } from "@tugra/shared";
+import type { DbConsistencySummary, ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveJobsResult, ProjectMoveReport, ProjectMoveRolesResult } from "@tugra/shared";
 import type { DbPost } from "./project-move-state";
 
 /**
@@ -28,6 +28,8 @@ export interface ReportDb {
   setAside: boolean;
   /** What the copy got beyond its data (see DbPost); absent for a database that needed nothing. */
   post?: DbPost;
+  /** The comparison of the restored copy with the source (see db-consistency-other.ts); absent for an engine it does not cover. */
+  consistency?: { countsOk: boolean; schemaOk: boolean; usersOk: boolean; summary: DbConsistencySummary };
 }
 
 export interface ReportFacts {
@@ -42,7 +44,7 @@ export interface ReportFacts {
 
 export function buildReport(f: ReportFacts): ProjectMoveReport {
   const checks: ProjectMoveCheck[] = [];
-  const add = (code: ProjectMoveCheck["code"], itemRef: string, name: string, ok: boolean) => checks.push({ code, itemRef, name, ok });
+  const add = (code: ProjectMoveCheck["code"], itemRef: string, name: string, ok: boolean, consistency?: DbConsistencySummary) => checks.push({ code, itemRef, name, ok, ...(consistency ? { consistency } : {}) });
 
   for (const a of f.apps) add("app_running", a.id, a.name, a.serverId === f.targetServerId && (!a.wasRunning || a.status === "RUNNING"));
   for (const d of f.dbs) {
@@ -53,6 +55,12 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
       add("db_restored", d.sourceId, d.name, d.restoreOk);
       // a Postgres copy was compared with its source after the restore (a mismatch stopped the move before this report was built)
       if (d.post?.consistency) add("db_consistent", d.sourceId, d.name, d.post.consistency.every((c) => c.state === "ok"));
+      // rows (rows of tables, documents, keys), the schema and the accounts of the copy against the source: counts only, large tables labelled estimated
+      if (d.consistency) {
+        add("db_counts_match", d.sourceId, d.name, d.consistency.countsOk, d.consistency.summary);
+        if (d.consistency.summary.schemaChecked) add("db_schema_match", d.sourceId, d.name, d.consistency.schemaOk, d.consistency.summary);
+        if (d.consistency.summary.usersChecked) add("db_users_match", d.sourceId, d.name, d.consistency.usersOk, d.consistency.summary);
+      }
       add("db_relinked", d.sourceId, d.name, d.relinked);
       add("source_stopped", d.sourceId, d.name, d.source?.status === "STOPPED");
       if (f.retainDays > 0) add("safety_copy_kept", d.sourceId, d.name, d.setAside && d.source !== null);

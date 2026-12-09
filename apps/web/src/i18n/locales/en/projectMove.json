@@ -79,7 +79,14 @@
     "db_port_invalid": "{ref}: port {codes} cannot be used on the new server (it is taken, out of range, or another database keeps it). Choose another.",
     "db_extension_version_differs": "{ref}: the new image would install its extensions at other versions than the ones in use ({codes}), because a restore creates the image's default version. Update them on the old database, or move with the image it runs.",
     "db_not_inspectable": "{ref}: a database of its cluster does not accept connections ({codes}), so its data cannot be verified. Allow connections to it, or remove it.",
-    "db_template_database": "{ref}: its cluster holds a template database ({codes}). A backup does not carry template databases, so it would not reach the new server. Turn it into a plain database or remove it before moving."
+    "db_template_database": "{ref}: its cluster holds a template database ({codes}). A backup does not carry template databases, so it would not reach the new server. Turn it into a plain database or remove it before moving.",
+    "db_replica_set": "A MongoDB replica set moves to ONE node: the member list and the set name are not carried, and an app that connects with replicaSet= must drop it.",
+    "db_version_downgrade": "The copy would run an older server than the one that made the data, so the data may not load. Pin the image to the version it runs now first.",
+    "db_definer_missing": "Some views, routines, triggers or events are defined by an account that does not exist, not even on the old server. Accept that they now belong to the database's own application login (never to an administrator), or fix their definer first.",
+    "db_accounts_unreadable": "The accounts or users of a database cannot be read (the administrator login of its container does not work), so they could not be carried. Fix the login first.",
+    "db_cannot_fence": "A database cannot be locked against writes while it is copied (Redis needs version 6.2 or later), so its data could not be moved safely.",
+    "db_replica_set_members": "A MongoDB replica set with several members (or one whose members could not be counted) cannot be locked against writes on all of them, so its data could not be moved safely. Reduce it to one member first.",
+    "db_privileged_writers": "A MySQL or MariaDB account other than root holds the SUPER privilege and can write through a read-only lock, so the database could not be locked against writes while it is copied. Remove the privilege from that account first."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -96,7 +103,12 @@
     "db_port_kept": "{ref}: its published port stays the same on the new server.",
     "db_port_changed": "{ref}: it will publish the port you chose instead. Tools that connect from outside must use the new port.",
     "db_port_internal": "{ref}: it will publish no port on the new server (reachable only from apps on that server's network). Tools that connect from outside will not reach it.",
-    "db_ports_unverified": "The ports in use on the new server could not be listed. A port that is taken there but unknown to Tugra would fail the new database's start; nothing would be switched."
+    "db_ports_unverified": "The ports in use on the new server could not be listed. A port that is taken there but unknown to Tugra would fail the new database's start; nothing would be switched.",
+    "db_replica_set_single_node": "{ref} is a replica set and becomes a single node on the new server: its member list and set name are not carried.",
+    "db_source_secondary": "{ref} is a replica-set member that is not the primary: its data may lag the primary.",
+    "db_extra_schemas": "{ref}: the server holds other databases besides the one this record names. Only the named one moves.",
+    "db_probe_unavailable": "{ref}: the running database could not be asked about its version, replica set and accounts. The move can go on; its copy is checked after the restore.",
+    "db_definer_remapped": "{ref}: objects of an account that does not exist now belong to the database's application login."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -119,7 +131,10 @@
     "access_check_failed": "The target server could not be prepared for the data: see why below. Nothing was changed.",
     "db_consistency_failed": "The new database does not hold what the old one holds (or could not be read), so the move stopped before anything was switched. The old server is untouched. The report says what differs.",
     "db_extension_failed": "The new database could not get the extensions the old one uses, so the move stopped before the restore. The old server is untouched. The details say which extension.",
-    "db_fence_failed": "A database could not be closed to outside writers, so the move stopped before copying. Nothing was cut over; the old database is as it was. The details say which."
+    "db_fence_failed": "A database could not be closed to outside writers, so the move stopped before copying. Nothing was cut over; the old database is as it was. The details say which.",
+    "db_data_mismatch": "The restored copy of a database does not hold what the source holds. Nothing was moved: every app still runs on the old server. The move's details say what differs.",
+    "db_fence_lost": "A database stopped being locked against writes (its server restarted or the lock lapsed) before the move was done, so the copy may lack writes. The move was stopped before anything was cut over.",
+    "db_version_blocked": "The copy of a database runs a server that is older than the old one's, or its version could not be established, so nothing was restored. Nothing was moved."
   },
   "check": {
     "app_running": "The app is running on the new server",
@@ -128,7 +143,10 @@
     "db_relinked": "The apps are linked to the new database",
     "source_stopped": "The old database is stopped",
     "safety_copy_kept": "The old copy is kept as a safety copy",
-    "db_consistent": "The new database holds what the old one held"
+    "db_consistent": "The new database holds what the old one held",
+    "db_counts_match": "The copy holds the same rows",
+    "db_schema_match": "The copy has the same tables, columns, indexes, views and routines",
+    "db_users_match": "The copy has the same accounts and grants"
   },
   "report": {
     "title": "Report",
@@ -137,7 +155,12 @@
     "dnsDone": "{host} was pointed at {ip}",
     "dnsNoIp": "Point {host} at the new server",
     "dnsNowTitle": "Now repoint DNS",
-    "dnsNowText": "The move is verified. Point each name below at the new server; the old copy stays until it expires."
+    "dnsNowText": "The move is verified. Point each name below at the new server; the old copy stays until it expires.",
+    "consistencyExact": "{objects} compared, {rows} rows counted one by one",
+    "consistencyMixed": "{objects} compared: {exact} counted one by one ({rows} rows), {estimated} large ones by estimate (estimated)",
+    "consistencyEstimated": "{objects} compared by estimate (estimated)",
+    "definersRewritten": "{count} objects were defined by an account the new server does not have: they now belong to its administrator.",
+    "usersCarried": "{count} accounts"
   },
   "safety": "The old copy is kept until {date}.",
   "error": {
@@ -232,5 +255,11 @@
     "restoreNoTotal": "{bytes} loaded",
     "restoreMain": "Main database: {bytes} of {total} loaded; the cluster's other databases follow",
     "restoreMainNoTotal": "Main database: {bytes} loaded; the cluster's other databases follow"
-  }
+  },
+  "ackMongoReplicaSet": "I understand the MongoDB replica set becomes a single node on the new server.",
+  "itemBytes": {
+    "backup": "Backed up so far: {size}",
+    "restore": "Restored so far: {size}"
+  },
+  "ackMysqlOrphanDefiners": "I understand objects defined by an account that does not exist will belong to the database's application login."
 }

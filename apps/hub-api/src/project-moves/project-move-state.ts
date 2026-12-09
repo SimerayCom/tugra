@@ -1,4 +1,6 @@
 import type { ProjectMoveConsistencyDb, ProjectMoveItemProgress, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
+import type { DbConsistencySummary } from "@tugra/shared";
+import type { FenceState } from "./db-fence-other";
 import type { MoveAckInput } from "../app-moves/dto";
 import type { SourceJobs } from "./db-move-jobs";
 
@@ -43,6 +45,12 @@ export interface StoredDb {
   progress?: ProjectMoveItemProgress;
   /** What the copy needed beyond its data (see {@link DbPost}); each step records itself so a restart resumes where it stopped. */
   post?: DbPost;
+  /** What the comparison of the restored copy with the source found (MySQL / MariaDB, MongoDB, Redis / KeyDB): counts and names only. */
+  consistency?: { countsOk: boolean; schemaOk: boolean; usersOk: boolean; summary: DbConsistencySummary };
+  /** The bytes the running dump or restore has moved so far (see db-transfer-progress.ts); gone once the stage is over. */
+  transfer?: { stage: "backup" | "restore"; bytes: number };
+  /** The write fence of an engine other than PostgreSQL (MySQL / MariaDB, MongoDB, Redis / KeyDB) on this database while its data is read and compared (db-fence-other.ts): what an undo or a rollback has to lift. */
+  engineFence?: FenceState;
 }
 
 /** A Postgres copy's point-in-time recovery: switched on right after the data is restored, anchored once the apps are on the target. */
@@ -95,7 +103,7 @@ export type UndoAppStage = "pending" | "stopped" | "unlinked" | "moving" | "move
 export type UndoDbStage = "pending" | "synced" | "unset" | "copy_removed";
 export interface UndoState {
   apps: Record<string, { stage: UndoAppStage; moveId?: string }>;
-  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
+  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** The fence on the COPY while its data goes back. */ engineFence?: FenceState; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
 }
 
 /** `unlinking`: the links and flags are recorded, removal is under way (a crash here still leaves what rollback needs). */
@@ -131,7 +139,7 @@ export interface StoredPlan {
   /** Why that build failed: the app and the last lines of its build (scrubbed), so the failure says more than its code. */
   prebuildFailure?: { app: string; detail: string };
   /** What stopped the move, in words: the item, the step and the error it gave (scrubbed, short). Shown with the failure code. */
-  failureInfo?: { app: string; detail: string };
+  failureInfo?: { app: string; detail: string; /** How a dump or restore ended, as data (see db-transfer-progress.ts). */ reason?: { kind: "stalled"; idleSec: number } };
 }
 
 /** Something happened that an undo would have to put back: an app left its first step, or a database copy exists. */

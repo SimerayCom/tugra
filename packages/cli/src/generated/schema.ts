@@ -43343,6 +43343,10 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
+                        /** @default false */
+                        mysqlOrphanDefiners?: boolean;
                     };
                     /** @default false */
                     probeLink?: boolean;
@@ -43495,6 +43499,10 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
+                        /** @default false */
+                        mysqlOrphanDefiners?: boolean;
                     };
                     /** @default false */
                     repointDns?: boolean;
@@ -56288,6 +56296,10 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
+                        /** @default false */
+                        mysqlOrphanDefiners?: boolean;
                     };
                 };
             };
@@ -56375,6 +56387,10 @@ export interface operations {
                         hostPortChanged?: boolean;
                         /** @default false */
                         domainChanges?: boolean;
+                        /** @default false */
+                        mongoReplicaSet?: boolean;
+                        /** @default false */
+                        mysqlOrphanDefiners?: boolean;
                     };
                     /** @default false */
                     repointDns?: boolean;

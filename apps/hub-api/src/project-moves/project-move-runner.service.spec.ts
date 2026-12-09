@@ -1,3 +1,4 @@
+import { FenceError } from "./db-fence-other";
 import { ProjectMoveRunnerService, StepError } from "./project-move-runner.service";
 import { VolumeCarryError } from "./project-move-volume-carry.service";
 import { ImageCarryError } from "../image-carry/image-carry.service";
@@ -19,7 +20,7 @@ interface World {
   dbs: Map<string, Row>;
   links: Array<{ id: string; appId: string; databaseId: string; envVar: string }>;
   appMoves: Map<string, Row>;
-  restores: Array<{ databaseId: string; status: string }>;
+  restores: Array<{ databaseId: string; status: string; errorTail?: string }>;
   calls: string[];
   /** The published host port each database had when it was started. */
   provisionedPort: Map<string, unknown>;
@@ -80,6 +81,18 @@ interface Opts {
     /** The dump and the restore take this long (ms) and the byte counter reads these values, one per look. */
     slow?: { ms: number; bytes: number[] };
   };
+  /** The write fence of the source database: raised ok, refused, or lapsed (it was up, the server says it no longer is). */
+  fence?: "ok" | "fail" | "lapsed" | "lost" | "lost_later" | "fail_after_prepare";
+  /** The dump and the restore run for a while (they are asked about their bytes meanwhile); the dump's errorTail when it fails. */
+  slowTransfer?: boolean;
+  backupErrorTail?: string;
+  restoreErrorTail?: string;
+  /** Give the runner the step that makes a replica-set member's copy a standalone. */
+  copyPrep?: boolean;
+  /** What the check of the provisioned copy's real server version answers (null = it can take the data). */
+  copyVersion?: string | null;
+  /** What the comparison of the restored copy with the source finds (absent = the engine has no such check). */
+  consistency?: "ok" | "estimated" | "mismatch" | "unavailable" | "throws";
 }
 
 function make(o: Opts = {}) {
@@ -145,7 +158,7 @@ function make(o: Opts = {}) {
     },
     backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
     backup: { findUnique: jest.fn(async () => ({ filename: "f.dump.gz", destinationId: "dest1", databaseId: "d1", sizeBytes: BigInt(1000) })) },
-    restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && r.status === where.status) ?? null) },
+    restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status?: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && (where.status === undefined || r.status === where.status)) ?? null) },
   };
   const audit = { log: jest.fn(async (a: { action: string; meta?: Row }) => void w.audits.push(a)) };
   const agentWs = {
@@ -165,6 +178,7 @@ function make(o: Opts = {}) {
         return { exitCode: 0, output: un ? "TUGRA_UNFENCED\n" : "TUGRA_FENCED\n" };
       }
       if (cmd.includes("TUGRA_MAIN_SIZE")) return { exitCode: 0, output: "TUGRA_MAIN_SIZE 1000" };
+      if (cmd.includes("TUGRA_XFER_BYTES") && o.slowTransfer) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${cmd.includes("d1") ? 4_200_000 : 0}\n` };
       if (cmd.includes("TUGRA_XFER_BYTES")) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${o.extras?.slow?.bytes.shift() ?? 0}` };
       if (cmd.includes("TUGRA_RD ")) {
         const names = o.extras?.roles?.(serverId) ?? [];
@@ -249,11 +263,26 @@ function make(o: Opts = {}) {
       const r = w.dbs.get(id);
       if (r) Object.assign(r, { baseBackupEnabled: cfg.enabled, ...(cfg.enabled ? { baseBackupCron: cfg.cron ?? null, baseBackupIntervalHours: cfg.intervalHours ?? null } : {}) });
     }),
-    backupNow: jest.fn(async (_u: string, id: string) => { w.calls.push(`backup:${id}`); if (o.extras?.slow) await new Promise((r) => setTimeout(r, o.extras!.slow!.ms)); return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS" }; }),
+    backupNow: jest.fn(async (_u: string, id: string) => {
+      w.calls.push(`backup:${id}`);
+      if (o.extras?.slow) await new Promise((r) => setTimeout(r, o.extras!.slow!.ms));
+      if (o.slowTransfer) {
+        await new Promise((r) => setTimeout(r, 60));
+        w.calls.push(`during-backup:${JSON.stringify(((w.move.items as Array<{ refId: string; bytes?: unknown }>).find((i) => i.refId === id) ?? {}).bytes ?? null)}`);
+      }
+      return { id: "b1", status: o.failBackup ? "FAILED" : "SUCCESS", errorTail: o.backupErrorTail };
+    }),
     restoreTo: jest.fn(async (_u: string, src: string, _b: string, tgt: string) => {
       w.calls.push(`restore:${src}->${tgt}`);
       if (o.extras?.slow) await new Promise((r) => setTimeout(r, o.extras!.slow!.ms));
-      if (o.failRestore) throw new Error(`pg said ${CANARY}`);
+      if (o.slowTransfer) {
+        await new Promise((r) => setTimeout(r, 60));
+        w.calls.push(`during-restore:${JSON.stringify(((w.move.items as Array<{ refId: string; bytes?: unknown }>).find((i) => i.refId === src) ?? {}).bytes ?? null)}`);
+      }
+      if (o.failRestore) {
+        w.restores.push({ databaseId: tgt, status: "FAILED", errorTail: o.restoreErrorTail });
+        throw new Error(`pg said ${CANARY}`);
+      }
       w.restores.push({ databaseId: tgt, status: "SUCCESS" });
     }),
   };
@@ -284,7 +313,70 @@ function make(o: Opts = {}) {
     }),
   };
   const dbx = o.extras ? new DbMoveService(prisma as never, audit as never, agentWs as never, pitr as never, backups as never, { toSpec: (row: { id: string }) => ({ id: row.id, engine: "POSTGRES", credentials: { username: "tugra", password: CANARY, database: "app" } }), destinationSpecById: async () => ({ type: "S3", s3: { endpoint: "https://s3.example.test", bucket: "b", region: "r", accessKey: "a", secretKey: "s", prefix: null }, encryption: { enabled: false, key: "" } }) } as never, databases as never) : undefined;
-  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx);
+  const summary = { objects: 3, exactObjects: o.consistency === "estimated" ? 2 : 3, estimatedObjects: o.consistency === "estimated" ? 1 : 0, rows: 120, schemaChecked: true, usersChecked: true, users: 2, definersRewritten: 1 };
+  const otherConsistency = o.consistency
+    ? {
+        check: jest.fn(async (src: string, dst: string) => {
+          w.calls.push(`consistency:${src}->${dst}`);
+          if (o.consistency === "throws") throw new Error(`boom ${CANARY}`);
+          const bad = o.consistency === "mismatch";
+          const gone = o.consistency === "unavailable";
+          return {
+            ok: !bad && !gone,
+            countsOk: !bad && !gone,
+            schemaOk: !gone,
+            usersOk: !gone,
+            unavailable: gone,
+            summary,
+            mismatches: bad ? ["table orders: 12 rows on the source, 11 on the copy"] : gone ? ["the copy could not be read, so the copy could not be checked"] : [],
+          };
+        }),
+      }
+    : undefined;
+  const otherCopy = o.copyPrep || o.copyVersion !== undefined
+    ? {
+        standaloneCopy: jest.fn(async (_u: string, id: string) => void w.calls.push(`copy.standalone:${id}`)),
+        checkTargetVersion: jest.fn(async (src: string, id: string) => {
+          w.calls.push(`copy.version:${src}->${id}`);
+          return o.copyVersion ?? null;
+        }),
+      }
+    : undefined;
+  let verifies = 0;
+  const otherFence = o.fence
+    ? {
+        covers: () => true,
+        prepare: jest.fn(async (id: string) => {
+          w.calls.push(`fence.prepare:${id}`);
+          if (o.fence === "fail") throw new FenceError("pause");
+          return { engine: "MYSQL", on: false, intent: true, prev: { ro: "0", sro: "0", ev: "ON" } };
+        }),
+        raise: jest.fn(async (id: string) => {
+          // r2 H3: what the raise will change is stored on the move BEFORE the raise goes out
+          const stored = JSON.stringify(w.move.plan).includes('"intent":true');
+          w.calls.push(`fence.raise:${id}`);
+          w.calls.push(stored ? `intent.stored:${id}` : `intent.MISSING:${id}`);
+          if (o.fence === "fail_after_prepare") throw new FenceError("pause");
+          return { engine: "MYSQL", on: true, intent: true, prev: { ro: "0", sro: "0", ev: "ON" } };
+        }),
+        verify: jest.fn(async (id: string) => {
+          w.calls.push(`fence.verify:${id}`);
+          verifies += 1;
+          if (o.fence === "lapsed") return verifies > 1;
+          if (o.fence === "lost") return false;
+          if (o.fence === "lost_later") return verifies <= 1;
+          return true;
+        }),
+        keep: jest.fn(() => () => undefined),
+        release: jest.fn(async (id: string, st: { on: boolean; intent?: boolean }) => {
+          w.calls.push(`fence.release:${id}`);
+          st.on = false;
+          st.intent = false;
+          return true;
+        }),
+      }
+    : undefined;
+  const svc = new ProjectMoveRunnerService(prisma as never, audit as never, agentWs as never, apps as never, links as never, appMoves as never, databases as never, backups as never, lease as never, carry as never, images as never, appMoveRunner as never, dbx, otherConsistency as never, otherCopy as never, otherFence as never);
   svc.pollMs = 0;
   if (dbx) {
     // the comparison's own protocol is tested against a real Postgres (pg-inspect-script.pg.spec.ts); the runner is tested with its answer
@@ -296,7 +388,8 @@ function make(o: Opts = {}) {
     };
   }
   if (dbx) dbx.progressEveryMs = 5;
-  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr };
+  svc.xferPollMs = 10;
+  return { svc, w, prisma, apps, links, appMoves, databases, backups, agentWs, images, pitr, otherConsistency, otherFence };
 }
 
 const planOf = (w: World) => parsePlan(w.move.plan);
@@ -333,6 +426,14 @@ describe("ProjectMoveRunnerService: the good path", () => {
     expect(plan.report?.dns).toEqual([{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: false }]);
     expect((w.move.items as Array<{ tempAddress: string; phase: string }>).map((i) => i.phase)).toEqual(["moved", "moved", "moved"]);
     expect((w.move.items as Array<{ tempAddress: string }>)[1].tempAddress).toBe("a1.sslip.io");
+  });
+
+  it("the data restore of a move carries the accounts, grants and ACL users", async () => {
+    const { svc, w, backups } = make();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(backups.restoreTo).toHaveBeenCalledTimes(1);
+    expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true, mapOrphanDefiners: false }]);
   });
 
   it("the app move is asked with the project's own options: target, acknowledgements, DNS flag, retention and the app's exact name", async () => {
@@ -372,6 +473,275 @@ describe("ProjectMoveRunnerService: the good path", () => {
     await svc.run("pm1");
     expect(JSON.stringify([w.move.plan, w.move.items, w.audits])).not.toContain(CANARY);
     expect(w.audits.map((a) => a.action)).toEqual(expect.arrayContaining(["project.move.phase", "project.move.complete"]));
+  });
+});
+
+describe("ProjectMoveRunnerService: the restored copy is compared with the source before any app moves (row 20)", () => {
+  it("a copy that holds what the source holds goes on; the report carries what was compared, with the large tables labelled estimated", async () => {
+    const { svc, w } = make({ consistency: "estimated" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    // after the restore, before the first app is touched
+    expect(increasing(order(w, "restore:d1->d1copy", "consistency:d1->d1copy", "link.remove:a1", "appmove.start:a1"))).toBe(true);
+    const checks = planOf(w).report!.checks.filter((c) => c.code.startsWith("db_") && c.itemRef === "d1");
+    expect(checks.filter((c) => ["db_counts_match", "db_schema_match", "db_users_match"].includes(c.code)).map((c) => [c.code, c.ok])).toEqual([["db_counts_match", true], ["db_schema_match", true], ["db_users_match", true]]);
+    expect(checks.find((c) => c.code === "db_counts_match")!.consistency).toMatchObject({ objects: 3, exactObjects: 2, estimatedObjects: 1, rows: 120, definersRewritten: 1 });
+  });
+
+  it("a copy that lost rows ends the move here: nothing moved, everything put back, and the failure says which table", async () => {
+    const { svc, w } = make({ consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_data_mismatch");
+    expect(w.calls.some((c) => c.startsWith("appmove") || c === "db.stop:d1" || c === "db.rename:d1")).toBe(false);
+    expect(w.dbs.has("d1copy")).toBe(false);
+    expect(w.apps.get("a1")).toMatchObject({ status: "RUNNING", serverId: "s1" });
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "check: table orders: 12 rows on the source, 11 on the copy" });
+  });
+
+  it("a check that could not read a database fails the move the same way, never a silent pass", async () => {
+    const { svc, w } = make({ consistency: "unavailable" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_data_mismatch");
+  });
+
+  it("an engine the check does not cover (it answers nothing) moves as before", async () => {
+    const { svc, w, otherConsistency } = make({ consistency: "ok" });
+    otherConsistency!.check.mockResolvedValueOnce(null as never);
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).report!.checks.some((c) => c.code === "db_counts_match")).toBe(false);
+  });
+
+  it("what is stored and audited carries counts and names only", async () => {
+    const { svc, w } = make({ consistency: "estimated" });
+    await svc.run("pm1");
+    expect(JSON.stringify([w.move.plan, w.move.items, w.audits])).not.toContain(CANARY);
+  });
+});
+
+describe("ProjectMoveRunnerService: a replica-set member's copy is a standalone (row 19)", () => {
+  it("the copy's config is made standalone right after it is created, before it is moved to the target and started", async () => {
+    const { svc, w } = make({ copyPrep: true });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(increasing(order(w, "db.clone:d1", "copy.standalone:d1copy", "db.moveToServer:d1copy:s2", "db.provision:d1copy", "restore:d1->d1copy"))).toBe(true);
+  });
+
+  it("a move resumed after the copy was created (before it ever started) still gets the standalone config", async () => {
+    const { svc, w } = make({ copyPrep: true, plan: { dbs: { d1: { stage: "created", configOnly: false, oldName: "main", targetDbId: "d1copy" } } } });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "NEW", serverId: "s1" });
+    w.move.phase = "MOVING";
+    await svc.run("pm1");
+    expect(increasing(order(w, "copy.standalone:d1copy", "db.moveToServer:d1copy:s2", "db.provision:d1copy", "copy.version:d1->d1copy", "backup:d1"))).toBe(true);
+  });
+
+  it("the REAL server of the provisioned copy is asked its version before anything is backed up or restored; a copy that cannot be shown fit ends the move there", async () => {
+    const ok = make({ copyPrep: true });
+    await ok.svc.run("pm1");
+    expect(increasing(order(ok.w, "db.provision:d1copy", "copy.version:d1->d1copy", "backup:d1", "restore:d1->d1copy"))).toBe(true);
+    const bad = make({ copyPrep: true, copyVersion: "fcv_unknown" });
+    await bad.svc.run("pm1");
+    expect(bad.w.move.phase).toBe("ROLLED_BACK");
+    expect(bad.w.move.failureReason).toBe("db_version_blocked");
+    expect(bad.w.calls.some((c) => c.startsWith("backup") || c.startsWith("restore") || c.startsWith("appmove"))).toBe(false);
+    expect((bad.w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "version: fcv_unknown" });
+  });
+
+  it("a config that cannot be changed fails the copy step like any copy that does not come up", async () => {
+    const { svc, w } = make({ copyPrep: true });
+    (svc as unknown as { otherCopy: { standaloneCopy: jest.Mock } }).otherCopy.standaloneCopy.mockRejectedValueOnce(new Error("no"));
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_copy_failed");
+  });
+});
+
+describe("ProjectMoveRunnerService: a big database over a slow link (row 15)", () => {
+  const during = (w: World, what: "backup" | "restore") => JSON.parse(w.calls.find((c) => c.startsWith(`during-${what}:`))!.slice(`during-${what}:`.length));
+
+  it("shows the bytes the dump and then the restore have moved, as bytes, and nothing once each is over", async () => {
+    const { svc, w, agentWs } = make({ slowTransfer: true });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(during(w, "backup")).toEqual({ stage: "backup", done: 4_200_000 });
+    expect(during(w, "restore")).toEqual({ stage: "restore", done: 4_200_000 });
+    // the dump is counted on the source server, the restore on the target
+    const asked = agentWs.sendCommand.mock.calls.filter((c) => String(c[1]).includes("tugra-xfer")).map((c) => c[0]);
+    expect(asked).toContain("s1");
+    expect(asked).toContain("s2");
+    // never a percentage, never left behind
+    expect(JSON.stringify(w.move.items)).not.toContain("percent");
+    expect((w.move.items as Array<{ bytes?: unknown }>).every((i) => i.bytes === undefined)).toBe(true);
+    expect(planOf(w).dbs.d1.transfer).toBeUndefined();
+  });
+
+  it("a dump the watcher stopped for a stall fails the move with that reason in words", async () => {
+    const { svc, w } = make({ failBackup: true, backupErrorTail: "mysqldump: Got errno 32\nTUGRA_STALLED: no data moved for 900s\nTerminated" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_backup_failed");
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "backup: stalled, no data moved for 900s", reason: { kind: "stalled", idleSec: 900 } });
+  });
+
+  it("so does a restore", async () => {
+    const { svc, w } = make({ failRestore: true, restoreErrorTail: "TUGRA_STALLED: no data moved for 900s" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("db_restore_failed");
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "restore: stalled, no data moved for 900s", reason: { kind: "stalled", idleSec: 900 } });
+    expect(JSON.stringify([w.move.plan, w.audits])).not.toContain(CANARY);
+  });
+
+  it("any other failure keeps its own words", async () => {
+    const { svc, w } = make({ failBackup: true, backupErrorTail: "mysqldump: Got error: 1045: Access denied" });
+    await svc.run("pm1");
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo!.detail).toBe("backup: mysqldump: Got error: 1045: Access denied");
+  });
+});
+
+describe("ProjectMoveRunnerService: the source database is fenced against writes while its data is read and compared", () => {
+  it("is raised after the apps are frozen and before the dump, held through the comparison and every app's move, and gone with the stopped source", async () => {
+    const { svc, w } = make({ fence: "ok", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(increasing(order(w, "app.stop:a1", "fence.raise:d1", "backup:d1", "restore:d1->d1copy", "consistency:d1->d1copy", "appmove.start:a1", "db.stop:d1"))).toBe(true);
+    expect(w.calls).not.toContain("fence.release:d1"); // a stopped server holds no fence
+    expect(planOf(w).dbs.d1.fence).toBeUndefined();
+  });
+
+  it("a fence that cannot be raised stops the move before anything is copied, with the reason's code", async () => {
+    const { svc, w } = make({ fence: "fail" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls.some((c) => c.startsWith("backup") || c.startsWith("restore") || c.startsWith("appmove"))).toBe(false);
+    expect((w.move.plan as { failureInfo?: unknown }).failureInfo).toEqual({ app: "main", detail: "fence: pause" });
+  });
+
+  it("a rollback lifts the source's fence first, before anything else is put back", async () => {
+    const { svc, w } = make({ fence: "ok", consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("db_data_mismatch");
+    expect(w.calls).toContain("fence.release:d1");
+    expect(increasing(order(w, "fence.raise:d1", "fence.release:d1", "db.remove:d1copy"))).toBe(true);
+  });
+
+  it("a fence that is lost after the dump (a Redis pause that lapsed during a restart) means the data is read again, under a new fence", async () => {
+    const { svc, w } = make({
+      fence: "lapsed",
+      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "REDIS", on: true, renewedAt: 1 } } } },
+    });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    w.move.phase = "MOVING";
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(increasing(order(w, "fence.verify:d1", "fence.raise:d1", "backup:d1", "restore:d1->d1copy"))).toBe(true);
+  });
+
+  it("r2 H3: what the raise will replace is stored on the move BEFORE the raise goes out", async () => {
+    const { svc, w } = make({ fence: "ok", consistency: "ok" });
+    await svc.run("pm1");
+    expect(increasing(order(w, "fence.prepare:d1", "fence.raise:d1"))).toBe(true);
+    expect(w.calls).toContain("intent.stored:d1");
+    expect(w.calls).not.toContain("intent.MISSING:d1");
+  });
+
+  it("r2 H3: a raise that fails half-way is still released by the rollback (the stored intent is enough)", async () => {
+    const { svc, w } = make({ fence: "fail_after_prepare" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_failed");
+    expect(w.calls).toContain("fence.release:d1");
+    expect(increasing(order(w, "fence.raise:d1", "fence.release:d1", "db.remove:d1copy"))).toBe(true);
+    expect(planOf(w).dbs.d1.fence).toBeUndefined();
+  });
+
+  it("r2 H1: a fence lost while the data was copied stops the move before any app moves (never certified on the old read)", async () => {
+    const { svc, w } = make({ fence: "lost", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.move.failureReason).toBe("db_fence_lost");
+    expect(w.calls.some((c) => c.startsWith("appmove.start") || c === "db.stop:d1" || c.startsWith("db.rename"))).toBe(false);
+    expect(w.calls).toContain("fence.release:d1");
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("no longer locked");
+  });
+
+  it("r2 H1: a fence lost after the copy was compared still stops the next app's move", async () => {
+    const { svc, w } = make({ fence: "lost_later", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.failureReason).toBe("db_fence_lost");
+    expect(w.calls.some((c) => c.startsWith("appmove.start"))).toBe(false);
+    expect(w.calls).toContain("restore:d1->d1copy"); // the data had been copied; the cutover is what did not happen
+  });
+
+  it("a fence that held all along keeps the dump that was taken under it", async () => {
+    const { svc, w } = make({
+      fence: "ok",
+      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true } } } },
+    });
+    w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    w.move.phase = "MOVING";
+    await svc.run("pm1");
+    expect(w.calls.filter((c) => c.startsWith("backup:") || c.startsWith("fence.raise"))).toEqual([]);
+    expect(w.calls).toContain("restore:d1->d1copy");
+  });
+});
+
+describe("ProjectMoveRunnerService: the owner's undo fences in reverse", () => {
+  const undoWorld = (o: Partial<Parameters<typeof make>[0]> = {}) => {
+    const t = make({
+      fence: "ok",
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+        },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      ...o,
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.w.links.length = 0;
+    t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    return t;
+  };
+
+  it("fences the COPY while its data is read, and makes the source writable again before it is restored into", async () => {
+    const { svc, w } = undoWorld();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.raise:d1copy", "backup:d1copy", "fence.release:d1", "restore:d1copy->d1"))).toBe(true);
+  });
+
+  it("r2 H1 + H4: the restored original is compared with the copy BEFORE the copy goes, and the copy's fence is still valid when it goes", async () => {
+    const { svc, w } = undoWorld({ consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.raise:d1copy", "backup:d1copy", "restore:d1copy->d1", "consistency:d1copy->d1", "fence.verify:d1copy", "db.remove:d1copy"))).toBe(true);
+    expect(w.calls).toContain("intent.stored:d1copy");
+  });
+
+  it("r2 H4: a restore that does not match the copy stops the undo with the copy intact", async () => {
+    const { svc, w } = undoWorld({ consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.calls).toContain("consistency:d1copy->d1");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toMatch(/^undo: /);
+  });
+
+  it("r2 H1: a copy whose fence is gone by the time it would be removed is kept (it may hold writes the original lacks)", async () => {
+    const { svc, w } = undoWorld({ fence: "lost", consistency: "ok" });
+    await svc.run("pm1");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
   });
 });
 
@@ -734,11 +1104,14 @@ describe("ProjectMoveRunnerService: the owner's undo of a partly moved project",
   }
 
   it("stops the app, brings the database up to date on the source, moves the app back, links it to the source again, starts the rest and removes the copy last", async () => {
-    const { svc, w } = partial();
+    const t = partial();
+    const { svc, w } = t;
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("rolled_back_by_owner");
     expect(inOrder(w, "app.stop:a1", "link.remove:a1:l9", "backup:d1copy", "restore:d1copy->d1", "appmove.start:a1", "link.create:a1:d1:DATABASE_URL", "app.deploy:a1", "app.start:a2", "db.remove:d1copy")).toBe(true);
+    // the way back is a restore of a move too: objects the copy now has under another definer load into the source as the forward ones did
+    expect(t.backups.restoreTo.mock.calls.at(-1)).toEqual(["u1", "d1copy", "b1", "d1", { carry: true, mapOrphanDefiners: false }]);
     // the app is back on the source, linked to the SOURCE database, which runs and has its own name; the copy is gone
     expect(w.apps.get("a1")).toMatchObject({ serverId: "s1", status: "RUNNING" });
     expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1", envVar: "DATABASE_URL" })]);

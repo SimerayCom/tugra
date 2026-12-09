@@ -32,7 +32,8 @@ describe("a Postgres backup covers the whole cluster", () => {
   });
 
   it("another engine's backup is unchanged", () => {
-    const s = buildBackupScript({ ...spec("db1", "app"), engine: "MARIADB" } as DbSpec, "t.sql.gz", LOCAL_DEST);
+    // (MySQL / MariaDB and Redis / KeyDB store a small companion object beside theirs: see mysql-move.ts, redis-move.ts)
+    const s = buildBackupScript({ ...spec("db1", "app"), engine: "MONGO" } as DbSpec, "t.archive.gz", LOCAL_DEST);
     expect(s).not.toContain(".d/");
     expect(s).not.toContain("find "); // no folder beside the main object to count
     expect(s.trim().split("\n").pop()).toContain("TUGRA_BACKUP_SIZE=%s"); // the main object's size, on a line of its own

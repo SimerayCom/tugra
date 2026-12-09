@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
-import { APP_MOVE_ACKS, APP_MOVE_ACK_BLOCKERS, type ProjectMoveView } from "@tugra/shared";
+import { APP_MOVE_ACKS, APP_MOVE_ACK_BLOCKERS, PROJECT_MOVE_ACKS, PROJECT_MOVE_ACK_BLOCKERS, type ProjectMoveView } from "@tugra/shared";
 import en from "../i18n/locales/en";
 import { MOVE_ACKS } from "../lib/project-server-move";
 import { I18nProvider } from "../i18n/provider";
@@ -300,15 +300,38 @@ describe("ProjectMovePanel: acknowledgements", () => {
     expect(startBtn().disabled).toBe(true);
   });
 
+  it("a MongoDB replica set asks for its own OK; ticking it re-checks with the acknowledgement and the warning that stays says what happens", async () => {
+    const previewApi = vi.spyOn(api, "projectMovePreview")
+      .mockResolvedValueOnce(preview({ blockers: [{ code: "db_replica_set", ref: "shop-mongo" }] }))
+      .mockResolvedValue(preview({ warnings: [{ code: "db_replica_set_single_node", ref: "shop-mongo" }] }));
+    show();
+    await check();
+    const box = await screen.findByRole("checkbox", { name: "I understand the MongoDB replica set becomes a single node on the new server." });
+    expect(screen.getByText("Concerns: shop-mongo")).toBeTruthy();
+    expect(screen.queryByText("Nothing stops this move.")).toBeNull();
+    fireEvent.click(box);
+    await waitFor(() => expect(previewApi).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: { mongoReplicaSet: true } }));
+    expect(await screen.findByText("shop-mongo is a replica set and becomes a single node on the new server: its member list and set name are not carried.")).toBeTruthy();
+  });
+
+  it("a copy that would run an older server than the source stops the move, with no box to tick", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue(preview({ blockers: [{ code: "db_version_downgrade", ref: "shop-mongo" }] }));
+    show();
+    await check();
+    expect(await screen.findByText(/The copy would run an older server than the one that made the data/)).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /I understand|I allow/ })).toBeNull();
+    expect(startBtn().disabled).toBe(true);
+  });
+
   it("every acknowledgement the hub can ask for has its checkbox line and its explanation in the English files", () => {
     const lookup = (k: string): unknown => k.split(".").reduce<unknown>((n, p) => (n && typeof n === "object" ? (n as Record<string, unknown>)[p] : undefined), en);
-    expect(MOVE_ACKS.map((a) => a.ack).sort()).toEqual([...APP_MOVE_ACKS].sort());
+    expect(MOVE_ACKS.map((a) => a.ack).sort()).toEqual([...APP_MOVE_ACKS, ...PROJECT_MOVE_ACKS].sort());
     for (const a of MOVE_ACKS) {
       expect(typeof lookup(a.label), a.label).toBe("string");
       expect(typeof lookup(a.text), a.text).toBe("string");
     }
     // each acknowledgeable blocker code maps to exactly one of them
-    expect(Object.values(APP_MOVE_ACK_BLOCKERS).every((k) => MOVE_ACKS.some((a) => a.ack === k))).toBe(true);
+    expect([...Object.values(APP_MOVE_ACK_BLOCKERS), ...Object.values(PROJECT_MOVE_ACK_BLOCKERS)].every((k) => MOVE_ACKS.some((a) => a.ack === k))).toBe(true);
   });
 });
 
@@ -323,6 +346,24 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     expect(screen.queryByRole("button", { name: "Move to another server" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel the move" }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith("m1"));
+  });
+
+  it("a database being dumped or restored shows the bytes moved so far, as bytes (never a percentage), and nothing when the server cannot count", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({
+        items: [
+          { kind: "database", refId: "d1", name: "main-db", childId: null, phase: "backing_up", tempAddress: null, bytes: { stage: "backup", done: 2.5 * 1024 ** 3 } },
+          { kind: "database", refId: "d2", name: "cache-db", childId: null, phase: "restoring", tempAddress: null, bytes: { stage: "restore", done: 3 * 1024 ** 2 } },
+          { kind: "database", refId: "d3", name: "other-db", childId: null, phase: "backing_up", tempAddress: null },
+        ],
+      }),
+    ]);
+    show();
+    await screen.findByText("Moving");
+    expect(screen.getByText("Backed up so far: 2.5 GB")).toBeTruthy();
+    expect(screen.getByText("Restored so far: 3 MB")).toBeTruthy();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(screen.getAllByText(/so far/)).toHaveLength(2);
   });
 
   it("opening the move says the team's servers are loading until they arrive", async () => {
@@ -386,6 +427,47 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove the old copy now" }));
     await waitFor(() => expect(purge).toHaveBeenCalledWith("m1"));
     await screen.findByText("Removed 1, kept 0");
+  });
+
+  it("the report says what the copy of a database was compared with: exact counts, estimates (labelled), accounts, rewritten definers", async () => {
+    const base = { objects: 5, exactObjects: 5, estimatedObjects: 0, rows: 1234, schemaChecked: true, usersChecked: true, users: 3, definersRewritten: 0 };
+    const report = (c: typeof base) => ({
+      checks: [
+        { code: "db_counts_match" as const, itemRef: "d1", name: "main-db", ok: true, consistency: c },
+        { code: "db_schema_match" as const, itemRef: "d1", name: "main-db", ok: true, consistency: c },
+        { code: "db_users_match" as const, itemRef: "d1", name: "main-db", ok: true, consistency: c },
+      ],
+      dns: [],
+      warnings: [],
+    });
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: report({ ...base, definersRewritten: 2 }) })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("The copy holds the same rows")).toBeTruthy();
+    expect(screen.getByText("The copy has the same tables, columns, indexes, views and routines")).toBeTruthy();
+    expect(screen.getByText("The copy has the same accounts and grants")).toBeTruthy();
+    expect(screen.getByText("5 compared, 1234 rows counted one by one")).toBeTruthy();
+    expect(screen.getByText("3 accounts")).toBeTruthy();
+    expect(screen.getByText("2 objects were defined by an account the new server does not have: they now belong to its administrator.")).toBeTruthy();
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: report({ ...base, exactObjects: 3, estimatedObjects: 2, rows: 40 }) })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("5 compared: 3 counted one by one (40 rows), 2 large ones by estimate (estimated)")).toBeTruthy();
+    cleanup();
+    qc.clear();
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: report({ ...base, exactObjects: 0, estimatedObjects: 5, rows: 0 }) })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("5 compared by estimate (estimated)")).toBeTruthy();
+  });
+
+  it("a move that stopped because the copy did not match says so in words", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", failureCode: "db_data_mismatch", failureDetail: { app: "main-db", detail: "check: table orders: 12 rows on the source, 11 on the copy" } })]);
+    show();
+    expect((await screen.findByRole("alert")).textContent).toContain("The restored copy of a database does not hold what the source holds.");
+    expect(screen.getByText("main-db: check: table orders: 12 rows on the source, 11 on the copy")).toBeTruthy();
   });
 
   it("a failed move says why, in words, and a failed check is flagged", async () => {

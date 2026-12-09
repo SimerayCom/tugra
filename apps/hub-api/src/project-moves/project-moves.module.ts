@@ -8,6 +8,10 @@ import { CryptoModule } from "../crypto/crypto.module";
 import { ImageCarryModule } from "../image-carry/image-carry.module";
 import { DbMovePreflightService } from "./db-move-preflight";
 import { DbMoveService } from "./db-move.service";
+import { OtherDbConsistencyService } from "./db-consistency-other";
+import { OtherDbCopyService } from "./db-copy-other";
+import { OtherDbFenceService } from "./db-fence-other";
+import { OtherDbPreflightService } from "./db-move-preflight-other";
 import { ProjectMoveRecoveryService } from "./project-move-recovery.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { ProjectMovesController } from "./project-moves.controller";
@@ -18,7 +22,7 @@ import { ProjectMoveVolumeCarryService } from "./project-move-volume-carry.servi
 @Module({
   imports: [AgentGatewayModule, AppMovesModule, ApplicationsModule, BackupsModule, CryptoModule, DatabasesModule, ImageCarryModule],
   controllers: [ProjectMovesController],
-  providers: [ProjectMovesService, ProjectMoveRunnerService, ProjectMoveRecoveryService, ProjectMoveVolumeCarryService, DbMoveService, DbMovePreflightService],
+  providers: [ProjectMovesService, ProjectMoveRunnerService, ProjectMoveRecoveryService, ProjectMoveVolumeCarryService, DbMoveService, DbMovePreflightService, OtherDbPreflightService, OtherDbConsistencyService, OtherDbCopyService, OtherDbFenceService],
   exports: [ProjectMovesService],
 })
 export class ProjectMovesModule {}

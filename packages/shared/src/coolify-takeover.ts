@@ -784,10 +784,24 @@ export const PROJECT_MOVE_BLOCKERS = [
   "db_template_database",
   "db_port_conflict",
   "db_port_invalid",
+  /** A MongoDB replica set moves to one node: the owner has to accept it (`acknowledge.mongoReplicaSet`). */
+  "db_replica_set",
+  /** The copy would run an older server than the source (a dump of a newer server may not load). */
+  "db_version_downgrade",
+  /** Objects of a MySQL / MariaDB database are defined by an account that does not exist; the owner has to say who they belong to (`acknowledge.mysqlOrphanDefiners`). */
+  "db_definer_missing",
+  /** The accounts or ACL users of a database cannot be read, so they could not be carried. */
+  "db_accounts_unreadable",
+  /** The write fence needs a server that can hold one (Redis 6.2 or later). */
+  "db_cannot_fence",
+  /** A MongoDB replica set with more than one member (or one whose members cannot be counted): a lock on one member fences nothing, so it cannot be moved. */
+  "db_replica_set_members",
+  /** A MySQL / MariaDB account with SUPER writes through read_only: the fence cannot stop it, so the data could not be moved safely. */
+  "db_privileged_writers",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
-export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "swarm_service_not_moved", "app_notice", "db_extensions_unverified", "db_port_kept", "db_port_changed", "db_port_internal", "db_ports_unverified"] as const;
+export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "swarm_service_not_moved", "app_notice", "db_extensions_unverified", "db_port_kept", "db_port_changed", "db_port_internal", "db_ports_unverified", "db_replica_set_single_node", "db_source_secondary", "db_extra_schemas", "db_definer_remapped", "db_probe_unavailable"] as const;
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [
@@ -798,6 +812,12 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_consistency_failed",
   "db_extension_failed",
   "db_fence_failed",
+  /** The restored copy does not hold what the source holds (row counts, schema, accounts): found before any app moved. */
+  "db_data_mismatch",
+  /** A database was no longer locked against writes when the move was about to go on, so what was copied may lack writes. */
+  "db_fence_lost",
+  /** The copy's real server version could not be established or is older than the source's. */
+  "db_version_blocked",
   "db_volume_failed",
   "image_carry_failed",
   "prebuild_failed",
@@ -827,6 +847,11 @@ export interface ProjectMoveItemView {
   tempAddress?: string | null;
   /** A database's dump or restore in progress: bytes that moved so far, and the total when it is known exactly (never an estimate). */
   progress?: ProjectMoveItemProgress;
+  /**
+   * A database whose data is being dumped or restored: the bytes moved so far, counted by the pipe itself. Bytes only, never a percentage
+   * (a dump has no known size until it ends); absent when the server cannot count.
+   */
+  bytes?: { stage: "backup" | "restore"; done: number } | null;
 }
 
 export interface ProjectMoveItemProgress {
@@ -839,13 +864,35 @@ export interface ProjectMoveItemProgress {
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
-export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "db_consistent"] as const;
+export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "db_consistent", "db_counts_match", "db_schema_match", "db_users_match"] as const;
 export type ProjectMoveCheckCode = (typeof PROJECT_MOVE_CHECK_CODES)[number];
+
+/**
+ * What the comparison of a restored copy with its source found (MySQL / MariaDB, MongoDB, Redis / KeyDB): counts and names only, never a
+ * value. `exactTables` were counted one by one, `estimatedTables` (large ones) by the engine's own estimate and are labelled so.
+ */
+export interface DbConsistencySummary {
+  /** The tables (SQL), collections (Mongo) or keyspaces (Redis) compared. */
+  objects: number;
+  exactObjects: number;
+  estimatedObjects: number;
+  /** Rows (documents, keys) counted exactly on the source. */
+  rows: number;
+  schemaChecked: boolean;
+  usersChecked: boolean;
+  /** Accounts (SQL) or ACL users (Redis) the source holds that are not system accounts. */
+  users: number;
+  /** Objects (views, triggers, routines, events) whose DEFINER the move replaced because the copy lacks that account. */
+  definersRewritten: number;
+}
+
 export interface ProjectMoveCheck {
   code: ProjectMoveCheckCode;
   itemRef: string;
   name: string;
   ok: boolean;
+  /** For the consistency checks: what was compared (see {@link DbConsistencySummary}). */
+  consistency?: DbConsistencySummary;
 }
 
 /** A hostname the owner still has to point at the target (DNS was not repointed by the move). */

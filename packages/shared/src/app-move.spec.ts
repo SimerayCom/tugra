@@ -8,6 +8,8 @@ import {
   APP_MOVE_PHASES,
   APP_MOVE_TERMINAL_PHASES,
   APP_MOVE_WARNING_CODES,
+  PROJECT_MOVE_ACKS,
+  PROJECT_MOVE_ACK_BLOCKERS,
 } from "./index";
 
 describe("app move shared constants", () => {
@@ -25,6 +27,11 @@ describe("app move shared constants", () => {
       expect(APP_MOVE_BLOCKER_CODES).toContain(code);
     }
     expect(Object.keys(APP_MOVE_ACK_BLOCKERS)).toHaveLength(APP_MOVE_ACKS.length);
+  });
+
+  it("a project move's own acknowledgements each have the plan blocker that asks for them, and no app ack is among them", () => {
+    expect(Object.values(PROJECT_MOVE_ACK_BLOCKERS).sort()).toEqual([...PROJECT_MOVE_ACKS].sort());
+    for (const ack of PROJECT_MOVE_ACKS) expect(APP_MOVE_ACKS as readonly string[]).not.toContain(ack);
   });
 
   it("code lists carry no duplicates", () => {

@@ -34,6 +34,24 @@ export const APP_MOVE_ACKS = [
 ] as const;
 export type AppMoveAck = (typeof APP_MOVE_ACKS)[number];
 
+/**
+ * Acknowledgements only a PROJECT move asks for: its own plan raises the blocker (an app's preflight never does). The move's
+ * `acknowledge` body takes these beside the app ones.
+ */
+export const PROJECT_MOVE_ACKS = [
+  /** A MongoDB replica set is moved to ONE node: its member list and set name are not carried. */
+  "mongoReplicaSet",
+  /** MySQL / MariaDB: objects whose definer account exists nowhere (not on the source either) belong to the database's own application login, never to root. */
+  "mysqlOrphanDefiners",
+] as const;
+export type ProjectMoveAck = (typeof PROJECT_MOVE_ACKS)[number];
+
+/** Blockers of a project move's plan that disappear once the matching acknowledgement is ticked (blocker code → ack key). */
+export const PROJECT_MOVE_ACK_BLOCKERS = {
+  db_replica_set: "mongoReplicaSet",
+  db_definer_missing: "mysqlOrphanDefiners",
+} as const satisfies Record<string, ProjectMoveAck>;
+
 /** Blockers that disappear once the matching acknowledgement is ticked (blocker code → ack key). */
 export const APP_MOVE_ACK_BLOCKERS = {
   external_volume: "externalVolumes",

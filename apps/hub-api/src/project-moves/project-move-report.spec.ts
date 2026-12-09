@@ -91,4 +91,32 @@ describe("buildReport", () => {
     expect(r.roles).toEqual([{ itemRef: "d1", name: "main", state: "partial", missing: ["app_user"], errors: 1 }]);
     expect(reportOk(r)).toBe(true); // the data is there; the report says what is missing
   });
+
+  describe("the comparison of the copy with the source (row 20)", () => {
+    const summary = { objects: 4, exactObjects: 3, estimatedObjects: 1, rows: 900, schemaChecked: true, usersChecked: true, users: 2, definersRewritten: 1 };
+    const same = { countsOk: true, schemaOk: true, usersOk: true, summary };
+
+    it("adds the count, schema and account checks after the restore check, each carrying what was compared", () => {
+      const r = buildReport(facts({ dbs: [db({ consistency: same })] }));
+      expect(r.checks.map((c) => c.code)).toEqual(["app_running", "db_running", "db_restored", "db_counts_match", "db_schema_match", "db_users_match", "db_relinked", "source_stopped", "safety_copy_kept"]);
+      expect(r.checks.filter((c) => c.consistency).map((c) => c.consistency)).toEqual([summary, summary, summary]);
+      expect(reportOk(r)).toBe(true);
+    });
+
+    it("the schema and account checks appear only when they could be made (an engine without a schema, a server whose accounts were unreadable)", () => {
+      const r = buildReport(facts({ dbs: [db({ consistency: { ...same, summary: { ...summary, schemaChecked: false, usersChecked: false } } })] }));
+      expect(r.checks.map((c) => c.code)).toEqual(["app_running", "db_running", "db_restored", "db_counts_match", "db_relinked", "source_stopped", "safety_copy_kept"]);
+    });
+
+    it("any mismatch keeps the move from completing, and says which part", () => {
+      expect(failing(facts({ dbs: [db({ consistency: { ...same, countsOk: false } })] }))).toEqual(["db_counts_match:main"]);
+      expect(failing(facts({ dbs: [db({ consistency: { ...same, schemaOk: false } })] }))).toEqual(["db_schema_match:main"]);
+      expect(failing(facts({ dbs: [db({ consistency: { ...same, usersOk: false } })] }))).toEqual(["db_users_match:main"]);
+    });
+
+    it("a database that was not compared (Postgres, config-only) adds nothing", () => {
+      expect(buildReport(facts()).checks.some((c) => c.code === "db_counts_match")).toBe(false);
+      expect(buildReport(facts({ dbs: [db({ configOnly: true, consistency: same })] })).checks.some((c) => c.code === "db_counts_match")).toBe(false);
+    });
+  });
 });

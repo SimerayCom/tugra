@@ -1,4 +1,5 @@
 import { spawnSync as __spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir as __tmpdir } from "node:os";
 import { join as __join } from "node:path";
 import {
@@ -11,6 +12,8 @@ import {
   buildImportScript,
   buildRestoreScript,
   stallWatchLines,
+  xferMark,
+  xferStageRestore,
   buildEncryptionCheckScript,
   gpgMissingTail,
   GPG_HOME_PRELUDE,
@@ -66,6 +69,33 @@ describe("backup-script", () => {
     });
   });
 
+  describe("no password on any host argument list (r2 H5)", () => {
+    const PW = "S3cr3t-pw-1234";
+    const withPw = (engine: DbEngine): DbSpec => ({ ...spec(engine), credentials: { username: "tugra", password: PW, database: "appdb" } });
+    for (const engine of ["MYSQL", "MARIADB", "MONGO", "REDIS", "KEYDB", "DRAGONFLY"] as DbEngine[]) {
+      for (const [label, dest] of [["S3", s3Dest], ["S3+gpg", s3Encrypted], ["local", LOCAL_DEST]] as const) {
+        it(`${engine} to ${label}: the password is only ever exported or an assignment prefix, never inside bash -c or after docker -e`, () => {
+          const s = buildBackupScript(withPw(engine), "t.gz", dest);
+          for (const line of s.split("\n")) {
+            if (!line.includes(PW)) continue;
+            const q = `'${PW}'`;
+            const ok = line.startsWith(`export `) || /^[A-Z_]+='S3cr3t-pw-1234' docker exec -e [A-Z_]+ /.test(line);
+            expect({ line: line.slice(0, 120), ok }).toEqual({ line: line.slice(0, 120), ok: true });
+            expect(line).not.toMatch(/bash -o pipefail -c/);
+            expect(line).not.toMatch(new RegExp(`-e [A-Z_]+=['"]?${PW}`));
+            void q;
+          }
+          expect(s).not.toMatch(new RegExp(`(bash|sh) [^\\n]*-c '[^\\n]*${PW}`));
+        });
+      }
+    }
+    it("the Redis ACL producer after an S3 dump names the variable only", () => {
+      const s = buildBackupScript(withPw("REDIS"), "t.rdb.gz", s3Dest);
+      expect(s).toContain("export REDISCLI_AUTH=");
+      expect(s.split("\n").filter((l) => l.includes("ACL") && l.includes(PW))).toEqual([]);
+    });
+  });
+
   describe("buildDumpUploadScript — atomicLocal", () => {
     it("is byte-identical to today when the option is off (LOCAL writes straight to the final path)", () => {
       const plain = buildDumpUploadScript("cat /x", "db1/wal", "seg.gz", LOCAL_DEST);
@@ -112,7 +142,7 @@ describe("backup-script", () => {
 
     it("streams every engine to stdout (no temp dump file in the container)", () => {
       expect(buildBackupScript(spec("MYSQL"), "t", s3Dest)).toContain("mysqldump");
-      expect(buildBackupScript(spec("MONGO"), "t", s3Dest)).toContain("mongodump --username");
+      expect(buildBackupScript(spec("MONGO"), "t", s3Dest)).toContain("mongodump --config");
       expect(buildBackupScript(spec("REDIS"), "t", s3Dest)).toContain("redis-cli");
     });
 
@@ -122,7 +152,7 @@ describe("backup-script", () => {
       expect(s).not.toContain("redis-cli -e"); // the Dragonfly build can exit 0 with -e → don't rely on it
       expect(s).toContain('[ "$r" = OK ]'); // snapshot read ONLY when SAVE replied OK
       expect(s).toContain("cat /data/tugra_backup.rdb");
-      expect(s).toContain("REDISCLI_AUTH=pw");
+      expect(s).toContain("export REDISCLI_AUTH='pw'");
       expect(s).not.toContain("redis-cli -a"); // password never on redis-cli's own argv
     });
 
@@ -132,7 +162,8 @@ describe("backup-script", () => {
         expect(s).toContain(`r=$(${cli} --no-auth-warning SAVE 2>&1)`); // reply captured…
         expect(s).toContain('if [ "$r" = OK ]'); // …and the dump is read ONLY when SAVE replied OK
         expect(s).toContain("cat /data/dump.rdb");
-        expect(s).toContain("REDISCLI_AUTH=pw"); // password via env
+        expect(s).toContain("export REDISCLI_AUTH='pw'"); // the password is exported by the (private) script…
+        expect(s).toContain("docker exec -e REDISCLI_AUTH tugra_db_db1 sh -c"); // …and docker is given the NAME only
         expect(s).not.toContain(`${cli} -a`); // never on the cli's own argv (host `ps`)
         expect(s).not.toContain("SAVE >/dev/null 2>&1 && cat"); // the old silent-stale-dump chain is gone
       }
@@ -161,7 +192,7 @@ describe("backup-script", () => {
 
     it("dumps MySQL/MariaDB with consistent-snapshot flags (no table locks) over forced TCP, after a readiness wait", () => {
       const my = buildBackupScript(spec("MYSQL"), "t", s3Dest);
-      expect(my).toContain("mysqldump --single-transaction --quick --routines --events --triggers --no-tablespaces");
+      expect(my).toContain("mysqldump --single-transaction --quick --routines --events --triggers $f"); // $f: the options this client has (--no-tablespaces, --set-gtid-purged)
       expect(my).toContain("--protocol=TCP -h127.0.0.1"); // default unix-socket path is unreliable across images
       expect(my).toContain('mysql -u'); // readiness prelude polls the mysql client
       expect(my).toContain('SELECT 1'); // …with SELECT 1 before the dump runs
@@ -212,7 +243,9 @@ describe("backup-script", () => {
 
     it("Mongo restore waits for authenticated mongod before restoring (fresh-container verify/clone race guard)", () => {
       const s = buildRestoreScript(spec("MONGO"), "t.archive.gz", LOCAL_DEST);
-      expect(s).toContain("db.runCommand({ping:1})"); // readiness ping (mongosh || legacy mongo)
+      expect(s).toContain("a.runCommand({ping:1})"); // readiness ping (mongosh || legacy mongo), authenticated from the environment
+      expect(s).toContain("TUGRA_DB_PW='pw' docker exec -e TUGRA_DB_PW"); // never -p on an argument list
+      expect(s).not.toContain(" -p 'pw'");
       expect(s).toContain("mongo not ready");
       expect(s.indexOf("ping:1")).toBeLessThan(s.indexOf("mongorestore")); // …before the restore runs
     });
@@ -238,7 +271,9 @@ describe("backup-script", () => {
           return i;
         };
         // the live settings are read before the container is stopped, and an unreadable one stops the restore
-        const read = at(`${cli} -a '\\''pw'\\'' --no-auth-warning CONFIG GET "$1"`);
+        const read = at(`${cli} --no-auth-warning CONFIG GET "$1"`);
+        expect(s).toContain("REDISCLI_AUTH='pw' docker exec -e REDISCLI_AUTH tugra_db_db1"); // the password from the environment, never an argument
+        expect(s).not.toContain(`${cli} -a`);
         at('case "$aof" in yes|no) ;; *)');
         const kill = at("docker kill tugra_db_db1");
         expect(read).toBeLessThan(kill);
@@ -463,7 +498,7 @@ describe("backup-script", () => {
       expect(r).toContain("mariadb -u'tugra' --protocol=TCP -h127.0.0.1 'appdb'");
       // the restore waits for the (possibly just-created) server before piping the dump in
       expect(r).toContain('SELECT 1');
-      expect(r.indexOf("SELECT 1")).toBeLessThan(r.indexOf("gunzip | docker exec"));
+      expect(r.indexOf("SELECT 1")).toBeLessThan(r.indexOf("docker exec -i -e MYSQL_PWD"));
     });
 
     it("KeyDB dumps via keydb-cli SAVE + rdb", () => {
@@ -600,6 +635,26 @@ describe("the stall watcher never outlives its script (6 Dec 2026: every Redis r
     expect(r.stdout).toContain("done");
     expect(Date.now() - t0).toBeLessThan(4000); // the agent cuts a run whose output stays open 5 s after it ended
   });
+
+  it("r2 #10: the watcher judges bytes only while the stream runs; a long finalization after its end is not a stall", () => {
+    const dir = mkdtempSync(__join(__tmpdir(), "tugra-xfer-"));
+    try {
+      // a dd that reports progress (the host's may not): `if=/dev/null` is the capability probe, anything else copies stdin and says so once
+      writeFileSync(__join(dir, "dd"), '#!/bin/sh\ncase "$*" in *if=/dev/null*) exit 0;; esac\nprintf "%s\\n" "100 bytes copied" >&2\ncat\n', { mode: 0o755 });
+      const file = __join(dir, "p.progress");
+      const body = (stage: string, marked = false) => [...stallWatchLines(file, 3, 1), ...(marked ? [xferMark(file, "start")] : []), `printf data | ${stage} | cat >/dev/null`, "sleep 6", "echo finalized"].join("\n");
+      const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
+      // a restore: the stream ended, the engine then works for longer than the stall limit with no byte moving
+      const restore = __spawnSync("bash", ["-c", body(xferStageRestore(file), true)], { encoding: "utf8", env });
+      expect(restore.stderr).not.toContain("TUGRA_STALLED");
+      expect(restore.stdout).toContain("finalized");
+      // the same wait while data is supposed to be moving (a backup's stage has no end marker) is what the watcher is for
+      const dump = __spawnSync("bash", ["-c", body(`$TUGRA_XFER 2>>${file}`)], { encoding: "utf8", env });
+      expect(dump.stderr).toContain("TUGRA_STALLED");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it("the Redis restore's own EXIT trap stops the watcher too", () => {
     const s = buildRestoreScript({ id: "r1", engine: "REDIS", image: "redis:7", port: 6379, credentials: { username: "default", password: "pw", database: "0" } } as DbSpec, "t.rdb.gz", LOCAL_DEST);

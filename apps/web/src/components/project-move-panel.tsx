@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
+import type { ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMoveDbPortChoice, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { codeText, detailVars } from "../lib/app-move";
-import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
+import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
+import { fmtBytes } from "../lib/fleet";
 import { formatDateTime } from "../lib/format-time";
 import { formatBytes } from "../lib/import";
 import { Badge, Btn, SectionCard, Working } from "./ui";
@@ -44,7 +45,7 @@ function Blockers({ blockers }: { blockers: ProjectMovePreviewView["blockers"] }
 }
 
 /** What the operator can accept to go on, one checkbox each with the plain consequence under it. Ticking one re-checks the move. */
-function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[]; ticked: Partial<Record<AppMoveAck, boolean>>; busy: boolean; onToggle: (ack: AppMoveAck, on: boolean) => void }) {
+function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[]; ticked: Partial<Record<MoveAckKey, boolean>>; busy: boolean; onToggle: (ack: MoveAckKey, on: boolean) => void }) {
   const t = useT();
   return (
     <div data-testid="project-move-acks" style={{ marginTop: 10 }}>
@@ -63,6 +64,13 @@ function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[];
       </ul>
     </div>
   );
+}
+
+/** What the row comparison covered: exact counts say so, an estimate says "estimated". Never a percentage. */
+function consistencyLine(t: ReturnType<typeof useT>, c: NonNullable<ProjectMoveCheck["consistency"]>): string {
+  if (c.estimatedObjects === 0) return t("projectMove.report.consistencyExact", { objects: c.objects, rows: c.rows });
+  if (c.exactObjects === 0) return t("projectMove.report.consistencyEstimated", { objects: c.objects });
+  return t("projectMove.report.consistencyMixed", { objects: c.objects, exact: c.exactObjects, rows: c.rows, estimated: c.estimatedObjects });
 }
 
 function Progress({ move }: { move: ProjectMoveView }) {
@@ -98,6 +106,8 @@ function Progress({ move }: { move: ProjectMoveView }) {
                     : t(i.progress.scope === "main_database" ? "projectMove.progress.restoreMainNoTotal" : "projectMove.progress.restoreNoTotal", { bytes: formatBytes(i.progress.bytes) })}
               </span>
             )}
+            {/* bytes the pipe has moved so far: a dump has no known size until it ends, so never a percentage */}
+            {!i.progress && i.bytes && i.bytes.done > 0 && <span style={dim}>{t(`projectMove.itemBytes.${i.bytes.stage}`, { size: fmtBytes(i.bytes.done) })}</span>}
           </li>
         ))}
       </ul>
@@ -110,6 +120,9 @@ function Progress({ move }: { move: ProjectMoveView }) {
                 <Badge tone={c.ok ? "ok" : "danger"}>{c.ok ? "OK" : "!"}</Badge>
                 <span>{t(`projectMove.check.${c.code}`)}</span>
                 <strong>{c.name}</strong>
+                {c.consistency && c.code === "db_counts_match" && <span style={dim}>{consistencyLine(t, c.consistency)}</span>}
+                {c.consistency && c.code === "db_users_match" && <span style={dim}>{t("projectMove.report.usersCarried", { count: c.consistency.users })}</span>}
+                {c.consistency && c.code === "db_schema_match" && c.consistency.definersRewritten > 0 && <span style={dim}>{t("projectMove.report.definersRewritten", { count: c.consistency.definersRewritten })}</span>}
               </li>
             ))}
           </ul>
@@ -163,7 +176,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
   const [retainDays, setRetainDays] = useState(7);
   const [startBlockers, setStartBlockers] = useState<ProjectMovePreviewView["blockers"] | null>(null);
   // the acknowledgements the operator ticked, and every one the hub has asked for on this target (the hub stops listing a ticked one, the box must stay)
-  const [ticked, setTicked] = useState<Partial<Record<AppMoveAck, boolean>>>({});
+  const [ticked, setTicked] = useState<Partial<Record<MoveAckKey, boolean>>>({});
   const [asked, setAsked] = useState<AckItem[]>([]);
   // what the operator chose for a database's published host port that is taken on the new server (the hub never decides it)
   const [dbPorts, setDbPorts] = useState<Record<string, ProjectMoveDbPortChoice | undefined>>({});
@@ -226,7 +239,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
     setDbPorts(next);
     preview.mutate({ acknowledge: ackBody(ticked), dbPorts: Object.fromEntries(Object.entries(next).filter((e): e is [string, ProjectMoveDbPortChoice] => !!e[1])) });
   };
-  const toggleAck = (ack: AppMoveAck, on: boolean) => {
+  const toggleAck = (ack: MoveAckKey, on: boolean) => {
     const next = { ...ticked, [ack]: on };
     setTicked(next);
     preview.mutate({ acknowledge: ackBody(next) });

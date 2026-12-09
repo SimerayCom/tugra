@@ -14,6 +14,10 @@ import { AppMoveRunnerService, MoveAbort } from "../app-moves/app-move-runner.se
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { DatabasesService } from "../databases/databases.service";
 import { BackupsService } from "../backups/backups.service";
+import { OtherDbConsistencyService, mismatchDetail } from "./db-consistency-other";
+import { OtherDbCopyService } from "./db-copy-other";
+import { FenceError, OtherDbFenceService, type FenceState } from "./db-fence-other";
+import { XFER_POLL_MS, transferFailure, transferFailureText, watchTransferBytes } from "./db-transfer-progress";
 import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
@@ -53,6 +57,8 @@ export class ProjectMoveRunnerService {
   private readonly log = new Logger(ProjectMoveRunnerService.name);
   /** Poll interval; tests set it to 0. */
   pollMs = POLL_MS;
+  /** How often the bytes of a running dump or restore are read; tests make it short. */
+  xferPollMs = XFER_POLL_MS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -68,6 +74,9 @@ export class ProjectMoveRunnerService {
     private readonly images: ImageCarryService,
     @Optional() private readonly appMoveRunner?: AppMoveRunnerService,
     @Optional() private readonly dbx?: DbMoveService,
+    @Optional() private readonly otherConsistency?: OtherDbConsistencyService,
+    @Optional() private readonly otherCopy?: OtherDbCopyService,
+    @Optional() private readonly otherFence?: OtherDbFenceService,
   ) {}
 
   private sleep(ms: number): Promise<void> {
@@ -137,7 +146,79 @@ export class ProjectMoveRunnerService {
     }
   }
 
+  /** What runs the move's data steps; the fences of Redis / KeyDB databases need a keeper for as long as the move holds them. */
   private async moving(row: ProjectMove): Promise<void> {
+    const keepers = new Map<string, () => void>();
+    try {
+      await this.movingSteps(row, keepers);
+    } finally {
+      for (const stop of keepers.values()) stop();
+    }
+  }
+
+  /**
+   * The source database is fenced against writes (see db-fence-other.ts) before its data is read, and stays so through the comparison and the apps'
+   * moves. A fence that was up and held since the data was read is kept; one that was lost (a Redis pause that lapsed) or never raised is raised
+   * again and the caller reads the data again. Returns whether the fence was held without a break.
+   */
+  private async holdFence(it: ProjectMoveItemView, st: StoredPlan["dbs"][string], save: () => Promise<void>, plan: StoredPlan, keepers: Map<string, () => void>): Promise<boolean> {
+    const f = this.otherFence;
+    if (!f) return true;
+    try {
+      if (st.engineFence?.on && (await f.verify(it.refId, st.engineFence))) {
+        keepers.get(it.refId)?.();
+        keepers.set(it.refId, f.keep(it.refId, st.engineFence, save));
+        return true;
+      }
+      // what the fence will replace is read and stored FIRST: a failure or a restart in the middle of the raise still leaves what a rollback must put back
+      const prepared = await f.prepare(it.refId, st.engineFence);
+      if (!prepared) return true; // an engine this fence does not cover
+      st.engineFence = prepared;
+      await save();
+      const raised = await f.raise(it.refId, prepared);
+      if (!raised) return true;
+      st.engineFence = raised;
+      await save();
+      keepers.get(it.refId)?.();
+      keepers.set(it.refId, f.keep(it.refId, raised, save));
+      return false;
+    } catch (e) {
+      plan.failureInfo = { app: it.name, detail: `fence: ${e instanceof FenceError ? e.code : "could not be raised"}` };
+      await save();
+      throw new StepError(e instanceof AgentOfflineException ? "agent_offline" : "db_fence_failed");
+    }
+  }
+
+  /** Lift a fence of the move (the database must run for there to be one); an owner's rollback never leaves a source read-only. */
+  private async liftFence(dbId: string, st: { engineFence?: FenceState }): Promise<void> {
+    const f = this.otherFence;
+    if (!f || !(st.engineFence?.on || st.engineFence?.intent)) return;
+    const cur = await this.prisma.database.findUnique({ where: { id: dbId }, select: { status: true } });
+    if (cur?.status === "RUNNING") {
+      if (!(await f.release(dbId, st.engineFence))) throw new StepError("rollback_incomplete");
+    }
+    delete st.engineFence;
+  }
+
+  /**
+   * The fence of every source database this move copies must still hold before a step that cannot be taken back is made (an app moves, the source
+   * is set aside): a fence that was lost since the data was read means the copy may lack writes, and the move stops with every app still on the
+   * source (the rollback lifts what is left). A source with no fence of ours (an engine this service does not cover) passes.
+   */
+  private async assertFences(plan: StoredPlan, ids: string[]): Promise<void> {
+    const f = this.otherFence;
+    if (!f) return;
+    for (const id of ids) {
+      const st = plan.dbs[id];
+      if (!st || st.configOnly || !st.engineFence || st.sourceStopped || st.setAside) continue; // a source we stopped cannot be written to
+      if (st.engineFence.broken || !(await f.verify(id, st.engineFence).catch(() => false))) {
+        plan.failureInfo = { app: st.oldName ?? id, detail: "fence: the database was no longer locked against writes, so what was copied may lack them" };
+        throw new StepError("db_fence_lost");
+      }
+    }
+  }
+
+  private async movingSteps(row: ProjectMove, keepers: Map<string, () => void>): Promise<void> {
     const plan = parsePlan(row.plan);
     const items = parseItems(row.items);
     const save = async () => {
@@ -225,6 +306,8 @@ export class ProjectMoveRunnerService {
           const copyId = st.targetDbId!;
           const cur = await this.prisma.database.findUnique({ where: { id: copyId }, select: { status: true, image: true } });
           if (cur?.status === "NEW") {
+            // before the copy starts, on a fresh move and on a resumed one alike: a replica-set member's copy becomes the single node the move promised
+            await this.otherCopy?.standaloneCopy(row.actorId, copyId);
             await this.databases.moveToServer(row.actorId, copyId, row.targetServerId);
             // the copy starts WITHOUT a published port: it is written, with the container recreated, only once the data on it is verified and
             // while the fence still refuses everybody (DbMoveService.afterRestore), so no client reaches the port before the fence exists
@@ -234,6 +317,13 @@ export class ProjectMoveRunnerService {
             if (view.status !== "RUNNING") throw new StepError("db_copy_failed");
           } else if (cur?.status !== "RUNNING") {
             throw new StepError("db_copy_failed");
+          }
+          // the REAL server that will receive the data, asked before anything is restored into it (an image tag says little: `latest`, a digest)
+          const refused = await this.otherCopy?.checkTargetVersion(it.refId, copyId);
+          if (refused) {
+            plan.failureInfo = { app: it.name, detail: `version: ${refused}` };
+            await save();
+            throw new StepError("db_version_blocked");
           }
           st.stage = "provisioned";
         }
@@ -268,19 +358,40 @@ export class ProjectMoveRunnerService {
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly) continue;
+      // the fence first: a dump or a restored copy that was read when the source could still be written is read again
+      const appMoved = Object.values(plan.apps).some((a) => !!a.moveId || a.stage === "moved" || a.stage === "relinked" || a.stage === "redeployed");
+      if (st.stage === "provisioned" || st.stage === "backed_up" || (st.stage === "restored" && !appMoved)) {
+        const held = await this.holdFence(it, st, save, plan, keepers);
+        if (!held && st.stage !== "provisioned") {
+          st.stage = "provisioned";
+          delete st.backupId;
+          delete st.consistency;
+          await save();
+        }
+      }
       if (st.stage === "provisioned") {
         // no client, whoever holds a connection string, may commit to the source from here on (kept through cutover; both rollbacks lift it)
         if (this.dbx) {
           await this.dbStep(it, plan, save, () => this.dbx!.fenceTarget(dbCtx(it, st), st, save)); // (a restart after the copy started finds it fenced already)
           await this.dbStep(it, plan, save, () => this.dbx!.fenceSource(dbCtx(it, st), st, save));
         }
+        // the bytes the dump has moved so far are shown while it runs (the pipe counts them on the source server)
+        const stop = watchTransferBytes(this.agentWs, row.sourceServerId, it.refId, async (bytes) => {
+          st.transfer = { stage: "backup", bytes };
+          await save();
+        }, this.xferPollMs);
         const b = await track(it, st, "backup", () => this.backups.backupNow(row.actorId, it.refId)).catch(async (e: unknown) => {
           plan.failureInfo = { app: it.name, detail: "backup: the backup could not run" }; // an exception's own words may carry a secret: never stored
           await save();
           throw this.wrap(e, "db_backup_failed");
+        }).finally(() => {
+          stop();
+          delete st.transfer;
         });
         if (b.status !== "SUCCESS") {
-          plan.failureInfo = { app: it.name, detail: oneLine(`backup: ${(b as { errorTail?: string | null }).errorTail ?? b.status}`) };
+          const errorTail = (b as { errorTail?: string | null }).errorTail;
+          const tf = transferFailure(errorTail);
+          plan.failureInfo = { app: it.name, detail: tf ? `backup: ${transferFailureText(tf)}` : oneLine(`backup: ${errorTail ?? b.status}`), ...(tf ? { reason: tf } : {}) };
           await save();
           throw new StepError("db_backup_failed");
         }
@@ -294,15 +405,34 @@ export class ProjectMoveRunnerService {
           await this.dbStep(it, plan, save, () => this.dbx!.beforeRestore(dbCtx(it, st), st));
           await save();
         }
-        await track(it, st, "restore", () => this.backups.restoreTo(row.actorId, it.refId, st.backupId!, st.targetDbId!)).catch(async (e: unknown) => {
+        const stopRestore = watchTransferBytes(this.agentWs, row.targetServerId, it.refId, async (bytes) => {
+          st.transfer = { stage: "restore", bytes };
+          await save();
+        }, this.xferPollMs);
+        await track(it, st, "restore", () => this.backups.restoreTo(row.actorId, it.refId, st.backupId!, st.targetDbId!, { carry: true, mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true })).finally(() => {
+          stopRestore();
+          delete st.transfer;
+        }).catch(async (e: unknown) => {
           // the restore's own output is on its Restore row, which a rollback deletes with the copy: keep its words on the move now
           const last = await this.prisma.restore
             .findFirst({ where: { databaseId: st.targetDbId! }, orderBy: { createdAt: "desc" }, select: { errorTail: true } })
             .catch(() => null);
-          plan.failureInfo = { app: it.name, detail: last?.errorTail ? oneLine(`restore: ${last.errorTail}`) : "restore: the restore could not run" }; // the Restore row's output is scrubbed; an exception's words are not
+          const tf = transferFailure(last?.errorTail);
+          plan.failureInfo = { app: it.name, detail: last?.errorTail ? (tf ? `restore: ${transferFailureText(tf)}` : oneLine(`restore: ${last.errorTail}`)) : "restore: the restore could not run", ...(tf ? { reason: tf } : {}) }; // the Restore row's output is scrubbed; an exception's words are not
           await save();
           throw this.wrap(e, "db_restore_failed");
         });
+        // the copy against the source, before any app moves: a copy that does not hold what the source holds stops the move here
+        const same = await this.otherConsistency?.check(it.refId, st.targetDbId, { mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true });
+        if (same) {
+          st.consistency = { countsOk: same.countsOk, schemaOk: same.schemaOk, usersOk: same.usersOk, summary: same.summary };
+          if (!same.ok) {
+            plan.failureInfo = { app: it.name, detail: oneLine(mismatchDetail(same)) };
+            await save();
+            throw new StepError("db_data_mismatch");
+          }
+        }
+        await this.assertFences(plan, [it.refId]); // the copy was compared while the source could still be written: read again
         st.stage = "restored";
         await save();
       }
@@ -333,7 +463,10 @@ export class ProjectMoveRunnerService {
         if (!st.sourceStopped) {
           st.sourceStopped = true; // recorded before the stop: a restart in between still knows to start it again on rollback
           await save();
+          keepers.get(it.refId)?.(); // the keeper first: a stopped server is no renewal's business
+          keepers.delete(it.refId);
           await this.databases.stop(row.actorId, it.refId);
+          delete st.engineFence; // a stopped server holds no fence, and nothing can write to it
         }
         const copy = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { status: true } });
         if (copy?.status === "RUNNING") await this.databases.stop(row.actorId, st.targetDbId);
@@ -364,11 +497,20 @@ export class ProjectMoveRunnerService {
     }
 
     // 4. Apps, one at a time.
+    const sourceDbIds = dbItems.map((i) => i.refId);
+    // a fence that is still valid after a restart of the hub (the pause has not lapsed) is kept again; one that is not stops the move at the first assertion
+    if (this.otherFence) {
+      for (const id of sourceDbIds) {
+        const f0 = plan.dbs[id]?.engineFence;
+        if (f0?.on && !plan.dbs[id]?.sourceStopped && !plan.dbs[id]?.setAside && !keepers.has(id) && (await this.otherFence.verify(id, f0).catch(() => false))) keepers.set(id, this.otherFence.keep(id, f0, save));
+      }
+    }
     for (const it of appItems) {
       const st = plan.apps[it.refId];
       if (!st) continue;
       if (st.stage === "pending") {
         if (await cancelled()) throw new StepError("cancelled");
+        await this.assertFences(plan, sourceDbIds);
         const app = await this.prisma.application.findUnique({ where: { id: it.refId }, select: { status: true, dbNetwork: true, name: true } });
         if (!app) throw new StepError("unexpected");
         const links = await this.prisma.appDatabaseLink.findMany({ where: { appId: it.refId }, select: { id: true, envVar: true, databaseId: true } });
@@ -392,6 +534,7 @@ export class ProjectMoveRunnerService {
         await save();
       }
       if (st.stage === "unlinked") {
+        await this.assertFences(plan, sourceDbIds); // the app moves only while every database it used is still locked against writes
         const appRow = await this.prisma.application.findUnique({ where: { id: it.refId }, select: { name: true, image: true, composeFile: true } });
         // an app (or a compose member) that runs a Tugra-owned local image gets that image on the target before the app move deploys it there
         await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile));
@@ -440,6 +583,7 @@ export class ProjectMoveRunnerService {
     for (const it of dbItems) {
       const st = plan.dbs[it.refId];
       if (!st || st.configOnly || st.stage !== "restored") continue;
+      await this.assertFences(plan, [it.refId]);
       // the source is about to be set aside: it must STILL refuse every writer right now (a commit after the last comparison would be lost with it)
       if (this.dbx && st.targetDbId) await this.dbStep(it, plan, save, () => this.dbx!.holdsFence("source", dbCtx(it, st), st));
       // the apps are on the target: the copy's recovery is anchored by a fresh base backup (the schedule it carries over is next)
@@ -451,6 +595,7 @@ export class ProjectMoveRunnerService {
       if (this.dbx && st.targetDbId) await this.dbx.handOverJobs(dbCtx(it, st), st, save);
       else if (st.targetDbId) await this.handOverBackups(row, it.refId, st.targetDbId);
       await this.databases.stop(row.actorId, it.refId);
+      delete st.engineFence; // a stopped server holds no fence
       await this.databases.rename(row.actorId, it.refId, `${st.oldName} (before move ${row.id.slice(-6)})`.slice(0, 120));
       st.setAside = true;
       st.stage = "source_stopped";
@@ -528,7 +673,7 @@ export class ProjectMoveRunnerService {
           a.links.filter((l) => l.databaseId === sourceId).map(async () => !!st.targetDbId && (await this.prisma.appDatabaseLink.count({ where: { appId, databaseId: st.targetDbId } })) > 0),
         ),
       );
-      dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true, ...(st.post ? { post: st.post } : {}) });
+      dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true, ...(st.post ? { post: st.post } : {}), ...(st.consistency ? { consistency: st.consistency } : {}) });
     }
     const report = buildReport({ targetServerId: row.targetServerId, targetIp: plan.targetIp, apps, dbs, repointDns: row.repointDns, retainDays: row.retainDays, warnings: plan.warnings });
     plan.report = report;
@@ -658,6 +803,7 @@ export class ProjectMoveRunnerService {
     };
     for (const [sourceId, st] of Object.entries(plan.dbs)) {
       if (!st.targetDbId) continue;
+      await this.liftFence(sourceId, st); // the source is writable again before anything else is put back
       if (st.configOnly) {
         await this.databases.moveToServer(row.actorId, sourceId, row.sourceServerId).catch(() => undefined);
         await this.dbx?.restorePort(sourceId, st).catch(() => undefined); // moving it cleared its published port
@@ -714,6 +860,7 @@ export class ProjectMoveRunnerService {
     };
     const copyIds = new Set(Object.values(plan.dbs).map((d) => d.targetDbId).filter((x): x is string => !!x));
     const touched = Object.entries(plan.apps).filter(([, a]) => a.stage !== "pending");
+    const undoKeep = new Map<string, () => void>();
     // an app wrote to the copy, or the copy was opened to its clients at all (a client of its published port may have committed): its data goes back
     const wroteToCopy = (sourceId: string): boolean => plan.dbs[sourceId]?.targetWritable === true || touched.some(([, a]) => (a.stage === "relinked" || a.stage === "redeployed") && a.links.some((l) => l.databaseId === sourceId));
 
@@ -748,17 +895,40 @@ export class ProjectMoveRunnerService {
         };
         if (d.stage === "pending") {
           if (wroteToCopy(sourceId)) {
-            if (this.dbx) {
+            // the databases of another engine than PostgreSQL are carried back by their own fence, comparison and carried accounts (stage2 other-database move)
+            const engine = (await this.prisma.database.findUnique({ where: { id: sourceId }, select: { engine: true } }))?.engine;
+            if (this.dbx && !(engine && engine !== "POSTGRES")) {
               // the copy is fenced again (proven live) before it is backed up, so nothing commits to it while its data goes back
               await this.dbx.reverseSync(this.ctxFor(row, sourceId, st), st, async () => void (await save()), mustRun, true);
             } else {
               await mustRun(sourceId);
               await mustRun(st.targetDbId);
+              // the same rule in reverse: the COPY is fenced while its data is read, the SOURCE is writable again before it is restored into.
+              // The copy stays fenced (and kept) until it is removed, in step 6: a write it takes after the backup would go with it.
+              if (this.otherFence) {
+                const prepared = await this.otherFence.prepare(st.targetDbId, d.engineFence).catch((e: unknown) => { throw e instanceof FenceError ? new StepError("rollback_incomplete") : e; });
+                if (prepared) {
+                  d.engineFence = prepared; // stored before the raise (see holdFence)
+                  await save();
+                  d.engineFence = (await this.otherFence.raise(st.targetDbId, prepared).catch((e: unknown) => { throw e instanceof FenceError ? new StepError("rollback_incomplete") : e; })) ?? prepared;
+                  await save();
+                  undoKeep.get(sourceId)?.();
+                  undoKeep.set(sourceId, this.otherFence.keep(st.targetDbId, d.engineFence, async () => void (await save())));
+                }
+              }
               const b = await this.backups.backupNow(actor, st.targetDbId);
               if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
               d.backupId = b.id;
               await save();
-              await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId);
+              await this.liftFence(sourceId, st);
+              await this.backups.restoreTo(actor, st.targetDbId, b.id, sourceId, { carry: true, mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true }); // a move's restore either way (see backups.service restoreTo)
+              // what the source now holds is compared with the copy it came from BEFORE the copy can go: a restore that lost something stops the undo with the copy intact
+              const back = await this.otherConsistency?.check(st.targetDbId, sourceId, { mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true });
+              if (back && !back.ok) {
+                plan.failureInfo = { app: st.oldName ?? sourceId, detail: oneLine(`undo: ${mismatchDetail(back)}`) };
+                await save();
+                throw new StepError("rollback_incomplete");
+              }
             }
           }
           d.stage = "synced";
@@ -846,6 +1016,13 @@ export class ProjectMoveRunnerService {
       }
 
       // 6. the copies go (or, for a database never deployed, the row goes back)
+      // a copy fence that is still valid after a restart of the hub is kept again until the copy is gone
+      if (this.otherFence) {
+        for (const [sourceId, st] of Object.entries(plan.dbs)) {
+          const f1 = undo.dbs[sourceId]?.engineFence;
+          if (st.targetDbId && f1?.on && !undoKeep.has(sourceId) && (await this.otherFence.verify(st.targetDbId, f1).catch(() => false))) undoKeep.set(sourceId, this.otherFence.keep(st.targetDbId, f1, async () => void (await save())));
+        }
+      }
       for (const [sourceId, st] of Object.entries(plan.dbs)) {
         if (!st.targetDbId) continue;
         const d = (undo.dbs[sourceId] ??= { stage: st.configOnly ? "unset" : "pending" });
@@ -855,6 +1032,12 @@ export class ProjectMoveRunnerService {
           await this.dbx?.restorePort(sourceId, st).catch(() => undefined);
         } else {
           const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
+          // the copy was read under a fence: if that fence is gone, something may have written to it since, and removing it would lose that write
+          if (exists && d.engineFence?.on && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) {
+            plan.failureInfo = { app: st.oldName ?? sourceId, detail: "undo: the copy was no longer locked against writes, so it was kept (it may hold writes the original lacks)" };
+            await save();
+            throw new StepError("rollback_incomplete");
+          }
           if (exists) await this.databases.remove(actor, st.targetDbId, { keepVolume: false });
         }
         d.stage = "copy_removed";
@@ -862,6 +1045,8 @@ export class ProjectMoveRunnerService {
       }
     } catch (e) {
       fail(e);
+    } finally {
+      for (const stop of undoKeep.values()) stop();
     }
     await this.audit.log({ actor, action: "project.move.rolled_back", target: row.projectId, meta: { moveId: row.id, byOwner: true } });
   }
@@ -922,7 +1107,7 @@ export class ProjectMoveRunnerService {
                   : st.stage === "backed_up"
                     ? "restoring"
                     : "copying";
-        return { ...i, phase, childId: st?.targetDbId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}) };
+        return { ...i, phase, childId: st?.targetDbId ?? i.childId, ...(st?.progress ? { progress: st.progress } : {}), ...(st?.transfer ? { bytes: { stage: st.transfer.stage, done: st.transfer.bytes } } : {}) };
       }
       const st = plan.apps[i.refId];
       const phase = !st ? i.phase : st.stage === "pending" ? "pending" : st.stage === "unlinked" || st.stage === "unlinking" ? "preparing" : st.stage === "redeployed" ? "moved" : "moving";

@@ -10,11 +10,15 @@ import { BackupsService } from "../backups/backups.service";
 import { BackupRunnerService } from "../backups/backup-runner.service";
 import { PitrService } from "../backups/pitr.service";
 import { TeamAccessService } from "../common/team-access.service";
+import { CryptoService } from "../crypto/crypto.service";
 import { DatabasesService } from "../databases/databases.service";
 import { ImageCarryService } from "../image-carry/image-carry.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { ProjectMovesController } from "./project-moves.controller";
 import { ProjectMovesModule } from "./project-moves.module";
+import { OtherDbConsistencyService } from "./db-consistency-other";
+import { OtherDbCopyService } from "./db-copy-other";
+import { OtherDbPreflightService } from "./db-move-preflight-other";
 import { ProjectMoveRecoveryService } from "./project-move-recovery.service";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { ProjectMovesService } from "./project-moves.service";
@@ -23,7 +27,7 @@ import { ProjectMovesService } from "./project-moves.service";
 describe("ProjectMovesModule dependency graph", () => {
   const providers = [
     ...(Reflect.getMetadata("providers", ProjectMovesModule) as unknown[]),
-    ...[PrismaService, TeamAccessService, AuditService, AgentWsServer, ApplicationsService, AppDatabaseLinksService, AppMovesService, DatabasesService, BackupsService, BackupRunnerService, PitrService, PartTransferService, ImageCarryService].map((p) => ({ provide: p, useValue: {} })),
+    ...[PrismaService, TeamAccessService, AuditService, AgentWsServer, ApplicationsService, AppDatabaseLinksService, AppMovesService, DatabasesService, BackupsService, BackupRunnerService, PitrService, PartTransferService, ImageCarryService, CryptoService].map((p) => ({ provide: p, useValue: {} })),
     { provide: DeployLeaseService, useValue: { bootId: "boot-test" } },
   ];
 
@@ -32,6 +36,12 @@ describe("ProjectMovesModule dependency graph", () => {
     expect(mod.get(ProjectMovesService)).toBeInstanceOf(ProjectMovesService);
     expect(mod.get(ProjectMoveRunnerService)).toBeInstanceOf(ProjectMoveRunnerService);
     expect(mod.get(ProjectMoveRecoveryService)).toBeInstanceOf(ProjectMoveRecoveryService);
+    // the checks of MySQL / MariaDB, MongoDB and Redis / KeyDB databases are wired into the move
+    expect(mod.get(OtherDbPreflightService)).toBeInstanceOf(OtherDbPreflightService);
+    expect(mod.get(OtherDbConsistencyService)).toBeInstanceOf(OtherDbConsistencyService);
+    expect(mod.get(OtherDbCopyService)).toBeInstanceOf(OtherDbCopyService);
+    expect((mod.get(ProjectMoveRunnerService) as unknown as { otherConsistency?: unknown }).otherConsistency).toBeInstanceOf(OtherDbConsistencyService);
+    expect((mod.get(ProjectMovesService) as unknown as { otherDbs?: unknown }).otherDbs).toBeInstanceOf(OtherDbPreflightService);
     await mod.close();
   });
 

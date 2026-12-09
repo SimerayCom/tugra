@@ -81,6 +81,16 @@ describe("splitAckBlockers / ackBody", () => {
     expect(r.hard).toEqual([{ code: "app_preflight_failed", ref: "web", codes: ["no_tool"], items: [{ code: "no_tool", details: { tools: ["awk"] } }] }]);
   });
 
+  it("a replica set the plan itself raised is an acknowledgement for the owner to tick, named by the database it concerns", () => {
+    const r = splitAckBlockers([{ code: "db_replica_set", ref: "shop-mongo" }, { code: "db_replica_set", ref: "logs-mongo" }, { code: "db_version_downgrade", ref: "shop-mongo" }, b("web", ["host_mounts"])]);
+    expect(r.hard).toEqual([{ code: "db_version_downgrade", ref: "shop-mongo" }]); // a downgrade is no one's to accept
+    expect(Object.fromEntries(r.acks.map((a) => [a.ack, a.apps]))).toEqual({ mongoReplicaSet: ["shop-mongo", "logs-mongo"], hostMounts: ["web"] });
+    expect(ackBody({ mongoReplicaSet: true })).toEqual({ mongoReplicaSet: true });
+    const d = splitAckBlockers([{ code: "db_definer_missing", ref: "shop-db" }, { code: "db_accounts_unreadable", ref: "shop-db" }, { code: "db_cannot_fence", ref: "cache" }]);
+    expect(d.acks).toEqual([{ ack: "mysqlOrphanDefiners", apps: ["shop-db"] }]); // the owner can accept who the orphan objects belong to
+    expect(d.hard.map((b) => b.code)).toEqual(["db_accounts_unreadable", "db_cannot_fence"]); // an unreadable login and a server that cannot be fenced are no one's to accept
+  });
+
   it("sends only what is ticked", () => {
     expect(ackBody({})).toEqual({});
     expect(ackBody({ domainChanges: true, hostMounts: false, dropGpus: true })).toEqual({ domainChanges: true, dropGpus: true });
