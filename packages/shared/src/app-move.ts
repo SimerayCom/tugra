@@ -232,6 +232,8 @@ export const MOVE_DNS_REASONS = [
   "ipv6_unverified",
   "unreadable",
   "zone_not_delegated",
+  // The new server did not answer for the app through its own address (the temporary-address probe failed): the automatic repoint was held back.
+  "target_not_serving",
 ] as const;
 export type MoveDnsReason = (typeof MOVE_DNS_REASONS)[number];
 

@@ -780,11 +780,112 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "temp_probe_failed", details: { hostname: "blog.example.com", status: 502 } }]));
   });
 
+  it("a probe that failed holds the automatic DNS repoint back: the names stay where they are, the report says why (with the probe's status), and the owner is told", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED"); // the app is on the new server; the decision about its name is the owner's
+    expect(w.provider.applied).toHaveLength(0); // no DNS record was written
+    expect(w.provider.records[0].content).toBe("1.2.3.4"); // the name still points at the old server
+    const dom = (w.move.domainsReport as { domains: Array<{ hostname: string; probe?: { ok: boolean; status: number | null }; dns?: { outcome: string; reason?: string; records: unknown[] } }> }).domains.find((x) => x.hostname === "blog.example.com")!;
+    expect(dom.probe).toMatchObject({ ok: false, status: 503 });
+    expect(dom.dns).toMatchObject({ outcome: "review", reason: "target_not_serving", records: [] });
+    const codes = (w.move.warnings as Array<{ code: string }>).map((x) => x.code);
+    expect(codes).toEqual(expect.arrayContaining(["temp_probe_failed", "dns_review_required"]));
+  });
+
+  it("a probe that answered lets the DNS repoint go ahead as before (the hold is for a failed probe only)", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    await go(w);
+    expect(w.provider.records[0].content).toBe("5.6.7.8");
+  });
+
   it("an app with no name (a worker) is not probed", async () => {
     const w = new FakeWorld({});
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.onHost("temp-probe")).toHaveLength(0);
+  });
+});
+
+describe("AppMoveRunnerService — a writer a project move stopped: its domain work waits for the project (evening review)", () => {
+  const setup = (over: ConstructorParameters<typeof FakeWorld>[0] = {}) => {
+    const w = new FakeWorld({ repointDns: true, status: "STOPPED", plan: { deferDomains: true }, ...over });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    return w;
+  };
+
+  it("a move marked as deferred finishes without the probe and without any DNS step", async () => {
+    const w = setup();
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("temp-probe")).toHaveLength(0);
+    expect(w.provider.applied).toHaveLength(0);
+    // what the move read before it started (the names as they were) is there; nothing was asked or written for them
+    const doms = ((w.move.domainsReport ?? { domains: [] }) as { domains: Array<{ probe?: unknown; dns?: unknown }> }).domains;
+    expect(doms.filter((x) => x.probe || x.dns)).toEqual([]);
+  });
+
+  it("finishing the deferred domain work asks the new server first (the app runs there by now), and only then writes DNS", async () => {
+    const w = setup();
+    const runner = w.build();
+    await runner.run(MOVE_ID);
+    let dnsAtProbe = -1;
+    w.handlers["temp-probe"] = [
+      () => {
+        dnsAtProbe = w.provider.applied.length;
+        return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\n" };
+      },
+    ];
+    await runner.finishDeferredDomains(MOVE_ID);
+    expect(w.onHost("temp-probe")).toHaveLength(1);
+    expect(dnsAtProbe).toBe(0);
+    expect(w.provider.records[0].content).toBe("5.6.7.8");
+    const dom = (w.move.domainsReport as { domains: Array<{ hostname: string; probe?: { ok: boolean } }> }).domains.find((x) => x.hostname === "blog.example.com")!;
+    expect(dom.probe).toMatchObject({ ok: true });
+  });
+
+  it("and when that probe fails, the names are held where they are", async () => {
+    const w = setup();
+    const runner = w.build();
+    await runner.run(MOVE_ID);
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 000 28\n" })];
+    await runner.finishDeferredDomains(MOVE_ID);
+    expect(w.provider.applied).toHaveLength(0);
+    expect(w.provider.records[0].content).toBe("1.2.3.4");
+  });
+});
+
+describe("AppMoveRunnerService — when the app stopped and when it served again are recorded on the move (evening review)", () => {
+  it("a running app: the source's stop and the target's serving are stored in the move's plan, in that order", async () => {
+    const w = new FakeWorld({});
+    await go(w);
+    const plan = w.move.plan as { sourceStoppedAt?: string; targetServedAt?: string };
+    expect(plan.sourceStoppedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(plan.targetServedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(Date.parse(plan.targetServedAt!)).toBeGreaterThanOrEqual(Date.parse(plan.sourceStoppedAt!));
+  });
+
+  it("an app that was not running stopped nothing and served nothing: neither time is stored", async () => {
+    const w = new FakeWorld({ status: "STOPPED" });
+    await go(w);
+    const plan = w.move.plan as { sourceStoppedAt?: string; targetServedAt?: string };
+    expect(plan.sourceStoppedAt).toBeUndefined();
+    expect(plan.targetServedAt).toBeUndefined();
   });
 });
 

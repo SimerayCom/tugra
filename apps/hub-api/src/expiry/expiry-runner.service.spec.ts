@@ -78,6 +78,34 @@ describe("ExpiryRunnerService", () => {
       expect(update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { expiryWarnedDays: null } });
     });
 
+    it("a notification that was not accepted does not use up the threshold: nothing is recorded, and the next run warns again", async () => {
+      const prisma = {
+        apiToken: { findMany: jest.fn().mockResolvedValue([{ id: "t1", name: "ci", userId: "u1", expiresAt: inDays(5), expiryWarnedDays: null }]), update: jest.fn().mockResolvedValue({}) },
+        membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "team1" }]) },
+      };
+      const fire = jest.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
+      const { svc } = make(prisma as unknown as PrismaService, fire);
+      await svc.checkTokens();
+      expect(prisma.apiToken.update).not.toHaveBeenCalled();
+      await svc.checkTokens();
+      expect(fire).toHaveBeenCalledTimes(2);
+      expect(prisma.apiToken.update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { expiryWarnedDays: 7 } });
+    });
+
+    it("with several teams, the threshold is recorded only when every team's notification was accepted", async () => {
+      const prisma = {
+        apiToken: { findMany: jest.fn().mockResolvedValue([{ id: "t1", name: "ci", userId: "u1", expiresAt: inDays(5), expiryWarnedDays: null }]), update: jest.fn().mockResolvedValue({}) },
+        membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "team1" }, { teamId: "team2" }]) },
+      };
+      const fire = jest.fn().mockImplementation(async (team: string) => {
+        if (team === "team2") throw new Error("queue down");
+      });
+      const { svc } = make(prisma as unknown as PrismaService, fire);
+      await svc.checkTokens();
+      expect(fire).toHaveBeenCalledTimes(2);
+      expect(prisma.apiToken.update).not.toHaveBeenCalled();
+    });
+
     it("ignores tokens far from expiry", async () => {
       const prisma = {
         apiToken: { findMany: jest.fn().mockResolvedValue([{ id: "t1", name: "ci", userId: "u1", expiresAt: inDays(30) }]), update: jest.fn() },
@@ -114,7 +142,7 @@ describe("ExpiryRunnerService", () => {
       await first.svc.checkSsl();
       expect(first.fire).toHaveBeenCalledTimes(1);
       expect(first.fire).toHaveBeenCalledWith("team1", "ssl_expiring", expect.objectContaining({ days: 10 }));
-      expect(first.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: 14 } });
+      expect(first.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: 14, sslWarnedValidTo: null } });
       const second = sslRun(9, 14);
       await second.svc.checkSsl();
       expect(second.fire).not.toHaveBeenCalled();
@@ -127,10 +155,45 @@ describe("ExpiryRunnerService", () => {
       const renewed = sslRun(80, 1);
       await renewed.svc.checkSsl();
       expect(renewed.fire).not.toHaveBeenCalled();
-      expect(renewed.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: null } });
+      expect(renewed.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: null, sslWarnedValidTo: null } });
       const unreadable = sslRun(null, 3);
       await unreadable.svc.checkSsl();
       expect(unreadable.update).not.toHaveBeenCalled();
+    });
+
+    it("a notification that was not accepted does not use up the certificate's threshold", async () => {
+      const prisma = {
+        application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", teamId: "team1", domain: "x.io", sslWarnedDays: null, sslWarnedValidTo: null }]), update: jest.fn().mockResolvedValue({}) },
+      };
+      const fire = jest.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
+      const { svc } = make(prisma as unknown as PrismaService, fire);
+      jest.spyOn(svc, "probeDomain").mockResolvedValue({ state: "expiring", daysRemaining: 5, validTo: "2026-12-15T00:00:00.000Z", issuer: null });
+      await svc.checkSsl();
+      expect(prisma.application.update).not.toHaveBeenCalled();
+      await svc.checkSsl();
+      expect(fire).toHaveBeenCalledTimes(2);
+      expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: 7, sslWarnedValidTo: "2026-12-15T00:00:00.000Z" } });
+    });
+
+    it("a replaced certificate does not inherit the old one's warnings: a new expiry date starts the thresholds again, the same one stays silent", async () => {
+      const run = (warned: number | null, warnedFor: string | null, validTo: string, days: number) => {
+        const prisma = {
+          application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", teamId: "team1", domain: "x.io", sslWarnedDays: warned, sslWarnedValidTo: warnedFor }]), update: jest.fn().mockResolvedValue({}) },
+        };
+        const { svc, fire } = make(prisma as unknown as PrismaService);
+        jest.spyOn(svc, "probeDomain").mockResolvedValue({ state: "expiring", daysRemaining: days, validTo, issuer: null });
+        return { svc, fire, update: prisma.application.update };
+      };
+      // the old certificate was warned down to 1 day; its replacement (another expiry date) is first seen with 10 days left
+      const replaced = run(1, "2026-12-10T00:00:00.000Z", "2026-12-20T00:00:00.000Z", 10);
+      await replaced.svc.checkSsl();
+      expect(replaced.fire).toHaveBeenCalledTimes(1);
+      expect(replaced.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: 14, sslWarnedValidTo: "2026-12-20T00:00:00.000Z" } });
+      // the same certificate, warned for 14 already: silent
+      const same = run(14, "2026-12-20T00:00:00.000Z", "2026-12-20T00:00:00.000Z", 9);
+      await same.svc.checkSsl();
+      expect(same.fire).not.toHaveBeenCalled();
+      expect(same.update).not.toHaveBeenCalled();
     });
 
     it("skips healthy certs and probe errors", async () => {

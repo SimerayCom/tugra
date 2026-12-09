@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
 import { isIP as netIsIP } from "node:net";
+import { MAX_REDIS_DB_INDEX } from "./db-link";
 // Cross-module dto import: reuse the label charset from the clusters domain so app placement rules and node
 // labels validate identically (dto files don't usually import each other — kept intentional + documented).
 import { LABEL_KEY_RE, LABEL_VALUE_RE } from "../clusters/dto";
@@ -162,7 +163,7 @@ export const LinkDatabaseSchema = z
     // When the chosen key already exists as a literal in the app env, remove it so the link isn't shadowed.
     adoptEnv: z.boolean().optional(),
     // Redis / KeyDB / Dragonfly only: the logical database the app uses (redis://host:port/<n>). Taken from the adopted variable when it names one.
-    dbIndex: z.number().int().min(0).max(1023).optional(),
+    dbIndex: z.number().int().min(0).max(MAX_REDIS_DB_INDEX).optional(),
   })
   .strict();
 export type LinkDatabaseInput = z.infer<typeof LinkDatabaseSchema>;

@@ -3,7 +3,8 @@ import { BadRequestException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
 import { AppDatabaseLinksService } from "./app-database-links.service";
 import { connectionInfo } from "../databases/database-script";
-import { redisDbIndexOf, withRedisDbIndex } from "./db-link";
+import { redisDbIndexOf, redisDbIndexUnkeepable, withRedisDbIndex } from "./db-link";
+import { LinkDatabaseSchema } from "./dto";
 import { RedisRealLab, haveRedisServer } from "../backups/testing/redis-real-lab";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { TeamAccessService } from "../common/team-access.service";
@@ -40,13 +41,34 @@ describe("the logical database of a Redis connection string", () => {
     expect(redisDbIndexOf("rediss://:pw@h:6379?db=7")).toBe(7);
     expect(redisDbIndexOf("redis://:pw@h:6379")).toBeNull();
     expect(redisDbIndexOf("redis://:pw@h:6379/0")).toBeNull();
-    expect(redisDbIndexOf("redis://:pw@h:6379/99999")).toBeNull();
+    expect(redisDbIndexOf("redis://:pw@h:6379/99999")).toBe(99999); // any non-negative number: the server's `databases` setting may be raised far past 16
     expect(redisDbIndexOf("postgres://u:p@h:5432/3")).toBeNull();
     expect(withRedisDbIndex("REDIS", "redis://:pw@tugra_db_x:6379", 3)).toBe("redis://:pw@tugra_db_x:6379/3");
     expect(withRedisDbIndex("KEYDB", "redis://:pw@tugra_db_x:6379", 15)).toBe("redis://:pw@tugra_db_x:6379/15");
     expect(withRedisDbIndex("REDIS", "redis://:pw@tugra_db_x:6379", null)).toBe("redis://:pw@tugra_db_x:6379");
     expect(withRedisDbIndex("REDIS", "redis://:pw@tugra_db_x:6379", 0)).toBe("redis://:pw@tugra_db_x:6379");
     expect(withRedisDbIndex("POSTGRES", "postgresql://u:p@h:5432/app", 3)).toBe("postgresql://u:p@h:5432/app");
+  });
+});
+
+describe("a logical database above the default 16 (a server started with `databases 2048`)", () => {
+  it("is read from the path and from db=, written back, and accepted by the link's own input schema", () => {
+    expect(redisDbIndexOf("redis://:pw@h:6379/1024")).toBe(1024);
+    expect(redisDbIndexOf("redis://:pw@h:6379/2047?timeout=5")).toBe(2047);
+    expect(redisDbIndexOf("rediss://:pw@h:6379?db=1500")).toBe(1500);
+    expect(withRedisDbIndex("REDIS", "redis://:pw@tugra_db_x:6379", 1024)).toBe("redis://:pw@tugra_db_x:6379/1024");
+    expect(LinkDatabaseSchema.safeParse({ databaseId: "d", dbIndex: 2047 }).success).toBe(true);
+    expect(LinkDatabaseSchema.safeParse({ databaseId: "d", dbIndex: -1 }).success).toBe(false);
+  });
+  it("a value that names a database number the link cannot keep is said so (a path that is not a number, a number past what a column holds)", () => {
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/1024")).toBe(false);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/0")).toBe(false);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379")).toBe(false);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/")).toBe(false);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/cache")).toBe(true);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/99999999999")).toBe(true);
+    expect(redisDbIndexUnkeepable("rediss://:pw@h:6379?db=abc")).toBe(true);
+    expect(redisDbIndexOf("redis://:pw@h:6379/99999999999")).toBeNull();
   });
 });
 
@@ -89,6 +111,30 @@ describe("a Redis link keeps its logical database", () => {
     const explicit = deps({ REDIS_URL: "redis://:old@oldhost:6379/3" });
     await explicit.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true, dbIndex: 5 });
     expect(explicit.linkCreate.mock.calls[0][0].data.dbIndex).toBe(5);
+  });
+
+  it("taking over a variable that says /1024 keeps 1024 (the old limit dropped it silently and deleted the variable)", async () => {
+    const d = deps({ REDIS_URL: "redis://:old@oldhost:6379/1024" });
+    await d.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true });
+    expect(d.linkCreate.mock.calls[0][0].data.dbIndex).toBe(1024);
+  });
+
+  it("a variable whose database number cannot be kept is never deleted: the link is made beside it and nothing is adopted", async () => {
+    const txUpdate = jest.fn().mockResolvedValue({});
+    const d = deps({ REDIS_URL: "redis://:old@oldhost:6379/cache", OTHER: "1" });
+    // the same harness, with the app update observed
+    const prismaTx = (d.svc as unknown as { prisma: { $transaction: jest.Mock } }).prisma.$transaction;
+    prismaTx.mockImplementation(async (fn: (t: unknown) => Promise<unknown>) => fn({ application: { update: txUpdate }, appDatabaseLink: { create: d.linkCreate } }));
+    await d.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true });
+    expect(txUpdate.mock.calls.filter((c) => "envEnc" in (c[0] as { data: object }).data)).toEqual([]); // the variables were not rewritten
+    expect(d.linkCreate.mock.calls[0][0].data).not.toHaveProperty("dbIndex");
+    // an explicit number says what to keep: then the variable is taken over as before
+    const explicit = deps({ REDIS_URL: "redis://:old@oldhost:6379/cache" });
+    const ptx = (explicit.svc as unknown as { prisma: { $transaction: jest.Mock } }).prisma.$transaction;
+    const upd2 = jest.fn().mockResolvedValue({});
+    ptx.mockImplementation(async (fn: (t: unknown) => Promise<unknown>) => fn({ application: { update: upd2 }, appDatabaseLink: { create: explicit.linkCreate } }));
+    await explicit.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true, dbIndex: 4 });
+    expect(upd2.mock.calls.some((c) => "envEnc" in (c[0] as { data: object }).data)).toBe(true);
   });
 
   it("a database number on a link to another engine is refused", async () => {

@@ -746,6 +746,8 @@ export class ProjectMoveRunnerService {
         st.env = await this.envPrintOf(it.refId); // names and a count only, taken before the first link is removed
         st.hadDbNetwork = app.dbNetwork;
         st.wasRunning = app.status === "RUNNING" || plan.frozen.includes(it.refId);
+        // a writer the project froze is stopped when its own move starts, so that move would find nothing running to probe: its domain work waits for the redeploy below
+        if (plan.frozen.includes(it.refId)) st.deferDomains = true;
         st.stage = "unlinking";
         await save();
       }
@@ -767,7 +769,7 @@ export class ProjectMoveRunnerService {
         await carryImages(localImageRefsIn(appRow?.image, appRow?.composeFile));
         const name = appRow?.name ?? it.name;
         const started = await this.appMoves
-          .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: { ...plan.acks, ...(st.hadDbNetwork ? { dbNetworkCarried: true } : {}) } as typeof plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name }, { parentId: row.id }) // the project move owns the archive this leaves: marked IN the insert
+          .start(row.actorId, it.refId, { targetServerId: row.targetServerId, acknowledge: { ...plan.acks, ...(st.hadDbNetwork ? { dbNetworkCarried: true } : {}) } as typeof plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: name }, { parentId: row.id, ...(st.deferDomains ? { deferDomains: true } : {}) }) // the project move owns the archive this leaves: marked IN the insert
           .catch((e: unknown) => {
             throw this.wrap(e, "app_move_failed");
           });
@@ -780,6 +782,14 @@ export class ProjectMoveRunnerService {
         if (phase !== "COMPLETED") throw new StepError(phase === "ROLLED_BACK" ? "app_move_rolled_back" : "app_move_failed");
         const child = await this.prisma.appMove.findUnique({ where: { id: st.moveId }, select: { plan: true } });
         it.tempAddress = tempAddressOf(child?.plan) ?? plan.targetIp;
+        // an app that ran and was NOT frozen by the project was stopped and started again by its own move: when, as that move recorded it
+        if (!plan.frozen.includes(it.refId) && st.wasRunning) {
+          const times = child?.plan as { sourceStoppedAt?: unknown; targetServedAt?: unknown } | null;
+          if (typeof times?.sourceStoppedAt === "string") {
+            markStopped(plan, it.refId, new Date(times.sourceStoppedAt));
+            if (typeof times.targetServedAt === "string") markServed(plan, it.refId, new Date(times.targetServedAt));
+          }
+        }
         st.stage = "moved";
         await save();
       }
@@ -801,6 +811,8 @@ export class ProjectMoveRunnerService {
             throw this.wrap(e, "app_move_failed");
           });
         }
+        // the writer runs on the target again: now its own move asks the new server for its name and only then touches DNS
+        if (st.deferDomains && st.moveId) await this.appMoveRunner?.finishDeferredDomains(st.moveId);
         st.stage = "redeployed";
         // a writer this move stopped serves again here (an app that never stopped has no entry to close)
         if (plan.downtime?.apps[it.refId] && (await this.prisma.application.findUnique({ where: { id: it.refId }, select: { status: true } }))?.status === "RUNNING") markServed(plan, it.refId, this.now());

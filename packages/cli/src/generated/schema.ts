@@ -23294,6 +23294,7 @@ export interface operations {
                     databaseId: string;
                     envVar?: string;
                     adoptEnv?: boolean;
+                    dbIndex?: number;
                 };
             };
         };
@@ -43763,6 +43764,7 @@ export interface operations {
                     /** @default 7 */
                     archiveRetainDays?: number;
                     confirmName: string;
+                    shortOutage?: boolean;
                 };
             };
         };

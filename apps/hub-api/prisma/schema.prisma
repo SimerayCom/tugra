@@ -1562,6 +1562,7 @@ model Application {
   environment                  Environment          @relation(fields: [environmentId], references: [id], onDelete: NoAction)
   environmentId                String
   sslWarnedDays                Int? // the nearest certificate-expiry threshold (days) already warned about; null = none
+  sslWarnedValidTo             String? // the expiry date (ISO) of the certificate that warning was for: another one starts the thresholds again
   serverId                     String
   buildServerId                String? // optional separate build server (build+push there, pull+run on serverId)
   // Swarm service deploy: when clusterId is set the app deploys as a `docker service --replicas N`
