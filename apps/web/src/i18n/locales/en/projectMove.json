@@ -86,7 +86,10 @@
     "db_accounts_unreadable": "The accounts or users of a database cannot be read (the administrator login of its container does not work), so they could not be carried. Fix the login first.",
     "db_cannot_fence": "A database cannot be locked against writes while it is copied (Redis needs version 6.2 or later), so its data could not be moved safely.",
     "db_replica_set_members": "A MongoDB replica set with several members (or one whose members could not be counted) cannot be locked against writes on all of them, so its data could not be moved safely. Reduce it to one member first.",
-    "db_privileged_writers": "A MySQL or MariaDB account other than root holds the SUPER privilege and can write through a read-only lock, so the database could not be locked against writes while it is copied. Remove the privilege from that account first."
+    "db_privileged_writers": "A MySQL or MariaDB account other than root holds the SUPER privilege and can write through a read-only lock, so the database could not be locked against writes while it is copied. Remove the privilege from that account first.",
+    "db_redis_replication": "This Redis is a replica, or has replicas. The copy is one standalone server and nothing tells the replicas or a Sentinel about it, so replication setups are not supported. Break the replication first.",
+    "db_redis_sentinel": "This server runs as a Redis Sentinel. Sentinel setups are not supported.",
+    "db_redis_module_unavailable": "It has loaded modules ({codes}) that the image of the copy does not have, so its data would not load. Run an image that ships them on the new server first."
   },
   "warning": {
     "app_redeploy_after_relink": "{ref} is redeployed after it is linked to its new database.",
@@ -108,7 +111,11 @@
     "db_source_secondary": "{ref} is a replica-set member that is not the primary: its data may lag the primary.",
     "db_extra_schemas": "{ref}: the server holds other databases besides the one this record names. Only the named one moves.",
     "db_probe_unavailable": "{ref}: the running database could not be asked about its version, replica set and accounts. The move can go on; its copy is checked after the restore.",
-    "db_definer_remapped": "{ref}: objects of an account that does not exist now belong to the database's application login."
+    "db_definer_remapped": "{ref}: objects of an account that does not exist now belong to the database's application login.",
+    "db_redis_modules_unverified": "{ref}: the modules it has loaded could not be checked against the image of the copy. A missing one would stop the move at the restore, before anything is switched.",
+    "db_redis_maxmemory_exceeds_target": "{ref}: its memory limit is larger than the memory of the new server, so it could use more than the server has.",
+    "db_redis_memory_not_carried": "{ref}: its memory limit or eviction policy is set at runtime or by its start command, not in its config file, so the copy starts without it. Put it in the database's config file first.",
+    "db_published_port_writers": "{name}: it publishes port {port} and {clients} client connection(s) were open when this was checked. Anything outside this project that writes to it keeps writing to the OLD server after the move, unless you point it at the new one."
   },
   "failureDetail": "{app}: {detail}",
   "failure": {
@@ -169,6 +176,7 @@
     "consistencyExact": "{objects} compared, {rows} rows counted one by one",
     "consistencyMixed": "{objects} compared: {exact} counted one by one ({rows} rows), {estimated} large ones by estimate (estimated)",
     "consistencyEstimated": "{objects} compared by estimate (estimated)",
+    "keyspaces": "Databases: {list}.",
     "definersRewritten": "{count} objects were defined by an account the new server does not have: they now belong to its administrator.",
     "usersCarried": "{count} accounts",
     "dnsBackTitle": "These names still point at the new server",

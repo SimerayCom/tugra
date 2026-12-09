@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ApiError } from "./api";
-import { ackBody, blockersOf, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, soleServerName, targetServers } from "./project-server-move";
+import { ackBody, blockersOf, splitAckBlockers, moveCanCancel, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, soleServerName, targetServers } from "./project-server-move";
 
 describe("phases", () => {
   it("a move is active until it ends; cancel only before an app is cut over", () => {
@@ -94,5 +94,15 @@ describe("splitAckBlockers / ackBody", () => {
   it("sends only what is ticked", () => {
     expect(ackBody({})).toEqual({});
     expect(ackBody({ domainChanges: true, hostMounts: false, dropGpus: true })).toEqual({ domainChanges: true, dropGpus: true });
+  });
+});
+
+describe("warningVars", () => {
+  it("fills a stored warning's text: the database, and for a published Redis port its port and open connections", () => {
+    expect(warningVars("db_port_kept", "cache")).toEqual({ ref: "cache" });
+    expect(warningVars("db_port_kept")).toEqual({ ref: "" });
+    expect(warningVars("db_published_port_writers", "cache|6482|3")).toEqual({ ref: "cache", name: "cache", port: "6482", clients: "3" });
+    expect(parseWarning("db_published_port_writers:cache|6482|?")).toEqual({ code: "db_published_port_writers", ref: "cache|6482|?" });
+    expect(warningVars("db_published_port_writers", "cache|6482|?").clients).toBe("?");
   });
 });

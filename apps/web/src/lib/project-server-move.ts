@@ -34,6 +34,15 @@ export function parseWarning(s: string): { code: string; ref?: string } {
   return i < 0 ? { code: s } : { code: s.slice(0, i), ref: s.slice(i + 1) };
 }
 
+/** The words a stored warning's text is filled with: the database, and for `db_published_port_writers` (`name|port|clients`) its port and open connections. */
+export function warningVars(code: string, ref?: string): Record<string, string> {
+  if (code === "db_published_port_writers") {
+    const [name, port, clients] = (ref ?? "").split("|");
+    return { ref: name ?? "", name: name ?? "", port: port ?? "", clients: clients ?? "?" };
+  }
+  return { ref: ref ?? "" };
+}
+
 /** Servers a project can move to: the team's online servers except the one it already sits on. */
 export function targetServers<T extends { name: string; teamId: string; status: string }>(servers: readonly T[], teamId: string, excludeNames: readonly string[]): T[] {
   return servers.filter((s) => s.teamId === teamId && s.status === "ONLINE" && !excludeNames.includes(s.name));
