@@ -357,6 +357,8 @@ export class DbMoveService {
       // Without that proof both stay as they are and the rollback stops (the owner decides).
       if (!force) await this.sourceStillFenced(ctx, st);
       await this.setFence("target", ctx, st, save, true);
+      // a fence recorded as on (a replay) is proven again: the copy must take no write after its backup
+      await this.holdsFence("target", ctx, st);
       let backupId = hooks.backupId;
       if (!backupId) {
         const b = await this.backups.backupNow(ctx.actor, ctx.copyId);
@@ -364,6 +366,8 @@ export class DbMoveService {
         backupId = b.id;
         await hooks.backedUp?.(backupId);
       }
+      // and the source's fence is proven once more right before its data is replaced (the backup took its time)
+      if (!force) await this.sourceStillFenced(ctx, st);
       if (!hooks.restore) await this.backups.restoreTo(ctx.actor, ctx.copyId, backupId, ctx.srcId);
       else restoreWith = { run: hooks.restore, backupId };
     } catch (e) {

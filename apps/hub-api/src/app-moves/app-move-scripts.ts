@@ -551,8 +551,10 @@ export interface ApplyInput {
  * (no --no-same-owner): this is a trusted Tugra->Tugra transfer and a postgres volume must keep uid 999. After the
  * extract the entry count must equal the packed one (68). Prints `TUGRA_VX_APPLY_OK entries=<e>`.
  */
-/** The label every helper container of a held apply of this move carries (see WipeExtractInput.helperLabel). */
+/** The labels every helper container of a held apply carries (see WipeExtractInput.helperLabel): the move's (for its cleanup) and the apply's own. */
 const moveHelperLabel = (moveId: string): string => `tugra.vx-move=${assertMoveId(moveId)}`;
+const applyHelperLabel = (restoreId: string): string => `tugra.vx-op=${assertRestoreId(restoreId)}`;
+const helperLabelArgs = (moveId: string, restoreId: string): string => `--label ${moveHelperLabel(moveId)} --label ${applyHelperLabel(restoreId)}`;
 
 /**
  * Shell lines that make sure no helper container of this move is still alive: the deadline of an earlier apply kills its shell and docker CLI,
@@ -560,8 +562,8 @@ const moveHelperLabel = (moveId: string): string => `tugra.vx-move=${assertMoveI
  * whatever runs next. Each one found is removed and the removal CONFIRMED by listing again; a daemon that cannot list, or a helper that does
  * not go, runs `onBusy` (fail closed).
  */
-function reapMoveHelpers(moveId: string, onBusy: string): string[] {
-  const f = shq(`label=${moveHelperLabel(moveId)}`);
+function reapMoveHelpers(label: string, onBusy: string): string[] {
+  const f = shq(`label=${label}`);
   return [
     `__reap() { for __r in 1 2 3 4 5 6 7 8 9 10; do __ids=$(docker ps -aq --filter ${f}) || return 1; [ -z "$__ids" ] && return 0; docker rm -f $__ids >/dev/null 2>&1; sleep 1; done; return 1; }`,
     `__reap || { ${onBusy}; }`,
@@ -594,10 +596,11 @@ export function buildMoveApplyScript(i: ApplyInput): string {
           'flock -n 9 || { echo "an earlier apply of this operation is still running" >&2; exit 73; }',
           // the lock proves no SHELL of this operation runs; a helper container an earlier, killed shell left behind is the daemon's, so it is
           // stopped (and confirmed gone) before the replay looks at, snapshots or wipes anything
-          ...reapMoveHelpers(i.moveId, 'echo "a helper of an earlier apply of this move is still running and could not be stopped" >&2; exit 73'),
+          // (its OWN helpers only: an apply of another volume of the same move is never touched)
+          ...reapMoveHelpers(applyHelperLabel(rid), 'echo "a helper of an earlier apply of this operation is still running and could not be stopped" >&2; exit 73'),
           `trap 'rm -f "$TMP" "$TMP.list" "$M"; [ -z "$S" ] || rm -rf "$S"' EXIT`,
           `if [ -e ${shq(marker)} ]; then`,
-          `  E=$(docker run --label ${moveHelperLabel(i.moveId)} --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')`,
+          `  E=$(docker run ${helperLabelArgs(i.moveId, rid)} --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')`,
           `  [ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`,
           `  echo TUGRA_VX_ALREADY_APPLIED; echo "TUGRA_VX_SNAPSHOT_HELD tugra_restore_rb_${rid}"; echo "TUGRA_VX_APPLY_OK entries=$E"; rm -rf ${dir}; exit 0`,
           `fi`,
@@ -619,15 +622,15 @@ export function buildMoveApplyScript(i: ApplyInput): string {
           `vx_stream() { while read -r n _ _; do cat "$S/p.$n"; done < "$M" | gunzip; }`,
         ]
       : [`vx_stream() { cat ${dir}/p.* | gunzip; }`]),
-    ...safeWipeExtract(i.dockerVolume, i.restoreId, "", { kind: "stream", fn: "vx_stream", ...(i.hold ? { hold: true, helperLabel: moveHelperLabel(i.moveId) } : {}) }),
+    ...safeWipeExtract(i.dockerVolume, i.restoreId, "", { kind: "stream", fn: "vx_stream", ...(i.hold ? { hold: true, helperLabel: [moveHelperLabel(i.moveId), applyHelperLabel(i.restoreId)] } : {}) }),
     // a count that cannot be taken is NOT "a different count": with a held snapshot it is an unknown outcome (70), and the snapshot stays
-    `E=$(docker run ${i.hold ? `--label ${moveHelperLabel(i.moveId)} ` : ""}--rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')${i.hold ? ` || { echo "TUGRA_RESTORE_RECOVERY_REQUIRED rollback=tugra_restore_rb_${i.restoreId}" >&2; exit 70; }` : ""}`,
+    `E=$(docker run ${i.hold ? `${helperLabelArgs(i.moveId, i.restoreId)} ` : ""}--rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')${i.hold ? ` || { echo "TUGRA_RESTORE_RECOVERY_REQUIRED rollback=tugra_restore_rb_${i.restoreId}" >&2; exit 70; }` : ""}`,
     ...(i.hold
       ? [
           // verified BEFORE the held snapshot goes: a wrong count puts the original back (68), and only a failed put-back is 70
           `if [ "$E" != "${i.expectedEntries}" ]; then`,
           `  echo "entry count mismatch" >&2`,
-          `  if docker run --label ${moveHelperLabel(i.moveId)} --rm -v ${shq(`tugra_restore_rb_${i.restoreId}`)}:/src:ro -v ${vol}:/data ${IMG} sh -c 'cd /data && find . -mindepth 1 -delete && cp -a /src/${SNAPSHOT_DATA_DIR}/. /data/'; then docker volume rm ${shq(`tugra_restore_rb_${i.restoreId}`)} >/dev/null 2>&1 || true; exit 68; fi`,
+          `  if docker run ${helperLabelArgs(i.moveId, i.restoreId)} --rm -v ${shq(`tugra_restore_rb_${i.restoreId}`)}:/src:ro -v ${vol}:/data ${IMG} sh -c 'cd /data && find . -mindepth 1 -delete && cp -a /src/${SNAPSHOT_DATA_DIR}/. /data/'; then docker volume rm ${shq(`tugra_restore_rb_${i.restoreId}`)} >/dev/null 2>&1 || true; exit 68; fi`,
           `  echo "TUGRA_RESTORE_RECOVERY_REQUIRED rollback=tugra_restore_rb_${i.restoreId}" >&2; exit 70`,
           `fi`,
           `: > ${shq(marker)}`, // the apply took effect and was verified: a replay recognises it
@@ -679,7 +682,7 @@ export function buildMoveCleanupScript(moveId: string, input: CleanupInput = {})
       `if command -v flock >/dev/null 2>&1; then for LF in ${dir}/${APPLY_LOCK_PREFIX}*.lock; do [ -e "$LF" ] || continue; ( exec 8>"$LF"; flock -n 8 ) || BUSY=1; done; fi`,
       `if [ -n "$BUSY" ]; then ${names.map((n) => `echo "TUGRA_VX_VOL ${n} kept";`).join(" ")} echo TUGRA_VX_CLEANUP_DONE; exit 0; fi`,
       // no apply shell runs; a helper one left behind (killed at its deadline) may still write into these volumes: stopped and confirmed gone first
-      ...reapMoveHelpers(moveId, `${names.map((n) => `echo "TUGRA_VX_VOL ${n} kept";`).join(" ")} echo TUGRA_VX_CLEANUP_DONE; exit 0`),
+      ...reapMoveHelpers(moveHelperLabel(moveId), `${names.map((n) => `echo "TUGRA_VX_VOL ${n} kept";`).join(" ")} echo TUGRA_VX_CLEANUP_DONE; exit 0`),
     );
   }
   lines.push(`rm -rf ${dir}`);

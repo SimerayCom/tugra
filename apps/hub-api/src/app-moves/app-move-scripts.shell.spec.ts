@@ -474,9 +474,9 @@ describe("move scripts executed in a simulated two-host lab", () => {
     });
 
     /** A helper container an earlier apply started, still known to the daemon after that apply's shell was killed at its deadline. */
-    function leftoverHelper(l: ReturnType<typeof lab>, id = "oldhelper1") {
+    function leftoverHelper(l: ReturnType<typeof lab>, id = "oldhelper1", restoreId = `${MOVE_ID}_0`) {
       mkdirSync(join(l.dst.vols, ".ctr"), { recursive: true });
-      writeFileSync(join(l.dst.vols, ".ctr", id), `tugra.vx-move=${MOVE_ID}\n`);
+      writeFileSync(join(l.dst.vols, ".ctr", id), `tugra.vx-move=${MOVE_ID}\ntugra.vx-op=${restoreId}\n`);
       return join(l.dst.vols, ".ctr", id);
     }
     const runLog = (l: ReturnType<typeof lab>) => (existsSync(join(l.dst.vols, ".runs")) ? readFileSync(join(l.dst.vols, ".runs"), "utf8").trim().split("\n") : []);
@@ -491,8 +491,19 @@ describe("move scripts executed in a simulated two-host lab", () => {
       const firstRun = log.findIndex((x) => x.startsWith("run "));
       expect(log.indexOf("rm oldhelper1")).toBeGreaterThan(-1);
       expect(log.indexOf("rm oldhelper1")).toBeLessThan(firstRun);
-      for (const line of log.filter((x) => x.startsWith("run "))) expect(line).toContain(`tugra.vx-move=${MOVE_ID}`);
+      for (const line of log.filter((x) => x.startsWith("run "))) {
+        expect(line).toContain(`tugra.vx-move=${MOVE_ID}`);
+        expect(line).toContain(`tugra.vx-op=${MOVE_ID}_0`);
+      }
       expect(existsSync(join(dstVol, "precious.txt"))).toBe(false); // applied
+    });
+
+    it("an apply reaps only its OWN helpers: a live helper of another volume's apply of the same move is left alone", () => {
+      const { l, apply } = held();
+      const other = leftoverHelper(l, "otherapply", `${MOVE_ID}_1`);
+      expect(apply().code).toBe(0);
+      expect(existsSync(other)).toBe(true);
+      expect(runLog(l)).not.toContain("rm otherapply");
     });
 
     it("a helper that cannot be stopped (or a daemon that cannot list them) makes the replay refuse as busy (73) with the volume and snapshot untouched", () => {
