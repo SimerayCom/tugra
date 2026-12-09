@@ -42,15 +42,12 @@ export function buildTempProbeScript(i: TempProbeInput): string {
     'echo "TUGRA_TEMP_PROBE ${c:-000} $rc"',
     // The proxy answers "404 page not found" for a name it has no router for: that is not the app. On a 404 the body is read (a second request,
     // 64 bytes) and the proxy's own words are flagged; an app's own 404 (an API without a root page) is not.
-    `if [ "$c" = 404 ]; then b=$(curl -sS --max-time ${maxTime} ${i.https ? "-k " : ""}--resolve ${shq(resolved)} ${shq(url)} 2>/dev/null | head -c 64); [ "$b" = "404 page not found" ] && echo TUGRA_TEMP_PROXY_404; fi`,
   ].join("\n");
 }
 
 export interface TempProbeAnswer {
   status: number | null;
   curlExit: number;
-  /** The answer was the proxy's own 404 for a name with no app behind it. */
-  proxyNotFound?: true;
 }
 
 /** Exactly one marker line, else null (a probe that cannot be read is a failed probe). */
@@ -59,10 +56,10 @@ export function parseTempProbe(output: string): TempProbeAnswer | null {
   if (lines.length !== 1) return null;
   const m = /^TUGRA_TEMP_PROBE (\d{3}) (\d{1,3})$/.exec(lines[0]);
   if (!m) return null;
-  const proxy = (output ?? "").split("\n").filter((l) => l.replace(/\r$/, "") === "TUGRA_TEMP_PROXY_404").length;
-  if (proxy > 1) return null;
-  return { status: m[1] === "000" ? null : Number(m[1]), curlExit: Number(m[2]), ...(proxy === 1 ? { proxyNotFound: true as const } : {}) };
+  return { status: m[1] === "000" ? null : Number(m[1]), curlExit: Number(m[2]) };
 }
 
-/** The app answered through the address: any HTTP answer below 500 that is not the proxy's own "404 page not found" (an app that serves a 404 of its own or asks for a login is up; a server error, silence, or the proxy answering for a name with no app behind it is not). */
-export const tempProbeOk = (a: TempProbeAnswer | null): boolean => !!a && a.curlExit === 0 && a.status !== null && a.status < 500 && a.proxyNotFound !== true;
+/** The app answered through the address: any HTTP answer below 500 (an app that serves a 404 of its own or asks for a login is up; a server error or silence is not). */
+// Any HTTP answer under 500 is the app serving: the probe runs only after the app's deploy succeeded and it runs on the target, and a 404 body says
+// nothing about who sent it (Go's own net/http answers an unknown path with the same "404 page not found" as the proxy).
+export const tempProbeOk = (a: TempProbeAnswer | null): boolean => !!a && a.curlExit === 0 && a.status !== null && a.status < 500;

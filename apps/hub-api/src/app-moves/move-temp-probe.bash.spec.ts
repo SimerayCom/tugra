@@ -70,19 +70,13 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
     }
   });
 
-  it("the proxy's own answer for a host it has no router for (404 \"page not found\") is not the app: it is flagged, and never counts as serving", async () => {
-    answer = { status: 404, body: "404 page not found\n" };
-    const r = await probe();
-    expect(r.parsed).toEqual({ status: 404, curlExit: 0, proxyNotFound: true });
-    expect(tempProbeOk(r.parsed)).toBe(false);
-  });
-
   it("an app that answers 404 itself (an API without a root page) still counts as serving", async () => {
     answer = { status: 404, body: '{"error":"no such route"}' };
     const r = await probe();
     expect(r.parsed).toEqual({ status: 404, curlExit: 0 });
     expect(tempProbeOk(r.parsed)).toBe(true);
-    answer = { status: 200, body: "404 page not found" }; // the words are only the proxy's when the status is 404
+    // a Go service with no root page answers exactly like the proxy does: it is serving (the probe only runs once its deploy succeeded)
+    answer = { status: 404, body: "404 page not found\n" };
     expect(tempProbeOk((await probe()).parsed)).toBe(true);
   });
 
