@@ -628,7 +628,7 @@ describe("ProjectMovesService: what a project move takes along (environments, pr
     const t = make({ preflight: (id) => (id === "a1" ? ["previews_exist"] : []) });
     const p = await t.svc.preview("u1", PREVIEW);
     expect((t.prisma.application.findMany as jest.Mock).mock.calls[0][0].where.isPreview).toBe(false);
-    expect(p.blockers).toContainEqual({ code: "app_preflight_failed", ref: "web", codes: ["previews_exist"] });
+    expect(p.blockers).toContainEqual({ code: "app_preflight_failed", ref: "web", codes: ["previews_exist"], items: [{ code: "previews_exist" }] });
     await expect(t.svc.start("u1", START)).rejects.toBeInstanceOf(ConflictException);
     expect(t.created).toEqual([]);
   });
@@ -636,7 +636,7 @@ describe("ProjectMovesService: what a project move takes along (environments, pr
   it("an app scaled over a swarm cluster (several replicas) is refused by name, never moved as one replica", async () => {
     const t = make({ preflight: (id) => (id === "a2" ? ["cluster_app"] : []) });
     const p = await t.svc.preview("u1", PREVIEW);
-    expect(p.blockers).toContainEqual({ code: "app_preflight_failed", ref: "worker", codes: ["cluster_app"] });
+    expect(p.blockers).toContainEqual({ code: "app_preflight_failed", ref: "worker", codes: ["cluster_app"], items: [{ code: "cluster_app" }] });
     await expect(t.svc.start("u1", START)).rejects.toBeInstanceOf(ConflictException);
     expect(t.runner.run).not.toHaveBeenCalled();
   });
