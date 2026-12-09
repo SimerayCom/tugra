@@ -834,6 +834,27 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     expect((w.move.warnings as Array<{ code: string }>).map((x) => x.code)).not.toContain("source_container_kept");
   });
 
+  it("a probe whose result cannot be stored counts as failed for the rest of the run: no DNS written, the old container kept", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    // the database refuses exactly the write that would keep the probe's result
+    const update = (w.prisma as { appMove: { update: (a: { data: Record<string, unknown> }) => Promise<unknown> } }).appMove.update.bind((w.prisma as { appMove: object }).appMove);
+    (w.prisma as { appMove: { update: unknown } }).appMove.update = async (a: { data: { domainsReport?: { domains?: Array<{ probe?: unknown }> } } }) => {
+      if (a.data.domainsReport?.domains?.some((x) => x.probe)) throw new Error("db write failed");
+      return update(a as never);
+    };
+    await go(w);
+    expect(w.provider.applied).toHaveLength(0);
+    expect(w.provider.records[0].content).toBe("1.2.3.4");
+    expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
+    expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
+  });
+
   it("a probe that answered lets the DNS repoint go ahead as before (the hold is for a failed probe only)", async () => {
     const w = new FakeWorld({ repointDns: true });
     w.app.domain = "blog.example.com";
@@ -911,6 +932,20 @@ describe("AppMoveRunnerService — a writer a project move stopped: its domain w
     expect((bad.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
     expect(bad.move.archiveUntil).toBeInstanceOf(Date); // the move had finished already: the archive clock starts now for the kept container
     expect(bad.move.sourcePurgedAt ?? null).toBeNull();
+  });
+
+  it("a writer that never started (the project says so) is recorded as a failed probe without asking the proxy: DNS held, container kept", async () => {
+    const w = setup();
+    const runner = w.build();
+    await runner.run(MOVE_ID);
+    await runner.finishDeferredDomains(MOVE_ID, { notServing: true });
+    expect(w.onHost("temp-probe")).toHaveLength(0); // an answer from the proxy for a name with no app behind it would prove nothing
+    expect(w.provider.applied).toHaveLength(0);
+    expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
+    const dom = (w.move.domainsReport as { domains: Array<{ hostname: string; probe?: { ok: boolean; status: number | null }; dns?: { outcome: string; reason?: string } }> }).domains.find((x) => x.hostname === "blog.example.com")!;
+    expect(dom.probe).toMatchObject({ ok: false, status: null });
+    expect(dom.dns).toMatchObject({ outcome: "review", reason: "target_not_serving" });
+    expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
   });
 
   it("and when that probe fails, the names are held where they are", async () => {

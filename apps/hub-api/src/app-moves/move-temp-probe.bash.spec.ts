@@ -24,13 +24,13 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
   let server: Server;
   let port: number;
   let hosts: string[];
-  let answer: { status: number; delayMs?: number } = { status: 200 };
+  let answer: { status: number; delayMs?: number; body?: string } = { status: 200 };
   beforeAll(async () => {
     server = createServer((req, res) => {
       hosts.push(String(req.headers.host));
       setTimeout(() => {
         res.statusCode = answer.status;
-        res.end("hello");
+        res.end(answer.body ?? "hello");
       }, answer.delayMs ?? 0);
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -68,6 +68,22 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
       expect(r.parsed).toEqual({ status, curlExit: 0 });
       expect(tempProbeOk(r.parsed)).toBe(ok);
     }
+  });
+
+  it("the proxy's own answer for a host it has no router for (404 \"page not found\") is not the app: it is flagged, and never counts as serving", async () => {
+    answer = { status: 404, body: "404 page not found\n" };
+    const r = await probe();
+    expect(r.parsed).toEqual({ status: 404, curlExit: 0, proxyNotFound: true });
+    expect(tempProbeOk(r.parsed)).toBe(false);
+  });
+
+  it("an app that answers 404 itself (an API without a root page) still counts as serving", async () => {
+    answer = { status: 404, body: '{"error":"no such route"}' };
+    const r = await probe();
+    expect(r.parsed).toEqual({ status: 404, curlExit: 0 });
+    expect(tempProbeOk(r.parsed)).toBe(true);
+    answer = { status: 200, body: "404 page not found" }; // the words are only the proxy's when the status is 404
+    expect(tempProbeOk((await probe()).parsed)).toBe(true);
   });
 
   it("nothing listening: no status, curl's own exit code (connection refused), never ok", async () => {

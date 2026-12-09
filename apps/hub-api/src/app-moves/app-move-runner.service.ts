@@ -51,7 +51,7 @@ import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
 import { CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverColumn } from "./move-cutover";
 import { parseReport } from "./move-domain-plan";
-import { captureDomainBaseline, finalizeDomains, makeDomainsDeps, probeTempAddress, reportDomainsAfterRollback, type DomainsDeps, type MoveWarningOut } from "./move-domains";
+import { captureDomainBaseline, finalizeDomains, makeDomainsDeps, probeTempAddress, recordNotServing, reportDomainsAfterRollback, type DomainsDeps, type MoveWarningOut } from "./move-domains";
 import { purgeMoveSource, targetLeftovers } from "./app-move-archive";
 import { asArray, type MoveWarning, type StoredVolume } from "./move-types";
 import type { MoveAckInput } from "./dto";
@@ -122,6 +122,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   private readonly runs = new Map<string, MoveRun>();
   /** Test seam for the domain work (DNS lookups, page reads, agent scripts). */
   domainOverrides: Partial<DomainsDeps> = {};
+  /** Moves whose probe could not be kept in this process: shared with every domain step, and read before the source is cleaned (fail closed). */
+  private readonly probeLost = new Set<string>();
   timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: 30 * 60_000, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000 };
 
   constructor(
@@ -252,7 +254,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   /** The move's domain work (src/app-moves/move-domains.ts): what it found becomes warnings; it never throws. */
   private async domainWork(id: string, fn: (d: DomainsDeps, moveId: string) => Promise<MoveWarningOut[]>): Promise<void> {
     try {
-      for (const w of await fn({ ...makeDomainsDeps({ prisma: this.prisma, dns: this.dns, agentWs: this.agentWs }), ...this.domainOverrides }, id)) await this.warn(id, w.code, w.details);
+      for (const w of await fn({ ...makeDomainsDeps({ prisma: this.prisma, dns: this.dns, agentWs: this.agentWs }), ...this.domainOverrides, probeLost: this.probeLost }, id)) await this.warn(id, w.code, w.details);
     } catch {
       /* the report is evidence, not a step the move depends on */
     }
@@ -262,8 +264,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * The domain work of a move whose app a project move had stopped: asked of the project after it started the app again on the target
    * (probe first, then DNS, certificates and the page by address). Idempotent: names already done are not planned again.
    */
-  async finishDeferredDomains(id: string): Promise<void> {
-    await this.domainWork(id, probeTempAddress);
+  async finishDeferredDomains(id: string, opts: { notServing?: boolean } = {}): Promise<void> {
+    // a writer the project could not show running is recorded as a failed probe, without asking the proxy about a name with no app behind it
+    await this.domainWork(id, opts.notServing ? recordNotServing : probeTempAddress);
     await this.domainWork(id, finalizeDomains);
     // the old container goes now (its own move left it for this moment), or is kept when the probe failed
     const run: MoveRun = { moveId: id, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
@@ -287,7 +290,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
     if (!app) return;
-    if (parseReport(move.domainsReport)?.domains.some((x) => x.probe && !x.probe.ok)) {
+    if (this.probeLost.has(id) || parseReport(move.domainsReport)?.domains.some((x) => x.probe && !x.probe.ok)) {
       await this.keepSourceContainer(id);
       return;
     }

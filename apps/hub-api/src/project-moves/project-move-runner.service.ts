@@ -75,6 +75,8 @@ export class ProjectMoveRunnerService {
   agentWaitMs = 10 * 60_000;
   /** How long the writers may stay frozen in all: ONE absolute deadline (`plan.freezeUntil`) over every command, retry and reconnect of the copy. */
   freezeBudgetMs = 6 * 3600_000;
+  /** How long a writer's redeploy on the target may take to succeed before the project counts it as not serving (also bounded by the move's own deadline). */
+  writerServeWaitMs = 30 * 60_000;
   /** The owner's undo has its OWN absolute deadline (`plan.undoUntil`), set before it stops anything and renewed each time the owner presses Undo. */
   undoBudgetMs = 6 * 3600_000;
 
@@ -124,6 +126,26 @@ export class ProjectMoveRunnerService {
         await this.onError(row, e);
       }
     }
+  }
+
+  /**
+   * The writer's redeploy on the target: waits (within the move's time) until the deployment succeeded, then checks the app runs there. `deploy()` can answer
+   * a QUEUED deployment. Anything else (it failed, it never got there, the app is not RUNNING on the target) is `false`: not serving.
+   */
+  private async writerServes(row: ProjectMove, plan: StoredPlan, dep: { id?: string; status?: string } | undefined, appId: string): Promise<boolean> {
+    const until = Math.min(Date.now() + this.writerServeWaitMs, this.activeDeadline(plan) ?? Infinity);
+    if (dep?.id && dep.status !== "SUCCESS") {
+      for (;;) {
+        const cur = await this.prisma.deployment.findUnique({ where: { id: dep.id }, select: { status: true } });
+        if (!cur || cur.status === "FAILED" || cur.status === "CANCELLED") return false;
+        if (cur.status === "SUCCESS") break;
+        if (Date.now() >= until) return false;
+        await this.prisma.projectMove.update({ where: { id: row.id }, data: { heartbeatAt: new Date() } }).catch(() => undefined);
+        await this.sleep(Math.max(this.pollMs, 1));
+      }
+    }
+    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true, serverId: true } });
+    return app?.status === "RUNNING" && app.serverId === row.targetServerId;
   }
 
   /** The app has nothing running on this server right now (its stop is PROVEN, not just asked for). */
@@ -806,13 +828,16 @@ export class ProjectMoveRunnerService {
       }
       if (st.stage === "relinked") {
         // A frozen app (it was running, we stopped it) or one whose environment just gained its links is recreated, so it starts with them.
+        let served = false;
         if (st.wasRunning && st.links.length) {
-          await this.apps.deploy(row.actorId, it.refId, {}, `pmove:${row.id}:${it.refId}`).catch((e: unknown) => {
+          const dep = await this.apps.deploy(row.actorId, it.refId, {}, `pmove:${row.id}:${it.refId}`).catch((e: unknown) => {
             throw this.wrap(e, "app_move_failed");
           });
+          served = await this.writerServes(row, plan, dep as { id?: string; status?: string } | undefined, it.refId);
         }
-        // the writer runs on the target again: now its own move asks the new server for its name and only then touches DNS
-        if (st.deferDomains && st.moveId) await this.appMoveRunner?.finishDeferredDomains(st.moveId);
+        // The writer runs on the target again only when its deployment succeeded and the app is RUNNING: only then its own move asks the new server
+        // for its name (a proxy answers for names with no app behind them) and touches DNS. Otherwise it is recorded as not serving: nothing automatic follows.
+        if (st.deferDomains && st.moveId) await this.appMoveRunner?.finishDeferredDomains(st.moveId, served ? undefined : { notServing: true });
         st.stage = "redeployed";
         // a writer this move stopped serves again here (an app that never stopped has no entry to close)
         if (plan.downtime?.apps[it.refId] && (await this.prisma.application.findUnique({ where: { id: it.refId }, select: { status: true } }))?.status === "RUNNING") markServed(plan, it.refId, this.now());

@@ -21,6 +21,7 @@ interface World {
   dbs: Map<string, Row>;
   links: Array<{ id: string; appId: string; databaseId: string; envVar: string; dbIndex?: number }>;
   appMoves: Map<string, Row>;
+  deployLooks: Record<string, number>;
   restores: Array<{ databaseId: string; status: string; errorTail?: string }>;
   calls: string[];
   /** The published host port each database had when it was started. */
@@ -65,6 +66,8 @@ interface Opts {
   prebuild?: { failApp?: string };
   /** Give the runner the app-move runner too (the deferred domain work of a writer's move), and what each child move recorded of its own stop and serve. */
   appRunner?: boolean;
+  /** The redeploy of a frozen writer answers a QUEUED deployment; it then ends as `ends` after `polls` looks (or never), and the app runs afterwards unless `running` is false. */
+  queuedDeploy?: { ends: "SUCCESS" | "FAILED" | "never"; polls?: number; running?: boolean };
   childTimes?: Record<string, { sourceStoppedAt?: string; targetServedAt?: string }>;
   /** The source database's backup settings. */
   dbBackups?: Row;
@@ -109,7 +112,7 @@ interface Opts {
 }
 
 function make(o: Opts = {}) {
-  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], provisionedPort: new Map(), portsAt: [], audits: [], ci: {} };
+  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), deployLooks: {}, restores: [], calls: [], provisionedPort: new Map(), portsAt: [], audits: [], ci: {} };
   const kind = o.items ?? "linked";
   w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [], image: o.appImage });
   w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [], composeFile: o.a2Compose });
@@ -183,6 +186,23 @@ function make(o: Opts = {}) {
     backupDestination: { findMany: jest.fn(async () => [{ id: "dest1", type: "S3", s3Endpoint: "https://s3.example.test" }]) },
     backup: { findUnique: jest.fn(async () => ({ filename: "f.dump.gz", destinationId: "dest1", databaseId: "d1", sizeBytes: BigInt(1000) })) },
     restore: { findFirst: jest.fn(async ({ where }: { where: { databaseId: string; status?: string } }) => w.restores.find((r) => r.databaseId === where.databaseId && (where.status === undefined || r.status === where.status)) ?? null) },
+    ...(o.queuedDeploy
+      ? {
+          deployment: {
+            findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+              const appId = where.id.replace("dep-", "");
+              const q = o.queuedDeploy!;
+              const looks = (w.deployLooks[where.id] = (w.deployLooks[where.id] ?? 0) + 1);
+              if (q.ends === "never" || looks <= (q.polls ?? 2)) return { id: where.id, status: looks === 1 ? "QUEUED" : "RUNNING" };
+              if (q.ends === "SUCCESS" && !w.calls.includes(`deployment.success:${appId}`)) {
+                w.calls.push(`deployment.success:${appId}`);
+                if (q.running !== false) w.apps.get(appId)!.status = "RUNNING";
+              }
+              return { id: where.id, status: q.ends };
+            }),
+          },
+        }
+      : {}),
     ...(o.logDrains ? { logDrain: { findMany: jest.fn(async () => o.logDrains) } } : {}),
     ...(o.monitors ? { monitor: { findMany: jest.fn(async () => o.monitors) } } : {}),
   };
@@ -247,7 +267,15 @@ function make(o: Opts = {}) {
   const apps = {
     stop: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.stop:${id}`); w.apps.get(id)!.status = "STOPPED"; }),
     start: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.start:${id}`); w.apps.get(id)!.status = "RUNNING"; }),
-    deploy: jest.fn(async (_u: string, id: string) => { w.calls.push(`app.deploy:${id}`); w.apps.get(id)!.status = o.appStaysStopped ? "STOPPED" : "RUNNING"; }),
+    deploy: jest.fn(async (_u: string, id: string) => {
+      w.calls.push(`app.deploy:${id}`);
+      if (o.queuedDeploy) {
+        w.apps.get(id)!.status = "STOPPED"; // queued: nothing runs yet
+        return { id: `dep-${id}`, status: "QUEUED" };
+      }
+      w.apps.get(id)!.status = o.appStaysStopped ? "STOPPED" : "RUNNING";
+      return undefined;
+    }),
     ...(o.envKeys
       ? {
           envKeyNames: jest.fn(async (id: string) => {
@@ -344,7 +372,7 @@ function make(o: Opts = {}) {
   const lease = { bootId: "boot1" };
   const appMoveRunner = o.prebuild || o.appRunner
     ? {
-        finishDeferredDomains: jest.fn(async (moveId: string) => void w.calls.push(`domains:${moveId}`)),
+        finishDeferredDomains: jest.fn(async (moveId: string, opts?: { notServing?: boolean }) => void w.calls.push(`domains:${moveId}${opts?.notServing ? ":notserving" : ""}`)),
         stagePrebuild: jest.fn(async (appId: string, _src: string, _dst: string, _staging: string, _idx: number, onStaged?: (tags: string[]) => Promise<void> | void) => {
           w.calls.push(`prebuild:${appId}`);
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
@@ -646,6 +674,24 @@ describe("ProjectMoveRunnerService: writers' domain work and every running app's
     // after a1's redeploy on the target, before the app counts as redeployed; never for the worker
     expect(inOrder(w, "app.stop:a1", "appmove.start:a1", "app.deploy:a1", "domains:mv-a1")).toBe(true);
     expect(w.calls.filter((c) => c.startsWith("domains:"))).toEqual(["domains:mv-a1"]);
+  });
+
+  it("a redeploy that comes back QUEUED is waited for: the writer's domain work starts only after the deployment succeeded and the app runs", async () => {
+    const { svc, w } = make({ appRunner: true, queuedDeploy: { ends: "SUCCESS", polls: 3 } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(inOrder(w, "app.deploy:a1", "deployment.success:a1", "domains:mv-a1")).toBe(true);
+    expect(w.calls).not.toContain("domains:mv-a1:notserving");
+  });
+
+  it("a redeploy that never gets there within the time given, one that failed, and one that succeeded but left the app stopped: the writer counts as not serving (fail closed)", async () => {
+    for (const q of [{ ends: "never" as const }, { ends: "FAILED" as const, polls: 1 }, { ends: "SUCCESS" as const, polls: 1, running: false }]) {
+      const { svc, w } = make({ appRunner: true, queuedDeploy: q });
+      svc.writerServeWaitMs = 40; // the move's own time is hours; the test gives it a moment
+      await svc.run("pm1");
+      expect(w.calls).toContain("domains:mv-a1:notserving");
+      expect(w.calls).not.toContain("domains:mv-a1");
+    }
   });
 
   it("a running app that uses no copied database is stopped by its own move: its stop and serve times (stored by that move) are in the downtime", async () => {
@@ -1362,6 +1408,7 @@ describe("ProjectMoveRunnerService: failure after an app moved is never undone o
       w.calls.push(`app.deploy:${id}`);
       w.apps.get(id)!.status = "RUNNING";
       w.move.cancelRequested = true;
+      return undefined;
     });
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");

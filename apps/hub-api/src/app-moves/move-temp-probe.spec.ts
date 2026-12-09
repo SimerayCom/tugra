@@ -5,7 +5,7 @@ import { probeTempAddress, type DomainsDeps } from "./move-domains";
 
 const T0 = new Date("2026-12-15T10:00:00Z");
 
-function world(o: { domain?: string | null; domainKind?: string; https?: boolean; prevStatus?: string; serverId?: string; answer?: string | null; v4?: string | null; report?: MoveDomainsReport | null } = {}) {
+function world(o: { saveFails?: boolean; loadFails?: boolean; domain?: string | null; domainKind?: string; https?: boolean; prevStatus?: string; serverId?: string; answer?: string | null; v4?: string | null; report?: MoveDomainsReport | null } = {}) {
   let report: unknown = o.report ?? null;
   const sent: Array<{ server: string; script: string }> = [];
   const move = { id: "m1", appId: "a1", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", prevStatus: o.prevStatus ?? "RUNNING", repointDns: true, plan: {} };
@@ -13,7 +13,16 @@ function world(o: { domain?: string | null; domainKind?: string; https?: boolean
   const servers: Record<string, unknown> = { s1: { publicIp: "1.2.3.4", publicIpv6: null, reportedIps: [] }, s2: { publicIp: o.v4 === undefined ? "5.6.7.8" : o.v4, publicIpv6: null, reportedIps: [] } };
   const deps = {
     prisma: {
-      appMove: { findUnique: async () => ({ ...move, domainsReport: report }), update: async ({ data }: { data: { domainsReport: unknown } }) => void (report = data.domainsReport) },
+      appMove: {
+        findUnique: async () => {
+          if (o.loadFails) throw new Error("db down");
+          return { ...move, domainsReport: report };
+        },
+        update: async ({ data }: { data: { domainsReport: unknown } }) => {
+          if (o.saveFails) throw new Error("db down");
+          report = data.domainsReport;
+        },
+      },
       application: { findUnique: async () => app },
       server: { findUnique: async ({ where }: { where: { id: string } }) => servers[where.id] },
     },
@@ -22,6 +31,7 @@ function world(o: { domain?: string | null; domainKind?: string; https?: boolean
       return o.answer === undefined ? "TUGRA_TEMP_PROBE 200 0\n" : o.answer;
     },
     now: () => T0,
+    probeLost: new Set<string>(),
   } as unknown as DomainsDeps;
   return { deps, sent, getReport: () => report as MoveDomainsReport };
 }
@@ -94,5 +104,26 @@ describe("what the owner is told about a failed probe is true (evening review)",
     expect(t).toMatch(/did not answer/i);
     expect(t).toMatch(/kept/i);
     expect(t).toMatch(/remove/i);
+  });
+});
+
+describe("a probe whose result could not be kept counts as failed for the rest of the run (final review)", () => {
+  it("a store that fails after the answer: the move id is remembered as lost, and the owner is warned (never a silent pass)", async () => {
+    const w = world({ saveFails: true });
+    const warnings = await probeTempAddress(w.deps, "m1");
+    expect(w.deps.probeLost!.has("m1")).toBe(true);
+    expect(warnings).toEqual([{ code: "temp_probe_failed", details: { hostname: "shop.example.com", status: 200 } }]);
+  });
+
+  it("a database that cannot even be read for the probe is the same: unknown, so held", async () => {
+    const w = world({ loadFails: true });
+    expect(await probeTempAddress(w.deps, "m1")).toEqual([]);
+    expect(w.deps.probeLost!.has("m1")).toBe(true);
+  });
+
+  it("a probe that was stored leaves nothing lost", async () => {
+    const w = world();
+    await probeTempAddress(w.deps, "m1");
+    expect(w.deps.probeLost!.has("m1")).toBe(false);
   });
 });

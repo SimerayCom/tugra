@@ -32,6 +32,8 @@ export interface DomainsDeps {
   lookup: CertDeps["lookup"] & DelegationLookup & { resolve4(h: string): Promise<string[]>; resolveCname(h: string): Promise<string[]> };
   transport: PageTransport;
   sendAgent: CertDeps["sendAgent"];
+  /** Moves whose temporary-address probe could not be read or kept in this run: they count as failed for every later decision (fail closed). */
+  probeLost?: Set<string>;
   /** The durable Let's Encrypt budget. */
   store: AcmeStore;
   /** Every name the new server's proxy has a route for (see CertDeps.serverHosts). */
@@ -226,7 +228,8 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
 
     // The new server did not answer for this app through its own address: no record is written automatically. The names stay where they are,
     // each one reported (with the probe's status) for the owner to decide.
-    const failedProbe = move.repointDns ? report.domains.find((x) => x.probe && !x.probe.ok)?.probe ?? null : null;
+    const lostProbe = d.probeLost?.has(moveId) === true;
+    const failedProbe = move.repointDns ? (report.domains.find((x) => x.probe && !x.probe.ok)?.probe ?? (lostProbe ? { address: "", status: null, ok: false, checkedAt: d.now().toISOString() } : null)) : null;
     if (failedProbe) {
       const detail = failedProbe.status ? `HTTP ${failedProbe.status}` : "no answer";
       const held = [...todo, ...aliases.filter((h) => !report.domains.find((x) => x.hostname === h)?.dns && !todo.includes(h))];
@@ -400,9 +403,39 @@ export async function probeTempAddress(d: DomainsDeps, moveId: string): Promise<
     const ok = tempProbeOk(answer);
     const status = answer?.status ?? null;
     const report = withDomain(l.report ?? emptyReport(d.now()), host, { probe: { address, status, ok, checkedAt: d.now().toISOString() } }, d.now());
-    await save(d, moveId, report);
-    return ok ? [] : [{ code: "temp_probe_failed", details: { hostname: host, status } }];
+    // A result that cannot be kept cannot be relied on later (DNS and the source's cleanup read it from the store): it counts as failed for this run.
+    try {
+      await save(d, moveId, report);
+    } catch {
+      d.probeLost?.add(moveId);
+    }
+    return ok && !d.probeLost?.has(moveId) ? [] : [{ code: "temp_probe_failed", details: { hostname: host, status } }];
   } catch {
+    d.probeLost?.add(moveId); // unknown is not "fine": nothing automatic follows
+    return [];
+  }
+}
+
+/**
+ * The project says the writer never started again on the new server (its redeploy did not succeed, or the app is not running): the answer of a
+ * proxy for a name with no app behind it would prove nothing, so nothing is asked. The probe is recorded as failed.
+ */
+export async function recordNotServing(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
+  try {
+    const l = await load(d, moveId);
+    if (!l?.app || l.app.serverId !== l.move.targetServerId) return [];
+    const host = (l.app.domain ?? "").trim().toLowerCase();
+    const address = l.to.v4[0] ?? l.to.v6[0];
+    if (!host || !address) return [];
+    const report = withDomain(l.report ?? emptyReport(d.now()), host, { probe: { address, status: null, ok: false, checkedAt: d.now().toISOString() } }, d.now());
+    try {
+      await save(d, moveId, report);
+    } catch {
+      d.probeLost?.add(moveId);
+    }
+    return [{ code: "temp_probe_failed", details: { hostname: host, status: null } }];
+  } catch {
+    d.probeLost?.add(moveId);
     return [];
   }
 }
