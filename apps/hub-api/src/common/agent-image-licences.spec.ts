@@ -30,6 +30,14 @@ describe("agent image: bundled mc license compliance (static guards)", () => {
     expect(mc).toMatchObject({ versionInfo: pinned, licenseDeclared: "AGPL-3.0-or-later", licenseConcluded: "AGPL-3.0-or-later" });
   });
 
+  it("the image build fails when the bundled metadata names another release or binary than the one it fetches", () => {
+    const mcStage = df.split(/^FROM /m).find((st) => st.startsWith("debian:bookworm-slim AS mc")) ?? "";
+    expect(mcStage).toContain("COPY deploy/third-party/mc/SOURCE.md deploy/third-party/mc/mc.spdx.json /meta/");
+    expect(mcStage).toContain('grep -q "Release: ${MC_VERSION} " /meta/SOURCE.md');
+    expect(mcStage).toContain('grep -q "$S" /meta/SOURCE.md');
+    expect(mcStage).toContain('/meta/mc.spdx.json');
+  });
+
   it("the source directions, the SPDX document and the repository NOTICE all point at the pinned release's source archive", () => {
     const archive = `releases/download/mc-${pinned}/mc-corresponding-source-${pinned}.tar.gz`;
     expect(read(`${MC_DIR}/SOURCE.md`)).toContain(archive);
