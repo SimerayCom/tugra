@@ -668,6 +668,42 @@ apply_host_files_only() {
 # Set when a successful update replaced scripts: the watch loop then re-execs the (new) update.sh.
 RELOAD_SELF=0
 
+# Pre-update recovery details, persisted to the job's private state dir BEFORE the job changes anything and refreshed as the job learns more
+# (host files applied, digest pins resolved). The job runs in a subshell, so after a deadline the parent could not otherwise tell which
+# release and digest pins a manual recovery must put back. JOB_STATE_DIR is empty in a dry run (nothing is persisted).
+JOB_STATE_DIR=""
+REC_PREV=""; REC_PREV_HUB=""; REC_PREV_WEB=""; REC_NEW_HUB=""; REC_NEW_WEB=""
+persist_recovery() {
+  [ -n "$JOB_STATE_DIR" ] || return 0
+  local f="$JOB_STATE_DIR/recovery"
+  { printf 'prev=%s\nprevHub=%s\nprevWeb=%s\nnewHub=%s\nnewWeb=%s\nhfApplied=%s\nhfBackupDir=%s\npinsForce=%s\n' \
+      "$REC_PREV" "$REC_PREV_HUB" "$REC_PREV_WEB" "$REC_NEW_HUB" "$REC_NEW_WEB" "$HF_APPLIED" "$HF_BACKUP_DIR" "$PINS_TOUCH_FORCE" > "$f.tmp" && mv "$f.tmp" "$f"; } 2>/dev/null || true
+}
+# Called by hf_apply right before it replaces the first file: a job stopped half-way through that still leaves its rollback source on record.
+hf_on_applied() { persist_recovery; }
+# One field of the persisted details; empty when the file or the field is missing.
+recovery_field() { sed -n "s/^$1=//p" "$JOB_STATE_DIR/recovery" 2>/dev/null | head -n1; }
+
+# Is the stack POSITIVELY known to be consistent and healthy right now? Only then can a job that was stopped at its deadline be a plain
+# failure. Anything else - a stopped or missing hub-api/web (the running release is unknown), a half state, a release that is not the one
+# .env names, a service that is not healthy - may be a broken stack and needs the recovery marker. Never writes. Usage: <env version>
+stack_verified_consistent() {
+  local envv="${1:-}" running svc cid state
+  detect_half_state "$envv"
+  [ "$HALF_KNOWN" -eq 1 ] && [ "$HALF_STATE" -eq 0 ] || return 1
+  if [ -n "$envv" ] && [ "$envv" != "latest" ]; then
+    running="$(running_stack_version)" || return 1
+    [ "${running#v}" = "${envv#v}" ] || return 1
+  fi
+  for svc in hub-api web; do
+    cid="$(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps -q "$svc" 2>/dev/null | head -n1 || true)"
+    [ -n "$cid" ] || return 1
+    state="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || true)"
+    case "$state" in healthy|running) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
 do_update() {
   # The target names a docker tag and is written into .env: only a plain version string gets that far (a queue job is
   # data, never trusted to be one). Nothing is changed, snapshotted or pulled for anything else.
@@ -733,6 +769,8 @@ _do_update() {
   else
     prevHub="$envHub"; prevWeb="$envWeb"
   fi
+  REC_PREV="$current"; REC_PREV_HUB="$prevHub"; REC_PREV_WEB="$prevWeb"; REC_NEW_HUB=""; REC_NEW_WEB=""
+  persist_recovery   # before anything is pulled, written or recreated: a deadline later on still knows what to put back
   log "updating $current -> $target"
   set_status pulling "$target"   # the hub knows no separate "snapshotting" phase; the snapshot runs under "pulling"
 
@@ -797,6 +835,8 @@ _do_update() {
   fi
   resolve_pins "$hubDigest" "$webDigest"
   hubDigest="$PIN_HUB"; webDigest="$PIN_WEB"
+  REC_NEW_HUB="$hubDigest"; REC_NEW_WEB="$webDigest"
+  persist_recovery
   local touched=0
   if [ -n "$prevHub$prevWeb$hubDigest$webDigest" ] || [ "$PINS_TOUCH_FORCE" -eq 1 ]; then touched=1; fi
   if [ -n "$hubDigest" ]; then
@@ -974,7 +1014,20 @@ handle_job() {
   # entering a rollback: only this parent stops it, after the group is gone. A job that was stopped is recorded from HERE.
   local sd wd pid grace="${UPDATE_KILL_GRACE_S:-10}"
   prev="$(env_get TUGRA_VERSION)"
-  sd="${TMPDIR:-/tmp}/tugra-job.$$.${RANDOM:-0}"; mkdir -p "$sd"
+  local penvHub penvWeb
+  penvHub="$(env_get TUGRA_HUB_DIGEST)"; is_hex64 "$penvHub" || penvHub=""
+  penvWeb="$(env_get TUGRA_WEB_DIGEST)"; is_hex64 "$penvWeb" || penvWeb=""
+  sd="${TMPDIR:-/tmp}/tugra-job.$$.${RANDOM:-0}"
+  # The private state dir (deadline marker, reload flag, recovery details) must exist BEFORE the worker starts: without it the supervisor
+  # could not record a deadline and a stopped job would leave no terminal status and a held lease.
+  if ! (umask 077; mkdir "$sd") 2>/dev/null || [ ! -d "$sd" ] || [ ! -w "$sd" ]; then
+    log "cannot create the private job state directory under ${TMPDIR:-/tmp} — not starting this update"
+    fail_update "$target" "this update helper cannot create its private working directory; nothing was changed"
+    if [ "$locked" -eq 1 ]; then stacklock_release; fi
+    JOB_LOCK_TOKEN=""
+    return 0
+  fi
+  JOB_STATE_DIR="$sd"
   set -m
   (
     do_update "$target" "$hub" "$web" "$host" "$agentAmd64" "$agentArm64"
@@ -994,18 +1047,29 @@ handle_job() {
   if [ -f "$sd/reload" ]; then RELOAD_SELF="$(cat "$sd/reload" 2>/dev/null || echo 0)"; fi
   if [ "$rc" -ge 128 ] && [ -e "$sd/deadline" ]; then
     log "the update ran past its deadline (${UPDATE_DEADLINE_S:-3600} s): its whole process group was stopped"
-    # Recovery status from the parent: if the stack is half-updated (the env names a release the containers are not running),
-    # that is manual recovery; otherwise the job is simply failed.
-    detect_half_state "$(env_get TUGRA_VERSION)"
-    if [ "$HALF_STATE" -eq 1 ]; then
-      set_recovery_required "$target" "${prev:-latest}" "" "" "" ""
-      release_lock
-    else
+    # Only a stack that is POSITIVELY verified consistent and healthy makes this a plain failure. A stopped or missing hub-api/web (the
+    # running release is unknown), a half state (.env names a release the containers are not running) or an unhealthy service may be a
+    # broken stack: the recovery marker is set, with the pre-update release and digest pins the job persisted before it changed anything.
+    if stack_verified_consistent "$(env_get TUGRA_VERSION)"; then
       fail_update "$target" "the update ran past its deadline and was stopped; nothing it started is still running"
+    else
+      local rprev rph rpw rnh rnw rhb
+      rprev="$(recovery_field prev)"; rph="$(recovery_field prevHub)"; rpw="$(recovery_field prevWeb)"
+      rnh="$(recovery_field newHub)"; rnw="$(recovery_field newWeb)"; rhb="$(recovery_field hfBackupDir)"
+      # no details at all (stopped before the first persist): what .env named when this job began is the previous state
+      if [ -z "$rprev" ]; then rprev="${prev:-latest}"; rph="$penvHub"; rpw="$penvWeb"; fi
+      is_hex64 "$rph" || rph=""; is_hex64 "$rpw" || rpw=""; is_hex64 "$rnh" || rnh=""; is_hex64 "$rnw" || rnw=""
+      HF_APPLIED=0; HF_BACKUP_DIR=""
+      if [ "$(recovery_field hfApplied)" = 1 ] && [ -n "$rhb" ]; then HF_APPLIED=1; HF_BACKUP_DIR="$rhb"; fi
+      if [ "$(recovery_field pinsForce)" = 1 ]; then PINS_TOUCH_FORCE=1; fi
+      set_recovery_required "$target" "$rprev" "$rph" "$rpw" "$rnh" "$rnw"
+      release_lock
+      HF_APPLIED=0; HF_BACKUP_DIR=""; PINS_TOUCH_FORCE=0
     fi
     rc=0
   fi
   rm -rf "$sd"
+  JOB_STATE_DIR=""
   if [ "$locked" -eq 1 ]; then stacklock_release; fi
   JOB_LOCK_TOKEN=""
   return "$rc"

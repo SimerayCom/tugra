@@ -330,6 +330,7 @@ hf_apply() {
   if [ -f "$REPO_DIR/$HF_STATE_FILE" ]; then cp -p "$REPO_DIR/$HF_STATE_FILE" "$dir/state" 2>/dev/null || true; fi
   HF_BACKUP_DIR="$dir"
   HF_APPLIED=1   # from here a failure must roll back (hf_rollback is a no-op for files not yet replaced)
+  if declare -F hf_on_applied >/dev/null 2>&1; then hf_on_applied; fi # lets the caller persist the rollback source BEFORE any file is replaced
   for path in "${HF_CHANGED[@]}"; do
     if ! _hf_install "$HF_STAGE/files/$path" "$REPO_DIR/$path"; then
       HF_ERROR="could not replace $path"

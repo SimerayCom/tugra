@@ -157,6 +157,8 @@ describe("stacklock.sh (kernel flock)", () => {
     // the lock path is a directory: it cannot be opened for writing
     mkdirSync(lock, { recursive: true });
     expect(sh(`${lib} stacklock_acquire "${lock}" 0`).rc).toBe(2);
+    // ...and readiness is judged on THAT path, not on a sibling probe file next to it (which opens fine in the same directory)
+    expect(sh(`${lib} stacklock_ready "${lock}"`).rc).toBe(1);
     // a flock that fails (any status but "busy") is the tool failing
     const bad = join(dir, "badflock");
     writeFileSync(bad, "#!/bin/sh\nexit 64\n", { mode: 0o755 });
@@ -164,7 +166,7 @@ describe("stacklock.sh (kernel flock)", () => {
     expect(sh(`${lib} stacklock_ready "${freshLock()}"`, { STACKLOCK_FLOCK_BIN: bad }).rc).toBe(1);
   });
 
-  it("stacklock_ready proves the facility on a private probe file: it works while the REAL lock is held, and leaves nothing behind", async () => {
+  it("stacklock_ready proves the facility on the REAL lock file: it works while that lock is held by someone else, and leaves nothing behind", async () => {
     const lock = freshLock();
     expect(sh(`${lib} stacklock_ready "${lock}"; echo rc=$?`).out).toContain("rc=0");
     const h = await holder(lock);

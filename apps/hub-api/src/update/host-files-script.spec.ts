@@ -113,6 +113,7 @@ case "$1" in
     esac
     n=$(grep -c 'up -d --no-deps hub-api web' "$SHIM_LOG" || true)
     if [ -n "$SHIM_UNHEALTHY_FIRST" ] && [ "$n" -lt 2 ]; then echo unhealthy; exit 0; fi
+    if [ -n "$SHIM_UNHEALTHY_WHEN_STUCK" ] && [ -e "$SHIM_STATE.stuck" ]; then echo unhealthy; exit 0; fi
     echo healthy; exit 0 ;;
   image) [ -n "$SHIM_IMAGE_MISSING" ] && exit 1; case "$*" in *Labels*) echo "\${SHIM_IMG_LABEL:-0.2.0}"; exit 0 ;; esac; echo "\$SHIM_UPDATER_WANT_ID"; exit 0 ;;
   pull) [ -n "$SHIM_UPDATER_PULL_FAIL" ] && [[ "$2" == *tugra-updater* ]] && exit 1; exit 0 ;;
@@ -146,14 +147,19 @@ case "$1" in
         if [ -n "$SHIM_LOCKFILE" ]; then ( exec 7>>"$SHIM_LOCKFILE"; flock -n 7 && echo free || echo held ) > "$SHIM_STATE.during"; fi
         [ -n "$SHIM_PULL_SLEEP" ] && sleep "$SHIM_PULL_SLEEP"
         # a stubborn pull: it ignores TERM, keeps working, and leaves a grandchild that outlives any wrapper that is killed
-        if [ -n "$SHIM_PULL_STUBBORN" ]; then trap "" TERM; ( trap "" TERM; exec sleep "$SHIM_PULL_STUBBORN" ) & sleep "$SHIM_PULL_STUBBORN"; fi
+        if [ -n "$SHIM_PULL_STUBBORN" ]; then : > "$SHIM_STATE.stuck"; trap "" TERM; ( trap "" TERM; exec sleep "$SHIM_PULL_STUBBORN" ) & sleep "$SHIM_PULL_STUBBORN"; fi
         [ -n "$SHIM_WIPE_BACKUPS" ] && rm -rf "$SHIM_WIPE_BACKUPS"/host-files-*
         [ -n "$SHIM_PULL_FAIL" ] && exit 1; exit 0 ;;
       *" up -d --no-deps hub-api web"*)
         [ -n "$SHIM_UP_FAIL_ALWAYS" ] && exit 1
+        # a recreate that hangs and ignores TERM (the job is then past its deadline with .env already rewritten)
+        if [ -n "$SHIM_UP_STUBBORN" ]; then : > "$SHIM_STATE.stuck"; trap "" TERM; ( trap "" TERM; exec sleep "$SHIM_UP_STUBBORN" ) & sleep "$SHIM_UP_STUBBORN"; fi
         if [ -n "$SHIM_UP_FAIL_FIRST" ] && [ "$(grep -c 'up -d --no-deps hub-api web' "$SHIM_LOG")" -lt 2 ]; then exit 1; fi
         exit 0 ;;
-      *" ps -q "*) echo "cid-\${@: -1}"; exit 0 ;;
+      *" ps -q "*)
+        # hub-api / web gone (stopped or removed) once the job has hung: the running release is then unknown
+        if [ -n "$SHIM_PS_EMPTY_WHEN_STUCK" ] && [ -e "$SHIM_STATE.stuck" ]; then exit 0; fi
+        echo "cid-\${@: -1}"; exit 0 ;;
     esac ;;
 esac
 exit 0
@@ -898,7 +904,7 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
     const rig = makeRig();
     const digest = publish(rig, "0.2.0", unchangedFiles(rig));
     const t0 = Date.now();
-    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2", SHIM_PULL_STUBBORN: "4242" });
+    const { log, out } = await runAsync(rig, { targetVersion: "0.2.0", hostFilesDigest: digest }, { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2", SHIM_PULL_STUBBORN: "4242", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" }); // the stack runs the release .env names: positively consistent, so a plain failure
     expect(Date.now() - t0).toBeLessThan(40_000);
     expect(out).toContain("ran past its deadline");
     expect(finalStatus(log)).toContain('"phase":"failed"');
@@ -906,6 +912,93 @@ suite("update.sh and the host stack lock (lib/stacklock.sh, a kernel flock)", ()
     expect(spawnSync("sh", ["-c", "ps -eo command | grep -c '[s]leep 4242'"], { encoding: "utf8" }).stdout.trim()).toBe("0"); // nothing survived, not even the re-parented grandchild
     expect(freeNow(rig)).toBe(true);
   }, 90000);
+
+  describe("past the deadline the parent records RECOVERY unless the stack is positively verified consistent and healthy", () => {
+    const PIN_H = "a".repeat(64);
+    const PIN_W = "b".repeat(64);
+    const deadlineEnv = { UPDATE_DEADLINE_S: "2", UPDATE_KILL_GRACE_S: "2" };
+    const recoveryMarker = (log: string) => log.split("\n").filter((l) => l.includes("SET instance:update:recovery_required "));
+    const sleepers = (n: string) => spawnSync("sh", ["-c", `ps -eo command | grep -c '[s]leep ${n}'`], { encoding: "utf8" }).stdout.trim();
+
+    it("hub-api / web missing at the deadline: the running release is UNKNOWN, which is recovery_required with a durable marker, never a plain failure", async () => {
+      const rig = makeRig();
+      const { log, out } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_PULL_STUBBORN: "4301", SHIM_PS_EMPTY_WHEN_STUCK: "1", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
+      expect(out).toContain("ran past its deadline");
+      expect(finalStatus(log)).toContain('"phase":"recovery_required"');
+      expect(finalStatus(log)).not.toContain('"phase":"failed"');
+      expect(recoveryMarker(log)).toHaveLength(1);
+      expect(finalStatus(log)).toContain("TUGRA_VERSION=0.1.0");
+      expect(log).toContain("DEL instance:update:lock");
+      expect(sleepers("4301")).toBe("0");
+      expect(freeNow(rig)).toBe(true);
+    }, 90000);
+
+    it("a stack that is positively consistent (running release == .env) and healthy stays a plain failure, with no recovery marker", async () => {
+      const rig = makeRig();
+      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_PULL_STUBBORN: "4302", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
+      expect(finalStatus(log)).toContain('"phase":"failed"');
+      expect(finalStatus(log)).toContain("ran past its deadline");
+      expect(recoveryMarker(log)).toHaveLength(0);
+      expect(freeNow(rig)).toBe(true);
+    }, 90000);
+
+    it("a stack that runs but is NOT healthy at the deadline is not verified: recovery_required", async () => {
+      const rig = makeRig();
+      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_PULL_STUBBORN: "4303", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0", SHIM_UNHEALTHY_WHEN_STUCK: "1" });
+      expect(finalStatus(log)).toContain('"phase":"recovery_required"');
+      expect(recoveryMarker(log)).toHaveLength(1);
+    }, 90000);
+
+    it("a half state (.env already names the new release, the containers still run the old one) is recovery_required with the PRE-UPDATE version and digest pins the job persisted before it changed anything", async () => {
+      const rig = makeRig([`TUGRA_HUB_DIGEST=${PIN_H}`, `TUGRA_WEB_DIGEST=${PIN_W}`]);
+      const { log } = await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_UP_STUBBORN: "4304", SHIM_UPDATER_HAVE: "ghcr.io/simeraycom/tugra-updater:0.1.0" });
+      expect(readFileSync(rig.envFile, "utf8")).toContain("TUGRA_VERSION=0.2.0"); // the job had rewritten .env before it hung
+      const status = finalStatus(log);
+      expect(status).toContain('"phase":"recovery_required"');
+      expect(status).toContain("TUGRA_VERSION=0.1.0");
+      expect(status).toContain(`TUGRA_HUB_DIGEST=${PIN_H}`);
+      expect(status).toContain(`TUGRA_WEB_DIGEST=${PIN_W}`);
+      expect(recoveryMarker(log)[0]).toContain('"previousVersion":"0.1.0"');
+      expect(sleepers("4304")).toBe("0");
+    }, 90000);
+
+    it("the recovery details file is private to the job state dir and never outlives the job", async () => {
+      const rig = makeRig();
+      const tmp = join(rig.dir, "tmp");
+      mkdirSync(tmp);
+      await runAsync(rig, { targetVersion: "0.2.0" }, { ...deadlineEnv, SHIM_PULL_STUBBORN: "4305", SHIM_PS_EMPTY_WHEN_STUCK: "1", TMPDIR: tmp });
+      expect(readdirSync(tmp).filter((f) => f.startsWith("tugra-job"))).toEqual([]);
+    }, 90000);
+  });
+
+  it("if the private job state dir cannot be created the job is failed BEFORE the worker starts: terminal status, the lease released, nothing pulled, the host lock free", () => {
+    const rig = makeRig();
+    const notADir = join(rig.dir, "not-a-dir");
+    writeFileSync(notADir, "x");
+    const { log, out } = run(rig, { targetVersion: "0.2.0", lockToken: "update:tok-9" }, { TMPDIR: join(notADir, "sub") });
+    expect(out).toMatch(/job state/i);
+    expect(finalStatus(log)).toContain('"phase":"failed"');
+    expect(log).toMatch(/EVAL .* instance:update:lock update:tok-9/);
+    expect(log).not.toContain(" pull hub-api web");
+    expect(log).not.toContain("pg_dump");
+    expect(freeNow(rig)).toBe(true);
+  });
+
+  it("the watcher announces lock support only when the ACTUAL lock file can be locked (a busy lock still counts), not a sibling probe file", async () => {
+    const dirLock = makeRig();
+    mkdirSync(lockFile(dirLock), { recursive: true }); // the real lock file cannot be opened; a sibling probe in the same dir could
+    const broken = run(dirLock, { targetVersion: "0.2.0" }, { SHIM_PULL_FAIL: "1" });
+    expect(broken.log).not.toMatch(/SET instance:update:watcher/);
+    expect(broken.log).toMatch(/redis-cli .* DEL instance:update:watcher/);
+    const busy = makeRig();
+    const holder = await holdLock(busy);
+    try {
+      const r = await runAsync(busy, { targetVersion: "0.2.0" }, { STACKLOCK_WAIT: "1" });
+      expect(r.log).toMatch(/SET instance:update:watcher \{"lock":true\} EX 180/); // held by someone else = the facility works
+    } finally {
+      holder.kill("SIGKILL");
+    }
+  }, 60000);
 
   it("a job that finishes within the deadline is unaffected, and the supervisor never outlives it (no stray sleeper holding the lock or the pipes)", () => {
     const rig = makeRig();

@@ -927,6 +927,48 @@ describe("the beta.89 transition: nothing is touched while the old updater may s
     expect(await aware.svc.reconcile()).toBe("scheduled");
   });
 
+  it("a STOPPED legacy updater (container present, not running) does not block its own refresh: the queue is empty and no helper is active, so it is refreshed instead of waiting forever", async () => {
+    const stopped = rig({ world: newWorld({ updater: { present: true, running: false, version: "0.1.0-beta.17" } }) });
+    stopped.redis.parked = false; // nobody is parked in BLPOP: the old updater is not running
+    expect(await stopped.svc.reconcile()).toBe("scheduled");
+    expect(stopped.refreshCommands()).toHaveLength(1);
+    // the same facts decide the owner's refresh
+    const owner = rig({ world: newWorld({ updater: { present: true, running: false, version: "0.1.0-beta.17" } }) });
+    owner.redis.parked = false;
+    await owner.svc.reconcile();
+    expect(await owner.svc.refreshNow()).not.toBe("unavailable");
+    // ... but not when anything could still be working: a queued job, an active helper (ours or the legacy one), a running updater, an absent one
+    const queued = rig({ world: newWorld({ updater: { present: true, running: false, version: "0.1.0-beta.17" } }) });
+    queued.redis.parked = false;
+    queued.redis.queueLen = 1;
+    expect(await queued.svc.reconcile()).toBe("waiting");
+    expect(queued.refreshCommands()).toHaveLength(0);
+    expect(await queued.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
+    const legacyHelper = rig({ world: newWorld({ updater: { present: true, running: false, version: "0.1.0-beta.17" }, helperLines: "TUGRA_PROBE legacyhelper=running\n" }) });
+    legacyHelper.redis.parked = false;
+    expect(await legacyHelper.svc.reconcile()).toBe("waiting");
+    const ownHelper = rig({ world: newWorld({ updater: { present: true, running: false, version: "0.1.0-beta.17" }, helperLines: `TUGRA_PROBE helper=${HID}:other-attempt:running:\n` }) });
+    ownHelper.redis.parked = false;
+    expect(await ownHelper.svc.reconcile()).toBe("waiting");
+    expect(ownHelper.refreshCommands()).toHaveLength(0);
+    const running = rig();
+    running.redis.parked = false;
+    expect(await running.svc.reconcile()).toBe("waiting"); // a running old updater that is not parked is busy
+  });
+
+  it("the stopped-updater allowance is re-checked UNDER the update lease: an updater that came back to life between the two probes blocks the refresh and the lease is released", async () => {
+    const w = newWorld({ updater: { present: true, running: false, version: "0.1.0-beta.17" } });
+    w.onProbe = (n) => {
+      if (n === 2) w.updater = { ...w.updater, running: true };
+    };
+    const r = rig({ world: w });
+    r.redis.parked = false;
+    expect(await r.svc.reconcile()).toBe("waiting");
+    expect(r.refreshCommands()).toHaveLength(0);
+    expect(r.redis.data.has(UPDATE_LOCK_KEY)).toBe(false);
+    expect(await r.svc.view()).toMatchObject({ reason: "waiting_for_old_updater" });
+  });
+
   it("the owner's refresh waits with the same reason while the old updater is not proven idle", async () => {
     const r = rig();
     r.redis.parked = false;
