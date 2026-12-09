@@ -498,7 +498,7 @@ describe("backup-script", () => {
       expect(r).toContain("mariadb -u'tugra' --protocol=TCP -h127.0.0.1 'appdb'");
       // the restore waits for the (possibly just-created) server before piping the dump in
       expect(r).toContain('SELECT 1');
-      expect(r.indexOf("SELECT 1")).toBeLessThan(r.indexOf("docker exec -i -e MYSQL_PWD"));
+      expect(r.indexOf("SELECT 1")).toBeLessThan(r.lastIndexOf("-e MYSQL_PWD")); // the restore client is the last one
     });
 
     it("KeyDB dumps via keydb-cli SAVE + rdb", () => {
@@ -648,8 +648,10 @@ describe("the stall watcher never outlives its script (6 Dec 2026: every Redis r
       const restore = __spawnSync("bash", ["-c", body(xferStageRestore(file), true)], { encoding: "utf8", env });
       expect(restore.stderr).not.toContain("TUGRA_STALLED");
       expect(restore.stdout).toContain("finalized");
-      // the same wait while data is supposed to be moving (a backup's stage has no end marker) is what the watcher is for
-      const dump = __spawnSync("bash", ["-c", body(`$TUGRA_XFER 2>>${file}`)], { encoding: "utf8", env });
+      // the same silence while the stream is still open (a dump's stage has not ended) is what the watcher is for
+      // (the counting stage is still running and no byte moves: the stream has not ended, which is what the watcher judges)
+      const dumpBody = [...stallWatchLines(file, 3, 1), xferMark(file, "start"), `{ printf data; sleep 8; } | $TUGRA_XFER 2>>${file} | cat >/dev/null`, "echo finalized"].join("\n");
+      const dump = __spawnSync("bash", ["-c", dumpBody], { encoding: "utf8", env });
       expect(dump.stderr).toContain("TUGRA_STALLED");
     } finally {
       rmSync(dir, { recursive: true, force: true });

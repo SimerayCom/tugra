@@ -1,3 +1,5 @@
+import { utimesSync } from "node:fs";
+import { join } from "node:path";
 import { dumpDbToStdout, buildBackupScript, buildDumpUploadScript } from "../backups/backup-script";
 import { LOCAL_DEST } from "../backups/destination";
 import { makeLab, type Lab } from "../backups/testing/db-lab";
@@ -27,7 +29,9 @@ describe("a big dump over a slow link (row 15)", () => {
   });
 
   it("a dump that stops moving is stopped after the stall limit, fails, and its reason reads as one", () => {
-    lab.bin("mariadb-dump", `head -c 140000 /dev/zero; sleep 40`);
+    // data moves for more than a second (GNU dd reports its count once a second, so a burst shorter than that is judged by the first-byte
+    // budget instead), then nothing more comes
+    lab.bin("mariadb-dump", `head -c 70000 /dev/zero; sleep 2; head -c 70000 /dev/zero; sleep 40`);
     const t0 = Date.now();
     const r = lab.run(dumpScript(3));
     expect(r.status).not.toBe(0);
@@ -39,13 +43,15 @@ describe("a big dump over a slow link (row 15)", () => {
   it("the scheduled backup of every engine carries the watcher and the byte count (900 s without a byte)", () => {
     const s = buildBackupScript({ id: "src1", engine: "MARIADB", image: "mariadb:11", port: 3306, hostPort: null, credentials: CREDS } as DbSpec, "t.sql.gz", LOCAL_DEST);
     expect(s).toContain("no data moved for 900s");
-    expect(s).toContain("$TUGRA_XFER 2>>/tmp/tugra-xfer.src1.t.sql.gz.progress");
+    expect(s).toContain('$TUGRA_XFER 2>>"$__xf"');
+    expect(s).toContain("/tmp/tugra-xfer.src1.t.sql.gz.");
   });
 });
 
 describe("the byte count", () => {
   it("reads the last number the counting stage printed, from the newest file of the database's transfer", () => {
     lab.write("xfer.src1.old.sql.gz.progress", "100 bytes (100 B) copied\r\n");
+    utimesSync(join(lab.dir, "xfer.src1.old.sql.gz.progress"), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000)); // an earlier transfer: older
     lab.write("xfer.src1.t.sql.gz.progress", "65536 bytes (66 kB, 64 KiB) copied, 1 s, 66 kB/s\r131072 bytes (131 kB, 128 KiB) copied, 2 s, 66 kB/s\r2362368 bytes (2.4 MB, 2.3 MiB) copied, 3 s, 78 kB/s\r");
     const r = lab.run(xferProgressScript("src1"), {});
     expect(parseXferBytes(r.stdout)).toBe(2362368);
