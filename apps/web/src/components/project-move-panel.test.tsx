@@ -463,6 +463,15 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     expect(screen.getByText("5 compared by estimate (estimated)")).toBeTruthy();
   });
 
+  it("row R1: a Redis copy's report names the keys each logical database held; a published port with writers is said with its number", async () => {
+    const c = { objects: 3, exactObjects: 3, estimatedObjects: 0, rows: 7, schemaChecked: false, usersChecked: true, users: 1, definersRewritten: 0, keyspaces: [{ db: 0, keys: 2 }, { db: 3, keys: 1 }, { db: 7, keys: 4 }] };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report: { checks: [{ code: "db_counts_match" as const, itemRef: "d1", name: "cache", ok: true, consistency: c }], dns: [], warnings: ["db_published_port_writers:cache|6482|3"] } })]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getByText("3 compared, 7 rows counted one by one Databases: db0: 2, db3: 1, db7: 4.")).toBeTruthy();
+    expect(screen.getByText(/cache: it publishes port 6482 and 3 client connection\(s\) were open/)).toBeTruthy();
+  });
+
   it("a move that stopped because the copy did not match says so in words", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", failureCode: "db_data_mismatch", failureDetail: { app: "main-db", detail: "check: table orders: 12 rows on the source, 11 on the copy" } })]);
     show();

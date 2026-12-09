@@ -1866,6 +1866,7 @@ model AppDatabaseLink {
   database   Database    @relation(fields: [databaseId], references: [id], onDelete: NoAction)
   databaseId String
   envVar     String // env var name the connection URI is injected under (e.g. DATABASE_URL)
+  dbIndex    Int? // Redis / KeyDB / Dragonfly: the logical database (redis://host:port/<n>) the app uses; null = 0. Kept when a project move links the app to the copy.
   createdBy  String? // user id who created the link (audit convenience)
   createdAt  DateTime    @default(now())
 

@@ -800,10 +800,16 @@ export const PROJECT_MOVE_BLOCKERS = [
   "db_replica_set_members",
   /** A MySQL / MariaDB account with SUPER writes through read_only: the fence cannot stop it, so the data could not be moved safely. */
   "db_privileged_writers",
+  /** A Redis / KeyDB server that is a replica, or has replicas: the copy is one standalone server and nothing tells the replicas. */
+  "db_redis_replication",
+  /** A Redis / KeyDB server running as a Sentinel: not moved. */
+  "db_redis_sentinel",
+  /** A module the source loaded that the image of the copy does not have (the names are in `codes`). */
+  "db_redis_module_unavailable",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
-export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "swarm_service_not_moved", "app_notice", "db_extensions_unverified", "db_port_kept", "db_port_changed", "db_port_internal", "db_ports_unverified", "db_replica_set_single_node", "db_source_secondary", "db_extra_schemas", "db_definer_remapped", "db_probe_unavailable"] as const;
+export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "swarm_service_not_moved", "app_notice", "db_extensions_unverified", "db_port_kept", "db_port_changed", "db_port_internal", "db_ports_unverified", "db_replica_set_single_node", "db_source_secondary", "db_extra_schemas", "db_definer_remapped", "db_probe_unavailable", "db_redis_modules_unverified", "db_redis_maxmemory_exceeds_target", "db_redis_memory_not_carried", "db_published_port_writers"] as const;
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [
@@ -891,6 +897,8 @@ export interface DbConsistencySummary {
   users: number;
   /** Objects (views, triggers, routines, events) whose DEFINER the move replaced because the copy lacks that account. */
   definersRewritten: number;
+  /** Redis / KeyDB: the keys each logical database held on the source (only the ones that held any), in database order. */
+  keyspaces?: Array<{ db: number; keys: number }>;
 }
 
 export interface ProjectMoveCheck {

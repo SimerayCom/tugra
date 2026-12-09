@@ -79,3 +79,27 @@ export function envSlug(name: string): string {
 export function derivedEnvVar(name: string, engine: DbEngine): string {
   return `${envSlug(name)}_${defaultEnvVar(engine)}`;
 }
+
+const REDIS_FAMILY: ReadonlySet<DbEngine> = new Set<DbEngine>(["REDIS", "KEYDB", "DRAGONFLY"]);
+/** The highest logical database number a link accepts (a server's `databases` setting is 16 by default and may be raised). */
+export const MAX_REDIS_DB_INDEX = 1023;
+
+/** Whether the engine's connection string can name a logical database (`redis://host:port/3`). */
+export const supportsDbIndex = (engine: string): boolean => REDIS_FAMILY.has(engine as DbEngine);
+
+/**
+ * The connection URI with the logical database an app uses (`/3`). The URI a database builds has no path; a link that remembers the
+ * number puts it back, so rewriting the string for another server (a project move) never sends the app to database 0.
+ */
+export function withRedisDbIndex(engine: string, uri: string, dbIndex: number | null | undefined): string {
+  if (!supportsDbIndex(engine) || !dbIndex || dbIndex < 1) return uri;
+  return `${uri.replace(/\/\d*$/, "")}/${dbIndex}`;
+}
+
+/** The logical database a connection string names: `redis://:pw@host:6379/3` or `...?db=3`; null for none (database 0) or a value out of range. */
+export function redisDbIndexOf(value: string): number | null {
+  const m = /^rediss?:\/\/[^/?#]*\/(\d{1,4})(?:[?#].*)?$/i.exec(value.trim()) ?? /^rediss?:\/\/[^?#]*\?(?:[^#]*&)?db=(\d{1,4})(?:[&#].*)?$/i.exec(value.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n >= 1 && n <= MAX_REDIS_DB_INDEX ? n : null;
+}

@@ -11,7 +11,7 @@ import { hasNetworkOpt } from "../deploy/deploy-script";
 import { isLinkEnvKeyAllowed } from "../common/env-key";
 import { encodeEnvMeta, parseEnvMeta, pruneMeta } from "../common/env-flags";
 import type { DbEngine } from "../databases/database-script";
-import { linkRoute, linkRouteReasonText, defaultEnvVar, derivedEnvVar } from "./db-link";
+import { linkRoute, linkRouteReasonText, defaultEnvVar, derivedEnvVar, redisDbIndexOf, supportsDbIndex, withRedisDbIndex } from "./db-link";
 
 /** One link as returned by the read API — NEVER the URI/host/password (those live only on the DB's own
  *  connection card + in the deploy env-file). A DB the caller can't access is a `restricted` placeholder. */
@@ -28,6 +28,8 @@ export interface DatabaseLinkView {
   shadowedBy?: "app-env" | null;
   dbStatus?: string;
   createdAt?: string;
+  /** Redis / KeyDB / Dragonfly: the logical database the app uses (absent = 0). */
+  dbIndex?: number;
 }
 
 /**
@@ -75,7 +77,7 @@ export class AppDatabaseLinksService {
         throw new BadRequestException(`cannot inject ${link.envVar} from database "${db.name}": ${linkRouteReasonText(route.reason!)}`);
       }
       try {
-        out[link.envVar] = this.databases.internalConnectionUri(db);
+        out[link.envVar] = withRedisDbIndex(db.engine, this.databases.internalConnectionUri(db), link.dbIndex);
       } catch {
         throw new BadRequestException(`could not build the connection URI for ${link.envVar} (database "${db.name}")`);
       }
@@ -141,7 +143,7 @@ export class AppDatabaseLinksService {
   async create(
     userId: string,
     appId: string,
-    input: { databaseId: string; envVar?: string; adoptEnv?: boolean },
+    input: { databaseId: string; envVar?: string; adoptEnv?: boolean; dbIndex?: number },
   ): Promise<DatabaseLinkView> {
     const app = await this.requireMutate(userId, appId);
     if (app.isPreview) throw new BadRequestException("preview apps can't be linked directly");
@@ -156,6 +158,9 @@ export class AppDatabaseLinksService {
     if (route.route !== "internal") {
       throw new BadRequestException(`can't link this database: ${linkRouteReasonText(route.reason!)}`);
     }
+    if (input.dbIndex !== undefined && input.dbIndex > 0 && !supportsDbIndex(db.engine)) {
+      throw new BadRequestException("a database number applies to Redis, KeyDB and Dragonfly only");
+    }
 
     // Idempotent: the same DB is already linked -> return the existing link unchanged.
     const existing = await this.prisma.appDatabaseLink.findUnique({
@@ -166,6 +171,9 @@ export class AppDatabaseLinksService {
     const envVar = this.chooseEnvVar(input.envVar, db, await this.takenEnvVars(appId));
 
     const adopt = input.adoptEnv === true && this.appEnvKeys(app).has(envVar);
+    // the logical database the app already uses (redis://host:port/3 in the variable the link takes over): it is kept, never reset to 0
+    const adopted = adopt && supportsDbIndex(db.engine) ? redisDbIndexOf(this.appEnv(app)[envVar] ?? "") : null;
+    const dbIndex = input.dbIndex !== undefined ? input.dbIndex : adopted;
     await this.prisma.$transaction(async (tx) => {
       if (!app.dbNetwork) await tx.application.update({ where: { id: appId }, data: { dbNetwork: true } });
       if (adopt) {
@@ -174,12 +182,12 @@ export class AppDatabaseLinksService {
         // The flags follow the surviving keys, in the SAME update, so the two columns never drift.
         await tx.application.update({ where: { id: appId }, data: { envEnc: this.crypto.encrypt(JSON.stringify(env)), envMetaEnc: this.prunedMetaEnc(app, Object.keys(env)) } });
       }
-      await tx.appDatabaseLink.create({ data: { appId, databaseId: db.id, envVar, createdBy: userId } });
+      await tx.appDatabaseLink.create({ data: { appId, databaseId: db.id, envVar, createdBy: userId, ...(dbIndex && dbIndex > 0 ? { dbIndex } : {}) } });
     });
 
     if (!app.dbNetwork) await this.audit.log({ actor: userId, action: "app.db_network.update", target: appId, meta: { on: true } });
     if (adopt) await this.audit.log({ actor: userId, action: "app.env.update", target: appId, meta: { adoptedKey: envVar } });
-    await this.audit.log({ actor: userId, action: "app.database_link.create", target: appId, meta: { databaseId: db.id, envVar, engine: db.engine } });
+    await this.audit.log({ actor: userId, action: "app.database_link.create", target: appId, meta: { databaseId: db.id, envVar, engine: db.engine, ...(dbIndex && dbIndex > 0 ? { dbIndex } : {}) } });
     await this.audit.log({ actor: userId, action: "database.link.attach", target: db.id, meta: { appId, envVar } });
 
     const created = await this.prisma.appDatabaseLink.findUniqueOrThrow({ where: { appId_databaseId: { appId, databaseId: db.id } } });
@@ -222,8 +230,9 @@ export class AppDatabaseLinksService {
     return new Set(rows.map((r) => r.envVar));
   }
 
-  private viewOf(app: Application, db: Database, link: { id: string; envVar: string; createdAt: Date }, route: "internal" | null): DatabaseLinkView {
+  private viewOf(app: Application, db: Database, link: { id: string; envVar: string; createdAt: Date; dbIndex?: number | null }, route: "internal" | null): DatabaseLinkView {
     return {
+      ...(link.dbIndex ? { dbIndex: link.dbIndex } : {}),
       linkId: link.id,
       envVar: link.envVar,
       databaseId: db.id,

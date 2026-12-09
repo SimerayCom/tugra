@@ -6,7 +6,7 @@ import type { ProjectMoveCheck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMoveDbPortChoice, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
 import { codeText, detailVars } from "../lib/app-move";
-import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
+import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, warningVars, splitAckBlockers, targetServers, type AckItem, type MoveAckKey } from "../lib/project-server-move";
 import { fmtBytes } from "../lib/fleet";
 import { formatDateTime } from "../lib/format-time";
 import { formatBytes } from "../lib/import";
@@ -71,9 +71,11 @@ function Acknowledgements({ items, ticked, busy, onToggle }: { items: AckItem[];
 
 /** What the row comparison covered: exact counts say so, an estimate says "estimated". Never a percentage. */
 function consistencyLine(t: ReturnType<typeof useT>, c: NonNullable<ProjectMoveCheck["consistency"]>): string {
-  if (c.estimatedObjects === 0) return t("projectMove.report.consistencyExact", { objects: c.objects, rows: c.rows });
-  if (c.exactObjects === 0) return t("projectMove.report.consistencyEstimated", { objects: c.objects });
-  return t("projectMove.report.consistencyMixed", { objects: c.objects, exact: c.exactObjects, rows: c.rows, estimated: c.estimatedObjects });
+  // Redis / KeyDB: the keys each logical database held, one by one ("db0: 2, db3: 1")
+  const spaces = c.keyspaces && c.keyspaces.length > 0 ? ` ${t("projectMove.report.keyspaces", { list: c.keyspaces.map((k) => `db${k.db}: ${k.keys}`).join(", ") })}` : "";
+  if (c.estimatedObjects === 0) return t("projectMove.report.consistencyExact", { objects: c.objects, rows: c.rows }) + spaces;
+  if (c.exactObjects === 0) return t("projectMove.report.consistencyEstimated", { objects: c.objects }) + spaces;
+  return t("projectMove.report.consistencyMixed", { objects: c.objects, exact: c.exactObjects, rows: c.rows, estimated: c.estimatedObjects }) + spaces;
 }
 
 function Progress({ move }: { move: ProjectMoveView }) {
@@ -138,7 +140,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
             <ul style={{ listStyle: "none", margin: "10px 0 0", padding: 0 }}>
               {warnings.map((w) => {
                 const p = parseWarning(w);
-                return <li key={w} style={dim}>{t(`projectMove.warning.${p.code}`, { ref: p.ref ?? "" })}</li>;
+                return <li key={w} style={dim}>{t(`projectMove.warning.${p.code}`, warningVars(p.code, p.ref))}</li>;
               })}
             </ul>
           )}
@@ -324,7 +326,7 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
                     w.code === "app_notice" ? (
                       (w.items ?? []).map((it, n) => <li key={`${w.ref}:${it.code}:${n}`} style={dim}>{`${w.ref ?? ""}: ${codeText(t, "Warn", it.code, "", detailVars(it.details))}`}</li>)
                     ) : (
-                      <li key={`${w.code}:${w.ref ?? ""}:${i}`} style={dim}>{t(`projectMove.warning.${w.code}`, { ref: w.ref ?? "" })}</li>
+                      <li key={`${w.code}:${w.ref ?? ""}:${i}`} style={dim}>{t(`projectMove.warning.${w.code}`, warningVars(w.code, w.ref))}</li>
                     ),
                   )}
                 </ul>

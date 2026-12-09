@@ -738,10 +738,11 @@ export class ProjectMoveRunnerService {
         await this.assertFences(plan, sourceDbIds);
         const app = await this.prisma.application.findUnique({ where: { id: it.refId }, select: { status: true, dbNetwork: true, name: true } });
         if (!app) throw new StepError("unexpected");
-        const links = await this.prisma.appDatabaseLink.findMany({ where: { appId: it.refId }, select: { id: true, envVar: true, databaseId: true } });
+        const links = await this.prisma.appDatabaseLink.findMany({ where: { appId: it.refId }, select: { id: true, envVar: true, databaseId: true, dbIndex: true } });
         // Record everything rollback needs BEFORE the first link is touched, in its own stage: a failure or a restart half-way through the
         // removals still leaves a stored list to put back (rollback restores any app past "pending").
-        st.links = links.map((l) => ({ envVar: l.envVar, databaseId: l.databaseId }));
+        // (a Redis logical database the app uses, redis://host:port/3, travels with its link: the copy is linked with the same number)
+        st.links = links.map((l) => ({ envVar: l.envVar, databaseId: l.databaseId, ...(l.dbIndex ? { dbIndex: l.dbIndex } : {}) }));
         st.env = await this.envPrintOf(it.refId); // names and a count only, taken before the first link is removed
         st.hadDbNetwork = app.dbNetwork;
         st.wasRunning = app.status === "RUNNING" || plan.frozen.includes(it.refId);
@@ -786,7 +787,7 @@ export class ProjectMoveRunnerService {
         for (const l of st.links) {
           const copy = plan.dbs[l.databaseId]?.targetDbId;
           if (!copy) continue;
-          await this.links.create(row.actorId, it.refId, { databaseId: copy, envVar: l.envVar }).catch((e: unknown) => {
+          await this.links.create(row.actorId, it.refId, { databaseId: copy, envVar: l.envVar, ...(l.dbIndex ? { dbIndex: l.dbIndex } : {}) }).catch((e: unknown) => {
             throw this.wrap(e, "app_move_failed");
           });
         }
@@ -1195,7 +1196,7 @@ export class ProjectMoveRunnerService {
       const have = new Set(existing.map((l) => l.envVar));
       for (const l of st.links) {
         if (have.has(l.envVar)) continue;
-        await this.links.create(row.actorId, appId, { databaseId: l.databaseId, envVar: l.envVar });
+        await this.links.create(row.actorId, appId, { databaseId: l.databaseId, envVar: l.envVar, ...(l.dbIndex ? { dbIndex: l.dbIndex } : {}) });
       }
       if (st.links.length === 0 && st.hadDbNetwork) await this.prisma.application.update({ where: { id: appId }, data: { dbNetwork: true } });
     }
@@ -1277,7 +1278,11 @@ export class ProjectMoveRunnerService {
     if (!src) return false;
     // PostgreSQL: its comparison does not see large objects, so a match proves nothing about them; its copy goes back under the fence instead
     // (DbMoveService.reverseSync carries everything). MongoDB: the comparison does not cover users and roles. Neither is ever discarded on a match.
-    // Redis / KeyDB: the fingerprint reads logical database 0 only, so a key the copy alone holds in another one would pass unseen.
+    // Redis / KeyDB: left unprovable ON PURPOSE. The fingerprint reads every logical database and the ACL users are compared in both directions (the
+    // two calls below), but what it knows of a key's time to live is a SUM per class: the deadlines of the keys that expire later may differ by 3 s PER KEY
+    // in total, so a copy that extended ONE key's expiry (EXPIRE / PERSIST are writes too) by up to 3 s times the number of such keys (50 minutes among a
+    // thousand) still matches. A match would prove "no key was added, lost or changed" but not "no expiry was changed", and the copy is discarded on it:
+    // until a per-key bound exists (redis-rows.real.spec.ts documents the limit), both stay and the owner decides.
     if (src.engine === "POSTGRES" || src.engine === "MONGO" || src.engine === "REDIS" || src.engine === "KEYDB") return false;
     const f = this.otherFence;
     const c = this.otherConsistency;
@@ -1562,7 +1567,7 @@ export class ProjectMoveRunnerService {
         }
         if (u.stage === "moved") {
           const have = new Set((await this.prisma.appDatabaseLink.findMany({ where: { appId }, select: { envVar: true } })).map((l) => l.envVar));
-          for (const l of st.links) if (!have.has(l.envVar)) await this.links.create(actor, appId, { databaseId: l.databaseId, envVar: l.envVar });
+          for (const l of st.links) if (!have.has(l.envVar)) await this.links.create(actor, appId, { databaseId: l.databaseId, envVar: l.envVar, ...(l.dbIndex ? { dbIndex: l.dbIndex } : {}) });
           if (st.links.length === 0 && st.hadDbNetwork) await this.prisma.application.update({ where: { id: appId }, data: { dbNetwork: true } });
           u.stage = "relinked";
           await save();

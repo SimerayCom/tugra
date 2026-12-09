@@ -161,6 +161,8 @@ export const LinkDatabaseSchema = z
     envVar: z.string().min(1).max(128).optional(),
     // When the chosen key already exists as a literal in the app env, remove it so the link isn't shadowed.
     adoptEnv: z.boolean().optional(),
+    // Redis / KeyDB / Dragonfly only: the logical database the app uses (redis://host:port/<n>). Taken from the adopted variable when it names one.
+    dbIndex: z.number().int().min(0).max(1023).optional(),
   })
   .strict();
 export type LinkDatabaseInput = z.infer<typeof LinkDatabaseSchema>;

@@ -31,6 +31,11 @@ describe("progressProbeLines (real bash on real dd output files)", () => {
     expect(probe("t2")).toBe(2500);
   });
 
+  it("a stage that ended counts the summary's total once: the progress lines before it lag, they are not added to it", () => {
+    file("t4", "a.dump.gz", "1048576 bytes (1.0 MB, 1.0 MiB) copied, 1 s, 1.0 MB/s\r2097152 bytes (2.1 MB, 2.0 MiB) copied, 2 s, 1.0 MB/s\r\n40+1 records in\n40+1 records out\n2621440 bytes (2.6 MB, 2.5 MiB) copied, 2.4 s, 1.1 MB/s\n");
+    expect(probe("t4")).toBe(2621440);
+  });
+
   it("no file yet is zero, and an unrelated database's file never counts", () => {
     file("t3other", "x", "999 bytes (1 kB) copied\r");
     expect(probe("t3")).toBe(0);

@@ -12,12 +12,14 @@ const plain = (v: string): string => v.replace(/[^A-Za-z0-9_.-]/g, "_");
 
 /**
  * Lines that print `TUGRA_XFER_BYTES <n>`: the bytes so far over every counted stage of the database's transfer. A dd that finished leaves a
- * summary line ("records out"); the stages that follow each start from zero, so finished stages are summed with the running one.
+ * summary ("N+0 records out" and then, on a line of its own, "BYTES bytes (…) copied"); the stages that follow each start from zero, so finished
+ * stages are summed with the running one. The summary's bytes line is the stage's TOTAL (coreutils prints it AFTER the records lines; the progress
+ * lines before it lag up to a second behind): it replaces the stage's last progress count, it is never added to it.
  */
 export function progressProbeLines(nsId: string): string[] {
   return [
     `__sum=0`,
-    `for __f in /tmp/tugra-xfer.${plain(nsId)}.*.progress; do [ -f "$__f" ] || continue; __n=$(tr '\\r' '\\n' < "$__f" 2>/dev/null | awk '/records out/ { tot += last; last = 0; next } /^ *[0-9]+ bytes/ { last = $1 } END { print tot + last }'); __sum=$((__sum + \${__n:-0})); done`,
+    `for __f in /tmp/tugra-xfer.${plain(nsId)}.*.progress; do [ -f "$__f" ] || continue; __n=$(tr '\\r' '\\n' < "$__f" 2>/dev/null | awk '/records out/ { fin = 1; next } /^ *[0-9]+ bytes/ { if (fin) { tot += $1; last = 0; fin = 0 } else last = $1 } END { print tot + last }'); __sum=$((__sum + \${__n:-0})); done`,
     `echo "TUGRA_XFER_BYTES $__sum"`,
   ];
 }
