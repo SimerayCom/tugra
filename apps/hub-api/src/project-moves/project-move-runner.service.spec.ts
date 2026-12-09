@@ -82,7 +82,7 @@ interface Opts {
     slow?: { ms: number; bytes: number[] };
   };
   /** The write fence of the source database: raised ok, refused, or lapsed (it was up, the server says it no longer is). */
-  fence?: "ok" | "fail" | "lapsed" | "lost" | "lost_later" | "fail_after_prepare";
+  fence?: "ok" | "fail" | "lapsed" | "lost" | "lost_later" | "fail_after_prepare" | "until_stopped";
   /** The dump and the restore run for a while (they are asked about their bytes meanwhile); the dump's errorTail when it fails. */
   slowTransfer?: boolean;
   backupErrorTail?: string;
@@ -387,6 +387,8 @@ function make(o: Opts = {}) {
           if (o.fence === "lapsed") return verifies > 1;
           if (o.fence === "lost") return false;
           if (o.fence === "lost_later") return verifies <= 1;
+          // a stopped server holds no fence: once the copy has been stopped the live check can no longer say yes
+          if (o.fence === "until_stopped") return !w.calls.includes(`db.stop:${id}`);
           return true;
         }),
         keep: jest.fn(() => () => undefined),
@@ -794,6 +796,79 @@ describe("ProjectMoveRunnerService: the owner's undo fences in reverse", () => {
     expect(w.calls).not.toContain("db.remove:d1copy");
     expect(w.dbs.has("d1copy")).toBe(true);
     expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
+  });
+});
+
+describe("r3: an undo that stopped the fenced copy to carry its extra volumes back can still remove it", () => {
+  const undoVols = (o: Partial<Parameters<typeof make>[0]> = {}) => {
+    const t = make({
+      fence: "until_stopped",
+      extraVolumes: VOLS,
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+        },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      consistency: "ok",
+      ...o,
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.w.links.length = 0;
+    t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    return t;
+  };
+
+  it("the fence is proven live right BEFORE the copy is stopped; the confirmed stop is what lets the copy go (a stopped server holds no fence)", async () => {
+    const { svc, w } = undoVols();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.raise:d1copy", "fence.verify:d1copy", "db.stop:d1copy", "carry:tugra_dbv_d1_ext", "db.remove:d1copy"))).toBe(true);
+    expect(planOf(w).undo?.dbs.d1.copyStopped).toBe(true);
+  });
+
+  it("a carry that fails after the copy was stopped is resumed: the persisted stop, not a live check, lets the copy go", async () => {
+    const t = undoVols();
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBe(true);
+    expect(t.w.calls.some((c) => c.startsWith("db.remove"))).toBe(false);
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect(t.w.calls).toContain("db.remove:d1copy");
+  });
+
+  it("a copy whose fence was already gone when the undo came to stop it is not stopped for the carry and is kept", async () => {
+    const { svc, w } = undoVols({ fence: "lost" });
+    await svc.run("pm1");
+    expect(w.calls).not.toContain("db.stop:d1copy");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
+  });
+
+  it("a copy that was stopped and then started again is checked live again before it goes", async () => {
+    const t = undoVols();
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
+    await t.svc.run("pm1");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBe(true);
+    t.w.dbs.get("d1copy")!.status = "RUNNING"; // someone started it
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.calls).not.toContain("db.remove:d1copy");
+    expect(t.w.dbs.has("d1copy")).toBe(true);
   });
 });
 
