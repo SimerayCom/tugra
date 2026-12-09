@@ -83,7 +83,7 @@ export function splitAckBlockers(blockers: ProjectMovePreviewView["blockers"]): 
     }
     const rest = codes.filter((c) => !(c in APP_MOVE_ACK_BLOCKERS));
     if (ackable.length === 0) hard.push(b);
-    else if (rest.length > 0) hard.push({ ...b, codes: rest });
+    else if (rest.length > 0) hard.push({ ...b, codes: rest, ...(b.items ? { items: b.items.filter((i) => rest.includes(i.code)) } : {}) });
   }
   return { hard, acks: [...byAck].map(([ack, apps]) => ({ ack, apps: [...apps].filter(Boolean) })) };
 }

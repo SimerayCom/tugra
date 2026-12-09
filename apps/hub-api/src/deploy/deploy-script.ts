@@ -728,7 +728,12 @@ function b64(v: string): string {
 /** Inject the `x-access-token` user into an https git URL (token itself stays out). */
 // Persistent known_hosts dir (bind-mounted from the host into the agent), so accept-new TOFU survives an
 // agent recreate/self-update and a changed host key then HARD-FAILS (MITM caught) rather than silently re-trusting.
-const SSH_DIR = "/etc/tugra/ssh";
+export const SSH_DIR = "/etc/tugra/ssh";
+
+/** The ssh command git uses with a deploy key: the key file, no prompts, and host keys learned once and pinned in the persistent known_hosts. One definition for the build and the move preflight. */
+export function gitSshCommand(identityPath: string): string {
+  return `ssh -F /dev/null -i ${identityPath} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${SSH_DIR}/known_hosts`;
+}
 
 /** An SSH-form git URL: `ssh://…` or scp-style `user@host:path`. These clone with a deploy key, not a token. */
 export function isSshGitUrl(url: string): boolean {
@@ -1139,7 +1144,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   if (useSsh) {
     // Private SSH clone: the deploy key is written to a 0600 temp file (base64-piped, never in argv),
     // and host keys are learned/pinned in a persistent known_hosts (accept-new TOFU).
-    const sshEnv = `GIT_SSH_COMMAND="ssh -F /dev/null -i $sd/id -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${SSH_DIR}/known_hosts" GIT_TERMINAL_PROMPT=0`;
+    const sshEnv = `GIT_SSH_COMMAND="${gitSshCommand("$sd/id")}" GIT_TERMINAL_PROMPT=0`;
     authEnv = sshEnv;
     steps.push(
       ...secretsDirPrelude(),

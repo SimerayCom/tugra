@@ -3243,6 +3243,8 @@ export interface MovePreflightResult {
     hostPort: { from: number | null; to: number | null };
     targetIp: string | null;
     link: { ok: boolean; mbps: number | null } | null;
+    /** What happens to the app's image (carried as it runs, built again, pulled by the target). */
+    image?: { mode: "carry" | "build" | "pull" | "none"; sizeBytes: number | null; buildHost?: "source" | "target" | null } | null;
   };
 }
 export interface AppMoveVolume {

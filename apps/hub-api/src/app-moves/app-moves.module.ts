@@ -4,6 +4,7 @@ import { AgentGatewayModule } from "../agent-gateway/agent-gateway.module";
 import { ApplicationsModule } from "../applications/applications.module";
 import { CryptoModule } from "../crypto/crypto.module";
 import { DnsModule } from "../dns/dns.module";
+import { GitSourcesModule } from "../git-sources/git-sources.module";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { AppMovesController } from "./app-moves.controller";
 import { MoveCertFollowup } from "./move-cert-followup";
@@ -22,7 +23,7 @@ import { VolumeRelayService } from "./volume-relay.service";
  * never by injection, so there is no module cycle.
  */
 @Module({
-  imports: [AgentGatewayModule, ApplicationsModule, CryptoModule, DnsModule, NotificationsModule],
+  imports: [AgentGatewayModule, ApplicationsModule, CryptoModule, DnsModule, GitSourcesModule, NotificationsModule],
   controllers: [AppMovesController, VolumeRelayController],
   providers: [AppMovesService, AppMoveRunnerService, AppMoveRecoveryService, AppMoveArchiveSweeper, MoveCertFollowup, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],
   exports: [AppMovesService, AppMoveRunnerService, MovePreflightService, PartTransferService, VolumeRelayService, ImageCarryService],

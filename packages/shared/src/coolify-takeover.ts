@@ -773,10 +773,15 @@ export const PROJECT_MOVE_BLOCKERS = [
   "project_move_active",
   "image_unavailable",
   "db_used_outside",
+  // The fit checks of the servers (agent, engine, tools, network) when the project has databases or no app to carry them, and the whole
+  // project's disk need against what the target has free.
+  "host_check_failed",
+  "target_disk_insufficient",
+  "target_disk_unknown",
 ] as const;
 export type ProjectMoveBlockerCode = (typeof PROJECT_MOVE_BLOCKERS)[number];
 
-export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable"] as const;
+export const PROJECT_MOVE_WARNINGS = ["app_redeploy_after_relink", "pitr_not_carried", "db_config_only", "db_extra_volumes_carried", "items_left_behind", "image_carried", "db_reached_by_address", "env_unreadable", "swarm_service_not_moved", "app_notice"] as const;
 export type ProjectMoveWarningCode = (typeof PROJECT_MOVE_WARNINGS)[number];
 
 export const PROJECT_MOVE_FAILURE_CODES = [

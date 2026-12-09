@@ -208,7 +208,7 @@ describe("assemblePreflight — probe results (fail closed)", () => {
   it("no_curl and no_tool come from the probe's tool markers", () => {
     const r = assemblePreflight(facts({ targetProbe: probe({ tools: { curl: false, split: true, sha256sum: false, gzip: true, helper: true } }) }));
     expect(codes(r)).toEqual(["no_curl", "no_tool"]);
-    expect(r.blockers.find((b) => b.code === "no_tool")!.details).toEqual({ serverId: "s2", tools: ["sha256sum"] });
+    expect(r.blockers.find((b) => b.code === "no_tool")!.details).toEqual({ serverId: "s2", server: "s2", side: "target", tools: ["sha256sum"] });
   });
 
   it("an existing volume whose size could not be measured is probe_failed (cannot verify disk fit)", () => {
@@ -501,5 +501,138 @@ describe("pure helpers", () => {
     const withHist = estimateDowntimeSec({ volumeBytes: [], linkMbps: null, recentDeployMs: [100_000, 20_000, 60_000], source: "GIT", stop: false });
     expect(withHist).toEqual({ low: Math.round((10 + 60) * 0.6), high: Math.round((10 + 60) * 1.8) }); // median 60s, no stop
     expect(estimateDowntimeSec({ volumeBytes: [], linkMbps: null, recentDeployMs: [], source: "COMPOSE", stop: false }).high).toBe(Math.round((10 + 180) * 1.8));
+  });
+});
+
+// ───────────── the fit checks inside the assembled preflight (rows 30, 32, 38, 43, 44, 47, 48, 54, 69, 74, 80, 85, 86, MinIO) ─────────────
+
+import { MOVE_EXTRA_TOOLS, type FitApp } from "./move-preflight-fit";
+import type { FitProbe } from "./move-preflight-probe";
+
+const fitProbe = (over: Partial<FitProbe> = {}): FitProbe => ({ docker: "27.3.1", arch: "amd64", tools: { gunzip: true, awk: true, base64: true, mktemp: true }, running: null, images: {}, registry: {}, net: {}, ...over });
+const fitApp = (over: Partial<FitApp> = {}): FitApp => ({ name: "blog", source: "IMAGE", prebuildEligible: false, pinSha: null, gitBranch: "main", hasGitCredentials: false, registryRefs: [], localRefs: [], needsDns01: false, ...over });
+const withFit = (over: { app?: Partial<FitApp>; source?: Partial<FitProbe> | null; target?: Partial<FitProbe> | null; git?: unknown; server?: Record<string, unknown>; [k: string]: unknown } = {}) => {
+  const { app, source, target, git, server, ...rest } = over;
+  const fs = (id: string, o: Record<string, unknown> = {}) => ({ id, name: id, online: true, agentVersion: "0.1.0-beta.89", arch: "amd64", dns01: false, ...o });
+  return facts({
+    ...rest,
+    fit: {
+      app: fitApp(app),
+      server: { source: fs("s1", server), target: fs("s2") },
+      probe: { source: source === null ? null : fitProbe(source), target: target === null ? null : fitProbe(target) },
+      failed: { source: false, target: false },
+      git: (git as never) ?? { state: "skipped" },
+      needTools: { source: MOVE_EXTRA_TOOLS, target: MOVE_EXTRA_TOOLS },
+      maxImageBytes: 40 * GiB,
+      carryRegistryImages: false,
+      live: false,
+    },
+  });
+};
+
+describe("assemblePreflight — the fit checks", () => {
+  it("a healthy fit adds nothing (no blocker, no warning, image mode none)", () => {
+    const r = assemblePreflight(withFit());
+    expect(r.ok).toBe(true);
+    expect(r.plan.image).toEqual({ mode: "none", sizeBytes: null, buildHost: null });
+  });
+
+  it("row 80/85: the blockers carry the server and both versions; the old feature-flag blocker is not repeated for a server already named", () => {
+    const r = assemblePreflight(withFit({ server: { agentVersion: "0.1.0-beta.70" }, source: { docker: "19.3.0" } }));
+    expect(r.blockers.filter((b) => b.code === "agent_version_too_old").map((b) => b.details)).toEqual([{ side: "source", server: "s1", serverId: "s1", version: "0.1.0-beta.70", minVersion: "0.1.0-beta.78" }]);
+    expect(r.blockers.find((b) => b.code === "docker_too_old")!.details).toMatchObject({ side: "source", server: "s1", version: "19.3.0", minVersion: "20.10.0" });
+    const old = assemblePreflight(withFit({ server: { agentVersion: "0.1.0-beta.70", supportsOriginEnv: false } }));
+    expect(old.blockers.some((b) => b.code === "agent_version_too_old")).toBe(true);
+    expect(old.blockers.some((b) => b.code === "agent_too_old" && b.details?.serverId === "s1")).toBe(false);
+    expect(old.blockers.some((b) => b.code === "agent_too_old")).toBe(false);
+  });
+
+  it("row 86: tools from the fit probe join the probe's own list in ONE no_tool blocker per server, named", () => {
+    const r = assemblePreflight(withFit({ target: { tools: { gunzip: false, awk: true, base64: true, mktemp: true } }, targetProbe: probe({ tools: { curl: true, split: true, sha256sum: false, gzip: true, helper: true } }) }));
+    const nt = r.blockers.filter((b) => b.code === "no_tool");
+    expect(nt).toHaveLength(1);
+    expect(nt[0].details).toEqual({ serverId: "s2", server: "s2", side: "target", tools: ["sha256sum", "gunzip"] });
+  });
+
+  it("row 32: a target that cannot reach the hub is blocked with the curl exit", () => {
+    const r = assemblePreflight(withFit({ target: { net: { hub: { http: 0, curlExit: 28 } } } }));
+    expect(r.blockers.find((b) => b.code === "target_unreachable")!.details).toMatchObject({ server: "s2", target: "hub", curlExit: 28, reason: "timeout" });
+  });
+
+  it("MinIO: an unpullable registry image blocks, an image the registry serves does not", () => {
+    const ref = "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    const r = assemblePreflight(withFit({ app: { registryRefs: [ref] }, target: { registry: { [ref]: "auth" } }, source: { images: { [ref]: { id: "x", sizeBytes: 1, arch: "amd64" } } } }));
+    expect(r.blockers.find((b) => b.code === "image_not_pullable")!.details).toEqual({ image: ref, reason: "auth", sourceHasCopy: true });
+    expect(codes(assemblePreflight(withFit({ app: { registryRefs: [ref] }, target: { registry: { [ref]: "ok" } } })))).toEqual([]);
+  });
+
+  it("rows 38/47/48: no running container + a rejected token blocks; a running image does not need the repository", () => {
+    const gitApp = { source: "GIT" as const, prebuildEligible: true, pinSha: "abcdef0123456789" };
+    const stuck = assemblePreflight(withFit({ app: gitApp, source: { running: { state: "none" } }, git: { state: "read", check: { branch: "auth", commit: "na" } } }));
+    expect(codes(stuck)).toEqual(["git_auth_failed"]);
+    const carried = assemblePreflight(withFit({ app: gitApp, source: { running: { state: "present", id: "sha256:" + "a".repeat(64), sizeBytes: GiB, arch: "amd64" } }, git: { state: "read", check: { branch: "gone", commit: "na" } } }));
+    expect(carried.ok).toBe(true);
+    expect(carried.plan.image).toEqual({ mode: "carry", sizeBytes: GiB, buildHost: null });
+    expect(warnCodes(carried)).toContain("running_image_carried");
+  });
+
+  it("row 69: DNS-01 is judged even for a never-deployed app (database facts only); its agent-side checks stay off", () => {
+    const neverDeployed = (f: PreflightFacts): PreflightFacts => ({ ...f, app: { ...f.app, status: "NEW" }, sourceProbe: null, targetProbe: null });
+    const c = assemblePreflight(neverDeployed(withFit({ app: { needsDns01: true }, source: null, target: null })));
+    expect(c.plan.cheap).toBe(true);
+    expect(c.blockers.map((b) => b.code)).toEqual(["dns01_unavailable"]);
+    expect(c.blockers[0].details).toEqual({ server: "s2" });
+    expect(assemblePreflight(neverDeployed(withFit({ server: { agentVersion: null }, source: null, target: null }))).ok).toBe(true);
+  });
+
+  it("a caller that gives no fit facts gets the pre-fit checks only (nothing new can block it)", () => {
+    expect(assemblePreflight(facts()).plan.image).toBeNull();
+  });
+});
+
+describe("assemblePreflight — row 30: disk, with numbers", () => {
+  const sized = (kb: number) => probe({}, { tugra_appv_capp_data: { exists: true, kb, label: null } });
+  const free = (p: MoveProbe, staging: number, docker: number, same: boolean): MoveProbe => ({ ...p, df: { [MOVE_STAGING_ROOT]: { availKb: staging, dev: "5" }, [DOCKER_ROOT]: { availKb: docker, dev: same ? "5" : "6" } } });
+  const B = 10 * GiB;
+
+  it("names the server, the disk area and what is needed against what is free", () => {
+    const stage = Math.ceil((1.02 * B + 512 * MiB) / 1024);
+    const r = assemblePreflight(facts({ sourceProbe: sized(B / 1024), targetProbe: free(probe(), stage, 1024, false) }));
+    const d = r.blockers.find((b) => b.code === "disk_insufficient")!.details!;
+    expect(d).toMatchObject({ side: "target", area: "docker", server: "s2", serverId: "s2", freeBytes: 1024 * 1024 });
+    expect(d.needBytes).toBe(Math.ceil(1.05 * B + 512 * MiB));
+    expect(d.shortfalls).toEqual([{ side: "target", area: "docker", needBytes: Math.ceil(1.05 * B + 512 * MiB), freeBytes: 1024 * 1024 }]);
+  });
+
+  it("a shared target disk reports one area and the doubled need", () => {
+    const r = assemblePreflight(facts({ sourceProbe: sized(B / 1024), targetProbe: free(probe(), 2048, 2048, true) }));
+    expect(r.blockers.find((b) => b.code === "disk_insufficient")!.details).toMatchObject({ side: "target", area: "shared", needBytes: Math.ceil(2.05 * B + GiB) });
+  });
+
+  it("the image that travels counts like a volume: it fills the staging area of both hosts and the target's Docker root", () => {
+    const fit = (running: number) => withFit({ app: { source: "GIT", prebuildEligible: true }, source: { running: { state: "present", id: "sha256:" + "a".repeat(64), sizeBytes: running, arch: "amd64" } } } as never);
+    const tight = free(probe(), Math.ceil((1.02 * 10 * GiB + 512 * MiB) / 1024), Math.ceil((1.05 * 10 * GiB + 512 * MiB) / 1024), false);
+    const ok = assemblePreflight({ ...fit(10 * GiB), sourceProbe: sized(0), targetProbe: tight });
+    expect(codes(ok)).toEqual([]);
+    expect(ok.plan.image).toEqual({ mode: "carry", sizeBytes: 10 * GiB, buildHost: null });
+    const volumeOnly = assemblePreflight({ ...fit(10 * GiB), sourceProbe: sized(0), targetProbe: free(probe(), 100 * 1024, 100 * 1024, false) });
+    expect(codes(volumeOnly)).toEqual(["disk_insufficient"]);
+    expect(volumeOnly.blockers[0].details).toMatchObject({ needBytes: expect.any(Number), area: expect.any(String) });
+  });
+
+  it("diskVerdict lists every short place; a volume-only call is unchanged", () => {
+    const v = diskVerdict({ totalBytes: 10 * GiB, sourceStagingFreeBytes: 1, targetStagingFreeBytes: 1, targetDockerFreeBytes: 1, targetSameDevice: false });
+    expect(v.shortfalls.map((s) => `${s.side}:${s.area}`)).toEqual(["source:staging", "target:staging", "target:docker"]);
+    expect(diskVerdict({ totalBytes: 0, extraBytes: 0, sourceStagingFreeBytes: 0, targetStagingFreeBytes: 0, targetDockerFreeBytes: 0, targetSameDevice: true }).shortfalls).toEqual([]);
+    expect(diskVerdict({ totalBytes: 0, extraBytes: 5 * GiB, sourceStagingFreeBytes: 0, targetStagingFreeBytes: 0, targetDockerFreeBytes: 0, targetSameDevice: true }).ok).toBe(false);
+  });
+});
+
+describe("assemblePreflight — rows 54 and 74", () => {
+  it("row 54: a swarm service says it is not moved; row 74: previews are listed with their pull requests and count", () => {
+    const sw = assemblePreflight(facts({ app: { clusterId: "cl1" } }));
+    expect(sw.blockers.find((b) => b.code === "cluster_app")).toBeDefined();
+    const pv = assemblePreflight(facts({ db: { previewPrs: [4, 9] } }));
+    expect(pv.blockers.find((b) => b.code === "previews_exist")!.details).toEqual({ prs: [4, 9], count: 2 });
   });
 });

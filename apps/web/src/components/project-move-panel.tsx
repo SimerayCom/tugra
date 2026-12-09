@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppMoveAck, ProjectMoveView } from "@tugra/shared";
 import { api, type ProjectMovePreviewView } from "../lib/api";
 import { useT } from "../i18n/provider";
+import { codeText, detailVars } from "../lib/app-move";
 import { MOVE_ACKS, ackBody, blockersOf, moveCanCancel, moveCanRollback, moveErrorKey, moveHasSafetyCopy, moveIsActive, parseWarning, splitAckBlockers, targetServers, type AckItem } from "../lib/project-server-move";
 import { formatDateTime } from "../lib/format-time";
 import { Badge, Btn, SectionCard, Working } from "./ui";
@@ -23,7 +24,16 @@ function Blockers({ blockers }: { blockers: ProjectMovePreviewView["blockers"] }
       {blockers.map((b, i) => (
         <li key={`${b.code}:${b.ref ?? ""}:${i}`} style={{ ...li, color: "var(--c-r)" }}>
           {b.ref && <strong>{b.ref}</strong>}
-          <span>{t(`projectMove.blocker.${b.code}`, { codes: (b.codes ?? []).join(", ") })}</span>
+          {b.items && b.items.length > 0 ? (
+            // each finding of the app (or server) with its own text and numbers: what is missing, which version, how much disk
+            <ul style={{ listStyle: "none", margin: 0, padding: 0, flex: "1 1 100%" }}>
+              {b.items.map((it, n) => (
+                <li key={`${it.code}:${n}`}>{codeText(t, "Blocker", it.code, "", detailVars(it.details))}</li>
+              ))}
+            </ul>
+          ) : (
+            <span>{t(`projectMove.blocker.${b.code}`, { codes: (b.codes ?? []).join(", "), ...detailVars(b.details) })}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -284,7 +294,13 @@ export function ProjectMovePanel({ projectId, projectName, teamId, excludeServer
               {blockers.length === 0 && !unticked && <p style={note("var(--c-g)")}>{t("projectMove.noBlockers")}</p>}
               {p.warnings.length > 0 && (
                 <ul style={{ listStyle: "none", margin: "8px 0 0", padding: 0 }}>
-                  {p.warnings.map((w, i) => <li key={`${w.code}:${w.ref ?? ""}:${i}`} style={dim}>{t(`projectMove.warning.${w.code}`, { ref: w.ref ?? "" })}</li>)}
+                  {p.warnings.map((w, i) =>
+                    w.code === "app_notice" ? (
+                      (w.items ?? []).map((it, n) => <li key={`${w.ref}:${it.code}:${n}`} style={dim}>{`${w.ref ?? ""}: ${codeText(t, "Warn", it.code, "", detailVars(it.details))}`}</li>)
+                    ) : (
+                      <li key={`${w.code}:${w.ref ?? ""}:${i}`} style={dim}>{t(`projectMove.warning.${w.code}`, { ref: w.ref ?? "" })}</li>
+                    ),
+                  )}
                 </ul>
               )}
               <div style={{ display: "grid", gap: 8, marginTop: 10 }}>

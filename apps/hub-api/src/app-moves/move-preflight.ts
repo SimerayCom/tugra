@@ -20,6 +20,7 @@ import {
 } from "./app-move-scripts";
 import { cpusetExceedsTarget, gpuNotReadyOnTarget, hasHostMounts, hasPrivilegedGrant } from "./move-target-fit";
 import { rebaseSelfUrls } from "./rebase-self-urls";
+import { dns01Finding, evaluateFit, type FitApp, type FitFacts, type FitResult } from "./move-preflight-fit";
 import { DEFAULT_PART_MIB, MAX_PART_MIB, MIN_PART_MIB, clampPartMib } from "./part-size";
 import type { MoveAppPreflightResult } from "./dto";
 
@@ -128,6 +129,11 @@ export interface PreflightFacts {
    * databases (under the same names), so the app keeps it instead of being refused. Never settable through the HTTP API.
    */
   dbNetworkCarried?: boolean;
+  /**
+   * What the fit probes read and the app's image facts (move-preflight-fit.ts). Always set by the service; a caller that leaves it out gets the
+   * pre-fit checks only. For a never-deployed app only its database-fact check (DNS-01) runs.
+   */
+  fit?: FitFacts & { app: FitApp };
   /** Parsed probe per side; null = that agent was offline or its probe output was unusable. */
   sourceProbe: MoveProbe | null;
   targetProbe: MoveProbe | null;
@@ -228,23 +234,44 @@ export function estimateDowntimeSec(opts: {
   return { low: Math.max(1, Math.round(t * 0.6)), high: Math.max(2, Math.round(t * 1.8)) };
 }
 
-/** Sizing rule (spec 4.1): source staging, and target staging/docker-root with the same-device doubling. */
+/** One place that is too small: which side, which disk and how many bytes it needs against what is free. */
+export interface DiskShortfall {
+  side: "source" | "target";
+  /** `staging` = /etc/tugra, `docker` = Docker's root, `shared` = both on one device (the target's same-device rule). */
+  area: "staging" | "docker" | "shared";
+  needBytes: number;
+  freeBytes: number;
+}
+
+/**
+ * Sizing rule (spec 4.1): source staging, and target staging/docker-root with the same-device doubling. Each figure carries its margin (2 to
+ * 5 percent plus 512 MiB, a GiB on a shared device). `extraBytes` is what travels besides the volumes (the image the app runs): it lands in
+ * the same places. `shortfalls` lists every place that is too small, with the numbers.
+ */
 export function diskVerdict(opts: {
   totalBytes: number;
+  extraBytes?: number;
   sourceStagingFreeBytes: number | null;
   targetStagingFreeBytes: number | null;
   targetDockerFreeBytes: number | null;
   targetSameDevice: boolean;
-}): { ok: boolean; unknown: boolean; details: Record<string, number | boolean | null> } {
-  const B = opts.totalBytes;
+}): { ok: boolean; unknown: boolean; details: Record<string, number | boolean | null>; shortfalls: DiskShortfall[] } {
+  const B = opts.totalBytes + (opts.extraBytes ?? 0);
   const details = { totalBytes: B, sourceStagingFreeBytes: opts.sourceStagingFreeBytes, targetStagingFreeBytes: opts.targetStagingFreeBytes, targetDockerFreeBytes: opts.targetDockerFreeBytes, targetSameDevice: opts.targetSameDevice };
-  if (B <= 0) return { ok: true, unknown: false, details };
+  const shortfalls: DiskShortfall[] = [];
+  if (B <= 0) return { ok: true, unknown: false, details, shortfalls };
   const srcNeed = 1.02 * B + 512 * MiB;
-  if (opts.sourceStagingFreeBytes == null || opts.targetStagingFreeBytes == null || opts.targetDockerFreeBytes == null) return { ok: false, unknown: true, details };
-  let ok = opts.sourceStagingFreeBytes >= srcNeed;
-  if (opts.targetSameDevice) ok = ok && opts.targetStagingFreeBytes >= 2.05 * B + GiB;
-  else ok = ok && opts.targetStagingFreeBytes >= 1.02 * B + 512 * MiB && opts.targetDockerFreeBytes >= 1.05 * B + 512 * MiB;
-  return { ok, unknown: false, details };
+  if (opts.sourceStagingFreeBytes == null || opts.targetStagingFreeBytes == null || opts.targetDockerFreeBytes == null) return { ok: false, unknown: true, details, shortfalls };
+  const check = (side: DiskShortfall["side"], area: DiskShortfall["area"], need: number, free: number): void => {
+    if (free < need) shortfalls.push({ side, area, needBytes: Math.ceil(need), freeBytes: free });
+  };
+  check("source", "staging", srcNeed, opts.sourceStagingFreeBytes);
+  if (opts.targetSameDevice) check("target", "shared", 2.05 * B + GiB, opts.targetStagingFreeBytes);
+  else {
+    check("target", "staging", 1.02 * B + 512 * MiB, opts.targetStagingFreeBytes);
+    check("target", "docker", 1.05 * B + 512 * MiB, opts.targetDockerFreeBytes);
+  }
+  return { ok: shortfalls.length === 0, unknown: false, details, shortfalls };
 }
 
 export interface PlannedVolume {
@@ -295,6 +322,20 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
     warnings.push({ code, ...(details ? { details } : {}) });
   };
 
+  // The fit checks (engine, agent, network, images, build source): only for an app that has something to move. A never-deployed app is
+  // still judged on what needs no agent (DNS-01).
+  const fit: FitResult | null = f.fit && !cheap ? evaluateFit(f.fit.app, f.fit) : null;
+  if (fit) {
+    for (const x of fit.findings) {
+      if (x.kind === "blocker") hard(x.code as AppMoveBlockerCode, x.message, x.details);
+      else warn(x.code as AppMoveWarningCode, x.details);
+    }
+  } else if (f.fit && cheap) {
+    const d = dns01Finding(f.fit.app, f.fit.server.target);
+    if (d) hard(d.code, "The app needs a DNS-01 certificate and the target server has no DNS provider credentials.", d.details);
+  }
+  const versionBlocked = new Set(blockers.filter((b) => b.code === "agent_version_too_old").map((b) => String(b.details?.serverId)));
+
   // ── identity / topology (DB facts; run for the cheap path too) ──
   if (source.id === target.id) hard("same_server", "The target is the server the app already runs on.");
   if (source.teamId !== target.teamId) hard("cross_team", "The target server belongs to another team.");
@@ -302,7 +343,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
   if (app.adoptedCompose) hard("adopted_compose", "A compose project adopted in place runs from files on this server and cannot be moved.");
   if (app.clusterId) hard("cluster_app", "Swarm/cluster apps cannot be moved with this tool.");
   if (target.swarmRole) hard("target_in_cluster", "The target server is a node of a cluster's swarm.");
-  if (db.previewPrs.length) hard("previews_exist", "Delete the app's preview deployments first.", { prs: db.previewPrs });
+  if (db.previewPrs.length) hard("previews_exist", "Delete the app's preview deployments first.", { prs: db.previewPrs, count: db.previewPrs.length });
   if (db.dbLinkCount > 0) hard("db_links_exist", "Unlink the app's managed databases first (their network routes are per-server).", { count: db.dbLinkCount });
   if (app.dbNetwork && !f.dbNetworkCarried) hard("db_network", "Disable the database network first (it is node-local).");
   if (db.rolloutActive) hard("rollout_active", "A fleet rollout is touching this app.");
@@ -386,7 +427,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
       if (!srv.online) hard(side === "source" ? "agent_offline_source" : "agent_offline_target", `The ${side} server's agent is offline.`, { serverId: srv.id });
     }
     for (const srv of [source, target]) {
-      if (srv.online && !srv.supportsOriginEnv) {
+      if (srv.online && !srv.supportsOriginEnv && !versionBlocked.has(srv.id)) {
         hard("agent_too_old", "The agent on this server is too old for app moves — update it first (Servers → Update agent). An agent that cannot self-update cleanly must be moved by hand once.", { serverId: srv.id });
       }
       for (const cap of ["deploy", "backup"] as const) {
@@ -403,8 +444,8 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
         continue;
       }
       if (!probe.tools.curl) hard("no_curl", "curl is not installed on this server.", { serverId: srv.id });
-      const missing = MOVE_TOOLS.filter((t) => t !== "curl" && t !== "helper" && !probe.tools[t]);
-      if (missing.length) hard("no_tool", `Required tools are missing on this server: ${missing.join(", ")}.`, { serverId: srv.id, tools: missing });
+      const missing = [...MOVE_TOOLS.filter((t) => t !== "curl" && t !== "helper" && !probe.tools[t]), ...(fit?.missingTools[side] ?? [])];
+      if (missing.length) hard("no_tool", `Required tools are missing on this server: ${missing.join(", ")}.`, { serverId: srv.id, server: srv.name, side, tools: missing });
     }
 
     // sizes + states from the source probe
@@ -445,6 +486,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
     if (f.sourceProbe && f.targetProbe) {
       const v = diskVerdict({
         totalBytes,
+        extraBytes: fit?.image.mode === "carry" ? (fit.image.sizeBytes ?? 0) : 0,
         sourceStagingFreeBytes: sourceStagingFree,
         targetStagingFreeBytes: targetFree,
         targetDockerFreeBytes: tDock?.availKb != null ? tDock.availKb * 1024 : null,
@@ -453,7 +495,12 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
         targetSameDevice: !tStage?.dev || !tDock?.dev || tStage.dev === tDock.dev,
       });
       if (v.unknown) hard("probe_failed", "Could not read free disk space on the source/target.", { subject: "df" });
-      else if (!v.ok) hard("disk_insufficient", "Not enough free disk space for the transfer.", v.details);
+      else if (!v.ok) {
+        // One blocker with the worst place's numbers on top (the web says "needs X, has Y on <server>"), every place listed under `shortfalls`.
+        const w = v.shortfalls[0];
+        const srv = w.side === "source" ? source : target;
+        hard("disk_insufficient", "Not enough free disk space for the transfer.", { ...v.details, side: w.side, area: w.area, server: srv.name, serverId: srv.id, needBytes: w.needBytes, freeBytes: w.freeBytes, shortfalls: v.shortfalls });
+      }
     }
 
     if (db.buildServerOnline === false) hard("build_server_offline", "The app's build server is offline.", { serverId: app.buildServerId });
@@ -491,6 +538,7 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
       hostPort: { from: app.hostPort, to: hostPortTo },
       targetIp,
       link: linkPlan,
+      image: fit ? { mode: fit.image.mode, sizeBytes: fit.image.sizeBytes, buildHost: fit.image.buildHost ?? null } : null,
     },
   };
 }

@@ -75,6 +75,12 @@ describe("splitAckBlockers / ackBody", () => {
     expect(r.acks).toEqual([{ ack: "hostMounts", apps: ["web"] }]);
   });
 
+  it("the findings travel with the codes that stay: an acknowledgeable one is dropped from both", () => {
+    const items = [{ code: "host_mounts" }, { code: "no_tool", details: { tools: ["awk"] } }];
+    const r = splitAckBlockers([{ code: "app_preflight_failed", ref: "web", codes: ["host_mounts", "no_tool"], items }]);
+    expect(r.hard).toEqual([{ code: "app_preflight_failed", ref: "web", codes: ["no_tool"], items: [{ code: "no_tool", details: { tools: ["awk"] } }] }]);
+  });
+
   it("sends only what is ticked", () => {
     expect(ackBody({})).toEqual({});
     expect(ackBody({ domainChanges: true, hostMounts: false, dropGpus: true })).toEqual({ domainChanges: true, dropGpus: true });

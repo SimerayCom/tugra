@@ -11,12 +11,21 @@ import { PROJECT_MOVE_BLOCKERS, PROJECT_MOVE_WARNINGS, type ProjectMoveBlockerCo
 
 export { PROJECT_MOVE_BLOCKERS, PROJECT_MOVE_WARNINGS };
 
+/** One finding of an app's own move preflight (or of a server check) with its structured parameters (names, versions, byte counts). */
+export interface PlanFinding {
+  code: string;
+  details?: Record<string, unknown>;
+}
+
 export interface PlanBlocker {
   code: ProjectMoveBlockerCode;
   /** The item (name) or server the blocker is about. */
   ref?: string;
   /** For `app_preflight_failed`: the app move preflight's own blocker codes. */
   codes?: string[];
+  /** The same blockers with their details (the web shows each with its own text and numbers): `app_preflight_failed`, `host_check_failed`; `target_disk_*` carries the disk figures in `details`. */
+  items?: PlanFinding[];
+  details?: Record<string, unknown>;
 }
 
 export interface PlanApp {
@@ -26,6 +35,8 @@ export interface PlanApp {
   status: string;
   /** Managed databases linked to this app (links are per server, so the move unlinks and relinks them). */
   linkedDbIds: string[];
+  /** A swarm service: its cluster schedules it, so it is not moved (and said so). */
+  clusterId?: string | null;
 }
 export interface PlanDb {
   id: string;
@@ -68,6 +79,14 @@ export interface PlanInput {
   appsWithActiveMove: ReadonlySet<string>;
   /** The local images of the items that move (see {@link PlanImage}); absent or empty = none. */
   images?: PlanImage[];
+  /** Per app id: the app move preflight's blockers with their details (the codes above, structured). */
+  appFindings?: Record<string, PlanFinding[]>;
+  /** Per app id: what the app's preflight says without stopping the move (an image that is built again, a registry that could not be asked). */
+  appNotices?: Record<string, PlanFinding[]>;
+  /** Server checks that belong to the project as a whole (databases need them even when no app moves): per server name. */
+  hostFindings?: Array<{ server: string; findings: PlanFinding[] }>;
+  /** The project's whole disk need on the target, measured once; absent = nothing to size. */
+  disk?: ProjectDiskInput | null;
 }
 
 export interface PlannedItem {
@@ -84,7 +103,7 @@ export interface Plan {
   sourceServerId: string | null;
   items: PlannedItem[];
   blockers: PlanBlocker[];
-  warnings: Array<{ code: ProjectMoveWarningCode; ref?: string; /** `image_carried`: the bytes that travel, when the source reported them. */ bytes?: number }>;
+  warnings: Array<{ code: ProjectMoveWarningCode; ref?: string; /** `image_carried`: the bytes that travel, when the source reported them. */ bytes?: number; /** `app_notice`: the app preflight's notes. */ items?: PlanFinding[] }>;
 }
 
 /** The preflight blockers the project move clears itself (it unlinks the app's databases and switches the database network off first). */
@@ -98,15 +117,56 @@ export function resolveSource(requested: string | undefined, apps: readonly { se
   return { serverId: null, several: servers.size > 1 };
 }
 
+const MiB = 1024 ** 2;
+const GiB = 1024 ** 3;
+
+/** What the whole project puts on the target: every app volume, every carried image and every database's data (restored there), measured on the source. */
+export interface ProjectDiskInput {
+  /** Sum of everything that ends up in the target's Docker root. */
+  totalBytes: number;
+  /** The biggest single item (staging holds one at a time). */
+  largestBytes: number;
+  /** Free space on the target: Docker's root and the staging area; null = could not be read. */
+  targetDockerFreeBytes: number | null;
+  targetStagingFreeBytes: number | null;
+  /** Both areas on one device (an unknown id counts as one: the stricter rule). */
+  sameDevice: boolean;
+  /** A database or volume whose size could not be read: the verdict is "unknown", never "fits". */
+  unsizedItems: string[];
+  server: string;
+}
+
+/**
+ * The project-wide disk rule: the target's Docker root must hold everything (5 percent + 512 MiB margin) and staging must hold the biggest
+ * item (2 percent + 512 MiB); on one device both at once (5 percent of the total + 2 percent of the biggest + 1 GiB). Same shape as one app move's rule (move-preflight diskVerdict), summed.
+ */
+export function projectDiskVerdict(d: ProjectDiskInput): PlanBlocker | null {
+  if (d.unsizedItems.length) return { code: "target_disk_unknown", ref: d.server, details: { items: d.unsizedItems } };
+  if (d.totalBytes <= 0) return null;
+  if (d.targetDockerFreeBytes == null || d.targetStagingFreeBytes == null) return { code: "target_disk_unknown", ref: d.server };
+  const dockerNeed = 1.05 * d.totalBytes + 512 * MiB;
+  const stageNeed = 1.02 * d.largestBytes + 512 * MiB;
+  if (d.sameDevice) {
+    const need = Math.ceil(1.05 * d.totalBytes + 1.02 * d.largestBytes + GiB);
+    return d.targetDockerFreeBytes < need ? { code: "target_disk_insufficient", ref: d.server, details: { needBytes: need, freeBytes: d.targetDockerFreeBytes, area: "shared" } } : null;
+  }
+  if (d.targetDockerFreeBytes < dockerNeed) return { code: "target_disk_insufficient", ref: d.server, details: { needBytes: Math.ceil(dockerNeed), freeBytes: d.targetDockerFreeBytes, area: "docker" } };
+  if (d.targetStagingFreeBytes < stageNeed) return { code: "target_disk_insufficient", ref: d.server, details: { needBytes: Math.ceil(stageNeed), freeBytes: d.targetStagingFreeBytes, area: "staging" } };
+  return null;
+}
+
 export function planProjectMove(input: PlanInput): Plan {
   const blockers: PlanBlocker[] = [];
   const warnings: Plan["warnings"] = [];
   const block = (b: PlanBlocker) => blockers.push(b);
   const src = input.sourceServerId;
 
-  const apps = input.apps.filter((a) => a.serverId === src);
+  const onSource = input.apps.filter((a) => a.serverId === src);
+  // A swarm service is scheduled by its cluster, not pinned to a server: it is never moved (the project says so) and stays where it is.
+  const swarm = onSource.filter((a) => !!a.clusterId);
+  const apps = onSource.filter((a) => !a.clusterId);
   const dbs = input.dbs.filter((d) => d.serverId === src);
-  const behind = input.apps.length - apps.length + (input.dbs.length - dbs.length);
+  const behind = input.apps.length - onSource.length + (input.dbs.length - dbs.length);
 
   if (!src) block({ code: "items_on_several_servers" });
   if (src && src === input.targetServerId) block({ code: "same_server" });
@@ -116,6 +176,7 @@ export function planProjectMove(input: PlanInput): Plan {
   if (!input.agentOnline.target) block({ code: "agent_offline_target", ref: input.targetServerId });
   if (!input.serversReady.source || !input.serversReady.target) block({ code: "server_not_ready" });
   if (behind > 0) warnings.push({ code: "items_left_behind" });
+  for (const a of swarm) warnings.push({ code: "swarm_service_not_moved", ref: a.name });
 
   const inProject = new Set([...apps.map((a) => a.id)]);
   for (const d of dbs) {
@@ -136,7 +197,12 @@ export function planProjectMove(input: PlanInput): Plan {
   for (const a of apps) {
     if (input.appsWithActiveMove.has(a.id)) block({ code: "app_move_active", ref: a.name });
     const codes = (input.appPreflight[a.id] ?? []).filter((c) => !SELF_RESOLVED_APP_BLOCKERS.includes(c));
-    if (codes.length) block({ code: "app_preflight_failed", ref: a.name, codes });
+    if (codes.length) {
+      const items = (input.appFindings?.[a.id] ?? []).filter((f) => codes.includes(f.code));
+      block({ code: "app_preflight_failed", ref: a.name, codes, ...(items.length ? { items } : {}) });
+    }
+    const notes = input.appNotices?.[a.id] ?? [];
+    if (notes.length) warnings.push({ code: "app_notice", ref: a.name, items: notes });
     if (a.linkedDbIds.length) warnings.push({ code: "app_redeploy_after_relink", ref: a.name });
   }
 
@@ -151,6 +217,12 @@ export function planProjectMove(input: PlanInput): Plan {
       const known = carried.every((i) => i.sizeBytes !== null);
       warnings.push({ code: "image_carried", ref: name, ...(known ? { bytes: carried.reduce((n, i) => n + (i.sizeBytes ?? 0), 0) } : {}) });
     }
+  }
+
+  for (const h of input.hostFindings ?? []) if (h.findings.length) block({ code: "host_check_failed", ref: h.server, items: h.findings });
+  if (input.disk) {
+    const d = projectDiskVerdict(input.disk);
+    if (d) block(d);
   }
 
   const items: PlannedItem[] = [

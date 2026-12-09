@@ -1,4 +1,4 @@
-import { envDbReferences, planProjectMove, resolveSource, SELF_RESOLVED_APP_BLOCKERS, type PlanApp, type PlanDb, type PlanInput } from "./project-move-plan";
+import { envDbReferences, planProjectMove, projectDiskVerdict, resolveSource, SELF_RESOLVED_APP_BLOCKERS, type PlanApp, type PlanDb, type PlanInput, type ProjectDiskInput } from "./project-move-plan";
 
 const app = (over: Partial<PlanApp> = {}): PlanApp => ({ id: "a1", name: "web", serverId: "s1", status: "RUNNING", linkedDbIds: [], ...over });
 const db = (over: Partial<PlanDb> = {}): PlanDb => ({ id: "d1", name: "main", engine: "POSTGRES", serverId: "s1", status: "RUNNING", backupDestinationId: "dest1", extraVolumes: 0, pitrEnabled: false, outsideLinkedApps: [], ...over });
@@ -142,5 +142,83 @@ describe("envDbReferences: the apps' own connection strings keep working through
     });
     expect(r.warnings).toEqual([{ code: "db_reached_by_address", ref: "legacy" }, { code: "env_unreadable", ref: "mystery" }]);
     expect(r.blockers).toEqual([]);
+  });
+});
+
+
+describe("rows 54 and 74: swarm services and preview deployments", () => {
+  it("row 54: a swarm service is never moved and the project says so (it does not block the others)", () => {
+    const p = planProjectMove(input({ apps: [app(), app({ id: "a2", name: "svc", clusterId: "cl1" })], dbs: [] }));
+    expect(p.blockers).toEqual([]);
+    expect(p.items.map((i) => i.name)).toEqual(["web"]);
+    expect(p.warnings).toContainEqual({ code: "swarm_service_not_moved", ref: "svc" });
+  });
+
+  it("a database a swarm service uses is not silently moved from under it", () => {
+    const p = planProjectMove(input({ apps: [app({ id: "a2", name: "svc", clusterId: "cl1", linkedDbIds: ["d1"] })], dbs: [db({ outsideLinkedApps: ["a2"] })] }));
+    expect(p.blockers).toContainEqual({ code: "db_linked_outside", ref: "main" });
+  });
+
+  it("a project of swarm services only has nothing to move", () => {
+    expect(codes(input({ apps: [app({ clusterId: "cl1" })], dbs: [] }))).toEqual(["empty_project"]);
+  });
+
+  it("row 74: the preview deployments of an app are listed with their pull requests inside the app's blocker", () => {
+    const p = planProjectMove(input({ dbs: [], appPreflight: { a1: ["previews_exist"] }, appFindings: { a1: [{ code: "previews_exist", details: { prs: [4, 9], count: 2 } }] } }));
+    expect(p.blockers).toEqual([{ code: "app_preflight_failed", ref: "web", codes: ["previews_exist"], items: [{ code: "previews_exist", details: { prs: [4, 9], count: 2 } }] }]);
+  });
+});
+
+describe("structured app findings and notices", () => {
+  it("the blockers keep their details; the codes the project resolves itself are left out of both", () => {
+    const p = planProjectMove(input({ dbs: [], appPreflight: { a1: ["db_links_exist", "docker_too_old"] }, appFindings: { a1: [{ code: "db_links_exist" }, { code: "docker_too_old", details: { server: "s2", version: "19.3", minVersion: "20.10.0" } }] } }));
+    expect(p.blockers).toEqual([{ code: "app_preflight_failed", ref: "web", codes: ["docker_too_old"], items: [{ code: "docker_too_old", details: { server: "s2", version: "19.3", minVersion: "20.10.0" } }] }]);
+  });
+
+  it("what an app's preflight says without stopping the move reaches the project as one note per app", () => {
+    const p = planProjectMove(input({ dbs: [], appNotices: { a1: [{ code: "image_will_be_built", details: { reason: "not_running", commit: "abc" } }] } }));
+    expect(p.blockers).toEqual([]);
+    expect(p.warnings).toContainEqual({ code: "app_notice", ref: "web", items: [{ code: "image_will_be_built", details: { reason: "not_running", commit: "abc" } }] });
+  });
+
+  it("server checks that belong to the whole project (databases need them with no app at all) block with the server's name", () => {
+    const p = planProjectMove(input({ apps: [], hostFindings: [{ server: "beta", findings: [{ code: "no_tool", details: { server: "beta", tools: ["gpg"] } }] }, { server: "alpha", findings: [] }] }));
+    expect(p.blockers).toEqual([{ code: "host_check_failed", ref: "beta", items: [{ code: "no_tool", details: { server: "beta", tools: ["gpg"] } }] }]);
+  });
+});
+
+describe("row 30: the project's disk need against the target", () => {
+  const GiB = 1024 ** 3;
+  const MiB = 1024 ** 2;
+  const d = (over: Partial<ProjectDiskInput> = {}): ProjectDiskInput => ({ totalBytes: 100 * GiB, largestBytes: 60 * GiB, targetDockerFreeBytes: 500 * GiB, targetStagingFreeBytes: 500 * GiB, sameDevice: false, unsizedItems: [], server: "beta", ...over });
+
+  it("fits: no blocker; nothing to move: no blocker", () => {
+    expect(projectDiskVerdict(d())).toBeNull();
+    expect(projectDiskVerdict(d({ totalBytes: 0, largestBytes: 0, targetDockerFreeBytes: null }))).toBeNull();
+  });
+
+  it("separate disks: Docker's root needs 1.05 x the total + 512 MiB, staging 1.02 x the biggest + 512 MiB, each reported with its numbers", () => {
+    const dockerNeed = Math.ceil(1.05 * 100 * GiB + 512 * MiB);
+    expect(projectDiskVerdict(d({ targetDockerFreeBytes: dockerNeed }))).toBeNull();
+    expect(projectDiskVerdict(d({ targetDockerFreeBytes: dockerNeed - 1 }))).toEqual({ code: "target_disk_insufficient", ref: "beta", details: { needBytes: dockerNeed, freeBytes: dockerNeed - 1, area: "docker" } });
+    const stageNeed = Math.ceil(1.02 * 60 * GiB + 512 * MiB);
+    expect(projectDiskVerdict(d({ targetStagingFreeBytes: stageNeed }))).toBeNull();
+    expect(projectDiskVerdict(d({ targetStagingFreeBytes: stageNeed - 1 }))).toMatchObject({ details: { area: "staging", needBytes: stageNeed } });
+  });
+
+  it("one shared disk needs both at once plus a GiB", () => {
+    const need = Math.ceil(1.05 * 100 * GiB + 1.02 * 60 * GiB + GiB);
+    expect(projectDiskVerdict(d({ sameDevice: true, targetDockerFreeBytes: need }))).toBeNull();
+    expect(projectDiskVerdict(d({ sameDevice: true, targetDockerFreeBytes: need - 1 }))).toMatchObject({ code: "target_disk_insufficient", details: { area: "shared", needBytes: need } });
+  });
+
+  it("an item or a server that could not be read is unknown, never fitting", () => {
+    expect(projectDiskVerdict(d({ unsizedItems: ["main"] }))).toEqual({ code: "target_disk_unknown", ref: "beta", details: { items: ["main"] } });
+    expect(projectDiskVerdict(d({ targetStagingFreeBytes: null }))).toEqual({ code: "target_disk_unknown", ref: "beta" });
+  });
+
+  it("it reaches the plan as a blocker", () => {
+    const p = planProjectMove(input({ disk: d({ targetDockerFreeBytes: 10 * GiB }) }));
+    expect(p.blockers).toEqual([expect.objectContaining({ code: "target_disk_insufficient", ref: "beta" })]);
   });
 });
