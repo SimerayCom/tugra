@@ -60,7 +60,7 @@ describe("App log drains (e2e)", () => {
           agent.send(
             JSON.stringify({
               type: "enroll", protocol: 2, token: created.body.enrollToken, publicKey: spkiB64, agentVersion: "e2e", hostname: "h", fingerprint: "f",
-              features: ["log_drains_v2", "log_drain_syslog_v1", "log_drain_gelf_v1", "log_drain_fluentd_v1"],
+              features: ["log_drains_v2", "log_drain_syslog_v1", "log_drain_gelf_v1", "log_drain_fluentd_v1", "cmd_sensitive_v1"],
             }),
           );
         } else if (msg.type === "enrolled") {

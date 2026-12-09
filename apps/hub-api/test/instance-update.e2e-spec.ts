@@ -63,7 +63,8 @@ describe("instance update status (e2e)", () => {
         checkIntervalMin: 60,
         lastCheckedAt: null,
         lastCheckError: null,
-        updater: { version: null, state: "unknown", behind: false, checkedAt: null }, // no updater has reported in test
+        // no updater has reported in test; the refresh bookkeeping (attempts, step, reason) is at rest
+        updater: { version: null, state: "unknown", behind: false, checkedAt: null, attempts: 0, maxAttempts: 5, nextAttemptAt: null, startedAt: null, step: null, reason: null, detail: null },
         halfUpdate: null, // no half-finished update in test
         inFlight: [], // nothing running in a fresh test hub
         hold: null,

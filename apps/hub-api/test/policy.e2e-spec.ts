@@ -78,7 +78,7 @@ describe("Compose policy: enforcement, exceptions, impact analysis, collaboratio
       agent.on("error", reject);
       agent.on("message", (raw) => {
         const msg = JSON.parse(raw.toString());
-        if (msg.type === "challenge") agent.send(JSON.stringify({ type: "enroll", protocol: 2, token: created.body.enrollToken, publicKey: spkiB64, agentVersion: "e2e", hostname: "h", fingerprint: "f" }));
+        if (msg.type === "challenge") agent.send(JSON.stringify({ type: "enroll", protocol: 2, token: created.body.enrollToken, publicKey: spkiB64, agentVersion: "e2e", hostname: "h", fingerprint: "f", features: ["cmd_sensitive_v1"] }));
         else if (msg.type === "enrolled") resolve();
         else if (msg.type === "command") {
           commands.push(msg.command);

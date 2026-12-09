@@ -25,8 +25,8 @@ const MUST_BE_SENSITIVE: Array<[string, string, string]> = [
   ["swarm join and rotate scripts (the tokens)", "clusters/swarm.service.ts", '"swarm", timeoutMs'],
   ["the S3 destination test (MC_HOST_*)", "destinations/destinations.service.ts", "buildDestinationTestScript("],
   ["the encryption check (the key)", "destinations/destinations.service.ts", "buildEncryptionCheckScript("],
-  ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", '"backup", RESTORE_TIMEOUT_MS'],
-  ["a database backup", "backups/backup-runner.service.ts", "buildBackupScript(this.toSpec(db), filename, dest)"],
+  ["a database restore (storage credentials, key)", "backups/backup-runner.service.ts", '"backup", commandTimeoutMs(RESTORE_TIMEOUT_MS'],
+  ["a database backup", "backups/backup-runner.service.ts", "buildBackupScript(this.toSpec(db), filename, dest, sizeNonce"],
   ["the Cloudflare connector token", "tunnel/tunnel.service.ts", "buildTunnelSetupScript("],
   ["the TLS private keys written to acme.json", "cutover/cutover-cert.service.ts", "buildAcmeWriteScript("],
   ["the registry login test", "registries/registries.service.ts", '"deploy", 30_000'],
@@ -75,7 +75,7 @@ describe("dispatches that carry secrets say so", () => {
 
   it("the updater's probe and refresh say sensitive: false, so an old agent can always be updated", () => {
     const text = src("update/stack-converge.service.ts");
-    for (const anchor of ["buildProbeScript(project)", "buildRefreshScript(plan)"]) {
+    for (const anchor of ["buildProbeScript(project)", "buildRefreshScript(refresh)"]) {
       const call = callAround("update/stack-converge.service.ts", anchor);
       expect(call).toMatch(/sensitive: false/);
       expect(text).toContain(anchor);

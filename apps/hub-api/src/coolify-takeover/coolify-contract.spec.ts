@@ -61,7 +61,8 @@ describe("Coolify takeover contract: Prisma state and migrations", () => {
   it("adds seven migrations after the previous newest, strictly increasing, one per lane, with no duplicate timestamp", () => {
     // The contract's seven, then each lane's own later migrations in its band 202612080X0000 (X = 1 A, 2 B, 3 C, 4 D, 5 E, 6 F, 7 G, 8 H); the security branch's later ones (from 12 Dec) sit after all of them.
     expect(mine.filter((n) => n < "20261208").map((n) => n.slice(0, 14))).toEqual(["20261207010000", "20261207020000", "20261207030000", "20261207040000", "20261207050000", "20261207060000", "20261207070000"]);
-    for (const n of mine.filter((n) => n >= "20261208")) expect(n).toMatch(/^(202612080[1-8]|202612090[1-9]|202612100[1-9]|20261211[0-5][0-9]|202612(1[2-9]|2[0-9]|3[01])[0-9]{2})0000_/);
+    // from 12 Dec the later branches (updater, backup, deploy, moves, security) take any time of their day: still strictly increasing and unique (below)
+    for (const n of mine.filter((n) => n >= "20261208")) expect(n).toMatch(/^((202612080[1-8]|202612090[1-9]|202612100[1-9]|20261211[0-5][0-9])0000|202612(1[2-9]|2[0-9]|3[01])[0-9]{6})_/);
     expect(new Set(names.map((n) => n.slice(0, 14))).size).toBe(names.length);
     const before = names.filter((n) => n < "20261207010000");
     expect(before[before.length - 1].slice(0, 14) < "20261207010000").toBe(true);
@@ -69,7 +70,8 @@ describe("Coolify takeover contract: Prisma state and migrations", () => {
 
   it("is additive: no drop, truncate, delete or column rewrite of an existing table", () => {
     for (const n of mine) {
-      const sql = readFileSync(join(dir, n, "migration.sql"), "utf8");
+      // statements only: a `--` comment that documents the way back (`-- Reverse: ... DROP COLUMN ...`) is not part of the migration
+      const sql = readFileSync(join(dir, n, "migration.sql"), "utf8").replace(/--[^\n]*/g, "");
       expect(sql).not.toMatch(/\b(DROP|TRUNCATE|RENAME)\b|\bDELETE FROM\b/i);
       expect(sql).not.toMatch(/ALTER COLUMN/i);
       expect(sql).not.toMatch(/SET NOT NULL/i);

@@ -52,13 +52,14 @@ describe("Database backups (e2e)", () => {
       agent.on("message", (raw) => {
         const msg = JSON.parse(raw.toString());
         if (msg.type === "challenge") {
-          agent.send(JSON.stringify({ type: "enroll", protocol: 2, token: enrollToken, publicKey: spkiB64, agentVersion: "e2e", hostname: "h", fingerprint: "f" }));
+          agent.send(JSON.stringify({ type: "enroll", protocol: 2, token: enrollToken, publicKey: spkiB64, agentVersion: "e2e", hostname: "h", fingerprint: "f", features: ["cmd_sensitive_v1"] }));
         } else if (msg.type === "enrolled") {
           resolve();
         } else if (msg.type === "command") {
           commands.push(msg.command);
-          // backup script ends with `stat -c %s` → echo a byte size
-          agent.send(JSON.stringify({ type: "command_result", reqId: msg.reqId, exitCode: 0, output: "20480" }));
+          // a backup script reports its stored size under the run's own nonce (written into the script by the hub): answer as an agent running it would
+          const nonce = /TUGRA_BACKUP_SIZE\.([0-9a-f]+)=/.exec(msg.command)?.[1];
+          agent.send(JSON.stringify({ type: "command_result", reqId: msg.reqId, exitCode: 0, output: nonce ? `TUGRA_BACKUP_SIZE.${nonce}=20480` : "20480" }));
         }
       });
     });
