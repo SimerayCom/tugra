@@ -61,6 +61,8 @@ ARG TARGETARCH
 ARG MC_VERSION=RELEASE.2025-08-13T08-35-41Z
 ARG MC_SHA256_AMD64=01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891
 ARG MC_SHA256_ARM64=14c8c9616cfce4636add161304353244e8de383b2e2752c0e9dad01d4c27c12c
+# The license, source directions and SPDX shipped next to mc must describe exactly the binary built here (checked below).
+COPY deploy/third-party/mc/SOURCE.md deploy/third-party/mc/mc.spdx.json /meta/
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/* \
  && case "$TARGETARCH" in amd64) S="$MC_SHA256_AMD64";; arm64) S="$MC_SHA256_ARM64";; *) echo "unsupported arch: $TARGETARCH" >&2; exit 1;; esac \
  && mkdir -p /out \
@@ -68,7 +70,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
  && { { curl -fsSL "https://github.com/minio/mc/releases/download/${MC_VERSION}/${F}" -o /out/mc && echo "$S  /out/mc" | sha256sum -c - ; } \
    || { echo "mc: upstream asset unavailable or different, using this repository's mirror" >&2; rm -f /out/mc; \
         curl -fsSL "https://github.com/SimerayCom/tugra/releases/download/mc-${MC_VERSION}/${F}" -o /out/mc && echo "$S  /out/mc" | sha256sum -c - ; } ; } \
- && chmod 0755 /out/mc
+ && chmod 0755 /out/mc \
+ && { grep -q "Release: ${MC_VERSION} " /meta/SOURCE.md && grep -q "$S" /meta/SOURCE.md && grep -q "\"versionInfo\": \"${MC_VERSION}\"" /meta/mc.spdx.json \
+      || { echo "mc: the bundled license/source metadata (deploy/third-party/mc) names another release or binary" >&2; exit 1; } ; }
 
 FROM debian:bookworm-slim
 # OCI metadata so the GHCR package links to the repo (and shows its README + logo) with license/vendor.
