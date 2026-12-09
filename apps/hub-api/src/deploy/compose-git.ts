@@ -27,7 +27,7 @@ import {
   type AppSpec,
 } from "./deploy-script";
 import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
-import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile, composeArtifact } from "./compose-script";
+import { composeOverride, effectiveComposeCarry, composeProject, composeGitDir, composeGitCloneDir, composeOpFile, composeArtifact } from "./compose-script";
 import { publishArtifactSteps } from "./lifecycle-script";
 import { composeRestartServices } from "./compose-restart";
 import { composeEnv, trustedDotenv } from "./compose-env";
@@ -166,7 +166,8 @@ export function buildComposeGitUpScript(
   // The repo's YAML is on the agent, not the hub: the default restart policy is decided from the RENDERED stack the hub
   // validated (the sha lock below guarantees it is what runs). Absent (a bare unit-test call) → nothing injected.
   const restartServices = composeRestartServices(renderedCompose);
-  const writeOverride = rows.length > 0 || restartServices.length > 0;
+  const carry = effectiveComposeCarry(app.composeCarry, renderedCompose);
+  const writeOverride = rows.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0;
   const overridePath = `${composeGitDir(app)}/override.yml`;
   lines.push(
     ...RENDER_IMAGE_PRELUDE,
@@ -181,7 +182,7 @@ export function buildComposeGitUpScript(
     ...certPreludeFor(app),
   );
   if (writeOverride) {
-    lines.push(`printf %s ${shq(b64(composeOverride(app, restartServices)))} | base64 -d > ${overridePath}`);
+    lines.push(`printf %s ${shq(b64(composeOverride({ ...app, composeCarry: carry }, restartServices)))} | base64 -d > ${overridePath}`);
   }
   lines.push(...registryLoginPrelude(app.registryAuth));
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";

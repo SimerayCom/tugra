@@ -33,10 +33,21 @@ interface RuleDef {
   field: string;
   test: RegExp;
   fix: string;
+  /** false = no admin exception can excuse it, in any stance (default true for a critical rule). */
+  excusable?: false;
 }
 
 // ORDER MATTERS: the first matching rule wins.
+//
+// HOST READS AND CROSS-CONTAINER REFERENCES are critical AND never excusable (no exception, no grace window, no stance): `include`,
+// `extends`, top-level / service `secrets` and `configs` make Compose read files the policy never saw (a host file bind, or another
+// compose file), `volumes_from` / `external_links` reach another container's mounts and network, and a stored compose that `build`s
+// runs build steps nobody reviewed. With all of them refused outright, nothing can add to the model Compose resolves: the text the
+// policy validated (after the hub's own interpolation) IS the model that is activated.
 const RULES: RuleDef[] = [
+  { rule: "unvalidated-file", severity: "critical", field: "compose", excusable: false, test: /^(include|extends|secrets|configs|top-level (secrets|configs))\b/i, fix: "Remove include / extends / secrets / configs: Compose would read files from the host that this policy never validated. Put the settings in the compose file itself." },
+  { rule: "cross-container-ref", severity: "critical", field: "services", excusable: false, test: /^(volumes_from|external_links)\b/i, fix: "Remove volumes_from / external_links: they reach another container's mounts or network. Share data through a named volume of this app, or request a network grant." },
+  { rule: "stored-build", severity: "critical", field: "build", excusable: false, test: /^build$/i, fix: "A pasted compose cannot build: use an image, or deploy the project from Git so the hub validates the build." },
   { rule: "docker-socket", severity: "critical", field: "volumes", test: /docker socket/i, fix: "Remove the docker.sock bind: a container with the socket controls every container on the host. Use the app's API or a socket proxy you run yourself." },
   { rule: "host-plugin", severity: "critical", field: "services", test: /use_api_socket|provider \(|models \(|credential_spec/i, fix: "Remove the key: it runs a host-side plugin or mounts the Docker API socket." },
   { rule: "privileged", severity: "critical", field: "privileged", test: /privileged/i, fix: "Remove `privileged: true` (and hook `privileged`). Add only the specific capability the app needs, from the allowed list." },
@@ -61,11 +72,14 @@ export function classifyViolation(message: string): Violation {
   for (const r of RULES) {
     if (r.test.test(message)) return { rule: r.rule, severity: r.severity, field: r.field, message, fix: r.fix };
   }
-  return { rule: "other", severity: "warning", field: "compose", message, fix: "Change the compose so it passes the policy (see the message)." };
+  // A directive no rule recognises is NOT a warning: failing closed means a new kind of violation can never ride a grace window.
+  return { rule: "other", severity: "critical", field: "compose", message, fix: "Change the compose so it passes the policy (see the message)." };
 }
 
-/** Rule ids that carry critical severity (what a time-boxed exception can name). */
-export const CRITICAL_RULES: readonly string[] = [...new Set(RULES.filter((r) => r.severity === "critical").map((r) => r.rule))];
+/** Critical rules no exception and no grace window can excuse. */
+export const NON_EXCUSABLE_RULES: ReadonlySet<string> = new Set([...RULES.filter((r) => r.excusable === false).map((r) => r.rule), "other"]);
+/** Rule ids a time-boxed admin exception can name: critical and excusable. */
+export const CRITICAL_RULES: readonly string[] = [...new Set(RULES.filter((r) => r.severity === "critical" && r.excusable !== false).map((r) => r.rule))];
 export const ALL_RULES: readonly string[] = [...new Set(RULES.map((r) => r.rule)), "other"];
 
 // ── ENFORCEMENT STANCE ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -85,6 +99,10 @@ export interface ComposePolicyStance {
   graceEndsAt: string | null;
   /** The instant the decision is made at (ISO). */
   now: string;
+  /** The ACTIVE exceptions behind `excusedRules` (what a deployment records it relied on). Optional: absent = nothing is tracked. */
+  exceptions?: { id: string; rules: string[]; expiresAt: string }[];
+  /** Filled by decideViolations: the exceptions this decision actually used (one per excused rule: the one that runs longest). */
+  usedExceptionIds?: Set<string>;
 }
 
 /** The strictest stance: a new app, everything blocks. */
@@ -104,8 +122,10 @@ export function decideViolations(violations: Violation[], stance: ComposePolicyS
     if (!stance.legacy) {
       blocking.push(v);
     } else if (v.severity === "critical") {
-      if (stance.excusedRules.includes(v.rule)) allowed.push({ violation: v, because: "exception" });
-      else blocking.push(v);
+      if (!NON_EXCUSABLE_RULES.has(v.rule) && stance.excusedRules.includes(v.rule)) {
+        allowed.push({ violation: v, because: "exception" });
+        recordExceptionUse(stance, v.rule);
+      } else blocking.push(v);
     } else if (stance.graceEndsAt && now < Date.parse(stance.graceEndsAt)) {
       allowed.push({ violation: v, because: "grace" });
     } else {
@@ -115,12 +135,24 @@ export function decideViolations(violations: Violation[], stance: ComposePolicyS
   return { blocking, allowed };
 }
 
+/** Remember which active exception carried `rule`: when several do, the one that runs longest (the others ending sooner changes nothing). */
+function recordExceptionUse(stance: ComposePolicyStance, rule: string): void {
+  if (!stance.usedExceptionIds || !stance.exceptions) return;
+  let best: { id: string; at: number } | null = null;
+  for (const e of stance.exceptions) {
+    if (!e.rules.includes(rule)) continue;
+    const at = Date.parse(e.expiresAt);
+    if (!best || at > best.at) best = { id: e.id, at };
+  }
+  if (best) stance.usedExceptionIds.add(best.id);
+}
+
 /** The preflight text a blocked deploy shows: each blocking rule, the field, what is wrong and how to fix it. */
 export function formatBlocking(blocking: Violation[], stance: ComposePolicyStance): string {
   const lines = blocking.slice(0, 20).map((v) => `- [${v.severity}] ${v.rule} (${v.field}): ${v.message}. Fix: ${v.fix}`);
   const more = blocking.length > 20 ? `\n- ... and ${blocking.length - 20} more` : "";
   const how = stance.legacy
-    ? "This app predates the policy: its running version is untouched. A critical rule can be excused for up to 30 days by an instance admin (recorded, audited); warnings are allowed until the recorded grace date, then enforced."
+    ? "This app predates the policy: its running version is untouched. A critical rule can be excused for up to 30 days by an instance admin (recorded, audited), except host-file and cross-container directives, which nothing excuses; warnings are allowed until the recorded grace date, then enforced."
     : "This app is held to the policy from its first deploy; there is no exception for it.";
   return `compose policy blocks this deploy (${blocking.length} rule${blocking.length === 1 ? "" : "s"}); nothing was changed and the running version, if any, is untouched.\n${lines.join("\n")}${more}\n${how}`;
 }

@@ -70,13 +70,14 @@ describe("policy exceptions: recorded, audited, time-boxed, never for a new app"
 describe("loadPolicyStance: only an unexpired, unrevoked exception counts", () => {
   it("a new app is strict without any query; an existing app carries its exceptions and the recorded grace date", async () => {
     const grace = new Date("2027-02-01T00:00:00Z");
-    const findMany = jest.fn().mockResolvedValue([{ rules: ["privileged"] }, { rules: ["privileged", "docker-socket"] }]);
+    const findMany = jest.fn().mockResolvedValue([{ id: "e1", rules: ["privileged"], expiresAt: new Date("2027-01-20T00:00:00Z") }, { id: "e2", rules: ["privileged", "docker-socket"], expiresAt: new Date("2027-01-25T00:00:00Z") }]);
     const prisma = { instanceSettings: { findUnique: jest.fn().mockResolvedValue({ policyGraceEndsAt: grace }) }, policyException: { findMany } } as unknown as PrismaService;
     const strict = await loadPolicyStance(prisma, { id: "n", policyLegacy: false });
     expect(strict).toMatchObject({ legacy: false, excusedRules: [], graceEndsAt: null });
     expect(findMany).not.toHaveBeenCalled();
     const s = await loadPolicyStance(prisma, { id: "a1", policyLegacy: true });
-    expect(s).toMatchObject({ legacy: true, excusedRules: ["privileged", "docker-socket"], graceEndsAt: grace.toISOString() });
+    expect(s).toMatchObject({ legacy: true, excusedRules: ["privileged", "docker-socket"], graceEndsAt: grace.toISOString(), exceptions: [{ id: "e1" }, { id: "e2" }] });
+    expect(s.usedExceptionIds).toEqual(new Set()); // nothing used until a decision excuses something
     expect(findMany.mock.calls[0][0].where).toMatchObject({ appId: "a1", revokedAt: null, expiresAt: { gt: expect.any(Date) } });
   });
 });

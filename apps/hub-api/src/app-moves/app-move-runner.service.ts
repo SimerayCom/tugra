@@ -41,7 +41,7 @@ import { MovePreflightService } from "./move-preflight.service";
 import { describeBuildFailure } from "./build-failure";
 import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
-import { carryComposeImages } from "./move-compose-images";
+import { carryComposeImages, dropComposeCarryScript } from "./move-compose-images";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
@@ -410,7 +410,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
     if (!app || app.serverId !== move.sourceServerId) throw new MoveAbort("changed_under_us", "PRECHECK");
-    if (app.source === "COMPOSE") await this.carryComposeRunning(run, app, id, move.sourceServerId, move.targetServerId, 0);
+    if (app.source === "COMPOSE") await this.carryComposeRunning(run, app, id, move.sourceServerId, move.targetServerId, 0, true);
     const bp = await this.apps.moveBuildPlan(app, id);
     if (bp.git && !bp.pin) await this.warn(id, "move_build_unpinned");
     if (!bp.prebuild || !bp.pin) return;
@@ -438,7 +438,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (!app) return "skipped";
     if (app.source === "COMPOSE") {
       const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
-      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx)) > 0 ? "built" : "skipped";
+      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx, false)) > 0 ? "built" : "skipped";
     }
     const bp = await this.apps.moveBuildPlan(app, stagingId);
     if (!bp.prebuild || !bp.pin) return "skipped";
@@ -512,9 +512,11 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   /**
    * A compose app moves with the images its containers run (see move-compose-images.ts), carried before anything stops. Nothing to carry,
    * no carrier in this hub or an image that cannot travel leaves the stack to pull as it always did; an agent that goes offline aborts
-   * the move while the source still serves. Returns how many images travelled.
+   * the move while the source still serves. Returns how many images travelled. With `record`, the move keeps which move-owned ref each service
+   * must run from (AppMove.composeCarry): the target's deploy reads it. A project move's staging step (no AppMove of its own yet) records nothing;
+   * each app's own move asks again and finds the image already on the target.
    */
-  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number): Promise<number> {
+  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number, record: boolean): Promise<number> {
     const images = this.images;
     if (!images) return 0;
     try {
@@ -529,7 +531,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         dstServerId,
         idx,
       );
-      if (r.kept.length) await this.warn(id, "compose_image_differs", { refs: r.kept });
+      if (record && r.carried > 0) await this.prisma.appMove.update({ where: { id }, data: { composeCarry: r.refs as unknown as Prisma.InputJsonValue } });
       await this.flushLog(run);
       return r.carried;
     } catch (e) {
@@ -1391,6 +1393,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
         const rm = app ? this.apps.movePrebuildRemoveScript(app, move.id) : null;
         if (rm) await this.cmd(run, move.targetServerId, rm, "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
+        // the images a compose stack's move carried stay on the target under the move's own tags while the move lives; a move that did not complete takes them off (never forced)
+        const carry = move.composeCarry && typeof move.composeCarry === "object" && !Array.isArray(move.composeCarry) ? [...new Set(Object.values(move.composeCarry as Record<string, unknown>).filter((v): v is string => typeof v === "string"))] : [];
+        if (carry.length) await this.cmd(run, move.targetServerId, dropComposeCarryScript(carry), "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
       } catch {
         targetDone = false;
       }
