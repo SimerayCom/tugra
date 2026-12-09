@@ -18,9 +18,10 @@ describe("the stall watcher's phase budgets", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  const run = (body: string[], opts: StallWatchOpts, extraPath = false) => {
+  // `pre` runs BEFORE the watcher starts (it is a background subshell: only what exists by then is inherited), e.g. a clock of the test's own
+  const run = (body: string[], opts: StallWatchOpts, extraPath = false, pre: string[] = []) => {
     const file = join(dir, "x.progress");
-    const script = [`__run=t-run-1`, ...stallWatchLines(file, 900, 1, opts), "set -e", "set -o pipefail", ...body.map((l) => l.replaceAll("$FILE", `'${file}'`).replaceAll("$DIR", dir)), "echo DONE"].join("\n");
+    const script = [`__run=t-run-1`, ...pre, ...stallWatchLines(file, 900, 1, opts), "set -e", "set -o pipefail", ...body.map((l) => l.replaceAll("$FILE", `'${file}'`).replaceAll("$DIR", dir)), "echo DONE"].join("\n");
     const t0 = Date.now();
     const r = spawnSync("bash", ["-s"], { input: script, encoding: "utf8", timeout: 60_000, env: { ...process.env, PATH: `${extraPath ? join(dir, "bin") + ":" : ""}${process.env.PATH}` } });
     return { ...r, secs: (Date.now() - t0) / 1000 };
@@ -209,6 +210,54 @@ describe("the stall watcher's phase budgets", () => {
       expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 4s");
       expect(r.status).not.toBe(0);
       expect(r.secs).toBeLessThan(25);
+    });
+  });
+
+  describe("a step of the wall clock does not move a deadline (elapsed time is monotonic)", () => {
+    const REAL_DATE = spawnSync("sh", ["-c", "command -v date"], { encoding: "utf8" }).stdout.trim();
+    /** `date +%s` that agrees with the real clock on its FIRST call (the watcher's start) and is `stepSec` away on every later one: the wall clock was stepped meanwhile. */
+    const steppedDate = (stepSec: number) => {
+      writeFileSync(join(dir, "bin", "date"), `#!/bin/bash\nn=$(cat '${dir}/dn' 2>/dev/null || echo 0); echo $((n+1)) > '${dir}/dn'\noff=0; [ "$n" -ge 1 ] && off=${stepSec}\nif [ "$1" = "+%s" ]; then ${REAL_DATE} +%s | awk -v o="$off" '{print $1+o}'; else exec ${REAL_DATE} "$@"; fi\n`);
+      chmodSync(join(dir, "bin", "date"), 0o755);
+    };
+    // a monotonic clock of the test's own, independent of `date` (defined before the watcher, which keeps it)
+    const mono = [`__now() { echo "$SECONDS"; }`];
+    const hasProcUptime = existsSync("/proc/uptime");
+
+    it("a clock stepped BACK an hour does not stretch the budget: a 4 s deadline still stops a run that outlives it", () => {
+      steppedDate(-3600);
+      const r = run([`sleep 14`], { firstByteSec: 60, deadlineSec: 4 }, true, mono);
+      expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 4s");
+      expect(r.status).not.toBe(0);
+      expect(r.secs).toBeLessThan(12);
+    });
+
+    it("a clock stepped FORWARD an hour does not abort a run that is well within its budget", () => {
+      steppedDate(3600);
+      const r = run([`sleep 5`], { firstByteSec: 60, deadlineSec: 600 }, true, mono);
+      expect(r.stderr).not.toContain("TUGRA_STALLED");
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("DONE");
+    });
+
+    // the shipped clock source: /proc/uptime read with awk (mawk on the agent image) — only a Linux host has it, the macOS fallback is `date`
+    (hasProcUptime ? it : it.skip)("the shipped clock source reads /proc/uptime, so the same steps change nothing (no injected clock)", () => {
+      steppedDate(-3600);
+      const back = run([`sleep 14`], { firstByteSec: 60, deadlineSec: 4 }, true);
+      expect(back.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 4s");
+      steppedDate(3600);
+      const fwd = run([`sleep 5`], { firstByteSec: 60, deadlineSec: 600 }, true);
+      expect(fwd.stderr).not.toContain("TUGRA_STALLED");
+      expect(fwd.status).toBe(0);
+    });
+
+    it("the generated watcher carries the monotonic clock (uptime via awk printf %d, date only as the fallback) and no longer subtracts raw `date +%s`", () => {
+      const text = stallWatchLines("/tmp/f", 900, 1, { deadlineSec: 60 }).join("\n");
+      expect(text).toContain("/proc/uptime");
+      expect(text).toContain("__t0=$(__now)");
+      expect(text).toContain("$(($(__now) - __t0))");
+      expect(text).not.toContain("$(($(date +%s) - __t0))");
+      expect(text).not.toContain("{64}"); // no regex interval: mawk
     });
   });
 
