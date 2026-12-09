@@ -117,6 +117,8 @@ export interface CommandRecord {
   kind: string;
   phase: string | undefined;
   appServerId: string | undefined;
+  /** the time limit the command was sent with */
+  timeoutMs?: number;
 }
 
 export interface WorldOptions {
@@ -141,6 +143,9 @@ export function kindOf(script: string): string {
   if (script.includes("TUGRA_STAGED_OK")) return "prebuild-staged";
   if (script.includes("TUGRA_PREBUILD")) return "prebuild";
   if (script.startsWith("docker rmi")) return "prebuild-rm";
+  if (script.includes("TUGRA_VX_FENCE_READ_DONE")) return "fence-read";
+  if (script.includes("TUGRA_VX_FENCE_RESTORED")) return "fence-restore";
+  if (script.includes("TUGRA_VX_FENCE_DONE")) return "fence";
   if (script.includes("TUGRA_VX_CREATED")) return "prepare";
   if (script.includes("TUGRA_VX_PACKED")) return "pack";
   if (script.includes("TUGRA_VX_PART ") && script.includes("stat -c")) return script.includes("head -c") ? "linkfile" : "stat";
@@ -188,6 +193,8 @@ export class FakeWorld {
   /** transfer results consumed in order; empty = success */
   transferResults: Row[] = [];
   transferCalls = 0;
+  /** every transfer request the runner made, in order */
+  transferLog: Row[] = [];
   /** deploy outcome per call index (key suffix) : "SUCCESS" | "FAILED" | "HANG" */
   deployOutcomes: Record<string, "SUCCESS" | "FAILED" | "HANG"> = {};
   deployDelayMs = 1;
@@ -274,11 +281,11 @@ export class FakeWorld {
     this.agentWs = {
       isOnline: (id: string) => this.online[id] !== false,
       cancelCommand: jest.fn().mockReturnValue(true),
-      sendCommand: async (server: string, script: string, cap: string, _t: number, _c: unknown, onStart?: (id: string) => void) => {
+      sendCommand: async (server: string, script: string, cap: string, timeoutMs: number, _c: unknown, onStart?: (id: string) => void) => {
         if (this.online[server] === false) throw new Error("agent offline");
         onStart?.(`req-${this.commands.length}`);
         const kind = kindOf(script);
-        const rec: CommandRecord = { server, cap, script, kind, phase: this.move.phase, appServerId: this.app.serverId };
+        const rec: CommandRecord = { server, cap, script, kind, phase: this.move.phase, appServerId: this.app.serverId, timeoutMs };
         this.commands.push(rec);
         if (this.recordCrashPoints) this.crashPoints.push({ snap: this.snapshot(), running: { ...this.running }, kind });
         await this.beforeCommand?.(rec);
@@ -327,6 +334,7 @@ export class FakeWorld {
     this.transfers = {
       transfer: async (req: Row, onHandle?: (h: { cancel(e: Error): void }) => void) => {
         this.transferCalls++;
+        this.transferLog.push({ ...req });
         onHandle?.({ cancel: () => undefined });
         this.world_transferReq = req;
         const r = this.transferResults.shift();
@@ -341,6 +349,8 @@ export class FakeWorld {
   }
 
   world_transferReq: Row | undefined;
+  /** timing knobs a spec overrides (applied by build()) */
+  timingOverride: Partial<AppMoveRunnerService["timing"]> = {};
 
   okPreflight(): Row {
     const plan = this.move.plan;
@@ -441,6 +451,9 @@ export class FakeWorld {
       case "prebuild": return { exitCode: 0, output: `TUGRA_COMMIT=${/TUGRA_PREBUILD (\S+)/.exec(script)?.[1] ?? ""}\nTUGRA_COMMIT_MSG_B64=\n` };
       case "prebuild-rm": return { exitCode: 0, output: "" };
       case "prebuild-staged": return { exitCode: 0, output: "" }; // no project move built this commit before
+      case "fence-read": return { exitCode: 0, output: `TUGRA_VX_FENCE tugra_${APP_ID} unless-stopped\nTUGRA_VX_FENCE_READ_DONE\n` };
+      case "fence": return { exitCode: 0, output: "TUGRA_VX_FENCE_DONE\n" };
+      case "fence-restore": return { exitCode: 0, output: "TUGRA_VX_FENCE_RESTORED\n" };
       case "pack": return { exitCode: 0, output: "TUGRA_VX_PACKED parts=3 entries=5\n" };
       case "stat": return { exitCode: 0, output: `TUGRA_VX_PART 1024 ${"a".repeat(64)}\n` };
       case "apply": return { exitCode: 0, output: "TUGRA_RESTORE_OK\nTUGRA_VX_APPLY_OK entries=5\n" };
@@ -466,7 +479,7 @@ export class FakeWorld {
       this.prisma as never, this.agentWs as never, this.apps as never, this.preflights as never, this.transfers as never,
       this.portAlloc as never, this.dns as never, this.notifications as never, this.audit as never, this.lease as never, this.images as never,
     );
-    this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, userDeployWaitMs: 60 };
+    this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, partRetryBackoffMaxMs: 4, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, agentReconnectWaitMs: 40, agentPollMs: 2, userDeployWaitMs: 60, ...this.timingOverride };
     return this.runner;
   }
 

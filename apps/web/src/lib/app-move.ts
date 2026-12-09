@@ -96,6 +96,7 @@ export function bannerWorthy(m: AppMove | undefined, now = Date.now()): boolean 
   if (!isTerminalPhase(m.phase)) return true;
   if (m.phase === "FAILED") return m.needsAttention;
   if (m.phase === "ROLLED_BACK" && m.snapshotKept) return true; // a kept recovery copy waits for the operator
+  if (m.phase === "ROLLED_BACK" && m.rollback && m.rollback.steps.length > 0) return true; // leftovers on the new server wait for the operator
   if (m.phase === "COMPLETED" && m.archiveUntil && !m.sourcePurgedAt) return true; // the archive card (with Purge now)
   const done = m.finishedAt ? new Date(m.finishedAt).getTime() : 0;
   return now - done < 24 * 3600_000;

@@ -312,7 +312,7 @@ describe("ProjectMovesService.purgeSafetyCopy", () => {
     expect(await t.svc.purgeSafetyCopy("u1", "pm1")).toEqual({ removed: 1, kept: 1 });
     expect(t.databases.remove).toHaveBeenCalledTimes(1);
     expect(t.databases.remove).toHaveBeenCalledWith("u1", "d1", { keepVolume: false });
-    expect(t.appMoves.purgeSource).toHaveBeenCalledWith("u1", "a1", "mv1");
+    expect(t.appMoves.purgeSource).toHaveBeenCalledWith("u1", "a1", "mv1", { automatic: false }); // the owner's own request
     expect(t.audits.find((a) => a.action === "project.move.purge")?.meta).toMatchObject({ removed: 1, kept: 1 });
     const stored = t.prisma.projectMove.update.mock.calls[0][0].data.plan as StoredPlan;
     expect(stored.safetyPurged).toBe(true);
@@ -332,6 +332,13 @@ describe("ProjectMovesService.purgeSafetyCopy", () => {
 });
 
 describe("ProjectMovesService.purgeDue", () => {
+  it("the timer's purge is AUTOMATIC: it asks the app moves to drop their archives without disposing of an older generation before its own deadline", async () => {
+    const due = [{ id: "pm1", teamId: "t1", actorId: "u1", projectId: "p1", plan: { v: 1, dbs: {}, apps: { a1: { stage: "redeployed", moveId: "mv1", links: [], hadDbNetwork: false, wasRunning: true } } } }];
+    const t = make({ due, move: { plan: {} } });
+    expect(await t.svc.purgeDue()).toEqual(["pm1"]);
+    expect(t.appMoves.purgeSource).toHaveBeenCalledWith("u1", "a1", "mv1", { automatic: true });
+  });
+
   it("removes the safety copy of moves past their retention, once, and only when the actor is still an owner", async () => {
     const due = [
       { id: "pm1", teamId: "t1", actorId: "u1", projectId: "p1", plan: { v: 1, dbs: { d1: { stage: "source_stopped", configOnly: false, oldName: "main", targetDbId: "c", setAside: true } }, apps: {} } },
@@ -398,6 +405,13 @@ describe("ProjectMovesService.rollback (the owner's undo of a failed move)", () 
     const child = make({ move: failed(), childActive: true });
     await expect(child.svc.rollback("u1", "pm1", NAME)).rejects.toMatchObject({ response: { code: "child_move_active" } });
     expect(child.runner.run).not.toHaveBeenCalled();
+  });
+  it("every press of Undo starts with a FRESH deadline: the one a former undo set is cleared (the stages already done are kept)", async () => {
+    const t = make({ move: failed({ plan: { v: 1, apps: moved, dbs: {}, frozen: [], warnings: [], undoUntil: "2026-01-01T00:00:00.000Z", undo: { apps: { a1: { stage: "stopped" } }, dbs: {} } } }) });
+    await t.svc.rollback("u1", "pm1", NAME);
+    const plan = (t.prisma.projectMove.updateMany.mock.calls[0][0] as { data: { plan: Row } }).data.plan;
+    expect(plan.undoUntil).toBeUndefined();
+    expect(plan.undo).toEqual({ apps: { a1: { stage: "stopped" } }, dbs: {} });
   });
   it("hands the undo to the runner: FAILED becomes ROLLING_BACK only from FAILED, the plan carries the owner's request, and it is audited", async () => {
     const t = make({ move: failed() });

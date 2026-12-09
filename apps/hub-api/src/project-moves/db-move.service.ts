@@ -336,20 +336,37 @@ export class DbMoveService {
    * repeated). `running` makes a database run (the rollbacks own the containers). `force`: sync even when no stored state says the copy was
    * opened (an app was linked to it).
    */
-  async reverseSync(ctx: DbMoveCtx, st: StoredDb, save: () => Promise<void>, running: (id: string) => Promise<void>, force = false): Promise<boolean> {
+  async reverseSync(
+    ctx: DbMoveCtx,
+    st: StoredDb,
+    save: () => Promise<void>,
+    running: (id: string) => Promise<void>,
+    force = false,
+    /** The owner's undo records what it has done: a backup that already exists is reused (the copy is fenced, nothing writes to it), and the restore is the caller's own (recorded, reconciled). */
+    hooks: { backupId?: string; backedUp?: (backupId: string) => Promise<void>; restore?: (backupId: string) => Promise<void> } = {},
+  ): Promise<boolean> {
     const post = (st.post ??= {});
     if (post.reversed || !(st.targetWritable || force)) return false;
+    let restoreWith: { run: (backupId: string) => Promise<void>; backupId: string } | undefined;
     try {
       await running(ctx.srcId);
       await running(ctx.copyId);
       await this.setFence("target", ctx, st, save, true);
-      const b = await this.backups.backupNow(ctx.actor, ctx.copyId);
-      if (b.status !== "SUCCESS") throw new DbMoveFailure("rollback_incomplete", "the copy's data could not be backed up to be carried back to the source");
-      await this.backups.restoreTo(ctx.actor, ctx.copyId, b.id, ctx.srcId);
+      let backupId = hooks.backupId;
+      if (!backupId) {
+        const b = await this.backups.backupNow(ctx.actor, ctx.copyId);
+        if (b.status !== "SUCCESS") throw new DbMoveFailure("rollback_incomplete", "the copy's data could not be backed up to be carried back to the source");
+        backupId = b.id;
+        await hooks.backedUp?.(backupId);
+      }
+      if (!hooks.restore) await this.backups.restoreTo(ctx.actor, ctx.copyId, backupId, ctx.srcId);
+      else restoreWith = { run: hooks.restore, backupId };
     } catch (e) {
       if (e instanceof DbMoveFailure) throw new DbMoveFailure("rollback_incomplete", e.detail);
       throw new DbMoveFailure("rollback_incomplete", "the copy's data could not be carried back to the source");
     }
+    // the caller's own restore keeps its own failures (a deadline, an agent that dropped): the undo reads them as they are
+    if (restoreWith) await restoreWith.run(restoreWith.backupId);
     post.reversed = true;
     await save();
     await this.audit.log({ actor: ctx.actor, action: "project.move.reverse-sync", target: ctx.srcId, meta: { moveId: ctx.moveId } }).catch(() => undefined);

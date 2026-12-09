@@ -404,6 +404,15 @@ describe("AppMovesService.start", () => {
     expect(JSON.stringify(t.audit.log.mock.calls)).not.toMatch(/hunter2|envEnc/);
   });
 
+  it("a move started by a project move carries its parent IN the insert (never an orphan that is marked afterwards); an ordinary move has none", async () => {
+    const t = make();
+    await t.svc.start("u1", "capp", startInput, { parentId: "pm1" });
+    expect((t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.parentId).toBe("pm1");
+    const plain = make();
+    await plain.svc.start("u1", "capp", startInput);
+    expect((plain.prisma.appMove.create as jest.Mock).mock.calls[0][0].data).not.toHaveProperty("parentId");
+  });
+
   it("rows are inserted under the app's FOR UPDATE lock", async () => {
     const t = make();
     await t.svc.start("u1", "capp", startInput);
@@ -556,6 +565,36 @@ describe("AppMovesService.purgeSource", () => {
   it("an already-purged archive is 409 nothing_to_purge", async () => {
     const t = setup(move({ sourcePurgedAt: new Date() }));
     expect(((await t.svc.purgeSource("u1", "capp", MVID).catch((x: unknown) => x)) as ConflictException).getResponse()).toMatchObject({ code: "nothing_to_purge" });
+  });
+
+  describe("the older generation a move replaced (held snapshot)", () => {
+    const held = (until: string | null, over: Record<string, unknown> = {}) =>
+      move({ sourcePurgedAt: new Date(), volumes: [{ ...vols[0], archiveOverwritten: true, priorArchiveKept: true, priorArchiveUntil: until }], warnings: [{ code: "prior_archive_kept" }], ...over });
+    const releaseOut = { exitCode: 0, output: `TUGRA_VX_VOL tugra_restore_rb_${MVID}_0 removed\nTUGRA_VX_RELEASE_DONE\n` };
+
+    it("the OWNER's purge disposes of it at once", async () => {
+      const t = setup(held("2099-01-01T00:00:00.000Z"), { sendOut: releaseOut });
+      await t.svc.purgeSource("u1", "capp", MVID);
+      expect(t.send).toHaveBeenCalledWith("s2", expect.stringContaining(`tugra_restore_rb_${MVID}_0`), "backup", expect.any(Number));
+    });
+
+    it("a project move's AUTOMATIC purge, at ITS deadline, leaves it alone while the older archive's own deadline has not come (nothing is sent)", async () => {
+      const t = setup(held("2099-01-01T00:00:00.000Z"), { sendOut: releaseOut });
+      await t.svc.purgeSource("u1", "capp", MVID, { automatic: true });
+      expect(t.send).not.toHaveBeenCalled();
+    });
+
+    it("...and releases it once that deadline HAS passed", async () => {
+      const t = setup(held("2020-01-01T00:00:00.000Z"), { sendOut: releaseOut });
+      await t.svc.purgeSource("u1", "capp", MVID, { automatic: true });
+      expect(t.send).toHaveBeenCalledWith("s2", expect.stringContaining(`tugra_restore_rb_${MVID}_0`), "backup", expect.any(Number));
+    });
+
+    it("an older archive with no recorded deadline is never released by the timer", async () => {
+      const t = setup(held(null), { sendOut: releaseOut });
+      await t.svc.purgeSource("u1", "capp", MVID, { automatic: true });
+      expect(t.send).not.toHaveBeenCalled();
+    });
   });
 
   const cleanOut = { exitCode: 0, output: `TUGRA_VX_VOL tugra_appv_capp_data removed\nTUGRA_VX_VOL tugra_restore_rb_${MVID}_0 absent\nTUGRA_VX_CLEANUP_DONE\n` };

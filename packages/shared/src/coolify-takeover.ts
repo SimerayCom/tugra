@@ -1,3 +1,4 @@
+import type { RollbackReport } from "./move-rollback";
 /**
  * Coolify hub takeover (agent import), the cross-lane contract: how an import session reaches its source, what the agent read adds
  * to the plan, where each source server lands, and the campaign of runs a mixed placement becomes. Types and constants only.
@@ -818,8 +819,13 @@ export const PROJECT_MOVE_FAILURE_CODES = [
   "db_fence_lost",
   /** The copy's real server version could not be established or is older than the source's. */
   "db_version_blocked",
+  "storage_quota",
+  "storage_refused",
+  "storage_timeout",
+  "freeze_failed",
   "db_volume_failed",
   "image_carry_failed",
+  "transfer_stalled",
   "prebuild_failed",
   "app_move_failed",
   "app_move_rolled_back",
@@ -1026,6 +1032,8 @@ export interface ProjectMoveView {
    * go back to the source, the databases are brought up to date there, the links are put back and the copies are removed.
    */
   rollbackAvailable?: boolean;
+  /** What an undo that did not finish (or a partial move) leaves to be done, and the owner's step-by-step instructions; null when nothing is left. */
+  rollback?: RollbackReport | null;
   createdAt: string;
   finishedAt: string | null;
 }

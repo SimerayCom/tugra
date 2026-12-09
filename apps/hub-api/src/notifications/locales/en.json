@@ -25,6 +25,14 @@
     "field": { "wave": "Wave", "passed": "Passed", "failed": "Failed", "reverted": "Reverted", "skipped": "Untouched", "total": "Apps" },
     "link": { "open": "Open rollout" }
   },
+  "moveArchive": {
+    "title": "Safety copy of {name} expires soon",
+    "summary": "The old copy of {name} that its move kept as a safety copy is removed on {until}. Nothing is removed before that. If you have checked the move, you can remove it now yourself; if not, check it before then.",
+    "field": { "kind": "Kind", "until": "Removed on", "hours": "Time left" },
+    "kind": { "app": "App move", "project": "Project move" },
+    "hours": "about {hours} h",
+    "link": { "openApp": "Open the app", "openProject": "Open the project" }
+  },
   "appMove": {
     "completed": {
       "title": "App moved — {app}",
@@ -47,6 +55,8 @@
       "pack_failed": "the volume could not be packed on the old server",
       "part_stat_failed": "a transfer part could not be measured",
       "transfer_failed": "a part of the data could not be transferred",
+      "source_restarted": "the app started again on the old server while its data was being copied, so the copy could be stale",
+      "transfer_stalled": "the transfer stalled: no data moved between the servers for two minutes, even after retries",
       "size_mismatch": "a transferred part had the wrong size",
       "sha_mismatch": "a transferred part failed its checksum",
       "apply_aborted": "the data could not be unpacked on the new server (nothing was changed there)",

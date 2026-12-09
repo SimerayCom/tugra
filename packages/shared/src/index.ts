@@ -11,6 +11,7 @@ export * from "./version";
 // shared by the hub's requireEdition gate and any web edition display.
 export * from "./editions";
 export * from "./app-move";
+export * from "./move-rollback";
 export * from "./coolify-secrets";
 export * from "./coolify-ssh";
 export * from "./coolify-match";
@@ -70,6 +71,7 @@ export const EVENT_TYPES = [
   "app_move_completed",
   "app_move_rolled_back",
   "app_move_failed",
+  "move_archive_expiring",
   "coolify_start_blocked",
   "migration_run_waiting",
   "migration_run_failed",
@@ -104,6 +106,7 @@ export const EVENT_CATEGORY: Record<EventType | "monitor_up" | "monitor_down", N
   app_move_completed: "deploy",
   app_move_rolled_back: "deploy",
   app_move_failed: "deploy",
+  move_archive_expiring: "deploy",
   migration_run_waiting: "deploy",
   migration_run_failed: "deploy",
   migration_run_stuck: "deploy",

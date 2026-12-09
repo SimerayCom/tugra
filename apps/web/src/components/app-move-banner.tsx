@@ -13,6 +13,7 @@ import { useToast } from "./toast";
 import { useOptionalConfirm } from "./confirm";
 import { Btn, Card } from "./ui";
 import { formatDate } from "../lib/format-time";
+import { MoveRollbackReport } from "./move-rollback-report";
 
 const barTrack = { height: 6, borderRadius: 3, background: "var(--c-el)", overflow: "hidden", flex: 1, minWidth: 80 } as const;
 
@@ -173,6 +174,7 @@ export function AppMoveBanner({ appId, teamId, move, canWrite }: { appId: string
         </>
       )}
 
+      {terminal && current.rollback && current.rollback.steps.length > 0 && <MoveRollbackReport report={current.rollback} phase={current.phase} />}
       {keptSnapshot && <p role="note" style={{ fontSize: 12, color: "var(--c-am)", margin: "8px 0 0" }}>{t("apps.moveSnapshotKeptNote")}</p>}
       {current.warnings.length > 0 && terminal && (
         <details style={{ marginTop: 8, fontSize: 12 }}>

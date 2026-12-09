@@ -86,6 +86,14 @@ export const AppMoveVolumeViewSchema = z.object({
   bytesDone: z.number().int(),
 });
 
+/** What a rollback that did not finish left behind, with the owner's step-by-step instructions made from it (rollbackSteps). */
+export const RollbackReportSchema = z.object({
+  /** The failure that made the move roll back (a failureReason code). */
+  cause: z.string().nullable(),
+  remaining: z.array(z.object({ kind: z.string(), server: z.string().optional(), name: z.string().optional() })),
+  steps: z.array(z.object({ code: z.string(), server: z.string(), name: z.string(), command: z.string() })),
+});
+
 export const AppMoveViewSchema = z.object({
   id: z.string(),
   appId: z.string(),
@@ -109,6 +117,8 @@ export const AppMoveViewSchema = z.object({
   needsAttention: z.boolean(),
   /** An apply rollback snapshot is deliberately kept on the target (the only intact copy of data an apply wiped). */
   snapshotKept: z.boolean(),
+  /** Set when a rollback could not remove everything (state rollback_incomplete when the move is FAILED); null when nothing is left. WRITER-ONLY names are in it: null for read-only members. */
+  rollback: RollbackReportSchema.nullable().optional(),
   // WRITER-ONLY (apps:config): null for read-only members.
   plan: z.record(z.string(), z.unknown()).nullable(),
   acks: z.record(z.string(), z.boolean()).nullable(),

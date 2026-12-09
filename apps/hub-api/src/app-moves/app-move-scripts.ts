@@ -5,7 +5,7 @@
  * a shell unquoted. Only the markers documented per builder are parsed; exit codes are authoritative.
  */
 import { randomBytes } from "node:crypto";
-import { BACKUP_HELPER_IMAGE, safeWipeExtract } from "../volume-backups/volume-backup-script";
+import { BACKUP_HELPER_IMAGE, SNAPSHOT_DATA_DIR, safeWipeExtract } from "../volume-backups/volume-backup-script";
 import { scrubRunOutput } from "../backups/backup-script";
 
 /** Staging root on BOTH hosts (same /etc/tugra tree the volume backups use). */
@@ -53,6 +53,9 @@ export function assertPart(part: number): number {
 export function partName(part: number): string {
   return `p.${String(assertPart(part)).padStart(5, "0")}`;
 }
+
+/** Prefix of the per-operation apply lock files in a move's staging root. */
+export const APPLY_LOCK_PREFIX = "apply.";
 
 export function moveDir(moveId: string): string {
   return `${MOVE_STAGING_ROOT}/${assertMoveId(moveId)}`;
@@ -499,13 +502,16 @@ export function buildMoveRecvScript(i: RecvInput): string {
     "set -e",
     "set -o pipefail",
     'O="$TUGRA_HUB_ORIGIN"; [ -n "$O" ] || { echo "no hub origin" >&2; exit 64; }',
-    `D=${dir}; umask 077; mkdir -p "$D"; F="$D/${name}"; rm -f "$F.tmp"`,
+    // EVERY attempt writes its own temp file: an older attempt that is still unwinding after a disconnect can never unlink or overwrite
+    // the file of the attempt that replaced it (a shared "$F.tmp" let it).
+    `D=${dir}; umask 077; mkdir -p "$D"; F="$D/${name}"; T=$(mktemp "$D/${name}.tmp.XXXXXX")`,
     ...cred.setup,
-    `trap 'rm -f "$F.tmp" "$K"' EXIT`,
-    `curl -fsS --no-buffer --max-time ${secs} ${cred.arg} -o "$F.tmp"`,
-    `[ "$(stat -c %s "$F.tmp")" = "${assertSize(i.size)}" ] || { echo "size mismatch" >&2; exit 65; }`,
-    `[ "$(sha256sum "$F.tmp" | cut -d' ' -f1)" = "${assertSha256(i.sha256)}" ] || { echo "sha mismatch" >&2; exit 66; }`,
-    'mv "$F.tmp" "$F"; echo TUGRA_VX_RECV_OK',
+    `trap 'rm -f "$T" "$K"' EXIT`,
+    `curl -fsS --no-buffer --max-time ${secs} ${cred.arg} -o "$T"`,
+    `[ "$(stat -c %s "$T")" = "${assertSize(i.size)}" ] || { echo "size mismatch" >&2; exit 65; }`,
+    `[ "$(sha256sum "$T" | cut -d' ' -f1)" = "${assertSha256(i.sha256)}" ] || { echo "sha mismatch" >&2; exit 66; }`,
+    // Published only after the checks, and a late publisher never replaces a part that already holds exactly the verified bytes.
+    `if [ -f "$F" ] && [ "$(sha256sum "$F" | cut -d' ' -f1)" = "${i.sha256}" ]; then rm -f "$T"; else mv -f "$T" "$F"; fi; echo TUGRA_VX_RECV_OK`,
   ].join("\n");
 }
 
@@ -525,6 +531,17 @@ export interface ApplyInput {
   dockerVolume: string;
   restoreId: string;
   expectedEntries: number;
+  /**
+   * The exact parts, in order, with the size and sha256 the sender measured. The apply checks every one BEFORE the wipe and reads only
+   * these files (never a `p.*` wildcard, which also matches temp files). Absent = the legacy wildcard (nothing to compare against).
+   */
+  parts?: ReadonlyArray<{ size: number; sha256: string }>;
+  /**
+   * HOLD the rollback snapshot (the volume held data worth keeping, e.g. an earlier move's archive): it is not removed when the extract
+   * succeeds, a count mismatch restores it (exit 68), a replay of this same restore id reuses it, and the caller releases it
+   * (buildMoveSnapshotReleaseScript) only after its own durable record. Absent = the snapshot is removed on success.
+   */
+  hold?: boolean;
 }
 
 /**
@@ -539,16 +556,64 @@ export function buildMoveApplyScript(i: ApplyInput): string {
   const dir = volDir(i.moveId, i.idx);
   if (typeof i.restoreId !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(i.restoreId)) throw new Error("invalid restore id");
   assertSize(i.expectedEntries);
+  const rid = i.restoreId;
+  const root = moveDir(i.moveId);
+  const marker = `${root}/applied.${rid}`;
+  const lock = `${root}/${APPLY_LOCK_PREFIX}${rid}.lock`;
   return [
     "set -e",
     "set -o pipefail",
     "TMP=$(mktemp)",
-    `trap 'rm -f "$TMP" "$TMP.list"' EXIT`,
+    ...(i.hold
+      ? [
+          'S=""',
+          // ONE apply per operation at a time, and a replay of one that already took effect is recognised, never run twice.
+          // A kernel-backed lock (flock) on a file, held by fd 9 for the life of this shell AND of every command it starts: a replay that
+          // arrives while the destructive command is still running - even one that has not written anything yet - cannot enter, and the
+          // cleanup (buildMoveCleanupScript) honours the same lock. Fail closed where flock does not exist.
+          `mkdir -p ${root}`,
+          'command -v flock >/dev/null 2>&1 || { echo "flock is required to apply a held snapshot" >&2; exit 74; }',
+          `exec 9>${shq(lock)}`,
+          'flock -n 9 || { echo "an earlier apply of this operation is still running" >&2; exit 73; }',
+          `trap 'rm -f "$TMP" "$TMP.list" "$M"; [ -z "$S" ] || rm -rf "$S"' EXIT`,
+          `if [ -e ${shq(marker)} ]; then`,
+          `  E=$(docker run --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')`,
+          `  [ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`,
+          `  echo TUGRA_VX_ALREADY_APPLIED; echo "TUGRA_VX_SNAPSHOT_HELD tugra_restore_rb_${rid}"; echo "TUGRA_VX_APPLY_OK entries=$E"; rm -rf ${dir}; exit 0`,
+          `fi`,
+        ]
+      : [`trap 'rm -f "$TMP" "$TMP.list"' EXIT`]),
     // glob order is lexical = part order (5-digit suffixes)
-    `vx_stream() { cat ${dir}/p.* | gunzip; }`,
-    ...safeWipeExtract(i.dockerVolume, i.restoreId, "", { kind: "stream", fn: "vx_stream" }),
-    `E=$(docker run --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')`,
-    `[ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`,
+    ...(i.parts
+      ? [
+          // the manifest: name size sha256 per part, in order. Verified in full BEFORE anything is wiped.
+          'M=$(mktemp)',
+          ...(i.hold ? [] : [`trap 'rm -f "$TMP" "$TMP.list" "$M"; [ -z "$S" ] || rm -rf "$S"' EXIT`]),
+          `cat > "$M" <<'TUGRA_MANIFEST'`,
+          ...i.parts.map((p, n) => `${String(assertPart(n)).padStart(5, "0")} ${assertSize(p.size)} ${assertSha256(p.sha256)}`),
+          "TUGRA_MANIFEST",
+          // The parts are pinned FIRST (a hard link of the very inode, a copy where linking is not possible) and verified THROUGH the pins: a late
+          // attempt that publishes over a canonical name afterwards swaps the directory entry, never the pinned bytes the extract reads.
+          `S=$(mktemp -d ${shq(`${root}/pin.`)}XXXXXX)`,
+          `while read -r n sz h; do f=${dir}/p.$n; [ -f "$f" ] || { echo "part $n failed verification" >&2; exit 72; }; ln "$f" "$S/p.$n" 2>/dev/null || cp "$f" "$S/p.$n" || { echo "part $n failed verification" >&2; exit 72; }; [ "$(stat -c %s "$S/p.$n")" = "$sz" ] && [ "$(sha256sum "$S/p.$n" | cut -d' ' -f1)" = "$h" ] || { echo "part $n failed verification" >&2; exit 72; }; done < "$M"`,
+          `vx_stream() { while read -r n _ _; do cat "$S/p.$n"; done < "$M" | gunzip; }`,
+        ]
+      : [`vx_stream() { cat ${dir}/p.* | gunzip; }`]),
+    ...safeWipeExtract(i.dockerVolume, i.restoreId, "", { kind: "stream", fn: "vx_stream", ...(i.hold ? { hold: true } : {}) }),
+    // a count that cannot be taken is NOT "a different count": with a held snapshot it is an unknown outcome (70), and the snapshot stays
+    `E=$(docker run --rm -v ${vol}:/data:ro ${IMG} sh -c 'find /data -mindepth 1 | wc -l | tr -d " "')${i.hold ? ` || { echo "TUGRA_RESTORE_RECOVERY_REQUIRED rollback=tugra_restore_rb_${i.restoreId}" >&2; exit 70; }` : ""}`,
+    ...(i.hold
+      ? [
+          // verified BEFORE the held snapshot goes: a wrong count puts the original back (68), and only a failed put-back is 70
+          `if [ "$E" != "${i.expectedEntries}" ]; then`,
+          `  echo "entry count mismatch" >&2`,
+          `  if docker run --rm -v ${shq(`tugra_restore_rb_${i.restoreId}`)}:/src:ro -v ${vol}:/data ${IMG} sh -c 'cd /data && find . -mindepth 1 -delete && cp -a /src/${SNAPSHOT_DATA_DIR}/. /data/'; then docker volume rm ${shq(`tugra_restore_rb_${i.restoreId}`)} >/dev/null 2>&1 || true; exit 68; fi`,
+          `  echo "TUGRA_RESTORE_RECOVERY_REQUIRED rollback=tugra_restore_rb_${i.restoreId}" >&2; exit 70`,
+          `fi`,
+          `: > ${shq(marker)}`, // the apply took effect and was verified: a replay recognises it
+          `echo "TUGRA_VX_SNAPSHOT_HELD tugra_restore_rb_${i.restoreId}"`,
+        ]
+      : [`[ "$E" = "${i.expectedEntries}" ] || { echo "entry count mismatch" >&2; exit 68; }`]),
     'echo "TUGRA_VX_APPLY_OK entries=$E"',
     `rm -rf ${dir}`,
   ].join("\n");
@@ -563,7 +628,14 @@ export function parseMoveApplyOk(output: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+function assertRestoreId(r: string): string {
+  if (!/^[A-Za-z0-9_]{1,80}$/.test(r)) throw new Error("invalid restore id");
+  return r;
+}
+
 export interface CleanupInput {
+  /** Leave everything alone while an apply of this move is still running on the host (its lock is held): nothing is removed, volumes read `kept`. */
+  honorApplyLock?: boolean;
   /** Volumes THIS move created on the host (label re-checked in-script; an unlabelled/foreign volume is never removed). */
   removeVolumes?: string[];
   /** Rollback snapshot volumes (`tugra_restore_rb_<restoreId>`) of the applies. */
@@ -577,7 +649,18 @@ export interface CleanupInput {
  */
 export function buildMoveCleanupScript(moveId: string, input: CleanupInput = {}): string {
   const dir = moveDir(moveId);
-  const lines = ["set +e", `rm -rf ${dir}`];
+  const lines = ["set +e"];
+  if (input.honorApplyLock) {
+    // An apply that is still running on this host (its flock is held) is working on exactly the staging and the volumes this would remove:
+    // nothing is removed, every volume is reported `kept` so the caller retries, and the end marker still comes.
+    const names = [...(input.removeVolumes ?? []).map((v) => assertDockerName(v)), ...(input.removeRollbackFor ?? []).map((r) => `tugra_restore_rb_${assertRestoreId(r)}`)];
+    lines.push(
+      'BUSY=""',
+      `if command -v flock >/dev/null 2>&1; then for LF in ${dir}/${APPLY_LOCK_PREFIX}*.lock; do [ -e "$LF" ] || continue; ( exec 8>"$LF"; flock -n 8 ) || BUSY=1; done; fi`,
+      `if [ -n "$BUSY" ]; then ${names.map((n) => `echo "TUGRA_VX_VOL ${n} kept";`).join(" ")} echo TUGRA_VX_CLEANUP_DONE; exit 0; fi`,
+    );
+  }
+  lines.push(`rm -rf ${dir}`);
   const one = (name: string, labelKey: string, labelValue: string): void => {
     const q = shq(name);
     lines.push(
@@ -596,18 +679,36 @@ export function buildMoveCleanupScript(moveId: string, input: CleanupInput = {})
   return lines.join("\n");
 }
 
+/**
+ * (target) Release a HELD rollback snapshot (see ApplyInput.hold), label-checked like the cleanup. Sent only after the caller recorded the
+ * apply as done and verified. Per-volume markers like cleanup's, ending in TUGRA_VX_RELEASE_DONE (it is not a staging cleanup).
+ */
+export function buildMoveSnapshotReleaseScript(restoreId: string): string {
+  if (!/^[A-Za-z0-9_]{1,80}$/.test(restoreId)) throw new Error("invalid restore id");
+  const name = `tugra_restore_rb_${restoreId}`;
+  const q = shq(name);
+  return [
+    "set +e",
+    `if docker volume inspect ${q} >/dev/null 2>&1; then`,
+    `  lb=$(docker volume inspect -f '{{index .Labels "tugra.restore-rb"}}' ${q} 2>/dev/null)`,
+    `  if [ "$lb" = ${shq(restoreId)} ]; then if docker volume rm ${q} >/dev/null 2>&1; then echo "TUGRA_VX_VOL ${name} removed"; else echo "TUGRA_VX_VOL ${name} kept"; fi; else echo "TUGRA_VX_VOL ${name} skipped"; fi`,
+    `else echo "TUGRA_VX_VOL ${name} absent"; fi`,
+    "echo TUGRA_VX_RELEASE_DONE",
+  ].join("\n");
+}
+
 const VOL_RESULT_RE = /^TUGRA_VX_VOL (\S+) (removed|kept|skipped|absent)$/;
 
 /**
  * Parse a cleanup/purge output. `leftover` = the volumes docker refused to remove (in use) or whose result is missing;
  * the caller stamps its "purged" timestamp only when `complete` (the end marker is there) and nothing is left over.
  */
-export function parseMoveVolResults(output: string, expected: string[]): { complete: boolean; leftover: string[] } {
+export function parseMoveVolResults(output: string, expected: string[], endMarker = "TUGRA_VX_CLEANUP_DONE"): { complete: boolean; leftover: string[] } {
   const seen: Record<string, string> = {};
   let done = false;
   for (const raw of (output ?? "").split("\n")) {
     const line = raw.replace(/\r$/, "");
-    if (line === "TUGRA_VX_CLEANUP_DONE") done = true;
+    if (line === endMarker) done = true;
     const m = VOL_RESULT_RE.exec(line);
     if (m) seen[m[1]] = m[2];
   }
@@ -667,6 +768,60 @@ export function buildMoveVerifyStoppedScript(appId: string): string {
     `R=$(docker ps -q --filter 'name=^/tugra_${appId}')`,
     'if [ -z "$R" ]; then echo TUGRA_VX_QUIESCED; else echo TUGRA_VX_RUNNING; exit 1; fi',
   ].join("\n");
+}
+
+// ───────────────────────────── restart fence (source) ─────────────────────────────
+
+const RESTART_POLICIES = ["no", "always", "unless-stopped", "on-failure"] as const;
+export interface FenceEntry {
+  name: string;
+  policy: (typeof RESTART_POLICIES)[number];
+}
+
+/** (source, read-only) The app's containers and the restart policy each one has, one `TUGRA_VX_FENCE <name> <policy>` line per container. */
+export function buildMoveFenceReadScript(appId: string): string {
+  if (typeof appId !== "string" || !APP_ID_RE.test(appId)) throw new Error(`invalid app id: ${JSON.stringify(appId)}`);
+  return [
+    `for ID in $(docker ps -aq --filter 'name=^/tugra_${appId}'); do N=$(docker inspect -f '{{.Name}}' "$ID") || exit 1; P=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$ID") || exit 1; echo "TUGRA_VX_FENCE \${N#/} \${P:-no}"; done`,
+    "echo TUGRA_VX_FENCE_READ_DONE",
+  ].join("\n");
+}
+
+/** The containers and policies a fence-read printed; null unless it ended with its marker (a cut-off read is not a read). */
+export function parseMoveFence(output: string): FenceEntry[] | null {
+  const lines = (output ?? "").split("\n").map((l) => l.replace(/\r$/, ""));
+  if (!lines.includes("TUGRA_VX_FENCE_READ_DONE")) return null;
+  const out: FenceEntry[] = [];
+  for (const l of lines) {
+    const m = /^TUGRA_VX_FENCE (\S+) (\S+)$/.exec(l);
+    if (!m) continue;
+    if (!DOCKER_NAME_RE.test(m[1]) || !(RESTART_POLICIES as readonly string[]).includes(m[2])) return null;
+    out.push({ name: m[1], policy: m[2] as FenceEntry["policy"] });
+  }
+  return out;
+}
+
+/**
+ * (source) The WRITE FENCE that survives a reboot: `docker update --restart=no` on each container, so nothing Docker does on its own (a
+ * restart policy after the host came back) can start the app again between the last look and the cutover. The caller recorded the original
+ * policies first (buildMoveFenceReadScript) and puts them back when the move rolls back.
+ */
+export function buildMoveFenceApplyScript(entries: readonly FenceEntry[]): string {
+  const lines = ["set +e"];
+  for (const e of entries) lines.push(`docker update --restart=no ${shq(assertDockerName(e.name))} >/dev/null 2>&1 || { echo TUGRA_VX_FENCE_FAILED; exit 1; }`);
+  lines.push("echo TUGRA_VX_FENCE_DONE");
+  return lines.join("\n");
+}
+
+/** (source) Give the containers their own restart policies back (rollback). Prints `TUGRA_VX_FENCE_RESTORED` only when every one took. */
+export function buildMoveFenceRestoreScript(entries: readonly FenceEntry[]): string {
+  const lines = ["set +e", "BAD=0"];
+  for (const e of entries) {
+    if (!(RESTART_POLICIES as readonly string[]).includes(e.policy)) throw new Error("invalid restart policy");
+    lines.push(`docker update --restart=${e.policy} ${shq(assertDockerName(e.name))} >/dev/null 2>&1 || BAD=1`);
+  }
+  lines.push('[ "$BAD" = 0 ] && echo TUGRA_VX_FENCE_RESTORED || { echo TUGRA_VX_FENCE_FAILED; exit 1; }');
+  return lines.join("\n");
 }
 
 // ───────────────────────────── timeouts + output scrubbing ─────────────────────────────

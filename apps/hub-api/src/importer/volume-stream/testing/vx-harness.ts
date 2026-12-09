@@ -95,7 +95,7 @@ export function harness(o: HarnessOpts = {}) {
         return { exitCode: 18, output: "curl: (18) transfer closed with outstanding read data remaining" };
       }
       const body = Buffer.concat(chunks);
-      const size = Number(/-s "\$F\.tmp"\)" = "(\d+)"/.exec(script)?.[1] ?? /stat -c %s "\$F\.tmp"\)" = "(\d+)"/.exec(script)?.[1]);
+      const size = Number(/-s "\$F\.tmp"\)" = "(\d+)"/.exec(script)?.[1] ?? /stat -c %s "\$[FT](?:\.tmp)?"\)" = "(\d+)"/.exec(script)?.[1]);
       const want = /cut -d' ' -f1\)" = "([0-9a-f]{64})"/.exec(script)?.[1];
       if (body.length !== size) return { exitCode: 65, output: "size mismatch" };
       if (sha(body) !== want) return { exitCode: 66, output: "sha mismatch" };

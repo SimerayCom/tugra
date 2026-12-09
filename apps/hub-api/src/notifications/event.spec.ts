@@ -619,3 +619,30 @@ describe("renderEvent — app move events", () => {
     for (const e of ["app_move_completed", "app_move_rolled_back", "app_move_failed"]) expect(EVENT_TYPES).toContain(e);
   });
 });
+
+describe("move_archive_expiring — the safety copy of a move is removed soon", () => {
+  const ctx = { kind: "app", appId: "app1", name: "blog", archiveUntil: "2026-12-20T10:00:00.000Z", hours: 20 };
+
+  it("is a subscribable warning that names the move, the date, the time left and links to the app", () => {
+    expect(EVENT_TYPES).toContain("move_archive_expiring");
+    const m = render("move_archive_expiring", ctx);
+    expect(m.event).toBe("move_archive_expiring");
+    expect(m.level).toBe("warning");
+    expect(m.critical).toBeFalsy();
+    expect(m.title).toBe("Safety copy of blog expires soon");
+    expect(m.summary).toContain("2026-12-20");
+    expect(m.summary).toContain("Nothing is removed before that");
+    expect(fieldVal(m, "Time left")).toBe("about 20 h");
+    expect(linkUrl(m, "Open the app")).toBe("https://web.test/apps/app1");
+  });
+
+  it("a project move links to the project; an empty ctx never prints 'undefined' or a raw key", () => {
+    const m = render("move_archive_expiring", { kind: "project", projectId: "p1", name: "shop", archiveUntil: "2026-12-20T10:00:00.000Z", hours: 40 });
+    expect(fieldVal(m, "Kind")).toBe("Project move");
+    expect(linkUrl(m, "Open the project")).toBe("https://web.test/projects/p1");
+    const blob = JSON.stringify(render("move_archive_expiring", {}));
+    expect(blob).not.toContain("undefined");
+    expect(blob).not.toContain("moveArchive.");
+  });
+});
+

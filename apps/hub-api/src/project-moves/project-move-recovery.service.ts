@@ -30,7 +30,10 @@ export class ProjectMoveRecoveryService implements OnApplicationBootstrap, OnMod
     if (process.env.NODE_ENV === "test") return;
     const boot = setTimeout(() => void this.recover().catch((e: unknown) => this.log.warn(`project move recovery failed: ${e instanceof Error ? e.message : String(e)}`)), BOOT_DELAY_MS);
     const tick = setInterval(() => void this.recover().catch(() => undefined), TICK_MS);
-    const hourly = setInterval(() => void this.moves.purgeDue().catch(() => undefined), HOURLY_MS);
+    const hourly = setInterval(() => {
+      void this.moves.remindDue().catch(() => undefined);
+      void this.moves.purgeDue().catch(() => undefined);
+    }, HOURLY_MS);
     for (const t of [boot, tick, hourly]) t.unref?.();
     this.timers = [boot, tick, hourly];
   }

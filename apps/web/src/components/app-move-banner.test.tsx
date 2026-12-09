@@ -186,6 +186,23 @@ describe("AppMoveBanner — terminal states", () => {
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 
+  it("a rollback that did not finish shows what is left and the owner's steps right under the status (no modal), for a FAILED move and for a rolled-back one", async () => {
+    const rollback = {
+      cause: "deploy_failed",
+      remaining: [{ kind: "container", server: "beta", name: "tugra_x" }],
+      steps: [{ code: "container", server: "beta", name: "tugra_x", command: "docker rm -f tugra_x" }],
+    };
+    latest(mv({ phase: "FAILED", canCancel: false, needsAttention: true, finishedAt: "2020-01-01T00:00:00.000Z", failureReason: "deploy_failed", rollback }));
+    show({ move: null });
+    expect(await screen.findByText("What is left to clean up")).toBeTruthy();
+    expect(screen.getByText(/The move could not be fully undone/)).toBeTruthy();
+    expect(screen.getByText("docker rm -f tugra_x")).toBeTruthy();
+    cleanup();
+    latest(mv({ phase: "ROLLED_BACK", canCancel: false, finishedAt: "2020-01-01T00:00:00.000Z", failureReason: "apply_rolled_back", rollback }));
+    show({ move: null });
+    expect(await screen.findByText(/The app is back where it was/)).toBeTruthy(); // an old rolled-back move with leftovers stays on the page
+  });
+
   it("the Clear alert confirm says what it really does (never the 'remove the old copy' text)", async () => {
     latest(mv({ phase: "FAILED", canCancel: false, needsAttention: true, finishedAt: "2020-01-01T00:00:00.000Z", failureReason: "source_restart_failed" }));
     show({ move: null });

@@ -98,6 +98,43 @@ describe("PartTransferService", () => {
     expect(rejected).toMatchObject({ ok: false, detail: "relay idle timeout" });
   });
 
+  it("a stalled relay (no byte for the idle limit) is reported as stalled, with the reason in words, even though both agent commands only saw a dead pipe", async () => {
+    const t = make({
+      done: Promise.reject(new Error("relay idle timeout")),
+      onSend: async () => ({ exitCode: 18, output: "curl: (18) transfer closed with outstanding read data remaining\n" }),
+    });
+    const r = await t.svc.transfer(req);
+    expect(r).toMatchObject({ ok: false, stalled: true, sendExit: 18, recvExit: 18 });
+    expect((r as { detail: string }).detail).toMatch(/^stalled: no bytes moved for 120 s/);
+  });
+
+  it("a stalled relay whose commands both claim success is still stalled (the relay's verdict wins)", async () => {
+    const r = await make({ done: Promise.reject(new Error("relay idle timeout")) }).svc.transfer(req);
+    expect(r).toMatchObject({ ok: false, stalled: true });
+  });
+
+  it("an agent command that runs out of its time budget is flagged timedOut (a longer budget on the retry can heal it); an ordinary failure is neither", async () => {
+    const slow = make({ onSend: (server) => (server === "s1" ? Promise.reject(new Error("command timed out")) : Promise.resolve({ exitCode: -1, output: "" })) });
+    expect(await slow.svc.transfer(req)).toMatchObject({ ok: false, timedOut: true });
+    const plain = await make({ onSend: async () => ({ exitCode: 22, output: "boom" }) }).svc.transfer(req);
+    expect(plain).not.toHaveProperty("stalled");
+    expect(plain).not.toHaveProperty("timedOut");
+  });
+
+  it("curl's own --max-time (exit 28), which fires before the agent's kill timer, is a timeout: both exits are normal command results, not rejections", async () => {
+    const send = await make({ onSend: async (server) => (server === "s1" ? { exitCode: 28, output: "curl: (28) Operation timed out" } : { exitCode: 18, output: "" }) }).svc.transfer(req);
+    expect(send).toMatchObject({ ok: false, sendExit: 28, timedOut: true });
+    const recv = await make({ onSend: async (server) => (server === "s2" ? { exitCode: 28, output: "curl: (28) Operation timed out" } : { exitCode: 0, output: "TUGRA_VX_SEND_OK\n" }) }).svc.transfer(req);
+    expect(recv).toMatchObject({ ok: false, recvExit: 28, timedOut: true });
+  });
+
+  it("a part retried with a bigger budget passes it to BOTH agent commands (curl --max-time and the agent's kill timer)", async () => {
+    const t = make();
+    await t.svc.transfer({ ...req, maxTimeSec: 1680, timeoutMs: 1_740_000 });
+    expect(t.sendCommand.mock.calls.every((c) => c[3] === 1_740_000)).toBe(true);
+    expect(t.sendCommand.mock.calls.every((c) => String(c[1]).includes("--max-time 1680"))).toBe(true);
+  });
+
   it("the failure detail never contains a signed relay path", async () => {
     const t = make({ onSend: async (server) => ({ exitCode: 22, output: `curl failed for https://hub.example.com${server === "s1" ? SRC_PATH : DST_PATH}\n` }) });
     const r = await t.svc.transfer(req);

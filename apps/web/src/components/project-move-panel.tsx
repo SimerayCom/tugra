@@ -15,6 +15,7 @@ import { Checkbox, Select } from "./form";
 import { useConfirm } from "./confirm";
 import { ProjectMoveDbReport } from "./project-move-db-report";
 import { ProjectMoveDbPorts } from "./project-move-db-ports";
+import { MoveRollbackReport } from "./move-rollback-report";
 
 const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "warn", ROLLED_BACK: "muted", FAILED: "danger" } as const;
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
@@ -87,6 +88,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
           </span>
         )}
       </div>
+      {move.rollback && move.rollback.steps.length > 0 && <MoveRollbackReport report={move.rollback} phase={move.phase} />}
       {["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER"].includes(move.phase) && (
         <p data-testid="project-move-dns-wait" style={note("var(--c-tx3)")}>{t("projectMove.dnsWait")}</p>
       )}

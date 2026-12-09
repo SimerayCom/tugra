@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { Prisma, type Application, type AppMove, type Server } from "@prisma/client";
-import { APP_MOVE_TERMINAL_PHASES } from "@tugra/shared";
+import { APP_MOVE_TERMINAL_PHASES, parseRemaining, rollbackSteps, type RollbackRemainingItem, type RollbackStep } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -9,7 +9,7 @@ import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { MovePreflightService } from "./move-preflight.service";
 import { AppMoveRunnerService } from "./app-move-runner.service";
-import { hasKeptSnapshots, purgeMoveSource, retryTargetCleanup, type PurgeOutcome } from "./app-move-archive";
+import { hasKeptSnapshots, priorArchivesHeld, purgeMoveSource, releasePriorArchives, retryTargetCleanup, type PurgeOutcome } from "./app-move-archive";
 import { asArray, type StoredVolume } from "./move-types";
 import type { AppMoveView, MoveAppPreflightInput, MoveAppPreflightResult, StartAppMoveInput } from "./dto";
 
@@ -82,7 +82,11 @@ export class AppMovesService {
    * app did not change, no deploy is queued/running and no move is live, then inserts. The partial unique index is the
    * backstop for two concurrent starts (-> 409 move_active).
    */
-  async start(userId: string, appId: string, input: StartAppMoveInput): Promise<{ moveId: string; phase: "QUEUED" }> {
+  /**
+   * `opts.parentId` (internal, never part of the API input) names the project move that starts this one: it is written WITH the row, in the
+   * same insert, so a move of a project can never exist for a moment as an orphan that its own sweeper would treat as free-standing.
+   */
+  async start(userId: string, appId: string, input: StartAppMoveInput, opts: { parentId?: string } = {}): Promise<{ moveId: string; phase: "QUEUED" }> {
     const app = await this.authorizeMutate(userId, appId);
     const target = await this.requireTarget(app, input.targetServerId);
     if (input.confirmName !== app.name) {
@@ -129,6 +133,7 @@ export class AppMovesService {
               acks: input.acknowledge as unknown as Prisma.InputJsonValue,
               repointDns: input.repointDns,
               retainDays: input.archiveRetainDays,
+              ...(opts.parentId ? { parentId: opts.parentId } : {}),
               volumes: volumes as unknown as Prisma.InputJsonValue,
               warnings: pre.warnings as unknown as Prisma.InputJsonValue,
             },
@@ -163,7 +168,7 @@ export class AppMovesService {
    * volumes, or the target leftovers of a ROLLED_BACK/FAILED move (FAILED is how a human clears "needs attention").
    * 409 archive_in_use when the app runs on that server again or another live move uses it.
    */
-  async purgeSource(userId: string, appId: string, moveId: string): Promise<void> {
+  async purgeSource(userId: string, appId: string, moveId: string, opts: { automatic?: boolean } = {}): Promise<void> {
     await this.authorizeMutate(userId, appId);
     const m = await this.prisma.appMove.findFirst({ where: { id: moveId, appId } });
     if (!m) throw new NotFoundException("move not found");
@@ -175,9 +180,14 @@ export class AppMovesService {
     };
     let outcome: PurgeOutcome | null = null;
     if (m.phase === "COMPLETED") {
-      if (m.sourcePurgedAt) throw this.conflict("nothing_to_purge", "the archive was already removed");
-      outcome = await purgeMoveSource(deps, m, { stampWhenLive: false });
-      if (outcome !== "purged" && outcome !== "nothing") fail(outcome);
+      if (m.sourcePurgedAt && priorArchivesHeld(m).length === 0) throw this.conflict("nothing_to_purge", "the archive was already removed");
+      if (!m.sourcePurgedAt) {
+        outcome = await purgeMoveSource(deps, m, { stampWhenLive: false });
+        if (outcome !== "purged" && outcome !== "nothing") fail(outcome);
+      }
+      // the owner's explicit disposal also lets go of the older generation this move replaced on the new server (best effort: it stays listed until it is gone)
+      // an AUTOMATIC purge (a project move's timer) respects the older archive's own deadline; only the owner's request disposes of it early
+      if (priorArchivesHeld(m).length) await releasePriorArchives(deps, m, { force: opts.automatic !== true });
     } else if (m.phase === "ROLLED_BACK" || m.phase === "FAILED") {
       if (m.targetPurgedAt && !hasKeptSnapshots(m) && (m.phase === "ROLLED_BACK" || m.sourcePurgedAt)) throw this.conflict("nothing_to_purge", "nothing is left to remove");
       // An explicit purge also removes the apply rollback snapshots that automatic cleanup keeps. The guard inside
@@ -257,9 +267,18 @@ export class AppMovesService {
       canCancel: !terminal && !pastCutover && !m.cancelRequested,
       needsAttention: m.phase === "FAILED" && !m.sourcePurgedAt && !m.targetPurgedAt,
       snapshotKept: hasKeptSnapshots(m),
+      rollback: canWrite ? rollbackView(m.rollbackRemaining) : null,
       plan: canWrite ? ((m.plan as Record<string, unknown>) ?? null) : null,
       acks: canWrite ? ((m.acks as Record<string, boolean>) ?? null) : null,
       logTail: canWrite ? m.logTail : null,
     };
   }
+}
+
+/** The stored leftovers of an unfinished rollback as the view: the items and the owner's steps. */
+function rollbackView(stored: unknown): { cause: string | null; remaining: RollbackRemainingItem[]; steps: RollbackStep[] } | null {
+  const o = stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as { cause?: unknown; items?: unknown }) : null;
+  const remaining = parseRemaining(o?.items);
+  if (!o || remaining.length === 0) return null;
+  return { cause: typeof o.cause === "string" ? o.cause : null, remaining, steps: rollbackSteps(remaining) };
 }

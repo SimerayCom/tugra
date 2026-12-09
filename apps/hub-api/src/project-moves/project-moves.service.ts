@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import { Prisma, Role, type ProjectMove } from "@prisma/client";
-import type { ProjectMoveItemView, ProjectMovePhase, ProjectMoveView } from "@tugra/shared";
+import { rollbackReport, type ProjectMoveItemView, type ProjectMovePhase, type ProjectMoveView } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { TeamAccessService } from "../common/team-access.service";
@@ -17,6 +17,7 @@ import type { DbPortInfo } from "./db-move-ports";
 import { OtherDbPreflightService } from "./db-move-preflight-other";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
+import { NotificationsService } from "../notifications/notifications.service";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
 
 const NON_TERMINAL = ["QUEUED", "PRECHECK", "MOVING", "VERIFYING", "CUTOVER", "ROLLING_BACK"];
@@ -24,6 +25,8 @@ const CANCELLABLE = ["QUEUED", "PRECHECK", "MOVING"];
 const PREFLIGHT_CONCURRENCY = 3;
 /** What an app's own preflight says that the project preview passes on without it stopping the move. */
 const APP_NOTICE_CODES: readonly string[] = ["running_image_carried", "image_will_be_built", "image_carried", "registry_unverified", "docker_version_skew"];
+/** The safety copy of a project move is announced this long before it is removed (longer than an app move's 24 h, so this one comes first). */
+const REMIND_BEFORE_MS = 48 * 3600_000;
 
 export interface ProjectMovePreview extends Plan {
   projectName: string;
@@ -56,6 +59,7 @@ export class ProjectMovesService {
     @Optional() private readonly preflights?: MovePreflightService,
     @Optional() private readonly dbPre?: DbMovePreflightService,
     @Optional() private readonly otherDbs?: OtherDbPreflightService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
@@ -388,6 +392,7 @@ export class ProjectMovesService {
     if (live) throw conflict("child_move_active", "an app move of this project is still running");
 
     plan.ownerRollback = true;
+    delete plan.undoUntil; // each press of Undo gets a fresh deadline (set by the runner before it stops anything); the stages already done are kept
     const won = await this.prisma.projectMove.updateMany({
       where: { id, phase: "FAILED" },
       data: { phase: "ROLLING_BACK", plan: plan as unknown as Prisma.InputJsonValue, finishedAt: null, ownerId: null, heartbeatAt: null },
@@ -408,12 +413,16 @@ export class ProjectMovesService {
     if (row.phase !== "COMPLETED") throw conflict("move_not_completed", "only a completed move has a safety copy");
     const plan = parsePlan(row.plan);
     if (plan.safetyPurged) throw conflict("nothing_to_purge", "the safety copy was already removed");
-    const out = await this.purge(userId, row, plan);
+    const out = await this.purge(userId, row, plan, { automatic: false });
     await this.audit.log({ actor: userId, action: "project.move.purge", target: row.projectId, meta: { moveId: id, ...out } });
     return out;
   }
 
-  private async purge(userId: string, row: ProjectMove, plan: StoredPlan): Promise<{ removed: number; kept: number }> {
+  /**
+   * `automatic` is the timer's purge (this move's own deadline passed): it never disposes of the OLDER generation a child app move
+   * replaced - that archive keeps its own, later deadline (see releasePriorArchives). The owner's explicit purge may.
+   */
+  private async purge(userId: string, row: ProjectMove, plan: StoredPlan, opts: { automatic: boolean }): Promise<{ removed: number; kept: number }> {
     let removed = 0;
     let kept = 0;
     for (const [sourceId, st] of Object.entries(plan.dbs)) {
@@ -430,11 +439,40 @@ export class ProjectMovesService {
     }
     for (const [appId, a] of Object.entries(plan.apps)) {
       if (!a.moveId) continue;
-      await this.appMoves.purgeSource(userId, appId, a.moveId).catch(() => undefined); // the app move's own archive; its sweeper retries
+      await this.appMoves.purgeSource(userId, appId, a.moveId, { automatic: opts.automatic }).catch(() => undefined); // the app move's own archive; its sweeper retries
     }
     plan.safetyPurged = true;
     await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
     return { removed, kept };
+  }
+
+  /**
+   * Hourly: tell the team, once, that a completed move's safety copy is removed within 48 h (`move_archive_expiring`). The copy is only
+   * ever removed AFTER `archiveUntil` (purgeDue). The project move owns the policy of its app moves' archives: they never announce or
+   * purge on their own. Returns the ids it announced.
+   */
+  async remindDue(now = new Date()): Promise<string[]> {
+    if (!this.notifications) return [];
+    // eligibility is decided IN THE DATABASE (so a page of rows is never crowded out by ones that cannot be announced)...
+    const soon = await this.prisma.projectMove.findMany({
+      where: { phase: "COMPLETED", reminderAt: null, archiveUntil: { gt: now, lte: new Date(now.getTime() + REMIND_BEFORE_MS) } },
+      orderBy: { archiveUntil: "asc" },
+      take: 50,
+    });
+    const done: string[] = [];
+    for (const row of soon) {
+      // ...and the announcement is CLAIMED atomically on its own column: of two sweeps over the same row, one wins and sends. The plan is
+      // never rewritten here, so nothing can restore an older plan over a purge's `safetyPurged`.
+      const won = await this.prisma.projectMove.updateMany({ where: { id: row.id, phase: "COMPLETED", reminderAt: null }, data: { reminderAt: now } });
+      if (won.count !== 1 || !row.archiveUntil) continue;
+      if (parsePlan(row.plan).safetyPurged) continue; // already removed: nothing to announce (the claim keeps it out of every later page)
+      const project = await this.prisma.project.findUnique({ where: { id: row.projectId }, select: { name: true } });
+      await this.notifications
+        .fireForEvent(row.teamId, "move_archive_expiring", { kind: "project", projectId: row.projectId, name: project?.name ?? row.projectId, archiveUntil: row.archiveUntil.toISOString(), hours: Math.max(1, Math.round((row.archiveUntil.getTime() - now.getTime()) / 3600_000)) })
+        .catch((e: unknown) => this.log.warn(`safety copy reminder failed: ${e instanceof Error ? e.constructor.name : "unknown"}`));
+      done.push(row.id);
+    }
+    return done;
   }
 
   /** Hourly: remove the safety copy of moves whose retention has passed. Never touches a move whose owner is no longer an owner. */
@@ -446,7 +484,7 @@ export class ProjectMovesService {
       if (plan.safetyPurged) continue;
       if ((await this.access.teamRole(row.actorId, row.teamId)) !== Role.OWNER) continue;
       try {
-        await this.purge(row.actorId, row, plan);
+        await this.purge(row.actorId, row, plan, { automatic: true });
         await this.audit.log({ actor: "system", action: "project.move.purge", target: row.projectId, meta: { moveId: row.id, due: true } });
         done.push(row.id);
       } catch (e) {
@@ -479,6 +517,7 @@ export class ProjectMovesService {
       failureDetail: plan.prebuildFailure ?? plan.failureInfo ?? null,
       report: plan.report ?? null,
       rollbackAvailable: row.phase === "FAILED" && !plan.safetyPurged && hasUndoable(plan),
+      rollback: row.phase === "FAILED" || row.phase === "ROLLING_BACK" ? rollbackReport(plan.rollbackRemaining ?? []) : null,
       createdAt: row.createdAt.toISOString(),
       finishedAt: row.finishedAt?.toISOString() ?? null,
     };

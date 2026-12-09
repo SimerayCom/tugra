@@ -2676,6 +2676,9 @@ model AppMove {
   archiveUntil    DateTime?
   sourcePurgedAt  DateTime? // source archive volumes removed (or consumed by a move-back)
   targetPurgedAt  DateTime? // target leftovers of a rolled-back/failed move removed
+  rollbackRemaining Json? // {cause, items[]}: what a rollback that did not finish left behind (kinds + names, never output); cleared when all is gone
+  archiveReminderAt DateTime? // the "safety copy expires soon" notification went out
+  parentId        String? // the ProjectMove that started this move: it owns the archive's retention, reminder and purge (loose ref, no FK)
   createdAt       DateTime      @default(now())
 
   // NOTE: a partial unique index "AppMove_one_active_per_app" ON AppMove(appId) WHERE phase NOT IN
@@ -2686,6 +2689,7 @@ model AppMove {
   @@index([phase])
   @@index([sourceServerId])
   @@index([targetServerId])
+  @@index([parentId])
 }
 
 /// S3->S3 bucket mirror run by the TARGET server's agent (mc mirror in a detached helper container). Credentials are
@@ -3386,6 +3390,7 @@ model ProjectMove {
   heartbeatAt     DateTime?
   startedAt       DateTime?
   finishedAt      DateTime?
+  reminderAt      DateTime? // the "safety copy expires soon" notification was claimed (atomic: set once, by whoever sends it)
   createdAt       DateTime  @default(now())
 
   @@index([projectId, createdAt(sort: Desc)])

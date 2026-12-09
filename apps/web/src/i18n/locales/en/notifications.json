@@ -31,6 +31,7 @@
   "eventAppMoveCompleted": "App move completed",
   "eventAppMoveRolledBack": "App move rolled back",
   "eventAppMoveFailed": "App move failed (needs attention)",
+  "eventMoveArchiveExpiring": "Move safety copy expires soon",
   "eventMigrationRunWaiting": "Move off Coolify waits for you",
   "eventMigrationRunFailed": "Move off Coolify stopped (needs attention)",
   "eventMigrationRunStuck": "Move off Coolify still waiting for you",

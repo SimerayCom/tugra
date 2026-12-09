@@ -1,4 +1,5 @@
-import type { ProjectMoveConsistencyDb, ProjectMoveItemProgress, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveConsistencyDb, ProjectMoveItemProgress, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport, RollbackRemainingItem } from "@tugra/shared";
+import { parseRemaining } from "@tugra/shared";
 import type { DbConsistencySummary } from "@tugra/shared";
 import type { FenceState } from "./db-fence-other";
 import type { MoveAckInput } from "../app-moves/dto";
@@ -23,6 +24,8 @@ export interface StoredDb {
   setAside?: boolean;
   /** Names of the extra volumes already copied to the target (an interrupted copy resumes with the rest). */
   volumesDone?: string[];
+  /** When the restore into the copy was first dispatched (recorded BEFORE it is): the restore is looked for by backup + target since then. */
+  restoreSince?: string;
   /** The source database was stopped early so its extra volumes could be copied as they are: a rollback starts it again. */
   sourceStopped?: boolean;
   /** The host port the copy publishes on the target (the source's, one the owner chose, or null = internal only); absent = the database publishes none. */
@@ -103,7 +106,7 @@ export type UndoAppStage = "pending" | "stopped" | "unlinked" | "moving" | "move
 export type UndoDbStage = "pending" | "synced" | "unset" | "copy_removed";
 export interface UndoState {
   apps: Record<string, { stage: UndoAppStage; moveId?: string }>;
-  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** The fence on the COPY while its data goes back. */ engineFence?: FenceState; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
+  dbs: Record<string, { stage: UndoDbStage; backupId?: string; /** The fence on the COPY while its data goes back. */ engineFence?: FenceState; /** When the restore back into the source was first dispatched (recorded BEFORE it is). */ restoreSince?: string; /** Names of the extra volumes already carried back to the source (an interrupted undo resumes with the rest). */ volumesBack?: string[] }>;
 }
 
 /** `unlinking`: the links and flags are recorded, removal is under way (a crash here still leaves what rollback needs). */
@@ -130,6 +133,16 @@ export interface StoredPlan {
   report?: ProjectMoveReport;
   /** The safety copy (set-aside databases) was removed. */
   safetyPurged?: boolean;
+  /** The "your safety copy expires soon" notification went out (once). */
+  safetyRemindedAt?: string;
+  /** What a rollback or an undo that did not finish left to be done (kinds and names only); the owner's steps are made from it. Cleared when the move ends ROLLED_BACK. */
+  rollbackRemaining?: RollbackRemainingItem[];
+  /** Volume carries in flight: volume index -> the operation id of its apply (written before the first dispatch, dropped once recorded). */
+  carryOps?: Record<string, string>;
+  /** The ABSOLUTE moment (ISO) the writers' freeze must be over: every command, retry and reconnect of the copy runs inside it. */
+  freezeUntil?: string;
+  /** The owner's undo has its own absolute deadline (ISO): set before the undo stops anything, renewed when the owner presses Undo again. */
+  undoUntil?: string;
   /** The owner asked for the undo of a failed move (the runner then runs the full rollback, not the automatic one). */
   ownerRollback?: boolean;
   undo?: UndoState;
@@ -158,6 +171,11 @@ export function parsePlan(v: unknown): StoredPlan {
     targetIp: typeof o.targetIp === "string" ? o.targetIp : null,
     report: o.report,
     safetyPurged: o.safetyPurged === true,
+    ...(typeof o.safetyRemindedAt === "string" ? { safetyRemindedAt: o.safetyRemindedAt } : {}),
+    ...(o.carryOps && typeof o.carryOps === "object" ? { carryOps: o.carryOps } : {}),
+    ...(typeof o.freezeUntil === "string" ? { freezeUntil: o.freezeUntil } : {}),
+    ...(typeof o.undoUntil === "string" ? { undoUntil: o.undoUntil } : {}),
+    ...(Array.isArray(o.rollbackRemaining) ? { rollbackRemaining: parseRemaining(o.rollbackRemaining) } : {}),
     ownerRollback: o.ownerRollback === true,
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),
     warnings: Array.isArray(o.warnings) ? o.warnings.filter((x): x is string => typeof x === "string") : [],
