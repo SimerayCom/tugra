@@ -35,6 +35,10 @@ interface World {
   /** What the stored plan said about the copy's writable state at the moment the copy was opened to its clients (its fence lifted). */
   writableAtOpen?: boolean;
   audits: Array<{ action: string; meta?: Record<string, unknown> }>;
+  /** What `docker inspect` says about each database container (the instance a stop was proven for); a test changes it to model a restart. */
+  ci: Record<string, { id: string; startedAt: string; finishedAt: string }>;
+  /** A database container whose name contains this is not found stopped by the second look (its stop cannot be proven). */
+  failQuiesce?: string;
 }
 
 interface Opts {
@@ -107,7 +111,7 @@ interface Opts {
 }
 
 function make(o: Opts = {}) {
-  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], provisionedPort: new Map(), portsAt: [], audits: [] };
+  const w: World = { move: {}, apps: new Map(), dbs: new Map(), links: [], appMoves: new Map(), restores: [], calls: [], provisionedPort: new Map(), portsAt: [], audits: [], ci: {} };
   const kind = o.items ?? "linked";
   w.apps.set("a1", { id: "a1", name: "web", status: "RUNNING", serverId: "s1", dbNetwork: kind === "linked", domain: "web.example.com", extraDomains: [], domains: [], image: o.appImage });
   w.apps.set("a2", { id: "a2", name: "worker", status: "RUNNING", serverId: "s1", dbNetwork: false, domain: null, extraDomains: [], domains: [], composeFile: o.a2Compose });
@@ -188,6 +192,15 @@ function make(o: Opts = {}) {
   const agentWs = {
     isOnline: jest.fn(() => o.online !== false),
     sendCommand: jest.fn(async (serverId: string, cmd: string) => {
+      if (cmd.includes("TUGRA_CI")) {
+        const id = /tugra_db_([A-Za-z0-9]+)/.exec(cmd)?.[1] ?? "";
+        const row = w.dbs.get(id);
+        if (!row) return { exitCode: 0, output: "TUGRA_CI none\n" };
+        const c = (w.ci[id] ??= { id: `cid-${id}`, startedAt: "2026-12-09T10:00:00Z", finishedAt: "2026-12-09T11:00:00Z" });
+        const running = row.status === "RUNNING";
+        return { exitCode: 0, output: `TUGRA_CI ${c.id} ${running} ${c.startedAt} ${running ? "0001-01-01T00:00:00Z" : c.finishedAt}\n` };
+      }
+      if (w.failQuiesce && cmd.includes("TUGRA_VX_QUIESCED") && cmd.includes(w.failQuiesce)) return { exitCode: 1, output: "TUGRA_VX_RUNNING\n" };
       // the proof that a writer / database is stopped (a second look after the stop)
       if (cmd.includes("TUGRA_VX_QUIESCED")) return { exitCode: 0, output: "TUGRA_VX_QUIESCED\n" };
       if (cmd.includes("TUGRA_FENCE_HOLDS")) {
@@ -897,7 +910,7 @@ describe("r3: an undo that stopped the fenced copy to carry its extra volumes ba
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(increasing(order(w, "fence.raise:d1copy", "fence.verify:d1copy", "db.stop:d1copy", "carry:tugra_dbv_d1_ext", "db.remove:d1copy"))).toBe(true);
-    expect(planOf(w).undo?.dbs.d1.copyStopped).toBe(true);
+    expect(planOf(w).undo?.dbs.d1.copyStopped).toContain("cid-d1copy");
   });
 
   it("a carry that fails after the copy was stopped is resumed: the persisted stop, not a live check, lets the copy go", async () => {
@@ -906,7 +919,7 @@ describe("r3: an undo that stopped the fenced copy to carry its extra volumes ba
     (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
     await t.svc.run("pm1");
     expect(t.w.move.phase).toBe("FAILED");
-    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBe(true);
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toContain("cid-d1copy");
     expect(t.w.calls.some((c) => c.startsWith("db.remove"))).toBe(false);
     t.w.move.phase = "ROLLING_BACK";
     t.w.move.ownerId = null;
@@ -924,12 +937,81 @@ describe("r3: an undo that stopped the fenced copy to carry its extra volumes ba
     expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
   });
 
+  const restartedBetween = (w: World, id: string) => {
+    // the copy is started again, takes writes, and is stopped again between two attempts: a different run of the same container
+    w.ci[id] = { ...(w.ci[id] ?? { id: `cid-${id}` }), startedAt: "2026-12-09T12:00:00Z", finishedAt: "2026-12-09T12:30:00Z" };
+    w.dbs.get(id)!.status = "STOPPED";
+  };
+
+  it("r3 H: the stop it proved is the stop of THAT run of the container: a copy that ran again and was stopped again between attempts is kept", async () => {
+    const t = undoVols();
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toContain("cid-d1copy");
+    restartedBetween(t.w, "d1copy");
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.calls).not.toContain("db.remove:d1copy");
+    expect(t.w.dbs.has("d1copy")).toBe(true);
+    expect(t.w.move.phase).toBe("FAILED");
+  });
+
+  it("r3 H: a stop intent is not promoted to a proven stop when the copy ran again after the intent was written", async () => {
+    const t = undoVols();
+    t.w.failQuiesce = "tugra_db_d1copy"; // the stop is acknowledged but cannot be confirmed: the intent stays, the stop is not proven
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopIntent).toContain("cid-d1copy");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBeFalsy();
+    t.w.failQuiesce = undefined;
+    restartedBetween(t.w, "d1copy");
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBeFalsy();
+    expect(t.w.calls).not.toContain("db.remove:d1copy");
+    expect(t.w.dbs.has("d1copy")).toBe(true);
+  });
+
+  it("r3 H: a stop intent of the same run of the container is finished: the confirmed stop is then the proof", async () => {
+    const t = undoVols();
+    t.w.failQuiesce = "tugra_db_d1copy";
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    t.w.failQuiesce = undefined; // nothing ran in between: the same run of the container, stopped
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect(t.w.calls).toContain("db.remove:d1copy");
+  });
+
+  it("r3 H: a copy that ran again is stopped again only after its fence is proven live again, and then goes", async () => {
+    const t = undoVols({ fence: "ok" });
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
+    await t.svc.run("pm1");
+    const first = planOf(t.w).undo?.dbs.d1.copyStopped;
+    expect(first).toBeTruthy();
+    t.w.dbs.get("d1copy")!.status = "RUNNING";
+    t.w.ci.d1copy = { id: "cid-d1copy", startedAt: "2026-12-09T12:00:00Z", finishedAt: "2026-12-09T12:30:00Z" };
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect(t.w.calls).toContain("db.remove:d1copy");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).not.toBe(first);
+  });
+
   it("a copy that was stopped and then started again is checked live again before it goes", async () => {
     const t = undoVols();
     const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
     (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
     await t.svc.run("pm1");
-    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBe(true);
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toContain("cid-d1copy");
     t.w.dbs.get("d1copy")!.status = "RUNNING"; // someone started it
     t.w.move.phase = "ROLLING_BACK";
     t.w.move.ownerId = null;

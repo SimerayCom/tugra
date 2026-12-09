@@ -233,6 +233,21 @@ export class ProjectMoveRunnerService {
     throw new StepError("freeze_failed");
   }
 
+  /**
+   * What identifies the run of a database's container (docker inspect): its id and when this run started and stopped. A stop is proven for one run
+   * of one container; a copy that is started again and stopped again has another StartedAt and FinishedAt.
+   */
+  private async containerRun(serverId: string, dbId: string): Promise<{ id: string; running: boolean; startedAt: string; finishedAt: string } | null> {
+    try {
+      const r = await this.agentWs.sendCommand(serverId, `docker inspect --format 'TUGRA_CI {{.Id}} {{.State.Running}} {{.State.StartedAt}} {{.State.FinishedAt}}' ${dbContainerName({ id: dbId })} 2>/dev/null || echo 'TUGRA_CI none'`, "database", 60_000);
+      const m = r.output.match(/^TUGRA_CI (\S+) (true|false) (\S+) (\S+)\s*$/m);
+      return m ? { id: m[1], running: m[2] === "true", startedAt: m[3], finishedAt: m[4] } : null;
+    } catch (e) {
+      if (e instanceof AgentOfflineException) throw e;
+      return null;
+    }
+  }
+
   /** The absolute deadline (epoch ms) of what is running now: the undo's own while the owner is undoing a move, else the forward copy's freeze. */
   private activeDeadline(plan: StoredPlan): number | undefined {
     const iso = plan.ownerRollback ? plan.undoUntil : plan.freezeUntil;
@@ -1427,20 +1442,35 @@ export class ProjectMoveRunnerService {
                 }
                 // The copy is fenced: it may only be stopped while that fence is proven live (continuity up to the stop), and the confirmed stop is
                 // stored. A stopped server holds no fence, so the removal in step 6 and every retry rest on that stored stop, not on a live check.
-                const running = cur?.status === "RUNNING";
-                if (running) {
-                  d.copyStopped = false; // a copy that was started again is no longer the stopped one
-                  if (d.engineFence?.on && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) {
-                    plan.failureInfo = { app: st.oldName ?? sourceId, detail: "undo: the copy was no longer locked against writes, so it was kept (it may hold writes the original lacks)" };
-                    await save();
-                    throw new StepError("rollback_incomplete");
-                  }
-                }
-                if (running || (d.copyStopIntent === true && d.copyStopped !== true)) {
-                  d.copyStopIntent = true;
+                const keep = async (why: string): Promise<never> => {
+                  plan.failureInfo = { app: st.oldName ?? sourceId, detail: `undo: ${why}, so it was kept (it may hold writes the original lacks)` };
                   await save();
+                  throw new StepError("rollback_incomplete");
+                };
+                const runOf = (c: { id: string; startedAt: string }) => `${c.id}|${c.startedAt}`;
+                let finishing = false;
+                if (cur?.status === "RUNNING") {
+                  delete d.copyStopped; // a copy that runs is no longer a stopped one
+                  if (d.engineFence?.on && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) await keep("the copy was no longer locked against writes");
+                  const inst = await this.containerRun(row.targetServerId, id);
+                  if (!inst?.running) await keep("the copy's container could not be identified");
+                  d.copyStopIntent = runOf(inst!); // the run whose fence was just proven
+                  await save();
+                  finishing = true;
+                } else if (d.copyStopIntent && !d.copyStopped) {
+                  // an interrupted stop is finished only for the very run it was written for; a copy that ran again since is not promoted to a proven stop
+                  const inst = await this.containerRun(row.targetServerId, id);
+                  if (!inst || inst.running || runOf(inst) !== d.copyStopIntent) await keep("the copy ran again after the undo had decided to stop it");
+                  finishing = true;
+                } else if (d.copyStopped) {
+                  const inst = await this.containerRun(row.targetServerId, id);
+                  if (!inst || inst.running || `${runOf(inst)}|${inst.finishedAt}` !== d.copyStopped) await keep("the copy ran again after it had been stopped");
+                }
+                if (finishing) {
                   await this.stopDatabaseVerified(row, id, row.targetServerId, st.oldName, plan, save);
-                  d.copyStopped = true;
+                  const after = await this.containerRun(row.targetServerId, id);
+                  if (!after || after.running || runOf(after) !== d.copyStopIntent) await keep("the stop of the copy could not be tied to the run that was locked");
+                  d.copyStopped = `${runOf(after!)}|${after!.finishedAt}`;
                   await save();
                 }
               }
@@ -1537,7 +1567,11 @@ export class ProjectMoveRunnerService {
           const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true, status: true } });
           // the copy was read under a fence: if that fence is gone, something may have written to it since, and removing it would lose that write.
           // A copy the undo itself stopped under its proven fence (stored) holds no fence and takes no write: the stored stop stands for the check.
-          const stoppedUnderFence = d.copyStopped === true && exists?.status !== "RUNNING";
+          let stoppedUnderFence = false;
+          if (exists && d.copyStopped && exists.status !== "RUNNING") {
+            const inst = await this.containerRun(row.targetServerId, st.targetDbId);
+            stoppedUnderFence = !!inst && !inst.running && `${inst.id}|${inst.startedAt}|${inst.finishedAt}` === d.copyStopped;
+          }
           if (exists && d.engineFence?.on && !stoppedUnderFence && !(await this.otherFence?.verify(st.targetDbId, d.engineFence).catch(() => false))) {
             plan.failureInfo = { app: st.oldName ?? sourceId, detail: "undo: the copy was no longer locked against writes, so it was kept (it may hold writes the original lacks)" };
             await save();

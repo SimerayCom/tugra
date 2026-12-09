@@ -657,4 +657,47 @@ describe("r3: only an owner's undo restores a forward ledger, and only while the
     await finalizeDomains(w.deps, "m1");
     expect(w.provider.records.find((r) => r.id === "a1")!.content).toBe("5.6.7.8");
   });
+  describe("each name is judged right before its OWN write", () => {
+    const twoHosts = (): MoveDomainsReport => ({
+      v: 1,
+      updatedAt: T0.toISOString(),
+      domains: ["a.example.com", "b.example.com"].map((h, i) => ({
+        hostname: h,
+        ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward" as const, steps: [{ type: "A" as const, name: h, recordId: `r${i}`, old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, intent: true, written: true }], after: [{ type: "A" as const, recordId: `r${i}`, content: "5.6.7.8", ttl: 120, proxied: false }] },
+      })),
+    });
+    const setup2 = () => {
+      const otherApps: Array<Record<string, unknown>> = [];
+      const w = world({ hosts: ["a.example.com", "b.example.com"], forwardReport: twoHosts(), undoOf: "mfwd", otherApps });
+      w.provider.credentials = ["c1"];
+      for (let i = 0; i < 2; i++) w.provider.add({ type: "A", name: i ? "b.example.com" : "a.example.com", content: "5.6.7.8", id: `r${i}`, ttl: 120 });
+      return { w, otherApps };
+    };
+    const recOf = (w: ReturnType<typeof world>, id: string) => w.provider.records.find((r) => r.id === id)!.content;
+
+    it("another app that claims the second name while the first is being restored keeps the second as it is", async () => {
+      const { w, otherApps } = setup2();
+      let first = true;
+      w.provider.beforeWrite = () => {
+        if (!first) return;
+        first = false;
+        otherApps.push({ domain: "b.example.com", extraDomains: [], domainRedirect: null, domains: [] }); // lands between the two names
+      };
+      await finalizeDomains(w.deps, "m1");
+      expect(recOf(w, "r0")).toBe("1.2.3.4"); // the first was checked clean and restored
+      expect(recOf(w, "r1")).toBe("5.6.7.8"); // the second is now another app's: not written from history
+    });
+
+    it("a zone that stops being delegated while the first name is restored keeps the second as it is", async () => {
+      const { w } = setup2();
+      let first = true;
+      w.provider.beforeWrite = () => {
+        if (!first) return;
+        first = false;
+        w.provider.zones[0].delegated = false;
+      };
+      await finalizeDomains(w.deps, "m1");
+      expect(recOf(w, "r1")).toBe("5.6.7.8");
+    });
+  });
 });

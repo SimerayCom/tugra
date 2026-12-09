@@ -97,17 +97,18 @@ export function standaloneConfig(text: string): { text: string; changed: boolean
 // ───────────────────────────── the staged restore ─────────────────────────────
 
 /** A restore NEVER drops into the server it restores to. The archive is restored beside the real databases, under a name made for this run
- *  (`tugra_stg_<run>_<db>`, its users and roles under `tugra_stg_<run>_authz`), after a check that no database of that prefix exists; only a
+ *  (`tugra_stg_<run>_<db>`; the source's users and roles, which carry credential records, under `local.tugra_sw_<run>_stg_users` / `_stg_roles`, where no
+ *  `readAnyDatabase` account reaches them), after a check that nothing of that run exists; only a
  *  restore that reports no failed document is switched in, collection by collection (`renameCollection`, which is metadata only), with what it
  *  replaces moved to `tugra_old_<run>_<db>` and every rename undone, in reverse, if one fails. Users and roles are replaced by name, explicitly (the
  *  copy's own login is kept as it is), then read back. */
-const STAGE_COMMON = String.raw`var env=function(n){return typeof process!=="undefined"?process.env[n]:_getEnv(n)};var admin=db.getSiblingDB("admin");admin.auth(U,env("TUGRA_DB_PW"));var staged=function(){var o=[];admin.adminCommand({listDatabases:1,nameOnly:true}).databases.forEach(function(d){if(d.name.indexOf(S+"_")===0)o.push(d.name)});return o};`;
+const STAGE_COMMON = String.raw`var env=function(n){return typeof process!=="undefined"?process.env[n]:_getEnv(n)};var admin=db.getSiblingDB("admin");admin.auth(U,env("TUGRA_DB_PW"));var staged=function(){var o=[];admin.adminCommand({listDatabases:1,nameOnly:true}).databases.forEach(function(d){if(d.name.indexOf(S+"_")===0)o.push(d.name)});return o};var L=db.getSiblingDB("local");var stagedLocal=function(){return L.getCollectionNames().filter(function(n){return n.indexOf("tugra_sw_"+RUN+"_")===0})};`;
 
-/** Before the restore: no database already carries this run's prefix (a collision would mix two restores). */
-export const MONGO_STAGE_CHECK_JS = STAGE_COMMON + String.raw`if(staged().length>0){print("TUGRA_MONGO_STAGE_COLLISION");quit(1)}print("TUGRA_MONGO_STAGE_OK")`;
+/** Before the restore: no database and no internal collection already carries this run's prefix (a collision would mix two restores). */
+export const MONGO_STAGE_CHECK_JS = STAGE_COMMON + String.raw`if(staged().length>0||stagedLocal().length>0){print("TUGRA_MONGO_STAGE_COLLISION");quit(1)}print("TUGRA_MONGO_STAGE_OK")`;
 
-/** After a failed restore or switch: this run's staging databases go. */
-export const MONGO_STAGE_CLEAN_JS = STAGE_COMMON + String.raw`staged().forEach(function(n){db.getSiblingDB(n).dropDatabase()})`;
+/** After a failed restore or switch: this run's staging databases go, and so does what the run kept in local (staged and saved credential records). */
+export const MONGO_STAGE_CLEAN_JS = STAGE_COMMON + String.raw`staged().forEach(function(n){db.getSiblingDB(n).dropDatabase()});stagedLocal().forEach(function(n){try{L.getCollection(n).drop()}catch(x){}})`;
 
 /**
  * The switch. `U` the login, `S` the staging prefix, `RUN` the run id. Prints fixed codes only.
@@ -123,8 +124,8 @@ export const MONGO_STAGE_CLEAN_JS = STAGE_COMMON + String.raw`staged().forEach(f
  */
 export const MONGO_STAGE_SWITCH_JS =
   STAGE_COMMON +
-  String.raw`var A=S+"_authz";var L=db.getSiblingDB("local");var NJ="tugra_sw_"+RUN+"_ops",NU="tugra_sw_"+RUN+"_users",NR="tugra_sw_"+RUN+"_roles";var J=L.getCollection(NJ);var done=[];var kept=0;var authzChanged=false;var cu=[];var cr=[];
-var wipe=function(){var bad=false;[NJ,NU,NR].forEach(function(n){try{L.getCollection(n).drop()}catch(x){bad=true}});return !bad};
+  String.raw`var NJ="tugra_sw_"+RUN+"_ops",NU="tugra_sw_"+RUN+"_users",NR="tugra_sw_"+RUN+"_roles",NSU="tugra_sw_"+RUN+"_stg_users",NSR="tugra_sw_"+RUN+"_stg_roles";var J=L.getCollection(NJ);var done=[];var kept=0;var authzChanged=false;var cleanFail=false;var cu=[];var cr=[];
+var wipe=function(){[NJ,NU,NR,NSU,NSR].forEach(function(n){try{L.getCollection(n).drop()}catch(x){}});try{return stagedLocal().length===0}catch(x){return false}};
 var jn=function(o){o.n=done.length;J.insertOne(JSON.parse(JSON.stringify(o)));done.push(o)};
 var rn=function(from,to){var o={k:"rn",from:from,to:to};jn(o);var r=admin.adminCommand({renameCollection:from,to:to});if(r.ok!==1)throw new Error("rename");o.d=true};
 var ids=function(c,f){return c.find(f||{}).toArray().map(function(x){return x._id}).sort().join("|")};
@@ -142,28 +143,28 @@ if(ids(admin.getCollection("system.roles"))!==cr.map(function(x){return x._id}).
 }catch(x){bad=true}}
 return !bad};
 try{
-staged().filter(function(n){return n!==A}).forEach(function(sn){var real=sn.slice(S.length+1);var sdb=db.getSiblingDB(sn);var rdb=db.getSiblingDB(real);var old="tugra_old_"+RUN+"_"+real;
+staged().forEach(function(sn){var real=sn.slice(S.length+1);var sdb=db.getSiblingDB(sn);var rdb=db.getSiblingDB(real);var old="tugra_old_"+RUN+"_"+real;
 var away=function(name){var ei=rdb.getCollectionInfos({name:name})[0];if(!ei)return;
 if(ei.type==="view"){var o={k:"dropview",db:real,name:name,viewOn:ei.options.viewOn,pipeline:ei.options.pipeline,collation:ei.options.collation};jn(o);rdb.getCollection(name).drop();o.d=true;kept++}
 else{rn(real+"."+name,old+"."+name);kept++}};
 sdb.getCollectionInfos({},false).forEach(function(i){if(i.name.indexOf("system.")===0||i.type==="view")return;away(i.name);rn(sn+"."+i.name,real+"."+i.name)});
 sdb.getCollectionInfos({},false).forEach(function(i){if(i.type!=="view")return;away(i.name);var o={k:"mkview",db:real,name:i.name};jn(o);rdb.createView(i.name,i.options.viewOn,i.options.pipeline,i.options.collation?{collation:i.options.collation}:{});o.d=true})});
 var me=admin.getCollection("system.users").findOne({_id:"admin."+U});if(!me)throw new Error("login");
-var adb=db.getSiblingDB(A);var su=adb.getCollection("users").find({_id:{$ne:"admin."+U}}).toArray();var sr=adb.getCollection("roles").find().toArray();
+var suc=L.getCollection(NSU);var su=suc.find({_id:{$ne:"admin."+U}}).toArray();var sr=L.getCollection(NSR).find().toArray();
 cu=admin.getCollection("system.users").find({_id:{$ne:"admin."+U}}).toArray();cr=admin.getCollection("system.roles").find().toArray();
 var cuc=L.getCollection(NU),crc=L.getCollection(NR);cuc.deleteMany({});crc.deleteMany({});if(cu.length)cuc.insertMany(cu);if(cr.length)crc.insertMany(cr);
 if(cuc.countDocuments({})!==cu.length||crc.countDocuments({})!==cr.length)throw new Error("journal");
 authzChanged=true;
 cu.forEach(function(u){db.getSiblingDB(u.db).dropUser(u.user)});
 cr.forEach(function(r){db.getSiblingDB(r.db).dropRole(r.role)});
-adb.getCollection("users").deleteMany({});if(su.length)adb.getCollection("users").insertMany(su);
-var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:A+".users",tempRolesCollection:A+".roles",db:"",drop:false});if(!m||m.ok!==1)throw new Error("authz");
+suc.deleteMany({});if(su.length)suc.insertMany(su);
+var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:"local."+NSU,tempRolesCollection:"local."+NSR,db:"",drop:false});if(!m||m.ok!==1)throw new Error("authz");
 if(ids(admin.getCollection("system.users"))!==["admin."+U].concat(su.map(function(x){return x._id})).sort().join("|"))throw new Error("verify");
 if(ids(admin.getCollection("system.roles"))!==sr.map(function(x){return x._id}).sort().join("|"))throw new Error("verify");
 staged().forEach(function(n){db.getSiblingDB(n).dropDatabase()});
-wipe();
-print("TUGRA_MONGO_STAGE_DONE "+kept)
-}catch(e){var ok=back();if(ok)wipe();print("TUGRA_MONGO_STAGE_ERROR "+(!ok?"revert":(e.message==="rename"||e.message==="login"||e.message==="authz"||e.message==="verify"||e.message==="journal")?e.message:"mongo"));quit(1)}`;
+if(wipe())print("TUGRA_MONGO_STAGE_DONE "+kept);else cleanFail=true
+}catch(e){var ok=back();var wiped=ok?wipe():false;print("TUGRA_MONGO_STAGE_ERROR "+(!ok?"revert":!wiped?"cleanup":(e.message==="rename"||e.message==="login"||e.message==="authz"||e.message==="verify"||e.message==="journal")?e.message:"mongo"));quit(1)}
+if(cleanFail){print("TUGRA_MONGO_STAGE_ERROR cleanup");quit(1)}`;
 
 /**
  * The in-container body of the staged restore (`sh -c`), the archive on stdin: `$1` user, `$2` run id (hex), `$3` the collision check, `$4` the
@@ -180,7 +181,7 @@ export const MONGO_STAGED_RESTORE_BODY = [
   String.raw`case "$out" in *TUGRA_MONGO_STAGE_OK*) ;; *) echo "TUGRA_MONGO_STAGE_ERROR check"; exit 1;; esac`,
   // mongorestore applies the LAST matching rename: the general rule (every namespace goes under the staging prefix) comes first, the two for the users and roles after it
   // (listed the other way round the users land in `tugra_stg_<run>_admin.system.users`, which the switch never reads, and no account of the source is carried)
-  String.raw`mongorestore --config "$f" --username "$U" --authenticationDatabase admin --archive --nsExclude "admin.system.version" --nsExclude "config.*" --nsFrom '$db$.$coll$' --nsTo "$S"_'$db$.$coll$' --nsFrom "admin.system.users" --nsTo "$S"_authz.users --nsFrom "admin.system.roles" --nsTo "$S"_authz.roles > "$e" 2>&1; rc=$?`,
+  String.raw`mongorestore --config "$f" --username "$U" --authenticationDatabase admin --archive --nsExclude "admin.system.version" --nsExclude "config.*" --nsFrom '$db$.$coll$' --nsTo "$S"_'$db$.$coll$' --nsFrom "admin.system.users" --nsTo local.tugra_sw_"$RUN"_stg_users --nsFrom "admin.system.roles" --nsTo local.tugra_sw_"$RUN"_stg_roles > "$e" 2>&1; rc=$?`,
   String.raw`n=$(grep -Eo '[0-9]+ document\(s\) failed to restore' "$e" | tail -n 1 | grep -Eo '^[0-9]+')`,
   String.raw`if [ "$rc" != 0 ] || [ "$n" != 0 ]; then js "$CL" >/dev/null 2>&1; echo "TUGRA_MONGO_STAGE_ERROR restore"; exit 1; fi`,
   // a switch whose own undo failed leaves everything as it is (the staging databases hold the restored data): only a clean undo cleans up

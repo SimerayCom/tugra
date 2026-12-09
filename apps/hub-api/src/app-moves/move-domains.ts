@@ -229,28 +229,34 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
         .findFirst({ where: { id: undoOf, appId: move.appId, sourceServerId: move.targetServerId, targetServerId: move.sourceServerId, phase: "COMPLETED" }, select: { id: true, domainsReport: true } })
         .catch(() => null);
       let fwdReport = parseReport(fwd?.domainsReport);
-      // a name another app claims now, or whose zone is no longer the delegated one, is not restored from history: it is planned afresh below
-      // (where the same claim and delegation guards leave it to the owner)
-      const ledgers = new Map<string, MoveDnsLedger>();
-      for (const [h, g] of ledgersOf(fwdReport ?? emptyReport(d.now()))) {
-        if (!todo.includes(h) || !g.steps.some((x) => (x.written || x.intent) && !x.restored) || competing.has(h)) continue;
-        if (await ledgerZoneDelegated({ dns: d.dns, lookup: d.lookup }, { teamId: app.teamId, actorUserId: move.requestedBy }, h, g)) ledgers.set(h, g);
-      }
-      if (fwd && fwdReport && ledgers.size > 0) {
-        results.push(
-          ...(await restoreDomains(
-            { dns: d.dns },
-            {
-              actorUserId: move.requestedBy,
-              ledgers,
-              onLedger: async (host, ledger) => {
-                fwdReport = withDomain(fwdReport, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
-                await d.prisma.appMove.update({ where: { id: fwd.id }, data: { domainsReport: fwdReport as unknown as Prisma.InputJsonValue } });
+      // Each name is judged right before ITS OWN write: a claim by another app or a delegation that changed while earlier names were being
+      // restored counts. A name that fails either check is not restored from history: it is planned afresh below (where the same guards leave it to the owner).
+      const restored = new Set<string>();
+      if (fwd && fwdReport) {
+        for (const [h, g] of ledgersOf(fwdReport)) {
+          if (!todo.includes(h) || !g.steps.some((x) => (x.written || x.intent) && !x.restored)) continue;
+          const claimed = await competingHosts(d, app, [h]).catch(() => new Set<string>([h]));
+          if (claimed.has(h)) {
+            competing.add(h);
+            continue;
+          }
+          if (!(await ledgerZoneDelegated({ dns: d.dns, lookup: d.lookup }, { teamId: app.teamId, actorUserId: move.requestedBy }, h, g))) continue;
+          restored.add(h);
+          results.push(
+            ...(await restoreDomains(
+              { dns: d.dns },
+              {
+                actorUserId: move.requestedBy,
+                ledgers: new Map([[h, g]]),
+                onLedger: async (host, ledger) => {
+                  fwdReport = withDomain(fwdReport, host, { ledger: JSON.parse(JSON.stringify(ledger)) as MoveDnsLedger }, d.now());
+                  await d.prisma.appMove.update({ where: { id: fwd.id }, data: { domainsReport: fwdReport as unknown as Prisma.InputJsonValue } });
+                },
               },
-            },
-          )),
-        );
-        todo = todo.filter((h) => !ledgers.has(h));
+            )),
+          );
+        }
+        todo = todo.filter((h) => !restored.has(h));
       }
     }
     const snapshots = new Map(report.domains.filter((x) => x.baseline?.providerRecords).map((x) => [x.hostname, x.baseline!.providerRecords!]));
