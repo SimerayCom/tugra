@@ -2005,6 +2005,7 @@ model Deployment {
   registryImage  String? // registry ref this deploy pushed to (for portable rollback pull)
   imageDigest    String? // resolved upstream digest of the pulled IMAGE (nginx@sha256:…) — provenance + byte-exact rollback
   // Redacted config snapshot this deploy ran with (secrets fingerprinted, not stored).
+  composeCarryApplied Json? // COMPOSE: {serverId, services} - the carried images this deploy actually ran with (a rollback to it runs them again, on that server only)
   policyExceptionIds String[] @default([]) // the admin policy exceptions this deploy went through on (start / restart require them to still be active)
   configSnapshot Json?
   durationMs     Int? // wall-clock ms from start (startedAt) to terminal status; null for legacy/queued/running rows

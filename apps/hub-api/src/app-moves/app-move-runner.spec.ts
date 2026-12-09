@@ -1316,7 +1316,8 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.commands.some((c) => c.server === "s2" && /docker tag [^\n]*'(nginx:1\.25|acme\/worker:2)'/.test(c.script))).toBe(false);
     const rec = { web: { exact: `localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, original: "nginx:1.25" }, worker: { exact: `localhost/tugra-exact/app-${APP_ID}:bbbbbbbbbbbb`, original: "acme/worker:2" } };
-    expect(w.move.composeCarry).toEqual(rec);
+    // the move's own record marks what IT created on the target; the app keeps only the refs
+    expect(w.move.composeCarry).toEqual({ web: { ...rec.web, created: true }, worker: { ...rec.worker, created: true } });
     // the carry outlives the move: once it completed, EVERY later deploy of the app on the target applies it (durable, on the app)
     expect(w.app.composeCarry).toEqual({ serverId: "s2", services: rec });
   });
@@ -1333,6 +1334,21 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     });
     await go(w);
     expect(w.move.phase === "COMPLETED" && !w.app.composeCarry).toBe(false); // either both are there, or the move is not completed
+  });
+
+  it("a rolled-back move removes only the tags IT created on the target, not exact tags that were there before", async () => {
+    const exact = (c: string) => `localhost/tugra-exact/app-${APP_ID}:${c.repeat(12)}`;
+    const w = new FakeWorld({
+      app: composeApp,
+      moveRow: { composeCarry: { web: { exact: exact("a"), original: "nginx:1.25", created: true }, worker: { exact: exact("b"), original: "acme/worker:2" } } },
+    });
+    w.deployOutcomes = { move: "FAILED" };
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    const drops = w.commands.filter((c) => c.server === "s2" && /docker rmi/.test(c.script) && c.script.includes("localhost/tugra-exact/"));
+    expect(drops.map((c) => c.script).join("\n")).toContain(exact("a"));
+    expect(drops.map((c) => c.script).join("\n")).not.toContain(exact("b"));
   });
 
   it("a move that carried nothing leaves the app with no carry record (a stale one would pin images that are no longer there)", async () => {

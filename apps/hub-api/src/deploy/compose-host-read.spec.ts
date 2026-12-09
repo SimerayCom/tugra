@@ -74,8 +74,15 @@ describe("an image in a Tugra-owned namespace is another app's private image: a 
     "localhost/tugra-exact/database-other:aaaaaaaaaaaa",
     "tugra_other:v1",
     "localhost/tugra_other:v1",
-    "tugra-proxy:latest",
-    "tugra-patch",
+    // the same locally cached image under every spelling Docker resolves to it (default registry and `library/` namespace)
+    "docker.io/library/tugra_other:v1",
+    "docker.io/tugra_other:v1",
+    "index.docker.io/library/tugra_other:v1",
+    "index.docker.io/tugra_other:v1",
+    "registry-1.docker.io/library/tugra_other:v1",
+    "library/tugra_other:v1",
+    "docker.io/library/tugra_other@sha256:" + "a".repeat(64),
+    "docker.io/localhost/tugra-exact/app-other:aaaaaaaaaaaa",
   ];
   it.each(FOREIGN)("%s is refused", (ref) => {
     const v = evaluateComposePolicy(img(ref), DEPLOY);
@@ -84,7 +91,10 @@ describe("an image in a Tugra-owned namespace is another app's private image: a 
     expect(CRITICAL_RULES).not.toContain(v[0].rule);
   });
   it("the app's OWN refs, and ordinary images (an org that merely starts with tugra), are fine", () => {
-    for (const ref of ["localhost/tugra-exact/app-abc:aaaaaaaaaaaa", "tugra_abc:v1", "nginx:1.25", "tugra-labs/web:1", "ghcr.io/tugra-io/thing:2", "registry.example.com/tugra_x/y:1"]) expect(rules(ref)).toEqual([]);
+    for (const ref of ["localhost/tugra-exact/app-abc:aaaaaaaaaaaa", "tugra_abc:v1", "docker.io/library/tugra_abc:v1", "nginx:1.25", "tugra-labs/web:1", "ghcr.io/tugra-io/thing:2", "registry.example.com/tugra_x/y:1"]) expect(rules(ref)).toEqual([]);
+  });
+  it("an operator's own image that merely starts with tugra- is NOT reserved: the hub names only tugra_<app id>:<version> and localhost/tugra-exact/* locally (its tugra-proxy / tugra-patch / tugra-cfd are container names, its agent and updater images live at ghcr.io)", () => {
+    for (const ref of ["tugra-proxy:latest", "tugra-patch", "tugra-dashboard:2", "docker.io/library/tugra-tool:1", "ghcr.io/simeraycom/tugra-agent:1.0"]) expect(rules(ref)).toEqual([]);
   });
   it("the hub's own carry override (generated after the check) still passes", () => {
     const app: AppSpec = { id: "abc", source: "COMPOSE", composeFile: img("nginx:1.25"), env: {}, hostPort: null, containerPort: null, composeCarry: { web: { exact: "localhost/tugra-exact/app-abc:aaaaaaaaaaaa", original: "nginx:1.25" } } };

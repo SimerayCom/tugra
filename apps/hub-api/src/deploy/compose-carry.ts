@@ -9,6 +9,8 @@ import { isLocalExactRef } from "../importer/exact-image";
 export interface ComposeCarryRef {
   exact: string;
   original: string;
+  /** Set on a move's own record only: THIS move put the tag on the target (so only this move may remove it on a rollback). Never kept on the app. */
+  created?: true;
 }
 /** service name -> its carried image. Read with {@link carryOf} / Object.hasOwn only: a service may be called `constructor`. */
 export type ComposeCarry = Record<string, ComposeCarryRef>;
@@ -26,8 +28,8 @@ export function parseCarryServices(raw: unknown): ComposeCarry {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const [service, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!SERVICE_RE.test(service) || !v || typeof v !== "object") continue;
-    const { exact, original } = v as { exact?: unknown; original?: unknown };
-    if (typeof exact === "string" && isLocalExactRef(exact) && typeof original === "string" && REF_RE.test(original)) out[service] = { exact, original };
+    const { exact, original, created } = v as { exact?: unknown; original?: unknown; created?: unknown };
+    if (typeof exact === "string" && isLocalExactRef(exact) && typeof original === "string" && REF_RE.test(original)) out[service] = { exact, original, ...(created === true ? { created: true as const } : {}) };
   }
   return out;
 }
@@ -37,4 +39,15 @@ export function parseAppCarry(raw: unknown, serverId: string | null | undefined)
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || !serverId) return {};
   const r = raw as { serverId?: unknown; services?: unknown };
   return r.serverId === serverId ? parseCarryServices(r.services) : {};
+}
+
+/** The same carry without the move-only `created` flag (what the app keeps). */
+export function withoutCreated(carry: ComposeCarry): ComposeCarry {
+  return Object.fromEntries(Object.entries(carry).map(([k, v]) => [k, { exact: v.exact, original: v.original }]));
+}
+
+/** Same services, same refs. */
+export function sameCarry(a: ComposeCarry, b: ComposeCarry): boolean {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && b[k].exact === a[k].exact && b[k].original === a[k].original);
 }

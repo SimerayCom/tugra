@@ -108,7 +108,7 @@ describe("carryComposeImages: the orchestration, with every host and the carrier
   it("tags each distinct image on the source, carries it, checks it sits under the move's own ref on the target, and tidies the source's travel tags", async () => {
     const t = mk();
     const r = await carryComposeImages(t.deps, app, "s1", "s2", 3);
-    expect(r).toEqual({ carried: 2, created: ["localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb"], refs: { web: { exact: "localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", original: "nginx:1.25" }, worker: { exact: "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb", original: "acme/worker:2" } } });
+    expect(r).toEqual({ carried: 2, created: ["localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb"], refs: { web: { exact: "localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", original: "nginx:1.25", created: true }, worker: { exact: "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb", original: "acme/worker:2", created: true } } });
     expect(t.ensured).toEqual(["localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa#3", "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb#4"]);
     expect(t.cmds.filter((c) => c.server === "s2").every((c) => !/docker (tag|rmi|pull|rm|run)/.test(c.script))).toBe(true); // the target is only asked, never written to
     const last = t.cmds[t.cmds.length - 1];
@@ -137,7 +137,9 @@ describe("carryComposeImages: the orchestration, with every host and the carrier
     const orig = t.deps.cmd.getMockImplementation()!;
     t.deps.cmd.mockImplementation(async (server: string, script: string) => (script.startsWith('[ "$(docker image inspect') ? { exitCode: 1, output: "" } : orig(server, script)));
     const r = await carryComposeImages(t.deps, app, "s1", "s2", 0);
-    expect(r).toEqual({ carried: 0, refs: {}, created: [] });
+    expect(r.carried).toBe(0);
+    expect(r.refs).toEqual({});
+    expect(r.created.length).toBe(2); // attempted tags stay listed: a rollback removes whatever of them did land
     expect(t.notes.join("\n")).toContain("could not be carried");
   });
 
@@ -216,7 +218,7 @@ describe("a carried image stays under the move's own ref: no shared ref is ever 
     const h = realHosts();
     try {
       const r = await carryComposeImages(h.deps, app, "s1", "s2", 0);
-      expect(r.refs).toEqual({ web: { exact: EXACT_A, original: "nginx:1.25" }, worker: { exact: EXACT_B, original: "acme/worker:2" } });
+      expect(r.refs).toEqual({ web: { exact: EXACT_A, original: "nginx:1.25", created: true }, worker: { exact: EXACT_B, original: "acme/worker:2", created: true } });
     } finally {
       rmSync(h.dir, { recursive: true, force: true });
     }
@@ -254,7 +256,39 @@ describe("a second move of the same app carries the images it runs from the move
       note: () => undefined,
     };
     const r = await carryComposeImages(deps, { id: "ckapp1", composeCarry: prior, serverId: "s1" } as never, "s1", "s3", 0);
-    expect(r.refs.web).toEqual({ exact: EXACT_A, original: "nginx:1.25" });
+    expect(r.refs.web).toMatchObject({ exact: EXACT_A, original: "nginx:1.25" });
     expect(r.refs.worker.original).toBe("acme/worker:2");
+  });
+});
+
+describe("every tag is reported the moment the carry decides to create it", () => {
+  const H4 = (c: string) => `sha256:${c.repeat(64)}`;
+  const listing = `TUGRA_CIMG web ${H4("a")} nginx:1.25\nTUGRA_CIMG worker ${H4("b")} acme/worker:2\n`;
+  const mkDeps = (over: { ensure?: (ref: string) => Promise<void>; has?: (script: string) => boolean } = {}) => {
+    const seen: string[] = [];
+    const deps = {
+      cmd: async (_s: string, script: string) => {
+        if (script.includes("com.docker.compose.project") && script.includes("TUGRA_CIMG ")) return { exitCode: 0, output: listing };
+        if (script.startsWith("if ") && over.has?.(script)) return { exitCode: 0, output: "TUGRA_CIMG_HAS\n" };
+        return { exitCode: 0, output: "" };
+      },
+      ensure: async (ref: string) => over.ensure?.(ref),
+      created: (tag: string) => void seen.push(tag),
+      note: () => undefined,
+    };
+    return { deps, seen };
+  };
+
+  it("a later image that fails with the agent offline leaves the earlier tag already reported (a rollback can still remove it)", async () => {
+    const t = mkDeps({ ensure: async (ref) => { if (ref.endsWith("bbbbbbbbbbbb")) throw Object.assign(new Error("offline"), { reason: "agent_offline" }); } });
+    await expect(carryComposeImages(t.deps as never, app, "s1", "s2", 0)).rejects.toMatchObject({ reason: "agent_offline" });
+    expect(t.seen).toEqual(["localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb"]);
+  });
+
+  it("only the refs THIS carry created are flagged `created` (one the target already held is not its to remove on a rollback)", async () => {
+    const t = mkDeps({ has: (script) => script.includes("bbbbbbbbbbbb") });
+    const r = await carryComposeImages(t.deps as never, app, "s1", "s2", 0);
+    expect(r.refs.web).toMatchObject({ created: true });
+    expect(r.refs.worker.created).toBeUndefined();
   });
 });

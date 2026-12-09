@@ -117,6 +117,8 @@ export interface ComposeCarryDeps {
   cmd(serverId: string, script: string): Promise<{ exitCode: number; output: string }>;
   /** The image carrier for one travel tag (`idx` is its staging index). Throws an error with `reason` (as ImageCarryError does). */
   ensure(ref: string, idx: number): Promise<void>;
+  /** Called with a move-owned tag BEFORE the carrier starts putting it on the target, so a later failure (an agent that drops) still knows to remove it. */
+  created?(tag: string): Promise<void> | void;
   note(line: string): void;
 }
 
@@ -151,12 +153,13 @@ export async function carryComposeImages(
           const t = await deps.cmd(srcServerId, tagComposeImageScript(g.id, g.exact));
           if (t.exitCode !== 0) throw new Error("the image could not be tagged for the travel");
           tagged.push(g.exact);
+          created.push(g.exact);
+          await deps.created?.(g.exact);
           await deps.ensure(g.exact, baseIdx + i);
           const v = await deps.cmd(dstServerId, targetHoldsComposeImageScript(g.id, g.exact));
           if (v.exitCode !== 0) throw new Error("the carried image is not on the target");
-          created.push(g.exact);
         }
-        for (const m of g.members) refs[m.service] = { exact: g.exact, original: m.original };
+        for (const m of g.members) refs[m.service] = { exact: g.exact, original: m.original, ...(created.includes(g.exact) ? { created: true as const } : {}) };
         carried++;
       } catch (e) {
         if ((e as { reason?: unknown }).reason === "agent_offline") throw e;

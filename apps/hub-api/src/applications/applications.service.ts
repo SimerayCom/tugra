@@ -147,7 +147,7 @@ import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
 import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
-import { parseAppCarry, parseCarryServices, type ComposeCarry } from "../deploy/compose-carry";
+import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
@@ -2265,10 +2265,12 @@ export class ApplicationsService {
   }
 
   /** Write the admin exceptions this deploy's policy decision relied on onto its row (nothing when it needed none). */
-  private async recordPolicyExceptionUse(depId: string, spec: AppSpec): Promise<void> {
+  private async recordPolicyExceptionUse(depId: string, spec: AppSpec, serverId?: string): Promise<void> {
     const ids = usedPolicyExceptionIds(spec);
-    if (ids.length === 0) return;
-    await this.prisma.deployment.update({ where: { id: depId }, data: { policyExceptionIds: ids } });
+    const carried = spec.composeCarryApplied && Object.keys(spec.composeCarryApplied).length > 0 && serverId ? { serverId, services: spec.composeCarryApplied } : null;
+    if (ids.length === 0 && !carried) return;
+    // what this deploy relied on: the admin exceptions (start / restart need them) and the carried images it ran with (a rollback to it needs them)
+    await this.prisma.deployment.update({ where: { id: depId }, data: { ...(ids.length ? { policyExceptionIds: ids } : {}), ...(carried ? { composeCarryApplied: carried as unknown as Prisma.InputJsonValue } : {}) } });
   }
 
   /**
@@ -2294,7 +2296,7 @@ export class ApplicationsService {
     if (!input || Object.keys(input).length === 0) return {};
     const applied = spec.composeCarryApplied ?? {};
     const isMove = dep.trigger === "move" && !!moveForwardKeyId(dep.idempotencyKey);
-    if (!isMove && Object.keys(applied).length === Object.keys(input).length) return {};
+    if (!isMove && sameCarry(applied, this.durableComposeCarry(app) ?? {})) return {};
     return { composeCarry: { serverId: app.serverId, services: applied } as unknown as Prisma.InputJsonValue };
   }
 
@@ -3057,7 +3059,7 @@ export class ApplicationsService {
                 ...resolveHealthGate(spec),
               })
             : buildRunScript(spec, dep.id, true, noCache);
-      await this.recordPolicyExceptionUse(dep.id, spec); // before anything runs: if this cannot be written the deploy does not start
+      await this.recordPolicyExceptionUse(dep.id, spec, app.serverId); // before anything runs: if this cannot be written the deploy does not start
       // The main deploy command runs on the live server from here; a throw after this (agent offline, timeout)
       // is not a safe pre-swap failure, so the catch keeps FAILED.
       swapAttempted = true;
@@ -3562,7 +3564,9 @@ export class ApplicationsService {
       // point at the CURRENT version's service/port against the old container (silent 502 / phantom service).
       const spec = this.toSpec(isCompose ? { ...app, composeFile: composeFile! } : app);
       if (isCompose) spec.serviceDomains = await this.loadServiceDomains(app.id); // keep per-service routes on rollback
-      if (isCompose) spec.composeCarry = this.durableComposeCarry(app); // the restored compose runs from the move's own refs too, where it still declares the carried image
+      // the restored compose runs from the move's own refs too: the carry the target deployment itself ran with (a later deploy may have dropped
+      // its entry from the app's record), on this server only, plus today's record; each still needs its service to declare the carried image
+      if (isCompose) spec.composeCarry = { ...this.durableComposeCarry(app), ...parseAppCarry((target as { composeCarryApplied?: unknown }).composeCarryApplied, app.serverId) };
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
@@ -3587,7 +3591,7 @@ export class ApplicationsService {
         if (app.source === "GIT") spec.sourceCommit = target.commitSha ?? null; // no clone in this script: hub-injected, hex-validated at emission
         command = buildRunScript(spec, rollbackVersion(app, target), !!spec.registryPull);
       }
-      await this.recordPolicyExceptionUse(dep.id, spec);
+      await this.recordPolicyExceptionUse(dep.id, spec, app.serverId);
       dispatched = true;
       const r = await this.agentWs.sendCommand(
         app.serverId,
