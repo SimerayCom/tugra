@@ -1166,10 +1166,10 @@ export class ProjectMoveRunnerService {
     };
     for (const [sourceId, st] of Object.entries(plan.dbs)) {
       if (!st.targetDbId) continue;
-      // a copy that was opened to its clients but that nothing could reach holds only what was copied: nothing to carry back (any engine);
-      // one that may hold writes is carried back for PostgreSQL (its fence stays up through the restore) and held for the owner otherwise
+      // a copy that was opened to its clients but proves (by content, fenced) to hold nothing the source lacks: nothing to carry back (any engine);
+      // one that differs is carried back for PostgreSQL (its fence stays up through the restore) and held for the owner otherwise
       if (!st.configOnly) {
-        await this.copyTookNoWrites(plan, sourceId, st, () => this.savePlan(row, plan));
+        await this.copyHoldsNothingNew(row, plan, sourceId, st, runIt);
         await this.reverseSyncOther(row, plan, sourceId, st);
       }
       await this.liftFence(sourceId, st); // the source is writable again before anything else is put back
@@ -1216,28 +1216,53 @@ export class ProjectMoveRunnerService {
   }
 
   /**
-   * Before an automatic rollback discards a copy that was opened to its clients (`targetWritable`): could anything have written to it? A client
-   * through its published host port, an app linked to it that is running, or an app of this database that went as far as its own move (it may have
-   * run against the copy and stopped since). None of these: the copy holds exactly what was copied from the (fenced)
-   * source, so there is nothing to carry back and the source is never overwritten (recorded as done). Returns whether that was settled.
+   * Before an automatic rollback discards a copy that was opened to its clients (`targetWritable`): does it hold anything the source does not?
+   * Proven by CONTENT, not by who could have reached it: the copy is fenced first (nothing can write to it from here on), then compared with the
+   * source (every object exactly: an estimated count proves nothing). The same: nothing to carry back, the source is never overwritten, and a
+   * copy of another engine is removed right away, still fenced (a Redis pause lapses on its own). Anything else (a difference, a comparison that
+   * cannot run, a fence that cannot be raised): false, and the copy goes back (PostgreSQL) or both are kept (see reverseSyncOther).
    */
-  private async copyTookNoWrites(plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string], save: () => Promise<void>): Promise<boolean> {
+  private async copyHoldsNothingNew(row: ProjectMove, plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string], running: (id: string) => Promise<void>): Promise<boolean> {
     const post = (st.post ??= {});
     if (post.reversed || !st.targetWritable || !st.targetDbId) return false;
-    // an app of this database that went as far as its own move may have run against the copy, even if it is stopped by now
-    const touched = Object.values(plan.apps).some((a) => a.stage !== "pending" && a.stage !== "unlinking" && a.stage !== "unlinked" && a.links.some((l) => l.databaseId === sourceId));
-    if (touched) return false;
-    const copy = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { hostPort: true } });
-    if (!copy) return false;
-    const running = await this.prisma.appDatabaseLink.count({ where: { databaseId: st.targetDbId, app: { status: "RUNNING" } } }).catch(() => -1);
-    if (copy.hostPort != null || running !== 0) return false;
-    post.reversed = true; // nothing could reach it: nothing to carry back
+    const save = () => this.savePlan(row, plan);
+    const src = await this.prisma.database.findUnique({ where: { id: sourceId }, select: { engine: true } });
+    if (!src) return false;
+    if (src.engine === "POSTGRES") return this.dbx ? this.dbx.copyMatchesSource(this.ctxFor(row, sourceId, st), st, save, running).catch(() => false) : false;
+    const f = this.otherFence;
+    const c = this.otherConsistency;
+    if (!f || !c) return false;
+    const copyId = st.targetDbId;
+    let stopKeeper: (() => void) | undefined;
+    try {
+      await running(sourceId);
+      await running(copyId);
+      // the copy's fence is stored before it is raised (like every fence of the move), so a crash in between still knows to lift or drop it
+      const prepared = await f.prepare(copyId, st.copyFence);
+      if (!prepared) return false;
+      st.copyFence = prepared;
+      await save();
+      st.copyFence = (await f.raise(copyId, prepared)) ?? prepared;
+      await save();
+      stopKeeper = f.keep(copyId, st.copyFence, save);
+      const r = await c.check(sourceId, copyId, { mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true });
+      if (!r || !r.ok || r.unavailable || r.summary.estimatedObjects > 0 || st.copyFence.broken) return false;
+      if (!(await f.verify(copyId, st.copyFence).catch(() => false))) return false; // the fence held through the comparison
+      await this.databases.remove(row.actorId, copyId, { keepVolume: false });
+    } catch (e) {
+      if (e instanceof AgentOfflineException) throw new StepError("agent_offline");
+      return false;
+    } finally {
+      stopKeeper?.();
+    }
+    post.reversed = true; // nothing to carry back: the copy held only what the source holds
     await save();
+    await this.audit.log({ actor: row.actorId, action: "project.move.copy-unchanged", target: sourceId, meta: { moveId: row.id } }).catch(() => undefined);
     return true;
   }
 
   /**
-   * The automatic rollback of a database of another engine than PostgreSQL whose copy may hold writes (see {@link copyTookNoWrites}). Carrying it back
+   * The automatic rollback of a database of another engine than PostgreSQL whose copy may hold writes (see {@link copyHoldsNothingNew}). Carrying it back
    * would need the source's write lock (read-only, an fsync lock, a client pause) lifted for the restore, and nothing proves that no client writes to
    * the source in that moment: the restore would overwrite such a write without a trace. So the source is never overwritten here: both stay as they
    * are and the rollback stops with the reason (the owner decides which copy is kept).
@@ -1250,7 +1275,7 @@ export class ProjectMoveRunnerService {
     plan.failureInfo = {
       app: st.oldName ?? sourceId,
       detail: oneLine(
-        "rollback: both databases were kept: the new copy was reachable by clients (a published port or a running app) and may hold writes the old database does not, and carrying it back automatically could overwrite writes the old one takes while its lock is lifted for the restore",
+        "rollback: both databases were kept: the new copy holds data the old database does not (or could not be compared with it), and carrying it back automatically could overwrite writes the old one takes while its lock is lifted for the restore",
       ),
     };
     await this.savePlan(row, plan);

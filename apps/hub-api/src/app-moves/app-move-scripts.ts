@@ -57,6 +57,13 @@ export function partName(part: number): string {
 /** Prefix of the per-operation apply lock files in a move's staging root. */
 export const APPLY_LOCK_PREFIX = "apply.";
 
+/**
+ * The move-wide lock beside (never inside) the move's staging directory: every held apply takes it SHARED for its whole life, a cleanup takes it
+ * EXCLUSIVE for its whole life. So no apply starts while a cleanup runs and no cleanup runs while an apply does, and the cleanup's own `rm -rf` of the
+ * staging directory cannot swap the lock file under anybody.
+ */
+export const moveLockFile = (moveId: string): string => `${MOVE_STAGING_ROOT}/.lock.${assertMoveId(moveId)}`;
+
 export function moveDir(moveId: string): string {
   return `${MOVE_STAGING_ROOT}/${assertMoveId(moveId)}`;
 }
@@ -592,6 +599,8 @@ export function buildMoveApplyScript(i: ApplyInput): string {
           // cleanup (buildMoveCleanupScript) honours the same lock. Fail closed where flock does not exist.
           `mkdir -p ${root}`,
           'command -v flock >/dev/null 2>&1 || { echo "flock is required to apply a held snapshot" >&2; exit 74; }',
+          `exec 8>${shq(moveLockFile(i.moveId))}`,
+          'flock -s -n 8 || { echo "the staging of this move is being cleaned up" >&2; exit 73; }',
           `exec 9>${shq(lock)}`,
           'flock -n 9 || { echo "an earlier apply of this operation is still running" >&2; exit 73; }',
           // the lock proves no SHELL of this operation runs; a helper container an earlier, killed shell left behind is the daemon's, so it is
@@ -679,6 +688,8 @@ export function buildMoveCleanupScript(moveId: string, input: CleanupInput = {})
     const names = [...(input.removeVolumes ?? []).map((v) => assertDockerName(v)), ...(input.removeRollbackFor ?? []).map((r) => `tugra_restore_rb_${assertRestoreId(r)}`)];
     lines.push(
       'BUSY=""',
+      // the move-wide lock, exclusive and HELD until this script ends (fd 7): an apply that is running holds it shared, one that starts now cannot take it
+      `if command -v flock >/dev/null 2>&1; then mkdir -p ${MOVE_STAGING_ROOT}; exec 7>${shq(moveLockFile(moveId))}; flock -n 7 || BUSY=1; fi`,
       `if command -v flock >/dev/null 2>&1; then for LF in ${dir}/${APPLY_LOCK_PREFIX}*.lock; do [ -e "$LF" ] || continue; ( exec 8>"$LF"; flock -n 8 ) || BUSY=1; done; fi`,
       `if [ -n "$BUSY" ]; then ${names.map((n) => `echo "TUGRA_VX_VOL ${n} kept";`).join(" ")} echo TUGRA_VX_CLEANUP_DONE; exit 0; fi`,
       // no apply shell runs; a helper one left behind (killed at its deadline) may still write into these volumes: stopped and confirmed gone first

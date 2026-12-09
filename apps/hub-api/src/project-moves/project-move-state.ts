@@ -55,6 +55,8 @@ export interface StoredDb {
   transfer?: { stage: "backup" | "restore"; bytes: number };
   /** The write fence of an engine other than PostgreSQL (MySQL / MariaDB, MongoDB, Redis / KeyDB) on this database while its data is read and compared (db-fence-other.ts): what an undo or a rollback has to lift. */
   engineFence?: FenceState;
+  /** An automatic rollback's fence on the COPY of another engine while it is compared with its source (see ProjectMoveRunnerService.copyHoldsNothingNew). */
+  copyFence?: FenceState;
 }
 
 /** A Postgres copy's point-in-time recovery: switched on right after the data is restored, anchored once the apps are on the target. */
