@@ -151,7 +151,14 @@ function make(o: Opts = {}) {
         const appIds = where.appId && typeof where.appId === "object" ? (where.appId as { in: string[] }).in : where.appId ? [where.appId as string] : null;
         return w.links.filter((l) => (!appIds || appIds.includes(l.appId)) && (!where.databaseId || where.databaseId.in.includes(l.databaseId))).map((l) => ({ ...l }));
       }),
-      count: jest.fn(async ({ where }: { where: { appId?: string; databaseId?: string } }) => w.links.filter((l) => (!where.appId || l.appId === where.appId) && (!where.databaseId || l.databaseId === where.databaseId)).length),
+      count: jest.fn(async ({ where }: { where: { appId?: string | { notIn: string[] }; databaseId?: string; app?: { status: string } } }) =>
+        w.links.filter(
+          (l) =>
+            (!where.appId || (typeof where.appId === "string" ? l.appId === where.appId : !where.appId.notIn.includes(l.appId))) &&
+            (!where.databaseId || l.databaseId === where.databaseId) &&
+            (!where.app || (w.apps.get(l.appId) as { status?: string } | undefined)?.status === where.app.status),
+        ).length,
+      ),
     },
     appMove: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => (w.appMoves.get(where.id) ? { ...w.appMoves.get(where.id) } : null)),
@@ -737,6 +744,69 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
     await svc.run("pm1");
     expect(w.calls.filter((c) => c.startsWith("backup:") || c.startsWith("fence.raise"))).toEqual([]);
     expect(w.calls).toContain("restore:d1->d1copy");
+  });
+});
+
+describe("ProjectMoveRunnerService: an automatic rollback carries a copy of another engine back only with proof (M1 r3 High)", () => {
+  const fwd = (o: Partial<Parameters<typeof make>[0]> = {}, db: Record<string, unknown> = {}) => {
+    const t = make({
+      fence: "ok",
+      consistency: "ok",
+      plan: {
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      ...o,
+    });
+    Object.assign(t.w.dbs.get("d1")!, { engine: "MYSQL", ...db });
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "MYSQL" });
+    t.w.apps.get("a1")!.status = "STOPPED";
+    t.w.apps.get("a2")!.status = "STOPPED";
+    return t;
+  };
+  const detail = (w: World) => (w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail ?? "";
+
+  it("with the source's fence held since its data was read and nothing outside the move able to write: the copy is fenced, backed up, the source unlocked only for the restore, and compared before the copy goes", async () => {
+    const { svc, w } = fwd();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.verify:d1", "fence.raise:d1copy", "backup:d1copy", "fence.release:d1", "restore:d1copy->d1", "consistency:d1copy->d1", "db.remove:d1copy"))).toBe(true);
+  });
+
+  it("a fence that was lost (or never held) proves nothing: both stay, nothing is restored over the source and the copy is not removed", async () => {
+    for (const fence of ["lost", "lapsed"] as const) {
+      const { svc, w } = fwd({ fence });
+      if (fence === "lapsed") (w.move.plan as StoredPlan).dbs.d1.engineFence = { ...(w.move.plan as StoredPlan).dbs.d1.engineFence!, broken: true };
+      await svc.run("pm1");
+      expect(w.move.phase).not.toBe("ROLLED_BACK");
+      expect(detail(w)).toContain("both databases were kept");
+      expect(w.calls).not.toContain("backup:d1copy");
+      expect(w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
+      expect(w.dbs.has("d1copy")).toBe(true);
+    }
+  });
+
+  it("a source reachable from outside the move (a published port, or a running app this move did not freeze) is not overwritten either", async () => {
+    const a = fwd({}, { hostPort: 3306 });
+    await a.svc.run("pm1");
+    expect(detail(a.w)).toContain("both databases were kept");
+    expect(a.w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
+    const b = fwd({ plan: { frozen: [], dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } } } });
+    b.w.apps.get("a1")!.status = "RUNNING";
+    await b.svc.run("pm1");
+    expect(detail(b.w)).toContain("both databases were kept");
+    expect(b.w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
+    expect(b.w.dbs.has("d1copy")).toBe(true);
+  });
+
+  it("a restore that does not match the copy keeps both and stops; the copy is not removed", async () => {
+    const { svc, w } = fwd({ consistency: "mismatch" });
+    await svc.run("pm1");
+    expect(w.calls).toContain("consistency:d1copy->d1");
+    expect(detail(w)).toContain("both databases were kept");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect(w.move.phase).not.toBe("ROLLED_BACK");
   });
 });
 

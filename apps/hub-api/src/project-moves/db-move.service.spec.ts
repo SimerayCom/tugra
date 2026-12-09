@@ -1,3 +1,4 @@
+import type { ProjectMoveConsistencyDb } from "@tugra/shared";
 import { DbMoveFailure } from "./db-consistency-run";
 import { DbMoveService, type DbMoveCtx } from "./db-move.service";
 import type { StoredDb } from "./project-move-state";
@@ -43,8 +44,14 @@ function make(o: { rows?: Record<string, Record<string, unknown> | null>; fence?
   const audit = { log: jest.fn(async () => undefined) };
   const databases = { provision: jest.fn(async (_u: string, id: string) => { calls.push(`provision:${id}`); return { status: "RUNNING" }; }) };
   const svc = new DbMoveService(prisma as never, audit as never, agentWs as never, {} as never, backups as never, runner as never, databases as never);
+  // the comparison of two clusters (db-consistency-run.ts): every database the same unless a test says otherwise; records which side led
+  const consistency = jest.fn(async (_d: unknown, a: { serverId: string }, b: { serverId: string }): Promise<ProjectMoveConsistencyDb[]> => {
+    calls.push(`compare:${a.serverId}->${b.serverId}`);
+    return [{ database: "app", state: "ok" as const, tablesFull: 1, tablesSampled: 0, rows: 1, tables: [] }];
+  });
+  svc.checkConsistency = consistency as never;
   const saves: string[] = [];
-  return { svc, rows, calls, saves, backups, prisma, databases, save: (st: StoredDb) => async () => void saves.push(JSON.stringify(st.fence ?? null)) };
+  return { svc, rows, calls, saves, backups, prisma, databases, consistency, save: (st: StoredDb) => async () => void saves.push(JSON.stringify(st.fence ?? null)) };
 }
 
 describe("DbMoveService: the write fence", () => {
@@ -215,10 +222,11 @@ describe("DbMoveService.reverseSync: a copy that may hold commits is carried bac
     const t = make();
     const st = stored({ targetWritable: true, fence: { source: "on", target: "off" } });
     expect(await sync(t, st)).toBe(true);
-    expect(t.calls).toEqual(["run:d1", "run:d1copy", "fence:s2", "backup:d1copy", "restore:d1copy->d1"]);
+    // the source's fence is proven to hold first, and what the source holds afterwards is compared with the copy both ways
+    expect(t.calls).toEqual(["run:d1", "run:d1copy", "holds:s1", "fence:s2", "backup:d1copy", "restore:d1copy->d1", "compare:s2->s1", "compare:s1->s2"]);
     expect(st.post?.reversed).toBe(true);
     expect(await sync(t, st)).toBe(false);
-    expect(t.calls).toHaveLength(5);
+    expect(t.calls).toHaveLength(8);
   });
 
   it("a copy that was never opened has nothing to carry back, unless the caller knows an app wrote to it", async () => {
@@ -227,6 +235,56 @@ describe("DbMoveService.reverseSync: a copy that may hold commits is carried bac
     expect(await sync(t, st)).toBe(false);
     expect(t.calls).toEqual([]);
     expect(await sync(t, st, true)).toBe(true);
+  });
+
+  it("an automatic rollback never carries the copy over a source whose fence is not proven: never raised, lifted, or not holding now - both stay, nothing is backed up or restored", async () => {
+    for (const [fence, holds] of [[{ target: "off" as const }, true], [{ source: "off" as const, target: "off" as const }, true], [{ source: "pending" as const, target: "off" as const }, true], [{ source: "on" as const, target: "off" as const }, false]] as const) {
+      const t = make({ fence: (_s, cmd) => (cmd.includes("TUGRA_FENCE_HOLDS") && !holds ? { exitCode: 6, output: "TUGRA_FENCE_BUSY 1" } : cmd.includes("TUGRA_UNFENCED") ? { exitCode: 0, output: "TUGRA_UNFENCED\n" } : cmd.includes("TUGRA_FENCE_HOLDS") ? { exitCode: 0, output: "TUGRA_FENCE_HOLDS\n" } : { exitCode: 0, output: "TUGRA_FENCED\n" }) });
+      const st = stored({ targetWritable: true, fence });
+      const err = await sync(t, st).catch((e) => e);
+      expect(err).toMatchObject({ code: "rollback_incomplete" });
+      expect(err.detail).toContain("both databases were kept");
+      expect(t.backups.backupNow).not.toHaveBeenCalled();
+      expect(t.backups.restoreTo).not.toHaveBeenCalled();
+      expect(st.post?.reversed).toBeUndefined();
+    }
+  });
+
+  it("a source stopped for its extra volumes and started again by the rollback is asked too (its fence lives in its data directory)", async () => {
+    const t = make();
+    const st = stored({ targetWritable: true, sourceStopped: true, fence: { source: "on", target: "off" } });
+    expect(await sync(t, st)).toBe(true);
+    expect(t.calls).toContain("holds:s1");
+  });
+
+  it("after the restore the source must BE the copy: a database the copy no longer has (dropped while it was open) keeps both and stops, nothing marked done", async () => {
+    const t = make();
+    t.consistency.mockImplementation(async (_d: unknown, a: { serverId: string }) =>
+      a.serverId === "s1"
+        ? [{ database: "app", state: "ok", tablesFull: 1, tablesSampled: 0, rows: 1, tables: [] }, { database: "reports", state: "missing", tablesFull: 0, tablesSampled: 0, rows: 0, tables: [] }]
+        : [{ database: "app", state: "ok", tablesFull: 1, tablesSampled: 0, rows: 1, tables: [] }],
+    );
+    const st = stored({ targetWritable: true, fence: { source: "on", target: "off" } });
+    const err = await sync(t, st).catch((e) => e);
+    expect(err).toMatchObject({ code: "rollback_incomplete" });
+    expect(err.detail).toContain("both databases were kept");
+    expect(err.detail).toContain("reports");
+    expect(st.post?.reversed).toBeUndefined();
+  });
+
+  it("a comparison that cannot run is no proof either; the owner's undo (forced) is checked the same way after its own restore", async () => {
+    const t = make();
+    t.consistency.mockImplementation(async () => { throw new Error("agent dropped"); });
+    const st = stored({ targetWritable: true, fence: { source: "on", target: "off" } });
+    await expect(sync(t, st)).rejects.toMatchObject({ code: "rollback_incomplete" });
+    const u = make();
+    u.consistency.mockImplementation(async (_d: unknown, a: { serverId: string }) => (a.serverId === "s2" ? [{ database: "app", state: "data_differs", tablesFull: 1, tablesSampled: 0, rows: 1, tables: [] }] : [{ database: "app", state: "ok", tablesFull: 1, tablesSampled: 0, rows: 1, tables: [] }]));
+    const su = stored({ fence: { source: "off", target: "off" } });
+    const restore = jest.fn(async () => undefined);
+    const err = await u.svc.reverseSync(ctx, su, u.save(su), async () => undefined, true, { restore }).catch((e) => e);
+    expect(restore).toHaveBeenCalled();
+    expect(err).toMatchObject({ code: "rollback_incomplete" });
+    expect(su.post?.reversed).toBeUndefined();
   });
 
   it("a backup that fails, a restore that fails and a fence that does not hold each end it as rollback_incomplete, with nothing marked done", async () => {
