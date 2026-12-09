@@ -59,7 +59,8 @@ export async function authorizeNetworksIn(
   if (names.length === 0) return out;
   const client = db as PrismaService;
   const projectId = await projectOf(client, app);
-  for (const name of [...new Set(names)]) {
+  // sorted: two requests that claim the same free names always take the unique-index locks in the same order, so they wait instead of deadlocking
+  for (const name of [...new Set(names)].sort()) {
     let grant = await client.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } });
     if (!grant) {
       // Another team's app that already uses the name (it predates grants) keeps it: claim it for the FIRST user, refuse the rest.

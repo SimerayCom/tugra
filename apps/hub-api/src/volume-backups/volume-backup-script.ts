@@ -133,7 +133,7 @@ export type WipeExtractInput =
        * kept running after the shell that started it was killed (a deadline) can be found and stopped before anything touches the volume
        * again (see buildMoveApplyScript). Absent = byte-identical to every existing caller.
        */
-      helperLabel?: string;
+      helperLabel?: string | string[];
     };
 
 /**
@@ -147,9 +147,10 @@ export const SNAPSHOT_DATA_DIR = "files";
 export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlags: string, input: WipeExtractInput = { kind: "tmp" }): string[] {
   const img = BACKUP_HELPER_IMAGE;
   if (input.kind === "stream" && !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(input.fn)) throw new Error("invalid stream function name");
-  if (input.kind === "stream" && input.helperLabel !== undefined && !/^[a-z][a-z0-9.-]{0,62}=[A-Za-z0-9_]{1,80}$/.test(input.helperLabel)) throw new Error("invalid helper label");
+  const labels = input.kind === "stream" && input.helperLabel !== undefined ? (Array.isArray(input.helperLabel) ? input.helperLabel : [input.helperLabel]) : [];
+  for (const l of labels) if (!/^[a-z][a-z0-9.-]{0,62}=[A-Za-z0-9_]{1,80}$/.test(l)) throw new Error("invalid helper label");
   // every helper of a labelled run says whose it is (`docker run --label k=v`); an unlabelled run emits exactly what it always did
-  const dr = input.kind === "stream" && input.helperLabel ? `docker run --label ${input.helperLabel}` : "docker run";
+  const dr = labels.length > 0 ? `docker run ${labels.map((l) => `--label ${l}`).join(" ")}` : "docker run";
   // Stream mode: `<fn> |` feeds each docker invocation (pipefail, already set, makes a failed/truncated producer fail the
   // pipeline); tmp mode: the staged file is redirected in, byte-for-byte what restore/import have always emitted.
   const drain = input.kind === "stream" && input.drain === true;

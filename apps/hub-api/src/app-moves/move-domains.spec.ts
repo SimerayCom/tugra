@@ -23,6 +23,8 @@ interface Opts {
   rows?: Array<{ hostname: string; dnsCredentialId: string | null; zoneId: string | null }>;
   /** the forward move this one undoes (an owner undo): its stored report */
   forwardReport?: MoveDomainsReport | null;
+  /** the id the owner's undo names as the forward move it reverses (written with the undo's own move row) */
+  undoOf?: string;
 }
 
 function world(o: Opts = {}) {
@@ -32,7 +34,7 @@ function world(o: Opts = {}) {
   let report: unknown = o.report ?? null;
   let certNextAt: unknown;
   let forwardReport: unknown = o.forwardReport ?? null;
-  const move = { createdAt: new Date(T0.getTime() + 1000), prevStatus: "RUNNING", id: "m1", appId: "a1", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", repointDns: o.repointDns ?? true };
+  const move = { createdAt: new Date(T0.getTime() + 1000), prevStatus: "RUNNING", id: "m1", appId: "a1", teamId: "t1", requestedBy: "u1", sourceServerId: "s1", targetServerId: "s2", repointDns: o.repointDns ?? true, plan: (o.undoOf ? { undoOf: o.undoOf } : {}) as Record<string, unknown> };
   const hosts = o.hosts ?? ["shop.example.com"];
   const app = { id: "a1", teamId: "t1", serverId: o.appServerId ?? "s2", https: true, certPem: o.certPem ?? null, dnsChallenge: false, domain: hosts[0], domainKind: o.domainKind ?? "custom", extraDomains: hosts.slice(1), domainRedirect: o.domainRedirect ?? null, domains: [] as Array<{ hostname: string }> };
   const servers: Record<string, { publicIp: string; publicIpv6: null; reportedIps: string[] }> = { s1: { publicIp: "1.2.3.4", publicIpv6: null, reportedIps: [] }, s2: { publicIp: "5.6.7.8", publicIpv6: null, reportedIps: [] } };
@@ -47,7 +49,8 @@ function world(o: Opts = {}) {
         report = data.domainsReport;
         certNextAt = data.certNextAt;
       },
-      findFirst: async () => (o.forwardReport ? { id: "mfwd", domainsReport: forwardReport } : null),
+      // a history query that names no id finds the app's last move back (as in the database); one that names an id finds that move only
+      findFirst: async ({ where }: { where?: { id?: string } } = {}) => (o.forwardReport && (!where?.id || where.id === "mfwd") ? { id: "mfwd", domainsReport: forwardReport } : null),
     },
     application: { findUnique: async () => app, findMany: async () => o.otherApps ?? [] },
     server: { findUnique: async ({ where }: { where: { id: string } }) => servers[where.id] },
@@ -593,7 +596,7 @@ describe("r2: an owner undo restores what the forward move wrote, a deleted AAAA
   });
 
   it("the undo puts back the A and recreates the AAAA from the forward ledger", async () => {
-    const w = world({ forwardReport: forwardFactory() });
+    const w = world({ forwardReport: forwardFactory(), undoOf: "mfwd" });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
     const warns = await finalizeDomains(w.deps, "m1");
@@ -604,12 +607,54 @@ describe("r2: an owner undo restores what the forward move wrote, a deleted AAAA
   });
 
   it("the undo meets the same RRset check: a replacement AAAA is a conflict for the owner, not undone", async () => {
-    const w = world({ forwardReport: forwardFactory() });
+    const w = world({ forwardReport: forwardFactory(), undoOf: "mfwd" });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
     w.provider.add({ type: "AAAA", name: "shop.example.com", content: "2001:db8::77", id: "newg", ttl: 120 });
     await finalizeDomains(w.deps, "m1");
     expect(w.provider.writes).toHaveLength(0);
     expect(entry(w.getReport(), "shop.example.com").dns).toMatchObject({ outcome: "review", reason: "changed_meanwhile" });
+  });
+});
+
+describe("r3: only an owner's undo restores a forward ledger, and only while the name is still the app's own and its zone still delegated", () => {
+  const forward = (): MoveDomainsReport => ({
+    v: 1,
+    updatedAt: T0.toISOString(),
+    domains: [{ hostname: "shop.example.com", ledger: { credentialId: "c1", zoneId: "zone-example.com", direction: "forward", steps: [{ type: "A", name: "shop.example.com", recordId: "a1", old: { content: "1.2.3.4", ttl: 120, proxied: false }, new: { content: "5.6.7.8", ttl: 120, proxied: false }, intent: true, written: true }], after: [{ type: "A", recordId: "a1", content: "5.6.7.8", ttl: 120, proxied: false }] } }],
+  });
+  const setup = (o: Opts) => {
+    const w = world({ forwardReport: forward(), ...o });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "shop.example.com", content: "5.6.7.8", id: "a1", ttl: 120 });
+    return w;
+  };
+
+  it("an ordinary move back (no forward move named) never replays the historical ledger", async () => {
+    const w = setup({});
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.writes.filter((x) => x.id === "a1" && (x.body as { content?: string } | undefined)?.content === "1.2.3.4")).toHaveLength(0);
+    expect(entry(w.getForward(), "shop.example.com").ledger!.steps.some((x) => x.restored)).toBe(false);
+  });
+
+  it("an undo does not restore a name another app claims now", async () => {
+    const w = setup({ undoOf: "mfwd", otherApps: [{ domain: "shop.example.com", extraDomains: [], domainRedirect: null, domains: [] }] });
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.records.find((r) => r.id === "a1")!.content).toBe("5.6.7.8");
+    expect(entry(w.getForward(), "shop.example.com").ledger!.steps.some((x) => x.restored)).toBe(false);
+  });
+
+  it("an undo does not restore into a zone public DNS no longer delegates to", async () => {
+    const w = setup({ undoOf: "mfwd" });
+    w.provider.zones[0].delegated = false;
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.records.find((r) => r.id === "a1")!.content).toBe("5.6.7.8");
+    expect(entry(w.getForward(), "shop.example.com").ledger!.steps.some((x) => x.restored)).toBe(false);
+  });
+
+  it("an undo that names a forward move which is not the reverse of this move restores nothing", async () => {
+    const w = setup({ undoOf: "someone-else" });
+    await finalizeDomains(w.deps, "m1");
+    expect(w.provider.records.find((r) => r.id === "a1")!.content).toBe("5.6.7.8");
   });
 });

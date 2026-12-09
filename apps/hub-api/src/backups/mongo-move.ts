@@ -114,13 +114,17 @@ export const MONGO_STAGE_CLEAN_JS = STAGE_COMMON + String.raw`staged().forEach(f
  *
  * Nothing the copy holds is ever dropped: a collection that is in the way is renamed to `tugra_old_<run>_<db>`, a view that is in the way is
  * dropped only after its definition is journaled (a view holds no data), and the users and roles about to be replaced are copied to
- * `tugra_old_<run>_authz` and read back BEFORE the first of them is dropped. Every step is written to `tugra_old_<run>_journal.ops` before it is
- * taken, and a failure takes the steps taken back in reverse (renames back, created views dropped, dropped views created again, the users and roles
+ * `local.tugra_sw_<run>_users` / `_roles` and read back BEFORE the first of them is dropped. Every step is written to `local.tugra_sw_<run>_ops`
+ * before it is taken. The switch keeps its own state in `local`, never in a regular database: no data inventory (the consistency gate skips `local`)
+ * and no dump (mongodump leaves it out) sees it, and `readAnyDatabase` does not reach it, so the saved authentication records are readable by the
+ * admin only. Once the switch is committed, or its undo is verified, those three collections are dropped; an undo that failed leaves them for the
+ * owner. A failure takes the steps taken back in reverse (renames back, created views dropped, dropped views created again, the users and roles
  * put back from the journal copy and compared). A failure of that undo says `revert` and leaves everything, staging databases included, as it is.
  */
 export const MONGO_STAGE_SWITCH_JS =
   STAGE_COMMON +
-  String.raw`var A=S+"_authz";var OA="tugra_old_"+RUN+"_authz";var J=db.getSiblingDB("tugra_old_"+RUN+"_journal").getCollection("ops");var done=[];var kept=0;var authzChanged=false;var cu=[];var cr=[];
+  String.raw`var A=S+"_authz";var L=db.getSiblingDB("local");var NJ="tugra_sw_"+RUN+"_ops",NU="tugra_sw_"+RUN+"_users",NR="tugra_sw_"+RUN+"_roles";var J=L.getCollection(NJ);var done=[];var kept=0;var authzChanged=false;var cu=[];var cr=[];
+var wipe=function(){var bad=false;[NJ,NU,NR].forEach(function(n){try{L.getCollection(n).drop()}catch(x){bad=true}});return !bad};
 var jn=function(o){o.n=done.length;J.insertOne(JSON.parse(JSON.stringify(o)));done.push(o)};
 var rn=function(from,to){var o={k:"rn",from:from,to:to};jn(o);var r=admin.adminCommand({renameCollection:from,to:to});if(r.ok!==1)throw new Error("rename");o.d=true};
 var ids=function(c,f){return c.find(f||{}).toArray().map(function(x){return x._id}).sort().join("|")};
@@ -132,7 +136,7 @@ else if(o.k==="dropview"){db.getSiblingDB(o.db).createView(o.name,o.viewOn,o.pip
 if(authzChanged){try{
 admin.getCollection("system.users").find({_id:{$ne:"admin."+U}}).toArray().forEach(function(u){db.getSiblingDB(u.db).dropUser(u.user)});
 admin.getCollection("system.roles").find().toArray().forEach(function(r){db.getSiblingDB(r.db).dropRole(r.role)});
-var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:OA+".users",tempRolesCollection:OA+".roles",db:"",drop:false});if(!m||m.ok!==1)bad=true;
+var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:"local."+NU,tempRolesCollection:"local."+NR,db:"",drop:false});if(!m||m.ok!==1)bad=true;
 if(ids(admin.getCollection("system.users"))!==["admin."+U].concat(cu.map(function(x){return x._id})).sort().join("|"))bad=true;
 if(ids(admin.getCollection("system.roles"))!==cr.map(function(x){return x._id}).sort().join("|"))bad=true
 }catch(x){bad=true}}
@@ -147,8 +151,8 @@ sdb.getCollectionInfos({},false).forEach(function(i){if(i.type!=="view")return;a
 var me=admin.getCollection("system.users").findOne({_id:"admin."+U});if(!me)throw new Error("login");
 var adb=db.getSiblingDB(A);var su=adb.getCollection("users").find({_id:{$ne:"admin."+U}}).toArray();var sr=adb.getCollection("roles").find().toArray();
 cu=admin.getCollection("system.users").find({_id:{$ne:"admin."+U}}).toArray();cr=admin.getCollection("system.roles").find().toArray();
-var odb=db.getSiblingDB(OA);odb.getCollection("users").deleteMany({});odb.getCollection("roles").deleteMany({});if(cu.length)odb.getCollection("users").insertMany(cu);if(cr.length)odb.getCollection("roles").insertMany(cr);
-if(odb.getCollection("users").countDocuments({})!==cu.length||odb.getCollection("roles").countDocuments({})!==cr.length)throw new Error("journal");
+var cuc=L.getCollection(NU),crc=L.getCollection(NR);cuc.deleteMany({});crc.deleteMany({});if(cu.length)cuc.insertMany(cu);if(cr.length)crc.insertMany(cr);
+if(cuc.countDocuments({})!==cu.length||crc.countDocuments({})!==cr.length)throw new Error("journal");
 authzChanged=true;
 cu.forEach(function(u){db.getSiblingDB(u.db).dropUser(u.user)});
 cr.forEach(function(r){db.getSiblingDB(r.db).dropRole(r.role)});
@@ -157,8 +161,9 @@ var m=admin.runCommand({_mergeAuthzCollections:1,tempUsersCollection:A+".users",
 if(ids(admin.getCollection("system.users"))!==["admin."+U].concat(su.map(function(x){return x._id})).sort().join("|"))throw new Error("verify");
 if(ids(admin.getCollection("system.roles"))!==sr.map(function(x){return x._id}).sort().join("|"))throw new Error("verify");
 staged().forEach(function(n){db.getSiblingDB(n).dropDatabase()});
+wipe();
 print("TUGRA_MONGO_STAGE_DONE "+kept)
-}catch(e){var ok=back();print("TUGRA_MONGO_STAGE_ERROR "+(!ok?"revert":(e.message==="rename"||e.message==="login"||e.message==="authz"||e.message==="verify"||e.message==="journal")?e.message:"mongo"));quit(1)}`;
+}catch(e){var ok=back();if(ok)wipe();print("TUGRA_MONGO_STAGE_ERROR "+(!ok?"revert":(e.message==="rename"||e.message==="login"||e.message==="authz"||e.message==="verify"||e.message==="journal")?e.message:"mongo"));quit(1)}`;
 
 /**
  * The in-container body of the staged restore (`sh -c`), the archive on stdin: `$1` user, `$2` run id (hex), `$3` the collision check, `$4` the
@@ -173,7 +178,9 @@ export const MONGO_STAGED_RESTORE_BODY = [
   String.raw`js() { "$m" --quiet --norc --eval "var U=\"$U\",S=\"$S\",RUN=\"$RUN\"; $1"; }`,
   String.raw`out=$(js "$CK") || { echo "$out" | grep -o "TUGRA_MONGO_STAGE_COLLISION" | head -n 1; exit 1; }`,
   String.raw`case "$out" in *TUGRA_MONGO_STAGE_OK*) ;; *) echo "TUGRA_MONGO_STAGE_ERROR check"; exit 1;; esac`,
-  String.raw`mongorestore --config "$f" --username "$U" --authenticationDatabase admin --archive --nsExclude "admin.system.version" --nsExclude "config.*" --nsFrom "admin.system.users" --nsTo "$S"_authz.users --nsFrom "admin.system.roles" --nsTo "$S"_authz.roles --nsFrom '$db$.$coll$' --nsTo "$S"_'$db$.$coll$' > "$e" 2>&1; rc=$?`,
+  // mongorestore applies the LAST matching rename: the general rule (every namespace goes under the staging prefix) comes first, the two for the users and roles after it
+  // (listed the other way round the users land in `tugra_stg_<run>_admin.system.users`, which the switch never reads, and no account of the source is carried)
+  String.raw`mongorestore --config "$f" --username "$U" --authenticationDatabase admin --archive --nsExclude "admin.system.version" --nsExclude "config.*" --nsFrom '$db$.$coll$' --nsTo "$S"_'$db$.$coll$' --nsFrom "admin.system.users" --nsTo "$S"_authz.users --nsFrom "admin.system.roles" --nsTo "$S"_authz.roles > "$e" 2>&1; rc=$?`,
   String.raw`n=$(grep -Eo '[0-9]+ document\(s\) failed to restore' "$e" | tail -n 1 | grep -Eo '^[0-9]+')`,
   String.raw`if [ "$rc" != 0 ] || [ "$n" != 0 ]; then js "$CL" >/dev/null 2>&1; echo "TUGRA_MONGO_STAGE_ERROR restore"; exit 1; fi`,
   // a switch whose own undo failed leaves everything as it is (the staging databases hold the restored data): only a clean undo cleans up

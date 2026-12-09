@@ -83,7 +83,7 @@ interface Opts {
     slow?: { ms: number; bytes: number[] };
   };
   /** The write fence of the source database: raised ok, refused, or lapsed (it was up, the server says it no longer is). */
-  fence?: "ok" | "fail" | "lapsed" | "lost" | "lost_later" | "fail_after_prepare";
+  fence?: "ok" | "fail" | "lapsed" | "lost" | "lost_later" | "fail_after_prepare" | "until_stopped";
   /** The dump and the restore run for a while (they are asked about their bytes meanwhile); the dump's errorTail when it fails. */
   slowTransfer?: boolean;
   backupErrorTail?: string;
@@ -333,6 +333,8 @@ function make(o: Opts = {}) {
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
           return "built" as const;
         }),
+        // the images a compose app's staging step put on the target (move-owned tags): removed when the project move is rolled back
+        dropStagedCarry: jest.fn(async (appId: string, dstServerId: string) => void w.calls.push(`dropcarry:${appId}:${dstServerId}`)),
       }
     : undefined;
   const pitr = {
@@ -395,6 +397,8 @@ function make(o: Opts = {}) {
           if (o.fence === "lapsed") return verifies > 1;
           if (o.fence === "lost") return false;
           if (o.fence === "lost_later") return verifies <= 1;
+          // a stopped server holds no fence: once the copy has been stopped the live check can no longer say yes
+          if (o.fence === "until_stopped") return !w.calls.includes(`db.stop:${id}`);
           return true;
         }),
         keep: jest.fn(() => () => undefined),
@@ -748,8 +752,8 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
   });
 });
 
-describe("ProjectMoveRunnerService: an automatic rollback carries a copy of another engine back only with proof (M1 r3 High)", () => {
-  const fwd = (o: Partial<Parameters<typeof make>[0]> = {}, db: Record<string, unknown> = {}) => {
+describe("ProjectMoveRunnerService: an automatic rollback never overwrites a source it cannot prove untouched (M1 r3 Highs)", () => {
+  const fwd = (o: Partial<Parameters<typeof make>[0]> = {}, copy: Record<string, unknown> = {}) => {
     const t = make({
       fence: "ok",
       consistency: "ok",
@@ -760,54 +764,54 @@ describe("ProjectMoveRunnerService: an automatic rollback carries a copy of anot
       moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
       ...o,
     });
-    Object.assign(t.w.dbs.get("d1")!, { engine: "MYSQL", ...db });
-    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "MYSQL" });
+    Object.assign(t.w.dbs.get("d1")!, { engine: "MYSQL" });
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "MYSQL", hostPort: null, ...copy });
     t.w.apps.get("a1")!.status = "STOPPED";
     t.w.apps.get("a2")!.status = "STOPPED";
     return t;
   };
   const detail = (w: World) => (w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail ?? "";
+  const restoredOver = (w: World) => w.calls.some((c) => c.startsWith("restore:d1copy->d1"));
 
-  it("with the source's fence held since its data was read and nothing outside the move able to write: the copy is fenced, backed up, the source unlocked only for the restore, and compared before the copy goes", async () => {
+  it("a copy nothing could reach (no published port, no running app linked to it) holds only what was copied: it is discarded, the source is never overwritten", async () => {
     const { svc, w } = fwd();
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
-    expect(increasing(order(w, "fence.verify:d1", "fence.raise:d1copy", "backup:d1copy", "fence.release:d1", "restore:d1copy->d1", "consistency:d1copy->d1", "db.remove:d1copy"))).toBe(true);
+    expect(w.calls).not.toContain("backup:d1copy");
+    expect(restoredOver(w)).toBe(false);
+    expect(w.calls).toContain("fence.release:d1");
+    expect(w.calls).toContain("db.remove:d1copy");
   });
 
-  it("a fence that was lost (or never held) proves nothing: both stay, nothing is restored over the source and the copy is not removed", async () => {
-    for (const fence of ["lost", "lapsed"] as const) {
-      const { svc, w } = fwd({ fence });
-      if (fence === "lapsed") (w.move.plan as StoredPlan).dbs.d1.engineFence = { ...(w.move.plan as StoredPlan).dbs.d1.engineFence!, broken: true };
-      await svc.run("pm1");
+  it("an app of the database that went as far as its own move may have written to the copy (even stopped by now): it is not discarded, and another engine's source is not overwritten", async () => {
+    const t = fwd({
+      plan: {
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+        apps: { a1: { stage: "moving", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+      },
+    });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "ROLLED_BACK", plan: {} });
+    await t.svc.run("pm1");
+    expect(detail(t.w)).toContain("both databases were kept");
+    expect(restoredOver(t.w)).toBe(false);
+    expect(t.w.dbs.has("d1copy")).toBe(true);
+  });
+
+  it("a copy that may hold writes (a published port, or a running app linked to it): another engine's source is NOT overwritten (its lock would have to be lifted for the restore); both stay and the move says why", async () => {
+    const published = fwd({}, { hostPort: 3307 });
+    await published.svc.run("pm1");
+    const linked = fwd();
+    linked.w.apps.get("a1")!.status = "RUNNING";
+    linked.w.links.push({ id: "l7", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    await linked.svc.run("pm1");
+    for (const { w } of [published, linked]) {
       expect(w.move.phase).not.toBe("ROLLED_BACK");
       expect(detail(w)).toContain("both databases were kept");
       expect(w.calls).not.toContain("backup:d1copy");
-      expect(w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
+      expect(restoredOver(w)).toBe(false);
       expect(w.dbs.has("d1copy")).toBe(true);
     }
-  });
-
-  it("a source reachable from outside the move (a published port, or a running app this move did not freeze) is not overwritten either", async () => {
-    const a = fwd({}, { hostPort: 3306 });
-    await a.svc.run("pm1");
-    expect(detail(a.w)).toContain("both databases were kept");
-    expect(a.w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
-    const b = fwd({ plan: { frozen: [], dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } } } });
-    b.w.apps.get("a1")!.status = "RUNNING";
-    await b.svc.run("pm1");
-    expect(detail(b.w)).toContain("both databases were kept");
-    expect(b.w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
-    expect(b.w.dbs.has("d1copy")).toBe(true);
-  });
-
-  it("a restore that does not match the copy keeps both and stops; the copy is not removed", async () => {
-    const { svc, w } = fwd({ consistency: "mismatch" });
-    await svc.run("pm1");
-    expect(w.calls).toContain("consistency:d1copy->d1");
-    expect(detail(w)).toContain("both databases were kept");
-    expect(w.dbs.has("d1copy")).toBe(true);
-    expect(w.move.phase).not.toBe("ROLLED_BACK");
   });
 });
 
@@ -865,6 +869,79 @@ describe("ProjectMoveRunnerService: the owner's undo fences in reverse", () => {
     expect(w.calls).not.toContain("db.remove:d1copy");
     expect(w.dbs.has("d1copy")).toBe(true);
     expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
+  });
+});
+
+describe("r3: an undo that stopped the fenced copy to carry its extra volumes back can still remove it", () => {
+  const undoVols = (o: Partial<Parameters<typeof make>[0]> = {}) => {
+    const t = make({
+      fence: "until_stopped",
+      extraVolumes: VOLS,
+      plan: {
+        ownerRollback: true,
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0" } },
+        apps: {
+          a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
+          a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
+        },
+      },
+      moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
+      consistency: "ok",
+      ...o,
+    });
+    t.w.apps.get("a1")!.serverId = "s2";
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
+    t.w.links.length = 0;
+    t.w.links.push({ id: "l9", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
+    return t;
+  };
+
+  it("the fence is proven live right BEFORE the copy is stopped; the confirmed stop is what lets the copy go (a stopped server holds no fence)", async () => {
+    const { svc, w } = undoVols();
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(increasing(order(w, "fence.raise:d1copy", "fence.verify:d1copy", "db.stop:d1copy", "carry:tugra_dbv_d1_ext", "db.remove:d1copy"))).toBe(true);
+    expect(planOf(w).undo?.dbs.d1.copyStopped).toBe(true);
+  });
+
+  it("a carry that fails after the copy was stopped is resumed: the persisted stop, not a live check, lets the copy go", async () => {
+    const t = undoVols();
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("FAILED");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBe(true);
+    expect(t.w.calls.some((c) => c.startsWith("db.remove"))).toBe(false);
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.move.phase).toBe("ROLLED_BACK");
+    expect(t.w.calls).toContain("db.remove:d1copy");
+  });
+
+  it("a copy whose fence was already gone when the undo came to stop it is not stopped for the carry and is kept", async () => {
+    const { svc, w } = undoVols({ fence: "lost" });
+    await svc.run("pm1");
+    expect(w.calls).not.toContain("db.stop:d1copy");
+    expect(w.calls).not.toContain("db.remove:d1copy");
+    expect(w.dbs.has("d1copy")).toBe(true);
+    expect((w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail).toContain("it was kept");
+  });
+
+  it("a copy that was stopped and then started again is checked live again before it goes", async () => {
+    const t = undoVols();
+    const { VolumeCarryError: E } = await import("./project-move-volume-carry.service");
+    (t.svc as unknown as { carry: { carry: jest.Mock } }).carry.carry.mockRejectedValueOnce(new E("pack_failed"));
+    await t.svc.run("pm1");
+    expect(planOf(t.w).undo?.dbs.d1.copyStopped).toBe(true);
+    t.w.dbs.get("d1copy")!.status = "RUNNING"; // someone started it
+    t.w.move.phase = "ROLLING_BACK";
+    t.w.move.ownerId = null;
+    await t.svc.run("pm1");
+    expect(t.w.calls).not.toContain("db.remove:d1copy");
+    expect(t.w.dbs.has("d1copy")).toBe(true);
   });
 });
 
@@ -1432,6 +1509,13 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     expect([...w.apps.values()].every((a) => a.status === "RUNNING" && a.serverId === "s1")).toBe(true);
     expect(planOf(w).prebuildFailure).toEqual({ app: "worker", detail: expect.stringContaining("ran out of memory") });
     expect(w.audits.some((a) => a.action === "project.move.prebuild-failed")).toBe(true);
+  });
+
+  it("a move that fails after staging takes the images it staged off the target (apps whose own move never started)", async () => {
+    const { svc, w } = make({ prebuild: { failApp: "a2" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.calls).toEqual(expect.arrayContaining(["dropcarry:a1:s2", "dropcarry:a2:s2"]));
   });
 });
 
@@ -2586,7 +2670,10 @@ describe("ProjectMoveRunnerService: one absolute freeze deadline and the project
     t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "COMPLETED", plan: {} });
     await t.svc.run("pm1");
     const back = (t.appMoves.start.mock.calls as unknown as Array<[string, string, { targetServerId: string }, { parentId?: string }]>).find((c) => c[2].targetServerId === "s1");
-    expect(back?.[3]).toEqual({ parentId: "pm1" });
+    // r3 H4: the undo names the forward move it reverses, so its DNS step restores that move's ledger and no other
+    expect(back?.[3]).toEqual({ parentId: "pm1", undoOf: "mv-a1" });
+    const forward = (t.appMoves.start.mock.calls as unknown as Array<[string, string, { targetServerId: string }, { parentId?: string; undoOf?: string }]>).filter((c) => c[2].targetServerId !== "s1");
+    expect(forward.every((c) => c[3]?.undoOf === undefined)).toBe(true);
   });
 });
 

@@ -92,4 +92,10 @@ describe("a multi-name request claims all names or none (a refused request reser
     await authorizeNetworks(t.prisma, app, ["a-net", "b-net"], { userId: "u1" });
     expect(t.claimed()).toEqual(["a-net", "b-net"]);
   });
+
+  it("names are claimed in sorted, de-duplicated order whatever order they were asked in (two requests can never lock in opposite orders)", async () => {
+    const t = db();
+    await authorizeNetworks(t.prisma, app, ["svc-b", "svc-a", "svc-b", "svc-c"], { userId: "u1" });
+    expect(t.claimed()).toEqual(["svc-a", "svc-b", "svc-c"]);
+  });
 });

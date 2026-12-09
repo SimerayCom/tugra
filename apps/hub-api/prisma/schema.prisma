@@ -1709,6 +1709,7 @@ model Application {
   // true for every app that existed when the compose policy was introduced: its running containers are untouched, and its NEXT
   // deploy is judged under the exception / grace rules (compose-policy-rules.ts). false (the default) = a new app, held to the
   // whole policy from its first deploy with no exception.
+  composeCarry Json? // COMPOSE app an app move carried images for: {serverId, services: {name: {exact, original}}} - the target runs each service from its move-owned ref while it still declares `original` (refs only)
   policyLegacy                 Boolean              @default(false)
   // What an in-place takeover recorded from the container the source ran the app in, beyond what this record says (HostConfig settings,
   // read-only mounts with no counterpart, the source runtime's own non-secret variables): every docker run adds it, the record's own
