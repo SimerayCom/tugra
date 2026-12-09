@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { compareMongo, mongoFingerprintCommand, parseMongoFingerprint } from "../project-moves/db-consistency-mongo";
 import { MONGO_DUMP_BODY } from "../importer/safe-db-scripts";
 import { MONGO_STAGE_CHECK_JS, MONGO_STAGE_CLEAN_JS, MONGO_STAGE_SWITCH_JS, MONGO_STAGED_RESTORE_BODY } from "./mongo-move";
@@ -85,5 +85,20 @@ const text = (b: Buffer | string | null | undefined) => (b ? b.toString("utf8") 
     const leftovers = out(names.dst, `JSON.stringify(db.adminCommand({listDatabases:1,nameOnly:true}).databases.map(function(d){return d.name}).filter(function(n){return /^tugra_old_.*_(authz|journal)$/.test(n)}))`);
     expect(leftovers).toBe("[]");
     expect(out(names.dst, `JSON.stringify(db.getSiblingDB("local").getCollectionNames().filter(function(n){return n.indexOf("tugra_sw_")===0}))`)).toBe("[]");
+  });
+  it("r3 H: a readAnyDatabase user of the destination can read no staged credential record at any point of the restore", async () => {
+    shell(names.dst, `db.getSiblingDB("admin").createUser({user:"poller",pwd:"poller-pw",roles:[{role:"readAnyDatabase",db:"admin"}]})`);
+    // the poller reads every collection of every database it can see, over and over, for the whole restore, and keeps what holds a SCRAM record
+    const js = `var end=Date.now()+9000;var hits={};print("READY");while(Date.now()<end){var names=[];try{names=db.adminCommand({listDatabases:1,nameOnly:true}).databases.map(function(d){return d.name})}catch(e){}names.forEach(function(n){try{var h=db.getSiblingDB(n);h.getCollectionNames().forEach(function(c){if(c.indexOf("system.")===0)return;try{h.getCollection(c).find().limit(20).forEach(function(x){if(JSON.stringify(x).indexOf("SCRAM")>=0)hits[n+"."+c]=1})}catch(e){}})}catch(e){}});sleep(5)}print("HITS "+JSON.stringify(Object.keys(hits)))`;
+    const child = spawn("docker", ["exec", names.dst, "mongosh", "--quiet", "--norc", "-u", "poller", "-p", "poller-pw", "--authenticationDatabase", "admin", "--eval", js]);
+    let outText = "";
+    child.stdout.on("data", (b: Buffer) => (outText += b.toString("utf8")));
+    const done = new Promise<void>((resolve) => child.on("close", () => resolve()));
+    for (let i = 0; i < 100 && !outText.includes("READY"); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(outText).toContain("READY");
+    const r = restore(dump(), "12ab34cd");
+    expect(r.stdout).toContain("TUGRA_MONGO_STAGE_DONE");
+    await done;
+    expect(outText).toContain("HITS []");
   });
 });
