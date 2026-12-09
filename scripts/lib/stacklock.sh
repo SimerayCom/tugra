@@ -13,8 +13,8 @@
 #   stacklock_acquire <file> [<wait secs>]             0 held (descriptor in STACKLOCK_FD), 1 busy, 2 cannot lock here
 #   stacklock_release                                  closes the descriptor (the lock goes with it)
 #   stacklock_busy <file>                              0 when somebody holds it right now, 1 when it is free
-#   stacklock_ready <file>                             0 when the lock FACILITY works here (flock exists, files can be opened and
-#                                                      locked), proven on a private probe file so a busy real lock cannot fake it
+#   stacklock_ready <file>                             0 when the lock FACILITY works here (flock exists and the lock file itself can be
+#                                                      opened and locked; a lock that is busy right now still counts)
 #
 # Needs flock(1) with `-n <fd>` (util-linux, or busybox's applet). Descriptor 9 is the held lock, 8 a short-lived probe. No
 # timeouts are passed to flock: waiting is a poll of the non-blocking form, once a second.
@@ -61,11 +61,13 @@ stacklock_busy() {
 }
 
 stacklock_ready() {
-  local probe="$1.ready.$$" rc
+  local file="$1" rc
   [ -z "$STACKLOCK_FD" ] || return 0 # this shell holds the lock right now: the facility evidently works
-  stacklock_acquire "$probe" 0
+  # The ACTUAL lock file, never a sibling probe file: a directory, a read-only mount or a permission problem at that very path must
+  # not pass. 0 (taken, then dropped again) and 1 (somebody else holds it: flock answered correctly) both prove the facility works;
+  # 2 (no flock, the file cannot be opened or flock itself failed) does not.
+  stacklock_acquire "$file" 0
   rc=$?
   stacklock_release
-  rm -f "$probe" 2>/dev/null
-  [ "$rc" -eq 0 ]
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]
 }

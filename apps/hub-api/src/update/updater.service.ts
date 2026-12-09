@@ -175,6 +175,9 @@ export class UpdaterService {
 
     // Nothing is queued for a watcher that has not confirmed it can take the host stack lock (an older updater, or one whose flock
     // does not work): it would update unlocked. It is refreshed first (StackConvergeService) and announces itself when it is ready.
+    // The marker is only ever published by the watcher of this line of work, after it validated the lock facility. The beta.89 and older watchers
+    // never publish it, and the intermediate commit that announced it BEFORE validating flock (a379dc36) was never released: there is no shipped
+    // "legacy" watcher with this marker to tell apart, so the marker alone is the readiness signal (no version tag is added to it).
     if (!(await this.redis.get(UPDATE_WATCHER_KEY))) return { status: "updater-not-ready", targetVersion: latest };
 
     // Take the lock LAST so a rejected request never leaves one behind. The TTL is a backstop if the sidecar dies.

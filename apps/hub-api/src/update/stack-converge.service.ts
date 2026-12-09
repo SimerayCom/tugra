@@ -399,10 +399,33 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
     if (!(await this.redis.get(WATCHER_KEY))) {
       // An updater that has not announced the host lock is an OLDER one. How long ago its last job ended proves nothing about whether it is
       // idle now; the evidence is that it is parked in BLPOP on its queue (a blocked client of the queue in CLIENT LIST) with nothing
-      // queued - a busy watcher is not blocked there. Anything short of that, or a Redis that will not say, waits.
-      if (!(await this.oldWatcherIdle())) return "waiting_for_old_updater";
+      // queued - a busy watcher is not blocked there - or that its container is not running at all. Anything short of that, or a Redis that
+      // will not say, waits.
+      if (!(await this.oldUpdaterQuiet(probe))) return "waiting_for_old_updater";
     }
     return null;
+  }
+
+  /** An older updater is quiet when it is idle (parked in BLPOP, nothing queued) or provably not running (see {@link stoppedAndQuiet}). */
+  private async oldUpdaterQuiet(probe?: StackProbe): Promise<boolean> {
+    return (await this.oldWatcherIdle()) || (await this.stoppedAndQuiet(probe));
+  }
+
+  /**
+   * An outdated updater whose container EXISTS but is not running can never announce itself or park in BLPOP: waiting for either would strand the
+   * install for good, with its own refresh as the only thing that brings it back. Nothing of it is working when the host probe shows the container
+   * stopped, no restart helper (ours, or an older updater's) is active, and nothing is queued for it. A probe that cannot say, or a Redis that will
+   * not, proves nothing.
+   */
+  private async stoppedAndQuiet(probe?: StackProbe): Promise<boolean> {
+    if (!probe || !probe.present || probe.running) return false;
+    const active = (s: string | null | undefined): boolean => !!s && ["running", "created", "restarting", "paused"].includes(s);
+    if (active(probe.legacyHelper) || probe.helpers.some((h) => active(h.status))) return false;
+    try {
+      return (await this.redis.client.llen(UPDATE_QUEUE_KEY)) === 0;
+    } catch {
+      return false;
+    }
   }
 
   /** An older watcher is idle when it waits in BLPOP on the update queue and the queue is empty. */
@@ -529,6 +552,12 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
         this.logger.warn(`could not inspect the updater through the local agent: ${errCode(e)}`);
         await this.writeRecord(blockAttempt(rec, "probe_failed"));
         return "probe-failed";
+      }
+      // The wait for an older updater is judged again UNDER the lease on this fresh look: an updater that was stopped at the first probe may have
+      // been started since, and a queue that was empty may not be any more.
+      if (!(await this.redis.get(WATCHER_KEY)) && !(await this.oldUpdaterQuiet(o2.probe))) {
+        await this.writeRecord(blockAttempt(rec, "waiting_for_old_updater"));
+        return "waiting";
       }
       // What lags NOW: a version behind, or a service an earlier attempt targeted that is not running the release.
       const decision = this.laggingNow(o2, forced, own);
