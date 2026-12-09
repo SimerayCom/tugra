@@ -151,7 +151,8 @@
     "db_consistent": "The new database holds what the old one held",
     "db_counts_match": "The copy holds the same rows",
     "db_schema_match": "The copy has the same tables, columns, indexes, views and routines",
-    "db_users_match": "The copy has the same accounts and grants"
+    "db_users_match": "The copy has the same accounts and grants",
+    "dns_repointed": "The DNS change you asked for was made"
   },
   "report": {
     "title": "Report",
@@ -165,7 +166,11 @@
     "consistencyMixed": "{objects} compared: {exact} counted one by one ({rows} rows), {estimated} large ones by estimate (estimated)",
     "consistencyEstimated": "{objects} compared by estimate (estimated)",
     "definersRewritten": "{count} objects were defined by an account the new server does not have: they now belong to its administrator.",
-    "usersCarried": "{count} accounts"
+    "usersCarried": "{count} accounts",
+    "dnsBackTitle": "These names still point at the new server",
+    "dnsBackText": "The move did not finish and the app is on the old server. Point each name below back at the old server.",
+    "actionTitle": "Action required: DNS",
+    "actionText": "The move is done and the apps run on the new server. Some names still need you: follow the DNS list below."
   },
   "safety": "The old copy is kept until {date}.",
   "error": {
@@ -266,5 +271,96 @@
     "backup": "Backed up so far: {size}",
     "restore": "Restored so far: {size}"
   },
-  "ackMysqlOrphanDefiners": "I understand objects defined by an account that does not exist will belong to the database's application login."
+  "ackMysqlOrphanDefiners": "I understand objects defined by an account that does not exist will belong to the database's application login.",
+  "dns": {
+    "outcome": {
+      "repointed": "Pointed at the new server",
+      "already_target": "Already points at the new server",
+      "manual": "Change it yourself",
+      "failed": "The change failed",
+      "repointed_back": "Pointed back at the old server",
+      "points_at_target": "Still points at the new server",
+      "review": "Needs a person to look"
+    },
+    "reason": {
+      "not_requested": "You chose to change DNS yourself.",
+      "no_provider": "No DNS provider is connected for this name.",
+      "no_zone": "Your connected provider does not manage this name.",
+      "no_record": "The provider has no record for this name.",
+      "points_elsewhere": "It points somewhere other than your old server, so it was left alone.",
+      "cname_record": "It is a CNAME, so it was left alone.",
+      "tunnel_routed": "It goes through a tunnel and needs no change.",
+      "no_target_ip": "The new server has no public address.",
+      "provider_error": "The provider refused the change.",
+      "verify_failed": "The provider does not show the new record.",
+      "alias": "It is only the other half of a www and root pair; nothing says its DNS belongs to this app, so it was not touched.",
+      "competing_claim": "Another app is also set up with this name, so it was not touched.",
+      "unverified": "Nothing shows that this record belongs to this app, or it changed since the move started, so it was not touched.",
+      "edge_answer": "It answers with proxy addresses, not with your server's, so nothing could be checked.",
+      "zone_ambiguous": "More than one DNS zone could hold this name, so it was not touched.",
+      "zone_inactive": "The DNS zone of this name is not active at the provider, so it was not touched.",
+      "changed_meanwhile": "A record was changed by someone while the move ran, so it was not touched.",
+      "ipv6_unverified": "It has an IPv6 record and the new server's IPv6 setup is not known, so it was not touched.",
+      "unreadable": "DNS could not be read for this name right now.",
+      "zone_not_delegated": "The DNS zone at your provider is not the one your domain's nameservers point to, so the name was not touched."
+    },
+    "early": "This name already pointed at the new server before the move finished.",
+    "record": "{type} {name}: {old} to {new}",
+    "recordRemove": "{type} {name}: remove {old}",
+    "recordSet": "{type} {name}: set to {new}",
+    "proxied": "proxied",
+    "ttl": "TTL {ttl}",
+    "remove": "remove",
+    "copy": "Copy the records",
+    "tempTitle": "Answer at {address}",
+    "temp": {
+      "same": "Same as before the move",
+      "similar": "Almost the same as before the move",
+      "differs": "Different from before the move",
+      "unknown": "Could not compare"
+    },
+    "tempStatus": "Status {status} (before the move: {before})",
+    "tempStatusOnly": "Status {status}",
+    "tempNoStatus": "No answer",
+    "tempCode": {
+      "same-content": "Same status and same content.",
+      "content-close": "Same status and title; the content differs a little.",
+      "status": "The status is not the one the old server gave.",
+      "redirect": "It redirects somewhere else than before.",
+      "content": "The content is not the one the old server gave.",
+      "same-redirect": "Same redirect as before.",
+      "both-failing": "Both servers answered with an error.",
+      "source-unreachable": "The old server did not answer before the move, so there is nothing to compare.",
+      "target-unreachable": "The new server did not answer at its address.",
+      "same-host-needs-agent": "The new server did not answer at its address.",
+      "no-baseline": "The old server's page was not read before the move.",
+      "baseline-was-target": "The name already pointed at the new server before the move, so there is nothing to compare."
+    },
+    "cert": {
+      "issued": "Certificate issued",
+      "pending": "No certificate yet",
+      "waiting_dns": "Waiting for DNS to point at the new server",
+      "failed": "Certificate could not be issued",
+      "skipped": "Not requested",
+      "expired": "Gave up after 24 hours"
+    },
+    "certReason": {
+      "dns_not_propagated": "DNS does not point at the new server yet. Nothing is asked of Let's Encrypt until it does.",
+      "challenge_blocked": "The address Let's Encrypt checks is blocked, for example by a firewall rule in front of the server.",
+      "proxy_redirect": "The proxy in front of the server redirects the address Let's Encrypt checks.",
+      "caa_blocks": "A CAA record does not allow Let's Encrypt.",
+      "not_issued": "The new server does not have a certificate yet.",
+      "custom_cert": "You uploaded your own certificate; it is used as it is.",
+      "dns_challenge": "This name gets its certificate through a DNS challenge.",
+      "agent_unreachable": "The new server could not be asked.",
+      "budget": "Waiting: asking again now would go over the certificate limits or another name's backoff on this server.",
+      "cert_invalid": "The new server serves a certificate that is not valid for this name.",
+      "proxy_unverified": "The name is behind a proxy and its record could not be checked at your DNS provider."
+    },
+    "certTries": "Asked {n} times, next try {time}",
+    "certTriesDone": "Asked {n} times",
+    "probe": "The check address answered {status}",
+    "reverse": "Points the name back at the old server",
+    "observed": "Seen: {values}"
+  }
 }

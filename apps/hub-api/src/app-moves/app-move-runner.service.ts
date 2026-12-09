@@ -46,7 +46,7 @@ import { PartTransferService, type PartTransferHandle } from "./part-transfer.se
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
 import { CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverColumn } from "./move-cutover";
-import { repointMoveDomains } from "./move-dns";
+import { captureDomainBaseline, finalizeDomains, makeDomainsDeps, reportDomainsAfterRollback, type DomainsDeps, type MoveWarningOut } from "./move-domains";
 import { purgeMoveSource, targetLeftovers } from "./app-move-archive";
 import { asArray, type MoveWarning, type StoredVolume } from "./move-types";
 import type { MoveAckInput } from "./dto";
@@ -115,6 +115,8 @@ interface MoveRun {
 export class AppMoveRunnerService implements OnModuleDestroy {
   private readonly logger = new Logger(AppMoveRunnerService.name);
   private readonly runs = new Map<string, MoveRun>();
+  /** Test seam for the domain work (DNS lookups, page reads, agent scripts). */
+  domainOverrides: Partial<DomainsDeps> = {};
   timing: RunnerTiming = { heartbeatMs: 10_000, deployPollMs: 2_000, partRetryBackoffMs: 2_000, partRetryBackoffMaxMs: 60_000, busyBackoffMs: 1_000, busyBackoffMaxMs: 15_000, cancelWaitMs: 60_000, rollbackDeployWaitMs: 30 * 60_000, agentReconnectWaitMs: 10 * 60_000, agentPollMs: 3_000, userDeployWaitMs: 10 * 60_000 };
 
   constructor(
@@ -242,6 +244,15 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     await this.prisma.appMove.update({ where: { id }, data: { warnings: [...list, { code, ...(details ? { details } : {}) }] as unknown as Prisma.InputJsonValue } });
   }
 
+  /** The move's domain work (src/app-moves/move-domains.ts): what it found becomes warnings; it never throws. */
+  private async domainWork(id: string, fn: (d: DomainsDeps, moveId: string) => Promise<MoveWarningOut[]>): Promise<void> {
+    try {
+      for (const w of await fn({ ...makeDomainsDeps({ prisma: this.prisma, dns: this.dns, agentWs: this.agentWs }), ...this.domainOverrides }, id)) await this.warn(id, w.code, w.details);
+    } catch {
+      /* the report is evidence, not a step the move depends on */
+    }
+  }
+
   /** One agent command, tracked so a cancel can kill it. Rejects (never resolves a failure silently) on transport errors. */
   private async cmd(run: MoveRun, serverId: string, script: string, capability: "deploy" | "backup", timeoutMs: number): Promise<{ exitCode: number; output: string }> {
     let reqId: string | undefined;
@@ -298,6 +309,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const cheap = this.plan(move).cheap === true;
     try {
       await this.precheck(run, id);
+      await this.domainWork(id, captureDomainBaseline);
       if (!cheap) {
         // A Git app's image is built on the target BEFORE the source is stopped: a failed build rolls back with the app
         // never having stopped, and the downtime window holds only the data sync + start + switch.
@@ -1074,17 +1086,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
 
-    // (1) DNS: repoint the records Tugra wrote (only with the operator's consent); a failure is a warning.
-    if (app && move.repointDns) {
-      try {
-        const r = await repointMoveDomains({ db: this.prisma as never, dns: this.dns }, move.appId, move.requestedBy);
-        if (r.failed.length) await this.warn(id, "dns_repoint_failed", { hostnames: r.failed });
-        const target = await this.prisma.server.findUnique({ where: { id: move.targetServerId }, select: { publicIp: true, publicIpv6: true } });
-        if (r.manual.length) await this.warn(id, "dns_manual_repoint", { ip: target?.publicIp ?? target?.publicIpv6 ?? null, hostnames: r.manual });
-      } catch {
-        await this.warn(id, "dns_repoint_failed");
-      }
-    }
+    // (1) DNS, certificates and the page by address, per name (a failure is a report line and a warning, never a rollback)
+    if (app) await this.domainWork(id, finalizeDomains);
 
     // (2) the source: remove the app's CONTAINER only (its volumes are the archive) and its uploaded cert
     if (app) {
@@ -1205,6 +1208,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         await this.prisma.application.updateMany({ where: { id: app.id, serverId: move.sourceServerId }, data: { status: move.prevStatus as AppStatus } });
       }
     }
+
+    // 5b. DNS this move wrote is put back BEFORE the row turns terminal: the active-move lock stays held until it is done
+    await this.domainWork(id, reportDomainsAfterRollback);
 
     // 6. done. What the rollback could not remove (an agent stayed away, a volume was in use) is written down with the move: the
     //    sweeper retries the volumes; a container that is still there is for the owner (steps in the report).
@@ -1384,6 +1390,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    *  cleared so the needs-attention predicate (FAILED with neither purge stamp) holds; only purge-source lifts it. */
   private async markFailed(run: MoveRun, id: string, reason: AppMoveFailureReason, detail: string, st: { targetDone: boolean; containerRemoved: boolean } = { targetDone: false, containerRemoved: false }): Promise<void> {
     this.note(run, `rollback failed: ${detail}`);
+    await this.domainWork(id, reportDomainsAfterRollback); // before the row turns terminal and frees the lock
     const move = await this.load(id);
     // the state is rollback_incomplete: what is left, exactly, travels with the move (and the owner's steps are made from it)
     const left = await this.remainingItems(move, st, true);

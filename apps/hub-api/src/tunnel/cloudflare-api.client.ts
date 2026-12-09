@@ -200,6 +200,12 @@ export class CloudflareApiClient {
     return r?.value ?? "unknown";
   }
 
+  /** The zone's own record: its name, its status ("active" once Cloudflare has seen the delegation) and the nameservers Cloudflare assigned to it. */
+  async getZoneInfo(apiToken: string, zoneId: string): Promise<{ name: string; status: string; nameServers: string[] }> {
+    const r = await this.request<{ name?: string; status?: string; name_servers?: string[] }>("GET", `/zones/${encodeURIComponent(zoneId)}`, apiToken);
+    return { name: (r?.name ?? "").toLowerCase(), status: r?.status ?? "unknown", nameServers: (r?.name_servers ?? []).map((n) => n.toLowerCase().replace(/\.$/, "")) };
+  }
+
   /** POST /accounts/{account}/cfd_tunnel (remotely-managed) → { tunnelId, token }. */
   async createTunnel(apiToken: string, accountId: string, name: string): Promise<CfTunnelCreateResult> {
     const res = await this.request<{ id?: string; token?: string }>(

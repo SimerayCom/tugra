@@ -739,37 +739,88 @@ describe("AppMoveRunnerService — failure after the cutover rolls back from the
 });
 
 describe("AppMoveRunnerService — finalize is best-effort per step", () => {
-  it("DNS repoint, source cleanup and staging cleanup failures become warnings; the move still COMPLETES", async () => {
+  it("DNS repoint, source cleanup and staging cleanup failures become warnings; the move still COMPLETES, and the failed name says why", async () => {
     const w = new FakeWorld({ repointDns: true });
-    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: [{ type: "A", name: "blog.example.com", recordId: "r1", created: true }] });
-    w.dns.previewRecords = jest.fn().mockRejectedValue(new Error("cloudflare 500"));
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    w.provider.failWriteAt = 0;
     w.handlers.remove = [only("s1", fail(1))];
     w.handlers.cleanup = [() => fail(1)];
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     const codes = (w.move.warnings as { code: string }[]).map((x) => x.code);
     expect(codes).toEqual(expect.arrayContaining(["dns_repoint_failed", "source_cleanup_failed", "staging_cleanup_failed"]));
+    expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "dns_repoint_failed", details: { hostnames: ["blog.example.com"] } }]));
+    expect((w.move.domainsReport as { domains: Array<{ hostname: string; dns: { outcome: string; reason: string } }> }).domains[0].dns).toMatchObject({ outcome: "failed", reason: "provider_error" });
     expect(w.events.map((e) => e.type)).toEqual(["app_move_completed"]);
   });
 
-  it("unmanaged domains are reported with the NEW address for a manual DNS change; with repointDns off nothing is touched", async () => {
+  it("names nobody changed for you are reported with the NEW address and the record to type; with repointDns off nothing is written", async () => {
     const on = new FakeWorld({ repointDns: true });
     on.domains.push({ id: "d1", applicationId: APP_ID, hostname: "manual.example.com", mode: "manual", dnsCredentialId: null, recordIds: null });
+    on.publicDns["manual.example.com"] = ["1.2.3.4"];
     await go(on);
     expect(on.move.warnings).toEqual(expect.arrayContaining([{ code: "dns_manual_repoint", details: { ip: "5.6.7.8", hostnames: ["manual.example.com"] } }]));
+    expect((on.move.domainsReport as { domains: Array<{ dns: { records: unknown[] } }> }).domains[0].dns.records).toEqual([{ type: "A", name: "manual.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: null, ttl: null }]);
     const off = new FakeWorld({ repointDns: false });
-    off.domains.push({ id: "d1", applicationId: APP_ID, hostname: "x.example.com", mode: "auto", dnsCredentialId: "c", recordIds: [{ type: "A", name: "x", recordId: "r" }] });
+    off.provider.credentials = ["c"];
+    off.provider.add({ type: "A", name: "x.example.com", content: "1.2.3.4" });
+    off.domains.push({ id: "d1", applicationId: APP_ID, hostname: "x.example.com", mode: "auto", dnsCredentialId: "c", recordIds: null });
     await go(off);
-    expect(off.dns.previewRecords).not.toHaveBeenCalled();
+    expect(off.provider.applied).toHaveLength(0);
+    expect(off.provider.records[0].content).toBe("1.2.3.4");
   });
 
-  it("repointDns with a Tugra-written record repoints it through the DNS service (overwrite limited to recorded ids)", async () => {
+  it("repointDns with a connected provider repoints every name (proxied flag kept) and records the proof", async () => {
     const w = new FakeWorld({ repointDns: true });
-    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: [{ type: "A", name: "blog.example.com", recordId: "r1", created: true }] });
-    w.dns.previewRecords = jest.fn().mockResolvedValue({ records: [{ type: "A", name: "blog.example.com", content: "5.6.7.8", proxied: false, action: "conflict", existingId: "r1" }] });
+    w.provider.credentials = ["c1"];
+    w.extraDomains = ["www.example.com"];
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4", proxied: true, ttl: 1 });
+    w.provider.add({ type: "A", name: "www.example.com", content: "1.2.3.4", ttl: 120 });
     await go(w);
-    expect(w.dns.applyRecords).toHaveBeenCalledWith("u1", APP_ID, { domain: "blog.example.com", credentialId: "c1", includeWww: false, overwrite: true });
     expect(w.move.phase).toBe("COMPLETED");
+    expect(w.provider.records).toEqual([expect.objectContaining({ name: "blog.example.com", content: "5.6.7.8", proxied: true }), expect.objectContaining({ name: "www.example.com", content: "5.6.7.8", ttl: 120 })]);
+    const report = w.move.domainsReport as { domains: Array<{ hostname: string; dns: { outcome: string } }> };
+    expect(report.domains.map((d) => `${d.hostname}:${d.dns.outcome}`).sort()).toEqual(["blog.example.com:repointed", "www.example.com:repointed"]);
+  });
+
+  it("a rolled-back move that wrote no DNS says which names already point at the new server, writes nothing, and gives nothing to copy", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.provider.credentials = ["c1"];
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.domains.push({ id: "d2", applicationId: APP_ID, hostname: "manual.example.com", mode: "manual", dnsCredentialId: null, recordIds: null });
+    w.provider.add({ type: "A", name: "blog.example.com", content: "5.6.7.8" }); // switched early at the provider
+    w.publicDns["blog.example.com"] = ["5.6.7.8"];
+    w.publicDns["manual.example.com"] = ["5.6.7.8"]; // switched early by hand, no provider holds it
+    w.transferResults = [badTransfer, badTransfer, badTransfer];
+    await go(w);
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.provider.writes).toHaveLength(0); // nothing of ours to put back: the owner's own change is the owner's
+    expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "dns_points_at_target", details: { hostnames: ["blog.example.com", "manual.example.com"] } }]));
+    const rep = w.move.domainsReport as { domains: Array<{ hostname: string; dns: { outcome: string; records: unknown[] } }> };
+    for (const d of rep.domains.filter((x) => x.dns)) expect(d.dns).toMatchObject({ outcome: "points_at_target", records: [] });
+  });
+
+  it("item 3: the rollback's DNS work runs while the move still holds the active-move lock (before the row turns terminal)", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.domains.push({ id: "d2", applicationId: APP_ID, hostname: "manual.example.com", mode: "manual", dnsCredentialId: null, recordIds: null });
+    w.publicDns["manual.example.com"] = ["5.6.7.8"];
+    w.transferResults = [badTransfer, badTransfer, badTransfer];
+    const phasesAtDnsWork: string[] = [];
+    const r = w.build();
+    const lookup = (r.domainOverrides as { lookup: { observe: (h: string, t: string) => Promise<unknown> } }).lookup;
+    const inner = lookup.observe;
+    lookup.observe = async (h, t) => (phasesAtDnsWork.push(String(w.move.phase)), inner(h, t));
+    await r.run(MOVE_ID);
+    await new Promise((x) => setImmediate(x));
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(phasesAtDnsWork.length).toBeGreaterThan(0);
+    // every look after the rollback started happened while the row was still ROLLING_BACK
+    const rollbackLooks = phasesAtDnsWork.filter((p) => p === "ROLLING_BACK" || p === "ROLLED_BACK");
+    expect(rollbackLooks.length).toBeGreaterThan(0);
+    expect(rollbackLooks.every((p) => p === "ROLLING_BACK")).toBe(true);
   });
 
   it("retainDays 0: the archive is purged right away (source volumes removed ONLY after COMPLETED) and sourcePurgedAt stamped", async () => {

@@ -7,6 +7,7 @@ import type { RollbackReport } from "./move-rollback";
  */
 import type { HostEvidence, HostLinkedBy, HostMatchStatus } from "./coolify-match";
 import type { CoolifySecretClass, UnreadableValue } from "./coolify-secrets";
+import type { MoveDnsOutcome, MoveDnsReason, MoveDnsRecord, MoveDomainCert, MoveDomainTemp } from "./app-move";
 
 // ── session transport (lane A) ─────────────────────────────────────────────────────────────────────
 
@@ -870,7 +871,7 @@ export interface ProjectMoveItemProgress {
 }
 
 /** One line of the verification report. `code` is a fixed code (the web maps it to text); `ok` false blocks "completed". */
-export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "db_consistent", "db_counts_match", "db_schema_match", "db_users_match"] as const;
+export const PROJECT_MOVE_CHECK_CODES = ["app_running", "db_running", "db_restored", "db_relinked", "source_stopped", "safety_copy_kept", "db_consistent", "db_counts_match", "db_schema_match", "db_users_match", "dns_repointed"] as const;
 export type ProjectMoveCheckCode = (typeof PROJECT_MOVE_CHECK_CODES)[number];
 
 /**
@@ -899,6 +900,8 @@ export interface ProjectMoveCheck {
   ok: boolean;
   /** For the consistency checks: what was compared (see {@link DbConsistencySummary}). */
   consistency?: DbConsistencySummary;
+  /** A check that needs the owner's action but leaves the move completed (the work and the data are on the new server). */
+  advisory?: boolean;
 }
 
 /** A hostname the owner still has to point at the target (DNS was not repointed by the move). */
@@ -906,6 +909,19 @@ export interface ProjectMoveDnsStep {
   hostname: string;
   targetIp: string | null;
   repointed: boolean;
+  /** What happened to the name (absent on a report written before domains were tracked). */
+  outcome?: MoveDnsOutcome;
+  reason?: MoveDnsReason;
+  /** The records to change (or that were changed): type, name, old value, new value. */
+  records?: MoveDnsRecord[];
+  /** The name pointed at the new server before the move finished. */
+  early?: boolean;
+  /** `reverse`: the records point the name back at the old server (after a rollback or an undo). */
+  direction?: "forward" | "reverse";
+  /** Addresses seen at a name left for review (never copyable). */
+  observed?: string[];
+  temp?: MoveDomainTemp;
+  cert?: MoveDomainCert;
 }
 
 /** Why a Postgres copy's point-in-time recovery could not be switched on by the move (the web maps each to the click that fixes it). */
@@ -1001,6 +1017,8 @@ export interface ProjectMoveReport {
   roles?: ProjectMoveRolesResult[];
   /** One entry per Postgres database that had scheduled jobs on the source. */
   jobs?: ProjectMoveJobsResult[];
+  /** DNS needs the owner's hands (a repoint failed or a name is left for review): the move is completed, this is the open work. */
+  actionRequired?: boolean;
 }
 
 export interface ProjectMoveRequest {

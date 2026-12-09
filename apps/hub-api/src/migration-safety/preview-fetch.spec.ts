@@ -1,4 +1,6 @@
-import { fetchErrorCode, realTransport, samplePageAt, type FetchTarget, type PageTransport } from "./preview-fetch";
+jest.mock("node:dns", () => ({ ...jest.requireActual("node:dns"), lookup: jest.fn() }));
+import { lookup as mockedLookup } from "node:dns";
+import { fetchErrorCode, publicOnlyLookup, realTransport, samplePageAt, type FetchTarget, type PageTransport } from "./preview-fetch";
 
 const page = (body: string, status = 200) => ({ status, contentType: "text/html", location: null, body: Buffer.from(body), truncated: false });
 
@@ -39,5 +41,26 @@ describe("realTransport guards", () => {
   });
   it("refuses a literal loopback source host through the URL guard", async () => {
     await expect(realTransport({ host: "localhost", path: "/", scheme: "http" })).rejects.toThrow();
+  });
+});
+
+describe("item 7: public-only probes (baseline and challenge address)", () => {
+  it("the flag reaches the transport, and a private, loopback, link-local or CGNAT pinned address is refused before any connection", async () => {
+    const seen: FetchTarget[] = [];
+    await samplePageAt("app.example.com", "/", "203.0.113.7", async (x) => (seen.push(x), page("ok")), { publicOnly: true });
+    expect(seen[0]).toMatchObject({ publicOnly: true });
+    for (const ip of ["10.0.0.5", "192.168.1.9", "172.16.0.3", "100.64.0.1", "127.0.0.1", "169.254.169.254", "::1", "fd00::1"]) {
+      await expect(realTransport({ host: "app.example.com", path: "/", ip, scheme: "http", publicOnly: true })).rejects.toThrow(/blocked-address/);
+    }
+  });
+
+  it("publicOnlyLookup refuses a name whose answer holds ANY non-public address (DNS rebinding with one public and one private record)", async () => {
+    const answer = (list: Array<{ address: string; family: number }>) => (mockedLookup as unknown as jest.Mock).mockImplementation((_h: string, _o: unknown, cb: (e: null, r: unknown) => void) => cb(null, list));
+    answer([{ address: "203.0.113.7", family: 4 }, { address: "10.0.0.5", family: 4 }]);
+    const err = await new Promise<Error | null>((res) => publicOnlyLookup("evil.example.com", { all: true }, (e) => res(e as Error | null)));
+    expect(err?.message).toMatch(/non-public/);
+    answer([{ address: "203.0.113.7", family: 4 }]);
+    const ok = await new Promise<unknown>((res) => publicOnlyLookup("fine.example.com", { all: true }, ((e: unknown) => res(e)) as never));
+    expect(ok).toBeNull();
   });
 });

@@ -152,6 +152,15 @@ export const APP_MOVE_WARNING_CODES = [
   "restart_policy_not_restored",
   // The app is built from Git but no commit it currently runs is known: the move builds the branch HEAD.
   "move_build_unpinned",
+  // Domains, DNS and certificates (recorded by the runner while it executes):
+  "dns_review_required",
+  "dns_switched_early",
+  "dns_points_at_target",
+  "dns_repointed_back",
+  "dns_repoint_back_failed",
+  "cert_pending",
+  "cert_failed",
+  "temp_check_differs",
 ] as const;
 export type AppMoveWarningCode = (typeof APP_MOVE_WARNING_CODES)[number];
 
@@ -189,3 +198,151 @@ export type AppMoveFailureReason = (typeof APP_MOVE_FAILURE_REASONS)[number];
 
 /** Per-volume state inside AppMove.volumes. */
 export const APP_MOVE_VOLUME_STATES = ["PENDING", "PACKED", "TRANSFERRED", "APPLIED", "SKIPPED"] as const;
+
+// ── Domains of a move: DNS repoint, certificate and temporary-address evidence (AppMove.domainsReport) ──
+
+/** What happened to one domain's DNS records. `manual` = nothing was changed for you, the listed records are yours to change. */
+export const MOVE_DNS_OUTCOMES = ["repointed", "already_target", "manual", "failed", "repointed_back", "points_at_target", "review"] as const;
+export type MoveDnsOutcome = (typeof MOVE_DNS_OUTCOMES)[number];
+
+/** Why a domain was left to you or could not be changed. Each code has a line in the web locale. */
+export const MOVE_DNS_REASONS = [
+  "not_requested",
+  "no_provider",
+  "no_zone",
+  "no_record",
+  "points_elsewhere",
+  "cname_record",
+  "tunnel_routed",
+  "no_target_ip",
+  "provider_error",
+  "verify_failed",
+  // A name is only changed when it is verifiably the app's own, in the right zone, unchanged since it was read:
+  "alias",
+  "competing_claim",
+  "unverified",
+  "edge_answer",
+  "zone_ambiguous",
+  "zone_inactive",
+  "changed_meanwhile",
+  "ipv6_unverified",
+  "unreadable",
+  "zone_not_delegated",
+] as const;
+export type MoveDnsReason = (typeof MOVE_DNS_REASONS)[number];
+
+/** One record, in the form a person can type into a DNS panel. `newValue` null = remove it. */
+export interface MoveDnsRecord {
+  type: "A" | "AAAA" | "CNAME";
+  name: string;
+  oldValue: string | null;
+  newValue: string | null;
+  /** Proxy flag the record had and keeps (Cloudflare orange cloud), null when unknown. */
+  proxied: boolean | null;
+  /** TTL in seconds the record had and keeps (1 = automatic), null when unknown. */
+  ttl: number | null;
+}
+
+export const MOVE_CERT_STATES = ["issued", "pending", "waiting_dns", "failed", "skipped", "expired"] as const;
+export type MoveCertState = (typeof MOVE_CERT_STATES)[number];
+
+/** Why a certificate was not issued (yet). Each code has a line in the web locale. */
+export const MOVE_CERT_REASONS = ["dns_not_propagated", "challenge_blocked", "proxy_redirect", "caa_blocks", "not_issued", "custom_cert", "dns_challenge", "agent_unreachable", "budget", "cert_invalid", "proxy_unverified"] as const;
+export type MoveCertReason = (typeof MOVE_CERT_REASONS)[number];
+
+export interface MoveDomainCert {
+  state: MoveCertState;
+  reason?: MoveCertReason;
+  /** Times the proxy was asked again for this name after DNS was ready (the Let's Encrypt limit is 5 failed validations an hour). */
+  attempts: number;
+  attemptTimes: string[];
+  nextAttemptAt: string | null;
+  lastCheckedAt: string | null;
+  /** Issuer of the certificate the new server serves for this name, when it was read. */
+  issuer?: string;
+  /** What the public challenge address answered when the certificate was missing (real evidence, not a guess). */
+  probe?: { status: number | null; location?: string | null; via?: string | null };
+}
+
+export const MOVE_TEMP_VERDICTS = ["same", "similar", "differs", "unknown"] as const;
+export type MoveTempVerdict = (typeof MOVE_TEMP_VERDICTS)[number];
+
+/** The page as the new server answers it by address, against the page the old server gave before the move. */
+export interface MoveDomainTemp {
+  address: string;
+  status: number | null;
+  baselineStatus: number | null;
+  verdict: MoveTempVerdict;
+  /** Fixed comparison code (same-content, status, redirect, content, no-baseline, target-unreachable, ...). */
+  code: string;
+  checkedAt: string;
+}
+
+/** Where a name pointed before the move started. */
+export type MoveDnsWhere = "source" | "target" | "mixed" | "other" | "unknown";
+
+export interface MoveDomainBaseline {
+  at: string;
+  dnsAt: MoveDnsWhere;
+  proxied: boolean | null;
+  resolved: string[];
+  status: number | null;
+  hash: string | null;
+  title: string | null;
+  location: string | null;
+  error: string | null;
+  /** Where the page was read from: the old server by address (with the name as host), or unknown. */
+  from?: "source_ip" | "unknown";
+  /** The provider's A/AAAA/CNAME records at the exact name when the move started: the evidence that a record serves this app. Absent when no single delegated zone could be read. */
+  providerRecords?: MoveDnsSnapRecord[];
+}
+
+/** One DNS record write of a move, kept BEFORE the first write so a crash or a rollback knows exactly what was changed. */
+export interface MoveDnsLedgerStep {
+  type: "A" | "AAAA";
+  name: string;
+  recordId: string;
+  old: { content: string; ttl: number; proxied: boolean };
+  /** null = the record is removed. TTL and proxy flag are always the record's own. */
+  new: { content: string; ttl: number; proxied: boolean } | null;
+  /** Stored BEFORE the provider is asked to write this step: a step with an intent and no `written` may or may not have reached the provider, and is reconciled by reading the record. */
+  intent?: boolean;
+  written: boolean;
+  restored?: boolean;
+}
+
+/** One record of an RRset as the provider showed it (the evidence a move needs to act on a record). */
+export interface MoveDnsSnapRecord {
+  type: "A" | "AAAA" | "CNAME";
+  recordId: string;
+  content: string;
+  ttl: number;
+  proxied: boolean;
+}
+
+export interface MoveDnsLedger {
+  credentialId: string;
+  zoneId: string;
+  direction: "forward" | "reverse";
+  steps: MoveDnsLedgerStep[];
+  /** The A/AAAA/CNAME records the provider should show at the exact name once the move has written its steps (unchanged ones included); a rollback acts only while this still holds. */
+  after?: MoveDnsSnapRecord[];
+}
+
+export interface MoveDomainReport {
+  hostname: string;
+  /** The exact plan and what was written; restores only ever touch these records. */
+  ledger?: MoveDnsLedger;
+  baseline?: MoveDomainBaseline;
+  /** The name already pointed at the new server before the move finished. */
+  early?: boolean;
+  dns?: { outcome: MoveDnsOutcome; reason?: MoveDnsReason; records: MoveDnsRecord[]; proxied: boolean | null; /** Addresses seen at the name when it is left for you to review (never copyable). */ observed?: string[]; direction?: "forward" | "reverse"; /** Short provider answer, printable ASCII, no secrets. */ detail?: string };
+  temp?: MoveDomainTemp;
+  cert?: MoveDomainCert;
+}
+
+export interface MoveDomainsReport {
+  v: 1;
+  updatedAt: string;
+  domains: MoveDomainReport[];
+}

@@ -341,4 +341,26 @@ describe("DnsAutomationService.verify", () => {
     (prisma.domain.findFirst as jest.Mock).mockResolvedValueOnce(null);
     await expect(svc.verify("u1", "a1")).rejects.toBeInstanceOf(NotFoundException);
   });
+
+  it("credentialIdsFor lists the team's Cloudflare credentials, oldest first (the move tries each for a name it has no row for)", async () => {
+    const { svc, creds } = make({ credList: [{ id: "dcA", cfAccountId: null }, { id: "dcB", cfAccountId: "acc" }] });
+    await expect(svc.credentialIdsFor("t1")).resolves.toEqual(["dcA", "dcB"]);
+    expect(creds.cloudflareCredentialsForTeam).toHaveBeenCalledWith("t1");
+  });
+
+  it("credentialInTeam: a credential counts only for its own team and only for Cloudflare", async () => {
+    const { svc, creds } = make({});
+    (creds.resolveToken as jest.Mock).mockResolvedValueOnce({ ...CRED, teamId: "t1", provider: "cloudflare" });
+    await expect(svc.credentialInTeam("u1", "dc1", "t1")).resolves.toBe(true);
+    (creds.resolveToken as jest.Mock).mockResolvedValueOnce({ ...CRED, teamId: "other", provider: "cloudflare" });
+    await expect(svc.credentialInTeam("u1", "dc1", "t1")).resolves.toBe(false);
+  });
+
+  it("findZoneFor reports the zone's own status, so a zone that is not active can be refused", async () => {
+    const { svc, cf } = make({});
+    (cf as unknown as { getZoneInfo: jest.Mock }).getZoneInfo = jest.fn().mockResolvedValue({ name: "example.com", status: "pending", nameServers: ["ns1.cf.test"] });
+    await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ zoneId: "z1", status: "pending", nameServers: ["ns1.cf.test"] });
+    (cf as unknown as { getZoneInfo: jest.Mock }).getZoneInfo = jest.fn().mockRejectedValue(new Error("403"));
+    await expect(svc.findZoneFor("u1", "dc1", "app.example.com")).resolves.toMatchObject({ status: "unknown" });
+  });
 });

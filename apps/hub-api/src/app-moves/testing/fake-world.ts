@@ -7,6 +7,8 @@
 import { Prisma } from "@prisma/client";
 import { AppMoveRunnerService } from "../app-move-runner.service";
 import { MOVE_STAGING_ROOT } from "../app-move-scripts";
+import { unwrapHostScript } from "../../common/host-exec";
+import { FakeDnsProvider } from "./fake-dns-provider";
 
 /** The marker nonce the fake world's move build script carries (a real one is fresh per invocation). */
 export const MOVE_BUILD_NONCE = "0123456789abcdef0123456789abcdef";
@@ -140,6 +142,8 @@ export const APP_ID = "ckappabcdefghijklmnopqrstu";
 
 /** Classify an agent command by its content. */
 export function kindOf(script: string): string {
+  // the certificate read and the proxy nudge of the domain work (the real read wraps a helper container: it must not look like a removal)
+  if (script.includes("TUGRA_ACME_NUDGED") || unwrapHostScript(script).includes("TUGRA_CERT2")) return "domain";
   if (script.includes("TUGRA_STAGED_OK")) return "prebuild-staged";
   if (script.includes("TUGRA_PREBUILD")) return "prebuild";
   if (script.startsWith("docker rmi")) return "prebuild-rm";
@@ -214,6 +218,12 @@ export class FakeWorld {
   transfers: Row;
   portAlloc: Row;
   dns: Row;
+  /** the zone behind `dns`; no credential by default, so a custom name is reported for a manual change */
+  provider = new FakeDnsProvider();
+  /** what the public DNS answers per name (A records), and the page each address gives */
+  publicDns: Record<string, string[]> = {};
+  pages: (host: string, ip: string | undefined) => { status: number; body: string } | null = () => ({ status: 200, body: "<title>blog</title>hello" });
+  extraDomains: string[] = [];
   notifications: Row;
   audit: Row;
   lease = { bootId: "boot-1" };
@@ -264,6 +274,11 @@ export class FakeWorld {
     this.appMove = this.tables.appMove.api(this, "appMove");
     const db: Row = {};
     for (const [n, t] of Object.entries(this.tables)) db[n] = t.api(this, n);
+    const appFind = db.application.findUnique;
+    db.application.findUnique = async (a: Row) => {
+      const r = await appFind(a);
+      return r ? { ...r, extraDomains: r.extraDomains ?? this.extraDomains, domainRedirect: r.domainRedirect ?? null, https: r.https ?? true, certPem: r.certPem ?? null, dnsChallenge: r.dnsChallenge ?? false, domains: this.domains.filter((d) => d.applicationId === r.id).map((d) => ({ hostname: d.hostname })) } : r;
+    };
     db.application.findMany = async ({ where, select }: { where?: Row; select?: Row } = {}) =>
       [...this.tables.application.find(where), ...this.otherApps.filter((r) => matches(r, where))].map((r) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, clone(r[k])])) : clone(r)));
     db.$queryRaw = async () => [];
@@ -342,7 +357,8 @@ export class FakeWorld {
       },
     };
     this.portAlloc = { probeUsedPorts: async () => new Set<number>(), allocate: jest.fn(async () => [20001]) };
-    this.dns = { previewRecords: jest.fn().mockResolvedValue({ records: [] }), applyRecords: jest.fn().mockResolvedValue({}) };
+    this.provider.credentials = [];
+    this.dns = this.provider.api();
     this.notifications = { fireForEvent: jest.fn(async (teamId: string, type: string, ctx: Row) => void this.events.push({ teamId, type, ctx })) };
     this.audit = { log: jest.fn(async (e: Row) => void this.audits.push(e)) };
     this.preflights = { computePreflight: jest.fn(async () => this.preflight()) };
@@ -479,6 +495,24 @@ export class FakeWorld {
       this.prisma as never, this.agentWs as never, this.apps as never, this.preflights as never, this.transfers as never,
       this.portAlloc as never, this.dns as never, this.notifications as never, this.audit as never, this.lease as never, this.images as never,
     );
+    this.runner.domainOverrides = {
+      lookup: {
+        resolve4: async (h: string) => (h.startsWith("tugra-nx-") ? [] : this.publicDns[h] ?? []),
+        resolveCname: async () => [],
+        observe: async (h: string, type: "A" | "AAAA") => {
+          const a = type === "A" ? this.publicDns[h] ?? [] : [];
+          const ok = { ok: true, addresses: a };
+          return { public: { "1.1.1.1": ok, "8.8.8.8": ok, "9.9.9.9": ok }, authoritative: { ...ok, ns: [] } };
+        },
+        resolveCaa: async () => [],
+        delegation: this.provider.lookup().delegation,
+      },
+      transport: async (t: { host: string; ip?: string }) => {
+        const p = this.pages(t.host, t.ip);
+        if (!p) throw new Error("ECONNREFUSED");
+        return { status: p.status, contentType: "text/html", location: null, body: Buffer.from(p.body), truncated: false, server: null, cfMitigated: false };
+      },
+    } as never;
     this.runner.timing = { heartbeatMs: 5, deployPollMs: 2, partRetryBackoffMs: 1, partRetryBackoffMaxMs: 4, busyBackoffMs: 1, busyBackoffMaxMs: 2, cancelWaitMs: 50, rollbackDeployWaitMs: 120, agentReconnectWaitMs: 40, agentPollMs: 2, userDeployWaitMs: 60, ...this.timingOverride };
     return this.runner;
   }

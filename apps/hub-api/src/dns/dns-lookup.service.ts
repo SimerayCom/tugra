@@ -1,5 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import { promises as dns } from "node:dns";
+import { isAlwaysBlockedIp, isPublicIp } from "../common/observed-ip";
+
+/** A resolver answer that says what it knows: an empty list is an answer (the name has no such record), `ok: false` is a timeout or a failure (unknown). */
+export type Observed = { ok: true; addresses: string[] } | { ok: false };
+/** Only addresses the public internet can reach are queried: a nameserver name that points at a private, loopback or link-local address is never asked. */
+const publicOnly = (ips: string[]): string[] => ips.filter((ip) => isPublicIp(ip) && !isAlwaysBlockedIp(ip));
 
 /**
  * A thin, injectable wrapper over the system resolver so DnsAutomationService.verify can do a real public-DNS
@@ -21,6 +27,26 @@ export class DnsLookupService {
     return this.safe(() => dns.resolveCname(hostname));
   }
 
+  /** The CAA values (`flags tag "value"`) in force at `hostname`: the nearest name (itself, then its parents) that has any. */
+  async resolveCaa(hostname: string): Promise<string[]> {
+    const labels = hostname.split(".");
+    for (let i = 0; i <= labels.length - 2; i++) {
+      const rows = await this.caaRows(labels.slice(i).join("."));
+      if (rows.length) return rows.map((r) => `${r.critical ?? 0} ${r.issue !== undefined ? "issue" : r.issuewild !== undefined ? "issuewild" : "iodef"} "${r.issue ?? r.issuewild ?? r.iodef ?? ""}"`);
+    }
+    return [];
+  }
+
+  protected async caaRows(name: string): Promise<Array<{ critical?: number; issue?: string; issuewild?: string; iodef?: string }>> {
+    try {
+      return await dns.resolveCaa(name);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOTFOUND" || code === "ENODATA" || code === "NXDOMAIN") return [];
+      throw e;
+    }
+  }
+
   /** A/AAAA answers with their TTL as the (caching) system resolver reports it. NOTE the TTL decays in the cache —
    *  use {@link resolveAuthoritative} when the real configured TTL matters. */
   async resolveWithTtl(hostname: string, type: "A" | "AAAA"): Promise<Array<{ address: string; ttl: number }>> {
@@ -40,11 +66,61 @@ export class DnsLookupService {
     }
     if (ns.length === 0) return { addresses: [], ttl: null, ns: [] };
     const ips: string[] = [];
-    for (const n of ns.slice(0, 4)) ips.push(...(await this.safe(() => dns.resolve4(n))));
+    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => dns.resolve4(n))));
     if (ips.length === 0) return { addresses: [], ttl: null, ns };
     const r = this.makeResolver(ips.slice(0, 4));
     const rows = await this.safeRows(() => (type === "A" ? r.resolve4(hostname, { ttl: true }) : r.resolve6(hostname, { ttl: true })));
     return { addresses: rows.map((x) => x.address), ttl: rows.length ? Math.min(...rows.map((x) => x.ttl)) : null, ns };
+  }
+
+  /**
+   * What each of the three big public resolvers and the zone's own nameservers answer for the name, with unknown kept apart from absent:
+   * a timeout or a failure is `ok: false`, never an empty answer. Nameserver addresses that are not public are not asked.
+   */
+  async observe(hostname: string, type: "A" | "AAAA"): Promise<{ public: Record<string, Observed>; authoritative: Observed & { ns: string[] } }> {
+    const ask = async (r: Pick<dns.Resolver, "resolve4" | "resolve6">): Promise<Observed> => {
+      try {
+        return { ok: true, addresses: await (type === "A" ? r.resolve4(hostname) : r.resolve6(hostname)) };
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        return code === "ENOTFOUND" || code === "ENODATA" || code === "NXDOMAIN" ? { ok: true, addresses: [] } : { ok: false };
+      }
+    };
+    const pub: Record<string, Observed> = {};
+    for (const ip of ["1.1.1.1", "8.8.8.8", "9.9.9.9"]) pub[ip] = await ask(this.makeResolver([ip]));
+    let ns: string[] = [];
+    const labels = hostname.split(".");
+    try {
+      for (let i = 0; i <= labels.length - 2 && ns.length === 0; i++) ns = await this.safe(() => dns.resolveNs(labels.slice(i).join(".")));
+    } catch {
+      return { public: pub, authoritative: { ok: false, ns: [] } };
+    }
+    const ips: string[] = [];
+    for (const n of ns.slice(0, 4)) ips.push(...publicOnly(await this.safe(() => dns.resolve4(n)).catch(() => [])));
+    if (ips.length === 0) return { public: pub, authoritative: { ok: false, ns } };
+    const answers = await Promise.all(ips.slice(0, 4).map((ip) => ask(this.makeResolver([ip]))));
+    const ok = answers.filter((a): a is { ok: true; addresses: string[] } => a.ok);
+    // a nameserver that did not answer is an unknown, never a vote for "no record": the answer is only as good as ALL of them
+    return { public: pub, authoritative: ok.length === 0 || ok.length < answers.length ? { ok: false, ns } : { ok: true, addresses: [...new Set(ok.flatMap((a) => a.addresses))], ns } };
+  }
+
+  /**
+   * Where the name is delegated: the nearest ancestor (the name itself included) that has an NS set in public DNS, and that set. This is the
+   * zone whose records the public internet actually reads for the name. A resolver failure is unknown, never "no delegation".
+   */
+  async delegation(hostname: string): Promise<{ ok: true; apex: string; ns: string[] } | { ok: false }> {
+    const labels = hostname.toLowerCase().split(".");
+    for (let i = 0; i <= labels.length - 2; i++) {
+      const name = labels.slice(i).join(".");
+      try {
+        const ns = await dns.resolveNs(name);
+        if (ns.length > 0) return { ok: true, apex: name, ns: ns.map((n) => n.toLowerCase().replace(/\.$/, "")) };
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "ENOTFOUND" && code !== "ENODATA" && code !== "NXDOMAIN") return { ok: false };
+      }
+    }
+    return { ok: false };
   }
 
   /** What the three big public resolvers answer for the name (A or AAAA). */

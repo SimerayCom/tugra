@@ -542,6 +542,102 @@ describe("ProjectMovePanel: entry point", () => {
     expect(screen.queryByTestId("project-move-dns-wait")).toBeNull();
   });
 
+  it("the DNS list is actionable: per name the records (type, name, old and new value), the proxied flag, one copy button, and the facts proven", async () => {
+    const T = "2026-12-12T10:00:00.000Z";
+    const rec = { type: "A" as const, name: "web.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: true, ttl: 1 };
+    const stale = { type: "AAAA" as const, name: "web.example.com", oldValue: "2001:db8::1", newValue: null, proxied: null, ttl: null };
+    const report = {
+      checks: [],
+      warnings: [],
+      dns: [
+        { hostname: "web.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "manual" as const, reason: "no_provider" as const, records: [rec, stale], early: true },
+        { hostname: "api.example.com", targetIp: "5.6.7.8", repointed: true, outcome: "repointed" as const, records: [{ ...rec, name: "api.example.com" }],
+          temp: { address: "5.6.7.8", status: 502, baselineStatus: 200, verdict: "differs" as const, code: "status", checkedAt: T },
+          cert: { state: "pending" as const, reason: "challenge_blocked" as const, attempts: 2, attemptTimes: [T], nextAttemptAt: T, lastCheckedAt: T, probe: { status: 403 } } },
+      ],
+    };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report })]);
+    show();
+    const steps = await screen.findAllByTestId("project-move-dns-step");
+    expect(steps).toHaveLength(2);
+    const first = within(steps[0]);
+    expect(first.getByText("Change it yourself")).toBeTruthy();
+    expect(first.getByText("No DNS provider is connected for this name.")).toBeTruthy();
+    expect(first.getByText("This name already pointed at the new server before the move finished.")).toBeTruthy();
+    expect(first.getAllByTestId("project-move-dns-record").map((r) => r.textContent)).toEqual(["A web.example.com: 1.2.3.4 to 5.6.7.8proxiedTTL auto", "AAAA web.example.com: remove 2001:db8::1"]);
+    const second = within(steps[1]);
+    expect(second.getByTestId("project-move-dns-temp").textContent).toContain("Status 502 (before the move: 200)");
+    expect(second.getByTestId("project-move-dns-temp").textContent).toContain("Different from before the move");
+    expect(second.getByTestId("project-move-dns-cert").textContent).toContain("blocked");
+    expect(second.getByTestId("project-move-dns-cert").textContent).toContain("The check address answered 403");
+    expect(second.getByTestId("project-move-dns-cert").textContent).toContain("Asked 2 times");
+    // one copy button, for the names that need action only
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    fireEvent.click(within(screen.getByTestId("project-move-dns-copy")).getByRole("button", { name: "Copy the records" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("A web.example.com 1.2.3.4 -> 5.6.7.8\nAAAA web.example.com 2001:db8::1 -> remove"));
+  });
+
+  it("a move that ended badly says which names still point at the new server, with the records to put back", async () => {
+    const rec = { type: "A" as const, name: "web.example.com", oldValue: "5.6.7.8", newValue: "1.2.3.4", proxied: false, ttl: 300 };
+    const report = { checks: [], warnings: [], dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "points_at_target" as const, records: [rec], early: true }] };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", failureCode: "app_move_rolled_back", report })]);
+    show();
+    expect((await screen.findByTestId("project-move-dns-back")).textContent).toContain("These names still point at the new server");
+    expect(screen.getByText("Still points at the new server")).toBeTruthy();
+    expect(screen.getByTestId("project-move-dns-record").textContent).toContain("A web.example.com: 5.6.7.8 to 1.2.3.4");
+    expect(screen.queryByTestId("project-move-dns-now")).toBeNull();
+  });
+
+  it("item 4/8: a name left for review is explained, shows what was seen, and is NOT in the clipboard; action required shows with the DNS list while the move is completed", async () => {
+    const rec = { type: "A" as const, name: "web.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: null, ttl: null };
+    const report = {
+      checks: [{ code: "dns_repointed" as const, itemRef: "a1", name: "api.example.com", ok: false, advisory: true }],
+      warnings: [],
+      actionRequired: true,
+      dns: [
+        { hostname: "web.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "manual" as const, reason: "no_provider" as const, records: [rec] },
+        { hostname: "shop.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "review" as const, reason: "points_elsewhere" as const, records: [], observed: ["9.9.9.9"] },
+        { hostname: "bare.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "review" as const, reason: "alias" as const, records: [] },
+        { hostname: "api.example.com", targetIp: "5.6.7.8", repointed: false, outcome: "failed" as const, reason: "provider_error" as const, records: [] },
+      ],
+    };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report })]);
+    show();
+    expect((await screen.findByTestId("project-move-action-required")).textContent).toContain("Action required: DNS");
+    expect(screen.queryByTestId("project-move-dns-now")).toBeNull();
+    const steps = screen.getAllByTestId("project-move-dns-step");
+    expect(steps).toHaveLength(4);
+    expect(within(steps[1]).getByText("Seen: 9.9.9.9")).toBeTruthy();
+    expect(within(steps[1]).getByText(/points somewhere other than your old server|somewhere other than your old server/)).toBeTruthy();
+    expect(within(steps[2]).getByText(/other half of a www and root pair/)).toBeTruthy();
+    expect(within(steps[1]).queryAllByTestId("project-move-dns-record")).toHaveLength(0);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    fireEvent.click(within(screen.getByTestId("project-move-dns-copy")).getByRole("button", { name: "Copy the records" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("A web.example.com 1.2.3.4 -> 5.6.7.8"));
+  });
+
+  it("item 8: after an undo the names say they point back at the old server", async () => {
+    const rec = { type: "A" as const, name: "web.example.com", oldValue: "5.6.7.8", newValue: "1.2.3.4", proxied: null, ttl: null };
+    const report = { checks: [], warnings: [], dns: [{ hostname: "web.example.com", targetIp: "1.2.3.4", repointed: false, outcome: "manual" as const, direction: "reverse" as const, records: [rec] }] };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", report })]);
+    show();
+    const step = await screen.findByTestId("project-move-dns-step");
+    expect(within(step).getByText("Points the name back at the old server")).toBeTruthy();
+    expect(within(step).getByTestId("project-move-dns-record").textContent).toContain("A web.example.com: 5.6.7.8 to 1.2.3.4");
+  });
+
+  it("a report written before names were followed still reads as before", async () => {
+    const report = { checks: [], dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: true }], warnings: [] };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "COMPLETED", report })]);
+    show();
+    expect(await screen.findByText("web.example.com was pointed at 5.6.7.8")).toBeTruthy();
+    expect(screen.queryByTestId("project-move-dns-copy")).toBeNull();
+  });
+
   it("after a failed move the start form stays closed behind one Try again", async () => {
     vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", failureCode: "prebuild_failed" })]);
     show();

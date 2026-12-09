@@ -22,6 +22,7 @@ import { XFER_POLL_MS, transferFailure, transferFailureText, watchTransferBytes 
 import { isTerminalPhase } from "./project-move-plan";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { parseItems, parsePlan, type StoredPlan } from "./project-move-state";
+import { hostsOfApp, parseReport } from "../app-moves/move-domain-plan";
 import { ProjectMoveVolumeCarryService, VolumeCarryError } from "./project-move-volume-carry.service";
 import { dbContainerName, dbExtraVolumeName } from "../databases/database-script";
 import { hasMarker } from "../app-moves/app-move-scripts";
@@ -842,15 +843,19 @@ export class ProjectMoveRunnerService {
     const plan = parsePlan(row.plan);
     const appRows = await this.prisma.application.findMany({
       where: { id: { in: Object.keys(plan.apps) } },
-      select: { id: true, name: true, serverId: true, status: true, domain: true, extraDomains: true, domains: { select: { hostname: true } } },
+      select: { id: true, name: true, serverId: true, status: true, domain: true, domainKind: true, extraDomains: true, domainRedirect: true, domains: { select: { hostname: true } } },
     });
+    // what each app's own move recorded for its names (DNS, certificate, page by address)
+    const domainReports = new Map(await Promise.all(Object.entries(plan.apps).map(async ([id, st]) => [id, st.moveId ? parseReport((await this.prisma.appMove.findUnique({ where: { id: st.moveId }, select: { domainsReport: true } }))?.domainsReport) : null] as const)));
     const apps: ReportApp[] = appRows.map((a) => ({
       id: a.id,
       name: a.name,
       serverId: a.serverId,
       status: a.status,
       wasRunning: plan.apps[a.id]?.wasRunning ?? false,
-      hostnames: [a.domain, ...a.extraDomains, ...a.domains.map((d) => d.hostname)].filter((h): h is string => !!h),
+      hostnames: hostsOfApp(a), // the one inventory the app's own move uses too (redirect pair partners included)
+      domains: domainReports.get(a.id) ?? null,
+      magicHost: a.domainKind === "magic" ? a.domain : null,
     }));
     const dbs: ReportDb[] = [];
     for (const [sourceId, st] of Object.entries(plan.dbs)) {

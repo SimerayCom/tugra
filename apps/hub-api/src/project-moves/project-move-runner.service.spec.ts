@@ -441,6 +441,36 @@ describe("ProjectMoveRunnerService: the good path", () => {
     expect(backups.restoreTo.mock.calls[0]).toEqual(["u1", "d1", "b1", "d1copy", { carry: true, mapOrphanDefiners: false }]);
   });
 
+  it("the report carries what each app's own move proved for its names, and a failed repoint the owner asked for completes the move as ACTION REQUIRED, not FAILED", async () => {
+    const proof = { v: 1, updatedAt: "2026-12-12T10:00:00.000Z", domains: [{ hostname: "web.example.com", dns: { outcome: "repointed", records: [{ type: "A", name: "web.example.com", oldValue: "1.2.3.4", newValue: "5.6.7.8", proxied: true, ttl: 1 }], proxied: true }, cert: { state: "pending", attempts: 0, attemptTimes: [], nextAttemptAt: null, lastCheckedAt: null } }] };
+    const ok = make({ plan: { repointDns: true } });
+    ok.appMoves.start.mockImplementation(async (_u: string, appId: string) => {
+      const id = `mv-${appId}`;
+      ok.w.appMoves.set(id, { id, phase: "COMPLETED", plan: {}, domainsReport: appId === "a1" ? proof : null });
+      ok.w.apps.get(appId)!.serverId = "s2";
+      return { moveId: id, phase: "QUEUED" };
+    });
+    await ok.svc.run("pm1");
+    expect(ok.w.move.phase).toBe("COMPLETED");
+    expect(planOf(ok.w).report?.dns[0]).toMatchObject({ hostname: "web.example.com", repointed: true, outcome: "repointed", records: [{ proxied: true }], cert: { state: "pending" } });
+
+    const bad = make({ plan: { repointDns: true } });
+    const failed = { ...proof, domains: [{ hostname: "web.example.com", dns: { outcome: "failed", reason: "provider_error", records: [], proxied: null } }] };
+    bad.appMoves.start.mockImplementation(async (_u: string, appId: string) => {
+      const id = `mv-${appId}`;
+      bad.w.appMoves.set(id, { id, phase: "COMPLETED", plan: {}, domainsReport: appId === "a1" ? failed : null });
+      bad.w.apps.get(appId)!.serverId = "s2";
+      return { moveId: id, phase: "QUEUED" };
+    });
+    bad.w.move.repointDns = true;
+    await bad.svc.run("pm1");
+    // item 8: the data and the apps are on the new server: the move COMPLETES with explicit open work, it is not FAILED (that would hide the DNS list)
+    expect(bad.w.move.phase).toBe("COMPLETED");
+    expect(planOf(bad.w).report?.actionRequired).toBe(true);
+    expect(planOf(bad.w).report?.checks.filter((c) => !c.ok)).toEqual([{ code: "dns_repointed", itemRef: "a1", name: "web.example.com", ok: false, advisory: true }]);
+    expect(planOf(bad.w).report?.dns[0]).toMatchObject({ outcome: "failed", repointed: false });
+  });
+
   it("the app move is asked with the project's own options: target, acknowledgements, DNS flag, retention and the app's exact name", async () => {
     const { svc, appMoves } = make({ plan: { acks: { hostMounts: true } as never, repointDns: true } });
     await svc.run("pm1");

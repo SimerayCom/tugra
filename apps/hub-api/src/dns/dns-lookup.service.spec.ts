@@ -1,4 +1,4 @@
-jest.mock("node:dns", () => ({ promises: { resolve4: jest.fn(), resolve6: jest.fn(), resolveCname: jest.fn(), resolveNs: jest.fn(), Resolver: jest.fn() } }));
+jest.mock("node:dns", () => ({ promises: { resolve4: jest.fn(), resolve6: jest.fn(), resolveCname: jest.fn(), resolveNs: jest.fn(), resolveCaa: jest.fn(), Resolver: jest.fn() } }));
 import { promises as dns } from "node:dns";
 import { DnsLookupService } from "./dns-lookup.service";
 
@@ -80,5 +80,79 @@ describe("DnsLookupService cutover lookups", () => {
   it("resolvePublic asks 1.1.1.1, 8.8.8.8 and 9.9.9.9; a resolver that fails counts as 'not seen yet'", async () => {
     fakeResolvers({ "1.1.1.1": ["203.0.113.7"], "8.8.8.8": errno("ETIMEOUT"), "9.9.9.9": ["198.51.100.1"] });
     await expect(svc.resolvePublic("a.com", "A")).resolves.toEqual({ "1.1.1.1": ["203.0.113.7"], "8.8.8.8": [], "9.9.9.9": ["198.51.100.1"] });
+  });
+
+  it("resolveCaa reads the nearest name that has any CAA record, in the form the CAA check understands", async () => {
+    (mockDns.resolveCaa as jest.Mock).mockRejectedValueOnce(errno("ENODATA")).mockResolvedValueOnce([{ critical: 0, issue: "letsencrypt.org" }]);
+    await expect(svc.resolveCaa("app.example.com")).resolves.toEqual(['0 issue "letsencrypt.org"']);
+    expect(mockDns.resolveCaa).toHaveBeenNthCalledWith(1, "app.example.com");
+    expect(mockDns.resolveCaa).toHaveBeenNthCalledWith(2, "example.com");
+    (mockDns.resolveCaa as jest.Mock).mockRejectedValue(errno("ENOTFOUND"));
+    await expect(svc.resolveCaa("a.example.com")).resolves.toEqual([]);
+    (mockDns.resolveCaa as jest.Mock).mockRejectedValue(errno("SERVFAIL"));
+    await expect(svc.resolveCaa("a.example.com")).rejects.toThrow();
+  });
+
+  it("item 6/7: observe keeps unknown apart from absent, asks both public resolvers and the zone's nameservers, and never asks a non-public nameserver", async () => {
+    (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.cf.net", "ns2.evil.net"]);
+    (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["173.245.58.1"] : name === "ns2.evil.net" ? ["10.0.0.9"] : []));
+    const asked: string[] = [];
+    (mockDns.Resolver as unknown as jest.Mock).mockImplementation(() => {
+      const inst = { servers: [] as string[], setServers(s: string[]) { this.servers = s; asked.push(s[0]); }, resolve4: jest.fn(), resolve6: jest.fn() };
+      const answer = async () => {
+        const who = inst.servers[0];
+        if (who === "8.8.8.8") throw errno("ETIMEOUT"); // a timeout is not an empty answer
+        if (who === "9.9.9.9") throw errno("ENODATA"); // no such record: an empty answer
+        return ["203.0.113.7"];
+      };
+      inst.resolve4.mockImplementation(answer);
+      inst.resolve6.mockImplementation(async () => []);
+      return inst;
+    });
+    const r = await svc.observe("a.example.com", "A");
+    expect(r.public).toEqual({ "1.1.1.1": { ok: true, addresses: ["203.0.113.7"] }, "8.8.8.8": { ok: false }, "9.9.9.9": { ok: true, addresses: [] } });
+    expect(r.authoritative).toEqual({ ok: true, addresses: ["203.0.113.7"], ns: ["ns1.cf.net", "ns2.evil.net"] });
+    expect(asked).toContain("173.245.58.1");
+    expect(asked).not.toContain("10.0.0.9");
+  });
+
+  it("observe: no usable nameserver or every nameserver failing is an authoritative answer of unknown", async () => {
+    (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.cf.net"]);
+    (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["10.1.1.1"] : []));
+    fakeResolvers({ "1.1.1.1": [], "8.8.8.8": [], "9.9.9.9": [] });
+    expect((await svc.observe("a.example.com", "A")).authoritative).toMatchObject({ ok: false });
+  });
+
+  it("resolveAuthoritative also refuses non-public nameserver addresses", async () => {
+    (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.cf.net"]);
+    (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["127.0.0.1", "169.254.169.254"] : []));
+    await expect(svc.resolveAuthoritative("a.example.com", "A")).resolves.toEqual({ addresses: [], ttl: null, ns: ["ns1.cf.net"] });
+  });
+
+  it("r2: an authoritative answer that failed is not dropped from the aggregation: one silent nameserver makes the whole answer unknown", async () => {
+    (mockDns.resolveNs as jest.Mock).mockResolvedValue(["ns1.cf.net", "ns2.cf.net"]);
+    (mockDns.resolve4 as jest.Mock).mockImplementation(async (name: string) => (name === "ns1.cf.net" ? ["173.245.58.1"] : name === "ns2.cf.net" ? ["173.245.59.2"] : []));
+    (mockDns.Resolver as unknown as jest.Mock).mockImplementation(() => {
+      const inst = { servers: [] as string[], setServers(s: string[]) { this.servers = s; }, resolve4: jest.fn(), resolve6: jest.fn() };
+      inst.resolve4.mockImplementation(async () => {
+        if (inst.servers[0] === "173.245.59.2") throw errno("ETIMEOUT");
+        return ["203.0.113.7"];
+      });
+      inst.resolve6.mockImplementation(async () => []);
+      return inst;
+    });
+    expect((await svc.observe("a.example.com", "A")).authoritative).toMatchObject({ ok: false });
+  });
+
+  it("r2: delegation is the nearest ancestor with an NS set in public DNS, unknown (not 'none') when a resolver fails", async () => {
+    (mockDns.resolveNs as jest.Mock).mockImplementation(async (name: string) => {
+      if (name === "example.com") return ["NS1.cf.net.", "ns2.cf.net"];
+      throw errno("ENODATA");
+    });
+    await expect(svc.delegation("deep.app.example.com")).resolves.toEqual({ ok: true, apex: "example.com", ns: ["ns1.cf.net", "ns2.cf.net"] });
+    (mockDns.resolveNs as jest.Mock).mockRejectedValue(errno("ETIMEOUT"));
+    await expect(svc.delegation("a.example.com")).resolves.toEqual({ ok: false });
+    (mockDns.resolveNs as jest.Mock).mockRejectedValue(errno("ENODATA"));
+    await expect(svc.delegation("a.example.com")).resolves.toEqual({ ok: false });
   });
 });

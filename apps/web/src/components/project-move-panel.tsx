@@ -16,6 +16,7 @@ import { useConfirm } from "./confirm";
 import { ProjectMoveDbReport } from "./project-move-db-report";
 import { ProjectMoveDbPorts } from "./project-move-db-ports";
 import { MoveRollbackReport } from "./move-rollback-report";
+import { ProjectMoveDns } from "./project-move-dns";
 
 const PHASE_TONE = { QUEUED: "muted", PRECHECK: "lapis", MOVING: "lapis", VERIFYING: "lapis", CUTOVER: "lapis", COMPLETED: "ok", ROLLING_BACK: "warn", ROLLED_BACK: "muted", FAILED: "danger" } as const;
 const li: React.CSSProperties = { borderTop: "1px solid var(--c-bd)", padding: "8px 0", display: "flex", gap: "4px 10px", flexWrap: "wrap", alignItems: "center", minWidth: 0, fontSize: 13 };
@@ -129,26 +130,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
             ))}
           </ul>
           <ProjectMoveDbReport report={move.report} />
-          {move.report.dns.length > 0 && (
-            <>
-              {/* DNS changes only once the move is verified on the target; before that the old server still answers */}
-              {move.phase === "COMPLETED" && move.report.dns.some((d) => !d.repointed) ? (
-                <div role="status" data-testid="project-move-dns-now" style={{ margin: "14px 0 4px", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--c-am)", background: "var(--c-el)" }}>
-                  <strong style={{ fontSize: 13.5 }}>{t("projectMove.report.dnsNowTitle")}</strong>
-                  <div style={{ fontSize: 12.5, color: "var(--c-tx2)", marginTop: 2 }}>{t("projectMove.report.dnsNowText")}</div>
-                </div>
-              ) : (
-                <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.report.dnsTitle")}</h4>
-              )}
-              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-                {move.report.dns.map((d) => (
-                  <li key={d.hostname} style={li} className="mono">
-                    {d.targetIp ? t(d.repointed ? "projectMove.report.dnsDone" : "projectMove.report.dnsPending", { host: d.hostname, ip: d.targetIp }) : t("projectMove.report.dnsNoIp", { host: d.hostname })}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+          {move.report.dns.length > 0 && <ProjectMoveDns steps={move.report.dns} phase={move.phase} actionRequired={move.report.actionRequired} />}
           {warnings.length > 0 && (
             <ul style={{ listStyle: "none", margin: "10px 0 0", padding: 0 }}>
               {warnings.map((w) => {
