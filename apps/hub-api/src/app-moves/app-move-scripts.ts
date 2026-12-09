@@ -758,15 +758,27 @@ export function parseMoveVolResults(output: string, expected: string[], endMarke
  * (source, sweeper / purge-source) Remove the archived original volumes. Docker refuses an in-use volume — the last
  * safety net — and the sweeper's own guards run before this is ever sent. Same output markers as cleanup.
  */
-export function buildMoveArchivePurgeScript(dockerNames: string[], opts: { keptContainerOf?: string } = {}): string {
+export function buildMoveArchivePurgeScript(dockerNames: string[], opts: { keptContainerOf?: string; composeProject?: string } = {}): string {
   const lines = ["set +e"];
   if (opts.keptContainerOf !== undefined) {
-    // a container a move kept on the source (the new server did not answer for the app): every container of the app, and its uploaded certificate
+    // a container a move kept on the source (the new server did not answer for the app): every container of the app - by its name, and by the labels
+    // Compose stamped on a stack's services (a service with its own container_name has no tugra_<id> name) - and its uploaded certificate. A Docker
+    // lookup that FAILS is never read as "nothing there": it says lookup_failed, and the purge is tried again.
     const id = opts.keptContainerOf;
     if (!APP_ID_RE.test(id)) throw new Error(`invalid app id: ${JSON.stringify(id)}`);
+    const project = opts.composeProject ?? `tugra_${id}`;
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(project)) throw new Error(`invalid compose project: ${JSON.stringify(project)}`);
     lines.push(
-      `ids=$(docker ps -aq --filter 'name=^/tugra_${id}'); [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1`,
-      `if [ -z "$(docker ps -aq --filter 'name=^/tugra_${id}')" ]; then echo "TUGRA_VX_CONTAINER removed"; else echo "TUGRA_VX_CONTAINER kept"; fi`,
+      "look() {",
+      `  A=$(docker ps -aq --filter 'name=^/tugra_${id}') || return 1`,
+      `  B=$(docker ps -aq --filter 'label=com.docker.compose.project=${project}') || return 1`,
+      `  IDS=$(printf '%s %s' "$A" "$B" | tr -s ' ' '\\n' | sort -u | tr '\\n' ' ')`,
+      "  return 0",
+      "}",
+      'if ! look; then echo "TUGRA_VX_CONTAINER lookup_failed"; else',
+      '  [ -z "$(echo $IDS)" ] || docker rm -f $IDS >/dev/null 2>&1',
+      '  if ! look; then echo "TUGRA_VX_CONTAINER lookup_failed"; elif [ -z "$(echo $IDS)" ]; then echo "TUGRA_VX_CONTAINER removed"; else echo "TUGRA_VX_CONTAINER kept"; fi',
+      "fi",
       ...buildCustomCertRemoveScript(id).split("\n").slice(1), // its uploaded certificate files (the first line is `set -e`)
     );
   }

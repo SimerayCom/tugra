@@ -173,12 +173,19 @@ describe("a source container kept because the new server did not answer (evening
   const kept = (over: Record<string, unknown> = {}) => move({ appId: APP, volumes: [], plan: { sourceContainerKept: true }, ...over });
   const gone = "TUGRA_VX_CONTAINER removed\nTUGRA_VX_CLEANUP_DONE\n";
 
+  it("a Docker lookup that failed on the source is never a purge: the script's own lookup_failed answer keeps the move for another try", async () => {
+    const t = make({ moves: [kept()], out: { exitCode: 0, output: "TUGRA_VX_CONTAINER lookup_failed\nTUGRA_VX_CLEANUP_DONE\n" } });
+    expect(await purgeMoveSource(t as never, kept() as never, { stampWhenLive: false })).toBe("partial");
+    expect(t.updates.some((u) => u.data.sourcePurgedAt)).toBe(false);
+  });
+
   it("an app with no volumes is still purged: the stopped container (and its uploaded certificate) go, only once the app lives elsewhere", async () => {
     const t = make({ moves: [kept()], out: { exitCode: 0, output: gone } });
     expect(await purgeMoveSource(t as never, kept() as never, { stampWhenLive: false })).toBe("purged");
     expect(t.sent).toHaveLength(1);
     expect(t.sent[0].server).toBe("s1");
     expect(t.sent[0].script).toContain(`name=^/tugra_${APP}`);
+    expect(t.sent[0].script).toContain(`label=com.docker.compose.project=tugra_${APP}`); // compose services with their own container_name are found by label
     expect(t.sent[0].script).toContain("docker rm -f");
     expect(t.sent[0].script).toContain(`tls-${APP}.yml`);
     expect(t.updates.some((u) => u.data.sourcePurgedAt)).toBe(true);

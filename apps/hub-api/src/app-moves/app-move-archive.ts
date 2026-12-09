@@ -9,6 +9,7 @@ import { parseRemaining } from "@tugra/shared";
 import { APP_MOVE_TERMINAL } from "../common/app-move-guard";
 import { MOVE_TIMEOUTS, buildMoveArchivePurgeScript, buildMoveCleanupScript, buildMoveSnapshotReleaseScript, isValidDockerName, parseMoveVolResults } from "./app-move-scripts";
 import { asArray, type StoredVolume } from "./move-types";
+import { composeProject } from "../deploy/compose-script";
 
 /** What the purge needs from the world. PrismaService / AgentWsServer satisfy it structurally. */
 export interface ArchiveDeps {
@@ -17,7 +18,7 @@ export interface ArchiveDeps {
       update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<unknown>;
       findFirst(args: Record<string, unknown>): Promise<{ id: string } | null>;
     };
-    application: { findUnique(args: { where: { id: string }; select: { serverId: true } }): Promise<{ serverId: string } | null> };
+    application: { findUnique(args: { where: { id: string }; select: { serverId: true; composeAdopt?: true } }): Promise<{ serverId: string; composeAdopt?: unknown } | null> };
   };
   agentWs: {
     isOnline(serverId: string): boolean;
@@ -71,7 +72,7 @@ export async function purgeMoveSource(deps: ArchiveDeps, move: AppMove, opts: { 
     await stamp();
     return "nothing";
   }
-  const app = await deps.prisma.application.findUnique({ where: { id: move.appId }, select: { serverId: true } });
+  const app = await deps.prisma.application.findUnique({ where: { id: move.appId }, select: { serverId: true, composeAdopt: true } });
   const busy = await deps.prisma.appMove.findFirst({
     where: {
       appId: move.appId,
@@ -90,7 +91,7 @@ export async function purgeMoveSource(deps: ArchiveDeps, move: AppMove, opts: { 
   }
   if (!deps.agentWs.isOnline(move.sourceServerId)) return "offline";
   try {
-    const r = await deps.agentWs.sendCommand(move.sourceServerId, buildMoveArchivePurgeScript(names, keptContainer ? { keptContainerOf: move.appId } : {}), "backup", 5 * 60_000);
+    const r = await deps.agentWs.sendCommand(move.sourceServerId, buildMoveArchivePurgeScript(names, keptContainer ? { keptContainerOf: move.appId, composeProject: composeProject({ id: move.appId, composeAdopt: app?.composeAdopt }) } : {}), "backup", 5 * 60_000);
     if (r.exitCode !== 0) return "failed";
     const parsed = parseMoveVolResults(r.output, names);
     if (!parsed.complete || parsed.leftover.length || (keptContainer && !/^TUGRA_VX_CONTAINER removed$/m.test(r.output ?? ""))) return "partial";
