@@ -312,7 +312,7 @@ export class BackupRunnerService {
       if (destError) throw new Error(destError);
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, deadlineSec !== undefined ? { deadlineSec } : {}),
+        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, dispatchBudget(limit.deadlineAt) !== undefined ? { deadlineSec: dispatchBudget(limit.deadlineAt) } : {}),
         "backup",
         commandTimeoutMs(BACKUP_TIMEOUT_MS, deadlineSec),
         undefined,
@@ -462,6 +462,14 @@ export function restoreNote(output: string): string | null {
 
 /** The hub's own grace past a run's deadline: the script stops itself at the deadline and needs a moment to say so and end. */
 const DEADLINE_GRACE_SEC = 60;
+/** The script's own clock starts on the host, after the dispatch: it is handed this much less, so it ends BEFORE the caller's deadline, not after. */
+export const DEADLINE_MARGIN_SEC = 5;
+
+/** The budget a script is handed at the moment it is dispatched: the time left now, less the margin, at least one second; undefined without a deadline. */
+export function dispatchBudget(deadlineAt: number | undefined, now = Date.now()): number | undefined {
+  if (deadlineAt === undefined || !Number.isFinite(deadlineAt)) return undefined;
+  return Math.max(1, Math.floor((deadlineAt - now) / 1000) - DEADLINE_MARGIN_SEC);
+}
 
 /**
  * Whole seconds left until an absolute deadline (epoch ms); undefined without one. A deadline already reached throws {@link DeadlinePassedError}:

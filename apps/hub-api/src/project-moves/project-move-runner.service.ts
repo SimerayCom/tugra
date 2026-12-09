@@ -1241,12 +1241,15 @@ export class ProjectMoveRunnerService {
    * cannot run, a fence that cannot be raised): false, and the copy goes back (PostgreSQL) or both are kept (see reverseSyncOther).
    */
   private async copyHoldsNothingNew(row: ProjectMove, plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string], running: (id: string) => Promise<void>): Promise<boolean> {
+    // (MySQL / MariaDB, Redis / KeyDB only: see below)
     const post = (st.post ??= {});
     if (post.reversed || !st.targetWritable || !st.targetDbId) return false;
     const save = () => this.savePlan(row, plan);
     const src = await this.prisma.database.findUnique({ where: { id: sourceId }, select: { engine: true } });
     if (!src) return false;
-    if (src.engine === "POSTGRES") return this.dbx ? this.dbx.copyMatchesSource(this.ctxFor(row, sourceId, st), st, save, running).catch(() => false) : false;
+    // PostgreSQL: its comparison does not see large objects, so a match proves nothing about them; its copy goes back under the fence instead
+    // (DbMoveService.reverseSync carries everything). MongoDB: the comparison does not cover users and roles. Neither is ever discarded on a match.
+    if (src.engine === "POSTGRES" || src.engine === "MONGO") return false;
     const f = this.otherFence;
     const c = this.otherConsistency;
     if (!f || !c) return false;
@@ -1263,8 +1266,11 @@ export class ProjectMoveRunnerService {
       st.copyFence = (await f.raise(copyId, prepared)) ?? prepared;
       await save();
       stopKeeper = f.keep(copyId, st.copyFence, save);
-      const r = await c.check(sourceId, copyId, { mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true });
-      if (!r || !r.ok || r.unavailable || r.summary.estimatedObjects > 0 || st.copyFence.broken) return false;
+      // both directions: the check reads its first side's objects and accounts and looks for them on the second, so only the two together see
+      // something that exists on the copy alone (a table, a key, an ACL user)
+      const exact = (r: Awaited<ReturnType<typeof c.check>>): boolean => !!r && r.ok && !r.unavailable && r.summary.estimatedObjects === 0;
+      const opts = { mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true };
+      if (!exact(await c.check(sourceId, copyId, opts)) || !exact(await c.check(copyId, sourceId, opts)) || st.copyFence.broken) return false;
       if (!(await f.verify(copyId, st.copyFence).catch(() => false))) return false; // the fence held through the comparison
       await this.databases.remove(row.actorId, copyId, { keepVolume: false });
     } catch (e) {

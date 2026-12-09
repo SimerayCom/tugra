@@ -28,7 +28,7 @@ import { BOUND_FN, boundedRun } from "./bounded-run";
 import { CONTROL_CALL_SEC, CONTROL_KILL_GRACE_SEC, CONTROL_TIMEOUT_LINE } from "./control-timeout";
 import { backupSizeLines, clusterDir, mysqlCompareLines, pgClusterBackupLines, pgClusterCompareLines, pgClusterRestoreLines, pgClusterRestorePreflightLines, pgRestoreProbeCommand, pgRestoreCancelCommand, clusterManifestName } from "./pg-cluster";
 import { companionDecode, companionObject } from "./companion-object";
-import { MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
+import { MYSQL_ROOT_CLIENT, MYSQL_USERS_OBJECT, mysqlBackupAfterLines, mysqlCarryRestoreLines } from "./mysql-move";
 import { randomBytes } from "node:crypto";
 import { mongoReadyLoop, mongoStagedRestoreLines } from "./mongo-move";
 import { REDIS_ACL_OBJECT, redisAclBackupAfterLines, redisAclRestoreLines } from "./redis-move";
@@ -296,6 +296,11 @@ export interface StallWatchOpts {
    * caller's own outage budget (a project move that froze its writers passes the longest it may stay frozen); it is read at the call that builds the script.
    */
   deadlineSec?: number;
+  /**
+   * Outside a restore (see `restore.cancel`): a shell command run first when the watcher stops the run, for work that killing the script's own
+   * processes does not stop (a `docker exec` client is killed on the host while what it started keeps running in the container).
+   */
+  cancel?: string;
 }
 
 /** The line that marks the start (`start`) or the end (`end`) of one object's transfer in the byte-count file (the watcher's phase boundaries). */
@@ -333,7 +338,7 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
       ? [
           `    __cancel() { ${rs.cancel ?? "true"}; pkill -TERM -f -- "TUGRA_RUN=$__run( |$)" 2>/dev/null; sleep 1; pkill -KILL -f -- "TUGRA_RUN=$__run( |$)" 2>/dev/null; return 0; }`,
         ]
-      : [`    __cancel() { return 0; }`]),
+      : [`    __cancel() { ${opts.cancel ? `${opts.cancel}; ` : ""}return 0; }`]),
     `    __stop() { echo "TUGRA_STALLED: $1" >&2; __cancel; kill -USR2 $$ 2>/dev/null; __kids TERM; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; __kids KILL; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; kill -KILL $$ 2>/dev/null; exit 0; }`,
     // a counting stage (`dd`) is running somewhere below the script
     `    __dd() { pgrep -P "$1" -x dd >/dev/null 2>&1 && return 0; for __c in $(pgrep -P "$1" 2>/dev/null); do __dd "$__c" && return 0; done; return 1; }`,
@@ -563,7 +568,8 @@ export function buildRestoreScript(
     const carryHead = [
       CONTROL_TIMEOUT_LINE,
       xferFileLine(storageDbId, filename),
-      ...stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, { firstByteSec: XFER_FIRST_BYTE_SEC, deadlineSec: opts.deadlineSec }),
+      // what runs inside the database container is stopped there too when the watcher gives up (the import's server sessions, the staged restore)
+      ...stallWatchLines(watch, XFER_STALL_SEC, XFER_POLL_SEC, { firstByteSec: XFER_FIRST_BYTE_SEC, deadlineSec: opts.deadlineSec, cancel: carryCancelCommand(db) }),
       xferMark(watch, "start"),
     ];
     const key = gpgKeyExport(dest);
@@ -1011,4 +1017,23 @@ export function buildBackupSizeScript(nsId: string, filename: string, dest: Dest
     ...(dest.type === "S3" && dest.s3 ? [MC_INSTALL] : []),
     ...backupSizeLines(nsId, filename, dest, { cluster: opts.cluster, nonce: opts.nonce, localRoot: opts.localRoot }),
   ].join("\n");
+}
+
+/**
+ * (agent) Stop what a move's carry restore started INSIDE the database container: MySQL / MariaDB: every other root session that is running a
+ * statement is killed server-side (the import runs as root); MongoDB: the staged mongorestore is killed by its process name (the switch that
+ * follows it is journaled and finishes or rolls back on its own). Best effort, bounded (the script's own `__t30` where `timeout` exists), never
+ * fails the caller.
+ */
+export function carryCancelCommand(db: DbSpec): string {
+  const ctr = dbContainerName(db);
+  if (db.engine === "MYSQL" || db.engine === "MARIADB") {
+    const body = `${MYSQL_ROOT_CLIENT}for i in $(q -N -B -e "SELECT id FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root' AND command = 'Query'" 2>/dev/null); do q -e "KILL $i" >/dev/null 2>&1; done; true`;
+    return `\${__t30:-} docker exec ${ctr} sh -c ${shq(body)} >/dev/null 2>&1 || true`;
+  }
+  if (db.engine === "MONGO") {
+    const body = `for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = mongorestore ] && kill -TERM "\${p#/proc/}" 2>/dev/null; done; true`;
+    return `\${__t30:-} docker exec ${ctr} sh -c ${shq(body)} >/dev/null 2>&1 || true`;
+  }
+  return "true";
 }

@@ -41,7 +41,7 @@ const isMaria = (e: DbEngine): boolean => e === "MARIADB";
  * In-container prelude: the client, and `q`, which runs it as root with the password of the container's own environment (the image
  * reads MYSQL_ROOT_PASSWORD / MARIADB_ROOT_PASSWORD; so does the readiness check of the verify drill).
  */
-const ROOT_CLIENT = `C=$(command -v mariadb || command -v mysql); P="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; q() { MYSQL_PWD="$P" "$C" -uroot --protocol=TCP -h127.0.0.1 "$@"; }; `;
+export const MYSQL_ROOT_CLIENT = `C=$(command -v mariadb || command -v mysql); P="\${MARIADB_ROOT_PASSWORD:-\${MYSQL_ROOT_PASSWORD:-}}"; q() { MYSQL_PWD="$P" "$C" -uroot --protocol=TCP -h127.0.0.1 "$@"; }; `;
 
 /** `'user'@'host'` of every account, quoted by the server itself (QUOTE), one per line. */
 const ACCOUNTS_SQL = (engine: DbEngine): string =>
@@ -70,7 +70,7 @@ export function mysqlUsersBody(engine: DbEngine): string {
     `echo "-- TUGRA-USERS v1"; ${creations}; echo ${shq(GRANTS_MARK)}; ` +
     (isMaria(engine) ? `${grantFor("$r")}; ` : "") +
     `${grantFor("$a")}; }`;
-  return `${ROOT_CLIENT}${gen}; o=$(gen 2>/dev/null); rc=$?; if [ "$rc" = 0 ]; then printf '%s\\n' "$o"; else echo ${shq(MYSQL_USERS_UNAVAILABLE)}; fi`;
+  return `${MYSQL_ROOT_CLIENT}${gen}; o=$(gen 2>/dev/null); rc=$?; if [ "$rc" = 0 ]; then printf '%s\\n' "$o"; else echo ${shq(MYSQL_USERS_UNAVAILABLE)}; fi`;
 }
 
 /** The command (run on the source host) that prints the accounts SQL of one database's container. */
@@ -158,7 +158,7 @@ const KNOWN_SQL =
 export function mysqlCarryRestoreLines(db: DbSpec, o: { decoded: string; users: CompanionObject; usersDecode: string; readiness: string | null; orphan?: string | null }): string[] {
   const name = dbContainerName(db);
   const apply = (sql: string, what: string) =>
-    `__e=$({ printf '%s\\n' ${sql} | docker exec -i ${name} sh -c ${shq(`${ROOT_CLIENT}q --default-character-set=utf8mb4`)} >/dev/null; } 2>&1) || { echo "TUGRA_MYSQL_${what}_FAILED: $(printf '%s\\n' "$__e" | grep -Eo '^ERROR [0-9]+' | head -n 1)" >&2; exit 1; }`;
+    `__e=$({ printf '%s\\n' ${sql} | docker exec -i ${name} sh -c ${shq(`${MYSQL_ROOT_CLIENT}q --default-character-set=utf8mb4`)} >/dev/null; } 2>&1) || { echo "TUGRA_MYSQL_${what}_FAILED: $(printf '%s\\n' "$__e" | grep -Eo '^ERROR [0-9]+' | head -n 1)" >&2; exit 1; }`;
   const orphan = o.orphan ? `TUGRA_ORPHAN_DEFINER=${shq(o.orphan)} ` : "";
   return [
     ...(o.readiness ? [o.readiness] : []),
@@ -171,8 +171,8 @@ export function mysqlCarryRestoreLines(db: DbSpec, o: { decoded: string; users: 
     // accounts the copy already has (the application's own login, an image's) take the source's authentication string too: CREATE ... IF NOT EXISTS then ALTER
     apply('"$__cu"', "USERS"),
     // what the target knows now: a definer that is not in it is a definer nobody has
-    `__known=$(docker exec ${name} sh -c ${shq(`${ROOT_CLIENT}q -N -B -e "${KNOWN_SQL}"`)})`,
-    `${o.decoded} | TUGRA_KNOWN="$__known" ${orphan}awk ${shq(MYSQL_DEFINER_AWK)} | docker exec -i ${name} sh -c ${shq(`${ROOT_CLIENT}q --default-character-set=utf8mb4 "$1"`)} sh ${shq(db.credentials.database)}`,
+    `__known=$(docker exec ${name} sh -c ${shq(`${MYSQL_ROOT_CLIENT}q -N -B -e "${KNOWN_SQL}"`)})`,
+    `${o.decoded} | TUGRA_KNOWN="$__known" ${orphan}awk ${shq(MYSQL_DEFINER_AWK)} | docker exec -i ${name} sh -c ${shq(`${MYSQL_ROOT_CLIENT}q --default-character-set=utf8mb4 "$1"`)} sh ${shq(db.credentials.database)}`,
     apply('"$__gr"', "GRANTS"),
   ];
 }

@@ -1,5 +1,5 @@
 import { BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
-import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft } from "./backup-runner.service";
+import { BackupRunnerService, BACKUP_TIMEOUT_MS, RESTORE_TIMEOUT_MS, DeadlinePassedError, commandTimeoutMs, secondsLeft, dispatchBudget, DEADLINE_MARGIN_SEC } from "./backup-runner.service";
 import { resolveImage } from "../databases/database-script";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -650,6 +650,12 @@ describe("BackupRunnerService.runBackup — a caller's deadline (a project move'
     await svc.runBackup("db1", "u1");
     expect(sendCommand.mock.calls[0][1]).not.toContain("within its deadline");
     expect(sendCommand.mock.calls[0][3]).toBe(BACKUP_TIMEOUT_MS);
+  });
+
+  it("dispatchBudget: what the script is handed at dispatch ends BEFORE the caller's deadline (its clock starts later, on the host)", () => {
+    expect(dispatchBudget(undefined)).toBeUndefined();
+    expect(dispatchBudget(100_000, 0)).toBe(100 - DEADLINE_MARGIN_SEC);
+    expect(dispatchBudget(2_000, 0)).toBe(1); // never zero: a script handed 0 would not stop at all
   });
 
   it("secondsLeft and commandTimeoutMs", () => {

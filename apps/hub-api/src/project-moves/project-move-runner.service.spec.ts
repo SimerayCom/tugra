@@ -13,11 +13,6 @@ const CANARY = "pw-canary-7c1e";
 /** What the comparison of a cluster with one small database answers when nothing differs. */
 const hexOf = (x: string): string => Buffer.from(x, "utf8").toString("hex");
 const ALIKE_DBS = [{ database: "app", state: "ok" as const, tablesFull: 1, tablesSampled: 0, rows: 3, tables: [] }];
-/** The copy took writes after it was opened: the forward comparison (1st call) found it alike, the rollback's own comparison (2nd) finds a difference, the check after carrying it back (3rd, 4th) alike again. */
-const copyTookWrites = () => {
-  let n = 0;
-  return () => (++n === 2 ? [{ database: "app", state: "data_differs" as const, tablesFull: 1, tablesSampled: 0, rows: 4, tables: [] }] : ALIKE_DBS);
-};
 type Row = Record<string, unknown>;
 
 interface World {
@@ -796,7 +791,7 @@ describe("ProjectMoveRunnerService: an automatic rollback never overwrites a sou
     const { svc, w } = fwd();
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
-    expect(increasing(order(w, "fence.raise:d1copy", "consistency:d1->d1copy", "fence.verify:d1copy", "db.remove:d1copy"))).toBe(true);
+    expect(increasing(order(w, "fence.raise:d1copy", "consistency:d1->d1copy", "consistency:d1copy->d1", "fence.verify:d1copy", "db.remove:d1copy"))).toBe(true);
     expect(w.calls).not.toContain("backup:d1copy");
     expect(restoredOver(w)).toBe(false);
     expect(w.calls).toContain("fence.release:d1");
@@ -812,6 +807,15 @@ describe("ProjectMoveRunnerService: an automatic rollback never overwrites a sou
       expect(restoredOver(w)).toBe(false);
       expect(w.dbs.has("d1copy")).toBe(true);
     }
+  });
+
+  it("a MongoDB copy is never discarded on a match (its comparison does not cover users and roles): both stay", async () => {
+    const { svc, w } = fwd();
+    Object.assign(w.dbs.get("d1")!, { engine: "MONGO" });
+    Object.assign(w.dbs.get("d1copy")!, { engine: "MONGO" });
+    await svc.run("pm1");
+    expect(detail(w)).toContain("both databases were kept");
+    expect(w.calls).not.toContain("db.remove:d1copy");
   });
 
   it("a copy whose fence cannot be raised is no proof either", async () => {
@@ -2111,17 +2115,8 @@ describe("ProjectMoveRunnerService: a copy is never opened before it is fenced a
     expect(w.calls).not.toContain("db.remove:d1copy");
   });
 
-  it("a rollback finds an opened copy that holds nothing new (fenced, compared both ways, the same): nothing is carried back and the source is never overwritten", async () => {
-    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
-    await svc.run("pm1");
-    expect(w.move.phase).toBe("ROLLED_BACK");
-    expect(w.calls).not.toContain("backup:d1copy");
-    expect(w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
-    expect(w.calls).toContain("db.remove:d1copy");
-  });
-
   it("a rollback after the copy was opened carries its data back first: the copy is fenced again, backed up and restored over the source, then the source is released, the apps start and the copy goes", async () => {
-    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: { consistency: copyTookWrites() } });
+    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(planOf(w).dbs.d1.targetWritable).toBe(true);
@@ -2129,7 +2124,7 @@ describe("ProjectMoveRunnerService: a copy is never opened before it is fenced a
   });
 
   it("the source runs again with its fence lifted BEFORE any frozen app starts (an app started against a fenced database fails at its first connection)", async () => {
-    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: { consistency: copyTookWrites() } });
+    const { svc, w } = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
     await svc.run("pm1");
     const first = w.calls.indexOf("app.start:a1");
     expect(first).toBeGreaterThan(w.calls.lastIndexOf("unfence:s1") - 1);
@@ -2137,7 +2132,7 @@ describe("ProjectMoveRunnerService: a copy is never opened before it is fenced a
   });
 
   it("a rollback that cannot carry the copy's data back ends FAILED (rollback_incomplete) with the copy KEPT and the apps still frozen", async () => {
-    const t = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: { consistency: copyTookWrites() } });
+    const t = make({ dbBackups: pg, appMovePhase: { a1: "ROLLED_BACK" }, extras: {} });
     t.backups.restoreTo.mockImplementation(async (_u: string, src: string, _b: string, tgt: string) => {
       t.w.calls.push(`restore:${src}->${tgt}`);
       if (src === "d1copy") throw new Error("the source refused it");

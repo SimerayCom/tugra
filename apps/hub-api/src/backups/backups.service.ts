@@ -19,7 +19,7 @@ import { isStandardDbImage, supportsBackup, type DbEngine } from "../databases/d
 import { buildBackupExportUrlScript, buildDeleteBackupScript, buildImportScript, buildRestoreScript } from "./backup-script";
 import { baseNs } from "./base-backup-script";
 import { parseShareUrl } from "./destination";
-import { BackupRunnerService, secondsLeft } from "./backup-runner.service";
+import { BackupRunnerService, dispatchBudget, secondsLeft } from "./backup-runner.service";
 import { BaseBackupRunnerService } from "./base-backup-runner.service";
 import { BackupSchedulerService } from "./backups.scheduler.service";
 import { BackupAlertsService } from "./backup-alerts.service";
@@ -226,7 +226,8 @@ export class BackupsService {
       throw new BadRequestException("cross-server restore needs an S3 backup destination");
     }
     const dest = await this.runner.destinationSpecById(backup.destinationId);
-    const deadlineSec = secondsLeft(opts.deadlineAt); // after the checks, right before anything is recorded or sent
+    secondsLeft(opts.deadlineAt); // refused when the deadline has passed (after the checks, before anything is recorded or sent)
+    const deadlineSec = dispatchBudget(opts.deadlineAt); // what the script is handed: ends before the caller's deadline
     await this.runner.runRestore({
       db: target,
       ...(deadlineSec !== undefined ? { deadlineSec } : {}),
