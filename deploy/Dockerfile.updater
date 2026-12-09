@@ -14,7 +14,8 @@ LABEL org.opencontainers.image.source="https://github.com/SimerayCom/tugra" \
       org.opencontainers.image.licenses="AGPL-3.0" \
       org.opencontainers.image.vendor="Simeray Ltd"
 
-RUN apk add --no-cache bash redis curl openssl git
+# flock(1) (util-linux) is the host stack lock (scripts/lib/stacklock.sh); procps-style pgrep/pkill come with busybox.
+RUN apk add --no-cache bash redis curl openssl git util-linux
 
 # A copy of the updater scripts of THIS release, baked in so the hub can bootstrap an install whose checkout
 # predates in-app host-file updates: its old scripts/update.sh ignores a release's compose/script changes, so the

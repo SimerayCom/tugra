@@ -93,6 +93,7 @@ function make(current: CurrentSettings, opts: { env?: Record<string, string>; ow
   const converge = {
     view: jest.fn().mockResolvedValue({ version: "0.1.0-beta.17", behind: true, state: "behind", checkedAt: "2026-11-17T08:00:00.000Z" }),
     reconcileIfStale: jest.fn(),
+    refreshNow: jest.fn().mockResolvedValue("started"),
   } as unknown as StackConvergeService;
   const license = {
     status: jest.fn().mockReturnValue({ plan: "community", valid: false, expiresAt: null, source: null }),
@@ -298,6 +299,26 @@ describe("InstanceSettingsController", () => {
     expect(updater.requestUpdate).toHaveBeenCalledWith({ actor: "owner1", auto: false, force: false });
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "instance_update.apply", actor: "owner1" }));
     expect(out).toEqual({ status: "started", targetVersion: "0.2.0" });
+  });
+
+  it("refreshUpdater starts the converge, audits the owner's click only when something started, and returns the helper's view", async () => {
+    const { ctrl, converge, audit } = make({ apiEnabled: true, apiAllowedIps: [] });
+    const out = await ctrl.refreshUpdater(OWNER);
+    expect(converge.refreshNow).toHaveBeenCalledTimes(1);
+    expect(audit.log).toHaveBeenCalledWith({ actor: "owner1", action: "instance_update.updater_refresh", target: "singleton" });
+    expect(out).toMatchObject({ status: "started", updater: { version: "0.1.0-beta.17" } });
+    (audit.log as jest.Mock).mockClear();
+    for (const status of ["in-progress", "current", "unavailable"]) {
+      (converge.refreshNow as jest.Mock).mockResolvedValueOnce(status);
+      expect(await ctrl.refreshUpdater(OWNER)).toMatchObject({ status });
+    }
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("the refresh route is guarded like every other instance route: session + instance owner only", () => {
+    const guards = Reflect.getMetadata("__guards__", InstanceSettingsController) as unknown[];
+    expect(guards.map((g) => (g as { name: string }).name)).toEqual(expect.arrayContaining(["JwtAuthGuard", "InstanceOwnerGuard"]));
+    expect(Reflect.getMetadata("__guards__", InstanceSettingsController.prototype.refreshUpdater)).toBeUndefined(); // no weaker per-route override
   });
 
   it("applyUpdate maps an already-running update to a 409 (and does not audit)", async () => {

@@ -8,9 +8,11 @@ function redisStub(lockAcquired = true) {
   const lpush = jest.fn().mockResolvedValue(1);
   const set = jest.fn().mockResolvedValue(undefined);
   const firstInWindow = jest.fn().mockResolvedValue(lockAcquired);
-  const get = jest.fn().mockResolvedValue(null);
-  const svc = { firstInWindow, set, get, client: { lpush } } as unknown as RedisService;
-  return { svc, lpush, set, firstInWindow, get };
+  const acquireLease = firstInWindow;
+  // a watcher that validated the host lock announces itself under this key
+  const get = jest.fn(async (k: string): Promise<string | null> => (k === "instance:update:watcher" ? '{"lock":true}' : null));
+  const svc = { firstInWindow, acquireLease, set, get, client: { lpush } } as unknown as RedisService;
+  return { svc, lpush, set, firstInWindow: acquireLease, get };
 }
 
 function updateStub(verified: LatestEntryResult) {
@@ -30,6 +32,23 @@ beforeEach(() => {
 afterEach(() => {
   if (savedVersion === undefined) delete process.env.TUGRA_VERSION;
   else process.env.TUGRA_VERSION = savedVersion;
+});
+
+describe("UpdaterService.requestUpdate: admission only for a lock-capable watcher", () => {
+  const ok: LatestEntryResult = { status: "ok", channel: "stable", entry: { version: "1.2.4" } };
+  it("nothing is queued (and no lease taken) while no watcher has confirmed it can take the host lock; the answer says so", async () => {
+    const r = redisStub();
+    r.get.mockImplementation(async () => null); // no announcement: an older updater, or one whose flock does not work
+    const svc = new UpdaterService(r.svc, updateStub(ok), noWork);
+    expect(await svc.requestUpdate({ actor: "u1", auto: false })).toEqual({ status: "updater-not-ready", targetVersion: "1.2.4" });
+    expect(r.lpush).not.toHaveBeenCalled();
+    expect(r.firstInWindow).not.toHaveBeenCalled();
+  });
+  it("it queues once the watcher announces itself", async () => {
+    const r = redisStub();
+    const svc = new UpdaterService(r.svc, updateStub(ok), noWork);
+    expect((await svc.requestUpdate({ actor: "u1", auto: false })).status).toBe("started");
+  });
 });
 
 describe("UpdaterService.requestUpdate", () => {
@@ -84,7 +103,7 @@ describe("UpdaterService.requestUpdate", () => {
     const r = redisStub();
     const svc = new UpdaterService(r.svc, updateStub({ status: "ok", channel: "stable", entry: { version: "1.2.4" } }), noWork);
     expect(await svc.requestUpdate({ actor: "scheduler", auto: true })).toEqual({ status: "started", targetVersion: "1.2.4" });
-    expect(r.firstInWindow).toHaveBeenCalledWith("instance:update:lock", 900);
+    expect(r.firstInWindow).toHaveBeenCalledWith("instance:update:lock", expect.stringMatching(/^update:[0-9a-f-]{36}$/), 900);
     expect(r.set).toHaveBeenCalled();
     expect(r.lpush).toHaveBeenCalledWith("instance:update:queue", expect.stringContaining("1.2.4"));
   });
@@ -98,7 +117,7 @@ describe("UpdaterService.requestUpdate", () => {
       const r = redisStub();
       const svc = new UpdaterService(r.svc, updateStub({ status: "ok", channel: "beta", entry: { version: "0.1.0-beta.17" } }), noWork);
       expect(await svc.requestUpdate({ actor: "auto-update", auto: true })).toEqual({ status: "started", targetVersion: "0.1.0-beta.17" });
-      expect(r.firstInWindow).toHaveBeenCalledWith("instance:update:lock", 900);
+      expect(r.firstInWindow).toHaveBeenCalledWith("instance:update:lock", expect.stringMatching(/^update:[0-9a-f-]{36}$/), 900);
       expect(r.lpush).toHaveBeenCalledWith("instance:update:queue", expect.stringContaining("0.1.0-beta.17"));
     });
 
@@ -134,7 +153,13 @@ describe("UpdaterService.requestUpdate", () => {
   describe("queue job shape (digest-pinned updates)", () => {
     const H = "a".repeat(64);
     const W = "b".repeat(64);
-    const queued = (r: ReturnType<typeof redisStub>) => JSON.parse(r.lpush.mock.calls[0][1] as string) as Record<string, unknown>;
+    // The job also carries the token the hub took the update lease with (the updater releases the lease only with it): checked once here, stripped for the shape assertions.
+    const queued = (r: ReturnType<typeof redisStub>) => {
+      const { lockToken, ...job } = JSON.parse(r.lpush.mock.calls[0][1] as string) as Record<string, unknown>;
+      expect(lockToken).toMatch(/^update:[0-9a-f-]{36}$/);
+      expect(r.firstInWindow.mock.calls[0]).toEqual(["instance:update:lock", lockToken, 900]);
+      return job;
+    };
 
     it("queues {targetVersion, hubDigest, webDigest} when the verified entry carries BOTH digests", async () => {
       const r = redisStub();

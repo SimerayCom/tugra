@@ -146,6 +146,11 @@ describe("scripts/update.sh", () => {
     writeFileSync(join(repo, "scripts", "lib", "snapshot.sh"), readFileSync(join(UPDATE_SH, "..", "lib", "snapshot.sh")));
     writeFileSync(join(repo, "scripts", "lib", "hostfiles.sh"), readFileSync(join(UPDATE_SH, "..", "lib", "hostfiles.sh")));
     writeFileSync(join(repo, "scripts", "lib", "images.sh"), readFileSync(join(UPDATE_SH, "..", "lib", "images.sh")));
+    // an update never runs without the host stack lock (lib/stacklock.sh, flock(1)); machines without flock (macOS) get a python stand-in
+    writeFileSync(join(repo, "scripts", "lib", "stacklock.sh"), readFileSync(join(UPDATE_SH, "..", "lib", "stacklock.sh")));
+    if (spawnSync("sh", ["-c", "command -v flock"]).status !== 0) {
+      writeFileSync(join(bin, "flock"), "#!/usr/bin/env python3\nimport fcntl, sys\na = sys.argv[1:]\nnb = False\nwhile a and a[0].startswith('-'):\n    nb = nb or a[0] == '-n'\n    a = a[1:]\ntry:\n    fcntl.flock(int(a[0]), fcntl.LOCK_EX | (fcntl.LOCK_NB if nb else 0))\nexcept BlockingIOError:\n    sys.exit(1)\n", { mode: 0o755 });
+    }
     const SH = join(repo, "scripts", "update.sh");
     // docker: logs; pg_dump fails when SHIM_DUMP_FAIL is set; ps -q yields an id; inspect says healthy.
     writeFileSync(

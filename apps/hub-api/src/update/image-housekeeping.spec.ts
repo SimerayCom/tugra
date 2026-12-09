@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { installFlockStandIn } from "./flock-stand-in";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -205,6 +206,7 @@ function makeShimDir(images: string[]): { dir: string; bin: string; table: strin
   const dir = mkdtempSync(join(tmpdir(), "img-hk-"));
   const bin = join(dir, "bin");
   mkdirSync(bin);
+  installFlockStandIn(bin);
   writeFileSync(join(bin, "docker"), DOCKER_SHIM, { mode: 0o755 });
   chmodSync(join(bin, "docker"), 0o755);
   const table = join(dir, "images");
@@ -480,7 +482,7 @@ describe("update.sh end to end with a docker shim: refresh by digest, then prune
       const repo = join(dir, "repo");
       mkdirSync(join(repo, "scripts", "lib"), { recursive: true });
       copyFileSync(UPDATE_SH, join(repo, "scripts", "update.sh"));
-      for (const f of ["snapshot.sh", "hostfiles.sh", "images.sh"]) copyFileSync(join(SCRIPTS, "lib", f), join(repo, "scripts", "lib", f));
+      for (const f of ["snapshot.sh", "hostfiles.sh", "images.sh", "stacklock.sh"]) copyFileSync(join(SCRIPTS, "lib", f), join(repo, "scripts", "lib", f));
       const envFile = join(dir, ".env");
       writeFileSync(envFile, "TUGRA_VERSION=0.1.0-beta.18\nPRE_UPDATE_BACKUP=0\n");
       writeFileSync(

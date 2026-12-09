@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { installFlockStandIn } from "./flock-stand-in";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -193,8 +194,9 @@ function makeRig(o: RigOpts) {
   mkdirSync(join(repo, "deploy"));
   mkdirSync(state);
   mkdirSync(bin);
+  installFlockStandIn(bin);
   for (const f of ["update.sh"]) writeFileSync(join(repo, "scripts", f), readFileSync(join(SCRIPTS, f)), { mode: 0o755 });
-  for (const f of ["snapshot.sh", "hostfiles.sh", "images.sh"]) writeFileSync(join(repo, "scripts", "lib", f), readFileSync(join(SCRIPTS, "lib", f)));
+  for (const f of ["snapshot.sh", "hostfiles.sh", "images.sh", "stacklock.sh"]) writeFileSync(join(repo, "scripts", "lib", f), readFileSync(join(SCRIPTS, "lib", f)));
   writeFileSync(join(repo, "deploy", "docker-compose.yml"), COMPOSE_YML);
   const envFile = join(repo, ".env");
   writeFileSync(envFile, o.env);

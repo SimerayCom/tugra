@@ -61,6 +61,7 @@ const APPLY_MESSAGE: Record<string, string> = {
   unconfigured: "settings.updateUnconfigured",
   "notify-only": "settings.updateNotifyOnly",
   "needs-intermediate": "settings.updateNeedsIntermediate",
+  "updater-not-ready": "settings.updateUpdaterNotReady",
   error: "settings.updateFailed",
 };
 

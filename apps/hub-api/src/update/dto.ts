@@ -36,18 +36,39 @@ export type UpdateStatusView = z.infer<typeof UpdateStatusViewSchema>;
 
 /**
  * The update helper (`tugra-updater` sidecar) as the hub last saw it, via the local agent. `behind` = it runs an older
- * release than this hub: after an update the hub then refreshes it by itself (see StackConvergeService), and a helper
- * that predates self-refresh could otherwise only be fixed by re-running scripts/install.sh. `state`: unknown (never
- * probed / no sidecar), current, behind (will be refreshed), refreshing (the refresh was just scheduled) or failed
- * (the last refresh attempt did not go through — the notice then points at the installer).
+ * release than this hub: the hub then refreshes it by itself (see StackConvergeService), and the owner can start the same
+ * refresh from the panel. `state`: unknown (never probed / no sidecar), current, behind (waiting: the next automatic pass,
+ * or a precondition named by `reason`), refreshing (an attempt is running; `step` says which part), or failed (the last
+ * attempt did not bring the release: `reason` + `detail` say why, `attempts`/`maxAttempts` how often it was tried, and
+ * `nextAttemptAt` when the hub tries again - null once it gave up, which only a manual refresh goes on from).
+ * `reason` is a machine code (the panel words it); `detail` is the last thing the failing command printed, plain text.
  */
 export const UpdaterViewSchema = z.object({
   version: z.string().nullable(),
   behind: z.boolean(),
   state: z.enum(["unknown", "current", "behind", "refreshing", "failed"]),
   checkedAt: z.string().nullable(),
+  /** While refreshing: preparing = pulling the image and applying the release's files; restarting = the helper container is being replaced. */
+  step: z.enum(["preparing", "restarting"]).nullable(),
+  attempts: z.number().int().nonnegative(),
+  maxAttempts: z.number().int().positive(),
+  reason: z.string().nullable(),
+  detail: z.string().nullable(),
+  startedAt: z.string().nullable(),
+  nextAttemptAt: z.string().nullable(),
 });
 export type UpdaterView = z.infer<typeof UpdaterViewSchema>;
+
+/**
+ * Result of POST /instance/update/updater/refresh. `started` = a refresh is running (poll GET /instance/update);
+ * `in-progress` = one already is; `current` = the helper already runs this hub's release; `unavailable` = it cannot start
+ * (`updater.reason` says why: checks off, no local agent, agent offline, no deploy capability, an update running).
+ */
+export const UpdaterRefreshResultSchema = z.object({
+  status: z.enum(["started", "in-progress", "current", "unavailable"]),
+  updater: UpdaterViewSchema,
+});
+export type UpdaterRefreshResult = z.infer<typeof UpdaterRefreshResultSchema>;
 
 /**
  * A half-finished update the update helper found: the install's .env names `envVersion` but the running hub/web are still
@@ -98,7 +119,7 @@ export const ApplyUpdateInputSchema = z.object({ force: z.boolean().optional() }
 export type ApplyUpdateInput = z.infer<typeof ApplyUpdateInputSchema>;
 
 export const UpdateApplyResultSchema = z.object({
-  status: z.enum(["started", "up-to-date", "in-progress", "unconfigured", "error", "notify-only", "needs-intermediate", "held"]),
+  status: z.enum(["started", "up-to-date", "in-progress", "unconfigured", "error", "notify-only", "needs-intermediate", "held", "updater-not-ready"]),
   targetVersion: z.string().nullable(),
   /** `held`: the work that is in flight (the manual route answers 409 `migration-active` with it). */
   inFlight: z.array(InFlightItemSchema).optional(),

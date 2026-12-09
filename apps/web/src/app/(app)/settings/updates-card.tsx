@@ -22,7 +22,7 @@ import { CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
 import { InFlightList } from "../../../components/in-flight-list";
 import { UpdateAnywayDialog } from "../../../components/update-anyway-dialog";
 import { heldSummary } from "../../../lib/in-flight";
-import type { InFlightItem } from "../../../lib/types";
+import type { InFlightItem, InstanceUpdaterStatus } from "../../../lib/types";
 
 const WORKING: UpdatePhase[] = ["starting", "queued", "pulling", "recreating", "reconnecting"];
 
@@ -151,6 +151,133 @@ function UpdateProgress({ upd }: { upd: ReturnType<typeof useUpdateStream> }) {
   );
 }
 
+const KNOWN_REASONS = new Set([
+  "checks_disabled",
+  "no_local_agent",
+  "agent_offline",
+  "no_capability",
+  "probe_failed",
+  "update_in_progress",
+  "no_digest",
+  "pull_failed",
+  "version_mismatch",
+  "no_updater_container",
+  "no_checkout_path",
+  "helper_start_failed",
+  "helper_failed",
+  "recreate_not_applied",
+  "not_running",
+  "recovery_required",
+  "half_update",
+  "stack_mismatch",
+  "refresh_running",
+  "lock_busy",
+  "waiting_for_old_updater",
+  "agent_error",
+]);
+
+/** The sentence for a machine reason code from the hub (an unknown code, e.g. from a newer hub, gets the generic one). */
+function reasonText(t: ReturnType<typeof useT>, reason: string | null | undefined): string {
+  return t(reason && KNOWN_REASONS.has(reason) ? `settings.updaterReason_${reason}` : "settings.updaterReason_unknown");
+}
+
+/** "in about 12 min" / "in about 2 h" until a future ISO time (never a made-up precision). */
+function retryWhen(t: ReturnType<typeof useT>, iso: string): string {
+  const ms = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(ms) || ms < 60_000) return t("settings.updaterRetryNow");
+  const min = Math.ceil(ms / 60_000);
+  return min < 120 ? t("settings.updaterRetryMinutes", { n: min }) : t("settings.updaterRetryHours", { n: Math.ceil(min / 60) });
+}
+
+/**
+ * The update helper (tugra-updater): its version, whether it lags the hub, what the hub is doing about it and, when it
+ * failed, why. "Refresh the update helper" starts the same converge the hub runs by itself; the card then follows it
+ * (the hub's own steps - no percentages, none are known) and says how it ended.
+ */
+function UpdaterPanel({ updater, updateRunning }: { updater: InstanceUpdaterStatus; updateRunning: boolean }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const refresh = useMutation({
+    mutationFn: () => api.refreshInstanceUpdater(),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["instanceUpdate"] });
+      if (res.status === "current") toast(t("settings.updaterRefreshCurrentToast"), "success");
+      else if (res.status === "in-progress") toast(t("settings.updaterRefreshInProgressToast"), "info");
+      else if (res.status === "unavailable") toast(t("settings.updaterRefreshFailedToast", { reason: reasonText(t, res.updater.reason) }), "error");
+    },
+    onError: (e) => toast(e instanceof Error ? e.message : t("settings.updaterReason_unknown"), "error"),
+  });
+  const startedMs = updater.state === "refreshing" && updater.startedAt ? Date.parse(updater.startedAt) : NaN;
+  const elapsed = useElapsed(Number.isFinite(startedMs) ? startedMs : null, null);
+  // The refresh ended: say so once (the poll sees "refreshing" turn into "current").
+  const prev = useRef(updater.state);
+  const version = updater.version ?? "";
+  useEffect(() => {
+    if (prev.current === "refreshing" && updater.state === "current") toast(t("settings.updaterRefreshedToast", { version }), "success");
+    prev.current = updater.state;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updater.state]);
+
+  const refreshing = updater.state === "refreshing";
+  const failed = updater.state === "failed";
+  const showNote = updater.behind || !!updater.reason;
+  if (!updater.version && !updater.reason) return null;
+  const badgeLabel = refreshing ? "settings.updaterRefreshing" : failed ? "settings.updaterFailed" : updater.behind ? "settings.updaterBehind" : "settings.updaterCurrent";
+  const gaveUp = failed && !updater.nextAttemptAt;
+  return (
+    <>
+      <div data-testid="updater-status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", margin: "-4px 0 14px" }}>
+        {updater.version && (
+          <span style={{ fontSize: 13 }}>
+            <span style={{ color: "var(--c-tx3)" }}>{t("settings.updaterVersion")}: </span>
+            <code>{updater.version}</code>
+          </span>
+        )}
+        {(updater.version || updater.behind) && <Badge tone={failed ? "danger" : updater.behind ? "warn" : "ok"}>{t(badgeLabel)}</Badge>}
+        {updater.behind && !refreshing && !updateRunning && (
+          <Btn variant="ghost" onClick={() => refresh.mutate()} loading={refresh.isPending} data-testid="updater-refresh">
+            {t("settings.updaterRefreshBtn")}
+          </Btn>
+        )}
+      </div>
+      {showNote && (
+        <div role="status" aria-live="polite" data-testid="updater-notice" data-state={updater.state} style={{ fontSize: 12, color: failed ? "var(--c-r)" : "var(--c-tx2)", margin: "-6px 0 14px", overflowWrap: "anywhere" }}>
+          {refreshing ? (
+            <>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Loader2 size={14} aria-hidden style={{ color: "var(--c-a)", animation: "spin 0.9s linear infinite" }} />
+                <span data-testid="updater-step">{t(updater.step === "restarting" ? "settings.updaterStepRestarting" : "settings.updaterStepPreparing")}</span>
+              </span>
+              {Number.isFinite(startedMs) && <span style={{ display: "block", color: "var(--c-tx3)", marginTop: 2 }}>{t("settings.updaterElapsed", { time: formatElapsed(elapsed) })}</span>}
+            </>
+          ) : failed ? (
+            <>
+              <span>{t("settings.updaterFailedNote", { version, reason: reasonText(t, updater.reason) })}</span>
+              <span data-testid="updater-attempts" style={{ display: "block", marginTop: 2 }}>
+                {gaveUp
+                  ? t("settings.updaterAttemptsGaveUp", { attempts: updater.attempts ?? 0 })
+                  : updater.attempts && updater.nextAttemptAt
+                    ? t("settings.updaterAttemptsRetry", { attempts: updater.attempts, max: updater.maxAttempts ?? 0, when: retryWhen(t, updater.nextAttemptAt) })
+                    : t("settings.updaterAttemptsOnce")}
+              </span>
+              {updater.detail && (
+                <span style={{ display: "block", marginTop: 2, color: "var(--c-tx3)" }}>
+                  {t("settings.updaterDetail")}: <code data-testid="updater-detail">{updater.detail}</code>
+                </span>
+              )}
+            </>
+          ) : updater.reason ? (
+            t("settings.updaterBehindWaitingNote", { version, reason: reasonText(t, updater.reason) })
+          ) : (
+            t("settings.updaterBehindNote", { version })
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 /**
  * Owner-only self-update panel: shows the running vs latest version, lets the owner pick a release
  * channel + toggle auto-update, and re-check on demand. Rendered for every settings visitor but returns
@@ -169,6 +296,8 @@ export function UpdatesCard() {
     enabled: isOwner,
     // Editable form seeded from `data`; a focus refetch mid-edit would clobber the selects.
     refetchOnWindowFocus: false,
+    // A refresh of the update helper runs on the hub: follow it until it ends.
+    refetchInterval: (q) => (q.state.data?.updater?.state === "refreshing" ? 3000 : false),
   });
 
   const [channel, setChannel] = useState("auto");
@@ -259,29 +388,7 @@ export function UpdatesCard() {
         )}
       </div>
 
-      {data?.updater?.version && (
-        <div data-testid="updater-status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", margin: "-4px 0 14px" }}>
-          <span style={{ fontSize: 13 }}>
-            <span style={{ color: "var(--c-tx3)" }}>{t("settings.updaterVersion")}: </span>
-            <code>{data.updater.version}</code>
-          </span>
-          <Badge tone={data.updater.state === "failed" ? "danger" : data.updater.behind ? "warn" : "ok"}>
-            {t(data.updater.state === "refreshing" ? "settings.updaterRefreshing" : data.updater.behind ? "settings.updaterBehind" : "settings.updaterCurrent")}
-          </Badge>
-        </div>
-      )}
-      {data?.updater?.behind && data.updater.version && (
-        <p
-          role="status"
-          data-testid="updater-notice"
-          style={{ fontSize: 12, color: data.updater.state === "failed" ? "var(--c-r)" : "var(--c-tx2)", margin: "-6px 0 14px", overflowWrap: "anywhere" }}
-        >
-          {t(
-            data.updater.state === "failed" ? "settings.updaterFailedNote" : data.updater.state === "refreshing" ? "settings.updaterRefreshingNote" : "settings.updaterBehindNote",
-            { version: data.updater.version },
-          )}
-        </p>
-      )}
+      {data?.updater && <UpdaterPanel updater={data.updater} updateRunning={working} />}
 
       {data && (
         <p style={{ fontSize: 12, color: "var(--c-tx3)", margin: "-6px 0 14px", overflowWrap: "anywhere" }}>
