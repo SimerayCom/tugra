@@ -50,6 +50,7 @@ import { PartTransferService, type PartTransferHandle } from "./part-transfer.se
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
 import { CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverColumn } from "./move-cutover";
+import { parseReport } from "./move-domain-plan";
 import { captureDomainBaseline, finalizeDomains, makeDomainsDeps, probeTempAddress, reportDomainsAfterRollback, type DomainsDeps, type MoveWarningOut } from "./move-domains";
 import { purgeMoveSource, targetLeftovers } from "./app-move-archive";
 import { asArray, type MoveWarning, type StoredVolume } from "./move-types";
@@ -264,6 +265,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   async finishDeferredDomains(id: string): Promise<void> {
     await this.domainWork(id, probeTempAddress);
     await this.domainWork(id, finalizeDomains);
+    // the old container goes now (its own move left it for this moment), or is kept when the probe failed
+    const run: MoveRun = { moveId: id, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
+    await this.cleanSource(run, id);
   }
 
   /** Stamp a moment into the move's stored plan, once (a resumed run keeps the first). */
@@ -272,6 +276,40 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const plan = this.plan(m) as Record<string, unknown>;
     if (typeof plan[key] === "string") return;
     await this.prisma.appMove.update({ where: { id }, data: { plan: { ...plan, [key]: new Date().toISOString() } as unknown as Prisma.InputJsonValue } });
+  }
+
+  /**
+   * The old container (and the uploaded certificate) on the source are removed once the app runs on the target. When the new server did not
+   * answer for the app through its own address, they are kept exactly as they are: the names still point at the old server, and an undo has
+   * more to go back to. The move says so, and the archive purge removes them later like the archived volumes.
+   */
+  private async cleanSource(run: MoveRun, id: string): Promise<void> {
+    const move = await this.load(id);
+    const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
+    if (!app) return;
+    if (parseReport(move.domainsReport)?.domains.some((x) => x.probe && !x.probe.ok)) {
+      await this.keepSourceContainer(id);
+      return;
+    }
+    try {
+      const life = await this.apps.moveLifecycle(app);
+      const script = [app.certPem ? buildCustomCertRemoveScript(app.id) : "", life.removeContainer].filter(Boolean).join("\n");
+      const r = await this.cmd(run, move.sourceServerId, script, "deploy", life.timeoutMs);
+      if (r.exitCode !== 0) throw new Error(`exit ${r.exitCode}`);
+    } catch {
+      await this.warn(id, "source_cleanup_failed");
+    }
+  }
+
+  private async keepSourceContainer(id: string): Promise<void> {
+    const m = await this.load(id);
+    await this.prisma.appMove.update({ where: { id }, data: { plan: { ...(this.plan(m) as Record<string, unknown>), sourceContainerKept: true } as unknown as Prisma.InputJsonValue } });
+    await this.warn(id, "source_container_kept");
+    // a move that had finished already (its domain work was deferred): the archive clock starts now for what is kept
+    if (m.phase === "COMPLETED") {
+      const days = Math.max(m.retainDays, 1);
+      await this.prisma.appMove.update({ where: { id }, data: { sourcePurgedAt: null, archiveUntil: m.archiveUntil ?? new Date(Date.now() + days * 24 * HOUR_MS) } });
+    }
   }
 
   /** One agent command, tracked so a cancel can kill it. Rejects (never resolves a failure silently) on transport errors. */
@@ -1302,24 +1340,17 @@ export class AppMoveRunnerService implements OnModuleDestroy {
 
     // A writer a project move stopped is not serving yet (the project starts it again once its database is relinked): its domain work is the
     // project's to run then (finishDeferredDomains), so the probe asks a running app and DNS never moves ahead of it.
-    if (app && (move.plan as { deferDomains?: unknown } | null)?.deferDomains !== true) {
+    const deferred = (move.plan as { deferDomains?: unknown } | null)?.deferDomains === true;
+    if (app && !deferred) {
       // (0) the new server is asked once for the app's name by its address, before any DNS record is touched
       await this.domainWork(id, probeTempAddress);
       // (1) DNS, certificates and the page by address, per name (a failure is a report line and a warning, never a rollback)
       await this.domainWork(id, finalizeDomains);
     }
 
-    // (2) the source: remove the app's CONTAINER only (its volumes are the archive) and its uploaded cert
-    if (app) {
-      try {
-        const life = await this.apps.moveLifecycle(app);
-        const script = [app.certPem ? buildCustomCertRemoveScript(app.id) : "", life.removeContainer].filter(Boolean).join("\n");
-        const r = await this.cmd(run, move.sourceServerId, script, "deploy", life.timeoutMs);
-        if (r.exitCode !== 0) throw new Error(`exit ${r.exitCode}`);
-      } catch {
-        await this.warn(id, "source_cleanup_failed");
-      }
-    }
+    // (2) the source: remove the app's CONTAINER only (its volumes are the archive) and its uploaded cert; kept when the new server did not
+    // answer for the app. A deferred move leaves this to finishDeferredDomains: the probe has not been asked yet.
+    if (app && !deferred) await this.cleanSource(run, id);
 
     // (3) staging dirs on both hosts
     for (const server of [move.sourceServerId, move.targetServerId]) {
@@ -1340,14 +1371,16 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const moved = asArray<StoredVolume>(move.volumes).some((v) => v.state === "APPLIED");
     const now = new Date();
-    const archiveUntil = moved && phase === "COMPLETED" ? new Date(now.getTime() + move.retainDays * 24 * HOUR_MS) : null;
+    // a container kept on the source (see cleanSource) is held like an archived volume: for the retention, and at least a day
+    const keptContainer = (move.plan as { sourceContainerKept?: unknown } | null)?.sourceContainerKept === true;
+    const archiveUntil = (moved || keptContainer) && phase === "COMPLETED" ? new Date(now.getTime() + (keptContainer ? Math.max(move.retainDays, 1) : move.retainDays) * 24 * HOUR_MS) : null;
     if (phase === "COMPLETED") {
       // ONE commit: the move is COMPLETED together with the app's carry record. A failed record write fails the completion (recovery
       // does not revisit a terminal move, so a record lost after COMPLETED would be lost for good).
       await this.prisma.$transaction(async (tx) => {
         await tx.appMove.update({
           where: { id },
-          data: { phase: "COMPLETED", finishedAt: move.finishedAt ?? now, ownerId: null, archiveUntil, ...(moved ? {} : { sourcePurgedAt: move.sourcePurgedAt ?? now }) },
+          data: { phase: "COMPLETED", finishedAt: move.finishedAt ?? now, ownerId: null, archiveUntil, ...(moved || keptContainer ? {} : { sourcePurgedAt: move.sourcePurgedAt ?? now }) },
         });
         await this.writeComposeCarry(tx, move);
       });
@@ -1362,7 +1395,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     await this.audit.log({ actor: move.requestedBy, action: phase === "COMPLETED" ? "app.move.complete" : phase === "ROLLED_BACK" ? "app.move.rollback" : "app.move.fail", target: move.appId, meta: { moveId: id, reason: move.failureReason ?? undefined } }).catch(() => undefined);
     await this.notifications.fireForEvent(move.teamId, event, ctx).catch(() => undefined);
     void this.apps.drainApp(move.appId).catch(() => undefined);
-    if (phase === "COMPLETED" && moved && move.retainDays === 0) {
+    if (phase === "COMPLETED" && moved && !keptContainer && move.retainDays === 0) {
       void this.purgeArchiveNow(id).catch(() => undefined);
     }
   }
