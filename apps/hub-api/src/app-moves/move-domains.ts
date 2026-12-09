@@ -202,6 +202,9 @@ const dnsEntry = (r: DomainDnsResult): NonNullable<MoveDomainReport["dns"]> => (
 
 const ledgersOf = (report: MoveDomainsReport): Map<string, MoveDnsLedger> => new Map(report.domains.filter((x) => x.ledger).map((x) => [x.hostname, x.ledger!]));
 
+/** The app runs on the new server now: it was running before the move, or its domain work was deferred until the project that moved it had started it again. */
+const servesNow = (move: { prevStatus: string; plan: unknown }): boolean => move.prevStatus === "RUNNING" || (move.plan as { deferDomains?: unknown } | null)?.deferDomains === true;
+
 export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
   const out: MoveWarningOut[] = [];
   try {
@@ -221,11 +224,20 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     const competing = await competingHosts(d, app, [...custom, ...aliases]).catch(() => new Set<string>(custom));
     const results: DomainDnsResult[] = [];
 
+    // The new server did not answer for this app through its own address: no record is written automatically. The names stay where they are,
+    // each one reported (with the probe's status) for the owner to decide.
+    const failedProbe = move.repointDns ? report.domains.find((x) => x.probe && !x.probe.ok)?.probe ?? null : null;
+    if (failedProbe) {
+      const detail = failedProbe.status ? `HTTP ${failedProbe.status}` : "no answer";
+      const held = [...todo, ...aliases.filter((h) => !report.domains.find((x) => x.hostname === h)?.dns && !todo.includes(h))];
+      for (const hostname of held) results.push({ hostname, outcome: "review", reason: "target_not_serving", records: [], proxied: null, detail });
+      todo = [];
+    }
     // an undo (the owner moves the app back): what the forward move wrote is put back from ITS ledger, with the same RRset check as a rollback.
     // That restores a deleted AAAA too, which a fresh plan toward an IPv4-only target could never know about. Only the undo operation does this,
     // and it names the forward move it reverses (written with its own row): an ordinary move back is planned afresh, never from history.
     const undoOf = typeof (move.plan as { undoOf?: unknown } | null)?.undoOf === "string" ? (move.plan as { undoOf: string }).undoOf : null;
-    if (move.repointDns && undoOf) {
+    if (!failedProbe && move.repointDns && undoOf) {
       const fwd = await d.prisma.appMove
         .findFirst({ where: { id: undoOf, appId: move.appId, sourceServerId: move.targetServerId, targetServerId: move.sourceServerId, phase: "COMPLETED" }, select: { id: true, domainsReport: true } })
         .catch(() => null);
@@ -261,7 +273,7 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
       }
     }
     const snapshots = new Map(report.domains.filter((x) => x.baseline?.providerRecords).map((x) => [x.hostname, x.baseline!.providerRecords!]));
-    results.push(
+    if (!failedProbe) results.push(
       ...(await repointDomains(
         { db: d.prisma as never, dns: d.dns, lookup: d.lookup },
         {
@@ -310,7 +322,7 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
 
     // 2. certificates: wait (bounded) for the repointed names to be seen, then ask. What is left is the follow-up's.
     // a stopped app serves nothing on the new server: there is no certificate to get and no page to read
-    const serving = move.prevStatus === "RUNNING";
+    const serving = servesNow(move);
     if (serving && app.https !== false && all.length > 0) {
       const magic = app.domainKind === "magic" ? (app.domain ?? "").toLowerCase() : null;
       const certHosts: CertHost[] = all.map((host) => {
@@ -379,7 +391,7 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
 export async function probeTempAddress(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
   try {
     const l = await load(d, moveId);
-    if (!l?.app || l.move.prevStatus !== "RUNNING" || l.app.serverId !== l.move.targetServerId) return [];
+    if (!l?.app || !servesNow(l.move) || l.app.serverId !== l.move.targetServerId) return [];
     const host = (l.app.domain ?? "").trim().toLowerCase();
     const address = l.to.v4[0] ?? l.to.v6[0];
     if (!host || !address) return [];

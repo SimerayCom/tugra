@@ -257,6 +257,23 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * The domain work of a move whose app a project move had stopped: asked of the project after it started the app again on the target
+   * (probe first, then DNS, certificates and the page by address). Idempotent: names already done are not planned again.
+   */
+  async finishDeferredDomains(id: string): Promise<void> {
+    await this.domainWork(id, probeTempAddress);
+    await this.domainWork(id, finalizeDomains);
+  }
+
+  /** Stamp a moment into the move's stored plan, once (a resumed run keeps the first). */
+  private async stampPlan(id: string, key: "sourceStoppedAt" | "targetServedAt"): Promise<void> {
+    const m = await this.load(id);
+    const plan = this.plan(m) as Record<string, unknown>;
+    if (typeof plan[key] === "string") return;
+    await this.prisma.appMove.update({ where: { id }, data: { plan: { ...plan, [key]: new Date().toISOString() } as unknown as Prisma.InputJsonValue } });
+  }
+
   /** One agent command, tracked so a cancel can kill it. Rejects (never resolves a failure silently) on transport errors. */
   private async cmd(run: MoveRun, serverId: string, script: string, capability: "deploy" | "backup", timeoutMs: number): Promise<{ exitCode: number; output: string }> {
     let reqId: string | undefined;
@@ -765,6 +782,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
       // intentional: monitors/alerts treat STOPPED as expected during the move
       await this.prisma.application.updateMany({ where: { id: app.id, serverId: move.sourceServerId }, data: { status: "STOPPED" as AppStatus } });
     }
+    // when the app stopped serving on the source: the project move's downtime reads it
+    if (move.prevStatus === "RUNNING") await this.stampPlan(id, "sourceStoppedAt");
     this.note(run, "source stopped and verified quiescent");
     await this.flushLog(run);
   }
@@ -1222,6 +1241,8 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const outcome = await this.awaitDeployment(id, depId);
     const move = await this.load(id);
     if (outcome === "SUCCESS") {
+      // the app serves on the target from here (the project move's downtime reads it)
+      if (move.prevStatus === "RUNNING") await this.stampPlan(id, "targetServedAt");
       if (move.prevStatus === "STOPPED" || move.prevStatus === "FAILED") await this.stopOnTarget(run, id);
       await this.finalize(run, id);
       return;
@@ -1279,11 +1300,14 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
 
-    // (0) the new server is asked once for the app's name by its address, before any DNS record is touched
-    if (app) await this.domainWork(id, probeTempAddress);
-
-    // (1) DNS, certificates and the page by address, per name (a failure is a report line and a warning, never a rollback)
-    if (app) await this.domainWork(id, finalizeDomains);
+    // A writer a project move stopped is not serving yet (the project starts it again once its database is relinked): its domain work is the
+    // project's to run then (finishDeferredDomains), so the probe asks a running app and DNS never moves ahead of it.
+    if (app && (move.plan as { deferDomains?: unknown } | null)?.deferDomains !== true) {
+      // (0) the new server is asked once for the app's name by its address, before any DNS record is touched
+      await this.domainWork(id, probeTempAddress);
+      // (1) DNS, certificates and the page by address, per name (a failure is a report line and a warning, never a rollback)
+      await this.domainWork(id, finalizeDomains);
+    }
 
     // (2) the source: remove the app's CONTAINER only (its volumes are the archive) and its uploaded cert
     if (app) {

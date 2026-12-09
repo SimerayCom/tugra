@@ -63,6 +63,9 @@ interface Opts {
   imageFail?: "id_mismatch" | "source_missing" | "agent_offline";
   /** Give the runner the app-move runner's pre-build step; this app id's build fails (out of memory). */
   prebuild?: { failApp?: string };
+  /** Give the runner the app-move runner too (the deferred domain work of a writer's move), and what each child move recorded of its own stop and serve. */
+  appRunner?: boolean;
+  childTimes?: Record<string, { sourceStoppedAt?: string; targetServedAt?: string }>;
   /** The source database's backup settings. */
   dbBackups?: Row;
   /** Run the runner with the database extras (point-in-time recovery on the copy), and how those steps behave. */
@@ -265,12 +268,12 @@ function make(o: Opts = {}) {
   };
   const appMoves = {
     cancel: jest.fn(async (_u: string, appId: string, moveId: string) => void w.calls.push(`appmove.cancel:${appId}:${moveId}`)),
-    start: jest.fn(async (_u: string, appId: string, i: { targetServerId: string; confirmName: string }) => {
+    start: jest.fn(async (_u: string, appId: string, i: { targetServerId: string; confirmName: string }, _opts?: { parentId?: string; deferDomains?: boolean }) => {
       w.calls.push(`appmove.start:${appId}`);
       if (i.confirmName !== w.apps.get(appId)!.name) throw new Error("confirm");
       const phase = o.appMovePhase?.[appId] ?? "COMPLETED";
       const id = `mv-${appId}`;
-      w.appMoves.set(id, { id, phase, plan: { domain: { to: `${appId}.sslip.io` } } });
+      w.appMoves.set(id, { id, phase, plan: { domain: { to: `${appId}.sslip.io` }, ...(o.childTimes?.[appId] ?? {}) } });
       if (phase === "COMPLETED") w.apps.get(appId)!.serverId = i.targetServerId;
       return { moveId: id, phase: "QUEUED" };
     }),
@@ -339,8 +342,9 @@ function make(o: Opts = {}) {
     }),
   };
   const lease = { bootId: "boot1" };
-  const appMoveRunner = o.prebuild
+  const appMoveRunner = o.prebuild || o.appRunner
     ? {
+        finishDeferredDomains: jest.fn(async (moveId: string) => void w.calls.push(`domains:${moveId}`)),
         stagePrebuild: jest.fn(async (appId: string, _src: string, _dst: string, _staging: string, _idx: number, onStaged?: (tags: string[]) => Promise<void> | void) => {
           w.calls.push(`prebuild:${appId}`);
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
@@ -530,7 +534,7 @@ describe("ProjectMoveRunnerService: the good path", () => {
     const { svc, appMoves } = make({ plan: { acks: { hostMounts: true } as never, repointDns: true } });
     await svc.run("pm1");
     // a1 is on the database network: the project move copied its databases first, so the app move keeps the network (an internal ack)
-    expect(appMoves.start).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true, dbNetworkCarried: true }, repointDns: false, archiveRetainDays: 7, confirmName: "web" }, { parentId: "pm1" });
+    expect(appMoves.start).toHaveBeenCalledWith("u1", "a1", { targetServerId: "s2", acknowledge: { hostMounts: true, dbNetworkCarried: true }, repointDns: false, archiveRetainDays: 7, confirmName: "web" }, { parentId: "pm1", deferDomains: true }); // a1 is a writer the project froze: its domain work waits for the redeploy
     expect(appMoves.start).toHaveBeenCalledWith("u1", "a2", { targetServerId: "s2", acknowledge: { hostMounts: true }, repointDns: false, archiveRetainDays: 7, confirmName: "worker" }, { parentId: "pm1" });
   });
 
@@ -628,6 +632,37 @@ describe("ProjectMoveRunnerService: measured downtime (matrix row 98)", () => {
     expect(w.move.phase).toBe("COMPLETED");
     expect(planOf(w).downtime).toBeUndefined();
     expect(planOf(w).report?.downtime).toBeUndefined();
+  });
+});
+
+describe("ProjectMoveRunnerService: writers' domain work and every running app's downtime (evening review)", () => {
+  it("an app the project froze has its domain work deferred (its own move would record it as stopped), and runs it after its redeploy; an app the project did not freeze does not", async () => {
+    const { svc, w, appMoves } = make({ appRunner: true });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const optsOf = (appId: string) => appMoves.start.mock.calls.find((c) => c[1] === appId)![3];
+    expect(optsOf("a1")).toEqual({ parentId: "pm1", deferDomains: true });
+    expect(optsOf("a2")).toEqual({ parentId: "pm1" });
+    // after a1's redeploy on the target, before the app counts as redeployed; never for the worker
+    expect(inOrder(w, "app.stop:a1", "appmove.start:a1", "app.deploy:a1", "domains:mv-a1")).toBe(true);
+    expect(w.calls.filter((c) => c.startsWith("domains:"))).toEqual(["domains:mv-a1"]);
+  });
+
+  it("a running app that uses no copied database is stopped by its own move: its stop and serve times (stored by that move) are in the downtime", async () => {
+    const { svc, w } = make({ appRunner: true, childTimes: { a2: { sourceStoppedAt: "2026-12-15T10:00:03.000Z", targetServedAt: "2026-12-15T10:00:40.000Z" } } });
+    await svc.run("pm1");
+    const plan = planOf(w);
+    expect(plan.downtime?.apps.a2).toEqual({ stoppedAt: "2026-12-15T10:00:03.000Z", servedAt: "2026-12-15T10:00:40.000Z" });
+    const a2 = plan.report?.downtime?.apps.find((x) => x.itemRef === "a2");
+    expect(a2).toMatchObject({ name: "worker", seconds: 37 });
+    expect(plan.report?.downtime?.apps.map((x) => x.itemRef).sort()).toEqual(["a1", "a2"]);
+  });
+
+  it("an app that was not running has no downtime entry", async () => {
+    const { svc, w } = make({ appRunner: true });
+    w.apps.get("a2")!.status = "STOPPED";
+    await svc.run("pm1");
+    expect(planOf(w).downtime?.apps.a2).toBeUndefined();
   });
 });
 

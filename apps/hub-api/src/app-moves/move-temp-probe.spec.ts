@@ -1,4 +1,6 @@
 import type { MoveDomainsReport } from "@tugra/shared";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { probeTempAddress, type DomainsDeps } from "./move-domains";
 
 const T0 = new Date("2026-12-15T10:00:00Z");
@@ -73,5 +75,18 @@ describe("probeTempAddress (row 72): the app is asked once, through the new serv
     const w = world({ https: false });
     await probeTempAddress(w.deps, "m1");
     expect(w.sent[0].script).toContain("--resolve 'shop.example.com:80:5.6.7.8'");
+  });
+});
+
+describe("what the owner is told about a failed probe is true (evening review)", () => {
+  const web = (f: string) => JSON.parse(readFileSync(join(__dirname, "../../../web/src/i18n/locales/en", f), "utf8")) as Record<string, unknown>;
+  it("the warning says the names were left where they are, and does not claim DNS was never going to be touched", () => {
+    const t = web("apps.json")["moveWarn_temp_probe_failed"] as string;
+    expect(t).toMatch(/left where (it|they) (is|are)/i);
+    expect(t).not.toMatch(/was not touched/i);
+  });
+  it("the DNS step held back for it has a reason line", () => {
+    const reasons = (web("projectMove.json").dns as { reason: Record<string, string> }).reason;
+    expect(reasons["target_not_serving"]).toMatch(/did not answer/i);
   });
 });

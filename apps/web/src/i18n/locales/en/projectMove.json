@@ -330,7 +330,8 @@
       "changed_meanwhile": "A record was changed by someone while the move ran, so it was not touched.",
       "ipv6_unverified": "It has an IPv6 record and the new server's IPv6 setup is not known, so it was not touched.",
       "unreadable": "DNS could not be read for this name right now.",
-      "zone_not_delegated": "The DNS zone at your provider is not the one your domain's nameservers point to, so the name was not touched."
+      "zone_not_delegated": "The DNS zone at your provider is not the one your domain's nameservers point to, so the name was not touched.",
+      "target_not_serving": "The new server did not answer for this app through its own address, so the name was left where it is. Check the app on the new server, then point the name at it yourself."
     },
     "early": "This name already pointed at the new server before the move finished.",
     "record": "{type} {name}: {old} to {new}",

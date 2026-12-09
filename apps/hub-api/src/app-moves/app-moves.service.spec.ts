@@ -422,6 +422,15 @@ describe("AppMovesService.start", () => {
     expect((plain.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).not.toHaveProperty("undoOf");
   });
 
+  it("a project move can have a writer's domain work deferred: the flag is in the stored plan, and only then", async () => {
+    const t = make();
+    await t.svc.start("u1", "capp", startInput, { parentId: "pm1", deferDomains: true });
+    expect((t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).toMatchObject({ deferDomains: true });
+    const plain = make();
+    await plain.svc.start("u1", "capp", startInput, { parentId: "pm1" });
+    expect((plain.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).not.toHaveProperty("deferDomains");
+  });
+
   it("rows are inserted under the app's FOR UPDATE lock", async () => {
     const t = make();
     await t.svc.start("u1", "capp", startInput);

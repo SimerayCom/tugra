@@ -86,7 +86,7 @@ export class AppMovesService {
    * `opts.parentId` (internal, never part of the API input) names the project move that starts this one: it is written WITH the row, in the
    * same insert, so a move of a project can never exist for a moment as an orphan that its own sweeper would treat as free-standing.
    */
-  async start(userId: string, appId: string, input: StartAppMoveInput, opts: { parentId?: string; undoOf?: string } = {}): Promise<{ moveId: string; phase: "QUEUED" }> {
+  async start(userId: string, appId: string, input: StartAppMoveInput, opts: { parentId?: string; undoOf?: string; deferDomains?: boolean } = {}): Promise<{ moveId: string; phase: "QUEUED" }> {
     const app = await this.authorizeMutate(userId, appId);
     const target = await this.requireTarget(app, input.targetServerId);
     if (input.confirmName !== app.name) {
@@ -130,7 +130,7 @@ export class AppMovesService {
               targetServerId: target.id,
               prevStatus: app.status,
               // an undo names the forward move it reverses: only that move's DNS ledger may be restored by this one (see move-domains.ts)
-              plan: { ...pre.plan, ...(opts.undoOf ? { undoOf: opts.undoOf } : {}), ...(input.shortOutage ? { precopy: true } : {}) } as unknown as Prisma.InputJsonValue,
+              plan: { ...pre.plan, ...(opts.undoOf ? { undoOf: opts.undoOf } : {}), ...(opts.deferDomains ? { deferDomains: true } : {}), ...(input.shortOutage ? { precopy: true } : {}) } as unknown as Prisma.InputJsonValue,
               acks: input.acknowledge as unknown as Prisma.InputJsonValue,
               repointDns: input.repointDns,
               retainDays: input.archiveRetainDays,
