@@ -48,8 +48,11 @@ two S3 endpoints in a helper container of the agent's own image. It is the unmod
 a release and verified against a sha256 at image build time (see deploy/Dockerfile.agent), and it is only executed as a
 separate program (never linked into Tugra code).
   Source:  https://github.com/minio/mc (release RELEASE.2025-08-13T08-35-41Z)
-  License: GNU Affero General Public License v3.0, https://www.gnu.org/licenses/agpl-3.0.html
-           (source for the shipped binary: https://github.com/minio/mc/tree/RELEASE.2025-08-13T08-35-41Z)
+  License: GNU Affero General Public License v3.0 or later
+  In the image: /usr/share/doc/tugra-agent/third-party/mc/ (LICENSE, NOTICE, CREDITS, SOURCE.md, mc.spdx.json)
+  Corresponding source (including all Go module dependencies at the linked versions):
+           https://github.com/SimerayCom/tugra/releases/download/mc-RELEASE.2025-08-13T08-35-41Z/mc-corresponding-source-RELEASE.2025-08-13T08-35-41Z.tar.gz
+           Upstream: https://github.com/minio/mc/tree/RELEASE.2025-08-13T08-35-41Z
 MinIO is a trademark of MinIO, Inc.; the name is used here only to identify the software.
 
 IP geolocation database

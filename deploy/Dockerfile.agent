@@ -96,6 +96,10 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/l
 COPY --from=build /tugra-agent /usr/local/bin/tugra-agent
 # Pinned MinIO client (see the `mc` stage). Used by object-migration helper containers: `docker run --entrypoint mc <agent image>`.
 COPY --from=mc /out/mc /usr/local/bin/mc
+# mc is AGPL-3.0-or-later: its license, notices and the directions to its corresponding source ship next to it, and
+# mc.spdx.json declares its license so the image SBOM carries it (the SBOM scanner reads embedded SPDX documents).
+COPY NOTICE /usr/share/doc/tugra-agent/NOTICE
+COPY deploy/third-party/mc/ /usr/share/doc/tugra-agent/third-party/mc/
 # Baked DB-IP Lite Country database (may be absent if the build-time download failed; copying the directory
 # contents never fails on an empty source). Path must match traffic.BakedGeoIPPath.
 COPY --from=geoip /out/ /usr/share/tugra/geoip/
