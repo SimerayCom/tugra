@@ -337,10 +337,15 @@ export function stallWatchLines(file: string, stallSec: number, pollSec = XFER_P
     `    __stop() { echo "TUGRA_STALLED: $1" >&2; __cancel; kill -USR2 $$ 2>/dev/null; __kids TERM; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; __kids KILL; for __i in 1 2 3 4 5; do sleep 1; kill -0 $$ 2>/dev/null || exit 0; done; kill -KILL $$ 2>/dev/null; exit 0; }`,
     // a counting stage (`dd`) is running somewhere below the script
     `    __dd() { pgrep -P "$1" -x dd >/dev/null 2>&1 && return 0; for __c in $(pgrep -P "$1" 2>/dev/null); do __dd "$__c" && return 0; done; return 1; }`,
-    `    __last=-1; __idle=0; __t=0; __seen=0; __pre=0; __tail=0; __dead=0; __lock=0; __lsz=-1; __pns=-1; __t0=$(date +%s)`,
-    // the deadline is WALL CLOCK (what `date` says, probes and every slow call included), never a count of polls
+    // Elapsed time is read from a MONOTONIC clock: the seconds since boot in /proc/uptime (the agent is Linux), `printf %d` of its first field because
+    // that works in mawk as in gawk. A step of the wall clock (an NTP correction, a manual change, a VM resume) must not move a deadline: a backward step
+    // would stretch a ten-minute outage budget by the size of the step, a forward one would abort the run early. Only where /proc/uptime does not exist
+    // (a macOS test host) does it fall back to `date +%s`. A caller that already defines __now (a test with a clock of its own) keeps its own.
+    `    declare -F __now >/dev/null 2>&1 || __now() { __u=$(awk 'NR==1{printf "%d\\n",$1}' /proc/uptime 2>/dev/null); case "$__u" in ''|*[!0-9]*) date +%s ;; *) printf '%s\\n' "$__u" ;; esac; }`,
+    `    __last=-1; __idle=0; __t=0; __seen=0; __pre=0; __tail=0; __dead=0; __lock=0; __lsz=-1; __pns=-1; __t0=$(__now)`,
+    // the deadline is ELAPSED time on that clock (probes and every slow call included), never a count of polls
     ...(opts.deadlineSec
-      ? [`    __dl() { if [ $(($(date +%s) - __t0)) -ge ${opts.deadlineSec} ]; then ${kill(`the run did not finish within its deadline of ${opts.deadlineSec}s`)}; fi; }`]
+      ? [`    __dl() { if [ $(($(__now) - __t0)) -ge ${opts.deadlineSec} ]; then ${kill(`the run did not finish within its deadline of ${opts.deadlineSec}s`)}; fi; }`]
       : []),
     // sleep holds no pipe of the run: the agent waits for the script's output to close, and a watcher's sleep outliving the script
     // would keep it open until the agent gives up on the run. The watcher itself still holds the run's output, so it looks for its
