@@ -175,7 +175,8 @@ export class InPlaceCutover {
     const stale = st.status === "TESTING" && staleWorkers(st).length > 0;
     const driftPending = ctx.step.compensation?.inPlaceDriftPending === true && st.status === "TESTING";
     // the passes of the dark test expire: the owner's go-ahead may come long after them, and the swap then asks for the test again (against the same reviewed plan)
-    const retest = st.status === "TESTING" && !st.gate.ok && st.gate.code === "not_tested";
+    // ...and so does a takeover with a Coolify answer never read (a legacy run waiting at CUTOVER): testing again is what reads it, under the same approval
+    const retest = st.status === "TESTING" && !st.gate.ok && (st.gate.code === "not_tested" || st.gate.code === "no_baseline");
     if (((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") || stale || driftPending || retest) {
       const verify = ctx.stepState("VERIFY");
       if (verify.status !== "PASSED") throw new StepFailure("cutover.verify-not-passed", {}, false);

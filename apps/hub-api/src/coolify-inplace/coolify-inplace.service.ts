@@ -314,8 +314,8 @@ const exactParts = (c: { repoDigests?: string[]; imageVersion?: string }): { rep
 /** A plain app (not a database, not a service, not one that is switched rather than tested alongside) whose container has to be up before its domains are judged. */
 const needsReadyGate = (i: TakeoverItem): boolean => (i.kind === undefined || i.kind === "app") && !i.exclusive && !i.afterSwitch;
 
-/** The same reading of a host (both statuses and both bodies)? */
-const sameProbe = (a: ProbeResult, b: ProbeResult): boolean => a.status === b.status && a.status2 === b.status2 && a.hash === b.hash && a.hash2 === b.hash2;
+/** The same reading of a host (both statuses, both bodies and where it redirects to: a redirect that now goes elsewhere is another answer)? */
+const sameProbe = (a: ProbeResult, b: ProbeResult): boolean => a.status === b.status && a.status2 === b.status2 && a.hash === b.hash && a.hash2 === b.hash2 && (a.location ?? null) === (b.location ?? null);
 
 const emptyRollback = (): Rollback => ({ bindBefore: "public", proxyBefore: "unknown", darkStarted: false, exclusiveStopped: false, swapStarted: false });
 
@@ -2735,6 +2735,10 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       const changed = switchedNow.find((x) => st.get(x.c.id) !== "true" && st.get(x.c.id) !== "false");
       if (changed) throw new ConflictException({ statusCode: 409, message: "takeover_source_changed", code: "takeover_source_changed", app: changed.i.name.slice(0, 80) });
     }
+    // The gate at the door was judged before this preflight, which can take minutes: a pass or a yardstick that went stale meanwhile must not authorize
+    // the switch. Judged again right before it starts, with nothing of Coolify's touched yet.
+    const gateNow = swapGate(items, this.latestTest(row), this.world.now());
+    if (!gateNow.ok) throw new ConflictException({ statusCode: 409, message: `takeover_${gateNow.code}`, code: `takeover_${gateNow.code}`, ...(gateNow.itemRef ? { itemRef: gateNow.itemRef } : {}), ...(gateNow.host ? { host: gateNow.host } : {}) });
     const plan = this.planOf(row);
     const rb = this.rollbackOf(row);
     await this.setStatus(row, "SWAPPING", null);
@@ -3048,7 +3052,13 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    */
   private async checkFinalOwned(userId: string, row: Row, serverId: string, items: TakeoverItem[], booting: ReadonlySet<string>, waitReady: boolean, auto: boolean, resume = false): Promise<"owned" | "lost" | "unknown" | "blocked"> {
     const uncredit = (): void => {
-      for (const i of items) for (const d of i.domains) if (i.state === "switched" && !booting.has(i.itemRef) && d.finalCheck !== "pending") d.finalCheck = "pending";
+      for (const i of items) {
+        for (const d of i.domains) {
+          if (i.state !== "switched" || booting.has(i.itemRef)) continue;
+          if (d.finalCheck !== "pending") d.finalCheck = "pending";
+          delete d.finalPassedAt;
+        }
+      }
     };
     const block = async (code: "route_ambiguous" | "baseline_missing"): Promise<"blocked"> => {
       uncredit();
@@ -3246,6 +3256,23 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
   private async portsLost(userId: string, row: Row, serverId: string, auto: boolean): Promise<boolean> {
     const held = await swapHostState(this.host, serverId, this.planOf(row).proxy.containerId).catch(() => null);
     if (!held || (held.sourceRunning !== true && held.target === "running" && targetPublishesWeb(held))) return false;
+    // While the ports were not Tugra's no answer says anything about Tugra's routes: every verdict the final check had cached (and the note that a
+    // later pass goes on from them) is taken back with the loss, so a pass that regains the ports looks at every domain again instead of
+    // skipping one whose route broke meanwhile. Taken from what is stored (a caller that holds a live list saves its own, already uncredited, afterwards).
+    const list = this.itemsOf(await this.rowOf(row.id));
+    for (const i of list) {
+      if (i.state !== "switched") continue;
+      for (const d of i.domains) {
+        d.finalCheck = "pending";
+        delete d.finalPassedAt;
+      }
+    }
+    await this.saveItems(row.id, list);
+    const rb = this.rollbackOf(await this.rowOf(row.id));
+    if (rb.finalPartial) {
+      rb.finalPartial = false;
+      await this.saveRollback(row.id, rb);
+    }
     await this.setStatus(row, "SWAPPED", "swap_lost");
     await this.audit.log({ actor: userId, action: "coolify.takeover.verify", target: row.id, meta: { failure: "swap_lost", coolifyProxyRunning: held.sourceRunning === true, tugraProxy: held.target, ...(auto ? { auto: true } : {}) } });
     return true;

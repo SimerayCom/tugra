@@ -478,3 +478,31 @@ describe("CUTOVER of an in-place run: which push path is live, per git app", () 
     ]);
   });
 });
+
+describe("CUTOVER of an in-place run: a takeover whose gate says a baseline is missing or the passes expired", () => {
+  const gateOf = (code: "not_tested" | "no_baseline") => st({ gate: { ok: false, code, itemRef: "app:s:web", host: "web.example.com" } });
+  for (const code of ["not_tested", "no_baseline"] as const) {
+    it(`${code}: with the owner's VERIFY approval the takeover is tested again (that collects the missing reading) and the swap then goes on`, async () => {
+      const t = build();
+      const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+      const r = await t.h.act(ctx, obsOf(gateOf(code)));
+      expect(t.port.runPrepare).toHaveBeenCalledTimes(1);
+      expect(t.port.runSwap).toHaveBeenCalledTimes(1);
+      expect(t.port.runPrepare.mock.invocationCallOrder[0]).toBeLessThan(t.port.runSwap.mock.invocationCallOrder[0]);
+      expect(r.outcome).toBe("continue");
+    });
+    it(`${code}: without the approval nothing is re-tested or swapped`, async () => {
+      const t = build();
+      const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: { VERIFY: { status: "PASSED", approval: null } } });
+      await expect(t.h.act(ctx, obsOf(gateOf(code)))).rejects.toMatchObject({ code: "cutover.approval-missing" });
+      expect(t.port.runPrepare).not.toHaveBeenCalled();
+      expect(t.port.runSwap).not.toHaveBeenCalled();
+    });
+  }
+  it("a gate that is not one of those two (a failed test) is still refused outright, without a re-test", async () => {
+    const t = build();
+    const { ctx } = makeCtx({ key: "CUTOVER", run: t.run, steps: t.approved });
+    await expect(t.h.act(ctx, obsOf(st({ gate: { ok: false, code: "test_failed", host: "web.example.com" } })))).rejects.toMatchObject({ retryable: false });
+    expect(t.port.runPrepare).not.toHaveBeenCalled();
+  });
+});
