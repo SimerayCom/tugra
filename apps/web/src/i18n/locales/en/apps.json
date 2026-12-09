@@ -1534,6 +1534,7 @@
   "moveWarn_dns_repoint_back_failed": "These names could not be pointed back at the old server: {hostnames}. Do it by hand.",
   "moveWarn_cert_pending": "No certificate yet for: {hostnames}. Tugra asks again with growing pauses; the project move report shows each name.",
   "moveWarn_cert_failed": "A certificate could not be issued for: {hostnames}.",
+  "moveWarn_temp_probe_failed": "The new server did not answer for {hostname} through its own address (HTTP {status}). DNS was not touched; check the app before pointing the name at it.",
   "moveWarn_temp_check_differs": "The new server answers differently from the old one for: {hostnames}.",
   "moveWarn_dns_review_required": "These names need a person to look at their DNS, nothing was changed for them: {hostnames}."
 }

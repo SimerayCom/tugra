@@ -155,11 +155,14 @@
     "dns_repointed": "The DNS change you asked for was made",
     "env_integrity": "All variables are on the new server",
     "log_drains_moved": "The app's log drains send from the new server",
-    "monitor_target": "The uptime monitor watches the app's current address"
+    "monitor_target": "The uptime monitor watches the app's current address",
+    "temp_address": "The app answers through the new server's temporary address, before DNS changes"
   },
   "report": {
     "title": "Report",
     "checkDetail": "{before} before, {after} after",
+    "tempStatus": "HTTP {status}",
+    "tempNoAnswer": "No answer",
     "dnsTitle": "DNS",
     "dnsPending": "Point {host} at {ip}",
     "dnsDone": "{host} was pointed at {ip}",

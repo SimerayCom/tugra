@@ -144,6 +144,7 @@ export const APP_ID = "ckappabcdefghijklmnopqrstu";
 export function kindOf(script: string): string {
   // the certificate read and the proxy nudge of the domain work (the real read wraps a helper container: it must not look like a removal)
   if (script.includes("TUGRA_ACME_NUDGED") || unwrapHostScript(script).includes("TUGRA_CERT2")) return "domain";
+  if (script.includes("TUGRA_TEMP_PROBE")) return "temp-probe";
   if (script.includes("TUGRA_STAGED_OK")) return "prebuild-staged";
   if (script.includes("TUGRA_PREBUILD")) return "prebuild";
   if (script.startsWith("docker rmi")) return "prebuild-rm";
@@ -485,6 +486,7 @@ export class FakeWorld {
         const names = [...script.matchAll(/TUGRA_VX_VOL (\S+) removed/g)].map((m) => m[1]);
         return { exitCode: 0, output: names.map((n) => `TUGRA_VX_VOL ${n} removed`).join("\n") + "\nTUGRA_VX_CLEANUP_DONE\n" };
       }
+      case "temp-probe": return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\n" };
       default: return { exitCode: 0, output: "" };
     }
   }

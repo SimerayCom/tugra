@@ -738,6 +738,56 @@ describe("AppMoveRunnerService — failure after the cutover rolls back from the
   });
 });
 
+describe("AppMoveRunnerService — the temporary address is probed before any DNS step (row 72)", () => {
+  it("after the app's own deploy on the target, the new server is asked once for the app's name by address; the answer is in the report; DNS is written only afterwards", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    let dnsWrittenAtProbe = -1;
+    let phaseAtProbe = "";
+    let runsOnAtProbe = "";
+    w.handlers["temp-probe"] = [
+      (_n, server, script) => {
+        dnsWrittenAtProbe = w.provider.applied.length;
+        phaseAtProbe = String(w.move.phase);
+        runsOnAtProbe = server;
+        expect(script).toContain("--resolve 'blog.example.com:443:5.6.7.8'");
+        return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\n" };
+      },
+    ];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("temp-probe")).toHaveLength(1);
+    expect(runsOnAtProbe).toBe("s2"); // the target server
+    expect(phaseAtProbe).toBe("FINALIZING"); // after the deploy
+    expect(dnsWrittenAtProbe).toBe(0); // before any DNS record was written
+    expect(w.provider.applied.length).toBeGreaterThan(0); // and the DNS step did happen afterwards
+    const dom = (w.move.domainsReport as { domains: Array<{ hostname: string; probe?: unknown }> }).domains.find((x) => x.hostname === "blog.example.com")!;
+    expect(dom.probe).toMatchObject({ address: "5.6.7.8", status: 200, ok: true });
+    expect((w.move.warnings as Array<{ code: string }>).map((x) => x.code)).not.toContain("temp_probe_failed");
+  });
+
+  it("a failed probe is a warning with the status, never a reason to roll the move back", async () => {
+    const w = new FakeWorld({ repointDns: false });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 502 0\n" })];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "temp_probe_failed", details: { hostname: "blog.example.com", status: 502 } }]));
+  });
+
+  it("an app with no name (a worker) is not probed", async () => {
+    const w = new FakeWorld({});
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.onHost("temp-probe")).toHaveLength(0);
+  });
+});
+
 describe("AppMoveRunnerService — finalize is best-effort per step", () => {
   it("DNS repoint, source cleanup and staging cleanup failures become warnings; the move still COMPLETES, and the failed name says why", async () => {
     const w = new FakeWorld({ repointDns: true });

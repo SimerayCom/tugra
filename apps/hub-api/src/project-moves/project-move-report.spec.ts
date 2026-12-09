@@ -280,6 +280,29 @@ describe("buildReport (end)", () => {
   });
 });
 
+describe("the temporary-address check of an app (row 72)", () => {
+  const T = "2026-12-15T10:00:00.000Z";
+  const withProbe = (probe: { address: string; status: number | null; ok: boolean; checkedAt: string } | null): ReportFacts =>
+    facts({ apps: [{ id: "a1", name: "web", serverId: "s2", status: "RUNNING", wasRunning: true, hostnames: ["web.example.com"], domains: { v: 1, updatedAt: T, domains: [{ hostname: "web.example.com", ...(probe ? { probe } : {}) }] } }] });
+
+  it("an app that answered through the new address has a green line with the HTTP status", () => {
+    const c = buildReport(withProbe({ address: "5.6.7.8", status: 200, ok: true, checkedAt: T })).checks.find((x) => x.code === "temp_address");
+    expect(c).toEqual({ code: "temp_address", itemRef: "a1", name: "web", ok: true, blocking: false, status: 200 });
+  });
+
+  it("one that did not shows as failed with its status (or none), but never fails the move: the data and the app are already on the target", () => {
+    const bad = buildReport(withProbe({ address: "5.6.7.8", status: 502, ok: false, checkedAt: T }));
+    expect(bad.checks.find((x) => x.code === "temp_address")).toMatchObject({ ok: false, blocking: false, status: 502 });
+    expect(reportOk(bad)).toBe(true);
+    expect(buildReport(withProbe({ address: "5.6.7.8", status: null, ok: false, checkedAt: T })).checks.find((x) => x.code === "temp_address")).toMatchObject({ ok: false, status: null });
+  });
+
+  it("no line when the app was never probed (a worker, a stopped app, an older move)", () => {
+    expect(buildReport(withProbe(null)).checks.map((c) => c.code)).not.toContain("temp_address");
+    expect(buildReport(facts()).checks.map((c) => c.code)).not.toContain("temp_address");
+  });
+});
+
 describe("overlayDomains keeps the measured downtime", () => {
   it("the part taken fresh from the app moves does not drop the outage the move measured", () => {
     const downtime = { apps: [{ itemRef: "a1", name: "web", stoppedAt: "2026-12-15T10:00:05.000Z", servedAt: "2026-12-15T10:00:47.000Z", seconds: 42 }], totalSeconds: 42 };

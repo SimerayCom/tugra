@@ -49,7 +49,7 @@ import { PartTransferService, type PartTransferHandle } from "./part-transfer.se
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
 import { collectReservedPorts, parseExtraPorts } from "./move-preflight";
 import { CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverColumn } from "./move-cutover";
-import { captureDomainBaseline, finalizeDomains, makeDomainsDeps, reportDomainsAfterRollback, type DomainsDeps, type MoveWarningOut } from "./move-domains";
+import { captureDomainBaseline, finalizeDomains, makeDomainsDeps, probeTempAddress, reportDomainsAfterRollback, type DomainsDeps, type MoveWarningOut } from "./move-domains";
 import { purgeMoveSource, targetLeftovers } from "./app-move-archive";
 import { asArray, type MoveWarning, type StoredVolume } from "./move-types";
 import type { MoveAckInput } from "./dto";
@@ -1153,6 +1153,9 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     await this.setPhase(id, "FINALIZING");
     const move = await this.load(id);
     const app = await this.prisma.application.findUnique({ where: { id: move.appId } });
+
+    // (0) the new server is asked once for the app's name by its address, before any DNS record is touched
+    if (app) await this.domainWork(id, probeTempAddress);
 
     // (1) DNS, certificates and the page by address, per name (a failure is a report line and a warning, never a rollback)
     if (app) await this.domainWork(id, finalizeDomains);

@@ -128,6 +128,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
                 {c.consistency && c.code === "db_users_match" && <span style={dim}>{t("projectMove.report.usersCarried", { count: c.consistency.users })}</span>}
                 {c.consistency && c.code === "db_schema_match" && c.consistency.definersRewritten > 0 && <span style={dim}>{t("projectMove.report.definersRewritten", { count: c.consistency.definersRewritten })}</span>}
                 {c.detail && <span style={dim}>{t("projectMove.report.checkDetail", c.detail)}</span>}
+                {c.code === "temp_address" && <span style={dim}>{c.status ? t("projectMove.report.tempStatus", { status: c.status }) : t("projectMove.report.tempNoAnswer")}</span>}
               </li>
             ))}
           </ul>

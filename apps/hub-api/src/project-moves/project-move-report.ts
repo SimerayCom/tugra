@@ -66,6 +66,9 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
   for (const a of f.apps) {
     if (a.envBefore && a.envAfter) checks.push({ code: "env_integrity", itemRef: a.id, name: a.name, ok: sameEnv(a.envBefore, a.envAfter), detail: { before: a.envBefore.count, after: a.envAfter.count } });
     if (a.drainsTotal && a.drainsOnTarget !== undefined) checks.push({ code: "log_drains_moved", itemRef: a.id, name: a.name, ok: a.drainsOnTarget === a.drainsTotal, blocking: false, detail: { before: a.drainsTotal, after: a.drainsOnTarget } });
+    // the app was asked once through the new server's temporary address before DNS changed: what it answered (never blocking: the app is already there)
+    const probe = a.domains?.domains.find((x) => x.probe)?.probe;
+    if (probe) checks.push({ code: "temp_address", itemRef: a.id, name: a.name, ok: probe.ok, blocking: false, status: probe.status });
     if (a.monitorPointsAtApp !== undefined && a.monitorPointsAtApp !== null) checks.push({ code: "monitor_target", itemRef: a.id, name: a.name, ok: a.monitorPointsAtApp, blocking: false });
   }
   for (const d of f.dbs) {

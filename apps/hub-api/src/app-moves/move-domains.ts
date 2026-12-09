@@ -8,6 +8,7 @@ import type { ProviderRec } from "../cutover/cutover.logic";
 import { realTransport, samplePageAt, type PageTransport } from "../migration-safety/preview-fetch";
 import { memoryAcmeStore, prismaAcmeStore } from "./acme-reservations";
 import type { AcmeStore } from "./acme-budget";
+import { buildTempProbeScript, parseTempProbe, tempProbeOk } from "./move-temp-probe";
 import { dnsReadiness, runCertRound, type CertDeps, type CertHost } from "./move-domain-cert";
 import { aliasHostsOf, baselineOf, customHostsOf, emptyReport, hostsOfApp, parseReport, planFromPublic, serverIps, snapOf, tempCheck, whereHostPoints, withDomain, type PublicObservation } from "./move-domain-plan";
 import { ledgerZoneDelegated, readProviderRecords, repointDomains, restoreDomains, type DelegationLookup, type DomainDnsResult, type MoveDnsApi } from "./move-dns";
@@ -21,7 +22,7 @@ import { ledgerZoneDelegated, readProviderRecords, repointDomains, restoreDomain
  */
 
 export interface MoveWarningOut {
-  code: "dns_repoint_failed" | "dns_manual_repoint" | "dns_review_required" | "dns_switched_early" | "dns_points_at_target" | "dns_repointed_back" | "dns_repoint_back_failed" | "cert_pending" | "cert_failed" | "temp_check_differs";
+  code: "dns_repoint_failed" | "dns_manual_repoint" | "dns_review_required" | "dns_switched_early" | "dns_points_at_target" | "dns_repointed_back" | "dns_repoint_back_failed" | "cert_pending" | "cert_failed" | "temp_check_differs" | "temp_probe_failed";
   details: Record<string, unknown>;
 }
 
@@ -367,6 +368,31 @@ export async function finalizeDomains(d: DomainsDeps, moveId: string): Promise<M
     out.push({ code: "dns_repoint_failed", details: {} });
   }
   return out;
+}
+
+/**
+ * After the app's own deploy on the target and BEFORE any DNS step: ask the new server once for the app's name by its address (the generated
+ * host, or the first custom name, resolved to the target's address) and keep what it said in the report. A name it does not answer for is a
+ * warning with the status, never a reason to roll the move back. An app with no name (a worker, a host-port app), a stopped app and a
+ * target with no address have nothing to ask.
+ */
+export async function probeTempAddress(d: DomainsDeps, moveId: string): Promise<MoveWarningOut[]> {
+  try {
+    const l = await load(d, moveId);
+    if (!l?.app || l.move.prevStatus !== "RUNNING" || l.app.serverId !== l.move.targetServerId) return [];
+    const host = (l.app.domain ?? "").trim().toLowerCase();
+    const address = l.to.v4[0] ?? l.to.v6[0];
+    if (!host || !address) return [];
+    const out = await d.sendAgent(l.move.targetServerId, buildTempProbeScript({ host, address, https: l.app.https !== false }));
+    const answer = out === null ? null : parseTempProbe(out);
+    const ok = tempProbeOk(answer);
+    const status = answer?.status ?? null;
+    const report = withDomain(l.report ?? emptyReport(d.now()), host, { probe: { address, status, ok, checkedAt: d.now().toISOString() } }, d.now());
+    await save(d, moveId, report);
+    return ok ? [] : [{ code: "temp_probe_failed", details: { hostname: host, status } }];
+  } catch {
+    return [];
+  }
 }
 
 // ───────────────────────────── the move ended badly ─────────────────────────────
