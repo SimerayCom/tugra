@@ -786,13 +786,53 @@
                         "checkedAt": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "step": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "preparing",
+                            "restarting"
+                          ]
+                        },
+                        "attempts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maxAttempts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "reason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "detail": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "nextAttemptAt": {
+                          "nullable": true,
+                          "type": "string"
                         }
                       },
                       "required": [
                         "version",
                         "behind",
                         "state",
-                        "checkedAt"
+                        "checkedAt",
+                        "step",
+                        "attempts",
+                        "maxAttempts",
+                        "reason",
+                        "detail",
+                        "startedAt",
+                        "nextAttemptAt"
                       ],
                       "additionalProperties": false
                     },
@@ -1165,13 +1205,53 @@
                         "checkedAt": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "step": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "preparing",
+                            "restarting"
+                          ]
+                        },
+                        "attempts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maxAttempts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "reason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "detail": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "nextAttemptAt": {
+                          "nullable": true,
+                          "type": "string"
                         }
                       },
                       "required": [
                         "version",
                         "behind",
                         "state",
-                        "checkedAt"
+                        "checkedAt",
+                        "step",
+                        "attempts",
+                        "maxAttempts",
+                        "reason",
+                        "detail",
+                        "startedAt",
+                        "nextAttemptAt"
                       ],
                       "additionalProperties": false
                     },
@@ -1459,7 +1539,8 @@
                         "error",
                         "notify-only",
                         "needs-intermediate",
-                        "held"
+                        "held",
+                        "updater-not-ready"
                       ]
                     },
                     "targetVersion": {
@@ -1774,13 +1855,53 @@
                         "checkedAt": {
                           "nullable": true,
                           "type": "string"
+                        },
+                        "step": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "preparing",
+                            "restarting"
+                          ]
+                        },
+                        "attempts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maxAttempts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "reason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "detail": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "nextAttemptAt": {
+                          "nullable": true,
+                          "type": "string"
                         }
                       },
                       "required": [
                         "version",
                         "behind",
                         "state",
-                        "checkedAt"
+                        "checkedAt",
+                        "step",
+                        "attempts",
+                        "maxAttempts",
+                        "reason",
+                        "detail",
+                        "startedAt",
+                        "nextAttemptAt"
                       ],
                       "additionalProperties": false
                     },
@@ -1965,6 +2086,161 @@
                     "halfUpdate",
                     "inFlight",
                     "hold"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/api/v1/instance/update/updater/refresh": {
+      "post": {
+        "operationId": "InstanceSettingsController_refreshUpdater",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "started",
+                        "in-progress",
+                        "current",
+                        "unavailable"
+                      ]
+                    },
+                    "updater": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "behind": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unknown",
+                            "current",
+                            "behind",
+                            "refreshing",
+                            "failed"
+                          ]
+                        },
+                        "checkedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "step": {
+                          "nullable": true,
+                          "type": "string",
+                          "enum": [
+                            "preparing",
+                            "restarting"
+                          ]
+                        },
+                        "attempts": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "maxAttempts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "reason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "detail": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "nextAttemptAt": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "version",
+                        "behind",
+                        "state",
+                        "checkedAt",
+                        "step",
+                        "attempts",
+                        "maxAttempts",
+                        "reason",
+                        "detail",
+                        "startedAt",
+                        "nextAttemptAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "updater"
                   ],
                   "additionalProperties": false
                 }
@@ -7455,6 +7731,7 @@
                         "app_move_completed",
                         "app_move_rolled_back",
                         "app_move_failed",
+                        "move_archive_expiring",
                         "coolify_start_blocked",
                         "migration_run_waiting",
                         "migration_run_failed",
@@ -7782,6 +8059,7 @@
                         "app_move_completed",
                         "app_move_rolled_back",
                         "app_move_failed",
+                        "move_archive_expiring",
                         "coolify_start_blocked",
                         "migration_run_waiting",
                         "migration_run_failed",
@@ -8057,6 +8335,7 @@
                         "app_move_completed",
                         "app_move_rolled_back",
                         "app_move_failed",
+                        "move_archive_expiring",
                         "coolify_start_blocked",
                         "migration_run_waiting",
                         "migration_run_failed",
@@ -9970,6 +10249,9 @@
                       "retries": {
                         "type": "number"
                       },
+                      "recoveryChecks": {
+                        "type": "number"
+                      },
                       "timeoutMs": {
                         "type": "number"
                       },
@@ -10064,6 +10346,7 @@
                       "status",
                       "intervalSec",
                       "retries",
+                      "recoveryChecks",
                       "timeoutMs",
                       "resendEvery",
                       "enabled",
@@ -10210,6 +10493,11 @@
                   "retries": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "recoveryChecks": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
                   },
                   "timeoutMs": {
                     "type": "integer",
@@ -10389,6 +10677,9 @@
                     "retries": {
                       "type": "number"
                     },
+                    "recoveryChecks": {
+                      "type": "number"
+                    },
                     "timeoutMs": {
                       "type": "number"
                     },
@@ -10483,6 +10774,7 @@
                     "status",
                     "intervalSec",
                     "retries",
+                    "recoveryChecks",
                     "timeoutMs",
                     "resendEvery",
                     "enabled",
@@ -10744,6 +11036,9 @@
                     "retries": {
                       "type": "number"
                     },
+                    "recoveryChecks": {
+                      "type": "number"
+                    },
                     "timeoutMs": {
                       "type": "number"
                     },
@@ -10838,6 +11133,7 @@
                     "status",
                     "intervalSec",
                     "retries",
+                    "recoveryChecks",
                     "timeoutMs",
                     "resendEvery",
                     "enabled",
@@ -10955,6 +11251,11 @@
                   "retries": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "recoveryChecks": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
                   },
                   "timeoutMs": {
                     "type": "integer",
@@ -11140,6 +11441,9 @@
                     "retries": {
                       "type": "number"
                     },
+                    "recoveryChecks": {
+                      "type": "number"
+                    },
                     "timeoutMs": {
                       "type": "number"
                     },
@@ -11234,6 +11538,7 @@
                     "status",
                     "intervalSec",
                     "retries",
+                    "recoveryChecks",
                     "timeoutMs",
                     "resendEvery",
                     "enabled",
@@ -15300,6 +15605,12 @@
                       "autoDeploy": {
                         "type": "boolean"
                       },
+                      "skipUnchangedPush": {
+                        "type": "boolean"
+                      },
+                      "skipUnchangedPushAvailable": {
+                        "type": "boolean"
+                      },
                       "imageUpdate": {
                         "nullable": true,
                         "type": "object",
@@ -16343,6 +16654,8 @@
                       "baseDirectory",
                       "watchPaths",
                       "autoDeploy",
+                      "skipUnchangedPush",
+                      "skipUnchangedPushAvailable",
                       "imageUpdate",
                       "move",
                       "outputDir",
@@ -16819,6 +17132,12 @@
                       }
                     },
                     "autoDeploy": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPush": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPushAvailable": {
                       "type": "boolean"
                     },
                     "imageUpdate": {
@@ -17864,6 +18183,8 @@
                     "baseDirectory",
                     "watchPaths",
                     "autoDeploy",
+                    "skipUnchangedPush",
+                    "skipUnchangedPushAvailable",
                     "imageUpdate",
                     "move",
                     "outputDir",
@@ -18388,6 +18709,12 @@
                     "autoDeploy": {
                       "type": "boolean"
                     },
+                    "skipUnchangedPush": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPushAvailable": {
+                      "type": "boolean"
+                    },
                     "imageUpdate": {
                       "nullable": true,
                       "type": "object",
@@ -19431,6 +19758,8 @@
                     "baseDirectory",
                     "watchPaths",
                     "autoDeploy",
+                    "skipUnchangedPush",
+                    "skipUnchangedPushAvailable",
                     "imageUpdate",
                     "move",
                     "outputDir",
@@ -19960,6 +20289,12 @@
                     "autoDeploy": {
                       "type": "boolean"
                     },
+                    "skipUnchangedPush": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPushAvailable": {
+                      "type": "boolean"
+                    },
                     "imageUpdate": {
                       "nullable": true,
                       "type": "object",
@@ -21003,6 +21338,8 @@
                     "baseDirectory",
                     "watchPaths",
                     "autoDeploy",
+                    "skipUnchangedPush",
+                    "skipUnchangedPushAvailable",
                     "imageUpdate",
                     "move",
                     "outputDir",
@@ -21480,6 +21817,14 @@
                         "nullable": true,
                         "type": "number"
                       },
+                      "failureReason": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "failureEvidence": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "waitReason": {
                         "nullable": true,
                         "type": "object",
@@ -21544,6 +21889,8 @@
                       "hasLogs",
                       "buildPeakBytes",
                       "imageBytes",
+                      "failureReason",
+                      "failureEvidence",
                       "waitReason"
                     ],
                     "additionalProperties": false
@@ -23066,6 +23413,14 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "failureReason": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "failureEvidence": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "waitReason": {
                       "nullable": true,
                       "type": "object",
@@ -23194,6 +23549,8 @@
                     "hasLogs",
                     "buildPeakBytes",
                     "imageBytes",
+                    "failureReason",
+                    "failureEvidence",
                     "waitReason",
                     "diffBase",
                     "isCurrent",
@@ -26945,6 +27302,113 @@
                       "maxLength": 200,
                       "pattern": "^(?!.*(?:^|\\/)\\.\\.(?:\\/|$))\\/[A-Za-z0-9._/-]{1,200}$"
                     }
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/api/v1/apps/{id}/skip-unchanged-push": {
+      "put": {
+        "operationId": "ApplicationsController_setSkipUnchangedPush",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -31931,6 +32395,12 @@
                         "autoDeploy": {
                           "type": "boolean"
                         },
+                        "skipUnchangedPush": {
+                          "type": "boolean"
+                        },
+                        "skipUnchangedPushAvailable": {
+                          "type": "boolean"
+                        },
                         "imageUpdate": {
                           "nullable": true,
                           "type": "object",
@@ -32974,6 +33444,8 @@
                         "baseDirectory",
                         "watchPaths",
                         "autoDeploy",
+                        "skipUnchangedPush",
+                        "skipUnchangedPushAvailable",
                         "imageUpdate",
                         "move",
                         "outputDir",
@@ -33359,6 +33831,12 @@
                       }
                     },
                     "autoDeploy": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPush": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPushAvailable": {
                       "type": "boolean"
                     },
                     "imageUpdate": {
@@ -34404,6 +34882,8 @@
                     "baseDirectory",
                     "watchPaths",
                     "autoDeploy",
+                    "skipUnchangedPush",
+                    "skipUnchangedPushAvailable",
                     "imageUpdate",
                     "move",
                     "outputDir",
@@ -34859,6 +35339,12 @@
                         }
                       },
                       "autoDeploy": {
+                        "type": "boolean"
+                      },
+                      "skipUnchangedPush": {
+                        "type": "boolean"
+                      },
+                      "skipUnchangedPushAvailable": {
                         "type": "boolean"
                       },
                       "imageUpdate": {
@@ -35904,6 +36390,8 @@
                       "baseDirectory",
                       "watchPaths",
                       "autoDeploy",
+                      "skipUnchangedPush",
+                      "skipUnchangedPushAvailable",
                       "imageUpdate",
                       "move",
                       "outputDir",
@@ -36444,6 +36932,12 @@
                       }
                     },
                     "autoDeploy": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPush": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPushAvailable": {
                       "type": "boolean"
                     },
                     "imageUpdate": {
@@ -37489,6 +37983,8 @@
                     "baseDirectory",
                     "watchPaths",
                     "autoDeploy",
+                    "skipUnchangedPush",
+                    "skipUnchangedPushAvailable",
                     "imageUpdate",
                     "move",
                     "outputDir",
@@ -40999,6 +41495,12 @@
                     "autoDeploy": {
                       "type": "boolean"
                     },
+                    "skipUnchangedPush": {
+                      "type": "boolean"
+                    },
+                    "skipUnchangedPushAvailable": {
+                      "type": "boolean"
+                    },
                     "imageUpdate": {
                       "nullable": true,
                       "type": "object",
@@ -42042,6 +42544,8 @@
                     "baseDirectory",
                     "watchPaths",
                     "autoDeploy",
+                    "skipUnchangedPush",
+                    "skipUnchangedPushAvailable",
                     "imageUpdate",
                     "move",
                     "outputDir",
@@ -54671,6 +55175,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "sizeNote": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "destinationId": {
                         "nullable": true,
                         "type": "string"
@@ -54709,6 +55217,7 @@
                       "status",
                       "filename",
                       "sizeBytes",
+                      "sizeNote",
                       "destinationId",
                       "destinationType",
                       "createdBy",
@@ -54817,6 +55326,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "sizeNote": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "destinationId": {
                       "nullable": true,
                       "type": "string"
@@ -54855,6 +55368,7 @@
                     "status",
                     "filename",
                     "sizeBytes",
+                    "sizeNote",
                     "destinationId",
                     "destinationType",
                     "createdBy",
@@ -55102,6 +55616,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "note": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "backupId": {
                         "nullable": true,
                         "type": "string"
@@ -55142,6 +55660,7 @@
                       "status",
                       "exitCode",
                       "errorTail",
+                      "note",
                       "backupId",
                       "databaseId",
                       "sourceDatabaseId",
@@ -55254,6 +55773,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "sizeNote": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "destinationId": {
                         "nullable": true,
                         "type": "string"
@@ -55263,6 +55786,10 @@
                         "type": "string"
                       },
                       "startLsn": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "anchorNote": {
                         "nullable": true,
                         "type": "string"
                       },
@@ -55300,9 +55827,11 @@
                       "status",
                       "filename",
                       "sizeBytes",
+                      "sizeNote",
                       "destinationId",
                       "pgVersion",
                       "startLsn",
+                      "anchorNote",
                       "timeline",
                       "createdBy",
                       "createdAt",
@@ -55410,6 +55939,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "sizeNote": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "destinationId": {
                       "nullable": true,
                       "type": "string"
@@ -55419,6 +55952,10 @@
                       "type": "string"
                     },
                     "startLsn": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "anchorNote": {
                       "nullable": true,
                       "type": "string"
                     },
@@ -55456,9 +55993,11 @@
                     "status",
                     "filename",
                     "sizeBytes",
+                    "sizeNote",
                     "destinationId",
                     "pgVersion",
                     "startLsn",
+                    "anchorNote",
                     "timeline",
                     "createdBy",
                     "createdAt",
@@ -55795,6 +56334,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "note": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "backupId": {
                       "nullable": true,
                       "type": "string"
@@ -55835,6 +56378,7 @@
                     "status",
                     "exitCode",
                     "errorTail",
+                    "note",
                     "backupId",
                     "databaseId",
                     "sourceDatabaseId",
@@ -55968,6 +56512,10 @@
                       "nullable": true,
                       "type": "string"
                     },
+                    "note": {
+                      "nullable": true,
+                      "type": "string"
+                    },
                     "backupId": {
                       "nullable": true,
                       "type": "string"
@@ -56008,6 +56556,7 @@
                     "status",
                     "exitCode",
                     "errorTail",
+                    "note",
                     "backupId",
                     "databaseId",
                     "sourceDatabaseId",
@@ -57657,6 +58206,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "sizeNote": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "destinationId": {
                         "nullable": true,
                         "type": "string"
@@ -57703,6 +58256,7 @@
                       "status",
                       "filename",
                       "sizeBytes",
+                      "sizeNote",
                       "destinationId",
                       "destinationType",
                       "hostServerId",
@@ -57818,6 +58372,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "sizeNote": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "destinationId": {
                         "nullable": true,
                         "type": "string"
@@ -57864,6 +58422,7 @@
                       "status",
                       "filename",
                       "sizeBytes",
+                      "sizeNote",
                       "destinationId",
                       "destinationType",
                       "hostServerId",
@@ -61967,6 +62526,38 @@
                             "mbps"
                           ],
                           "additionalProperties": false
+                        },
+                        "image": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "carry",
+                                "build",
+                                "pull",
+                                "none"
+                              ]
+                            },
+                            "sizeBytes": {
+                              "nullable": true,
+                              "type": "integer"
+                            },
+                            "buildHost": {
+                              "nullable": true,
+                              "type": "string",
+                              "enum": [
+                                "source",
+                                "target"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "sizeBytes"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -62477,6 +63068,70 @@
                       "snapshotKept": {
                         "type": "boolean"
                       },
+                      "rollback": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "cause": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "remaining": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string"
+                                },
+                                "server": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "steps": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "code": {
+                                  "type": "string"
+                                },
+                                "server": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "command": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "code",
+                                "server",
+                                "name",
+                                "command"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "cause",
+                          "remaining",
+                          "steps"
+                        ],
+                        "additionalProperties": false
+                      },
                       "plan": {
                         "nullable": true,
                         "type": "object",
@@ -62784,6 +63439,70 @@
                     },
                     "snapshotKept": {
                       "type": "boolean"
+                    },
+                    "rollback": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "cause": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "remaining": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string"
+                              },
+                              "server": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "code": {
+                                "type": "string"
+                              },
+                              "server": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "command": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "code",
+                              "server",
+                              "name",
+                              "command"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "cause",
+                        "remaining",
+                        "steps"
+                      ],
+                      "additionalProperties": false
                     },
                     "plan": {
                       "nullable": true,
@@ -84648,6 +85367,65 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "dbPorts": {
+                    "default": {},
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "keep"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "internal"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "port"
+                              ]
+                            },
+                            "port": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "port"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -84792,6 +85570,65 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "dbPorts": {
+                    "default": {},
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "keep"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "internal"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "mode"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "port"
+                              ]
+                            },
+                            "port": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            }
+                          },
+                          "required": [
+                            "mode",
+                            "port"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
                   },
                   "repointDns": {
                     "default": false,

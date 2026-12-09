@@ -196,6 +196,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instance/update/updater/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["InstanceSettingsController_refreshUpdater"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instance/update/stream": {
         parameters: {
             query?: never;
@@ -2701,6 +2717,22 @@ export interface paths {
         };
         get?: never;
         put: operations["ApplicationsController_setReadOnlyRootfs"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/apps/{id}/skip-unchanged-push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ApplicationsController_setSkipUnchangedPush"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10415,6 +10447,14 @@ export interface operations {
                             /** @enum {string} */
                             state: "unknown" | "current" | "behind" | "refreshing" | "failed";
                             checkedAt: string | null;
+                            /** @enum {string|null} */
+                            step: "preparing" | "restarting" | null;
+                            attempts: number;
+                            maxAttempts: number;
+                            reason: string | null;
+                            detail: string | null;
+                            startedAt: string | null;
+                            nextAttemptAt: string | null;
                         };
                         halfUpdate: {
                             envVersion: string;
@@ -10507,7 +10547,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        status: "started" | "up-to-date" | "in-progress" | "unconfigured" | "error" | "notify-only" | "needs-intermediate" | "held";
+                        status: "started" | "up-to-date" | "in-progress" | "unconfigured" | "error" | "notify-only" | "needs-intermediate" | "held" | "updater-not-ready";
                         targetVersion: string | null;
                         inFlight?: {
                             /** @enum {string} */
@@ -10627,6 +10667,14 @@ export interface operations {
                             /** @enum {string} */
                             state: "unknown" | "current" | "behind" | "refreshing" | "failed";
                             checkedAt: string | null;
+                            /** @enum {string|null} */
+                            step: "preparing" | "restarting" | null;
+                            attempts: number;
+                            maxAttempts: number;
+                            reason: string | null;
+                            detail: string | null;
+                            startedAt: string | null;
+                            nextAttemptAt: string | null;
                         };
                         halfUpdate: {
                             envVersion: string;
@@ -10746,6 +10794,14 @@ export interface operations {
                             /** @enum {string} */
                             state: "unknown" | "current" | "behind" | "refreshing" | "failed";
                             checkedAt: string | null;
+                            /** @enum {string|null} */
+                            step: "preparing" | "restarting" | null;
+                            attempts: number;
+                            maxAttempts: number;
+                            reason: string | null;
+                            detail: string | null;
+                            startedAt: string | null;
+                            nextAttemptAt: string | null;
                         };
                         halfUpdate: {
                             envVersion: string;
@@ -10775,6 +10831,79 @@ export interface operations {
                                 critical?: boolean;
                             }[];
                         } | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    InstanceSettingsController_refreshUpdater: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "started" | "in-progress" | "current" | "unavailable";
+                        updater: {
+                            version: string | null;
+                            behind: boolean;
+                            /** @enum {string} */
+                            state: "unknown" | "current" | "behind" | "refreshing" | "failed";
+                            checkedAt: string | null;
+                            /** @enum {string|null} */
+                            step: "preparing" | "restarting" | null;
+                            attempts: number;
+                            maxAttempts: number;
+                            reason: string | null;
+                            detail: string | null;
+                            startedAt: string | null;
+                            nextAttemptAt: string | null;
+                        };
                     };
                 };
             };
@@ -14528,7 +14657,7 @@ export interface operations {
                     config: {
                         [key: string]: unknown;
                     };
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
                     categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
@@ -14676,7 +14805,7 @@ export interface operations {
                     teamId: string;
                     url: string;
                     name?: string;
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
                     categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
@@ -14822,7 +14951,7 @@ export interface operations {
                 "application/json": {
                     name?: string;
                     enabled?: boolean;
-                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
+                    eventTypes?: ("deploy_success" | "deploy_failed" | "deploy_rolled_back" | "server_offline" | "hub_outage" | "server_online" | "server_reboot_verified" | "server_reboot_degraded" | "server_reboot_failed" | "swarm_degraded" | "ssl_expiring" | "token_expiring" | "backup_failed" | "backup_success" | "backup_missing" | "backup_recovered" | "backup_restore_failed" | "verify_missing" | "verify_recovered" | "volume_backup_success" | "volume_backup_failed" | "scheduled_task_success" | "scheduled_task_failed" | "docker_cleanup_success" | "docker_cleanup_failed" | "container_crashed" | "container_oom" | "container_unhealthy" | "container_mem_pressure" | "rollout_halted" | "rollout_completed" | "rollout_rolled_back" | "rollout_rollback_failed" | "image_update_available" | "app_move_completed" | "app_move_rolled_back" | "app_move_failed" | "move_archive_expiring" | "coolify_start_blocked" | "migration_run_waiting" | "migration_run_failed" | "migration_run_stuck" | "migration_run_completed" | "migration_campaign_held")[];
                     categories?: ("uptime" | "deploy" | "backup" | "server" | "security" | "updates")[];
                     /** @enum {string} */
                     minSeverity?: "info" | "warning" | "critical";
@@ -16064,6 +16193,7 @@ export interface operations {
                         status: "UP" | "DOWN" | "PENDING";
                         intervalSec: number;
                         retries: number;
+                        recoveryChecks: number;
                         timeoutMs: number;
                         resendEvery: number;
                         enabled: boolean;
@@ -16150,6 +16280,7 @@ export interface operations {
                     teamId: string;
                     intervalSec?: number;
                     retries?: number;
+                    recoveryChecks?: number;
                     timeoutMs?: number;
                     resendEvery?: number;
                     channelIds?: string[];
@@ -16197,6 +16328,7 @@ export interface operations {
                         status: "UP" | "DOWN" | "PENDING";
                         intervalSec: number;
                         retries: number;
+                        recoveryChecks: number;
                         timeoutMs: number;
                         resendEvery: number;
                         enabled: boolean;
@@ -16369,6 +16501,7 @@ export interface operations {
                         status: "UP" | "DOWN" | "PENDING";
                         intervalSec: number;
                         retries: number;
+                        recoveryChecks: number;
                         timeoutMs: number;
                         resendEvery: number;
                         enabled: boolean;
@@ -16457,6 +16590,7 @@ export interface operations {
                     name?: string;
                     intervalSec?: number;
                     retries?: number;
+                    recoveryChecks?: number;
                     timeoutMs?: number;
                     resendEvery?: number;
                     thresholdPct?: number;
@@ -16506,6 +16640,7 @@ export interface operations {
                         status: "UP" | "DOWN" | "PENDING";
                         intervalSec: number;
                         retries: number;
+                        recoveryChecks: number;
                         timeoutMs: number;
                         resendEvery: number;
                         enabled: boolean;
@@ -19493,6 +19628,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -19869,6 +20006,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -20348,6 +20487,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -20782,6 +20923,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -21207,6 +21350,8 @@ export interface operations {
                         hasLogs: boolean;
                         buildPeakBytes: number | null;
                         imageBytes: number | null;
+                        failureReason: string | null;
+                        failureEvidence: string | null;
                         waitReason: {
                             /** @enum {string} */
                             code: "ram" | "cap" | "unknown";
@@ -22182,6 +22327,8 @@ export interface operations {
                         hasLogs: boolean;
                         buildPeakBytes: number | null;
                         imageBytes: number | null;
+                        failureReason: string | null;
+                        failureEvidence: string | null;
                         waitReason: {
                             /** @enum {string} */
                             code: "ram" | "cap" | "unknown";
@@ -24769,6 +24916,85 @@ export interface operations {
                     enabled: boolean;
                     /** @default [] */
                     writablePaths?: string[];
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid or malformed request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Authenticated but not permitted (scope or team permission). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Resource not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Rate limit exceeded; see Retry-After. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unexpected server error. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    ApplicationsController_setSkipUnchangedPush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
                 };
             };
         };
@@ -27966,6 +28192,8 @@ export interface operations {
                             baseDirectory: string | null;
                             watchPaths: string[];
                             autoDeploy: boolean;
+                            skipUnchangedPush: boolean;
+                            skipUnchangedPushAvailable: boolean;
                             imageUpdate: {
                                 enabled: boolean;
                                 /** @enum {string} */
@@ -28329,6 +28557,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -28761,6 +28991,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -29251,6 +29483,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -31499,6 +31733,8 @@ export interface operations {
                         baseDirectory: string | null;
                         watchPaths: string[];
                         autoDeploy: boolean;
+                        skipUnchangedPush: boolean;
+                        skipUnchangedPushAvailable: boolean;
                         imageUpdate: {
                             enabled: boolean;
                             /** @enum {string} */
@@ -39318,6 +39554,7 @@ export interface operations {
                         status: string;
                         filename: string;
                         sizeBytes: string | null;
+                        sizeNote: string | null;
                         destinationId: string | null;
                         destinationType: string | null;
                         createdBy: string;
@@ -39399,6 +39636,7 @@ export interface operations {
                         status: string;
                         filename: string;
                         sizeBytes: string | null;
+                        sizeNote: string | null;
                         destinationId: string | null;
                         destinationType: string | null;
                         createdBy: string;
@@ -39557,6 +39795,7 @@ export interface operations {
                         status: "RUNNING" | "SUCCESS" | "FAILED";
                         exitCode: number | null;
                         errorTail: string | null;
+                        note: string | null;
                         backupId: string | null;
                         databaseId: string;
                         sourceDatabaseId: string | null;
@@ -39639,9 +39878,11 @@ export interface operations {
                         status: string;
                         filename: string;
                         sizeBytes: string | null;
+                        sizeNote: string | null;
                         destinationId: string | null;
                         pgVersion: string | null;
                         startLsn: string | null;
+                        anchorNote: string | null;
                         timeline: number | null;
                         createdBy: string;
                         /** Format: date-time */
@@ -39722,9 +39963,11 @@ export interface operations {
                         status: string;
                         filename: string;
                         sizeBytes: string | null;
+                        sizeNote: string | null;
                         destinationId: string | null;
                         pgVersion: string | null;
                         startLsn: string | null;
+                        anchorNote: string | null;
                         timeline: number | null;
                         createdBy: string;
                         /** Format: date-time */
@@ -39960,6 +40203,7 @@ export interface operations {
                         status: "RUNNING" | "SUCCESS" | "FAILED";
                         exitCode: number | null;
                         errorTail: string | null;
+                        note: string | null;
                         backupId: string | null;
                         databaseId: string;
                         sourceDatabaseId: string | null;
@@ -40046,6 +40290,7 @@ export interface operations {
                         status: "RUNNING" | "SUCCESS" | "FAILED";
                         exitCode: number | null;
                         errorTail: string | null;
+                        note: string | null;
                         backupId: string | null;
                         databaseId: string;
                         sourceDatabaseId: string | null;
@@ -41125,6 +41370,7 @@ export interface operations {
                         status: string;
                         filename: string;
                         sizeBytes: string | null;
+                        sizeNote: string | null;
                         destinationId: string | null;
                         destinationType: string | null;
                         hostServerId: string | null;
@@ -41209,6 +41455,7 @@ export interface operations {
                         status: string;
                         filename: string;
                         sizeBytes: string | null;
+                        sizeNote: string | null;
                         destinationId: string | null;
                         destinationType: string | null;
                         hostServerId: string | null;
@@ -43410,6 +43657,13 @@ export interface operations {
                                 ok: boolean;
                                 mbps: number | null;
                             } | null;
+                            image?: {
+                                /** @enum {string} */
+                                mode: "carry" | "build" | "pull" | "none";
+                                sizeBytes: number | null;
+                                /** @enum {string|null} */
+                                buildHost?: "source" | "target" | null;
+                            } | null;
                         };
                     };
                 };
@@ -43646,6 +43900,20 @@ export interface operations {
                         canCancel: boolean;
                         needsAttention: boolean;
                         snapshotKept: boolean;
+                        rollback?: {
+                            cause: string | null;
+                            remaining: {
+                                kind: string;
+                                server?: string;
+                                name?: string;
+                            }[];
+                            steps: {
+                                code: string;
+                                server: string;
+                                name: string;
+                                command: string;
+                            }[];
+                        } | null;
                         plan: {
                             [key: string]: unknown;
                         } | null;
@@ -43766,6 +44034,20 @@ export interface operations {
                         canCancel: boolean;
                         needsAttention: boolean;
                         snapshotKept: boolean;
+                        rollback?: {
+                            cause: string | null;
+                            remaining: {
+                                kind: string;
+                                server?: string;
+                                name?: string;
+                            }[];
+                            steps: {
+                                code: string;
+                                server: string;
+                                name: string;
+                                command: string;
+                            }[];
+                        } | null;
                         plan: {
                             [key: string]: unknown;
                         } | null;
@@ -56301,6 +56583,20 @@ export interface operations {
                         /** @default false */
                         mysqlOrphanDefiners?: boolean;
                     };
+                    /** @default {} */
+                    dbPorts?: {
+                        [key: string]: {
+                            /** @enum {string} */
+                            mode: "keep";
+                        } | {
+                            /** @enum {string} */
+                            mode: "internal";
+                        } | {
+                            /** @enum {string} */
+                            mode: "port";
+                            port: number;
+                        };
+                    };
                 };
             };
         };
@@ -56391,6 +56687,20 @@ export interface operations {
                         mongoReplicaSet?: boolean;
                         /** @default false */
                         mysqlOrphanDefiners?: boolean;
+                    };
+                    /** @default {} */
+                    dbPorts?: {
+                        [key: string]: {
+                            /** @enum {string} */
+                            mode: "keep";
+                        } | {
+                            /** @enum {string} */
+                            mode: "internal";
+                        } | {
+                            /** @enum {string} */
+                            mode: "port";
+                            port: number;
+                        };
                     };
                     /** @default false */
                     repointDns?: boolean;
