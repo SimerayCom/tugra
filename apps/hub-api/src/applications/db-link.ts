@@ -96,27 +96,34 @@ export function withRedisDbIndex(engine: string, uri: string, dbIndex: number | 
   return `${uri.replace(/\/\d*$/, "")}/${dbIndex}`;
 }
 
-const REDIS_URI_PATH = /^rediss?:\/\/[^/?#]*\/([^?#]*)(?:[?#].*)?$/i;
-const REDIS_URI_DB_PARAM = /^rediss?:\/\/[^?#]*\?(?:[^#]*&)?db=([^&#]*)(?:[&#].*)?$/i;
-/** What a connection string names as its database: the path (`/3`) or `?db=3`; null when it names none. */
-const namedDb = (value: string): string | null => {
-  const v = value.trim();
-  const m = REDIS_URI_PATH.exec(v) ?? REDIS_URI_DB_PARAM.exec(v);
-  return m && m[1] !== "" ? m[1] : null;
-};
+const REDIS_URI = /^rediss?:\/\/[^/?#]*(?:\/([^?#]*))?(?:\?([^#]*))?(?:#.*)?$/i;
+type NamedDb = { kind: "none" } | { kind: "raw"; raw: string } | { kind: "undetermined" };
+/** What a connection string says about its database: the path (`/3`), the `?db=3` parameter (when the path is empty), neither, or something that cannot be read. */
+function namedDb(value: string): NamedDb {
+  const m = REDIS_URI.exec(value.trim());
+  if (!m) return { kind: "undetermined" }; // not a Redis address: nothing can be said about its database
+  const path = m[1] ?? "";
+  const param = (m[2] ?? "").split("&").find((p) => p.startsWith("db="))?.slice(3) ?? "";
+  if (path !== "" && param !== "" && path !== param) return { kind: "undetermined" }; // the path and the query disagree
+  const raw = path !== "" ? path : param;
+  return raw === "" ? { kind: "none" } : { kind: "raw", raw };
+}
 
 /** The logical database a connection string names: `redis://:pw@host:6379/3` or `...?db=3`; null for none (database 0) or a value that is not a number a link can keep. */
 export function redisDbIndexOf(value: string): number | null {
-  const raw = namedDb(value);
-  if (raw === null || !/^\d{1,10}$/.test(raw)) return null;
-  const n = Number(raw);
-  return n >= 1 && n <= MAX_REDIS_DB_INDEX ? n : null;
+  const n = namedDb(value);
+  if (n.kind !== "raw" || !/^\d{1,10}$/.test(n.raw)) return null;
+  const idx = Number(n.raw);
+  return idx >= 1 && idx <= MAX_REDIS_DB_INDEX ? idx : null;
 }
 
-/** The string names a database that is not a plain number a link can keep (`/cache`, a number past what the column holds): adopting it would lose where the app's data is. */
+/**
+ * The database a string names cannot be determined or kept (a path that is not a number, a number past what the column holds, a path and a query
+ * that disagree, a value that is not a Redis address): adopting it would lose where the app's data is, so the variable is left alone.
+ */
 export function redisDbIndexUnkeepable(value: string): boolean {
-  const raw = namedDb(value);
-  if (raw === null) return false;
-  if (!/^\d{1,10}$/.test(raw)) return true;
-  return Number(raw) > MAX_REDIS_DB_INDEX;
+  const n = namedDb(value);
+  if (n.kind === "undetermined") return true;
+  if (n.kind === "none") return false;
+  return !/^\d{1,10}$/.test(n.raw) || Number(n.raw) > MAX_REDIS_DB_INDEX;
 }

@@ -60,6 +60,19 @@ describe("a logical database above the default 16 (a server started with `databa
     expect(LinkDatabaseSchema.safeParse({ databaseId: "d", dbIndex: 2047 }).success).toBe(true);
     expect(LinkDatabaseSchema.safeParse({ databaseId: "d", dbIndex: -1 }).success).toBe(false);
   });
+  it("`/?db=7` has an empty path: the query names the database (final review)", () => {
+    expect(redisDbIndexOf("redis://:pw@h:6379/?db=7")).toBe(7);
+    expect(redisDbIndexOf("redis://:pw@h:6379/?timeout=5&db=1500")).toBe(1500);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/?db=7")).toBe(false);
+  });
+  it("a path and a query that agree name that database; ones that differ cannot be determined, and a value that is not a Redis address says nothing (final review)", () => {
+    expect(redisDbIndexOf("redis://:pw@h:6379/3?db=3")).toBe(3);
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/3?db=3")).toBe(false);
+    expect(redisDbIndexOf("redis://:pw@h:6379/3?db=5")).toBeNull();
+    expect(redisDbIndexUnkeepable("redis://:pw@h:6379/3?db=5")).toBe(true);
+    expect(redisDbIndexUnkeepable("oldhost:6379/5")).toBe(true);
+    expect(redisDbIndexUnkeepable("")).toBe(true);
+  });
   it("a value that names a database number the link cannot keep is said so (a path that is not a number, a number past what a column holds)", () => {
     expect(redisDbIndexUnkeepable("redis://:pw@h:6379/1024")).toBe(false);
     expect(redisDbIndexUnkeepable("redis://:pw@h:6379/0")).toBe(false);
@@ -135,6 +148,19 @@ describe("a Redis link keeps its logical database", () => {
     ptx.mockImplementation(async (fn: (t: unknown) => Promise<unknown>) => fn({ application: { update: upd2 }, appDatabaseLink: { create: explicit.linkCreate } }));
     await explicit.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true, dbIndex: 4 });
     expect(upd2.mock.calls.some((c) => "envEnc" in (c[0] as { data: object }).data)).toBe(true);
+  });
+
+  it("taking over `/?db=7` keeps 7; taking over an ambiguous or unreadable value deletes nothing (final review)", async () => {
+    const d = deps({ REDIS_URL: "redis://:old@oldhost:6379/?db=7" });
+    await d.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true });
+    expect(d.linkCreate.mock.calls[0][0].data.dbIndex).toBe(7);
+    for (const value of ["redis://:old@oldhost:6379/3?db=5", "oldhost:6379/5", ""]) {
+      const x = deps({ REDIS_URL: value, OTHER: "1" });
+      const upd = jest.fn().mockResolvedValue({});
+      (x.svc as unknown as { prisma: { $transaction: jest.Mock } }).prisma.$transaction.mockImplementation(async (fn: (t: unknown) => Promise<unknown>) => fn({ application: { update: upd }, appDatabaseLink: { create: x.linkCreate } }));
+      await x.svc.create("u1", "app1", { databaseId: "r1", envVar: "REDIS_URL", adoptEnv: true });
+      expect(upd.mock.calls.filter((c) => "envEnc" in (c[0] as { data: object }).data)).toEqual([]);
+    }
   });
 
   it("a database number on a link to another engine is refused", async () => {
