@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { MoveAckSchema } from "../app-moves/dto";
 
+/** What to do with a database's published host port on the new server: keep it, publish another, or none (internal only). */
+export const DbPortChoiceSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("keep") }).strict(),
+  z.object({ mode: z.literal("internal") }).strict(),
+  z.object({ mode: z.literal("port"), port: z.number().int().min(1).max(65535) }).strict(),
+]);
+
 /** Read-only: what would move and what stops it. Nothing is changed. */
 export const PreviewProjectMoveSchema = z
   .object({
@@ -10,6 +17,8 @@ export const PreviewProjectMoveSchema = z
     sourceServerId: z.string().min(1).max(64).optional(),
     /** The risks the owner accepts for the apps' own moves (same list as one app's move). */
     acknowledge: MoveAckSchema.prefault({}),
+    /** Per database id: what to do with its published host port on the new server (absent = keep the same port when it is free). */
+    dbPorts: z.record(z.string().min(1).max(64), DbPortChoiceSchema).prefault({}),
   })
   .strict();
 export type PreviewProjectMoveInput = z.infer<typeof PreviewProjectMoveSchema>;

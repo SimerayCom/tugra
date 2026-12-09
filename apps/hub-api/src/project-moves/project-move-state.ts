@@ -1,5 +1,6 @@
-import type { ProjectMoveItemView, ProjectMoveReport } from "@tugra/shared";
+import type { ProjectMoveConsistencyDb, ProjectMoveItemProgress, ProjectMoveItemView, ProjectMovePitrReason, ProjectMoveReport } from "@tugra/shared";
 import type { MoveAckInput } from "../app-moves/dto";
+import type { SourceJobs } from "./db-move-jobs";
 
 /**
  * What a project move remembers between steps (`ProjectMove.plan`, JSON). Ids, names and fixed stages only: no env value, no credential, no
@@ -22,6 +23,68 @@ export interface StoredDb {
   volumesDone?: string[];
   /** The source database was stopped early so its extra volumes could be copied as they are: a rollback starts it again. */
   sourceStopped?: boolean;
+  /** The host port the copy publishes on the target (the source's, one the owner chose, or null = internal only); absent = the database publishes none. */
+  hostPort?: number | null;
+  /** The source database's own published port, kept so an undo of a never-deployed database can put it back. */
+  hostPortSrc?: number | null;
+  /**
+   * The write fence (see pg-fence-script.ts) on the source and on the copy. `pending` is recorded BEFORE the fence is raised or lifted, so a
+   * crash in between still tells both rollbacks to lift it; `on` once it holds; `off` once it is lifted.
+   */
+  fence?: { source?: "pending" | "on" | "off"; target?: "pending" | "on" | "off" };
+  /**
+   * The copy was opened to its clients (or is about to be: this is recorded BEFORE its fence is lifted and its port published). From then on
+   * it may hold commits the source does not, so neither rollback may discard it without a fenced reverse sync (see DbMoveService.reverseSync).
+   */
+  targetWritable?: boolean;
+  /** The source's backup, drill and base-backup settings as they were before the move touched them: both rollbacks put them back. */
+  jobs?: SourceJobs;
+  /** How far the dump or restore this database is waiting on has come (bytes that moved); cleared when the step is done. */
+  progress?: ProjectMoveItemProgress;
+  /** What the copy needed beyond its data (see {@link DbPost}); each step records itself so a restart resumes where it stopped. */
+  post?: DbPost;
+}
+
+/** A Postgres copy's point-in-time recovery: switched on right after the data is restored, anchored once the apps are on the target. */
+export interface DbPostPitr {
+  state: "active" | "not_enabled";
+  reason?: ProjectMovePitrReason;
+  detail?: string;
+  /** The fresh base backup and the carried schedule were handled (never repeated after a restart). */
+  anchored?: boolean;
+  baseBackup?: "taken" | "failed" | "skipped";
+  baseSchedule?: "carried" | "not_set" | "none";
+}
+
+/** Everything a database copy gets after its data: one field per step, absent until the step ran. */
+export interface DbPost {
+  /** The source's extensions exist on the copy, created before its data came (set once, so a restart does not redo it). */
+  extensionsReady?: boolean;
+  /** The roles were applied and the copy was compared with its source. */
+  verifyDone?: boolean;
+  /** The steps after the restore are done (nothing runs twice after a restart). */
+  restoreStepsDone?: boolean;
+  /** The steps after the apps are on the target are done. */
+  appsStepsDone?: boolean;
+  /** The source had point-in-time recovery on: its fate on the copy. */
+  pitr?: DbPostPitr;
+  /** What became of the source's jobs at the handover (see db-move-jobs.ts): `moved` = the copy holds them and the source's are off. */
+  jobsHandOver?: { moved: boolean; reasons: Array<"backup_not_set" | "verify_not_set" | "base_not_set"> };
+  /** The copy's published port was written and its container recreated with it (while still fenced). */
+  portPublished?: boolean;
+  /** A rollback carried the copy's data back to the source under a fence (never repeated); the backup it used. */
+  reversed?: boolean;
+  /** A rollback put the source's jobs and fence back (never repeated). */
+  sourceReleased?: boolean;
+  /** The roles were applied to the copy BEFORE its data (what the source has besides the login, and how many statements failed). */
+  rolesApplied?: { extra: string[]; errors: number; /** The stored globals were replayed on the copy (a backup without them is not a replay). */ replayed?: boolean };
+  rolesAppliedDone?: boolean;
+  /** The roles step ran (also when there was nothing to report). */
+  rolesDone?: boolean;
+  /** The cluster's roles on the copy (set when the source has roles besides the login). */
+  roles?: { state: "applied" | "partial" | "none"; missing: string[]; errors: number };
+  /** The copy's databases compared with the source's (every database of the cluster); set only when they all matched. */
+  consistency?: ProjectMoveConsistencyDb[];
 }
 
 /**

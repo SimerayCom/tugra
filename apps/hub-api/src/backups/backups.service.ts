@@ -474,6 +474,11 @@ export class BackupsService {
     return db;
   }
 
+  /** What one database has armed in the queue right now for one family (a project move proves its schedules with it); null when the queues are off. */
+  repeatablesOf(dbId: string, family: "backup" | "verify" | "base"): Promise<Array<{ pattern: string | null; every: number | null }> | null> {
+    return this.scheduler.repeatables(dbId, family);
+  }
+
   /**
    * Arm/disarm the scheduled physical base backup (the PITR anchor). Same bar as the verify drill: 'backups' write
    * AND 'databases' (a base is a full-cluster copy on the database's host). Postgres-only.

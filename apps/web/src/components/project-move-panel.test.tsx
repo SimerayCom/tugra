@@ -135,6 +135,17 @@ describe("ProjectMovePanel: before a move", () => {
     expect(screen.getByText("web: No container of the app is running, so the new server builds it from the repository (commit abc1234).")).toBeTruthy();
   });
 
+  it("an extension the new image lacks is a blocker that names the database and the extension", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue({ ...PREVIEW, blockers: [{ code: "db_extension_unavailable", ref: "main-db", codes: ["vector", "postgis"] }], warnings: [{ code: "db_extensions_unverified", ref: "other-db" }] });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await screen.findByText("This cannot start yet");
+    expect(screen.getByText(/does not ship the extension\(s\) it uses: vector, postgis/)).toBeTruthy();
+    expect(screen.getByText(/other-db: its extensions could not be checked/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("starting needs the project's name typed, then sends the choices", async () => {
     vi.spyOn(api, "projectMovePreview").mockResolvedValue(PREVIEW);
     const start = vi.spyOn(api, "projectMoveStart").mockResolvedValue({ moveId: "m1", phase: "QUEUED" });
@@ -367,7 +378,7 @@ describe("ProjectMovePanel: a move in progress and after it", () => {
     expect(screen.getByText("The app is running on the new server")).toBeTruthy();
     expect(screen.getByText("The data was restored")).toBeTruthy();
     expect(screen.getByText("Point web.example.com at 5.6.7.8")).toBeTruthy();
-    expect(screen.getByText("main-db: point-in-time recovery is not carried to the new database.")).toBeTruthy();
+    expect(screen.getByText("main-db: point-in-time recovery is switched on again for the new database after the data is restored, with a fresh base backup. The report says if it could not be.")).toBeTruthy();
     expect(screen.getByText(/The old copy is kept until/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove the old copy now" }));
     const dialog = await screen.findByRole("dialog");
@@ -478,5 +489,86 @@ describe("ProjectMovePanel: entry point", () => {
     show();
     await screen.findByTestId("project-move-progress");
     expect(screen.queryByTestId("project-move-none")).toBeNull();
+  });
+});
+
+describe("ProjectMovePanel: a published database port that is taken on the new server", () => {
+  const taken = { databaseId: "d1", name: "main-db", port: 5432, conflict: true, suggestedPort: 20001, choice: "keep" as const, final: 5432 };
+  const blocked: ProjectMovePreviewView = { ...PREVIEW, blockers: [{ code: "db_port_conflict", ref: "main-db", codes: ["5432"] }], dbPorts: [taken] };
+
+  it("stops the move and asks what to do: nothing is chosen for the owner, a free port and internal-only are offered", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue(blocked);
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await screen.findByText("This cannot start yet");
+    expect(screen.getByText(/it publishes port 5432, which is taken on the new server/)).toBeTruthy();
+    const select = screen.getByRole("combobox", { name: "What to do with the port of main-db" }) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(expect.arrayContaining(["Publish port 20001 instead", "Publish no port (internal only)"]));
+    expect((screen.getByRole("button", { name: "Start the move" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("the choice re-checks the move with it and goes along with the start", async () => {
+    const settled: ProjectMovePreviewView = { ...PREVIEW, blockers: [], warnings: [{ code: "db_port_changed", ref: "main-db" }], dbPorts: [{ ...taken, choice: "port", final: 20001 }] };
+    const pv = vi.spyOn(api, "projectMovePreview").mockResolvedValueOnce(blocked).mockResolvedValue(settled);
+    const start = vi.spyOn(api, "projectMoveStart").mockResolvedValue({ moveId: "m1", phase: "QUEUED" });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    const select = await screen.findByRole("combobox", { name: "What to do with the port of main-db" });
+    fireEvent.change(select, { target: { value: "port:20001" } });
+    await waitFor(() => expect(pv).toHaveBeenLastCalledWith({ projectId: "p1", targetServerId: "s2", acknowledge: {}, dbPorts: { d1: { mode: "port", port: 20001 } } }));
+    await screen.findByText("Nothing stops this move.");
+    expect(screen.getByText(/it will publish the port you chose instead/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start the move" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Acme" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start the move" }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ dbPorts: { d1: { mode: "port", port: 20001 } }, confirmName: "Acme" })));
+  });
+
+  it("internal-only is a choice of its own", async () => {
+    const pv = vi.spyOn(api, "projectMovePreview").mockResolvedValueOnce(blocked).mockResolvedValue({ ...PREVIEW, dbPorts: [{ ...taken, choice: "internal", final: null }] });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "What to do with the port of main-db" }), { target: { value: "internal" } });
+    await waitFor(() => expect(pv).toHaveBeenLastCalledWith(expect.objectContaining({ dbPorts: { d1: { mode: "internal" } } })));
+  });
+
+  it("a port that stays as it is needs no choice", async () => {
+    vi.spyOn(api, "projectMovePreview").mockResolvedValue({ ...PREVIEW, warnings: [{ code: "db_port_kept", ref: "main-db" }], dbPorts: [{ ...taken, conflict: false }] });
+    show();
+    await choose();
+    fireEvent.click(screen.getByRole("button", { name: "Check what will move" }));
+    await screen.findByText("Nothing stops this move.");
+    expect(screen.queryByTestId("project-move-db-ports")).toBeNull();
+    expect(screen.getByText(/its published port stays the same/)).toBeTruthy();
+  });
+});
+
+describe("ProjectMovePanel: a database's dump and restore show their bytes", () => {
+  const moving = (progress: { step: "backup" | "restore"; bytes: number; total: number | null; scope?: "main_database" }, phase: string) =>
+    move({ items: [{ kind: "database", refId: "d1", name: "main-db", childId: "c", phase, tempAddress: null, progress }, { kind: "application", refId: "a1", name: "web", childId: null, phase: "pending", tempAddress: null }] });
+
+  it("a dump shows the bytes written so far and never a percentage", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([moving({ step: "backup", bytes: 3.5 * 1024 ** 3, total: null }, "backing_up")]);
+    show();
+    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("3.5 GiB written so far");
+    expect(screen.getByTestId("project-move-progress-d1").textContent).not.toContain("%");
+  });
+
+  it("a restore shows the bytes of the main object and says the other databases of the cluster follow", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([moving({ step: "restore", bytes: 512 * 1024 ** 2, total: 2 * 1024 ** 3, scope: "main_database" }, "restoring")]);
+    show();
+    expect((await screen.findByTestId("project-move-progress-d1")).textContent).toBe("Main database: 512 MiB of 2.0 GiB loaded; the cluster's other databases follow");
+  });
+
+  it("an item without progress shows none", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move()]);
+    show();
+    await screen.findByTestId("project-move-progress");
+    expect(screen.queryByTestId("project-move-progress-d1")).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ const facts = (over: Partial<ReportFacts> = {}): ReportFacts => ({
   warnings: [],
   ...over,
 });
+const failingChecks = (r: ReturnType<typeof buildReport>) => r.checks.filter((c) => !c.ok).map((c) => `${c.code}:${c.name}`);
 const failing = (f: ReportFacts) => buildReport(f).checks.filter((c) => !c.ok).map((c) => `${c.code}:${c.name}`);
 
 describe("buildReport", () => {
@@ -58,5 +59,36 @@ describe("buildReport", () => {
     const r = buildReport(facts({ repointDns: true, apps: [{ id: "a1", name: "web", serverId: "s2", status: "RUNNING", wasRunning: true, hostnames: ["A.example.com", "a.example.com", " "] }, { id: "a2", name: "api", serverId: "s2", status: "RUNNING", wasRunning: true, hostnames: ["a.example.com", "b.example.com"] }] }));
     expect(r.dns.map((d) => d.hostname)).toEqual(["a.example.com", "b.example.com"]);
     expect(r.dns.every((d) => d.repointed)).toBe(true);
+  });
+
+  it("lists what became of a database's point-in-time recovery, and a report without any carries no such section", () => {
+    expect(buildReport(facts()).pitr).toBeUndefined();
+    const r = buildReport(facts({ dbs: [db({ post: { pitr: { state: "not_enabled", reason: "capability_missing", detail: "backup", baseBackup: "skipped", baseSchedule: "not_set" } } }), db({ sourceId: "d2", name: "other", post: { pitr: { state: "active", baseBackup: "taken", baseSchedule: "carried" } } })] }));
+    expect(r.pitr).toEqual([
+      { itemRef: "d1", name: "main", state: "not_enabled", baseBackup: "skipped", baseSchedule: "not_set", reason: "capability_missing", detail: "backup" },
+      { itemRef: "d2", name: "other", state: "active", baseBackup: "taken", baseSchedule: "carried" },
+    ]);
+    // recovery that is not on does not fail the move: the data is there
+    expect(reportOk(r)).toBe(true);
+  });
+
+  it("a Postgres copy that was compared has a db_consistent check and its comparison in the report", () => {
+    const ok = [{ database: "app", state: "ok" as const, tablesFull: 2, tablesSampled: 0, rows: 9, tables: [] }];
+    const r = buildReport(facts({ dbs: [db({ post: { consistency: ok } })] }));
+    expect(r.checks).toContainEqual({ code: "db_consistent", itemRef: "d1", name: "main", ok: true });
+    expect(r.consistency).toEqual([{ itemRef: "d1", name: "main", databases: ok }]);
+    // a database that was not compared (another engine) has neither
+    expect(buildReport(facts()).checks.some((c) => c.code === "db_consistent")).toBe(false);
+    expect(buildReport(facts()).consistency).toBeUndefined();
+    // a database that does not match fails the report
+    const bad = buildReport(facts({ dbs: [db({ post: { consistency: [{ ...ok[0], state: "data_differs" as const }] } })] }));
+    expect(failingChecks(bad)).toEqual(["db_consistent:main"]);
+  });
+
+  it("lists the roles that were carried, and a report without any has no such section", () => {
+    expect(buildReport(facts()).roles).toBeUndefined();
+    const r = buildReport(facts({ dbs: [db({ post: { roles: { state: "partial", missing: ["app_user"], errors: 1 } } })] }));
+    expect(r.roles).toEqual([{ itemRef: "d1", name: "main", state: "partial", missing: ["app_user"], errors: 1 }]);
+    expect(reportOk(r)).toBe(true); // the data is there; the report says what is missing
   });
 });

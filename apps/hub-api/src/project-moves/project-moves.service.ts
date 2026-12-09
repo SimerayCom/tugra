@@ -12,6 +12,8 @@ import { CryptoService } from "../crypto/crypto.service";
 import { envDbReferences, planProjectMove, resolveSource, type Plan, type PlanApp, type PlanDb, type PlanFinding, type PlanImage, type ProjectDiskInput } from "./project-move-plan";
 import { MovePreflightService } from "../app-moves/move-preflight.service";
 import { ImageCarryService, localImageRefsIn, type ImageAssessment } from "../image-carry/image-carry.service";
+import { DbMovePreflightService } from "./db-move-preflight";
+import type { DbPortInfo } from "./db-move-ports";
 import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
@@ -25,6 +27,8 @@ const APP_NOTICE_CODES: readonly string[] = ["running_image_carried", "image_wil
 export interface ProjectMovePreview extends Plan {
   projectName: string;
   targetServerId: string;
+  /** The published host ports of the databases that move: conflicts on the target, a free port to suggest, what was chosen. */
+  dbPorts: DbPortInfo[];
 }
 
 const conflict = (code: string, message: string, extra: Record<string, unknown> = {}) => new ConflictException({ statusCode: 409, message, code, ...extra });
@@ -49,6 +53,7 @@ export class ProjectMovesService {
     private readonly images: ImageCarryService,
     @Optional() private readonly crypto?: CryptoService,
     @Optional() private readonly preflights?: MovePreflightService,
+    @Optional() private readonly dbPre?: DbMovePreflightService,
   ) {}
 
   /** An app's variable values (decrypted only to be searched, never kept); null when they cannot be read. */
@@ -101,7 +106,7 @@ export class ProjectMovesService {
       this.prisma.application.findMany({ where: { environmentId: { in: envIds }, teamId: project.teamId, isPreview: false }, select: { id: true, name: true, serverId: true, status: true, image: true, composeFile: true, clusterId: true } }),
       this.prisma.database.findMany({
         where: { environmentId: { in: envIds }, teamId: project.teamId },
-        select: { id: true, name: true, engine: true, serverId: true, status: true, backupDestinationId: true, volumes: true, pitrEnabled: true, image: true },
+        select: { id: true, name: true, engine: true, serverId: true, status: true, backupDestinationId: true, volumes: true, pitrEnabled: true, image: true, hostPort: true },
       }),
     ]);
     const appIds = appRows.map((a) => a.id);
@@ -187,6 +192,14 @@ export class ProjectMovesService {
       ...(await this.serverAndDiskFacts({ sourceId: source.serverId, target, dbRows, moving, appBytes, images, bothOnline, fresh })),
     });
     if (source.several && !plan.blockers.some((b) => b.code === "items_on_several_servers")) plan.blockers.push({ code: "items_on_several_servers" });
+    // what the databases need of the target that apps do not (extensions in the copy's image): project-moves/db-move-preflight.ts
+    let dbPorts: DbPortInfo[] = [];
+    if (this.dbPre && source.serverId && bothOnline) {
+      const x = await this.dbPre.check({ dbs: dbRows.filter((d) => d.serverId === source.serverId), sourceServerId: source.serverId, targetServerId: target.id, appIds: moving.map((a) => a.id), choices: input.dbPorts });
+      plan.blockers.push(...x.blockers);
+      plan.warnings.push(...x.warnings);
+      dbPorts = x.dbPorts;
+    }
     // the apps' own connection strings (not links): every app of the team on the source server, the moving ones and the others
     if (source.serverId && source.serverId !== target.id) {
       const movingDbs = dbRows.filter((d) => d.serverId === source.serverId && d.status !== "NEW");
@@ -204,7 +217,7 @@ export class ProjectMovesService {
         plan.warnings.push(...refs.warnings);
       }
     }
-    return { ...plan, projectName: project.name, targetServerId: target.id };
+    return { ...plan, projectName: project.name, targetServerId: target.id, dbPorts };
   }
 
   /**
@@ -279,7 +292,7 @@ export class ProjectMovesService {
       acks: input.acknowledge,
       repointDns: input.repointDns,
       confirmName: project.name,
-      dbs: Object.fromEntries(plan.items.filter((i) => i.kind === "database").map((i) => [i.refId, { stage: "pending" as const, configOnly: i.configOnly, oldName: i.name }])),
+      dbs: Object.fromEntries(plan.items.filter((i) => i.kind === "database").map((i) => [i.refId, { stage: "pending" as const, configOnly: i.configOnly, oldName: i.name, ...portOf(plan.dbPorts, i.refId) }])),
       apps: Object.fromEntries(plan.items.filter((i) => i.kind === "application").map((i) => [i.refId, { stage: "pending" as const, links: [], hadDbNetwork: false, wasRunning: false }])),
       frozen: [],
       targetIp: target?.publicIp ?? null,
@@ -463,6 +476,12 @@ export class ProjectMovesService {
     };
   }
 }
+
+/** The host port a database copy publishes, as the preview settled it (kept, chosen or none): stored with the database's stage. Absent when the database publishes none. */
+const portOf = (ports: DbPortInfo[], id: string): { hostPort?: number | null; hostPortSrc?: number } => {
+  const p = ports.find((x) => x.databaseId === id);
+  return p ? { hostPort: p.final, hostPortSrc: p.port } : {};
+};
 
 /** After a move ended badly an item never reads as still in flight: a rolled-back move put everything back; a stopped one left the
  *  items that were not finished where they were. */

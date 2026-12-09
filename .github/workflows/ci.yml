@@ -48,6 +48,16 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The project-move specs run the hub's SQL and shell against a real PostgreSQL (throwaway clusters over unix sockets, see
+      # apps/hub-api/src/project-moves/testing/pg-lab.ts). The server binaries are installed from the distribution at a pinned major
+      # version, and the specs are told where they are, so a runner image that changes its default PostgreSQL cannot change what is tested.
+      - name: PostgreSQL 16 server binaries for the SQL specs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-16
+          sudo systemctl stop postgresql || true
+          /usr/lib/postgresql/16/bin/postgres --version | grep -q "(PostgreSQL) 16"
+          echo "TUGRA_PG_BIN=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
       - run: pnpm build
       - run: pnpm lint
       - run: pnpm test
