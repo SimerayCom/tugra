@@ -1385,7 +1385,7 @@ export class ProjectMoveRunnerService {
         if (!app) continue;
         if (u.stage === "unlinked") {
           if (app.serverId === row.targetServerId) {
-            const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name }, { parentId: row.id });
+            const started = await this.appMoves.start(actor, appId, { targetServerId: row.sourceServerId, acknowledge: plan.acks, repointDns: row.repointDns, archiveRetainDays: row.retainDays, confirmName: app.name }, { parentId: row.id, ...(st.moveId ? { undoOf: st.moveId } : {}) });
             u.moveId = started.moveId;
             u.stage = "moving";
             await save();

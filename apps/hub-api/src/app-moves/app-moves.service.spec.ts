@@ -413,6 +413,15 @@ describe("AppMovesService.start", () => {
     expect((plain.prisma.appMove.create as jest.Mock).mock.calls[0][0].data).not.toHaveProperty("parentId");
   });
 
+  it("r3 H4: a move that undoes a forward move names it in its stored plan; an ordinary move names none", async () => {
+    const t = make();
+    await t.svc.start("u1", "capp", startInput, { parentId: "pm1", undoOf: "mvFWD" });
+    expect((t.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).toMatchObject({ undoOf: "mvFWD" });
+    const plain = make();
+    await plain.svc.start("u1", "capp", startInput);
+    expect((plain.prisma.appMove.create as jest.Mock).mock.calls[0][0].data.plan).not.toHaveProperty("undoOf");
+  });
+
   it("rows are inserted under the app's FOR UPDATE lock", async () => {
     const t = make();
     await t.svc.start("u1", "capp", startInput);
