@@ -1516,7 +1516,7 @@
   "moveWarn_image_carried": "The registry no longer serves {image}; the copy on the old server travels with the move.",
   "moveWarn_registry_unverified": "Could not check whether the registry still serves {image}. The new server pulls it when the app starts.",
   "moveWarn_docker_version_skew": "The servers run different Docker versions ({source} and {target}); the copied image is loaded by the new one.",
-  "moveBlocker_target_unreachable_timeout": "{server} got no answer from {target}. A stateless firewall (for example Contabo's) does exactly this when it blocks the replies to outgoing connections: allow established and returning traffic.",
+  "moveBlocker_target_unreachable_timeout": "{server} got no answer from {target}. A move only needs outgoing connections from the server, so no inbound port has to be opened for it. A stateless firewall (for example Contabo's) does exactly this when it blocks the replies to those connections: allow established and returning traffic.",
   "moveBlocker_target_unreachable_dns": "{server} cannot resolve the name {target}. Check that server's DNS settings.",
   "moveBlocker_target_unreachable_refused": "{target} refused the connection from {server}.",
   "moveBlocker_target_unreachable_tls": "{server} could not verify the certificate of {target}.",
@@ -1536,6 +1536,7 @@
   "moveWarn_dns_repoint_back_failed": "These names could not be pointed back at the old server: {hostnames}. Do it by hand.",
   "moveWarn_cert_pending": "No certificate yet for: {hostnames}. Tugra asks again with growing pauses; the project move report shows each name.",
   "moveWarn_cert_failed": "A certificate could not be issued for: {hostnames}.",
+  "moveWarn_temp_probe_failed": "The new server did not answer for {hostname} through its own address (HTTP {status}). DNS was not touched; check the app before pointing the name at it.",
   "moveWarn_temp_check_differs": "The new server answers differently from the old one for: {hostnames}.",
   "moveWarn_dns_review_required": "These names need a person to look at their DNS, nothing was changed for them: {hostnames}."
 }

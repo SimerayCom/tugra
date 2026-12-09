@@ -161,6 +161,8 @@ export const APP_MOVE_WARNING_CODES = [
   "cert_pending",
   "cert_failed",
   "temp_check_differs",
+  // The new server did not answer for the app's name by its address, before DNS was touched.
+  "temp_probe_failed",
   // A compose app's running image could not be given its ref on the target: the target already holds another image under it, which the move never replaces.
   "compose_image_differs",
 ] as const;
@@ -340,7 +342,17 @@ export interface MoveDomainReport {
   early?: boolean;
   dns?: { outcome: MoveDnsOutcome; reason?: MoveDnsReason; records: MoveDnsRecord[]; proxied: boolean | null; /** Addresses seen at the name when it is left for you to review (never copyable). */ observed?: string[]; direction?: "forward" | "reverse"; /** Short provider answer, printable ASCII, no secrets. */ detail?: string };
   temp?: MoveDomainTemp;
+  /** The one question asked of the app through the new server's address before any DNS step (see move-temp-probe.ts). */
+  probe?: MoveDomainProbe;
   cert?: MoveDomainCert;
+}
+
+/** What the new server answered, by address and with the app's name, once the app ran on it and before DNS changed. `status` null: no answer. */
+export interface MoveDomainProbe {
+  address: string;
+  status: number | null;
+  ok: boolean;
+  checkedAt: string;
 }
 
 export interface MoveDomainsReport {

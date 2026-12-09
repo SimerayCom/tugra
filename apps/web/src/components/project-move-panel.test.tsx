@@ -794,4 +794,16 @@ describe("ProjectMovePanel: a database's dump and restore show their bytes", () 
     expect(screen.getByTestId("project-move-downtime-freeze").textContent).toContain("47 s");
     expect(screen.queryByText("Report")).toBeNull();
   });
+
+  it("shows the temporary-address check of an app with the HTTP status it answered (row 72)", async () => {
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([
+      move({ phase: "COMPLETED", report: { checks: [{ code: "temp_address", itemRef: "a1", name: "web", ok: true, blocking: false, status: 200 }, { code: "temp_address", itemRef: "a2", name: "api", ok: false, blocking: false, status: 502 }, { code: "temp_address", itemRef: "a3", name: "job", ok: false, blocking: false, status: null }], dns: [], warnings: [] } }),
+    ]);
+    show();
+    await screen.findByText("Done");
+    expect(screen.getAllByText("The app answers through the new server's temporary address, before DNS changes")).toHaveLength(3);
+    expect(screen.getByText("HTTP 200")).toBeTruthy();
+    expect(screen.getByText("HTTP 502")).toBeTruthy();
+    expect(screen.getByText("No answer")).toBeTruthy();
+  });
 });
