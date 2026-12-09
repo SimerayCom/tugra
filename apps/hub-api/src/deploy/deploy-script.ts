@@ -6,6 +6,7 @@
 
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce } from "./build-cap";
 import { networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
+import type { ComposeCarry } from "./compose-carry";
 import type { ComposePolicyStance } from "./compose-policy-rules";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
@@ -322,11 +323,11 @@ export interface AppSpec {
   /** The enforcement stance of this app (see compose-policy-rules.ts): new app = strict; an existing app = its admin exceptions
    *  and the warning grace date. Absent = strict (the safe default). */
   composePolicy?: ComposePolicyStance;
-  /** App move of a COMPOSE app, the move's own deploy only: service -> the move-owned ref (`localhost/tugra-exact/app-<id>:<12 hex>`) the
-   *  carried image sits under on the target. The deploy layers a per-service override over the stack that runs each of those services
+  /** A COMPOSE app that an app move carried images for (durable: every deploy on that server, see compose-carry.ts): service -> the move-owned
+   *  ref (`localhost/tugra-exact/app-<id>:<12 hex>`) its image sits under, and the ref the compose declared for it. The deploy layers a per-service override over the stack that runs each of those services
    *  from that ref with pulling off, so no shared ref (another app's `nginx:1.25`) is ever retagged and `pull_policy: always` cannot
    *  fetch a different image over the carried one. Absent = an ordinary deploy. */
-  composeCarry?: Record<string, string>;
+  composeCarry?: ComposeCarry;
   /** For a COMPOSE app: the instance owner's per-app override (`allowPrivilegedDockerOptions`): host binds outside the
    *  app's own data folder are accepted. */
   allowHostBinds?: boolean;

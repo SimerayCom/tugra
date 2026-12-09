@@ -7,6 +7,7 @@
 
 import { parse } from "yaml";
 import { isLocalExactRef } from "../importer/exact-image";
+import { carryOf, type ComposeCarry } from "./compose-carry";
 import { createHash } from "node:crypto";
 import {
   containerName,
@@ -258,8 +259,8 @@ export function composeOverride(app: AppSpec, restartServices?: string[]): strin
   const lines: string[] = ["services:"];
   for (const name of order) {
     lines.push(`  ${name}:`);
-    const carried = (app.composeCarry ?? {})[name];
-    if (carried) lines.push(`    image: ${JSON.stringify(carried)}`, "    pull_policy: never");
+    const carried = carryOf(app.composeCarry, name);
+    if (carried) lines.push(`    image: ${JSON.stringify(carried.exact)}`, "    pull_policy: never");
     if (restart.has(name)) lines.push(`    restart: ${DEFAULT_COMPOSE_RESTART}`);
     const n = networks.get(name);
     const extra = extraNets.get(name);
@@ -290,23 +291,29 @@ export function composeOverride(app: AppSpec, restartServices?: string[]): strin
 }
 
 /**
- * The part of an app move's carry that applies to THIS compose: only services the file declares, that do not build (a built service
- * is rebuilt by the deploy, never run from a carried image), under a ref that is a Tugra-owned local tag. Nothing else reaches the override.
+ * The part of an app's carry that applies to THIS compose: only services the file declares, that do not build (a built service is rebuilt
+ * by the deploy, never run from a carried image), that STILL declare the image they were carried for (a deliberate image change drops the
+ * override for that service: the new image is deployed as any other), under a ref that is a Tugra-owned local tag. `composeYaml` is the
+ * hub-resolved text (variables interpolated; its literal `$` are escaped as `$$`). Nothing else reaches the override.
  */
-export function effectiveComposeCarry(carry: Record<string, string> | undefined, composeYaml: string | null | undefined): Record<string, string> {
-  if (!carry || !composeYaml) return {};
+export function effectiveComposeCarry(carry: ComposeCarry | undefined, composeYaml: string | null | undefined): ComposeCarry {
+  const out: ComposeCarry = {};
+  if (!carry || !composeYaml) return out;
   let services: Record<string, unknown> = {};
   try {
     const doc = parse(composeYaml, { merge: true }) as { services?: unknown } | null;
     if (doc && typeof doc === "object" && doc.services && typeof doc.services === "object" && !Array.isArray(doc.services)) services = doc.services as Record<string, unknown>;
   } catch {
-    return {};
+    return out;
   }
-  const out: Record<string, string> = {};
-  for (const [name, ref] of Object.entries(carry)) {
+  for (const name of Object.keys(carry)) {
+    const rec = carryOf(carry, name);
+    if (!rec || !Object.hasOwn(services, name)) continue;
     const svc = services[name];
     if (!svc || typeof svc !== "object" || Array.isArray(svc) || (svc as { build?: unknown }).build != null) continue;
-    if (typeof ref === "string" && isLocalExactRef(ref)) out[name] = ref;
+    const declared = (svc as { image?: unknown }).image;
+    if (typeof declared !== "string" || declared.replaceAll("$$", "$") !== rec.original) continue;
+    if (isLocalExactRef(rec.exact)) out[name] = rec;
   }
   return out;
 }
@@ -440,7 +447,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // default restart policy of members that set none — write it for any of them.
   const extraNetworks = [...new Set((app.composeNetworks ?? []).map((r) => r.network))];
   const restartServices = composeRestartServicesOf(app);
-  const carry = effectiveComposeCarry(app.composeCarry, app.composeFile);
+  const carry = effectiveComposeCarry(app.composeCarry, composeText);
   const writeOverride = magic || mounts.length > 0 || (app.serviceDomains?.length ?? 0) > 0 || extraNetworks.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0;
 
   const lines = [

@@ -1,6 +1,7 @@
 import { composeProject } from "../deploy/compose-script";
 import { isLocalExactRef, localExactRef } from "../importer/exact-image";
 import { shq } from "../deploy/deploy-script";
+import { carryOf, parseAppCarry, type ComposeCarry } from "../deploy/compose-carry";
 
 /**
  * A compose app's move carries the images its containers RUN, not whatever each tag points at on the day of the move. The source names the
@@ -32,8 +33,8 @@ export interface ComposeCarryGroup {
   exact: string;
   /** Every ref the compose file asks this image under (what the user sees in the notes; never written anywhere). */
   refs: string[];
-  /** The services that run this image. */
-  services: string[];
+  /** The services that run this image, each with the ref the compose file declares for it. */
+  members: { service: string; original: string }[];
 }
 
 /** (source, read-only) One `TUGRA_CIMG <service> <image id> <ref>` line per running container of the stack. */
@@ -55,20 +56,32 @@ export function parseComposeImages(output: string): ComposeImage[] {
   return out;
 }
 
-/** One group per distinct image id. Refs with no name to give (a digest pin, a bare id, an image Tugra already carries by its exact tag) are left out. */
-export function composeCarryGroups(app: { id: string }, images: readonly ComposeImage[]): ComposeCarryGroup[] {
+/**
+ * One group per distinct image id. Refs with no name to give (a digest pin, a bare id, another record's exact tag) are left out. An image
+ * that runs under THIS app's own exact tag (a service an earlier move already carried) is carried again under that same tag, with the
+ * original ref the app's durable record keeps for it; without that record it is left to the existing paths.
+ */
+export function composeCarryGroups(app: { id: string; serverId?: string | null; composeCarry?: unknown }, images: readonly ComposeImage[]): ComposeCarryGroup[] {
   const groups = new Map<string, ComposeCarryGroup>();
+  const previous = parseAppCarry(app.composeCarry, app.serverId);
   for (const img of images) {
-    if (img.ref.includes("@") || isLocalExactRef(img.ref) || BARE_ID_RE.test(img.ref)) continue;
+    let original = img.ref;
+    if (img.ref.includes("@") || BARE_ID_RE.test(img.ref)) continue;
+    if (isLocalExactRef(img.ref)) {
+      const prev = carryOf(previous, img.service);
+      if (!prev || prev.exact !== img.ref) continue;
+      original = prev.original;
+    }
     let g = groups.get(img.id);
     if (!g) {
       const exact = localExactRef("app", app.id, img.id);
       if (!exact) continue;
-      g = { id: img.id, exact, refs: [], services: [] };
+      g = { id: img.id, exact, refs: [], members: [] };
       groups.set(img.id, g);
     }
-    if (!g.refs.includes(img.ref)) g.refs.push(img.ref);
-    if (!g.services.includes(img.service)) g.services.push(img.service);
+    if (isLocalExactRef(img.ref) && img.ref !== g.exact) continue; // an exact tag of ANOTHER image id than the one it runs: not ours to name
+    if (!g.refs.includes(original)) g.refs.push(original);
+    if (!g.members.some((m) => m.service === img.service)) g.members.push({ service: img.service, original });
   }
   return [...groups.values()];
 }
@@ -94,6 +107,12 @@ export function dropComposeCarryScript(exacts: readonly string[]): string {
   return `docker rmi ${exacts.map(shq).join(" ")} >/dev/null 2>&1 || true`;
 }
 
+/** (target) Remove every move-owned tag of one app (never forced: an image a container uses keeps working). A project move that is rolled back after its staging step. */
+export function dropAppExactTagsScript(appId: string): string {
+  const ref = `localhost/tugra-exact/app-${appId.toLowerCase()}`;
+  return [`for r in $(docker image ls --format '{{.Repository}}:{{.Tag}}' --filter ${shq(`reference=${ref}:*`)} 2>/dev/null); do docker rmi "$r" >/dev/null 2>&1 || true; done`, "true"].join("\n");
+}
+
 export interface ComposeCarryDeps {
   /** One agent command on a host. */
   cmd(serverId: string, script: string): Promise<{ exitCode: number; output: string }>;
@@ -110,19 +129,19 @@ export interface ComposeCarryDeps {
  */
 export async function carryComposeImages(
   deps: ComposeCarryDeps,
-  app: { id: string; composeAdopt?: unknown },
+  app: { id: string; composeAdopt?: unknown; serverId?: string | null; composeCarry?: unknown },
   srcServerId: string,
   dstServerId: string,
   baseIdx: number,
-): Promise<{ carried: number; refs: Record<string, string> }> {
+): Promise<{ carried: number; refs: ComposeCarry }> {
   const listed = await deps.cmd(srcServerId, composeRunningImagesScript(app));
-  const groups = listed.exitCode === 0 ? composeCarryGroups(app, parseComposeImages(listed.output)) : [];
+  const groups = listed.exitCode === 0 ? composeCarryGroups({ ...app, serverId: app.serverId ?? srcServerId }, parseComposeImages(listed.output)) : [];
   if (groups.length === 0) {
     deps.note("no running image of the stack to carry: the target pulls what the compose file names");
     return { carried: 0, refs: {} };
   }
   let carried = 0;
-  const refs: Record<string, string> = {};
+  const refs: ComposeCarry = {};
   const tagged: string[] = [];
   try {
     for (const [i, g] of groups.entries()) {
@@ -136,7 +155,7 @@ export async function carryComposeImages(
           const v = await deps.cmd(dstServerId, targetHoldsComposeImageScript(g.id, g.exact));
           if (v.exitCode !== 0) throw new Error("the carried image is not on the target");
         }
-        for (const svc of g.services) refs[svc] = g.exact;
+        for (const m of g.members) refs[m.service] = { exact: g.exact, original: m.original };
         carried++;
       } catch (e) {
         if ((e as { reason?: unknown }).reason === "agent_offline") throw e;
