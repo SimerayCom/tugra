@@ -6,6 +6,7 @@
  */
 
 import { parse } from "yaml";
+import { isLocalExactRef } from "../importer/exact-image";
 import { createHash } from "node:crypto";
 import {
   containerName,
@@ -211,6 +212,8 @@ export function composeTugraLabels(
  * computed from the validated rendered stack).
  */
 export function composeOverride(app: AppSpec, restartServices?: string[]): string {
+  // An app move's carried images: those services run from the move's own ref, with pulling off (see AppSpec.composeCarry).
+  const carry = Object.entries(app.composeCarry ?? {});
   const magic = !!(app.domain && app.composeWebService);
   const mounts = app.configMounts ?? [];
   // Name each service ONCE in the override (duplicate YAML mapping keys are invalid). A service may need
@@ -250,10 +253,13 @@ export function composeOverride(app: AppSpec, restartServices?: string[]): strin
   for (const svc of extraNets.keys()) touch(svc);
   const restart = new Set(restartServices ?? composeRestartServicesOf(app));
   for (const svc of restart) touch(svc);
+  for (const [svc] of carry) touch(svc);
 
   const lines: string[] = ["services:"];
   for (const name of order) {
     lines.push(`  ${name}:`);
+    const carried = (app.composeCarry ?? {})[name];
+    if (carried) lines.push(`    image: ${JSON.stringify(carried)}`, "    pull_policy: never");
     if (restart.has(name)) lines.push(`    restart: ${DEFAULT_COMPOSE_RESTART}`);
     const n = networks.get(name);
     const extra = extraNets.get(name);
@@ -281,6 +287,28 @@ export function composeOverride(app: AppSpec, restartServices?: string[]): strin
   }
   lines.push("");
   return lines.join("\n");
+}
+
+/**
+ * The part of an app move's carry that applies to THIS compose: only services the file declares, that do not build (a built service
+ * is rebuilt by the deploy, never run from a carried image), under a ref that is a Tugra-owned local tag. Nothing else reaches the override.
+ */
+export function effectiveComposeCarry(carry: Record<string, string> | undefined, composeYaml: string | null | undefined): Record<string, string> {
+  if (!carry || !composeYaml) return {};
+  let services: Record<string, unknown> = {};
+  try {
+    const doc = parse(composeYaml, { merge: true }) as { services?: unknown } | null;
+    if (doc && typeof doc === "object" && doc.services && typeof doc.services === "object" && !Array.isArray(doc.services)) services = doc.services as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const [name, ref] of Object.entries(carry)) {
+    const svc = services[name];
+    if (!svc || typeof svc !== "object" || Array.isArray(svc) || (svc as { build?: unknown }).build != null) continue;
+    if (typeof ref === "string" && isLocalExactRef(ref)) out[name] = ref;
+  }
+  return out;
 }
 
 /** The members of this app's STORED compose file that get the default restart policy. A git-compose app keeps its YAML
@@ -412,7 +440,8 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // default restart policy of members that set none — write it for any of them.
   const extraNetworks = [...new Set((app.composeNetworks ?? []).map((r) => r.network))];
   const restartServices = composeRestartServicesOf(app);
-  const writeOverride = magic || mounts.length > 0 || (app.serviceDomains?.length ?? 0) > 0 || extraNetworks.length > 0 || restartServices.length > 0;
+  const carry = effectiveComposeCarry(app.composeCarry, app.composeFile);
+  const writeOverride = magic || mounts.length > 0 || (app.serviceDomains?.length ?? 0) > 0 || extraNetworks.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0;
 
   const lines = [
     "set -e",
@@ -443,7 +472,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     else lines.push(`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`);
   }
   if (writeOverride) {
-    lines.push(`printf %s ${shq(b64(composeOverride(app, restartServices)))} | base64 -d > ${overridePath}`);
+    lines.push(`printf %s ${shq(b64(composeOverride({ ...app, composeCarry: carry }, restartServices)))} | base64 -d > ${overridePath}`);
   }
   // ALWAYS an explicit, hub-written env file (empty when the app has none), passed with --env-file on every compose call:
   // without one Compose reads a `.env` it finds next to the compose file and, in some versions, lets COMPOSE_* settings in

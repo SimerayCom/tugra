@@ -2894,11 +2894,12 @@ describe("ApplicationsService", () => {
     const composeApp = { ...app, source: "COMPOSE", gitUrl: null, clusterId: null, composeFile: "services:\n  meilisearch:\n    image: a:1\n" };
     function svcFor(appOver: Record<string, unknown> = {}) {
       const update = jest.fn().mockResolvedValue({});
-      const grantFind = jest.fn().mockResolvedValue(null);
+      let claimed: Record<string, unknown> | null = null; // the row a createMany claim wrote (read back by the grant lookup, as the database would)
+      const grantFind = jest.fn().mockImplementation(() => Promise.resolve(claimed));
       const prisma = {
         application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update, findFirst: jest.fn().mockResolvedValue(null) },
         deployment: { findFirst: jest.fn().mockResolvedValue(null) },
-        hubNetwork: { findUnique: grantFind, create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: "g1", legacy: false, ...data })) },
+        hubNetwork: { findUnique: grantFind, createMany: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown>[] }) => { claimed = { id: "g1", legacy: false, ...data[0] }; return Promise.resolve({ count: 1 }); }) },
         environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
@@ -2918,7 +2919,7 @@ describe("ApplicationsService", () => {
     it("claims the network for this app's team + project; another team's or project's network is refused with one uniform answer", async () => {
       const mine = svcFor({ environmentId: "env1" });
       await mine.svc.setComposeNetworks("u1", "app1", [row()]);
-      expect(((mine.svc as unknown as { prisma: { hubNetwork: { create: jest.Mock } } }).prisma.hubNetwork.create).mock.calls[0][0].data).toMatchObject({ serverId: "s1", name: "svc-search", teamId: "t1", projectId: "p1" });
+      expect(((mine.svc as unknown as { prisma: { hubNetwork: { createMany: jest.Mock } } }).prisma.hubNetwork.createMany).mock.calls[0][0].data[0]).toMatchObject({ serverId: "s1", name: "svc-search", teamId: "t1", projectId: "p1" });
       for (const owner of [{ teamId: "other-team", projectId: null }, { teamId: "t1", projectId: "other-project" }]) {
         const { svc, update, grantFind } = svcFor({ environmentId: "env1" });
         grantFind.mockResolvedValue({ id: "g9", serverId: "s1", name: "svc-search", legacy: false, ...owner });
@@ -6262,7 +6263,7 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
       sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
       instanceSettings: { findUnique: jest.fn().mockResolvedValue({ policyGraceEndsAt: policy.grace ?? null }) },
-      policyException: { findMany: jest.fn().mockResolvedValue(policy.exceptions ?? []) },
+      policyException: { findMany: jest.fn().mockResolvedValue((policy.exceptions ?? []).map((e, i) => ({ id: `ex${i}`, expiresAt: new Date(Date.now() + 86_400_000), ...e }))) }, // what the real query selects: id, rules, expiresAt
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
     const calls: { cmd: string; cap: string; streamed: boolean }[] = [];
@@ -7968,6 +7969,41 @@ describe("ApplicationsService — git/build settings", () => {
     });
   });
 
+  describe("app move: a COMPOSE app deploys on the target with the move's carried images, under the move's own refs", () => {
+    const MOVE = "ckmoveabcdefghijklmnopqrs";
+    const EXACT = "localhost/tugra-exact/app-app1:aaaaaaaaaaaa";
+    const composeRow = { ...app, source: "COMPOSE", image: null, clusterId: null, composeFile: "services:\n  web:\n    image: nginx:1.25\n    pull_policy: always\n  worker:\n    image: acme/worker:2\n" };
+    const fwd = { trigger: "move", idempotencyKey: `move:${MOVE}`, commitSha: null };
+    const run = async (dep: Record<string, unknown>, carry: Record<string, string> | null = { web: EXACT }) => {
+      const d = deployDeps(composeRow);
+      const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as Record<string, unknown>;
+      prisma.appMove = { findUnique: jest.fn().mockResolvedValue(carry ? { id: MOVE, composeCarry: carry } : { id: MOVE, composeCarry: null }) };
+      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...dep }, composeRow, "u1", false);
+      return d;
+    };
+    const decoded = (cmd: string) => [...cmd.matchAll(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d/g)].map((m) => Buffer.from(m[1], "base64").toString("utf8")).join("\n---\n");
+
+    it("the move's deploy runs the carried service from its own ref with pulling off (a `pull_policy: always` cannot fetch over it)", async () => {
+      const d = await run(fwd);
+      const text = decoded(d.calls[0].cmd);
+      expect(text).toContain(`image: "${EXACT}"`);
+      expect(text).toContain("pull_policy: never");
+      expect(text).toContain("pull_policy: always"); // the tenant's own compose is stored and validated as written
+    });
+
+    it("an ordinary deploy, and the rollback's deploy (move:<id>:rb), carry no override", async () => {
+      for (const dep of [{ trigger: "manual", idempotencyKey: null, commitSha: null }, { ...fwd, idempotencyKey: `move:${MOVE}:rb` }]) {
+        const d = await run(dep);
+        expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
+      }
+    });
+
+    it("a move that carried nothing deploys exactly as before", async () => {
+      const d = await run(fwd, null);
+      expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
+    });
+  });
+
   describe("app move: an IMAGE app pulls the image it runs (recorded digest), with its registry credentials", () => {
     const MOVE = "ckmoveabcdefghijklmnopqrs";
     const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -8054,7 +8090,13 @@ describe("ApplicationsService — container ops + networking", () => {
     const findFirst = jest.fn().mockResolvedValue(null);
     const prisma = {
       application: { findUnique: jest.fn().mockResolvedValue({ ...classic, ...row }), update, findFirst },
-      hubNetwork: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: "g1", legacy: false, ...data })) },
+      hubNetwork: (() => {
+        let claimed: Record<string, unknown> | null = null;
+        return {
+          findUnique: jest.fn().mockImplementation(() => Promise.resolve(claimed)),
+          createMany: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown>[] }) => { claimed = { id: "g1", legacy: false, ...data[0] }; return Promise.resolve({ count: 1 }); }),
+        };
+      })(),
       environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
       ...extra,
     } as unknown as PrismaService;
@@ -8122,6 +8164,30 @@ describe("ApplicationsService — container ops + networking", () => {
       other.findFirst.mockResolvedValueOnce({ id: "other" });
       await expect(other.svc.setNetworks("u1", "app1", { containerAlias: "api" })).rejects.toThrow(/already in use/);
       expect(other.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ networkAliases: { has: "api" } }) }));
+    });
+
+    it("a refused second name leaves the free first name unclaimed: all names are claimed with the settings update, or none", async () => {
+      // an in-memory HubNetwork table with real transaction semantics; "svc-taken" already belongs to another team
+      let rows: Record<string, Record<string, unknown>> = { "svc-taken": { id: "g9", serverId: "s1", name: "svc-taken", teamId: "t2", projectId: null, legacy: false } };
+      const claim = (d: Record<string, unknown>) => { rows[String(d.name)] = { id: `g-${String(d.name)}`, legacy: false, ...d }; return rows[String(d.name)]; };
+      const hubNetwork = {
+        findUnique: jest.fn(({ where }: { where: { serverId_name: { name: string } } }) => Promise.resolve(rows[where.serverId_name.name] ?? null)),
+        create: jest.fn(({ data }: { data: Record<string, unknown> }) => Promise.resolve(claim(data))),
+        createMany: jest.fn(({ data }: { data: Record<string, unknown>[] }) => { for (const d of data) if (!rows[String(d.name)]) claim(d); return Promise.resolve({ count: data.length }); }),
+      };
+      const holder: { prisma?: PrismaService } = {};
+      const extra = {
+        hubNetwork,
+        $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+          const snap = { ...rows };
+          try { return await fn(holder.prisma); } catch (e) { rows = snap; throw e; }
+        }),
+      };
+      const { svc, update } = mk({}, extra);
+      holder.prisma = (svc as unknown as { prisma: PrismaService }).prisma;
+      await expect(svc.setNetworks("u1", "app1", { networks: ["svc-free", "svc-taken"] })).rejects.toThrow(/not available for this app on this server/);
+      expect(Object.keys(rows)).toEqual(["svc-taken"]); // svc-free was NOT left claimed by this refused request
+      expect(update).not.toHaveBeenCalled();
     });
 
     it("maps a unique-index violation (P2002) to Conflict", async () => {
@@ -9000,6 +9066,58 @@ describe("ApplicationsService — per-variable env flags", () => {
         expect(cmd).toContain("TUGRA_ML_0=$(printf %s ");
         expect(cmd).not.toContain("RAWSECRET");
       }
+    });
+
+    describe("a deployment that ran under an admin policy exception cannot be started or restarted once that exception is gone", () => {
+      const NOW = Date.now();
+      const exceptions: Record<string, { id: string; revokedAt: Date | null; expiresAt: Date }> = {
+        live: { id: "live", revokedAt: null, expiresAt: new Date(NOW + 86_400_000) },
+        gone1: { id: "ckgone1xyz", revokedAt: null, expiresAt: new Date(NOW - 1000) },
+        gone2: { id: "ckgone2xyz", revokedAt: new Date(NOW - 5000), expiresAt: new Date(NOW + 86_400_000) },
+      };
+      const depsFor = (used: string[] | null) => {
+        const sent: string[] = [];
+        const update = jest.fn().mockResolvedValue({});
+        const prisma = {
+          application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, policyLegacy: true, servingDeploymentId: used === null ? null : "dServing" }), update, delete: jest.fn() },
+          deployment: { findUnique: jest.fn().mockResolvedValue(used === null ? null : { id: "dServing", policyExceptionIds: used }) },
+          // honours the filter the service passes: only an unrevoked, unexpired record named in `where.id.in` comes back
+          policyException: {
+            findMany: jest.fn(({ where }: { where: { id?: { in: string[] }; revokedAt: null; expiresAt: { gt: Date } } }) =>
+              Promise.resolve(Object.values(exceptions).filter((e) => (where.id?.in ?? []).includes(e.id) && e.revokedAt === null && e.expiresAt > where.expiresAt.gt)),
+            ),
+          },
+          sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+          server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
+        } as unknown as PrismaService;
+        const agentWs = {
+          isOnline: jest.fn().mockReturnValue(true),
+          sendCommand: jest.fn().mockImplementation((_s: string, cmd: string) => { sent.push(cmd); return Promise.resolve({ exitCode: 0, output: "" }); }),
+        } as unknown as AgentWsServer;
+        const svc = make(prisma, accessWith({}), agentWs, makeDeployLogs(), makeMonitors());
+        (svc as unknown as { audit: { log: jest.Mock } }).audit = { log: jest.fn().mockResolvedValue(undefined) };
+        return { svc, sent, update };
+      };
+
+      it.each(["start", "restart"] as const)("%s is refused (nothing sent, status untouched) when an exception the serving deployment used expired or was revoked", async (op) => {
+        for (const gone of ["ckgone1xyz", "ckgone2xyz"]) {
+          const d = depsFor(["live", gone]);
+          const err = await d.svc[op]("u1", "app1").catch((e: Error) => e);
+          expect(err).toBeInstanceOf(Error);
+          expect((err as Error).message).toMatch(/exception/i);
+          expect((err as Error).message).not.toContain(gone); // value-free: no exception id, rule, or path in the message
+          expect(d.sent).toEqual([]);
+          expect(d.update).not.toHaveBeenCalled();
+        }
+      });
+
+      it.each(["start", "restart"] as const)("%s still works while every exception the deployment used is active, and for a deployment that used none", async (op) => {
+        for (const used of [["live"], [], null]) {
+          const d = depsFor(used);
+          await d.svc[op]("u1", "app1");
+          expect(d.sent).toHaveLength(1);
+        }
+      });
     });
 
     it("an app without flags, and an app whose flagged env cannot be resolved, run the bare commands (stop / remove never depend on the env)", async () => {

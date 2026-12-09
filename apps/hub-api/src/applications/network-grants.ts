@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
 import { loadProjectCtx } from "../common/resource-project";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
@@ -26,9 +27,16 @@ async function projectOf(prisma: PrismaService, app: GrantApp): Promise<string |
   return (await loadProjectCtx(prisma, app.environmentId)).projectId;
 }
 
+/** Where the claims are written: the client itself, or the transaction a caller opened to write its own settings in the same step. */
+export type GrantDb = PrismaService | Prisma.TransactionClient;
+
 /**
  * Authorize `app` for each network `name` (claiming the ones nobody owns). Throws one uniform BadRequest when any name belongs
  * to someone else. `legacy` marks a claim made for a name the app was already using before grants existed.
+ *
+ * ALL OR NOTHING: the names are claimed in ONE transaction, so a request that is refused on its last name leaves none of the earlier
+ * (free) names claimed - an unused claim would keep every other team away from a name nobody uses. A caller that also writes the
+ * app's settings opens its own transaction and calls {@link authorizeNetworksIn}, so the claims and the settings commit together.
  */
 export async function authorizeNetworks(
   prisma: PrismaService,
@@ -36,14 +44,26 @@ export async function authorizeNetworks(
   names: string[],
   opts: { userId: string | null; legacy?: boolean } = { userId: null },
 ): Promise<Record<string, NetworkGrantRef>> {
+  if (names.length === 0) return {};
+  return prisma.$transaction((tx) => authorizeNetworksIn(tx, app, names, opts));
+}
+
+/** The claims themselves, inside the caller's transaction (it opens none). */
+export async function authorizeNetworksIn(
+  db: GrantDb,
+  app: GrantApp,
+  names: string[],
+  opts: { userId: string | null; legacy?: boolean } = { userId: null },
+): Promise<Record<string, NetworkGrantRef>> {
   const out: Record<string, NetworkGrantRef> = {};
   if (names.length === 0) return out;
-  const projectId = await projectOf(prisma, app);
+  const client = db as PrismaService;
+  const projectId = await projectOf(client, app);
   for (const name of [...new Set(names)]) {
-    let grant = await prisma.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } });
+    let grant = await client.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } });
     if (!grant) {
       // Another team's app that already uses the name (it predates grants) keeps it: claim it for the FIRST user, refuse the rest.
-      const squatter = await prisma.application.findFirst({
+      const squatter = await client.application.findFirst({
         where: {
           serverId: app.serverId,
           teamId: { not: app.teamId },
@@ -52,11 +72,9 @@ export async function authorizeNetworks(
         select: { id: true },
       });
       if (squatter) throw new BadRequestException(NETWORK_NOT_AVAILABLE);
-      try {
-        grant = await prisma.hubNetwork.create({ data: { serverId: app.serverId, name, teamId: app.teamId, projectId, legacy: !!opts.legacy, createdBy: opts.userId } });
-      } catch {
-        grant = await prisma.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } }); // lost the race
-      }
+      // INSERT .. ON CONFLICT DO NOTHING, then read the winner: a lost race must not abort the transaction (a failed INSERT would).
+      await client.hubNetwork.createMany({ data: [{ serverId: app.serverId, name, teamId: app.teamId, projectId, legacy: !!opts.legacy, createdBy: opts.userId }], skipDuplicates: true });
+      grant = await client.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } });
     }
     if (!grant || grant.teamId !== app.teamId || (grant.projectId !== null && grant.projectId !== projectId)) {
       throw new BadRequestException(NETWORK_NOT_AVAILABLE);

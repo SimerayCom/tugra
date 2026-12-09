@@ -2004,6 +2004,7 @@ model Deployment {
   registryImage  String? // registry ref this deploy pushed to (for portable rollback pull)
   imageDigest    String? // resolved upstream digest of the pulled IMAGE (nginx@sha256:…) — provenance + byte-exact rollback
   // Redacted config snapshot this deploy ran with (secrets fingerprinted, not stored).
+  policyExceptionIds String[] @default([]) // the admin policy exceptions this deploy went through on (start / restart require them to still be active)
   configSnapshot Json?
   durationMs     Int? // wall-clock ms from start (startedAt) to terminal status; null for legacy/queued/running rows
   runServerId    String? // server this deploy ran on; NULL = "the app's current server" (every legacy row). Stamped by an app move's cutover.
@@ -2679,6 +2680,7 @@ model AppMove {
   rollbackRemaining Json? // {cause, items[]}: what a rollback that did not finish left behind (kinds + names, never output); cleared when all is gone
   archiveReminderAt DateTime? // the "safety copy expires soon" notification went out
   parentId        String? // the ProjectMove that started this move: it owns the archive's retention, reminder and purge (loose ref, no FK)
+  composeCarry    Json? // COMPOSE app: service -> the move-owned image ref its carried image sits under on the target (read by the move's own deploy; refs only, no secrets)
   domainsReport   Json? // per-domain DNS / certificate / temporary-address evidence (MoveDomainsReport); no secrets
   certNextAt      DateTime? // earliest due time of a certificate still followed after the move (null = nothing to follow); the follow-up's indexed work queue
   createdAt       DateTime      @default(now())

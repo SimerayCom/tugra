@@ -147,8 +147,9 @@ import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
 import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
-import { appNetworkNames, authorizeNetworks } from "./network-grants";
-import { loadPolicyStance } from "./policy-stance";
+import { isLocalExactRef } from "../importer/exact-image";
+import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
+import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
@@ -2262,6 +2263,30 @@ export class ApplicationsService {
     return moveImagePull(app, { imageDigest: cur.imageDigest, image: snap?.image ?? null });
   }
 
+  /** Write the admin exceptions this deploy's policy decision relied on onto its row (nothing when it needed none). */
+  private async recordPolicyExceptionUse(depId: string, spec: AppSpec): Promise<void> {
+    const ids = usedPolicyExceptionIds(spec);
+    if (ids.length === 0) return;
+    await this.prisma.deployment.update({ where: { id: depId }, data: { policyExceptionIds: ids } });
+  }
+
+  /**
+   * An app move of a COMPOSE app: the move-owned refs its carried images sit under on the target (service -> ref), recorded on the move.
+   * Only the move's own forward deploy uses them; every other deploy (and the rollback's `move:<id>:rb`) is an ordinary one.
+   */
+  private async moveComposeCarry(dep: Deployment, app: Application): Promise<Record<string, string> | null> {
+    const moveId = dep.trigger === "move" && app.source === "COMPOSE" ? moveForwardKeyId(dep.idempotencyKey) : null;
+    if (!moveId) return null;
+    const row = await this.prisma.appMove.findUnique({ where: { id: moveId }, select: { composeCarry: true } });
+    const raw = row?.composeCarry;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const out: Record<string, string> = {};
+    for (const [service, ref] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof ref === "string" && isLocalExactRef(ref) && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(service)) out[service] = ref;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
   /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a
    *  container uses keeps its other tag. */
   movePrebuildRemoveScript(app: Application, moveId: string): string | null {
@@ -2791,6 +2816,7 @@ export class ApplicationsService {
       // App move of an IMAGE app: the target pulls the digest the app ran (its registry credentials ride the same private login), never what the tag points at today.
       const movePull = !app.buildServerId && !(app.pushToRegistry && app.registryId) ? await this.moveImageRef(dep, app) : null;
       const spec = await this.buildDeploySpec(app, dep.id, { dispatch: true, markNonce, moveBuild: this.moveBuildOverride(dep, app), movePull, serviceDomains });
+      if (isCompose) spec.composeCarry = (await this.moveComposeCarry(dep, app)) ?? undefined; // an app move: run the carried images from the move's own refs, pulling nothing over them
       // The fingerprint of the exact spec this deploy dispatches (deploy/input-fingerprint.ts), recorded on its SUCCESS row and compared by a later push
       // (pushMatchesRunning). An app move's deploy builds a pinned commit with its own overrides and a preview is its own app: never a skip target (null).
       const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, dep.id, serviceDomains).fingerprint;
@@ -3007,6 +3033,7 @@ export class ApplicationsService {
                 ...resolveHealthGate(spec),
               })
             : buildRunScript(spec, dep.id, true, noCache);
+      await this.recordPolicyExceptionUse(dep.id, spec); // before anything runs: if this cannot be written the deploy does not start
       // The main deploy command runs on the live server from here; a throw after this (agent offline, timeout)
       // is not a safe pre-swap failure, so the catch keeps FAILED.
       swapAttempted = true;
@@ -3535,6 +3562,7 @@ export class ApplicationsService {
         if (app.source === "GIT") spec.sourceCommit = target.commitSha ?? null; // no clone in this script: hub-injected, hex-validated at emission
         command = buildRunScript(spec, rollbackVersion(app, target), !!spec.registryPull);
       }
+      await this.recordPolicyExceptionUse(dep.id, spec);
       dispatched = true;
       const r = await this.agentWs.sendCommand(
         app.serverId,
@@ -3810,6 +3838,7 @@ export class ApplicationsService {
     } else {
       // `docker start`/`compose start` exit non-zero when the container/project is gone — verify instead of
       // falsely reporting RUNNING (see stop()). Pre-check online for a clean 503 rather than an opaque 500.
+      await assertServingExceptionsActive(this.prisma, app); // a version that ran on an exception that is gone is not brought back up
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
       const cmd = app.source === "COMPOSE" ? buildComposeStartScript(await this.composeOpSpec(app)) : buildStartScript(app);
       const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", LIFECYCLE_TIMEOUT_MS, undefined, undefined, { sensitive: app.source === "COMPOSE" }); // a compose start renders the app's environment; a bare `docker start` carries nothing and must work on any agent
@@ -3828,6 +3857,7 @@ export class ApplicationsService {
     } else {
       // `docker restart`/`compose restart` exit non-zero when the container/project is gone — verify instead of
       // falsely reporting RUNNING (see stop()). Pre-check online for a clean 503 rather than an opaque 500.
+      await assertServingExceptionsActive(this.prisma, app); // a version that ran on an exception that is gone is not brought back up
       if (!this.agentWs.isOnline(app.serverId)) throw new ServiceUnavailableException("agent offline");
       const cmd = app.source === "COMPOSE" ? buildComposeRestartScript(await this.composeOpSpec(app)) : buildRestartScript(app);
       const res = await this.agentWs.sendCommand(app.serverId, cmd, "deploy", this.lifecycleTimeoutMs(app), undefined, undefined, { sensitive: app.source === "COMPOSE" }); // a compose restart renders the app's environment; a bare `docker restart` carries nothing and must work on any agent
@@ -5258,30 +5288,34 @@ export class ApplicationsService {
     const alias = cfg.containerAlias;
     if (alias && /^tugra[-_]/i.test(alias)) throw new BadRequestException(`'${alias}' is reserved for Tugra-managed containers`);
     const names = (cfg.networks ?? []).filter((n) => n !== APPS_NETWORK);
-    if (names.length > 0) {
-      await authorizeNetworks(this.prisma, app, names, { userId });
-      const other = await this.prisma.application.findFirst({
-        where: { serverId: app.serverId, teamId: { not: app.teamId }, networks: { hasSome: names } },
-        select: { id: true },
-      });
-      if (other) throw new BadRequestException("network name is already used by another team on this server");
-    }
-    if (alias) {
-      const taken = (app.networkAliases ?? []).includes(alias)
-        ? { id }
-        : await this.prisma.application.findFirst({
-            where: { serverId: app.serverId, id: { not: id }, networkAliases: { has: alias } },
+    // ONE transaction: the claims on the network names and the write of the app's settings commit together. A refusal anywhere (another
+    // team's name, a taken alias, a unique-index hit) rolls the claims back with it, so a refused request reserves nothing.
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (names.length > 0) {
+          await authorizeNetworksIn(tx, app, names, { userId });
+          const other = await tx.application.findFirst({
+            where: { serverId: app.serverId, teamId: { not: app.teamId }, networks: { hasSome: names } },
             select: { id: true },
           });
-      if (taken) throw new BadRequestException("alias already in use on this server");
-    }
-    try {
-      await this.prisma.application.update({
-        where: { id },
-        data: {
-          ...(cfg.networks !== undefined ? { networks: cfg.networks } : {}),
-          ...(cfg.containerAlias !== undefined ? { containerAlias: cfg.containerAlias } : {}),
-        },
+          if (other) throw new BadRequestException("network name is already used by another team on this server");
+        }
+        if (alias) {
+          const taken = (app.networkAliases ?? []).includes(alias)
+            ? { id }
+            : await tx.application.findFirst({
+                where: { serverId: app.serverId, id: { not: id }, networkAliases: { has: alias } },
+                select: { id: true },
+              });
+          if (taken) throw new BadRequestException("alias already in use on this server");
+        }
+        await tx.application.update({
+          where: { id },
+          data: {
+            ...(cfg.networks !== undefined ? { networks: cfg.networks } : {}),
+            ...(cfg.containerAlias !== undefined ? { containerAlias: cfg.containerAlias } : {}),
+          },
+        });
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -6062,9 +6096,12 @@ export class ApplicationsService {
     }
     await this.ensureNoActiveDeploy(id);
     // Each network name must be one this app's team (and project) may use on this server: claimed now if nobody owns it.
-    await authorizeNetworks(this.prisma, app, [...new Set(rows.map((r) => r.network))], { userId });
     const clean = rows.map((r) => ({ network: r.network, service: r.service, aliases: [...r.aliases] }));
-    await this.prisma.application.update({ where: { id }, data: { composeNetworks: clean.length ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
+    // The claims and the app's setting commit together (a refused name leaves nothing claimed).
+    await this.prisma.$transaction(async (tx) => {
+      await authorizeNetworksIn(tx, app, [...new Set(rows.map((r) => r.network))], { userId });
+      await tx.application.update({ where: { id }, data: { composeNetworks: clean.length ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
+    });
     await this.audit.log({ actor: userId, action: "app.compose_networks.update", target: id, meta: { count: clean.length, networks: [...new Set(clean.map((r) => r.network))] } });
   }
 

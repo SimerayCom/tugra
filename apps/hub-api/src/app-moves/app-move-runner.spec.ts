@@ -1229,7 +1229,7 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
   const composeApp = { source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx:1.25\n  worker:\n    image: acme/worker:2\n" };
   const listing = (script: string) => (script.includes("com.docker.compose.project") ? { exitCode: 0, output: `TUGRA_CIMG web ${H("a")} nginx:1.25\nTUGRA_CIMG worker ${H("b")} acme/worker:2\n` } : undefined);
 
-  it("carries each service's image under an exact tag, names it as the service's own ref on the target, all before the stop", async () => {
+  it("carries each service's image under the move's own exact tag and checks it is on the target, all before the stop", async () => {
     const w = new FakeWorld({ app: composeApp });
     const carried: Array<{ ref: string; srcServerId: string; dstServerId: string }> = [];
     w.images = { ensureOnTarget: jest.fn(async (i: { ref: string; srcServerId: string; dstServerId: string }) => { carried.push(i); return { transferred: true, imageId: "x", sizeBytes: 1 }; }) };
@@ -1239,10 +1239,10 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     expect(w.move.phase).toBe("COMPLETED");
     expect(carried.map((c) => [c.srcServerId, c.dstServerId])).toEqual([["s1", "s2"], ["s1", "s2"]]);
     expect(carried.map((c) => c.ref)).toEqual([`localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, `localhost/tugra-exact/app-${APP_ID}:bbbbbbbbbbbb`]);
-    const adopt = w.commands.findIndex((c) => c.server === "s2" && c.script.includes("docker tag") && c.script.includes("'nginx:1.25'"));
+    const holds = w.commands.findIndex((c) => c.server === "s2" && c.script.includes("docker image inspect") && c.script.includes(`localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`));
     const stop = w.commands.findIndex((c) => c.kind === "stop");
-    expect(adopt).toBeGreaterThan(-1);
-    expect(adopt).toBeLessThan(stop);
+    expect(holds).toBeGreaterThan(-1);
+    expect(holds).toBeLessThan(stop);
   });
 
   it("a hub without the image carrier, or a stack with nothing running, moves exactly as before (the target pulls)", async () => {
@@ -1261,14 +1261,15 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     expect((idle.images as { ensureOnTarget: jest.Mock }).ensureOnTarget).not.toHaveBeenCalled();
   });
 
-  it("a ref the target holds with another image is kept and the move says so (a warning, not a failure)", async () => {
+  it("the carried images keep their move-owned refs: no shared ref is tagged, and the move records which ref each service must run", async () => {
     const w = new FakeWorld({ app: composeApp });
     w.images = { ensureOnTarget: jest.fn(async () => ({ transferred: true, imageId: "x", sizeBytes: 1 })) };
-    w.handlers.other = [(_n, _s, script) => listing(script) ?? (script.includes("TUGRA_CIMG_KEPT") ? { exitCode: 0, output: "TUGRA_CIMG_KEPT nginx:1.25\n" } : undefined)];
+    w.handlers.other = [(_n, _s, script) => listing(script)];
     guard(w);
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
-    expect((w.move.warnings as Array<{ code: string }>).map((x) => x.code)).toContain("compose_image_differs");
+    expect(w.commands.some((c) => c.server === "s2" && /docker tag [^\n]*'(nginx:1\.25|acme\/worker:2)'/.test(c.script))).toBe(false);
+    expect(w.move.composeCarry).toEqual({ web: `localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, worker: `localhost/tugra-exact/app-${APP_ID}:bbbbbbbbbbbb` });
   });
 
   it("an agent that goes offline while carrying rolls the move back with the source untouched", async () => {
