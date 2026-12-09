@@ -506,8 +506,10 @@ func TestSignedUpdateMovesAgentKeepsFallbackSurvivesRestart(t *testing.T) {
 	mgr, _ := endpoints.Open(path, boot, true)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go Supervise(ctx, config.Config{}, keys.New(), st, mgr)
+	stopped := make(chan struct{})
+	go func() { Supervise(ctx, config.Config{}, keys.New(), st, mgr); close(stopped) }()
+	// Stop the agent and let its last state-file write land BEFORE the temp directory is removed.
+	t.Cleanup(func() { cancel(); <-stopped; mgr.Quiesce(5 * time.Second) })
 
 	// 1) connects to the old address (bootstrap), is told about the new primary...
 	if s := oldHub.nextState(t); s.Active != oldHub.url {
@@ -624,5 +626,37 @@ func TestFailedReturnToPrimaryBacksOffTheProbe(t *testing.T) {
 	}
 	if probe(context.Background()) {
 		t.Fatal("right after a failed return the probe must be held back")
+	}
+}
+
+// The move to a new primary starts only after the acknowledgement was actually written: even when another message holds the
+// write slot for longer than any flush window, the old hub still learns the list was accepted, and only then does the agent
+// go to the new primary.
+func TestEndpointSwitchWaitsForTheAckToBeWritten(t *testing.T) {
+	k := newHubKeys(t)
+	oldHub, newHub := newEpHub(t, k), newEpHub(t, k)
+	oldHub.push = func(*epHub) []push {
+		return []push{{rev: 100, list: []endpoints.Endpoint{{URL: newHub.url}, {URL: oldHub.url}}}}
+	}
+	testSenderHook = func(s *sender) {
+		s.sem <- struct{}{} // another message holds the write slot for a while
+		go func() { time.Sleep(3 * time.Second); <-s.sem }()
+	}
+	t.Cleanup(func() { testSenderHook = nil })
+	st, _ := pinnedStore(t, k, true)
+	mgr, _ := endpoints.Open(filepath.Join(t.TempDir(), "endpoints.json"), endpoints.Endpoint{URL: oldHub.url}, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { Supervise(ctx, config.Config{}, keys.New(), st, mgr); close(stopped) }()
+	t.Cleanup(func() { cancel(); <-stopped; mgr.Quiesce(5 * time.Second) })
+
+	if s := oldHub.nextState(t); s.Active != oldHub.url {
+		t.Fatalf("first session must be on the bootstrap address: %+v", s)
+	}
+	if s := oldHub.nextState(t); !s.Accepted || s.Primary != newHub.url {
+		t.Fatalf("the old hub must receive the acknowledgement before the agent leaves: %+v", s)
+	}
+	if s := newHub.nextState(t); s.Active != newHub.url || s.Rev != 100 {
+		t.Fatalf("after the acknowledgement the agent must be on the new primary: %+v", s)
 	}
 }

@@ -1,5 +1,5 @@
 import { ForbiddenException, HttpException, ServiceUnavailableException } from "@nestjs/common";
-import { canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh } from "@tugra/shared";
+import { canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { AgentWsServer, CoolifySecretsRemoteException } from "./agent-ws.server";
 import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
@@ -1050,6 +1050,127 @@ describe("AgentWsServer durable commands + adoption (cmd_journal_v1)", () => {
     await expect(d).rejects.toBeInstanceOf(Disconnected);
     expect((h4.server as any).pending.size).toBe(0);
   }, 20_000);
+
+  // The agent answers `busy` to a lookup when its reply queue is saturated. That says nothing about the command: it is a
+  // retryable state, never an unknown outcome.
+  it("adoptCommand: busy keeps the live result listener, retries the status query with backoff, and the real result completes the adoption", async () => {
+    const { server, deliver, sent } = harness2();
+    const a = server.adoptCommand("s1", "dep-d1", () => undefined, 60_000);
+    await flush();
+    await deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
+    await flush();
+    // still registered for the live command_result — NOT dropped as "unknown"
+    expect((server as any).pending.has("dep-d1")).toBe(true);
+    expect((server as any).chunkListeners.has("dep-d1")).toBe(true);
+    // the status query is asked again after a backoff (never a tight loop)
+    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(2);
+    // the deployment's command finishes meanwhile: its live result settles the adoption as a real result
+    await deliver({ type: "command_result", reqId: "dep-d1", exitCode: 0, output: "deployed" });
+    await flush();
+    await deliver({ type: "command_state", reqId: "dep-d1", state: "done", exitCode: 0, output: "deployed", killed: false });
+    await expect(a).resolves.toEqual({ kind: "result", exitCode: 0, output: "deployed", killed: false });
+  });
+
+  it("adoptCommand: a retry after busy that finds the command done returns the journaled result", async () => {
+    const { server, deliver, sent } = harness2();
+    const a = server.adoptCommand("s1", "dep-d1", () => undefined, 60_000);
+    await flush();
+    await deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(2);
+    await deliver({ type: "command_state", reqId: "dep-d1", state: "done", exitCode: 0, output: "ok", killed: false });
+    await expect(a).resolves.toEqual({ kind: "result", exitCode: 0, output: "ok", killed: false });
+    expect((server as any).pending.size).toBe(0);
+  });
+
+  it("adoptCommand: busy until the deadline ends in the no-reply (unknown outcome) path, not as unknown/failed", async () => {
+    const { server, deliver, sent } = harness2();
+    const a = server.adoptCommand("s1", "dep-d1", () => undefined, 1_000);
+    let answered = 0;
+    const answerBusy = setInterval(() => {
+      const n = sent().filter((m: any) => m.type === "command_status").length;
+      for (; answered < n; answered++) void deliver({ type: "command_state", reqId: "dep-d1", state: COMMAND_STATE_BUSY });
+    }, 20);
+    try {
+      await expect(a).resolves.toEqual({ kind: "no_reply" });
+    } finally {
+      clearInterval(answerBusy);
+    }
+    expect(answered).toBeGreaterThan(1); // it kept asking until the deadline
+    expect((server as any).pending.size).toBe(0);
+    expect((server as any).chunkListeners.size).toBe(0);
+  }, 10_000);
+
+  it("queryCommand keeps at most 32 lookups in flight per agent; the rest wait for a free slot and are sent as replies arrive", async () => {
+    const { server, deliver, sent } = harness2();
+    const qs = Array.from({ length: 40 }, (_, i) => server.queryCommand("s1", `dep-q${i}`));
+    await flush();
+    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(32);
+    await deliver({ type: "command_state", reqId: "dep-q0", state: "done", exitCode: 0 });
+    await flush();
+    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(33);
+    for (let i = 1; i < 40; i++) {
+      await deliver({ type: "command_state", reqId: `dep-q${i}`, state: "done", exitCode: 0 });
+      await flush();
+    }
+    const results = await Promise.all(qs);
+    expect(results.every((r) => r?.state === "done")).toBe(true);
+    expect(sent().filter((m: any) => m.type === "command_status")).toHaveLength(40);
+  });
+});
+
+describe("AgentWsServer status lookups: abandoned and superseded", () => {
+  function harness3() {
+    const servers = { markOffline: jest.fn(), markOnline: jest.fn(), healOnline: jest.fn(), grantedCapabilities: jest.fn().mockResolvedValue(ALL_CAPS), touch: jest.fn() } as any;
+    const server = new AgentWsServer({} as any, servers, { ingest: jest.fn() } as any, { ingest: jest.fn() } as any, hubSign, {} as any);
+    const mk = () => ({ readyState: 1, send: jest.fn(), on: jest.fn(), close: jest.fn(), terminate: jest.fn() }) as any;
+    const socket = mk();
+    (server as any).state.set(socket, { nonce: "n", serverId: "s1", authed: true, features: new Set(["cmd_journal_v1"]) });
+    (server as any).sockets.set("s1", socket);
+    const sentOn = (sock: any) => sock.send.mock.calls.map((c: any[]) => JSON.parse(c[0])).filter((m: any) => m.type === "command_status");
+    const deliver = (msg: object) => (server as any).onMessage(socket, JSON.stringify(msg));
+    return { server, socket, mk, sentOn, deliver };
+  }
+
+  it("a lookup still waiting for a window slot is removed when its caller settles: it is never sent afterwards and frees nothing it did not take", async () => {
+    const { server, socket, sentOn, deliver } = harness3();
+    const fillers = Array.from({ length: 32 }, (_, i) => server.queryCommand("s1", `dep-q${i}`));
+    await flush();
+    expect(sentOn(socket)).toHaveLength(32); // the window is full
+    // an adoption whose first lookup has to wait for a slot, and whose deadline passes first
+    const adopted = server.adoptCommand("s1", "dep-abandoned", () => undefined, 1_000);
+    await expect(adopted).resolves.toEqual({ kind: "no_reply" });
+    expect((server as any).stateQueue.get("s1") ?? []).toHaveLength(0); // nothing of it is left queued
+    await deliver({ type: "command_state", reqId: "dep-q0", state: "done", exitCode: 0 }); // a slot frees up
+    await flush();
+    expect(sentOn(socket).map((m: any) => m.reqId)).not.toContain("dep-abandoned"); // the abandoned lookup was not dispatched
+    for (let i = 1; i < 32; i++) await deliver({ type: "command_state", reqId: `dep-q${i}`, state: "done", exitCode: 0 });
+    await Promise.all(fillers);
+    expect((server as any).stateInflight.size).toBe(0); // every slot accounted for
+  }, 10_000);
+
+  it("when the agent's socket is superseded, queued lookups are NOT dispatched onto the outgoing socket: they fail as retryable and the window resets for the new one", async () => {
+    const { server, socket, mk, sentOn } = harness3();
+    const inflight = Array.from({ length: 32 }, (_, i) => server.queryCommand("s1", `dep-q${i}`));
+    const queued = Array.from({ length: 3 }, (_, i) => server.queryCommand("s1", `dep-w${i}`));
+    await flush();
+    expect(sentOn(socket)).toHaveLength(32);
+    const next = mk();
+    (server as any).state.set(next, { nonce: "n2", serverId: "s1", authed: true, features: new Set(["cmd_journal_v1"]) });
+    (server as any).adoptSocket("s1", next); // the agent reconnected on a fresh socket
+    await expect(Promise.all(inflight)).resolves.toEqual(Array(32).fill(null));
+    await expect(Promise.all(queued)).resolves.toEqual([null, null, null]);
+    expect(sentOn(socket)).toHaveLength(32); // nothing more was put on the outgoing socket
+    expect(sentOn(next)).toHaveLength(0);
+    expect((server as any).stateInflight.size).toBe(0);
+    expect((server as any).stateQueue.size).toBe(0);
+    // the new socket gets a fresh window
+    const fresh = server.queryCommand("s1", "dep-fresh");
+    expect(sentOn(next).map((m: any) => m.reqId)).toEqual(["dep-fresh"]);
+    void fresh;
+  });
 });
 
 describe("AgentWsServer log drains (D7)", () => {

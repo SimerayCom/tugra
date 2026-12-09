@@ -169,6 +169,7 @@ func main() {
 
 	log.Printf("tugra-agent %s connecting to %s", Version, mgr.Primary().URL)
 	client.Supervise(ctx, cfg, kp, store, mgr)
+	mgr.Quiesce(2 * time.Second) // let an endpoint-list write that is still running finish before the process exits
 }
 
 func envOr(key, fallback string) string {

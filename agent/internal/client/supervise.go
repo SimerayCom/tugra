@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"math/rand/v2"
 	"time"
 
 	"github.com/SimerayCom/tugra/agent/internal/config"
@@ -24,11 +25,22 @@ type runner func(ctx context.Context, cfg config.Config, kp *keys.KeyPair, store
 // install-time address — and stays on the first one that completes the handshake (which includes proving the hub's
 // identity, see verifyHubIdentity). When a session ends the next round starts again from the primary, so a fallback is
 // only ever used while the primary is down. A round in which every endpoint failed waits with exponential backoff
-// (1s .. 30s) before the next one; a session that was established and then dropped reconnects after 1s, and a
+// (1s .. 30s, each wait jittered by +-20%) before the next one, and the backoff restarts at 1s after any completed
+// handshake; a session that was established and then dropped reconnects after 1s, and a
 // hub-pushed primary change or a recovered primary reconnects immediately.
 func Supervise(ctx context.Context, base config.Config, kp *keys.KeyPair, store *config.Store, mgr *endpoints.Manager) {
-	superviseWith(ctx, base, kp, store, mgr, Run, sleepCtx)
+	superviseWith(ctx, base, kp, store, mgr, Run, sleepJittered)
 }
+
+// jitterFraction spreads every wait by +-20%, so agents that lost the hub at the same moment (a hub restart, an outage
+// on the path) do not all redial in the same instant.
+const jitterFraction = 0.2
+
+func jittered(d time.Duration) time.Duration {
+	return time.Duration(float64(d) * (1 - jitterFraction + 2*jitterFraction*rand.Float64()))
+}
+
+func sleepJittered(ctx context.Context, d time.Duration) { sleepCtx(ctx, jittered(d)) }
 
 func sleepCtx(ctx context.Context, d time.Duration) {
 	select {

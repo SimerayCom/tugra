@@ -7,12 +7,16 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 )
@@ -42,14 +46,35 @@ func hostShellCommand(img, name string) *exec.Cmd {
 		"-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sh", "-c", hostLogin)
 }
 
+// Input is queued, not written inline: a foreground process that stops reading stdin fills the PTY buffer and blocks
+// the write, which must never happen on the goroutine that serves the hub socket (it would stop answering pings).
+const (
+	maxQueuedInputChunks = 1024
+	maxQueuedInputBytes  = 8 << 20
+)
+
+// ErrInputQueueFull is returned by Input when the shell is not draining its stdin; the caller fails the session.
+var ErrInputQueueFull = errors.New("terminal input queue full: the shell is not reading its input")
+
 // Session is a single live PTY-backed shell.
 type Session struct {
-	ptmx      *os.File
-	cmd       *exec.Cmd
-	closeOnce sync.Once
-	reapOnce  sync.Once
-	exitCode  int
-	helper    string // host-shell helper container to remove on Close ("" = none)
+	in         chan []byte   // ordered stdin chunks, drained by inputLoop
+	inBytes    atomic.Int64  // bytes queued in `in`
+	closed     chan struct{} // closed by Close: stops inputLoop even while it is blocked on a full PTY
+	inputDone  chan struct{} // closed when inputLoop has returned
+	outputDone chan struct{} // closed when the output reader goroutine has returned
+	ptmx       *os.File
+	cmd        *exec.Cmd
+	closeOnce  sync.Once
+	reapOnce   sync.Once
+	// sigMu owns the right to signal the shell's process group: nobody may signal it once the leader has been reaped, because
+	// its numeric ID is then free to be reused by an unrelated group.
+	sigMu    sync.Mutex
+	reaped   bool
+	kill     func(s *Session, pgid int) // how the group is signalled; copied from killGroup at Start so a test can swap it safely
+	waited   atomic.Bool                // set the moment cmd.Wait has returned (tests assert no signal follows it)
+	exitCode int
+	helper   string // host-shell helper container to remove on Close ("" = none)
 }
 
 // Start launches a shell on a PTY. target=="" runs a host shell; otherwise it
@@ -80,12 +105,23 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 	if err != nil {
 		return nil, err
 	}
+	// Reads and writes on the master must be cancellable (see pollable). If that cannot be set up there is no safe fallback:
+	// stop the child and give the master back instead of starting a session that could pin its goroutines for good.
+	cancellable, err := pollable(ptmx)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = ptmx.Close()
+		return nil, fmt.Errorf("terminal: cannot make the PTY cancellable: %w", err)
+	}
 
-	s := &Session{ptmx: ptmx, cmd: cmd, helper: helper}
+	s := &Session{kill: killGroup, ptmx: cancellable, cmd: cmd, helper: helper, in: make(chan []byte, maxQueuedInputChunks), closed: make(chan struct{}), inputDone: make(chan struct{}), outputDone: make(chan struct{})}
+	go s.inputLoop()
 	go func() {
+		defer close(s.outputDone)
 		buf := make([]byte, 32*1024)
 		for {
-			n, readErr := ptmx.Read(buf)
+			n, readErr := s.ptmx.Read(buf)
 			if n > 0 && onData != nil {
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
@@ -96,6 +132,13 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 			}
 		}
 		code := s.reap()
+		// However the shell ended, release the session (input worker, PTY, helper) BEFORE telling the caller it is over:
+		// the caller drops its reference on exit, so nothing else would ever stop them.
+		s.teardown()
+		select { // the worker leaves promptly once closed; never hold up the exit notice for a wedged write
+		case <-s.inputDone:
+		case <-time.After(2 * time.Second):
+		}
 		if onExit != nil {
 			onExit(code)
 		}
@@ -103,24 +146,79 @@ func Start(target string, cols, rows int, onData func([]byte), onExit func(exitC
 	return s, nil
 }
 
-// Write sends stdin bytes to the shell.
+// Input queues stdin bytes for the shell and returns at once, in order with earlier chunks. It never blocks: when the
+// shell is not reading (the queue is full) it returns ErrInputQueueFull and the caller should end the session.
+func (s *Session) Input(p []byte) error {
+	if len(p) == 0 {
+		return nil
+	}
+	select {
+	case <-s.closed:
+		return os.ErrClosed
+	default:
+	}
+	if s.inBytes.Add(int64(len(p))) > maxQueuedInputBytes {
+		s.inBytes.Add(-int64(len(p)))
+		return ErrInputQueueFull
+	}
+	select {
+	case s.in <- p:
+		return nil
+	default:
+		s.inBytes.Add(-int64(len(p)))
+		return ErrInputQueueFull
+	}
+}
+
+// inputLoop is the only writer of queued input. A write blocked on a full PTY ends when Close kills the shell and closes
+// the PTY.
+func (s *Session) inputLoop() {
+	defer close(s.inputDone)
+	for {
+		select {
+		case <-s.closed:
+			return
+		case p := <-s.in:
+			_, err := s.ptmx.Write(p)
+			s.inBytes.Add(-int64(len(p)))
+			if err != nil {
+				s.teardown() // the PTY is unusable: end the session the same way as any other failure
+				return
+			}
+		}
+	}
+}
+
+// Write sends stdin bytes to the shell, blocking until the PTY accepts them (tests and direct callers; the hub socket
+// reader uses Input).
 func (s *Session) Write(p []byte) (int, error) {
 	return s.ptmx.Write(p)
 }
 
 // Resize updates the PTY window size.
 func (s *Session) Resize(cols, rows int) error {
-	return pty.Setsize(s.ptmx, &pty.Winsize{Cols: clampSize(cols, 80), Rows: clampSize(rows, 24)})
+	return setWinsize(s.ptmx, &pty.Winsize{Cols: clampSize(cols, 80), Rows: clampSize(rows, 24)})
 }
 
-// Close terminates the shell and releases the PTY (idempotent). The reader
-// goroutine then hits EOF, reaps the process and fires onExit — no zombies,
-// no double Wait.
-func (s *Session) Close() {
+// Close terminates the shell and releases the PTY (idempotent). The reader goroutine
+// then hits EOF, reaps the process and fires onExit — no zombies, no double Wait.
+func (s *Session) Close() { s.teardown() }
+
+// teardown is the one idempotent release path: explicit Close, input overflow and the shell ending by itself all end
+// here. It stops the input worker (also when it is blocked on a full PTY), kills the shell if it is still running,
+// closes the PTY and removes the host-shell helper container.
+func (s *Session) teardown() {
 	s.closeOnce.Do(func() {
-		if s.cmd.Process != nil {
-			_ = s.cmd.Process.Kill()
+		close(s.closed)
+		// The shell is a session leader (pty.Start sets Setsid): signal its whole process group, so what it started in that
+		// group goes too, then the shell itself.
+		s.signalGroup()
+		if p := s.cmd.Process; p != nil {
+			_ = p.Kill()
 		}
+		// A descendant may still hold the slave open (a background job that ignores the hangup): wake any read or write
+		// blocked on the master BEFORE closing it, so no goroutine stays behind.
+		_ = s.ptmx.SetDeadline(time.Now())
 		_ = s.ptmx.Close()
 		// Killing the docker CLI does not stop the helper it started: remove it so no host shell outlives the session.
 		if s.helper != "" {
@@ -133,10 +231,32 @@ func (s *Session) Close() {
 	})
 }
 
-// reap waits for the process exactly once and caches its exit code.
+// killGroup signals a process group. A variable so a test can observe WHEN signals are sent.
+var killGroup = func(s *Session, pgid int) { _ = syscall.Kill(-pgid, syscall.SIGKILL) }
+
+// signalGroup kills the shell's process group — only while the leader has not been reaped. The group ID is the leader's
+// PID, which stays reserved until Wait reaps it; afterwards it may belong to an unrelated group, and a signal would hit that.
+func (s *Session) signalGroup() {
+	s.sigMu.Lock()
+	defer s.sigMu.Unlock()
+	if s.reaped {
+		return
+	}
+	if p := s.cmd.Process; p != nil && p.Pid > 0 {
+		s.kill(s, p.Pid)
+	}
+}
+
+// reap waits for the process exactly once and caches its exit code. The group is signalled FIRST, while the leader is still
+// unreaped, and from the moment it is marked reaped no teardown signals anything again.
 func (s *Session) reap() int {
 	s.reapOnce.Do(func() {
+		s.signalGroup()
+		s.sigMu.Lock()
+		s.reaped = true
+		s.sigMu.Unlock()
 		err := s.cmd.Wait()
+		s.waited.Store(true)
 		if err == nil {
 			s.exitCode = 0
 		} else if ee, ok := err.(*exec.ExitError); ok {
@@ -153,4 +273,44 @@ func clampSize(v, fallback int) uint16 {
 		return uint16(fallback)
 	}
 	return uint16(v)
+}
+
+// pollable returns the PTY master registered with the runtime poller, so a read or write blocked on it can be cancelled
+// (SetDeadline) and Close wakes it. The pty library calls Fd() while opening, which leaves the master in blocking mode, where
+// neither works: a descendant that keeps the slave open would then pin the goroutines for good. There is no blocking
+// fallback: any step that fails is an error, and f is left for the caller to close.
+func pollable(f *os.File) (*os.File, error) {
+	fd, err := dupCloexec(int(f.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		_ = syscall.Close(fd)
+		return nil, err
+	}
+	nf := os.NewFile(uintptr(fd), f.Name())
+	if err := nf.SetDeadline(time.Time{}); err != nil { // the poller refused the descriptor
+		_ = nf.Close()
+		return nil, err
+	}
+	_ = f.Close()
+	return nf, nil
+}
+
+// setWinsize is pty.Setsize without f.Fd(), which would put the poller-registered master back into blocking mode.
+func setWinsize(f *os.File, ws *pty.Winsize) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var errno syscall.Errno
+	if err := rc.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(ws)))
+	}); err != nil {
+		return err
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
