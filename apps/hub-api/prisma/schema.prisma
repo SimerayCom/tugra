@@ -148,6 +148,7 @@ model ApiToken {
   prefix     String
   scopes     String[]      @default(["read"]) // read | write | deploy | admin | read:secrets
   expiresAt  DateTime?
+  expiryWarnedDays Int? // the nearest expiry threshold (days) already warned about; null = none
   lastUsedAt DateTime?
   createdAt  DateTime      @default(now())
   uses       ApiTokenUse[]
@@ -1560,6 +1561,7 @@ model Application {
   teamId                       String
   environment                  Environment          @relation(fields: [environmentId], references: [id], onDelete: NoAction)
   environmentId                String
+  sslWarnedDays                Int? // the nearest certificate-expiry threshold (days) already warned about; null = none
   serverId                     String
   buildServerId                String? // optional separate build server (build+push there, pull+run on serverId)
   // Swarm service deploy: when clusterId is set the app deploys as a `docker service --replicas N`
