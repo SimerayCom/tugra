@@ -17,6 +17,7 @@
 
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import {
   gitCloneSteps,
   registryLoginPrelude,
@@ -25,9 +26,12 @@ import {
   certPreludeFor,
   type AppSpec,
 } from "./deploy-script";
-import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
-import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile } from "./compose-script";
+import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
+import { composeOverride, composeProject, composeGitDir, composeGitCloneDir, composeOpFile, composeArtifact } from "./compose-script";
+import { publishArtifactSteps } from "./lifecycle-script";
 import { composeRestartServices } from "./compose-restart";
+import { composeEnv, trustedDotenv } from "./compose-env";
+import { renderGuardSteps } from "./compose-render-guard";
 import { composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
@@ -60,16 +64,15 @@ export function symlinkGuardSteps(): string[] {
   ];
 }
 
-/** Shared head: clone into `$CLONE`, run the symlink guard, and (when the app has env) write the resolved
- *  .env OUTSIDE the clone. Used by both the render and up scripts so they produce an identical rendered
- *  config (same clone, same env → same sha). */
-function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; prefix: string; fits: boolean } {
+/** Shared head: clone into `$CLONE`, run the symlink guard and the static pre-check, and write the hub's dotenv OUTSIDE the
+ *  clone (always: an explicit trusted env file, empty when the app has none, and never a COMPOSE_* / DOCKER_* key in it).
+ *  Used by both the render and up scripts so they produce an identical rendered config (same clone, same env → same sha). */
+function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; envPath: string; prefix: string; mlFlags: string; fits: boolean } {
   const clone = composeGitCloneDir(app);
   const env = app.env && typeof app.env === "object" ? app.env : {};
   // Literal / multiline variables ride the compose process environment instead of the interpolating `.env`. BOTH
   // git scripts (render and up) carry the identical prelude + prefix, otherwise the rendered-config sha diverges.
   const plan = planEnv(env, app.envMeta, "compose");
-  const hasEnv = Object.keys(plan.fileEnv).length > 0;
   const envPath = `${composeGitDir(app)}/.env`;
   const lines = [
     "set -e",
@@ -77,35 +80,55 @@ function cloneAndEnvSteps(app: AppSpec): { lines: string[]; envArg: string; pref
     `CLONE=${clone}`,
     ...gitCloneSteps(app, clone),
     ...symlinkGuardSteps(),
+    // Second line of defence: refuse BEFORE the render when the compose names `include:` or an env_file / extends / label_file
+    // outside the checkout (see compose-render-guard.ts). The first is the isolation of the render itself (renderInContainer).
+    ...renderGuardSteps('$CLONE', shq(composeFileArg(app))),
+    `printf %s ${shq(envFileB64(trustedDotenv(plan.fileEnv)))} | base64 -d > ${envPath}`,
+    `chmod 600 ${envPath}`,
+    ...mlPrelude(plan.shell),
   ];
-  if (hasEnv) {
-    lines.push(
-      `printf %s ${shq(envFileB64(plan.fileEnv))} | base64 -d > ${envPath}`,
-      `chmod 600 ${envPath}`,
-    );
-  } else if (app.envMeta && Object.keys(app.envMeta).length > 0) {
-    lines.push(`rm -f ${envPath}`); // every variable moved out of .env: drop the previous deploy's plaintext file
-  }
-  lines.push(...mlPrelude(plan.shell));
-  return { lines, envArg: hasEnv ? `--env-file ${envPath} ` : "", prefix: mlPrefix(plan.shell), fits: plan.shell.length > 0 };
+  return { lines, envArg: `--env-file ${envPath} `, envPath, prefix: mlPrefix(plan.shell), mlFlags: mlEnvFlags(plan.shell), fits: plan.shell.length > 0 };
 }
 
-/** The `docker compose config` invocation that renders the stack. `2>/dev/null` keeps compose's warnings
- *  off stdout so only the canonical YAML is captured. */
-function renderExpr(app: AppSpec, envArg: string, prefix: string): string {
-  const proj = composeProject(app);
-  return `${prefix}docker compose -p ${proj} -f ${shq(composeFileArg(app))} ${envArg}config 2>/dev/null`;
+/**
+ * The `docker compose config` that renders the stack, run in a THROWAWAY CONTAINER of the agent's own image (it ships the
+ * compose plugin; the agent already runs `docker compose` itself): no network, no docker socket, read-only root, no
+ * capabilities, a tmpfs for scratch, and ONLY the checkout and the hub's dotenv mounted, both read-only. `config` needs no
+ * daemon, so nothing is lost - and whatever the YAML says (`include:`, an `env_file` or `extends` path, a symlink, an escape
+ * a text scan cannot see) it can only ever open files of the checkout. The container sees no host environment either: only
+ * the app's own variables, passed by name (`-e KEY`, taken from the scrubbed docker CLI process environment).
+ * `2>/dev/null` keeps compose's warnings off stdout so only the canonical YAML is captured.
+ */
+export function renderInContainerExpr(
+  app: AppSpec,
+  o: { envPath: string; prefix: string; mlFlags: string; clone: string; file: string; noInterpolate?: boolean; stderr?: string },
+): string {
+  const dir = shq(posix.dirname(o.file));
+  const ro = (p: string) => `-v ${shq(`${p}:${p}:ro`)}`;
+  return [
+    `${composeEnv(o.prefix)}docker run --rm --pull never --network none --read-only --tmpfs /tmp:rw,mode=1777,size=64m`,
+    `--cap-drop ALL --security-opt no-new-privileges --security-opt label=disable --pids-limit 256 --memory 1g --label tugra.role=compose-render`,
+    `${o.mlFlags ? `${o.mlFlags} ` : ""}-e HOME=/tmp -e DOCKER_CONFIG=/tmp/.docker ${ro(o.clone)} ${ro(o.envPath)} -w ${dir}`,
+    `--entrypoint docker "$TUGRA_AGENT_IMAGE" compose --project-directory ${dir} -p ${composeProject(app)} -f ${shq(o.file)} --env-file ${shq(o.envPath)} config ${o.noInterpolate ? "--no-interpolate " : ""}2>${o.stderr ?? "/dev/null"}`,
+  ].join(" ");
 }
+
+/** Fail closed when the agent does not know its own image (it cannot start the isolated render without it). */
+export const RENDER_IMAGE_PRELUDE: string[] = [
+  '[ -n "$TUGRA_AGENT_IMAGE" ] || { echo "TUGRA: this agent does not know its own image (TUGRA_AGENT_IMAGE), so it cannot render a git compose stack in isolation - update the agent"; exit 1; }',
+];
 
 /**
  * Step 1 — clone + render. Emits the rendered compose (base64, single line) and its sha256 as markers the
  * hub parses with parseRenderedCompose(). The commit markers from gitCloneSteps precede these, so the same
- * output also carries the deployed commit for the deployment record.
+ * output also carries the deployed commit for the deployment record. The marker lines are never shown in the
+ * deployment log (see stripRenderedMarkers).
  */
 export function buildComposeGitRenderScript(app: AppSpec): string {
-  const { lines, envArg, prefix, fits } = cloneAndEnvSteps(app);
+  const { lines, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app);
   lines.push(
-    `TUGRA_RENDERED=$(${renderExpr(app, envArg, prefix)})`,
+    ...RENDER_IMAGE_PRELUDE,
+    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: composeFileArg(app) })})`,
     `[ -n "$TUGRA_RENDERED" ] || { echo "TUGRA: docker compose could not render ${shq(composeFileArg(app))} — check the compose path and the file's validity"; exit 1; }`,
     `printf '%s%s\\n' "${COMPOSE_RENDERED_MARKER}" "$(printf %s "$TUGRA_RENDERED" | base64 | tr -d '\\n')"`,
     `printf '%s%s\\n' "${COMPOSE_SHA_MARKER}" "$(printf %s "$TUGRA_RENDERED" | sha256sum | cut -d' ' -f1)"`,
@@ -115,10 +138,18 @@ export function buildComposeGitRenderScript(app: AppSpec): string {
   return script;
 }
 
+/** Remove the rendered-compose payload from agent output before it is logged or shown: it holds every interpolated value
+ *  (and whatever a render read), and is the hub's to validate, not the log's to keep. */
+export function stripRenderedMarkers(output: string): string {
+  return output.replace(new RegExp(`${COMPOSE_RENDERED_MARKER}\\S*`, "g"), `${COMPOSE_RENDERED_MARKER}<hidden>`);
+}
+
 /**
- * Step 2 — clone + re-render + sha-lock + up. Refuses to run unless the freshly-rendered sha matches
- * `sha` (the digest the hub already validated), then brings the stack up (building from the clone). When
- * the app has per-service domains, the Tugra routing override is layered with a second `-f`.
+ * Step 2 — clone + re-render (isolated) + sha-lock + up. Refuses to run unless the freshly-rendered sha matches `sha` (the
+ * digest the hub already validated). The validated render is then stored in the agent-owned dir (`rendered.yml`) and `up` /
+ * every later lifecycle command runs against THAT file, not against the repository's own files again: what Docker consumes
+ * is the artifact the hub validated. The checkout still supplies build contexts (read-only to workloads: the policy
+ * refuses a writable bind of it). When the app has per-service domains, the Tugra routing override is layered with a second `-f`.
  */
 export function buildComposeGitUpScript(
   app: AppSpec,
@@ -127,9 +158,10 @@ export function buildComposeGitUpScript(
   hooks: ComposeHookPlan | null = null,
   renderedCompose: string | null = null,
 ): string {
-  const { lines, envArg, prefix, fits } = cloneAndEnvSteps(app);
+  const { lines, envArg, envPath, prefix, mlFlags, fits } = cloneAndEnvSteps(app);
   const proj = composeProject(app);
-  const file = composeFileArg(app);
+  const art = composeArtifact(app);
+  const file = art.next; // published (renamed into place + hashed) only after the deploy succeeded
   const rows = app.serviceDomains ?? [];
   // The repo's YAML is on the agent, not the hub: the default restart policy is decided from the RENDERED stack the hub
   // validated (the sha lock below guarantees it is what runs). Absent (a bare unit-test call) → nothing injected.
@@ -137,11 +169,15 @@ export function buildComposeGitUpScript(
   const writeOverride = rows.length > 0 || restartServices.length > 0;
   const overridePath = `${composeGitDir(app)}/override.yml`;
   lines.push(
-    `TUGRA_RENDERED=$(${renderExpr(app, envArg, prefix)})`,
+    ...RENDER_IMAGE_PRELUDE,
+    `TUGRA_RENDERED=$(${renderInContainerExpr(app, { envPath, prefix, mlFlags, clone: composeGitCloneDir(app), file: composeFileArg(app) })})`,
     `TUGRA_SHA=$(printf %s "$TUGRA_RENDERED" | sha256sum | cut -d' ' -f1)`,
     // TOCTOU lock: the repo must still render to exactly what the hub validated. A mismatch means the branch
     // moved (or the render was non-deterministic) between validation and run → refuse rather than run unvetted.
     `[ "$TUGRA_SHA" = ${shq(sha)} ] || { echo "TUGRA: the repository changed since it was validated (compose digest mismatch) — redeploy to re-validate"; exit 1; }`,
+    // The digest matched: the bytes in hand ARE the validated ones. Keep them where only the agent writes.
+    `printf '%s\\n' "$TUGRA_RENDERED" > ${shq(file)}`,
+    `chmod 600 ${shq(file)}`,
     ...certPreludeFor(app),
   );
   if (writeOverride) {
@@ -149,20 +185,19 @@ export function buildComposeGitUpScript(
   }
   lines.push(...registryLoginPrelude(app.registryAuth));
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
-  // Hooks run inside this already-cloned, sha-locked tree (never a re-clone). The caller validated the hook service
-  // against the RENDERED stack; the same envArg as `up` is passed explicitly (`ps` below only carries it with a prefix).
+  // Hooks run inside this already-cloned, sha-locked tree (never a re-clone), against the stored validated render.
   const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache };
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
-  if (noCache) lines.push(...composeRefreshSteps(`${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
-  const upCmd = `${prefix}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
+  if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));
+  const upCmd = `${composeEnv(prefix)}docker compose --progress plain -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}up -d --build ${noCache ? "$TUGRA_PULL --no-cache " : ""}--force-recreate --remove-orphans`;
   lines.push(
     noCache ? composeUpGuard(upCmd) : upCmd,
     ...registryLogoutSteps(app.registryAuth),
-    // `ps` interpolates the same config as `up`: same prefix (and env file) when literal / multiline variables exist.
-    `${prefix}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${prefix ? envArg : ""}ps`,
+    `${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}ps`,
   );
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
+  lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");
   if (fits || hooks) assertScriptFits(script);
   return script;

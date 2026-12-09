@@ -286,6 +286,7 @@ func TestSpoolDiskUseStaysAtTheBacklogAndSegmentsAreDeletedAsRead(t *testing.T) 
 
 // A large dump flows through with a flat Go heap: the spool holds one chunk, never a segment or the dump.
 func TestSpoolMemoryStaysBoundedForALargeDump(t *testing.T) {
+	skipHeapBoundUnderRace(t)
 	if testing.Short() {
 		t.Skip("streams 192 MiB")
 	}

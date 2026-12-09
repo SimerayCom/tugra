@@ -159,7 +159,26 @@ describe("Auth (e2e)", () => {
       .expect(401);
   });
 
+  // A CONTROLLED TOTP clock: Date.now is frozen at the moment the test starts and advanced explicitly, one 30 s step at a
+  // time, so a code is never generated "from wall time" on the wrong side of a step boundary.
+  let clock = 0;
+  let clockSpy: jest.SpyInstance | null = null;
+  const freezeClock = () => {
+    clock = Date.now();
+    clockSpy = jest.spyOn(Date, "now").mockImplementation(() => clock);
+  };
+  const advanceOneStep = () => {
+    clock += 30_000;
+  };
+  const codeAtClock = (secret: string) => authenticator.clone({ epoch: clock }).generate(secret);
+  const stepAtClock = () => Math.floor(clock / 30_000);
+  afterEach(() => {
+    clockSpy?.mockRestore();
+    clockSpy = null;
+  });
+
   it("enables 2FA and then requires the code at login", async () => {
+    freezeClock();
     const setup = await request(app.getHttpServer())
       .post("/auth/2fa/setup")
       .set("Authorization", `Bearer ${accessToken}`)
@@ -170,7 +189,7 @@ describe("Auth (e2e)", () => {
     const enable = await request(app.getHttpServer())
       .post("/auth/2fa/enable")
       .set("Authorization", `Bearer ${accessToken}`)
-      .send({ token: authenticator.generate(secret!) })
+      .send({ token: codeAtClock(secret!) })
       .expect(200);
     // enable returns the 10 one-time recovery codes (shown once)
     const recoveryCodes = enable.body.recoveryCodes as string[];
@@ -183,12 +202,19 @@ describe("Auth (e2e)", () => {
       .expect(200);
     expect(noCode.body.twoFaRequired).toBe(true);
 
-    // Login with the code succeeds.
+    // The EXACT code that enabled 2FA is spent: replaying it as a login code is refused, and the counter stays where it was.
+    const enableCode = codeAtClock(secret!);
+    await request(app.getHttpServer()).post("/auth/login").send({ email, password, totp: enableCode }).expect(401);
+    expect((await prisma.user.findUniqueOrThrow({ where: { email } })).twoFaLastStep).toBe(stepAtClock());
+
+    // One step later the next code is accepted, and the persisted counter moves on with it.
+    advanceOneStep();
     const withCode = await request(app.getHttpServer())
       .post("/auth/login")
-      .send({ email, password, totp: authenticator.generate(secret!) })
+      .send({ email, password, totp: codeAtClock(secret!) })
       .expect(200);
     expect(withCode.body.tokens.accessToken).toBeTruthy();
+    expect((await prisma.user.findUniqueOrThrow({ where: { email } })).twoFaLastStep).toBe(stepAtClock());
 
     // A recovery code works as the 2FA code when TOTP is unavailable, and is single-use.
     const viaRecovery = await request(app.getHttpServer())
@@ -204,6 +230,7 @@ describe("Auth (e2e)", () => {
   });
 
   it("supports recovery-code status, regenerate, and 2FA disable (password + code re-auth)", async () => {
+    freezeClock();
     // Fresh user so this lifecycle doesn't perturb the shared account, and to spare the login throttle.
     const u = `e2e-2fa-${Date.now()}-${Math.floor(Math.random() * 1e6)}@tugra.test`;
     const pw = "supersecret123";
@@ -213,7 +240,7 @@ describe("Auth (e2e)", () => {
 
     const setup = await auth(request(app.getHttpServer()).post("/auth/2fa/setup")).expect(201);
     const secret = /secret=([A-Z0-9]+)/.exec(setup.body.otpauthUrl)![1];
-    const enable = await auth(request(app.getHttpServer()).post("/auth/2fa/enable")).send({ token: authenticator.generate(secret) }).expect(200);
+    const enable = await auth(request(app.getHttpServer()).post("/auth/2fa/enable")).send({ token: codeAtClock(secret) }).expect(200);
     const oldCodes = enable.body.recoveryCodes as string[];
 
     // Status shows 10 unused codes.
@@ -221,15 +248,20 @@ describe("Auth (e2e)", () => {
     expect(status.body.remaining).toBe(10);
 
     // Regenerate (password + TOTP) returns 10 fresh codes, distinct from the old set.
+    // the enrollment code is spent: regenerating with that exact code in the same step is refused...
+    await auth(request(app.getHttpServer()).post("/auth/2fa/recovery-codes/regenerate")).send({ password: pw, code: codeAtClock(secret) }).expect(401);
+    // ...one step later the next code works
+    advanceOneStep();
     const regen = await auth(request(app.getHttpServer()).post("/auth/2fa/recovery-codes/regenerate"))
-      .send({ password: pw, code: authenticator.generate(secret) })
+      .send({ password: pw, code: codeAtClock(secret) })
       .expect(200);
     const newCodes = regen.body.recoveryCodes as string[];
     expect(newCodes).toHaveLength(10);
     expect(newCodes).not.toContain(oldCodes[0]);
 
     // Disable needs password + a valid code: wrong password → 401; correct password + a NEW recovery code → 200.
-    await auth(request(app.getHttpServer()).post("/auth/2fa/disable")).send({ password: "wrong-pw", code: authenticator.generate(secret) }).expect(401);
+    advanceOneStep();
+    await auth(request(app.getHttpServer()).post("/auth/2fa/disable")).send({ password: "wrong-pw", code: codeAtClock(secret) }).expect(401);
     await auth(request(app.getHttpServer()).post("/auth/2fa/disable")).send({ password: pw, code: newCodes[0] }).expect(200);
 
     // 2FA is off → login no longer asks for a code (the one login here keeps within the throttle).

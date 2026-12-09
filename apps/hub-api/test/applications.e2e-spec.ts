@@ -455,6 +455,31 @@ describe("Applications / deploy (e2e)", () => {
     expect(commands.join("\n")).toContain(`docker compose -p tugra_${appId}`);
   });
 
+  it("a tenant compose is resolved and validated in full at deploy: a bind outside the app's data folder fails the deploy, naming it, until the owner grants the override", async () => {
+    const compose = 'services:\n  web:\n    image: nginx:alpine\n    volumes:\n      - "/data/media:/media"';
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "bindstack", serverId, source: "COMPOSE", composeFile: compose })
+      .expect((r) => { if (r.status !== 201) throw new Error(`create: ${r.status} ${JSON.stringify(r.body)}`); });
+    const appId = appRes.body.id;
+    commands.length = 0;
+    const failed = await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(failed.body.status).toBe("FAILED");
+    expect(commands.join("\n")).not.toContain("up -d"); // never reached the agent
+    const logs = await request(app.getHttpServer()).get(`/apps/${appId}/deployments`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(JSON.stringify(logs.body)).toContain("host bind /data/media");
+    // a token cannot grant the override (it is session + instance-owner only)...
+    await request(app.getHttpServer()).put(`/apps/${appId}/allow-privileged-docker-options`).set("Authorization", `Bearer ${token}`).send({ allow: true }).expect(403);
+    // ...the instance owner's grant (the same per-app flag the owner endpoint sets) lets the next deploy run
+    await prisma.application.update({ where: { id: appId }, data: { allowPrivilegedDockerOptions: true } });
+    commands.length = 0;
+    const ok = await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(ok.body.status).toBe("SUCCESS");
+    await sleep(150);
+    expect(commands.join("\n")).toContain("up -d --remove-orphans");
+  });
+
   it("applies resource limits + health-check at deploy", async () => {
     const appRes = await request(app.getHttpServer())
       .post("/apps")
@@ -1597,10 +1622,12 @@ describe("Applications / deploy (e2e)", () => {
     // Fire-and-forget deploy: wait for the override-layered compose command to land (not a fixed sleep).
     await waitForCommand(commands, `/etc/tugra/compose/${inst.body.id}/docker-compose.tugra.yml`);
     const sent = commands.join("\n");
-    // the compose deploy layers a Traefik label override joining the web service to the proxy
+    // the compose deploy layers a Traefik label override joining the web service to the proxy; `up` runs on the NEXT artifact, which is
+    // published (renamed to docker-compose.yml, hash-marked) only after it succeeded
     expect(sent).toContain(
-      `-f /etc/tugra/compose/${inst.body.id}/docker-compose.yml -f /etc/tugra/compose/${inst.body.id}/docker-compose.tugra.yml`,
+      `-f /etc/tugra/compose/${inst.body.id}/docker-compose.next.yml -f /etc/tugra/compose/${inst.body.id}/docker-compose.tugra.yml`,
     );
+    expect(sent).toContain(`mv -f '/etc/tugra/compose/${inst.body.id}/docker-compose.next.yml' '/etc/tugra/compose/${inst.body.id}/docker-compose.yml'`);
     // decode the override file to confirm the router labels + proxy network
     const m = sent.match(
       new RegExp(`printf %s '([A-Za-z0-9+/=]+)' \\| base64 -d > /etc/tugra/compose/${inst.body.id}/docker-compose\\.tugra\\.yml`),

@@ -3,6 +3,7 @@ import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "node:crypto";
 import * as argon2 from "argon2";
+import { authenticator } from "otplib";
 import { AuthService } from "./auth.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
@@ -155,12 +156,14 @@ describe("AuthService login", () => {
 describe("AuthService 2FA recovery codes", () => {
   // Build a service with custom crypto/totp mocks (makeService uses empty stubs).
   function make2fa(prisma: Partial<PrismaService>, totpVerify: jest.Mock) {
+    // the replay claim (conditional updateMany on the user row) succeeds unless a test says otherwise
+    const user = { updateMany: jest.fn().mockResolvedValue({ count: 1 }), ...((prisma as { user?: object }).user ?? {}) };
     return new AuthService(
-      prisma as PrismaService,
+      { ...prisma, user } as unknown as PrismaService,
       new JwtService({}),
       config,
       { decrypt: () => "SECRET", encrypt: (s: string) => s, hmac: (d: string) => createHash("sha256").update(d).digest("hex"), hmacCandidates: (d: string) => [createHash("sha256").update(d).digest("hex")] } as unknown as CryptoService,
-      { verify: totpVerify } as unknown as TotpService,
+      { matchStep: (...a: unknown[]) => (totpVerify(...a) ? 1000 : null) } as unknown as TotpService,
       { log: jest.fn() } as unknown as AuditService,
       new FakeRedis() as unknown as RedisService,
       mail,
@@ -171,16 +174,22 @@ describe("AuthService 2FA recovery codes", () => {
   it("enable2FA issues 10 recovery codes and stores their hashes (plaintext returned once)", async () => {
     const createMany = jest.fn().mockResolvedValue({ count: 10 });
     const deleteMany = jest.fn().mockResolvedValue({ count: 0 });
-    const userUpdate = jest.fn().mockResolvedValue({});
+    const userUpdate = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", twoFaSecret: "enc" }) },
+      user: { findUnique: jest.fn().mockResolvedValue({ id: "u1", twoFaSecret: "enc", twoFaEnabled: false, twoFaEnrollVersion: 3 }) },
       $transaction: jest.fn(async (cb: (tx: unknown) => unknown) =>
-        cb({ user: { update: userUpdate }, twoFactorRecoveryCode: { deleteMany, createMany } }),
+        cb({ user: { updateMany: userUpdate }, twoFactorRecoveryCode: { deleteMany, createMany } }),
       ),
     } as unknown as PrismaService;
     const res = await make2fa(prisma, jest.fn().mockReturnValue(true)).enable2FA("u1", "123456");
     expect(res.recoveryCodes).toHaveLength(10);
-    expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ twoFaEnabled: true }) }));
+    expect(userUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        // a conditional transition out of the pending enrollment that was verified (secret + version), counter never lowered
+        where: expect.objectContaining({ id: "u1", twoFaEnabled: false, twoFaSecret: "enc", twoFaEnrollVersion: 3, OR: [{ twoFaLastStep: null }, { twoFaLastStep: { lt: 1000 } }] }),
+        data: expect.objectContaining({ twoFaEnabled: true, twoFaLastStep: 1000 }),
+      }),
+    );
     expect(deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
     // stored rows are HASHES, never the plaintext codes
     const rows = createMany.mock.calls[0][0].data as { codeHash: string }[];
@@ -232,31 +241,65 @@ describe("AuthService 2FA recovery codes", () => {
     password: await argon2.hash("pw", { type: argon2.argon2id }),
     twoFaEnabled: true,
     twoFaSecret: "enc",
+    twoFaEnrollVersion: 4,
   });
-
-  it("disable2FA wipes the secret + recovery codes with password + TOTP", async () => {
-    const userUpdate = jest.fn().mockResolvedValue({});
-    const deleteMany = jest.fn().mockResolvedValue({ count: 10 });
-    const prisma = {
+  // The sudo mutations run in ONE transaction with the factor claim: this is the transaction client they get.
+  const sudoTx = (over: Record<string, unknown> = {}) => {
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: "u1" }]),
+      user: {
+        findUnique: jest.fn().mockResolvedValue({ twoFaEnabled: true, twoFaSecret: "enc", twoFaEnrollVersion: 4 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      twoFactorRecoveryCode: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        count: jest.fn().mockResolvedValue(9),
+        deleteMany: jest.fn().mockResolvedValue({ count: 10 }),
+        createMany: jest.fn().mockResolvedValue({ count: 10 }),
+      },
+      ...over,
+    };
+    return tx;
+  };
+  const prismaFor = async (tx: ReturnType<typeof sudoTx>) =>
+    ({
       user: { findUnique: jest.fn().mockResolvedValue(await enabledUser()) },
-      $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({ user: { update: userUpdate }, twoFactorRecoveryCode: { deleteMany } })),
-    } as unknown as PrismaService;
+      $transaction: jest.fn(async (cb: (t: unknown) => unknown) => cb(tx)),
+    }) as unknown as PrismaService;
+
+  it("disable2FA claims the factor and wipes the enrollment in ONE transaction, tied to the verified enrollment version", async () => {
+    const tx = sudoTx();
+    const prisma = await prismaFor(tx);
     await make2fa(prisma, jest.fn().mockReturnValue(true)).disable2FA("u1", "pw", "123456");
-    expect(userUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ twoFaEnabled: false, twoFaSecret: null, twoFaEnabledAt: null }) }));
-    expect(deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
+    expect(prisma.$transaction as jest.Mock).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalled(); // the user row is locked FOR UPDATE first
+    // the factor claim (TOTP step) pins the enrollment...
+    expect(tx.user.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({ where: expect.objectContaining({ id: "u1", twoFaEnabled: true, twoFaSecret: "enc", twoFaEnrollVersion: 4 }) }));
+    // ...and so does the disable itself
+    expect(tx.user.updateMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: { id: "u1", twoFaEnabled: true, twoFaSecret: "enc", twoFaEnrollVersion: 4 },
+        data: expect.objectContaining({ twoFaEnabled: false, twoFaSecret: null, twoFaEnabledAt: null }),
+      }),
+    );
+    expect(tx.twoFactorRecoveryCode.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
   });
 
-  it("disable2FA also accepts a recovery code as the second factor", async () => {
-    const userUpdate = jest.fn().mockResolvedValue({});
-    const deleteMany = jest.fn().mockResolvedValue({ count: 9 });
-    const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue(await enabledUser()) },
-      twoFactorRecoveryCode: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), count: jest.fn().mockResolvedValue(9) },
-      $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({ user: { update: userUpdate }, twoFactorRecoveryCode: { deleteMany } })),
-    } as unknown as PrismaService;
-    // TOTP fails → recovery-code fallback consumes one, then disable proceeds.
+  it("disable2FA also accepts a recovery code of THIS enrollment as the second factor", async () => {
+    const tx = sudoTx();
+    const prisma = await prismaFor(tx);
     await make2fa(prisma, jest.fn().mockReturnValue(false)).disable2FA("u1", "pw", "AB12-CD34");
-    expect(userUpdate).toHaveBeenCalled();
+    expect(tx.twoFactorRecoveryCode.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: "u1", enrollmentVersion: 4, usedAt: null }) }));
+    expect(tx.user.updateMany).toHaveBeenCalledTimes(1); // the disable (a recovery code claims no TOTP step)
+  });
+
+  it("disable2FA that verified against an enrollment which has since changed does nothing", async () => {
+    const tx = sudoTx({ user: { findUnique: jest.fn().mockResolvedValue({ twoFaEnabled: true, twoFaSecret: "enc", twoFaEnrollVersion: 5 }), updateMany: jest.fn() } });
+    const prisma = await prismaFor(tx);
+    await expect(make2fa(prisma, jest.fn().mockReturnValue(true)).disable2FA("u1", "pw", "123456")).rejects.toThrow(/changed while this request was running/);
+    expect(tx.user.updateMany).not.toHaveBeenCalled();
+    expect(tx.twoFactorRecoveryCode.deleteMany).not.toHaveBeenCalled();
   });
 
   it("disable2FA rejects a wrong password (before touching 2FA state)", async () => {
@@ -264,12 +307,11 @@ describe("AuthService 2FA recovery codes", () => {
     await expect(make2fa(prisma, jest.fn().mockReturnValue(true)).disable2FA("u1", "WRONG", "123456")).rejects.toThrow(/password is incorrect/);
   });
 
-  it("disable2FA rejects an invalid 2FA code", async () => {
-    const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue(await enabledUser()) },
-      twoFactorRecoveryCode: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    } as unknown as PrismaService;
+  it("disable2FA rejects an invalid 2FA code and changes nothing", async () => {
+    const tx = sudoTx({ twoFactorRecoveryCode: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn(), deleteMany: jest.fn(), createMany: jest.fn() } });
+    const prisma = await prismaFor(tx);
     await expect(make2fa(prisma, jest.fn().mockReturnValue(false)).disable2FA("u1", "pw", "BAD-CODE")).rejects.toThrow(/2FA/);
+    expect(tx.twoFactorRecoveryCode.deleteMany).not.toHaveBeenCalled();
   });
 
   it("disable2FA 400s when 2FA is not enabled", async () => {
@@ -277,24 +319,35 @@ describe("AuthService 2FA recovery codes", () => {
     await expect(make2fa(prisma, jest.fn()).disable2FA("u1", "pw", "123456")).rejects.toThrow(/not enabled/);
   });
 
-  it("regenerateRecoveryCodes replaces old codes with 10 fresh hashed ones (password + TOTP)", async () => {
-    const createMany = jest.fn().mockResolvedValue({ count: 10 });
-    const deleteMany = jest.fn().mockResolvedValue({ count: 8 });
-    const prisma = {
-      user: { findUnique: jest.fn().mockResolvedValue(await enabledUser()) },
-      $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({ twoFactorRecoveryCode: { deleteMany, createMany } })),
-    } as unknown as PrismaService;
+  it("regenerateRecoveryCodes claims the factor and replaces the codes in one transaction, scoped to the enrollment", async () => {
+    const tx = sudoTx();
+    const prisma = await prismaFor(tx);
     const res = await make2fa(prisma, jest.fn().mockReturnValue(true)).regenerateRecoveryCodes("u1", "pw", "123456");
     expect(res.recoveryCodes).toHaveLength(10);
-    expect(deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
-    const rows = createMany.mock.calls[0][0].data as { codeHash: string }[];
-    for (const r of rows) expect(r.codeHash).toMatch(/^[0-9a-f]{64}$/); // stored hashed, never plaintext
+    expect(prisma.$transaction as jest.Mock).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalled(); // replacements serialise on the locked user row
+    expect(tx.twoFactorRecoveryCode.deleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
+    const rows = tx.twoFactorRecoveryCode.createMany.mock.calls[0][0].data as { codeHash: string; enrollmentVersion: number }[];
+    for (const r of rows) {
+      expect(r.codeHash).toMatch(/^[0-9a-f]{64}$/); // stored hashed, never plaintext
+      expect(r.enrollmentVersion).toBe(4); // scoped to the verified enrollment
+    }
     expect(JSON.stringify(rows)).not.toContain(res.recoveryCodes[0]);
   });
 
-  it("recoveryCodesStatus returns the unused-code count", async () => {
-    const prisma = { twoFactorRecoveryCode: { count: jest.fn().mockResolvedValue(7) } } as unknown as PrismaService;
+  it("regenerateRecoveryCodes against an enrollment that was replaced meanwhile replaces nothing", async () => {
+    const tx = sudoTx({ user: { findUnique: jest.fn().mockResolvedValue({ twoFaEnabled: false, twoFaSecret: null, twoFaEnrollVersion: 5 }), updateMany: jest.fn() } });
+    const prisma = await prismaFor(tx);
+    await expect(make2fa(prisma, jest.fn().mockReturnValue(true)).regenerateRecoveryCodes("u1", "pw", "123456")).rejects.toThrow(/changed while this request was running/);
+    expect(tx.twoFactorRecoveryCode.deleteMany).not.toHaveBeenCalled();
+    expect(tx.twoFactorRecoveryCode.createMany).not.toHaveBeenCalled();
+  });
+
+  it("recoveryCodesStatus counts the unused codes of the live enrollment", async () => {
+    const count = jest.fn().mockResolvedValue(7);
+    const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ twoFaEnrollVersion: 4 }) }, twoFactorRecoveryCode: { count } } as unknown as PrismaService;
     expect(await make2fa(prisma, jest.fn()).recoveryCodesStatus("u1")).toEqual({ remaining: 7 });
+    expect(count).toHaveBeenCalledWith({ where: { userId: "u1", enrollmentVersion: 4, usedAt: null } });
   });
 });
 
@@ -987,5 +1040,145 @@ describe("AuthService password reset", () => {
     const svc = makeService(prisma); // one FakeRedis (counter) for the whole test
     for (let i = 0; i < 5; i++) await svc.requestPasswordReset("spam@x.io");
     await expect(svc.requestPasswordReset("spam@x.io")).rejects.toThrow(/too many/);
+  });
+});
+
+describe("AuthService TOTP replay protection (real TotpService + otplib, stateful user row)", () => {
+  const secret = new TotpService().generateSecret();
+  const totpSvc = new TotpService();
+
+  async function build() {
+    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const row: { id: string; email: string; password: string; twoFaEnabled: boolean; twoFaSecret: string; twoFaLastStep: number | null } = {
+      id: "u1", email: "a@b.c", password: passwordHash, twoFaEnabled: true, twoFaSecret: "enc", twoFaLastStep: null,
+    };
+    // the conditional claim of AuthService.verifyTwoFactorCode, evaluated like the database would
+    const updateMany = jest.fn(async ({ where, data }: { where: { OR: ({ twoFaLastStep: null } | { twoFaLastStep: { lt: number } })[] }; data: { twoFaLastStep: number } }) => {
+      const ok = where.OR.some((c) => (c.twoFaLastStep === null ? row.twoFaLastStep === null : row.twoFaLastStep !== null && row.twoFaLastStep < (c.twoFaLastStep as { lt: number }).lt));
+      if (ok) row.twoFaLastStep = data.twoFaLastStep;
+      return { count: ok ? 1 : 0 };
+    });
+    const prisma = {
+      user: { findUnique: jest.fn(async () => ({ ...row })), updateMany },
+      twoFactorRecoveryCode: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn() },
+    } as unknown as PrismaService;
+    const svc = new AuthService(
+      prisma,
+      new JwtService({}),
+      config,
+      { decrypt: () => secret, encrypt: (s: string) => s, hmac: (d: string) => createHash("sha256").update(d).digest("hex"), hmacCandidates: (d: string) => [createHash("sha256").update(d).digest("hex")] } as unknown as CryptoService,
+      totpSvc,
+      { log: jest.fn() } as unknown as AuditService,
+      new FakeRedis() as unknown as RedisService,
+      mail,
+      { get: jest.fn(), update: jest.fn() } as unknown as InstanceSettingsService,
+    );
+    return { svc, row };
+  }
+
+  afterEach(() => jest.useRealTimers());
+
+  it("the same code cannot log in twice", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc } = await build();
+    const code = authenticator.generate(secret);
+    expect((await svc.login("a@b.c", "pw", code) as { tokens: unknown }).tokens).toBeTruthy();
+    await expect(svc.login("a@b.c", "pw", code)).rejects.toThrow(/2FA/);
+  });
+
+  it("the code of the NEXT time-step is accepted after one was used", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc, row } = await build();
+    const first = authenticator.generate(secret);
+    await svc.login("a@b.c", "pw", first);
+    const stepAfterFirst = row.twoFaLastStep!;
+    jest.setSystemTime(1_800_000_000_000 + 31_000); // the next 30 s step
+    const next = authenticator.generate(secret);
+    expect(next).not.toBe(first);
+    expect((await svc.login("a@b.c", "pw", next) as { tokens: unknown }).tokens).toBeTruthy();
+    expect(row.twoFaLastStep).toBeGreaterThan(stepAfterFirst);
+  });
+
+  it("an OLDER step still inside the +-1 window is refused once a newer one was used", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc } = await build();
+    const older = authenticator.generate(secret); // step N
+    jest.setSystemTime(1_800_000_000_000 + 31_000);
+    await svc.login("a@b.c", "pw", authenticator.generate(secret)); // step N+1 used
+    await expect(svc.login("a@b.c", "pw", older)).rejects.toThrow(/2FA/); // N is in window but <= last step
+  });
+
+  it("two concurrent logins with the same code: exactly one wins", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc } = await build();
+    const code = authenticator.generate(secret);
+    const r = await Promise.allSettled([svc.login("a@b.c", "pw", code), svc.login("a@b.c", "pw", code)]);
+    expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("a Unicode-digit spelling of a valid code is refused", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: 1_800_000_000_000 });
+    const { svc, row } = await build();
+    const code = authenticator.generate(secret);
+    const fullWidth = [...code].map((d) => String.fromCharCode(0xff10 + Number(d))).join("");
+    const arabicIndic = [...code].map((d) => String.fromCharCode(0x0660 + Number(d))).join("");
+    for (const bad of [fullWidth, arabicIndic]) await expect(svc.login("a@b.c", "pw", bad)).rejects.toThrow(/2FA/);
+    expect(row.twoFaLastStep).toBeNull(); // nothing was consumed
+    expect((await svc.login("a@b.c", "pw", code) as { tokens: unknown }).tokens).toBeTruthy(); // the real one still works
+  });
+});
+
+describe("AuthService 2FA enrollment transitions", () => {
+  const codeFor = (secret: string, now: number) => authenticator.clone({ epoch: now }).generate(secret);
+  const T0 = 1_800_000_000_000;
+
+  function build(rows: { user: Record<string, unknown>; claimCount?: number }) {
+    const state = { ...rows.user };
+    const userUpdateMany = jest.fn(async () => ({ count: rows.claimCount ?? 1 }));
+    const createMany = jest.fn().mockResolvedValue({ count: 10 });
+    const deleteMany = jest.fn().mockResolvedValue({ count: 0 });
+    const prisma = {
+      user: { findUnique: jest.fn(async () => ({ ...state })), updateMany: userUpdateMany },
+      $transaction: jest.fn(async (cb: (tx: unknown) => unknown) => cb({ user: { updateMany: userUpdateMany }, twoFactorRecoveryCode: { deleteMany, createMany } })),
+    } as unknown as PrismaService;
+    const secret = new TotpService().generateSecret();
+    const svc = new AuthService(
+      prisma,
+      new JwtService({}),
+      config,
+      { decrypt: () => secret, encrypt: (s: string) => s, hmac: (d: string) => createHash("sha256").update(d).digest("hex"), hmacCandidates: (d: string) => [createHash("sha256").update(d).digest("hex")] } as unknown as CryptoService,
+      new TotpService(),
+      { log: jest.fn() } as unknown as AuditService,
+      new FakeRedis() as unknown as RedisService,
+      mail,
+      { get: jest.fn(), update: jest.fn() } as unknown as InstanceSettingsService,
+    );
+    return { svc, secret, userUpdateMany, createMany, deleteMany };
+  }
+  afterEach(() => jest.useRealTimers());
+
+  it("enable2FA on an account that already has 2FA is refused: no recovery codes, no counter write", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
+    const b = build({ user: { id: "u1", twoFaSecret: "enc", twoFaEnabled: true, twoFaEnrollVersion: 1, twoFaLastStep: 99 } });
+    await expect(b.svc.enable2FA("u1", codeFor(b.secret, T0))).rejects.toThrow(/already enabled/);
+    expect(b.userUpdateMany).not.toHaveBeenCalled();
+    expect(b.createMany).not.toHaveBeenCalled();
+  });
+
+  it("enable2FA fails (and issues nothing) when the pending enrollment changed under it", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
+    const b = build({ user: { id: "u1", twoFaSecret: "enc", twoFaEnabled: false, twoFaEnrollVersion: 1, twoFaLastStep: null }, claimCount: 0 });
+    await expect(b.svc.enable2FA("u1", codeFor(b.secret, T0))).rejects.toThrow(/enrollment changed/);
+    expect(b.createMany).not.toHaveBeenCalled(); // the transaction threw before the codes were written
+  });
+
+  it("the login claim pins enabled state, secret and enrollment version", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "queueMicrotask"], now: T0 });
+    const passwordHash = await argon2.hash("pw", { type: argon2.argon2id });
+    const b = build({ user: { id: "u1", email: "a@b.c", password: passwordHash, twoFaSecret: "enc", twoFaEnabled: true, twoFaEnrollVersion: 7, twoFaLastStep: null } });
+    await b.svc.login("a@b.c", "pw", codeFor(b.secret, T0));
+    expect(b.userUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ id: "u1", twoFaEnabled: true, twoFaSecret: "enc", twoFaEnrollVersion: 7 }) }),
+    );
   });
 });

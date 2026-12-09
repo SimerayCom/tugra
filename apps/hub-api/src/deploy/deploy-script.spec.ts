@@ -2996,11 +2996,11 @@ describe("container ops + networking", () => {
       expect(l.match(/docker rm -f/g)).toHaveLength(1);
     });
     it("creates every network before the run line", () => {
-      const s = buildRunScript({ ...dom, networks: ["a", "b"] }, "v1");
+      const s = buildRunScript({ ...dom, networks: ["a", "b"], networkGrants: { a: { id: "ga", legacy: false }, b: { id: "gb", legacy: false } } }, "v1");
       const run = s.indexOf("docker run -d");
-      expect(s.indexOf("docker network create --label tugra.managed=true 'a'")).toBeGreaterThan(-1);
-      expect(s.indexOf("docker network create --label tugra.managed=true 'a'")).toBeLessThan(run);
-      expect(s.indexOf("docker network create --label tugra.managed=true 'b'")).toBeLessThan(run);
+      expect(s.indexOf("docker network create --label tugra.managed=true --label tugra.net.grant=ga 'a'")).toBeGreaterThan(-1);
+      expect(s.indexOf("docker network create --label tugra.managed=true --label tugra.net.grant=ga 'a'")).toBeLessThan(run);
+      expect(s.indexOf("docker network create --label tugra.managed=true --label tugra.net.grant=gb 'b'")).toBeLessThan(run);
     });
     it("pins Traefik to tugra-proxy on every routed app, with or without extra networks, never on an unrouted one", () => {
       expect(c(buildRunScript({ ...dom, networks: ["a"] }, "v1"))).toContain("traefik.docker.network=tugra-proxy");
@@ -3014,7 +3014,12 @@ describe("container ops + networking", () => {
       expect(l).not.toContain("docker network connect 'tugra-apps'");
     });
     it("names are shell-quoted", () => {
-      expect(buildRunScript({ ...dom, networks: ["a"] }, "v1")).toContain("docker network create --label tugra.managed=true 'a' 2>/dev/null || true");
+      const s = buildRunScript({ ...dom, networks: ["a"], networkGrants: { a: { id: "ga", legacy: false } } }, "v1");
+      expect(s).toContain("docker network inspect -f '{{index .Labels \"tugra.net.grant\"}}|{{index .Labels \"tugra.managed\"}}' 'a'");
+      // a user network with NO grant is never attached by its name
+      const none = buildRunScript({ ...dom, networks: ["a"] }, "v1");
+      expect(none).toContain("has no network grant for this project, so it was not attached");
+      expect(none).not.toContain("docker network create --label");
     });
     it("a raw --network gives none of it", () => {
       const s = buildRunScript({ ...base, dockerOptions: "--network mynet", networks: ["a"] }, "v1");
@@ -3162,8 +3167,8 @@ describe("delete cleanup: network prune and build cache", () => {
   });
 
   it("the user-network create line carries the ownership label; DB_NET and tugra-apps lines are unchanged", () => {
-    const s = buildRunScript({ ...base, domain: "a.example.com", dbNetwork: true, networks: ["a"] }, "v1");
-    expect(s).toContain("docker network create --label tugra.managed=true 'a' 2>/dev/null || true");
+    const s = buildRunScript({ ...base, domain: "a.example.com", dbNetwork: true, networks: ["a"], networkGrants: { a: { id: "ga", legacy: false } } }, "v1");
+    expect(s).toContain("docker network create --label tugra.managed=true --label tugra.net.grant=ga 'a'");
     expect(s).toContain("docker network create tugra-net 2>/dev/null || true");
     expect(buildRunScript(base, "v1")).toContain("docker network create tugra-apps 2>/dev/null || true");
   });

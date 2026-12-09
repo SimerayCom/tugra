@@ -76,6 +76,43 @@ export interface RebootPreviewShape {
 }
 
 /** The out-of-band link + provider-side state of a server (GET /servers/:id/oob). */
+export interface PolicyViolationShape {
+  rule: string;
+  severity: "critical" | "warning";
+  field: string;
+  message: string;
+  fix: string;
+}
+export interface AppPolicyShape {
+  appId: string;
+  name: string;
+  teamId: string;
+  serverId: string;
+  source: string;
+  legacy: boolean;
+  status: "compliant" | "needs_change" | "critical" | "unverifiable";
+  violations: PolicyViolationShape[];
+  notes: string[];
+  exceptions: { id: string; rules: string[]; expiresAt: string; reason: string }[];
+}
+export interface PolicyImpactShape {
+  generatedAt: string;
+  graceEndsAt: string | null;
+  summary: { apps: number; compliant: number; needsChange: number; critical: number; unverifiable: number; legacy: number };
+  apps: AppPolicyShape[];
+}
+export interface PolicyExceptionShape {
+  id: string;
+  appId: string;
+  appName: string | null;
+  rules: string[];
+  reason: string;
+  grantedBy: string;
+  grantedAt: string;
+  expiresAt: string;
+  status: "active" | "expired" | "revoked";
+}
+
 export interface OobStatusShape {
   linked: boolean;
   provider: string | null;
@@ -207,6 +244,23 @@ export class TugraClient {
   /** DELETE /servers/:id/reboot — cancel a SCHEDULED reboot. */
   cancelServerReboot(id: string): Promise<RebootViewShape> {
     return this.request("DELETE", `/servers/${encodeURIComponent(id)}/reboot`);
+  }
+  /** GET /admin/policy/impact — READ-ONLY: every existing app against the compose / tenant-isolation policy (instance owner, session). */
+  getPolicyImpact(appId?: string): Promise<PolicyImpactShape> {
+    return this.request("GET", `/admin/policy/impact${appId ? `?appId=${encodeURIComponent(appId)}` : ""}`);
+  }
+  /** GET /apps/:id/policy — the preflight for one app: which rules would block its next deploy, and the fix for each. */
+  getAppPolicy(id: string): Promise<AppPolicyShape> {
+    return this.request("GET", `/apps/${encodeURIComponent(id)}/policy`);
+  }
+  listPolicyExceptions(): Promise<PolicyExceptionShape[]> {
+    return this.request("GET", "/admin/policy/exceptions");
+  }
+  grantPolicyException(body: { appId: string; rules: string[]; reason: string; days: number }): Promise<PolicyExceptionShape> {
+    return this.request("POST", "/admin/policy/exceptions", body);
+  }
+  revokePolicyException(id: string): Promise<{ ok: true }> {
+    return this.request("DELETE", `/admin/policy/exceptions/${encodeURIComponent(id)}`);
   }
   /** GET /servers/:id/oob — the cloud link and the provider-side power / rescue state. */
   getServerOob(id: string): Promise<OobStatusShape> {

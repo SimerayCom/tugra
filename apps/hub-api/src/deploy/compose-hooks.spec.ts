@@ -3,10 +3,13 @@ import { buildComposeUpScript } from "./compose-script";
 import { buildComposeGitUpScript } from "./compose-git";
 import { composeHookContainerName, composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import type { AppSpec } from "./deploy-script";
+import { composeEnv } from "./compose-env";
 
 // every member states its own restart policy, so no default-restart override is layered into these byte-exact scripts
 const YAML = "services:\n  web:\n    image: nginx\n    restart: always\n  api:\n    image: app:1\n    restart: always\n  worker:\n    build: ./w\n    image: w:1\n    restart: always\n";
-const base: AppSpec = { id: "abc", source: "COMPOSE", composeFile: YAML, env: {}, hostPort: null, containerPort: null };
+// A STORED (pasted) compose never carries `build:` (the write gates and the deploy key gate refuse it); only a git stack does.
+const YAML_STORED = YAML.replace("    build: ./w\n", "");
+const base: AppSpec = { id: "abc", source: "COMPOSE", composeFile: YAML_STORED, env: {}, hostPort: null, containerPort: null };
 const hooked: AppSpec = { ...base, composeHookService: "api", preDeployCommand: "npm run migrate", postDeployCommand: "npm run warm" };
 
 const gitBase: AppSpec = {
@@ -46,7 +49,7 @@ describe("composeHookPlan", () => {
 describe("pasted compose up script with hooks", () => {
   const s = buildComposeUpScript(hooked);
   const lines = s.split("\n");
-  const FILE = "/etc/tugra/compose/abc/docker-compose.yml";
+  const FILE = "/etc/tugra/compose/abc/docker-compose.next.yml";
 
   it("orders: pre-hook (pull, rm, run) BEFORE up; logout and ps, then the post-hook", () => {
     const run = idx(lines, "run --rm");
@@ -61,10 +64,10 @@ describe("pasted compose up script with hooks", () => {
   });
 
   it("has the exact pre-hook fragment", () => {
-    expect(lines).toContain(`docker compose --progress plain -p tugra_abc -f ${FILE} pull --quiet 'api'`);
+    expect(lines).toContain(`${composeEnv()}docker compose --progress plain -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env pull --quiet 'api'`);
     expect(lines).toContain("docker rm -f tugra_abc_hook >/dev/null 2>&1 || true");
     expect(lines).toContain(
-      `if docker compose -p tugra_abc -f ${FILE} run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'npm run migrate'; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+      `if ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'npm run migrate'; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
     );
   });
 
@@ -85,17 +88,23 @@ describe("pasted compose up script with hooks", () => {
 
   it("has the exact post-hook fragment and it never fails the deploy", () => {
     const i = lines.indexOf('echo "TUGRA_POSTDEPLOY: running"');
-    expect(lines.slice(i)).toEqual([
+    // the new artifact is PUBLISHED (renamed into place + hashed) as the very last step, only after everything above succeeded
+    expect(lines.slice(-3)).toEqual([
+      "mv -f '/etc/tugra/compose/abc/docker-compose.next.yml' '/etc/tugra/compose/abc/docker-compose.yml'",
+      "sha256sum '/etc/tugra/compose/abc/docker-compose.yml' | cut -d' ' -f1 > '/etc/tugra/compose/abc/.validated'",
+      "chmod 600 '/etc/tugra/compose/abc/.validated'",
+    ]);
+    expect(lines.slice(i, -3)).toEqual([
       'echo "TUGRA_POSTDEPLOY: running"',
       "TUGRA_CID=; TUGRA_I=0",
       "while [ $TUGRA_I -lt 30 ]; do",
-      `  TUGRA_CID=$(docker compose -p tugra_abc -f ${FILE} ps -q 'api' 2>/dev/null | head -n1)`,
+      `  TUGRA_CID=$(${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env ps -q 'api' 2>/dev/null | head -n1)`,
       `  if [ -n "$TUGRA_CID" ]; then TUGRA_ST=$(docker inspect -f '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$TUGRA_CID" 2>/dev/null || true); case "$TUGRA_ST" in "true healthy"|"true ") break;; esac; fi`,
       "  TUGRA_CID=; TUGRA_I=$((TUGRA_I+1)); sleep 2",
       "done",
-      `if [ -n "$TUGRA_CID" ]; then docker compose -p tugra_abc -f ${FILE} exec -T 'api' sh -c 'npm run warm' && echo "TUGRA_POSTDEPLOY: ok" || echo "TUGRA_POSTDEPLOY: failed (ignored)"; else echo "TUGRA_POSTDEPLOY: failed (service not ready, ignored)"; fi`,
+      `if [ -n "$TUGRA_CID" ]; then ${composeEnv()}docker compose -p tugra_abc -f ${FILE} --env-file /etc/tugra/compose/abc/.env exec -T 'api' sh -c 'npm run warm' && echo "TUGRA_POSTDEPLOY: ok" || echo "TUGRA_POSTDEPLOY: failed (ignored)"; else echo "TUGRA_POSTDEPLOY: failed (service not ready, ignored)"; fi`,
     ]);
-    expect(lines[lines.length - 1]).not.toMatch(/exit/);
+    expect(lines.slice(i, -3).at(-1)).not.toMatch(/exit/);
   });
 
   it("with only a post hook there is no pre-hook step (and vice versa)", () => {
@@ -120,12 +129,9 @@ describe("pasted compose up script with hooks", () => {
     expect(s2).toContain(`sh -c 'x'\\''y' &&`);
   });
 
-  it("build-prepared services run `compose build [--no-cache]` instead of pull", () => {
-    const w = { ...hooked, composeHookService: "worker" };
-    const a = buildComposeUpScript(w);
-    expect(a).toContain(`docker compose --progress plain -p tugra_abc -f ${FILE} build 'worker'`);
-    expect(a).not.toContain("pull --quiet");
-    expect(buildComposeUpScript(w, true)).toContain(`${FILE} build --no-cache 'worker'`);
+  it("a stored compose with build: is refused by the deploy key gate (build is a git-stack-only feature)", () => {
+    const w = { ...hooked, composeHookService: "worker", composeFile: YAML };
+    expect(() => buildComposeUpScript(w)).toThrow(/build/);
   });
 
   it("every compose call in the hook steps carries the same prefix, override file and env-file as up (multiline variable)", () => {
@@ -139,7 +145,7 @@ describe("pasted compose up script with hooks", () => {
     const t = buildComposeUpScript(e);
     // (the pre-existing trailing `ps` line of `up` does not carry --env-file; only the hook calls and `up` are asserted)
     const calls = t.split("\n").filter((l) => /docker compose/.test(l) && !/ ps$/.test(l));
-    const pre = 'env PEM_KEY="$TUGRA_ML_0" docker compose';
+    const pre = composeEnv('env PEM_KEY="$TUGRA_ML_0" ') + "docker compose";
     expect(calls.length).toBe(5); // pull, run, up, ps -q, exec
     for (const l of calls) {
       expect(l).toContain(pre);
@@ -196,7 +202,7 @@ describe("git compose up script with hooks", () => {
       idx(withReg, "login"),
       idx(withReg, " build 'api'"),
       idx(withReg, "docker rm -f tugra_abc_hook"),
-      idx(withReg, "run --rm"),
+      idx(withReg, "run --rm -T"),
       idx(withReg, " up -d "),
       idx(withReg, "logout"),
       idx(withReg, / ps$/),
@@ -204,7 +210,7 @@ describe("git compose up script with hooks", () => {
     ];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(order.every((i) => i >= 0)).toBe(true);
-    expect(s).toContain(`-f '${CLONE}/docker-compose.yml' run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
+    expect(s).toContain(`-f '/etc/tugra/compose-git/abc/rendered.next.yml' --env-file /etc/tugra/compose-git/abc/.env run --rm -T -l traefik.enable=false --name tugra_abc_hook --entrypoint sh 'api' -c 'migrate'`);
   });
 
   it("carries the override file and env-file (even though ps only does with a prefix) on every hook call", () => {

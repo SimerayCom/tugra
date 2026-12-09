@@ -483,6 +483,21 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
   // Assemble the output compose: survivors only, the declared volumes, everything else at the top level as given.
   const top: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(doc)) if (k !== "services" && k !== "volumes") top[k] = v;
+  // Networks belong to the app on the target (Tugra's ownership rule): an external or explicitly named / driver-bound source
+  // network (Coolify's shared `coolify` network, a macvlan) is declared as a plain project network instead.
+  if (isObj(top.networks)) {
+    const nets: Record<string, unknown> = {};
+    for (const [key, raw] of Object.entries(top.networks as Record<string, unknown>)) {
+      // A network that names a Tugra-managed one (or the host) is NOT quietly neutralised: the safety gate refuses it, so the whole service fails closed.
+      const named = isObj(raw) ? String(typeof raw.name === "string" ? raw.name : isObj(raw.external) && typeof raw.external.name === "string" ? raw.external.name : key) : key;
+      const hostile = /^tugra[-_]/i.test(named) || named.toLowerCase() === "host";
+      if (!hostile && isObj(raw) && (raw.external != null || raw.name != null || raw.driver != null || raw.driver_opts != null)) {
+        nets[key] = {};
+        note(`network:${key}`, "an external, named or driver-bound network is declared as a plain one on the target", "warn");
+      } else nets[key] = raw;
+    }
+    top.networks = nets;
+  }
   const out: Record<string, unknown> = { ...top, services };
   if (Object.keys(volOut.declared).length) out.volumes = volOut.declared;
   const compose = stringify(out, { lineWidth: 0 });

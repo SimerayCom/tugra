@@ -1,3 +1,4 @@
+import { composeContentHash } from "../deploy/compose-effective";
 import { CUTOVER_COLUMNS, CutoverAckMissing, isValidSnapshot, planCutover, restoreData, type CutoverAppRow, type CutoverServerRow } from "./move-cutover";
 
 const app = (over: Partial<CutoverAppRow> = {}): CutoverAppRow => ({
@@ -64,6 +65,18 @@ describe("planCutover — the normative field table", () => {
     expect(p.before.configMounts).toEqual(configMounts);
     expect(p.changes.compose).toBe(true);
     expect(plan({ ...a, templateSlug: null }, {}, { acks: { domainChanges: true } }).data.composeFile).toBeUndefined();
+  });
+
+  it("a hub-generated template compose that the hub rewrites stays trusted: the new text's hash is recorded next to the old one", () => {
+    const composeFile = "services:\n  a:\n    environment:\n      HOST: 1.2.3.4\n";
+    const a = { source: "COMPOSE", templateSlug: "wordpress", domain: "blog-ab12cd.1-2-3-4.sslip.io", domainKind: "magic", composeFile, configMounts: null, templateComposeHashes: [composeContentHash(composeFile)] };
+    const p = plan(a, {}, { acks: { domainChanges: true } });
+    const moved = p.data.composeFile as string;
+    expect(moved).toContain("HOST: 5.6.7.8");
+    expect(p.data.templateComposeHashes).toEqual([composeContentHash(composeFile), composeContentHash(moved)]);
+    expect(p.before.templateComposeHashes).toEqual([composeContentHash(composeFile)]);
+    // a tenant compose that merely CLAIMS a slug (no recorded hash) gains no provenance from the move
+    expect(plan({ ...a, templateComposeHashes: [] }, {}, { acks: { domainChanges: true } }).data.templateComposeHashes).toBeUndefined();
   });
 
   it("cpuset / gpus / privileged: dropped only with the matching ack, recorded in the pre-image; refused without it", () => {

@@ -23,6 +23,12 @@ import {
   type TraefikLabelInput,
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
+import { networkGrantSteps } from "./network-grant-script";
+import { STRICT_STANCE } from "./compose-policy-rules";
+import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
+import { artifactGate, gatedLifecycle, labelLifecycleSteps, publishArtifactSteps, type LifecycleOp } from "./lifecycle-script";
+import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
+import { buildEffectiveCompose } from "./compose-effective";
 import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
@@ -311,10 +317,29 @@ export function isGitCompose(app: AppSpec): boolean {
 /** The compose file to pass to `-f` for any lifecycle op (logs/stop/start/restart/down): the clone path for a
  *  git-compose app (persisted across deploys until a `down`), else the stored compose file. composePath is
  *  REPO_PATH-validated at the DTO boundary (no spaces/metachars), so it is safe unquoted here as the rest. */
+/** The agent-owned, hub-validated render a git-compose stack is run and managed from (see compose-git.ts). */
+export function composeRenderedPath(app: { id: string }): string {
+  return `${composeGitDir(app)}/rendered.yml`;
+}
+/** The compose file a lifecycle command (stop / start / restart / logs / down) runs against, as a shell word, with the
+ *  line that selects it. A git stack runs from the VALIDATED render the last deploy stored in the agent-owned dir, never
+ *  from the checkout; a stack deployed before that existed falls back to the source file until its next deploy. */
+export function composeArtifact(app: AppSpec): { file: string; next: string; marker: string; workingDir: string | null } {
+  if (isGitCompose(app)) {
+    const d = composeGitDir(app);
+    return { file: composeRenderedPath(app), next: `${d}/rendered.next.yml`, marker: `${d}/.validated`, workingDir: null };
+  }
+  const d = composeDir(app);
+  return { file: composeFilePath(app), next: `${d}/docker-compose.next.yml`, marker: `${d}/.validated`, workingDir: d };
+}
 export function composeOpFile(app: AppSpec): string {
   return isGitCompose(app) ? `${composeGitCloneDir(app)}/${(app.composePath as string).replace(/^\/+/, "")}` : composeFilePath(app);
 }
 /** The per-app dir a `down` removes — the git-compose working dir, else the stored compose dir. */
+/** The hub-written dotenv every compose call of this app passes explicitly (outside the checkout for a git stack). */
+export function composeOpEnvPath(app: AppSpec): string {
+  return isGitCompose(app) ? `${composeGitDir(app)}/.env` : `${composeDir(app)}/.env`;
+}
 export function composeOpDir(app: AppSpec): string {
   return isGitCompose(app) ? composeGitDir(app) : composeDir(app);
 }
@@ -353,13 +378,31 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const adopted = adoptedCompose(app);
   if (adopted) return buildAdoptedComposeUpScript(adopted, noCache);
   const dir = composeDir(app);
-  const file = composeFilePath(app);
+  // The new artifact is written beside the active one and only PUBLISHED (renamed into place, hash recorded) after the deploy
+  // succeeded: a failed deploy leaves the previous artifact - what stop / down act on - exactly as it was.
+  const art = composeArtifact(app);
+  const file = art.next;
   const proj = composeProject(app);
   const env = app.env && typeof app.env === "object" ? app.env : {};
+  // What the agent is to run. EVERY stored compose that is about to run (deploy, redeploy and rollback all end up here) is
+  // checked here, not only when it was written, so a compose stored before a rule existed fails THIS deploy with a clear
+  // 400 (a pre-swap failure: the running stack is left alone).
+  //  - A TENANT compose (pasted, edited, imported, git-less): the hub resolves its ${VAR} references against the app's own
+  //    resolved variables, runs the FULL policy (keys and values) on that resolved model, and ships the agent exactly that
+  //    model with every `$` escaped (`$$`), so Compose cannot interpolate - and so change - it afterwards.
+  //  - A compose the HUB generated from a catalog template (provenance: slug + content hash, never a client claim) is resolved
+  //    and validated the same way; it is excused ONLY the specific directives its catalog template carries
+  //    (`composeExceptions`: e.g. docker.sock on that one service), nothing blanket.
+  const composeText = buildEffectiveCompose(app.composeFile ?? "", env, {
+    project: proj,
+    dataRoot: dir,
+    allowHostBinds: !!app.allowHostBinds,
+    hubNetworks: (app.composeNetworks ?? []).map((r) => r.network),
+    exceptions: new Set(app.composeExceptions ?? []),
+  }, app.composePolicy ?? STRICT_STANCE);
   // Multiline / literal variables bypass the interpolating `.env` and ride the compose process environment
   // (decoded into unexported shell vars, attached to the one `docker compose ... up` by prefix assignment).
   const plan = planEnv(env, app.envMeta, "compose");
-  const hasEnv = Object.keys(plan.fileEnv).length > 0;
   const envPath = `${dir}/.env`;
   // Route the web service through Traefik (magic/custom domain) via a label override.
   const magic = !!(app.domain && app.composeWebService);
@@ -374,7 +417,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const lines = [
     "set -e",
     `mkdir -p ${dir}`,
-    `printf %s ${shq(b64(app.composeFile ?? ""))} | base64 -d > ${file}`,
+    `printf %s ${shq(b64(composeText))} | base64 -d > ${file}`,
     // Write an uploaded custom cert into the proxy's /dynamic (empty for non-custom apps → byte-identical),
     // so a COMPOSE app whose router carries tls=true actually has a cert to serve.
     ...certPreludeFor(app),
@@ -393,22 +436,29 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   }
   // The hub-owned shared networks must exist before `up` (external in the override). Labelled so only a network Tugra
   // created can ever be pruned; idempotent and tolerant of an existing one.
-  for (const n of extraNetworks) lines.push(`docker network create --label ${NETWORK_OWNER_LABEL} ${shq(n)} 2>/dev/null || true`);
+  for (const n of extraNetworks) {
+    const grant = (app.composeNetworks ?? []).find((r) => r.network === n)?.grant;
+    // verified by the grant's label before anything joins it; without a grant the deploy stops (never attach by name alone)
+    if (grant) lines.push(...networkGrantSteps(n, grant));
+    else lines.push(`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`);
+  }
   if (writeOverride) {
     lines.push(`printf %s ${shq(b64(composeOverride(app, restartServices)))} | base64 -d > ${overridePath}`);
   }
-  if (hasEnv) {
-    lines.push(
-      `printf %s ${shq(envFileB64(plan.fileEnv))} | base64 -d > ${envPath}`,
-      `chmod 600 ${envPath}`,
-    );
-  } else if (hasFlags(app)) {
-    lines.push(`rm -f ${envPath}`); // every variable moved out of .env: drop the previous deploy's plaintext file
-  }
+  // ALWAYS an explicit, hub-written env file (empty when the app has none), passed with --env-file on every compose call:
+  // without one Compose reads a `.env` it finds next to the compose file and, in some versions, lets COMPOSE_* settings in
+  // it pick other env files or projects. COMPOSE_* / DOCKER_* names are never written to it.
+  lines.push(
+    `printf %s ${shq(envFileB64(trustedDotenv(plan.fileEnv)))} | base64 -d > ${envPath}`,
+    `chmod 600 ${envPath}`,
+  );
   lines.push(...mlPrelude(plan.shell));
+  // The agent re-checks, where the files are, every bind source and env file under the app's data folder: no symbolic link
+  // on the way, and the real path stays inside the folder (the hub's own check is lexical and cannot see a symlink).
+  lines.push(...bindGuardSteps(dir, guardPathsOf(composeText, dir)));
   // Private registry: log in (isolated config) before pulling, log out after.
   lines.push(...registryLoginPrelude(app.registryAuth));
-  const envArg = hasEnv ? `--env-file ${envPath} ` : "";
+  const envArg = `--env-file ${envPath} `;
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
   // Pre/post-deploy hooks (null -> nothing emitted, byte-identical). Throws BadRequestException (a pre-swap failure)
   // when the hook service is not in the stored file.
@@ -417,8 +467,8 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
-  if (noCache) lines.push(...composeRefreshSteps(`${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
-  const upCmd = `${mlPrefix(plan.shell)}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
+  if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
+  const upCmd = `${composeEnv(mlPrefix(plan.shell))}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.
@@ -426,9 +476,10 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     ...registryLogoutSteps(app.registryAuth),
     // `ps` interpolates the same config as `up`, so it carries the same prefix (a `${VAR:?}` or a flagged value in a
     // port / image would otherwise fail the final step of an otherwise successful deploy).
-    `${mlPrefix(plan.shell)}docker compose -p ${proj} -f ${file} ${overrideArg}ps`,
+    `${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}ps`,
   );
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
+  lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");
   if (plan.shell.length > 0 || hooks) assertScriptFits(script);
   return script;
@@ -456,27 +507,29 @@ function composeOpEnv(app: AppSpec): { pre: string[]; prefix: string } {
 }
 
 /** `<prelude>\n<prefix>docker compose -p P -f F <sub>`; just the command when there is nothing to carry. */
-function composeOpScript(app: AppSpec, sub: string, after = ""): string {
+function composeOpScript(app: AppSpec, sub: string, after = "", op: LifecycleOp): string {
   const adopted = adoptedCompose(app);
   if (adopted) return adoptedComposeScript(adopted, `${sub}${after}`);
   const { pre, prefix } = composeOpEnv(app);
-  const cmd = `${prefix}docker compose -p ${composeProject(app)} -f ${composeOpFile(app)} ${sub}${after}`;
-  if (pre.length === 0) return cmd;
-  const script = [...pre, cmd].join("\n");
+  const envf = opEnvFile(composeOpEnvPath(app));
+  const art = composeArtifact(app);
+  const cmd = `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}${sub}${after}`;
+  // Only a VALIDATED artifact is read; otherwise the stack's Docker objects are acted on by their Compose labels.
+  const script = [...pre, envf.pre, ...gatedLifecycle(artifactGate(art.file, art.marker), cmd, labelLifecycleSteps(composeProject(app), art.workingDir, op))].join("\n");
   assertScriptFits(script);
   return script;
 }
 
 export function buildComposeStopScript(app: AppSpec): string {
-  return composeOpScript(app, "stop");
+  return composeOpScript(app, "stop", "", { kind: "stop" });
 }
 
 export function buildComposeStartScript(app: AppSpec): string {
-  return composeOpScript(app, "start");
+  return composeOpScript(app, "start", "", { kind: "start" });
 }
 
 export function buildComposeRestartScript(app: AppSpec): string {
-  return composeOpScript(app, "restart");
+  return composeOpScript(app, "restart", "", { kind: "restart" });
 }
 
 export interface ContainerInfo {
@@ -510,7 +563,7 @@ export function parseContainers(output: string): ContainerInfo[] {
 export function buildLogsScript(app: AppSpec, tail = 200): string {
   const n = Math.max(1, Math.min(2000, Math.floor(tail)));
   if (app.source === "COMPOSE") {
-    return composeOpScript(app, `logs --no-color --tail ${n}`, " 2>&1");
+    return composeOpScript(app, `logs --no-color --tail ${n}`, " 2>&1", { kind: "logs", tail: n });
   }
   return `docker logs --tail ${n} ${containerName(app)} 2>&1`;
 }
@@ -524,9 +577,18 @@ export function buildComposeDownScript(
   if (adopted) return adoptedComposeScript(adopted, "down");
   const vol = opts.volumes ? " -v" : "";
   const { pre, prefix } = composeOpEnv(app);
+  const envf = opEnvFile(composeOpEnvPath(app));
+  const art = composeArtifact(app);
+  // `down -v` removes volumes: it must only ever act on a VALIDATED artifact, or - for a stack that has none - on the stack's
+  // own Docker objects found by their Compose labels (never on whatever file is on disk).
   return [
     ...pre,
-    `${prefix}docker compose -p ${composeProject(app)} -f ${composeOpFile(app)} down${vol} 2>/dev/null || true`,
+    envf.pre,
+    ...gatedLifecycle(
+      artifactGate(art.file, art.marker),
+      `${composeEnv(prefix)}docker compose -p ${composeProject(app)} -f ${art.file} ${envf.arg}down${vol} 2>/dev/null || true`,
+      labelLifecycleSteps(composeProject(app), art.workingDir, { kind: "down", volumes: !!opts.volumes }),
+    ),
     `rm -rf ${composeOpDir(app)} 2>/dev/null || true`,
   ].join("\n");
 }

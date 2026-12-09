@@ -8,10 +8,13 @@
 
 import { UnprocessableEntityException } from "@nestjs/common";
 import { parse, stringify } from "yaml";
+import { posix } from "node:path";
 import { z } from "zod";
 import { gitCloneSteps, shq, type AppSpec } from "./deploy-script";
 import { assertScriptFits } from "./env-render";
-import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER, symlinkGuardSteps } from "./compose-git";
+import { composeEnv } from "./compose-env";
+import { renderGuardSteps } from "./compose-render-guard";
+import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER, RENDER_IMAGE_PRELUDE, renderInContainerExpr, symlinkGuardSteps } from "./compose-git";
 import { composeProject, isGitCompose } from "./compose-script";
 
 /** The endpoint response. `resolvedCompose` is the REDACTED text; variables are shown unresolved. */
@@ -51,7 +54,7 @@ export function buildComposePreviewScript(app: AppSpec): string {
     // Same variable + trap as secretsDirPrelude: gitCloneSteps APPENDS its own dir and re-installs this identical trap.
     'TUGRA_SEC_DIRS="$PV"',
     "trap 'rm -rf $TUGRA_SEC_DIRS' EXIT INT TERM HUP",
-    `docker compose config --help 2>&1 | grep -q -- '--no-interpolate' || { echo "${PREVIEW_UNSUPPORTED_MARKER}"; exit 2; }`,
+    `${composeEnv()}docker compose config --help 2>&1 | grep -q -- '--no-interpolate' || { echo "${PREVIEW_UNSUPPORTED_MARKER}"; exit 2; }`,
   ];
   const fail = `{ echo "${PREVIEW_ERR_MARKER}$(head -c 2000 "$PV/err" | base64 | tr -d '\\n')"; exit 1; }`;
   if (isGitCompose(app)) {
@@ -61,12 +64,22 @@ export function buildComposePreviewScript(app: AppSpec): string {
       `CLONE=${shq(clone)}`,
       ...gitCloneSteps(app, clone), // hub-built cuid path: no metacharacters (same as the deploy clone)
       ...symlinkGuardSteps(),
-      `TUGRA_R=$(docker compose -p ${proj} -f ${shq(`${clone}/${rel}`)} config --no-interpolate 2>"$PV/err") || ${fail}`,
+      // Same static pre-check as the deploy render: nothing is read by `config` before it passes. Its reason (a fixed
+      // vocabulary) rides the same error marker as a compose error.
+      ...renderGuardSteps('$CLONE', shq(`${clone}/${rel}`)).map((l, i) => (i === 1 ? `tugra_render_guard "$CLONE" ${shq(`${clone}/${rel}`)} >"$PV/err" 2>&1 || ${fail}` : l)),
+      // The preview of a git stack renders in the same isolated throwaway container as the deploy (only the checkout and an empty trusted dotenv mounted, read-only, no network, no socket).
+      `: > ${shq(`${pv}/env`)}`,
+      ...RENDER_IMAGE_PRELUDE,
+      `TUGRA_R=$(${renderInContainerExpr(app, { envPath: `${pv}/env`, prefix: "", mlFlags: "", clone, file: `${clone}/${rel}`, noInterpolate: true, stderr: '"$PV/err"' })}) || ${fail}`,
     );
   } else {
     lines.push(
       `printf %s ${shq(b64(app.composeFile ?? ""))} | base64 -d > "$PV/docker-compose.yml"`,
-      `TUGRA_R=$(docker compose -p ${proj} -f "$PV/docker-compose.yml" config --no-interpolate 2>"$PV/err") || ${fail}`,
+      // Defense in depth for a stored compose (the hub already gates its keys and env_file): nothing outside $PV is read.
+      ...renderGuardSteps('$PV', '"$PV/docker-compose.yml"').map((l, i) => (i === 1 ? `tugra_render_guard "$PV" "$PV/docker-compose.yml" >"$PV/err" 2>&1 || ${fail}` : l)),
+      // an explicit, empty dotenv: Compose never goes looking for one of its own
+      `: > "$PV/env"`,
+      `TUGRA_R=$(${composeEnv()}docker compose -p ${proj} -f "$PV/docker-compose.yml" --env-file "$PV/env" config --no-interpolate 2>"$PV/err") || ${fail}`,
     );
   }
   lines.push(
@@ -95,6 +108,10 @@ export function parsePreviewError(output: string): string | null {
  *  `env_file` pointing at a host path the error can echo a line of that file (or confirm it exists). The set:
  *  an unreadable env_file, invalid YAML (with the line number only), or a generic rejection. */
 export function classifyPreviewError(raw: string): string {
+  // A refusal of the static pre-render check: fixed text from compose-render-guard.ts (the path, when echoed, is
+  // sanitized to a safe charset and is the repo's own text).
+  const g = /TUGRA_GUARD: ([^\n]{1,200})/.exec(raw);
+  if (g) return `the compose was refused before rendering: ${g[1]}`;
   if (/env[_ -]?file|dotenv|failed to read|no such file|permission denied|unexpected character|\.env\b/i.test(raw)) {
     return "an env_file could not be read";
   }

@@ -378,6 +378,14 @@ describe("transformServiceCompose rules", () => {
     expect(r.verdict).toBe("skipped");
   });
 
+  it("R9b: a source's shared / external / driver-bound network is declared plain on the target (ownership rule), a Tugra one still fails closed", () => {
+    const r = run("services:\n  a:\n    image: x:1\n    networks: [coolify, lan]\nnetworks:\n  coolify:\n    external: true\n  lan:\n    driver: macvlan\n    driver_opts:\n      parent: eth0\n");
+    expect(r.gate).toBe("ok");
+    expect((parse(r.compose) as { networks: Record<string, unknown> }).networks).toEqual({ coolify: {}, lan: {} });
+    expect(r.dropped.map((x) => x.field)).toEqual(expect.arrayContaining(["network:coolify", "network:lan"]));
+    expect(() => assertSafeCompose(r.compose, { project: "tugra_x" })).not.toThrow();
+  });
+
   it("R11: hostile keys never reach the app env or a prototype", () => {
     const r = run("services:\n  a:\n    image: x:1\n    environment:\n      - '__proto__=x'\n      - 'A=${__proto__}'\n", { bundle: { values: { __proto__: "v" } as Record<string, string> } });
     expect(Object.getPrototypeOf(r.env)).toBeNull();

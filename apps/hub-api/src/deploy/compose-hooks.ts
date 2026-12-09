@@ -19,6 +19,7 @@
 
 import { BadRequestException } from "@nestjs/common";
 import { parse } from "yaml";
+import { composeEnv } from "./compose-env";
 import { shq, type AppSpec } from "./deploy-script";
 
 export interface ComposeHookPlan {
@@ -73,7 +74,7 @@ export function composeHookContainerName(app: { id: string }): string {
 }
 
 function stem(o: ComposeHookOpts, progress = false): string {
-  return `${o.prefix}docker compose ${progress ? "--progress plain " : ""}-p ${o.proj} ${o.files}${o.envArg}`;
+  return `${composeEnv(o.prefix)}docker compose ${progress ? "--progress plain " : ""}-p ${o.proj} ${o.files}${o.envArg}`;
 }
 
 export function composeHookPreSteps(app: AppSpec, p: ComposeHookPlan, o: ComposeHookOpts): string[] {

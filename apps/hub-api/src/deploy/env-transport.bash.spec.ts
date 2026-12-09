@@ -39,7 +39,10 @@ d("multiline env transport (real bash + stub docker)", () => {
         '  for k in PW PEM_KEY PLAIN; do if [ -n "${!k+x}" ]; then printf "CENV %s %s\\n" "$k" "$(printf %s "${!k}" | od -An -v -tx1 | tr -d " \\n")" >> "$LOG"; fi; done',
         "fi",
         "exit 0",
-      ].join("\n") + "\n",
+      ]
+        .join("\n")
+        // the log path is baked in: the compose commands run under `env -i`, so a $LOG variable would not reach the stub
+        .replaceAll('"$LOG"', JSON.stringify(log)) + "\n",
     );
     chmodSync(join(dir, "docker"), 0o755);
   });

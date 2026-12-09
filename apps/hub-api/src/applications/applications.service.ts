@@ -144,7 +144,12 @@ import { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { publicManifest, toManifest, validateConfigMountServiceName, validateConfigMountTarget, validateInstallFields, type FormField, type PublicManifest } from "../templates/template-manifest";
 import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
-import { assertSafeCompose, assertSafeEnvFiles } from "../deploy/compose-safety";
+import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
+import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
+import { appNetworkNames, authorizeNetworks } from "./network-grants";
+import { loadPolicyStance } from "./policy-stance";
+import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
+import type { NetworkGrantRef } from "../deploy/network-grant-script";
 import { resolveAlias, validatePushName, validateTagTemplate } from "../deploy/push-ref";
 import { composeHookPlan } from "../deploy/compose-hooks";
 import {
@@ -158,6 +163,7 @@ import {
 } from "../deploy/compose-preview";
 import {
   buildComposeGitRenderScript,
+  stripRenderedMarkers,
   buildComposeGitUpScript,
   parseRenderedCompose,
   composeGitCloneDir,
@@ -736,6 +742,8 @@ export class ApplicationsService {
         if (app.domain) {
           if (app.composeFile?.includes(app.domain)) {
             data.composeFile = app.composeFile.split(app.domain).join(next);
+            // The hub's own rewrite of a hub-generated template compose stays trusted; a tenant compose stays a tenant compose.
+            if (isTrustedTemplateCompose(app)) data.templateComposeHashes = { push: composeContentHash(data.composeFile as string) };
           }
           if (Array.isArray(app.configMounts)) {
             const mounts = app.configMounts as { content?: unknown }[];
@@ -1028,6 +1036,7 @@ export class ApplicationsService {
           autoDeploy: src.autoDeploy,
           imageUpdateCheck: src.imageUpdateCheck, // the opt-out is config; the probe state stays at its defaults
           composeFile: src.composeFile,
+          templateComposeHashes: src.templateComposeHashes ?? [], // the same bytes keep the same provenance
           composePath: src.composePath, // keep a cloned git-compose app git-sourced
           healthCmd: src.healthCmd,
           healthCheckType: src.healthCheckType,
@@ -1317,6 +1326,9 @@ export class ApplicationsService {
           environmentId,
           source: "COMPOSE",
           composeFile: finalCompose,
+          // Provenance is minted ONLY for bytes the hub derived from the catalog template itself. A tenant-supplied composeOverride
+          // is tenant-authored: it gets no hash, so it is judged by the full tenant policy with no template exceptions.
+          templateComposeHashes: input.composeOverride ? [] : [composeContentHash(finalCompose)],
           postCutoverSoakSec: 0, // a compose app never rolls, so a soak window would only mislead
           serverId: server.id,
           teamId: server.teamId,
@@ -2726,6 +2738,10 @@ export class ApplicationsService {
       // The fingerprint of the exact spec this deploy dispatches (deploy/input-fingerprint.ts), recorded on its SUCCESS row and compared by a later push
       // (pushMatchesRunning). An app move's deploy builds a pinned commit with its own overrides and a preview is its own app: never a skip target (null).
       const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, dep.id, serviceDomains).fingerprint;
+      // Tenant isolation (compose-policy-rules.ts, network-grants.ts): the app's policy stance and its hub network grants. Only on the
+      // dispatch path: claiming a grant writes, so the read-only spec rendering for a push decision never runs it.
+      spec.composePolicy = await loadPolicyStance(this.prisma, app);
+      await this.attachNetworkGrants(app, spec);
       // Capture the pushed ref before it is cleared (build-server path nulls registryPush) so
       // the deployment records it → a later rollback can pull it even after local prune.
       const registryRef = spec.registryPush?.tag ?? null;
@@ -2884,21 +2900,27 @@ export class ApplicationsService {
         // from here a failure is no longer a safe pre-swap failure.
         swapAttempted = true;
         this.deployLogs.push(app.id, "Validating compose from the repository...\n");
-        const rr = await this.agentWs.sendCommand(
-          app.serverId,
-          buildComposeGitRenderScript(spec),
-          "deploy",
-          this.deployTimeoutMs(app),
-          (chunk) => this.deployLogs.push(app.id, chunk),
-          undefined,
-          { sensitive: true }, // clones with the app's git credential
-        );
-        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${rr.output}`);
+        // The render output is NOT streamed to the deployment log: it carries the rendered compose (every interpolated value,
+        // and anything the render read) before the hub has validated it. Only a pass / fail line and the policy reason are logged.
+        const rr = await this.agentWs.sendCommand(app.serverId, buildComposeGitRenderScript(spec), "deploy", this.deployTimeoutMs(app), undefined, undefined, {
+          sensitive: true, // clones with the app's git credential
+        });
+        if (rr.exitCode !== 0) throw new Error(`could not clone/render the compose from the repository\n${stripRenderedMarkers(rr.output)}`);
         const rendered = parseRenderedCompose(rr.output);
         if (!rendered) throw new Error("could not read the rendered compose from the repository — check the compose path and that the file is valid");
         // Throws BadRequestException (→ FAILED) if the rendered stack would escape the host; the clone dir is
         // the allowed root for build contexts and bind sources.
-        assertSafeCompose(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec) });
+        // The rendered stack is judged under the app's stance: a new app against the whole policy, an existing one with its
+        // admin exceptions and grace date (compose-policy-rules.ts). The preflight text names each blocking rule and its fix.
+        {
+          const stance = spec.composePolicy ?? STRICT_STANCE;
+          const decision = decideViolations(
+            evaluateComposePolicy(rendered.compose, { gitCloneRoot: composeGitCloneDir(spec), project: composeProject(spec), hubNetworks: (spec.composeNetworks ?? []).map((r) => r.network) }),
+            stance,
+          );
+          if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
+        }
+        this.deployLogs.push(app.id, "Compose validated.\n");
         // Route only services that actually exist in the rendered stack; drop (and note) any stale rows.
         if (spec.serviceDomains?.length) {
           const present = new Set(composeServiceNames(rendered.compose));
@@ -3430,6 +3452,8 @@ export class ApplicationsService {
       // point at the CURRENT version's service/port against the old container (silent 502 / phantom service).
       const spec = this.toSpec(isCompose ? { ...app, composeFile: composeFile! } : app);
       if (isCompose) spec.serviceDomains = await this.loadServiceDomains(app.id); // keep per-service routes on rollback
+      spec.composePolicy = await loadPolicyStance(this.prisma, app);
+      await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
       await this.hydrateCertSpec(app, spec); // le-dns wildcard labels must match a normal deploy
       await this.hydrateDnsChallenge(app, spec);
@@ -3892,6 +3916,7 @@ export class ApplicationsService {
     assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
     this.assertStoredCustomLabels(app);
     const spec = this.toSpec(app);
+    await this.attachNetworkGrants(app, spec);
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
     return buildRunScript(spec, version, false);
   }
@@ -5052,7 +5077,11 @@ export class ApplicationsService {
     if (!gitCompose && !app.composeFile) throw new BadRequestException("this app has no compose file to preview");
     // The preview renders a stored compose on the host: refuse a host-reaching env_file (a compose stored before the
     // create-time gate existed would otherwise read it through the renderer).
-    if (!gitCompose) assertSafeEnvFiles(app.composeFile as string);
+    // Same for a key Compose would act on while rendering (`include` reads other host files): fail closed with a 400.
+    if (!gitCompose) {
+      assertAllowedComposeKeys(app.composeFile as string);
+      assertSafeEnvFiles(app.composeFile as string);
+    }
     if (this.composePreviewBusy.has(id)) throw new ConflictException("a compose preview is already running for this app");
     this.composePreviewBusy.add(id);
     try {
@@ -5080,7 +5109,7 @@ export class ApplicationsService {
       if (gitCompose) {
         // Display-only: the real assertSafeCompose still gates the deploy. A `${VAR}` bind can show a false warning.
         try {
-          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app) });
+          assertSafeCompose(rendered.compose, { gitCloneRoot: composePreviewCloneRoot(app), project: composeProject({ id: app.id }), hubNetworks: [] });
         } catch (e) {
           if (e instanceof BadRequestException) warnings.push(e.message);
           else throw e;
@@ -5169,6 +5198,7 @@ export class ApplicationsService {
     if (alias && /^tugra[-_]/i.test(alias)) throw new BadRequestException(`'${alias}' is reserved for Tugra-managed containers`);
     const names = (cfg.networks ?? []).filter((n) => n !== APPS_NETWORK);
     if (names.length > 0) {
+      await authorizeNetworks(this.prisma, app, names, { userId });
       const other = await this.prisma.application.findFirst({
         where: { serverId: app.serverId, teamId: { not: app.teamId }, networks: { hasSome: names } },
         select: { id: true },
@@ -5970,6 +6000,8 @@ export class ApplicationsService {
       if (!services.has(r.service)) throw new BadRequestException(`compose service "${r.service}" is not defined in the compose file`);
     }
     await this.ensureNoActiveDeploy(id);
+    // Each network name must be one this app's team (and project) may use on this server: claimed now if nobody owns it.
+    await authorizeNetworks(this.prisma, app, [...new Set(rows.map((r) => r.network))], { userId });
     const clean = rows.map((r) => ({ network: r.network, service: r.service, aliases: [...r.aliases] }));
     await this.prisma.application.update({ where: { id }, data: { composeNetworks: clean.length ? (clean as unknown as Prisma.InputJsonValue) : Prisma.DbNull } });
     await this.audit.log({ actor: userId, action: "app.compose_networks.update", target: id, meta: { count: clean.length, networks: [...new Set(clean.map((r) => r.network))] } });
@@ -6605,6 +6637,46 @@ export class ApplicationsService {
     spec.customCertResolver = srv?.customCertResolver ?? null;
   }
 
+  /**
+   * Resolve the hub's NETWORK GRANTS for every user network the app joins and put them on the spec: the deploy script then
+   * creates / verifies each Docker network by its grant label. A name that belongs to another team or project fails the deploy
+   * here (before anything is touched), with the same answer as a name that cannot be claimed. A network the app already used
+   * before grants existed is claimed as `legacy` for it. See network-grants.ts.
+   */
+  private async attachNetworkGrants(app: Application, spec: AppSpec): Promise<void> {
+    if (app.clusterId) return;
+    const names = appNetworkNames(app);
+    if (names.length === 0) return;
+    let grants: Record<string, NetworkGrantRef>;
+    try {
+      grants = await authorizeNetworks(this.prisma, app, names, { userId: null, legacy: true });
+    } catch (e) {
+      // A network name that belongs to another team or project is a CRITICAL violation (foreign-network). A new app is refused;
+      // an existing one is refused unless an admin exception for that rule is still running. Both get the preflight text.
+      if (!(e instanceof BadRequestException)) throw e;
+      const stance = spec.composePolicy ?? STRICT_STANCE;
+      const v = classifyViolation(`attaching to a Tugra-managed network: ${e.message}`);
+      const decision = decideViolations([{ ...v, rule: "foreign-network", severity: "critical", field: "networks" }], stance);
+      if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
+      // excused for now: use the legacy (unlabeled, tugra.managed) network exactly as before, never another grant's network
+      grants = Object.fromEntries(names.map((n) => [n, { id: "excused", legacy: true }]));
+    }
+    spec.networkGrants = grants;
+    if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
+  }
+
+  /** The directives the CATALOG template for `slug` legitimately carries (see collectTemplateExceptions), memoised per catalog text. */
+  private templateExceptionsFor(slug: string): string[] {
+    const src = this.catalog.get(slug)?.composeFile;
+    if (!src) return [];
+    const hit = this.templateExceptionMemo.get(slug);
+    if (hit && hit.src === src) return hit.exceptions;
+    const exceptions = collectTemplateExceptions(src);
+    this.templateExceptionMemo.set(slug, { src, exceptions });
+    return exceptions;
+  }
+  private readonly templateExceptionMemo = new Map<string, { src: string; exceptions: string[] }>();
+
   private toSpec(app: Application): AppSpec {
     // For a COMPOSE app, resolve the primary web service so the Traefik router
     // targets the right service + its real container port (not the meaningless 80
@@ -6643,6 +6715,8 @@ export class ApplicationsService {
       outputDir: app.outputDir,
       composeFile: app.composeFile,
       composePath: app.composePath,
+      composeExceptions: app.source === "COMPOSE" && isTrustedTemplateCompose(app) ? this.templateExceptionsFor(app.templateSlug as string) : [],
+      allowHostBinds: !!app.allowPrivilegedDockerOptions,
       ...(app.source === "COMPOSE" && app.composeAdopt ? { composeAdopt: app.composeAdopt } : {}),
       healthCmd: app.healthCmd,
       healthCheckType: app.healthCheckType,

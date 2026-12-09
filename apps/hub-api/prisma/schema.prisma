@@ -46,6 +46,11 @@ model User {
   twoFaSecret        String?
   twoFaEnabled       Boolean                 @default(false)
   twoFaEnabledAt     DateTime?
+  // Last accepted TOTP time-step (30 s counter): a code whose step is <= this is a replay and is refused.
+  twoFaLastStep      Int?
+  // Bumped on every 2FA (re)enrollment (setup2FA). enable2FA and the login step-claim are conditional on it, so a code
+  // verified against an earlier enrollment can neither activate nor be claimed against a newer one.
+  twoFaEnrollVersion Int                     @default(0)
   emailVerified      Boolean                 @default(false)
   emailVerifiedAt    DateTime?
   uiMode             String                  @default("fleet") // "fleet" | "home"
@@ -109,6 +114,8 @@ model TwoFactorRecoveryCode {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId    String
   codeHash  String // sha256 of the canonical (dashless, upper-cased) code
+  // The enrollment (User.twoFaEnrollVersion) this code belongs to: a code is only ever claimable against that enrollment.
+  enrollmentVersion Int @default(0)
   usedAt    DateTime?
   createdAt DateTime  @default(now())
 
@@ -1567,6 +1574,10 @@ model Application {
   name                         String
   description                  String? // free-text operator note shown on the app page (Coolify parity)
   templateSlug                 String? // catalog slug when installed from a template (for its logo)
+  // sha256 of every compose text the HUB generated from that template for this app (install, its own domain rewrite). Only a
+  // stored compose whose hash is listed keeps the template exceptions (docker.sock, privileged...); anything pasted or edited
+  // is a tenant compose and gets the full policy. Written only by hub-controlled paths, never from a request body.
+  templateComposeHashes        String[]             @default([])
   // A user-uploaded custom icon lives in the sibling AppIcon table (bytes kept out of this hot row). This
   // nullable marker is set to the upload time and cleared on removal: the app list reads it to know whether
   // an icon exists and to cache-bust the icon URL, without ever fetching the image bytes.
@@ -1695,6 +1706,10 @@ model Application {
   // box). Settable ONLY by the instance owner over a session (never a PAT / apps:config member). The
   // Tugra-integrity flags (traefik.* labels, --name, --env-file) stay blocked regardless.
   allowPrivilegedDockerOptions Boolean              @default(false)
+  // true for every app that existed when the compose policy was introduced: its running containers are untouched, and its NEXT
+  // deploy is judged under the exception / grace rules (compose-policy-rules.ts). false (the default) = a new app, held to the
+  // whole policy from its first deploy with no exception.
+  policyLegacy                 Boolean              @default(false)
   // What an in-place takeover recorded from the container the source ran the app in, beyond what this record says (HostConfig settings,
   // read-only mounts with no counterpart, the source runtime's own non-secret variables): every docker run adds it, the record's own
   // settings win. No secret is ever in it. Null = Tugra's own run line only.
@@ -2398,6 +2413,9 @@ model InstanceSettings {
   updaterConvergeNextAt   DateTime?
   // Generation of the row above: every write names the generation it read, so an older writer cannot land last.
   updaterConvergeGen      Int       @default(0)
+  // End of the warning grace window for apps that predate the compose policy (set once, at upgrade: 30 days later). After it,
+  // warnings block like critical rules do (without an exception path).
+  policyGraceEndsAt    DateTime?
   initializedAt        DateTime? // set when the first user registers (bootstrap complete)
   allowRegistration    Boolean   @default(false) // closed after the first user; owner re-opens or invites
   edition              String    @default("community") // community | pro | cloud
@@ -3466,4 +3484,39 @@ model ObjectBackupRun {
 
   @@index([policyId, startedAt])
   @@index([status])
+}
+
+// A Docker network name on one server is OWNED by one team (and, when the claiming app sits in a project, by that project).
+// An app may attach to a network only through this record; the deploy creates the Docker network carrying the grant id as a
+// label and refuses to attach to a network that does not carry it. `legacy` marks a network claimed from an app that was
+// already using the name before grants existed (its unlabeled Docker network is accepted until it is recreated).
+model HubNetwork {
+  id        String   @id @default(cuid())
+  serverId  String
+  name      String
+  teamId    String
+  projectId String?
+  legacy    Boolean  @default(false)
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@unique([serverId, name])
+  @@index([teamId])
+}
+
+// A time-boxed, audited exception for an EXISTING app: the named critical rules do not block its next deploy until expiresAt (at most
+// 30 days after grantedAt). Written only by an instance admin (session, owner-only); never renewable in place (a new record with
+// a new reason and a new audit entry is required).
+model PolicyException {
+  id        String    @id @default(cuid())
+  appId     String
+  rules     String[]
+  reason    String
+  grantedBy String
+  grantedAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  revokedBy String?
+
+  @@index([appId])
 }

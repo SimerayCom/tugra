@@ -138,6 +138,7 @@ func TestStreamVolumeInstallsTheMemoryLimit(t *testing.T) {
 // catches gross regressions (a second copy of a slice, buffers that are not reused: +16 MiB each). The strict checks are
 // TestCompressPreSizesTheMemberBuffer and TestCompressGrowsALargerSliceInOneStep; L7 is the proof at the real 128 MiB size.
 func TestStreamVolumeMemoryBoundedForIncompressibleSlices(t *testing.T) {
+	skipHeapBoundUnderRace(t)
 	noSleep(t)
 	const part = 16 << 20
 	const parts = 6

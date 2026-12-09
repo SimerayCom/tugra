@@ -15,6 +15,8 @@ import { CryptoService } from "../crypto/crypto.service";
 import { TEMPLATES, templateMetaList } from "../templates/catalog";
 import type { TemplateCatalogService } from "../catalog/template-catalog.service";
 import { COMPOSE_RENDERED_MARKER, COMPOSE_SHA_MARKER } from "../deploy/compose-git";
+import { composeEnv } from "../deploy/compose-env";
+import { composeContentHash } from "../deploy/compose-effective";
 
 // listDomains probes TLS over the network; stub it so the unit test stays offline.
 jest.mock("./ssl-probe", () => ({
@@ -332,6 +334,14 @@ describe("ApplicationsService", () => {
       svc.create("u1", { name: "evil", serverId: "s1", source: "COMPOSE", composeFile: evil, templateSlug: "legit-looking" }),
     ).rejects.toThrow(/privileged/);
     expect(prisma.application.create as jest.Mock).not.toHaveBeenCalled();
+  });
+
+  it("a client-sent templateSlug earns NO template provenance on a plain create (the slug is cosmetic)", async () => {
+    const { prisma, access } = createDeps();
+    await make(prisma, access, {} as AgentWsServer).create("u1", { name: "web", serverId: "s1", source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n", templateSlug: "portainer" });
+    const data = (prisma.application.create as jest.Mock).mock.calls[0][0].data;
+    expect(data.templateSlug).toBe("portainer");
+    expect(data.templateComposeHashes).toBeUndefined(); // column default: an empty list = untrusted
   });
 
   it("still creates successfully when the best-effort deploy fails (agent offline)", async () => {
@@ -1473,6 +1483,34 @@ describe("ApplicationsService", () => {
     expect(d.appUpdate).not.toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ composeFile: expect.anything() }) }),
     );
+  });
+
+  it("a rollback target that the policy blocks leaves the RUNNING app exactly as it is (nothing sent, status untouched), with the preflight text in the log", async () => {
+    const blocked = "services:\n  web:\n    image: nginx\n    privileged: true\n";
+    const appUpdate = jest.fn().mockResolvedValue({});
+    const depUpdate = jest.fn().mockResolvedValue({});
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, status: "RUNNING", policyLegacy: false }), update: appUpdate },
+      deployment: {
+        findFirst: jest.fn().mockImplementation(({ where }: { where: { status: string } }) =>
+          Promise.resolve(where.status === "RUNNING" ? null : { id: "target", status: "SUCCESS", configSnapshot: { composeFile: blocked, env: {}, volumes: [] } }),
+        ),
+        create: jest.fn().mockResolvedValue({ id: "roll1", createdAt: new Date() }),
+        update: depUpdate,
+        findUnique: jest.fn().mockResolvedValue({ id: "roll1", status: "FAILED" }),
+      },
+      server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1", certMode: "http" }) },
+      sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
+    const send = jest.fn();
+    await make(prisma, access, { sendCommand: send } as unknown as AgentWsServer).rollback("u1", "app1", "target");
+    expect(send).not.toHaveBeenCalled(); // the agent was never reached: the running containers were not touched
+    expect(JSON.stringify(depUpdate.mock.calls)).toContain("compose policy blocks this deploy");
+    expect(JSON.stringify(depUpdate.mock.calls)).toContain("[critical] privileged");
+    // the app keeps serving: it is NOT flipped to FAILED, and the blocked compose is not persisted
+    expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "FAILED" }) }));
+    expect(appUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ composeFile: expect.anything() }) }));
   });
 
   it("deployments() marks a compose deploy rollbackable only when it has a compose snapshot", async () => {
@@ -2856,15 +2894,18 @@ describe("ApplicationsService", () => {
     const composeApp = { ...app, source: "COMPOSE", gitUrl: null, clusterId: null, composeFile: "services:\n  meilisearch:\n    image: a:1\n" };
     function svcFor(appOver: Record<string, unknown> = {}) {
       const update = jest.fn().mockResolvedValue({});
+      const grantFind = jest.fn().mockResolvedValue(null);
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update, findFirst: jest.fn().mockResolvedValue(null) },
         deployment: { findFirst: jest.fn().mockResolvedValue(null) },
+        hubNetwork: { findUnique: grantFind, create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: "g1", legacy: false, ...data })) },
+        environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
       } as unknown as PrismaService;
       const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
       const svc = make(prisma, access, {} as AgentWsServer);
       const log = jest.fn().mockResolvedValue(undefined);
       (svc as unknown as { audit: { log: jest.Mock } }).audit = { log };
-      return { svc, update, log };
+      return { svc, update, log, grantFind };
     }
     const row = (over = {}) => ({ network: "svc-search", service: "meilisearch", aliases: ["meilisearch"], ...over });
 
@@ -2873,6 +2914,24 @@ describe("ApplicationsService", () => {
       await svc.setComposeNetworks("u1", "app1", [row()]);
       expect(update).toHaveBeenCalledWith({ where: { id: "app1" }, data: { composeNetworks: [row()] } });
       expect(log.mock.calls[0][0]).toMatchObject({ action: "app.compose_networks.update", meta: { count: 1, networks: ["svc-search"] } });
+    });
+    it("claims the network for this app's team + project; another team's or project's network is refused with one uniform answer", async () => {
+      const mine = svcFor({ environmentId: "env1" });
+      await mine.svc.setComposeNetworks("u1", "app1", [row()]);
+      expect(((mine.svc as unknown as { prisma: { hubNetwork: { create: jest.Mock } } }).prisma.hubNetwork.create).mock.calls[0][0].data).toMatchObject({ serverId: "s1", name: "svc-search", teamId: "t1", projectId: "p1" });
+      for (const owner of [{ teamId: "other-team", projectId: null }, { teamId: "t1", projectId: "other-project" }]) {
+        const { svc, update, grantFind } = svcFor({ environmentId: "env1" });
+        grantFind.mockResolvedValue({ id: "g9", serverId: "s1", name: "svc-search", legacy: false, ...owner });
+        await expect(svc.setComposeNetworks("u1", "app1", [row()])).rejects.toThrow(/not available for this app on this server/);
+        expect(update).not.toHaveBeenCalled();
+      }
+      // a team-level grant (no project) is usable by every project of that team; same project is fine too
+      for (const owner of [{ teamId: "t1", projectId: null }, { teamId: "t1", projectId: "p1" }]) {
+        const { svc, update, grantFind } = svcFor({ environmentId: "env1" });
+        grantFind.mockResolvedValue({ id: "g9", serverId: "s1", name: "svc-search", legacy: false, ...owner });
+        await svc.setComposeNetworks("u1", "app1", [row()]);
+        expect(update).toHaveBeenCalled();
+      }
     });
     it("an empty list clears the column", async () => {
       const { svc, update } = svcFor({ composeNetworks: [row()] });
@@ -3430,6 +3489,8 @@ describe("ApplicationsService", () => {
     const data = create.mock.calls[0][0].data;
     expect(data.source).toBe("COMPOSE");
     expect(data.composeFile).toContain("services:");
+    // the catalog output the hub derived itself carries its provenance: the hash of exactly these bytes
+    expect(data.templateComposeHashes).toEqual([composeContentHash(data.composeFile)]);
     // env (encrypted in the test crypto stub: enc(<json>)) carries the generated secret
     expect(data.envEnc).toContain("DB_PASSWORD");
     // No environment chosen -> resolved to the team default, never null.
@@ -3591,6 +3652,8 @@ describe("ApplicationsService", () => {
     const data = create.mock.calls[0][0].data;
     expect(data.composeFile).toContain("myimage"); // the override was used, not the template compose
     expect(data.composeFile).toContain("20500:80"); // ports still allocated/rewritten
+    // a tenant-authored override is NOT catalog output: no provenance hash, so it is judged by the full tenant policy at deploy
+    expect(data.templateComposeHashes).toEqual([]);
     expect(data.envEnc).toContain("custom-value"); // envOverride layered into the encrypted env
     // the override is audited (that it happened + which env keys, never their values)
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.template.override" }));
@@ -6184,11 +6247,11 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
   const renderOutput = (compose: string) =>
     `Cloning into src...\nTUGRA_COMMIT=${"a".repeat(40)}\nTUGRA_COMMIT_MSG_B64=\nTUGRA_COMPOSE_RENDERED_B64=${b64(compose)}\nTUGRA_COMPOSE_SHA=${createHash("sha256").update(compose, "utf8").digest("hex")}\n`;
 
-  function deployDeps(renderCompose: string) {
+  function deployDeps(renderCompose: string, row: Record<string, unknown> = gitComposeApp, policy: { grace?: Date | null; exceptions?: { rules: string[] }[] } = {}) {
     const depUpdate = jest.fn().mockResolvedValue({});
     const appUpdate = jest.fn().mockResolvedValue({});
     const prisma = {
-      application: { findUnique: jest.fn().mockResolvedValue(gitComposeApp), update: appUpdate },
+      application: { findUnique: jest.fn().mockResolvedValue(row), update: appUpdate },
       deployment: {
         create: jest.fn().mockResolvedValue({ id: "d1", createdAt: new Date() }),
         update: depUpdate,
@@ -6198,12 +6261,14 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
       },
       server: { findUnique: jest.fn().mockResolvedValue({ id: "s1", teamId: "t1" }) },
       sharedVariable: { findMany: jest.fn().mockResolvedValue([]) },
+      instanceSettings: { findUnique: jest.fn().mockResolvedValue({ policyGraceEndsAt: policy.grace ?? null }) },
+      policyException: { findMany: jest.fn().mockResolvedValue(policy.exceptions ?? []) },
     } as unknown as PrismaService;
     const access = { requirePermission: jest.fn().mockResolvedValue(undefined) } as unknown as TeamAccessService;
-    const calls: { cmd: string; cap: string }[] = [];
+    const calls: { cmd: string; cap: string; streamed: boolean }[] = [];
     const agentWs = {
-      sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string) => {
-        calls.push({ cmd, cap });
+      sendCommand: jest.fn().mockImplementation((_s: string, cmd: string, cap: string, _timeout?: number, onChunk?: unknown) => {
+        calls.push({ cmd, cap, streamed: typeof onChunk === "function" });
         // The render call runs `docker compose … config`; everything else is the up.
         if (cmd.includes("config 2>/dev/null")) return Promise.resolve({ exitCode: 0, output: renderOutput(renderCompose) });
         return Promise.resolve({ exitCode: 0, output: `TUGRA_COMMIT=${"a".repeat(40)}\nup ok` });
@@ -6229,6 +6294,111 @@ describe("ApplicationsService — COMPOSE-from-git", () => {
     expect(d.depUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "SUCCESS", commitSha: "a".repeat(40) }) }),
     );
+  });
+
+  it("never streams the render output to the deployment log (it carries every interpolated value); the up is streamed as before", async () => {
+    const d = deployDeps("services:\n  web:\n    image: nginx\n    environment:\n      TOKEN: hunter2-secret-value\n");
+    await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const deployCalls = d.calls.filter((c) => c.cap === "deploy");
+    expect(deployCalls[0].streamed).toBe(false); // render
+    expect(deployCalls[1].streamed).toBe(true); // up
+    // no stored log line holds the rendered text either
+    expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("hunter2-secret-value");
+    expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain(Buffer.from("hunter2-secret-value").toString("base64").slice(0, 12));
+  });
+
+  it("a pasted compose refused by the policy stores the reason in Deployment.logs WITHOUT any resolved value or tenant message text", async () => {
+    const SECRET = "s3cr3t-token-DO-NOT-LOG";
+    const pasted = {
+      ...gitComposeApp,
+      composeFile: 'services:\n  web:\n    image: nginx\n    command: ${NEEDED:?please set it ${S}}\n    volumes:\n      - "/data/${S}:/d"\n',
+      composePath: null,
+      gitUrl: null,
+      envEnc: JSON.stringify({ S: SECRET }),
+    };
+    // 1) the required-variable error (the first the resolver meets)
+    const d1 = deployDeps("services: {}\n", pasted);
+    await make(d1.prisma, d1.access, d1.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const logsOf = (m: jest.Mock) => m.mock.calls.map((c) => (c[0] as { data?: { logs?: string } }).data?.logs ?? "").join("\n");
+    expect(JSON.stringify(d1.depUpdate.mock.calls)).toContain("FAILED");
+    const logged1 = logsOf(d1.depUpdate);
+    expect(logged1).toContain("required variable NEEDED is not set");
+    expect(logged1).not.toContain(SECRET);
+    expect(logged1).not.toContain("please set it");
+    // 2) the policy error on a bind built from the secret
+    const ok = { ...pasted, composeFile: 'services:\n  web:\n    image: nginx\n    volumes:\n      - "/data/${S}:/d"\n' };
+    const d2 = deployDeps("services: {}\n", ok);
+    await make(d2.prisma, d2.access, d2.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const logged2 = logsOf(d2.depUpdate);
+    expect(logged2).toContain("host bind");
+    expect(logged2).not.toContain(SECRET);
+    expect(d2.calls.filter((c) => c.cap === "deploy")).toHaveLength(0); // never reached the agent
+  });
+
+  describe("the policy stance of the app decides what a deploy may do", () => {
+    const bad = "services:\n  web:\n    image: nginx\n    cap_add: [SYS_ADMIN]\n    some_future_key: 1\n";
+    const pasted = (over: Record<string, unknown> = {}) => ({ ...gitComposeApp, composeFile: bad, composePath: null, gitUrl: null, ...over });
+    const logsOf = (m: jest.Mock) => m.mock.calls.map((c) => (c[0] as { data?: { logs?: string } }).data?.logs ?? "").join("\n");
+    const run = async (row: Record<string, unknown>, policy: Parameters<typeof deployDeps>[2] = {}) => {
+      const d = deployDeps("services: {}\n", row, policy);
+      await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+      await flushMicrotasks();
+      return d;
+    };
+
+    it("a NEW app is held to everything from its first deploy: blocked, with the rule, the field and the fix; the agent is never reached", async () => {
+      const d = await run(pasted({ policyLegacy: false }));
+      const logs = logsOf(d.depUpdate);
+      expect(logs).toContain("compose policy blocks this deploy");
+      expect(logs).toContain("[critical] dangerous-cap");
+      expect(logs).toContain("Fix:");
+      expect(JSON.stringify(d.depUpdate.mock.calls)).toContain("FAILED");
+      expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
+
+    it("an EXISTING app: the critical rule blocks (the warning is inside the grace window and is not listed)", async () => {
+      const d = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() + 86_400_000) });
+      const logs = logsOf(d.depUpdate);
+      expect(logs).toContain("dangerous-cap");
+      expect(logs).not.toContain("unknown-key");
+      expect(logs).toContain("running version, if any, is untouched");
+      expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
+
+    it("an EXISTING app with an active admin exception for that rule, inside the grace window, deploys", async () => {
+      const d = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() + 86_400_000), exceptions: [{ rules: ["dangerous-cap"] }] });
+      expect(JSON.stringify(d.depUpdate.mock.calls)).not.toContain("compose policy blocks");
+      expect(d.calls.filter((c) => c.cap === "deploy").length).toBeGreaterThan(0);
+    });
+
+    it("the same exception does not outlive the grace window for the warning, and an expired / absent exception excuses nothing", async () => {
+      const afterGrace = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() - 86_400_000), exceptions: [{ rules: ["dangerous-cap"] }] });
+      expect(logsOf(afterGrace.depUpdate)).toContain("unknown-key");
+      const noException = await run(pasted({ policyLegacy: true }), { grace: new Date(Date.now() + 86_400_000), exceptions: [] });
+      expect(logsOf(noException.depUpdate)).toContain("dangerous-cap");
+    });
+
+    it("a new app ignores an exception record entirely", async () => {
+      const d = await run(pasted({ policyLegacy: false }), { exceptions: [{ rules: ["dangerous-cap"] }] });
+      expect(logsOf(d.depUpdate)).toContain("dangerous-cap");
+      expect(d.calls.filter((c) => c.cap === "deploy")).toHaveLength(0);
+    });
+  });
+
+  it("a failed render logs the failure reason without the rendered-compose payload", async () => {
+    const d = deployDeps("services: {}\n");
+    (d.agentWs.sendCommand as jest.Mock).mockImplementation((_s: string, cmd: string, cap: string) => {
+      d.calls.push({ cmd, cap, streamed: false });
+      return Promise.resolve({ exitCode: 1, output: `TUGRA_GUARD: a top-level include is not allowed\n${COMPOSE_RENDERED_MARKER}${Buffer.from("secret-render-body").toString("base64")}\n` });
+    });
+    await make(d.prisma, d.access, d.agentWs).deploy("u1", "app1");
+    await flushMicrotasks();
+    const logged = JSON.stringify(d.depUpdate.mock.calls);
+    expect(logged).toContain("TUGRA_GUARD: a top-level include is not allowed");
+    expect(logged).not.toContain(Buffer.from("secret-render-body").toString("base64"));
   });
 
   it("refuses to run when the rendered stack would escape the host (FAILED, no up)", async () => {
@@ -7773,7 +7943,12 @@ describe("ApplicationsService — container ops + networking", () => {
   const mk = (row: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     const update = jest.fn().mockResolvedValue({});
     const findFirst = jest.fn().mockResolvedValue(null);
-    const prisma = { application: { findUnique: jest.fn().mockResolvedValue({ ...classic, ...row }), update, findFirst, ...extra } } as unknown as PrismaService;
+    const prisma = {
+      application: { findUnique: jest.fn().mockResolvedValue({ ...classic, ...row }), update, findFirst },
+      hubNetwork: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: "g1", legacy: false, ...data })) },
+      environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
+      ...extra,
+    } as unknown as PrismaService;
     return { svc: make(prisma, access, {} as AgentWsServer), update, findFirst };
   };
   const priv = (svc: unknown) => svc as { opsBudgetMs: (s: unknown, r: boolean) => number; lifecycleTimeoutMs: (a: unknown) => number; rollingEligible: (a: unknown) => boolean; toSpec: (a: unknown) => Record<string, unknown> };
@@ -7822,8 +7997,9 @@ describe("ApplicationsService — container ops + networking", () => {
     it("refuses a network name another team already uses on this server (tugra-apps is excluded from the check)", async () => {
       const { svc, update, findFirst } = mk({});
       findFirst.mockResolvedValueOnce({ id: "other" });
-      await expect(svc.setNetworks("u1", "app1", { networks: ["backend"] })).rejects.toThrow(/another team/);
-      expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { serverId: "s1", teamId: { not: "t1" }, networks: { hasSome: ["backend"] } } }));
+      await expect(svc.setNetworks("u1", "app1", { networks: ["backend"] })).rejects.toThrow(/not available for this app on this server/);
+      // a name another team's app already uses (it predates grants) is theirs: the claim is refused
+      expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ serverId: "s1", teamId: { not: "t1" } }) }));
       expect(update).not.toHaveBeenCalled();
       findFirst.mockClear();
       await svc.setNetworks("u1", "app1", { networks: ["tugra-apps"] }); // shared bridge by design → no cross-team query
@@ -8709,9 +8885,9 @@ describe("ApplicationsService — per-variable env flags", () => {
       await d.svc.remove("u1", "app1");
       expect(d.sent).toHaveLength(5);
       for (const cmd of d.sent) {
-        const composeLines = cmd.split("\n").filter((l) => l.includes("docker compose"));
+        const composeLines = cmd.split("\n").filter((l) => l.includes("docker compose")).map((l) => l.replace(/^ {2}/, ""));
         expect(composeLines.length).toBeGreaterThan(0);
-        for (const l of composeLines) expect(l.startsWith(prefix)).toBe(true);
+        for (const l of composeLines.filter((x) => /docker compose -p/.test(x))) expect(l.startsWith(composeEnv(prefix))).toBe(true);
         expect(cmd).toContain("TUGRA_ML_0=$(printf %s ");
         expect(cmd).not.toContain("RAWSECRET");
       }
@@ -8720,11 +8896,11 @@ describe("ApplicationsService — per-variable env flags", () => {
     it("an app without flags, and an app whose flagged env cannot be resolved, run the bare commands (stop / remove never depend on the env)", async () => {
       const plain = lifecycleDeps({ ...composeApp, envEnc: '{"A":"1"}', envMetaEnc: null });
       await plain.svc.stop("u1", "app1");
-      expect(plain.sent[0]).toBe("docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
+      expect(plain.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
       const broken = lifecycleDeps({ ...composeApp, envMetaEnc: "garbage" });
       await broken.svc.stop("u1", "app1");
       await broken.svc.remove("u1", "app1");
-      expect(broken.sent[0]).toBe("docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml stop");
+      expect(broken.sent[0]).toContain(composeEnv() + 'docker compose -p tugra_app1 -f /etc/tugra/compose/app1/docker-compose.yml --env-file "$TUGRA_ENVF" stop');
       expect(broken.sent[1]).toContain("down");
     });
 
@@ -9583,6 +9759,18 @@ describe("ApplicationsService — D4 build / registry / hooks", () => {
       await expect(mk({ source: "IMAGE" }, send).previewCompose("u1", "app1")).rejects.toBeInstanceOf(BadRequestException);
       await expect(mk({ isPreview: true }, send).previewCompose("u1", "app1")).rejects.toBeInstanceOf(BadRequestException);
       await expect(mk({ composeFile: null }, send).previewCompose("u1", "app1")).rejects.toBeInstanceOf(BadRequestException);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("a stored compose with a key the gate now rejects (include, use_api_socket, unknown) is a 400 and never reaches the renderer", async () => {
+      const send = jest.fn();
+      for (const composeFile of [
+        "include:\n  - /etc/other.yaml\nservices:\n  web:\n    image: nginx\n",
+        "services:\n  web:\n    image: nginx\n    use_api_socket: true\n",
+        "services:\n  web:\n    image: nginx\n    future_key: 1\n",
+      ]) {
+        await expect(mk({ composeFile }, send).previewCompose("u1", "app1")).rejects.toThrow(/disallowed directive/);
+      }
       expect(send).not.toHaveBeenCalled();
     });
 

@@ -62,8 +62,10 @@ describe("the adopted compose command", () => {
   it("runs compose in a helper of the agent's own image with read-only mounts and no recreate-prone extras", () => {
     const cmd = adoptedComposeCmd(adopt(), "up -d");
     expect(cmd).toContain("docker run --rm --pull never");
-    expect(cmd).toContain('--entrypoint docker "$IMG" compose');
-    expect(cmd).toContain("--project-directory '/srv/shop' -p 'shop' -f '/srv/shop/docker-compose.yml' -f '/srv/shop/compose.prod.yml' up -d");
+    // the helper names the project's own .env EXPLICITLY (or /dev/null): Compose never discovers a dotenv by itself
+    expect(cmd).toContain("--entrypoint sh \"$IMG\" -c");
+    expect(cmd).toContain('f="$wd/.env"; [ -f "$f" ] || f=/dev/null; exec docker compose --env-file "$f" --project-directory "$wd" "$@"');
+    expect(cmd).toContain("sh '/srv/shop' -p 'shop' -f '/srv/shop/docker-compose.yml' -f '/srv/shop/compose.prod.yml' up -d");
     expect(cmd).toContain("-v '/srv/shop:/srv/shop:ro'");
     expect(cmd).toContain("-v /var/run/docker.sock:/var/run/docker.sock");
     expect(cmd).toContain("--cap-drop ALL");
@@ -84,9 +86,11 @@ describe("deploy and lifecycle scripts of an adopted app", () => {
   it("deploy uses the project's own name and files, writes nothing, ignores Tugra env and never removes orphans", () => {
     const up = buildComposeUpScript(spec());
     expect(up).toContain("-p 'shop'");
+    expect(up).toContain("--env-file");
     expect(up).toContain("-f '/srv/shop/docker-compose.yml'");
     expect(up).toContain("up -d");
-    expect(up).not.toMatch(/remove-orphans|base64|\.env|--env-file|tugra_cl123|printf|rm -rf|\/etc\/tugra\/compose/);
+    expect(up).not.toMatch(/remove-orphans|base64|tugra_cl123|printf|rm -rf|\/etc\/tugra\/compose/);
+    expect(up).not.toContain("/etc/tugra"); // Tugra's own .env is never used for an adopted stack
     expect(up).not.toContain("SECRET");
     expect(buildComposeUpScript(spec(), true)).toContain("up -d $TUGRA_PULL"); // --pull always unless the registry refuses an image that is on the box (image-fallback.spec.ts)
   });

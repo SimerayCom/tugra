@@ -64,7 +64,8 @@ describe.each([
     expect(s).not.toContain(composeGitDir(app));
     expect(s).not.toContain("/etc/tugra/compose");
     expect(s).not.toMatch(/\.env/);
-    expect(s).not.toContain("--env-file");
+    // an explicit, EMPTY dotenv inside the private temp dir is always passed (Compose never goes looking for one)
+    expect(s).toContain(`--env-file ${app === git ? `'${PV}/env'` : '"$PV/env"'}`);
   });
 
   it("emits the render markers the existing parser reads, and the error marker", () => {
@@ -83,7 +84,7 @@ describe("variant specifics", () => {
   it("pasted writes the stored file from base64 into the temp dir", () => {
     const s = buildComposePreviewScript(pasted);
     expect(s).toContain(`printf %s '${Buffer.from(pasted.composeFile!).toString("base64")}' | base64 -d > "$PV/docker-compose.yml"`);
-    expect(s).toContain('-f "$PV/docker-compose.yml" config --no-interpolate 2>"$PV/err"');
+    expect(s).toContain('-f "$PV/docker-compose.yml" --env-file "$PV/env" config --no-interpolate 2>"$PV/err"');
     expect(s).not.toContain("git clone");
   });
 
@@ -93,7 +94,10 @@ describe("variant specifics", () => {
     expect(s).toContain(`CLONE='${PV}/c'`);
     expect(s).toContain(`git clone --depth 1 --branch 'main' -- 'https://x-access-token@github.com/u/r.git' ${PV}/c`);
     expect(s).toContain('find "$CLONE" -type l');
-    expect(s).toContain(`-f '${PV}/c/deploy/stack.yml' config --no-interpolate`);
+    // rendered in the isolated throwaway container (no network, no socket, only the checkout + an empty dotenv, read-only)
+    expect(s).toContain(`-f '${PV}/c/deploy/stack.yml' --env-file '${PV}/env' config --no-interpolate`);
+    expect(s).toContain("docker run --rm --pull never --network none --read-only");
+    expect(s).not.toContain("docker.sock");
     expect(s).not.toContain("ghp_tok"); // the token is base64 through GIT_ASKPASS, never raw
   });
 

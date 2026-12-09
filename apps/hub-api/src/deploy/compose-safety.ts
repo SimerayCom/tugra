@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { BadRequestException } from "@nestjs/common";
 import { parse } from "yaml";
 import { reservedLabelNamespace } from "./label-namespaces";
+import { classifyViolation, type Violation } from "./compose-policy-rules";
 
 // A fork-free compose OVERRIDE is user-authored, written verbatim to the host, and run by the agent
 // (`docker compose up`) with the host docker socket — so `privileged`, a docker.sock bind, host
@@ -23,15 +24,70 @@ export const SAFE_CAPS = new Set([
   "SYS_NICE", "IPC_LOCK",
 ]);
 
-// Service-level keys that flow into host escapes and have no place in a fork-free template override:
-// build (arbitrary build steps), extends (pulls in an unvalidated file), volumes_from/external_links
-// (borrow another container's mounts/network), secrets/configs (file: binds a host file — see below),
-// uts (`uts: host` shares the host UTS namespace).
-const FORBIDDEN_SERVICE_KEYS = ["build", "extends", "volumes_from", "external_links", "secrets", "configs"];
-// COMPOSE-from-git only: `build` IS legitimate (the stack builds its own checked-out source), so it is
-// lifted out of the forbidden set and validated by checkBuild instead. The rest stay forbidden — and a
-// rendered config never carries `extends` (compose inlines it) anyway.
-const FORBIDDEN_SERVICE_KEYS_GIT = FORBIDDEN_SERVICE_KEYS.filter((k) => k !== "build");
+// SERVICE KEYS ARE AN ALLOWLIST, NOT A BLOCKLIST. The compose-spec keeps growing and a new key can be a host escape
+// the day Compose ships it (`use_api_socket` mounts the Docker API socket, `provider` runs a host plugin,
+// `include` pulls in files nobody validated, lifecycle hooks `exec` into the container). A blocklist is always one
+// release behind, so only the keys below (reviewed against the compose-spec / compose-go service model) are
+// accepted; ANY other key is rejected by name, and a new spec key stays rejected until someone reviews it and adds
+// it here. Keys that are on the list can still carry a dangerous VALUE — checkService() validates those.
+const ALLOWED_SERVICE_KEYS = new Set([
+  // identity / process
+  "image", "command", "entrypoint", "environment", "env_file", "working_dir", "user", "group_add", "hostname",
+  "domainname", "container_name", "platform", "init", "tty", "stdin_open", "read_only", "stop_signal",
+  "stop_grace_period", "restart", "pull_policy", "pull_refresh_after", "scale", "profiles", "annotations",
+  "labels", "label_file", "attach", "post_start", "pre_stop", "develop",
+  // `exclude_from_hc` is a Coolify-only marker some bundled templates still carry (see catalog.generated.json). Compose
+  // either ignores it or refuses the file; it has no runtime effect, so accepting it is safe.
+  "exclude_from_hc",
+  // networking
+  "ports", "expose", "networks", "network_mode", "links", "dns", "dns_opt", "dns_search", "extra_hosts", "mac_address",
+  // storage
+  "volumes", "tmpfs", "shm_size", "storage_opt",
+  // limits / scheduling / logging / health
+  "deploy", "healthcheck", "logging", "depends_on", "ulimits", "sysctls", "blkio_config", "cpu_count", "cpu_percent",
+  "cpu_shares", "cpu_quota", "cpu_period", "cpu_rt_runtime", "cpu_rt_period", "cpus", "cpuset", "mem_limit",
+  "mem_reservation", "mem_swappiness", "memswap_limit", "oom_kill_disable", "oom_score_adj", "pids_limit",
+  // `runtime` can only name a runtime the host admin configured; `gpus` is the device-reservation request
+  // (the NVIDIA toolkit injects driver libraries, it does not bind host paths); `isolation` is the Windows/hyperv
+  // switch and inert on Linux.
+  "runtime", "gpus", "isolation",
+  // isolation-relevant keys: allowed, but their VALUES are policed in checkService()
+  "privileged", "cap_add", "cap_drop", "security_opt", "devices", "device_cgroup_rules", "cgroup", "cgroup_parent",
+  "pid", "ipc", "uts", "userns_mode",
+]);
+// Service keys rejected on purpose, each with the reason (the allowlist alone would already reject them; naming
+// the reason makes the 400 actionable):
+//   build (arbitrary build steps; git mode lifts it into checkBuild), extends (pulls in an unvalidated file),
+//   volumes_from / external_links (borrow another container's mounts / network), secrets / configs (`file:` binds a
+//   host file), use_api_socket (Compose >= 2.35 mounts the Docker API socket into the container = full host
+//   escape), provider (runs an external provider plugin on the HOST), models (top-level `models` + service
+//   `models` drive the host's Docker Model Runner plugin and inject its endpoint; not reviewed),
+//   credential_spec (Windows host credential-spec file / registry read, no use on a Linux deploy host).
+const REJECTED_SERVICE_KEYS: Record<string, string> = {
+  build: "build",
+  extends: "extends",
+  volumes_from: "volumes_from",
+  external_links: "external_links",
+  secrets: "secrets",
+  configs: "configs",
+  use_api_socket: "use_api_socket (mounts the Docker API socket into the container)",
+  provider: "provider (runs an external plugin on the host)",
+  models: "models (drives the host's model runner; not reviewed)",
+  credential_spec: "credential_spec (Windows host credential file)",
+};
+// Top-level keys: `version` (obsolete, ignored), `name`, the three maps Tugra understands, and `x-*` extension
+// fields (ignored by Compose). Everything else is rejected: `include` (pulls in other compose files that never
+// pass this gate, exactly like `extends`), `models` (see above), `secrets` / `configs` (rejected below, `file:` is a
+// host bind) and any key Compose adds in the future.
+const ALLOWED_TOP_LEVEL_KEYS = new Set(["version", "name", "services", "networks", "volumes"]);
+const REJECTED_TOP_LEVEL_KEYS: Record<string, string> = {
+  include: "include (pulls in compose files that are never validated)",
+  models: "models (drives the host's model runner; not reviewed)",
+  secrets: "top-level secrets (host file bind)",
+  configs: "top-level configs (host file bind)",
+};
+const isExtensionKey = (k: string): boolean => k.startsWith("x-");
+const showKey = (k: string): string => (k.length > 64 ? `${k.slice(0, 64)}...` : k);
 // Tugra's own containers are named `tugra-<infra>` (tugra-proxy/agent/patch/cfd) and `tugra_<id>`
 // (managed apps/DBs). A tenant compose that sets `container_name` to one of these could collide with — or
 // impersonate — a Tugra-managed container (e.g. DoS the one-shot `tugra-patch` host-patch helper, or get a
@@ -112,14 +168,20 @@ function hasInterpolation(s: string): boolean {
 /** Service `env_file` of a PASTED compose: string, list of strings or `{path}` entries. A relative path stays in
  *  the Tugra compose dir (it holds this app's own `.env`); an absolute host path must not be a sensitive one, a
  *  `..` traversal or an interpolation (which could point anywhere at deploy time). */
-function checkEnvFile(v: unknown): void {
+function checkEnvFile(v: unknown, dataRoot?: string | null): void {
   for (const e of toArray(v)) {
     const path = typeof e === "string" ? e : e && typeof e === "object" ? (e as { path?: unknown }).path : null;
     if (typeof path !== "string") continue;
-    if (hasInterpolation(path)) throw disallowed("env_file path uses variable interpolation");
+    if (hasInterpolation(path)) violate("env_file path uses variable interpolation");
     const p = posix.normalize(path.trim().replace(/\/{2,}/g, "/"));
-    if (p.startsWith("..") || p.includes("/../")) throw disallowed(`env_file outside the compose directory (${path})`);
-    if (posix.isAbsolute(p) && isSensitivePath(p)) throw disallowed(`env_file from sensitive host path ${path}`);
+    if (p.startsWith("..") || p.includes("/../")) violate(`env_file outside the compose directory (${path})`);
+    // Deploy time: an env file is read by Compose on the agent, so it follows the bind rule: inside the app's own folder only
+    // (that folder lives under /etc/tugra, which the sensitive-path rule below would otherwise refuse).
+    if (dataRoot && posix.isAbsolute(p)) {
+      if (!isUnderRoot(p, dataRoot)) violate(`env_file outside the app's data folder (${path})`);
+      continue;
+    }
+    if (posix.isAbsolute(p) && isSensitivePath(p)) violate(`env_file from sensitive host path ${path}`);
   }
 }
 
@@ -140,7 +202,32 @@ export function assertSafeEnvFiles(compose: string): void {
   }
 }
 
-function checkVolume(v: unknown, gitCloneRoot: string | null): void {
+/** Reserved names inside the app's own data folder (the Tugra-managed compose dir): a bind must never reach them. */
+const DATA_ROOT_RESERVED = (first: string): boolean => first === ".env" || first === "mounts" || /^docker-compose.*\.ya?ml$/.test(first);
+
+/** Short-syntax bind options (`src:dst[:opts]`) or the long-syntax flag: is the bind read-only? */
+function bindIsReadOnly(v: unknown): boolean {
+  if (typeof v === "string") {
+    const parts = v.split(":");
+    return parts.length >= 3 && parts[2].split(",").includes("ro");
+  }
+  return !!v && typeof v === "object" && isTrue((v as { read_only?: unknown }).read_only);
+}
+
+/** Is the (service, directive) violation excused by a template exception? In collect mode it is recorded and excused. */
+type Allow = (tag: string) => boolean;
+function allowFor(service: string, opts: SafeComposeOpts): Allow {
+  return (tag) => {
+    const key = `${service}|${tag}`;
+    if (opts.collect) {
+      opts.collect.push(key);
+      return true;
+    }
+    return opts.exceptions?.has(key) ?? false;
+  };
+}
+
+function checkVolume(v: unknown, gitCloneRoot: string | null, opts: SafeComposeOpts = {}, allow: Allow = () => false): void {
   let source: unknown;
   if (typeof v === "string") {
     // Short syntax with NO colon is an ANONYMOUS volume (the string is the CONTAINER path, e.g.
@@ -154,19 +241,55 @@ function checkVolume(v: unknown, gitCloneRoot: string | null): void {
     source = (v as { source?: unknown }).source;
   }
   if (typeof source !== "string" || source === "") return; // a named volume (no leading `/`) is fine
+  // compose expands a leading `~` to the agent user's home: never a bind a tenant may name.
+  if (source.startsWith("~")) violate(`bind of a home-relative path (${source})`);
   if (source === "/var/run/docker.sock" || source === "/run/docker.sock" || /(^|\/)docker\.sock$/.test(source)) {
-    throw disallowed("docker socket bind");
+    if (allow(`bind:${source}`)) return;
+    violate("docker socket bind");
+    return; // report mode: the socket is ONE finding (the rule an exception names); do not also report it as an outside-the-data-folder host bind
   }
   if (gitCloneRoot) {
     // Rendered git-compose: a bind may only reach the stack's OWN checked-out files, i.e. a path inside the
     // clone. A bare name (no leading `/` or `.`) is a docker-managed named volume → fine. Anything else — an
     // absolute path outside the clone, or an unresolved relative/`${VAR}` source — is a host reach → reject.
     if (!source.startsWith("/") && !source.startsWith(".")) return;
-    if (isUnderRoot(source, gitCloneRoot)) return;
-    throw disallowed(`bind of a path outside the build directory (${source})`);
+    if (isUnderRoot(source, gitCloneRoot)) {
+      // The checkout is what gets built and what the validated render points at: a workload must not be able to rewrite it.
+      if (!bindIsReadOnly(v)) violate(`writable bind of the checkout (${source}); mount it read-only (:ro) or copy the files into the image`);
+      return;
+    }
+    violate(`bind of a path outside the build directory (${source})`);
   }
-  if (isSensitivePath(source)) throw disallowed(`bind of sensitive host path ${source}`);
+  // Remember every bind that lands inside the app's data folder: no bind may sit INSIDE another one (see assertNoNestedBinds).
+  if (opts.dataRoot && BINDS && !gitCloneRoot) {
+    const abs = posix.isAbsolute(source) ? posix.normalize(source.replace(/\/{2,}/g, "/")) : posix.join(opts.dataRoot, source);
+    if (isUnderRoot(abs, opts.dataRoot)) BINDS.push(abs);
+  }
+  // Deploy time (the app's data folder is known). The data folder itself lives under /etc/tugra, which the sensitive-path
+  // rule below would refuse, so a bind INSIDE it is decided here first: allowed, except the files the hub manages there.
+  if (opts.dataRoot && posix.isAbsolute(source) && isUnderRoot(source, opts.dataRoot)) {
+    const rel = posix.relative(opts.dataRoot, posix.normalize(source.replace(/\/{2,}/g, "/")));
+    if (rel === "" || DATA_ROOT_RESERVED(rel.split("/")[0])) violate(`bind of the app's managed files (${source})`);
+    return;
+  }
+  if (isSensitivePath(source) && !allow(`bind:${source}`)) violate(`bind of sensitive host path ${source}`);
+  // Anywhere else on the host is reached only with the instance owner's per-app override.
+  if (opts.dataRoot && !opts.allowHostBinds && posix.isAbsolute(source) && !allow(`bind:${source}`)) {
+    violate(`host bind ${source} (outside the app's data folder ${opts.dataRoot}; the instance owner can allow host binds for this app)`);
+  }
 }
+
+const SAFE_SECURITY_OPT: RegExp[] = [
+  /^no-new-privileges(?:\s*[:=]\s*(?:true|false))?$/i,
+  /^label\s*[:=]\s*(?:user|role|type|level):[A-Za-z0-9_.:-]+$/i,
+  /^apparmor\s*[:=]\s*docker-default$/i,
+];
+
+const ALLOWED_BUILD_KEYS = new Set([
+  "context", "dockerfile", "dockerfile_inline", "args", "labels", "target", "platforms", "tags", "no_cache", "pull",
+  "shm_size", "ulimits", "extra_hosts", "isolation", "network", "provenance", "sbom", "cache_from", "cache_to",
+  "privileged", "entitlements",
+]);
 
 /** COMPOSE-from-git only: validate a service `build:` (rendered config normalizes it to an object with an
  *  absolute `context`). The context must stay inside the clone, and the build features that reach the host
@@ -175,19 +298,48 @@ function checkVolume(v: unknown, gitCloneRoot: string | null): void {
 function checkBuild(build: unknown, gitCloneRoot: string): void {
   if (build == null) return;
   if (typeof build === "string") {
-    if (!isUnderRoot(build, gitCloneRoot)) throw disallowed(`build context outside the build directory (${build})`);
+    if (!isUnderRoot(build, gitCloneRoot)) violate(`build context outside the build directory (${build})`);
     return;
   }
-  if (typeof build !== "object" || Array.isArray(build)) throw disallowed("build (unexpected shape)");
+  if (typeof build !== "object" || Array.isArray(build)) {
+    violate("build (unexpected shape)");
+    return;
+  }
   const b = build as Record<string, unknown>;
   const ctx = b.context;
   if (typeof ctx === "string" && ctx !== "" && !isUnderRoot(ctx, gitCloneRoot)) {
-    throw disallowed(`build context outside the build directory (${ctx})`);
+    violate(`build context outside the build directory (${ctx})`);
   }
-  if (b.secrets != null) throw disallowed("build.secrets (host build-secret mount)");
-  if (b.ssh != null) throw disallowed("build.ssh (host ssh-agent forwarding)");
-  if (b.additional_contexts != null) throw disallowed("build.additional_contexts (host/arbitrary context)");
-  if (isDangerousNamespace(b.network)) throw disallowed("build.network host");
+  // The Dockerfile is opened by compose on the agent: absolute, or relative to the context, it must stay in the checkout.
+  if (typeof b.dockerfile === "string" && b.dockerfile !== "") {
+    const df = b.dockerfile;
+    if (hasInterpolation(df)) violate(`build.dockerfile uses variable interpolation (${df})`);
+    const resolved = posix.isAbsolute(df) ? df : posix.join(typeof ctx === "string" && ctx !== "" ? ctx : gitCloneRoot, df);
+    if (!isUnderRoot(resolved, gitCloneRoot)) violate(`build.dockerfile outside the build directory (${df})`);
+  }
+  // The build keys are an allowlist too (compose-spec `build`): `privileged` / `entitlements` grant the builder
+  // `security.insecure` / `network.host` (a RUN step that escapes to the host), and a `type=local` cache import or
+  // export reads / writes a host directory. Anything unreviewed is rejected.
+  for (const k of Object.keys(b)) {
+    if (!ALLOWED_BUILD_KEYS.has(k) && !isExtensionKey(k) && !["secrets", "ssh", "additional_contexts"].includes(k)) {
+      violate(`unknown build key "${showKey(k)}" (only reviewed compose-spec build keys are accepted)`);
+    }
+  }
+  // Build OUTPUT names belong to the hub: compose names an untagged build `<project>-<service>` (project = tugra_<appId>), which
+  // is app-scoped. A tenant `tags` entry (or an `image:` on the service, checked in checkService) could instead overwrite the
+  // local tag another app or the platform runs.
+  if (toArray(b.tags).length > 0) violate("build.tags (a build tag chosen by a tenant can overwrite another app's image tag)");
+  if (isTrue(b.privileged)) violate("build.privileged (insecure build entitlement)");
+  if (toArray(b.entitlements).length > 0) violate("build.entitlements (insecure build entitlement)");
+  for (const k of ["cache_from", "cache_to"] as const) {
+    for (const e of toArray(b[k])) {
+      if (/type\s*=\s*local/i.test(typeof e === "string" ? e : JSON.stringify(e))) violate(`build.${k} of type local (host directory)`);
+    }
+  }
+  if (b.secrets != null) violate("build.secrets (host build-secret mount)");
+  if (b.ssh != null) violate("build.ssh (host ssh-agent forwarding)");
+  if (b.additional_contexts != null) violate("build.additional_contexts (host/arbitrary context)");
+  if (isDangerousNamespace(b.network)) violate("build.network host");
 }
 
 /** The label KEYS a compose `labels:` value declares. A map gives its keys; a list gives the part of each
@@ -208,61 +360,216 @@ function checkServiceLabels(svc: Record<string, unknown>, gitCloneRoot: string |
     // A pasted/stored compose is checked BEFORE compose interpolates it, so `"${P:-traefik.}x=1"` would build a
     // reserved key the check below never sees. The KEY must be literal (values stay free: `${VAR}` is legitimate).
     // A rendered git stack has no interpolation left, so it is not subject to this.
-    if (!gitCloneRoot && hasInterpolation(key)) throw disallowed(`label key "${key.trim()}" uses variable interpolation (a label key must be literal)`);
+    if (!gitCloneRoot && hasInterpolation(key)) violate(`label key "${key.trim()}" uses variable interpolation (a label key must be literal)`);
     const ns = reservedLabelNamespace(key);
-    if (ns) throw disallowed(`service label "${key.trim()}" is in the reserved ${ns}* namespace`);
+    if (ns) violate(`service label "${key.trim()}" is in the reserved ${ns}* namespace`);
   }
 }
 
-function checkService(svc: Record<string, unknown>, gitCloneRoot: string | null): void {
-  if (isTrue(svc.privileged)) throw disallowed("privileged: true");
+/** Lifecycle hooks (`post_start` / `pre_stop`) run a command INSIDE the service container (`docker exec`), so by default
+ *  they confer nothing the service itself does not have. Two per-hook knobs break that: `privileged: true` (an exec
+ *  with every capability: an escape on a non-privileged service) and an explicit root `user` (a root exec the service
+ *  was configured NOT to run as). Decided conservatively: both are rejected, as is any key we have not reviewed. A hook
+ *  that sets neither runs as the service's own user, unprivileged, and is allowed. */
+function checkHooks(key: "post_start" | "pre_stop", v: unknown, gitCloneRoot: string | null): void {
+  if (v == null) return;
+  if (!Array.isArray(v)) {
+    violate(`${key} (expected a list of hooks)`);
+    return;
+  }
+  for (const hook of v) {
+    if (!hook || typeof hook !== "object" || Array.isArray(hook)) {
+      violate(`${key} (unexpected hook shape)`);
+      continue;
+    }
+    const h = hook as Record<string, unknown>;
+    for (const k of Object.keys(h)) {
+      if (!["command", "user", "privileged", "working_dir", "environment"].includes(k) && !isExtensionKey(k)) {
+        violate(`${key} hook key "${showKey(k)}" (not reviewed)`);
+      }
+    }
+    if (isTrue(h.privileged)) violate(`${key} hook with privileged: true`);
+    if (h.user != null) {
+      const u = String(h.user).trim();
+      // A pasted compose is checked before interpolation: `user: ${U}` could render to root.
+      if (!gitCloneRoot && hasInterpolation(u)) violate(`${key} hook user uses variable interpolation (it must be literal)`);
+      if (/^(root|0+)(:|$)/i.test(u)) violate(`${key} hook running as root`);
+    }
+  }
+}
+
+/** `develop` only matters to `docker compose watch`, which Tugra never runs, so it is inert for `up`. It is still
+ *  policed so it cannot become a host read/exec primitive the day that changes: `sync+exec` / `exec` run commands, and a
+ *  watched `path` is a host directory copied into the container (same sensitive-path rule as a bind source). */
+function checkDevelop(dev: unknown, gitCloneRoot: string | null): void {
+  if (dev == null) return;
+  if (typeof dev !== "object" || Array.isArray(dev)) violate("develop (unexpected shape)");
+  const watch = (dev as { watch?: unknown }).watch;
+  for (const w of toArray(watch)) {
+    if (!w || typeof w !== "object" || Array.isArray(w)) continue;
+    const e = w as Record<string, unknown>;
+    if (e.exec != null || String(e.action ?? "").toLowerCase() === "sync+exec") violate("develop.watch exec (runs a command)");
+    if (typeof e.path === "string") {
+      if (gitCloneRoot ? !isUnderRoot(e.path, gitCloneRoot) : isSensitivePath(e.path)) {
+        violate(`develop.watch path ${e.path}`);
+      }
+    }
+  }
+}
+
+/** The service-level KEY gate: allowlist (see ALLOWED_SERVICE_KEYS) plus the keys whose mere truthiness is an escape.
+ *  Exported-through assertAllowedComposeKeys() so the deploy path can apply exactly this gate to a stored compose. */
+function checkServiceKeys(svc: Record<string, unknown>, gitCloneRoot: string | null): void {
+  for (const key of Object.keys(svc)) {
+    if (isExtensionKey(key)) continue;
+    if (key === "use_api_socket") {
+      // Only an unambiguous false passes (compose-go's boolean grammar; `${X}` interpolation fails closed).
+      if (isTrue(svc.use_api_socket)) violate(REJECTED_SERVICE_KEYS.use_api_socket);
+      continue;
+    }
+    if (key === "build" && gitCloneRoot) continue; // validated by checkBuild
+    const reason = Object.prototype.hasOwnProperty.call(REJECTED_SERVICE_KEYS, key) ? REJECTED_SERVICE_KEYS[key] : null;
+    if (reason) {
+      if (svc[key] == null) continue; // an explicit null/empty key is inert (keeps the previous `!= null` semantics)
+      violate(reason);
+      continue;
+    }
+    if (!ALLOWED_SERVICE_KEYS.has(key)) violate(`unknown service key "${showKey(key)}" (only reviewed compose-spec keys are accepted)`);
+  }
+  checkHooks("post_start", svc.post_start, gitCloneRoot);
+  checkHooks("pre_stop", svc.pre_stop, gitCloneRoot);
+  checkDevelop(svc.develop, gitCloneRoot);
+}
+
+/** The top-level KEY gate: only version / name / services / networks / volumes / x-* (see ALLOWED_TOP_LEVEL_KEYS). */
+function checkTopLevelKeys(doc: Record<string, unknown>): void {
+  for (const key of Object.keys(doc)) {
+    if (isExtensionKey(key) || ALLOWED_TOP_LEVEL_KEYS.has(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(REJECTED_TOP_LEVEL_KEYS, key)) {
+      if (doc[key] == null) continue;
+      violate(REJECTED_TOP_LEVEL_KEYS[key]);
+      continue;
+    }
+    violate(`unknown top-level key "${showKey(key)}" (only version, name, services, networks, volumes and x-* are accepted)`);
+  }
+}
+
+function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
+  const allow = allowFor(name, opts);
+  if (isTrue(svc.privileged) && !allow("privileged")) violate("privileged: true");
   checkServiceLabels(svc, gitCloneRoot);
   if (!gitCloneRoot) {
     // Same bypass for the reserved container-name prefix: `container_name: "${N:-tugra-hub}"`.
     if (typeof svc.container_name === "string" && hasInterpolation(svc.container_name)) {
-      throw disallowed(`container_name "${svc.container_name}" uses variable interpolation (it must be literal)`);
+      violate(`container_name "${svc.container_name}" uses variable interpolation (it must be literal)`);
     }
     // `label_file` / `env_file` read a host file the label/volume gates never see (a rendered git stack inlines both).
-    if (svc.label_file != null) throw disallowed("label_file (labels read from a host file)");
-    checkEnvFile(svc.env_file);
+    if (svc.label_file != null) violate("label_file (labels read from a host file)");
+    checkEnvFile(svc.env_file, opts.dataRoot);
   }
   if (typeof svc.container_name === "string" && RESERVED_CONTAINER_NAME.test(svc.container_name)) {
-    throw disallowed(`container_name "${svc.container_name}" (the tugra-/tugra_ prefix is reserved for Tugra-managed containers)`);
+    violate(`container_name "${svc.container_name}" (the tugra-/tugra_ prefix is reserved for Tugra-managed containers)`);
   }
-  if (isDangerousNamespace(svc.network_mode)) throw disallowed("network_mode host/container");
-  if (isDangerousNamespace(svc.pid)) throw disallowed("pid host/container");
-  if (isDangerousNamespace(svc.ipc)) throw disallowed("ipc host/container");
-  if (isDangerousNamespace(svc.userns_mode)) throw disallowed("userns_mode host");
-  if (isDangerousNamespace(svc.uts)) throw disallowed("uts host");
+  if (isDangerousNamespace(svc.network_mode) && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) violate("network_mode host/container");
+  // `network_mode: <name>` joins ANY existing docker network by name (tugra-proxy, another tenant's, the panel's).
+  if (svc.network_mode != null && !isDangerousNamespace(svc.network_mode) && String(svc.network_mode).trim().toLowerCase() !== "none" && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) {
+    // `bridge` / `default` are the daemon-wide default bridge, shared by every container on the host (and by every team):
+    // ordinary services live on the app's own project network instead.
+    violate("network_mode joins a shared or named network (only none is accepted; ordinary services use the app's own project network, other apps are reached through a network grant)");
+  }
+  if (isDangerousNamespace(svc.pid) && !allow(`pid:${String(svc.pid).trim().toLowerCase()}`)) violate("pid host/container");
+  if (isDangerousNamespace(svc.ipc) && !allow(`ipc:${String(svc.ipc).trim().toLowerCase()}`)) violate("ipc host/container");
+  if (isDangerousNamespace(svc.userns_mode) && !allow(`userns_mode:${String(svc.userns_mode).trim().toLowerCase()}`)) violate("userns_mode host");
+  if (isDangerousNamespace(svc.uts) && !allow(`uts:${String(svc.uts).trim().toLowerCase()}`)) violate("uts host");
   // `cgroup: host` (--cgroupns=host) is the sixth namespace join — exposes the host cgroup hierarchy
   // and is the precondition for the cgroup-v1 release_agent escape. Distinct from `cgroup_parent`.
-  if (isDangerousNamespace(svc.cgroup)) throw disallowed("cgroup host");
-  if (svc.cgroup_parent != null) throw disallowed("cgroup_parent");
-  if (toArray(svc.devices).length > 0) throw disallowed("devices (host device passthrough)");
+  if (isDangerousNamespace(svc.cgroup) && !allow(`cgroup:${String(svc.cgroup).trim().toLowerCase()}`)) violate("cgroup host");
+  if (svc.cgroup_parent != null && !allow(`cgroup_parent:${String(svc.cgroup_parent)}`)) violate("cgroup_parent");
+  for (const d of toArray(svc.devices)) if (!allow(`device:${typeof d === "string" ? d : JSON.stringify(d)}`)) violate("devices (host device passthrough)");
   // device_cgroup_rules rewrites the container's device-cgroup allowlist; with Docker's default
   // CAP_MKNOD a rule like "a *:* rwm" / "b 8:0 rwm" lets the container mknod + read the host's raw disk.
-  if (toArray(svc.device_cgroup_rules).length > 0) throw disallowed("device_cgroup_rules (host device access)");
-  for (const key of gitCloneRoot ? FORBIDDEN_SERVICE_KEYS_GIT : FORBIDDEN_SERVICE_KEYS) {
-    if (svc[key] != null) throw disallowed(key);
-  }
+  for (const r of toArray(svc.device_cgroup_rules)) if (!allow(`device_cgroup_rule:${String(r)}`)) violate("device_cgroup_rules (host device access)");
+  checkServiceKeys(svc, gitCloneRoot);
   if (gitCloneRoot) checkBuild(svc.build, gitCloneRoot);
+  // A service that BUILDS must not name its image: `up --build` tags the result with that name in the daemon-wide image store.
+  if (gitCloneRoot && svc.build != null && typeof svc.image === "string" && svc.image !== "" && !allow(`image_tag:${svc.image}`)) {
+    violate("image name on a service that builds (an image tag chosen by a tenant can overwrite another app's image); remove image: and let the hub name the build");
+  }
   for (const c of toArray(svc.cap_add)) {
-    if (!SAFE_CAPS.has(String(c).toUpperCase().replace(/^CAP_/, ""))) {
-      throw disallowed(`cap_add of a non-allowlisted capability ${String(c)}`);
+    const cap = String(c).toUpperCase().replace(/^CAP_/, "");
+    if (!SAFE_CAPS.has(cap) && !allow(`cap_add:${cap}`)) {
+      violate("cap_add of a non-allowlisted capability");
     }
   }
   for (const o of toArray(svc.security_opt)) {
-    // seccomp/apparmor/systempaths unconfined or SELinux label:disable → unmask host/kernel surfaces
-    // (`:` or `=` separator).
-    if (/(seccomp|apparmor|systempaths)\s*[:=]\s*unconfined|label\s*[:=]\s*disable/i.test(String(o))) {
-      throw disallowed("security_opt disabling confinement");
+    // An ALLOWLIST: seccomp / apparmor profiles are read from a file on the agent (seccomp=<path>) or select an arbitrary
+    // host profile, `unconfined` / `label:disable` unmask the kernel. Only these are accepted.
+    const v = String(o).trim();
+    if (!SAFE_SECURITY_OPT.some((re) => re.test(v)) && !allow(`security_opt:${v}`)) violate("security_opt (only no-new-privileges, SELinux label user/role/type/level and the default AppArmor profile are accepted)");
+  }
+  for (const v of toArray(svc.volumes)) checkVolume(v, gitCloneRoot, opts, allow);
+}
+
+/** The KEY-LEVEL gate on its own (top-level allowlist + service-key allowlist + hook / develop checks), WITHOUT the
+ *  value checks of assertSafeCompose (privileged, docker.sock binds, devices...). Applied at deploy time to every
+ *  stored compose, including a curated template's: a template legitimately ships a docker.sock bind or `privileged`,
+ *  but no stored compose may use a key outside the reviewed list. A YAML this parser cannot read is rejected too (fail
+ *  closed: compose-go must never get to read something the gate could not). Throws BadRequestException. */
+export function assertAllowedComposeKeys(compose: string, opts: SafeComposeOpts = {}): void {
+  const gitCloneRoot = opts.gitCloneRoot ?? null;
+  let doc: unknown;
+  try {
+    doc = parse(compose, { merge: true });
+  } catch {
+    throw new BadRequestException("compose override is not valid YAML");
+  }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+    throw new BadRequestException("compose override must be a compose mapping");
+  }
+  checkTopLevelKeys(doc as Record<string, unknown>);
+  const services = (doc as { services?: unknown }).services;
+  if (services && typeof services === "object" && !Array.isArray(services)) {
+    for (const svc of Object.values(services)) {
+      if (svc && typeof svc === "object" && !Array.isArray(svc)) checkServiceKeys(svc as Record<string, unknown>, gitCloneRoot);
     }
   }
-  for (const v of toArray(svc.volumes)) checkVolume(v, gitCloneRoot);
+}
+
+/**
+ * The EXCEPTIONS a catalog template legitimately needs, derived from the catalog's own compose (never from anything a client
+ * sent): the policy is run over it in collect mode and every excusable violation (docker.sock bind, `privileged`, a NET_ADMIN
+ * cap, a host namespace, a host bind outside the app's data folder, a device, a security_opt) is recorded as
+ * `<service>|<directive>:<value>`. A hub-verified template app is excused exactly these and nothing else; a violation that is
+ * not excusable (a reserved label, an unknown key, an external network...) is not collected and still fails the template.
+ */
+export function collectTemplateExceptions(catalogCompose: string): string[] {
+  const collect: string[] = [];
+  try {
+    assertSafeCompose(catalogCompose, { collect, dataRoot: "/etc/tugra/compose/template", allowHostBinds: false });
+  } catch {
+    /* a non-excusable violation in the template itself: whatever was collected before it is all that can be excused */
+  }
+  return [...new Set(collect)].sort();
 }
 
 /** Options for assertSafeCompose. */
 export interface SafeComposeOpts {
+  /** TEMPLATE EXCEPTIONS (see collectTemplateExceptions): `<service>|<directive>:<value>` entries a hub-verified catalog
+   *  template legitimately carries (its docker.sock bind, its `privileged`, a NET_ADMIN cap...). A violation is excused only
+   *  when its exact service + directive + value is listed; everything else is refused as for any tenant compose. */
+  exceptions?: ReadonlySet<string>;
+  /** COLLECT mode (used on a catalog template to derive its exceptions): excusable violations are recorded here instead of thrown. */
+  collect?: string[];
+  /** Compose project name (`tugra_<appId>`). In git mode the rendered config names every network and volume
+   *  `<project>_<key>`; any other name is a reach into somebody else's resource. */
+  project?: string | null;
+  /** The app's own data folder (the Tugra-managed compose dir). When set (deploy time), a host bind outside it is refused
+   *  unless `allowHostBinds` (the instance owner's per-app override) is set. */
+  dataRoot?: string | null;
+  /** Instance-owner override (`allowPrivilegedDockerOptions`): host binds outside the data folder are accepted. */
+  allowHostBinds?: boolean;
+  /** Hub-managed networks this app was granted (its `networks` setting): the only external networks a compose may name. */
+  hubNetworks?: readonly string[];
   /** COMPOSE-from-git: the absolute clone directory the rendered config was produced in. When set, the
    *  input is treated as a rendered git stack — `build:` is allowed (its context must stay inside the clone)
    *  and bind SOURCES are confined to the clone instead of the host sensitive-path rules; when unset (a
@@ -286,54 +593,136 @@ export function assertSafeCompose(compose: string, opts: SafeComposeOpts = {}): 
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
     throw new BadRequestException("compose override must be a compose mapping");
   }
+  // Top-level key gate FIRST: a compose that carries `include` / `models` / an unknown key is not validated further.
+  checkTopLevelKeys(doc as Record<string, unknown>);
   const services = (doc as { services?: unknown }).services;
+  BINDS = opts.dataRoot && !gitCloneRoot ? [] : null;
   if (services && typeof services === "object" && !Array.isArray(services)) {
-    for (const svc of Object.values(services)) {
-      if (svc && typeof svc === "object" && !Array.isArray(svc)) checkService(svc as Record<string, unknown>, gitCloneRoot);
+    for (const [svcName, svc] of Object.entries(services)) {
+      if (svc && typeof svc === "object" && !Array.isArray(svc)) checkService(svcName, svc as Record<string, unknown>, gitCloneRoot, opts);
     }
   }
-  // Top-level networks: attaching to a Tugra-managed network (`tugra-proxy`, `tugra-net`, `tugra-apps`, the
-  // panel network…) completes the router-hijack the label rule closes (a service on the shared proxy network
-  // is reachable by, and can answer for, every tenant's routes). The effective name is `name ?? key`. External
-  // networks are always checked; a non-external one only when it pins an explicit `name` (a rendered git stack
-  // gives every network its own project-prefixed `name`, which is never a reach into a Tugra network).
-  const topNetworks = (doc as { networks?: unknown }).networks;
-  if (topNetworks && typeof topNetworks === "object" && !Array.isArray(topNetworks)) {
-    for (const [key, raw] of Object.entries(topNetworks as Record<string, unknown>)) {
-      const entry = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  if (BINDS) assertNoNestedBinds();
+  BINDS = null;
+  checkTopLevelResources(doc as Record<string, unknown>, gitCloneRoot, opts);
+}
+
+/**
+ * Top-level `networks` and `volumes` are OWNED BY THE APP. Compose names them `<project>_<key>`, which keeps them inside
+ * the app's own namespace; a tenant file that says `external: true`, pins an explicit `name:`, or picks a `driver` /
+ * `driver_opts` steps out of it - onto the agent's own state volume, another app's data, a Tugra network, a host bind
+ * disguised as a volume. So none of those are accepted. The one exception is a network the hub itself granted the app
+ * (`hubNetworks`: the `svc-*` link networks of its `networks` setting) referenced as `external: true` under its own name;
+ * the proxy network is attached by the hub's override, never by the tenant file. In git mode the RENDERED config carries
+ * an explicit `name: <project>_<key>` on everything: exactly that name is the expected value.
+ */
+function checkTopLevelResources(doc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts): void {
+  const grants = new Set(opts.hubNetworks ?? []);
+  const expected = (key: string): string | null => (gitCloneRoot && opts.project ? `${opts.project}_${key}` : null);
+  const nameOk = (name: string, key: string): boolean => {
+    const exp = expected(key);
+    // A rendered git stack's own `<project>_<key>`; without a project to compare against (a bare unit call) any name that
+    // is not a reserved / host one is the renderer's.
+    return exp !== null ? name === exp : false;
+  };
+  const resources = (kind: "networks" | "volumes"): [string, Record<string, unknown>][] => {
+    const top = doc[kind];
+    if (!top || typeof top !== "object" || Array.isArray(top)) return [];
+    return Object.entries(top as Record<string, unknown>).map(([k, raw]) => [k, raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}]);
+  };
+  const allowedKeys = {
+    networks: new Set(["name", "external", "driver", "driver_opts", "ipam", "internal", "enable_ipv6", "attachable", "labels"]),
+    volumes: new Set(["name", "external", "driver", "driver_opts", "labels"]),
+  };
+  for (const kind of ["networks", "volumes"] as const) {
+    for (const [key, entry] of resources(kind)) {
+      for (const k of Object.keys(entry)) {
+        if (!allowedKeys[kind].has(k) && !isExtensionKey(k)) violate(`${kind}.${showKey(key)}: unknown key "${showKey(k)}"`);
+      }
+      for (const lk of composeLabelKeys(entry.labels)) {
+        const ns = reservedLabelNamespace(lk);
+        if (ns) violate(`${kind === "networks" ? "network" : "volume"} label "${lk.trim()}" is in the reserved ${ns}* namespace`);
+      }
       const ext = entry.external;
       const extObj = ext && typeof ext === "object" && !Array.isArray(ext) ? (ext as Record<string, unknown>) : null;
       const external = extObj !== null || (ext != null && isTrue(ext));
-      const explicitName = typeof entry.name === "string" ? entry.name : typeof extObj?.name === "string" ? (extObj.name as string) : null;
-      if (!external && (explicitName === null || gitCloneRoot)) continue;
-      const effective = (explicitName ?? key).trim();
-      // `name: "${N:-tugra-proxy}"` renders to the reserved name only at `up` time (pasted compose only).
-      if (!gitCloneRoot && hasInterpolation(effective)) throw disallowed(`network name "${effective}" uses variable interpolation (it must be literal)`);
-      if (RESERVED_CONTAINER_NAME.test(effective)) throw disallowed(`attaching to a Tugra-managed network (${effective})`);
+      const explicitName = typeof entry.name === "string" ? entry.name.trim() : typeof extObj?.name === "string" ? String(extObj.name).trim() : null;
+      const driver = entry.driver;
+      const opts2 = entry.driver_opts;
+      const what = `${kind === "networks" ? "network" : "volume"} "${showKey(key)}"`;
+      if (explicitName !== null && explicitName.toLowerCase() === "host") violate("attaching to the host network");
+      if (kind === "networks" && external) {
+        // Only a hub grant, under its own name, is a legitimate external network.
+        const effective = explicitName ?? key;
+        if (hasInterpolation(effective)) violate(`network name "${effective}" uses variable interpolation (it must be literal)`);
+        if (effective.toLowerCase() === "host") violate("attaching to the host network");
+        if (RESERVED_CONTAINER_NAME.test(effective)) violate(`attaching to a Tugra-managed network (${effective})`);
+        if (!grants.has(effective) || (explicitName !== null && explicitName !== key && !grants.has(explicitName))) {
+          violate(`external ${what} (${effective}): only networks granted to this app in its networks setting can be joined`);
+        }
+        if (driver != null || (opts2 != null && Object.keys(opts2 as object).length > 0)) violate(`driver settings on the granted ${what}`);
+        continue;
+      }
+      if (external) violate(`external ${what} (a volume must belong to this app; named volumes get the app's own project prefix)`);
+      if (explicitName !== null && !gitCloneRoot && hasInterpolation(explicitName)) {
+        violate(`${kind === "networks" ? "network" : "volume"} name "${explicitName}" uses variable interpolation (it must be literal)`);
+      }
+      if (explicitName !== null && RESERVED_CONTAINER_NAME.test(explicitName) && !nameOk(explicitName, key)) {
+        violate(`attaching to a Tugra-managed ${kind === "networks" ? "network" : "volume"} (${explicitName})`);
+      }
+      if (explicitName !== null && !nameOk(explicitName, key)) {
+        violate(`explicit name "${showKey(explicitName)}" on ${what} (resource names are allocated per app; remove name:)`);
+      }
+      if (typeof driver === "string" && driver !== (kind === "volumes" ? "local" : "bridge")) violate(`driver "${showKey(driver)}" on ${what}`);
+      if (driver != null && typeof driver !== "string") violate(`driver on ${what}`);
+      if (opts2 != null && (typeof opts2 !== "object" || Object.keys(opts2 as object).length > 0)) {
+        violate(`driver_opts on ${what} (a volume driver option can bind any host path)`);
+      }
     }
   }
-  // Top-level secrets/configs with `file:` bind a host file into the container (compose-go implements
-  // file-based secrets as a read-only host bind). Overrides never legitimately need them → reject.
-  const d = doc as Record<string, unknown>;
-  if (d.secrets != null) throw disallowed("top-level secrets (host file bind)");
-  if (d.configs != null) throw disallowed("top-level configs (host file bind)");
-  // A top-level named volume can bind a host path via driver_opts (type: none, o: bind, device: /etc).
-  // Git mode: the clone root itself lives under /etc/tugra, so the host sensitive-path rules can't apply —
-  // the device must simply resolve inside the clone (anything else is a host reach).
-  const volumes = (doc as { volumes?: unknown }).volumes;
-  if (volumes && typeof volumes === "object" && !Array.isArray(volumes)) {
-    for (const vol of Object.values(volumes)) {
-      const device = (vol as { driver_opts?: { device?: unknown } } | null)?.driver_opts?.device;
-      if (typeof device !== "string") continue;
-      if (gitCloneRoot) {
-        if (!isUnderRoot(device, gitCloneRoot)) throw disallowed(`bind of a path outside the build directory (${device})`);
-      } else if (isSensitivePath(device)) {
-        throw disallowed(`bind of sensitive host path ${device}`);
-      }
+}
+
+/** Binds of ONE compose that are the same path, or sit inside each other. A container that can write its bind can replace a
+ *  directory below it with a symlink, and a sibling bind whose source was that directory would then be resolved by the
+ *  daemon to wherever the symlink points - on its next start, long after the deploy-time check. */
+let BINDS: string[] | null = null;
+function assertNoNestedBinds(): void {
+  const all = [...new Set(BINDS ?? [])].sort();
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      if (all[j].startsWith(`${all[i]}/`)) violate("nested bind: one host bind sits inside another (a container could swap the inner directory for a symlink); bind the outer folder once");
     }
   }
 }
 
 function disallowed(what: string): BadRequestException {
   return new BadRequestException(`compose override contains a disallowed directive: ${what}`);
+}
+
+// REPORT MODE. A deploy refuses at the first violation (the historical behaviour, and what every caller of
+// assertSafeCompose gets). The impact analysis and the per-app enforcement decision need ALL of them, classified: they run
+// the very same checks with a collector set, so there is one engine and one set of rules, not a second copy that can drift.
+let COLLECTOR: Violation[] | null = null;
+function violate(what: string): void {
+  if (COLLECTOR) {
+    COLLECTOR.push(classifyViolation(what));
+    return;
+  }
+  throw disallowed(what);
+}
+
+/** Every violation of the compose policy, classified (never throws on a violation; a YAML that cannot be read is one). */
+export function evaluateComposePolicy(compose: string, opts: SafeComposeOpts = {}): Violation[] {
+  const out: Violation[] = [];
+  const prev = COLLECTOR;
+  COLLECTOR = out;
+  try {
+    assertSafeCompose(compose, { ...opts, collect: undefined });
+  } catch (e) {
+    if (e instanceof BadRequestException) out.push({ rule: "invalid-yaml", severity: "warning", field: "compose", message: e.message, fix: "Fix the YAML so it parses as a compose mapping." });
+    else throw e;
+  } finally {
+    COLLECTOR = prev;
+  }
+  return out;
 }

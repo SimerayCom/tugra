@@ -5,6 +5,8 @@
  */
 
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce } from "./build-cap";
+import { networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
+import type { ComposePolicyStance } from "./compose-policy-rules";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
@@ -225,6 +227,8 @@ export interface AppSpec {
   /** Extra user Docker networks the container joins (attached after create via `docker network connect`).
    *  DTO-validated DNS labels, shell-quoted here too. Masked off for COMPOSE/swarm in toSpec. */
   networks?: string[];
+  /** Hub grants for the user networks above (see applications/network-grants.ts): name -> grant. A network without one is not attached. */
+  networkGrants?: Record<string, NetworkGrantRef>;
   /** Stable DNS label the container answers to on every network it joins (+ a `tugra.alias` label). */
   containerAlias?: string | null;
   /** `--restart on-failure:N` retry cap; honoured only with restartPolicy "on-failure". Bounded 1..1000. */
@@ -311,6 +315,16 @@ export interface AppSpec {
    *  (created by the deploy, labelled tugra.managed) under the given DNS aliases, so sibling apps that join the same
    *  network reach a stateful service privately by a stable name. Validated at the DTO boundary (DNS labels). */
   composeNetworks?: ComposeNetworkRow[] | null;
+  /** For a COMPOSE app whose stored compose is HUB-VERIFIED catalog output (see isTrustedTemplateCompose): the exact
+   *  directives (`<service>|<directive>:<value>`) its catalog template carries - docker.sock on one service, a NET_ADMIN cap...
+   *  Everything else in the compose is judged as for any tenant. Absent / empty = a tenant compose, no exceptions at all. */
+  composeExceptions?: string[];
+  /** The enforcement stance of this app (see compose-policy-rules.ts): new app = strict; an existing app = its admin exceptions
+   *  and the warning grace date. Absent = strict (the safe default). */
+  composePolicy?: ComposePolicyStance;
+  /** For a COMPOSE app: the instance owner's per-app override (`allowPrivilegedDockerOptions`): host binds outside the
+   *  app's own data folder are accepted. */
+  allowHostBinds?: boolean;
 }
 
 /** One hub-owned network attachment of a compose service (see {@link AppSpec.composeNetworks}). */
@@ -318,6 +332,8 @@ export interface ComposeNetworkRow {
   network: string;
   service: string;
   aliases: string[];
+  /** The hub grant of `network` for this app's project (attached by the deploy path, never stored on the row). */
+  grant?: NetworkGrantRef;
 }
 
 /** A structured Swarm placement rule. Never a raw docker expression from the client — the hub
@@ -1635,14 +1651,18 @@ function dbNetPreludeFor(app: AppSpec): string[] {
   // A user-named network is created with an ownership label: it's the only thing that lets app deletion tell a
   // network Tugra created (safe to prune, once unused) from one the operator made by hand. tugra-net / tugra-apps
   // stay unlabelled and are never pruned.
-  const make = (n: string) =>
+  // A user-named network is attached only through the hub's grant for it, and the Docker network must carry that grant's
+  // label (see network-grant-script.ts); without a grant the deploy stops rather than join a network by its name alone.
+  const make = (n: string): string[] =>
     n === DB_NET || n === APPS_NETWORK
-      ? `docker network create ${n} 2>/dev/null || true`
-      : `docker network create --label ${NETWORK_OWNER_LABEL} ${shq(n)} 2>/dev/null || true`;
+      ? [`docker network create ${n} 2>/dev/null || true`]
+      : app.networkGrants?.[n]
+        ? networkGrantSteps(n, app.networkGrants[n])
+        : [`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`];
   return [
-    ...(app.dbNetwork ? [make(DB_NET)] : []), // first line byte-identical to the db-only form
-    ...(plan.primary === APPS_NETWORK ? [make(APPS_NETWORK)] : []),
-    ...plan.connect.filter((n) => n !== DB_NET).map(make),
+    ...(app.dbNetwork ? make(DB_NET) : []), // first line byte-identical to the db-only form
+    ...(plan.primary === APPS_NETWORK ? make(APPS_NETWORK) : []),
+    ...plan.connect.filter((n) => n !== DB_NET).flatMap(make),
   ];
 }
 
