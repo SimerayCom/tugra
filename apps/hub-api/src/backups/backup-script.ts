@@ -1020,15 +1020,17 @@ export function buildBackupSizeScript(nsId: string, filename: string, dest: Dest
 }
 
 /**
- * (agent) Stop what a move's carry restore started INSIDE the database container: MySQL / MariaDB: every other root session that is running a
- * statement is killed server-side (the import runs as root); MongoDB: the staged mongorestore is killed by its process name (the switch that
- * follows it is journaled and finishes or rolls back on its own). Best effort, bounded (the script's own `__t30` where `timeout` exists), never
+ * (agent) Stop what a move's carry restore started INSIDE the database container: MySQL / MariaDB: every other root session over TCP loopback
+ * (the import's) is killed server-side, busy or idle; MongoDB: the staged mongorestore is killed by its process name (the switch that follows
+ * it is journaled and is waited for, never killed: the hub's quiet check sees it inside the container). Best effort, bounded (the script's own `__t30` where `timeout` exists), never
  * fails the caller.
  */
 export function carryCancelCommand(db: DbSpec): string {
   const ctr = dbContainerName(db);
   if (db.engine === "MYSQL" || db.engine === "MARIADB") {
-    const body = `${MYSQL_ROOT_CLIENT}for i in $(q -N -B -e "SELECT id FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root' AND command = 'Query'" 2>/dev/null); do q -e "KILL $i" >/dev/null 2>&1; done; true`;
+    // the import's session, busy or idle between two statements: root over TCP loopback (what the carry's own client uses; an operator's shell
+    // in the container uses the socket and is left alone)
+    const body = `${MYSQL_ROOT_CLIENT}for i in $(q -N -B -e "SELECT id FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root' AND host LIKE '127.0.0.1:%'" 2>/dev/null); do q -e "KILL $i" >/dev/null 2>&1; done; true`;
     return `\${__t30:-} docker exec ${ctr} sh -c ${shq(body)} >/dev/null 2>&1 || true`;
   }
   if (db.engine === "MONGO") {

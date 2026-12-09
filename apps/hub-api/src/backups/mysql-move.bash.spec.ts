@@ -273,7 +273,7 @@ describe("a carry restore stopped by its watcher stops what it started inside th
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("TUGRA_STALLED: the run did not finish within its deadline of 3s");
     expect((Date.now() - t0) / 1000).toBeLessThan(25);
-    expect(lab.read("queries.log")).toContain("FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root' AND command = 'Query'");
+    expect(lab.read("queries.log")).toContain("FROM information_schema.processlist WHERE id <> CONNECTION_ID() AND user = 'root' AND host LIKE '127.0.0.1:%'");
   });
 
   it("a MongoDB carry restore's cancel stops the staged mongorestore inside the container; other engines have nothing to stop", () => {

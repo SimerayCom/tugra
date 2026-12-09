@@ -809,13 +809,15 @@ describe("ProjectMoveRunnerService: an automatic rollback never overwrites a sou
     }
   });
 
-  it("a MongoDB copy is never discarded on a match (its comparison does not cover users and roles): both stay", async () => {
-    const { svc, w } = fwd();
-    Object.assign(w.dbs.get("d1")!, { engine: "MONGO" });
-    Object.assign(w.dbs.get("d1copy")!, { engine: "MONGO" });
-    await svc.run("pm1");
-    expect(detail(w)).toContain("both databases were kept");
-    expect(w.calls).not.toContain("db.remove:d1copy");
+  it("a MongoDB or Redis / KeyDB copy is never discarded on a match (their comparisons do not cover users and roles / logical databases past 0): both stay", async () => {
+    for (const engine of ["MONGO", "REDIS", "KEYDB"]) {
+      const { svc, w } = fwd();
+      Object.assign(w.dbs.get("d1")!, { engine });
+      Object.assign(w.dbs.get("d1copy")!, { engine });
+      await svc.run("pm1");
+      expect(detail(w)).toContain("both databases were kept");
+      expect(w.calls).not.toContain("db.remove:d1copy");
+    }
   });
 
   it("a copy whose fence cannot be raised is no proof either", async () => {

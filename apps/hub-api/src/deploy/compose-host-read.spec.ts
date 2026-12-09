@@ -83,6 +83,10 @@ describe("an image in a Tugra-owned namespace is another app's private image: a 
     "library/tugra_other:v1",
     "docker.io/library/tugra_other@sha256:" + "a".repeat(64),
     "docker.io/localhost/tugra-exact/app-other:aaaaaaaaaaaa",
+    // a bare local image ID names whatever the shared daemon cached, whoever's it is (Codex r4)
+    "sha256:" + "b".repeat(64),
+    "b".repeat(64),
+    "0123456789ab",
   ];
   it.each(FOREIGN)("%s is refused", (ref) => {
     const v = evaluateComposePolicy(img(ref), DEPLOY);

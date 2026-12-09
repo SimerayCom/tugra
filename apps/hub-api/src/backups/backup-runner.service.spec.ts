@@ -655,7 +655,8 @@ describe("BackupRunnerService.runBackup — a caller's deadline (a project move'
   it("dispatchBudget: what the script is handed at dispatch ends BEFORE the caller's deadline (its clock starts later, on the host)", () => {
     expect(dispatchBudget(undefined)).toBeUndefined();
     expect(dispatchBudget(100_000, 0)).toBe(100 - DEADLINE_MARGIN_SEC);
-    expect(dispatchBudget(2_000, 0)).toBe(1); // never zero: a script handed 0 would not stop at all
+    expect(dispatchBudget(6_000, 0)).toBe(1);
+    expect(() => dispatchBudget(5_500, 0)).toThrow(DeadlinePassedError); // less than a second would be left: not sent at all
   });
 
   it("secondsLeft and commandTimeoutMs", () => {

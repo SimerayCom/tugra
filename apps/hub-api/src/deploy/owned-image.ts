@@ -19,6 +19,8 @@ export function normalizeImageRef(ref: string): string {
   return r.replace(/^library\//, "");
 }
 
+const LOCAL_IMAGE_ID = /^(?:sha256:[0-9a-f]{12,64}|[0-9a-f]{12,64})$/;
+
 /**
  * True when `ref` is in a Tugra-owned LOCAL namespace and `ownAppId` is not the record that owns it. What the hub names locally (and nothing
  * else is reserved): `localhost/tugra-exact/<app|database|service>-<id>:<tag>` (the exact image a takeover or a move kept) and
@@ -27,6 +29,8 @@ export function normalizeImageRef(ref: string): string {
  */
 export function foreignOwnedImage(ref: string, ownAppId: string | null): boolean {
   const r = normalizeImageRef(ref);
+  // a bare local image ID (`sha256:<hex>` or a hex prefix of 12+) names whatever the shared daemon has cached, whoever's it is: never from a tenant
+  if (LOCAL_IMAGE_ID.test(r)) return true;
   if (r.startsWith("localhost/tugra-exact/")) {
     const m = EXACT.exec(r);
     return !(m && ownAppId && m[1] === ownAppId.toLowerCase());

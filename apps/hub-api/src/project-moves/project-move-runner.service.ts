@@ -191,7 +191,9 @@ export class ProjectMoveRunnerService {
   /** Wait (bounded) until nothing on the host is still running a command against this database's container. */
   private async hostRestoreQuiet(row: ProjectMove, serverId: string, dbId: string): Promise<void> {
     const until = Math.min(Date.now() + this.agentWaitMs, this.activeDeadline(parsePlan((await this.load(row.id))?.plan)) ?? Infinity);
-    const script = `if ps -eo args 2>/dev/null | grep -F 'docker exec' | grep -F -- '${dbContainerName({ id: dbId })}' | grep -v grep >/dev/null; then echo TUGRA_VX_RUNNING; exit 1; else echo TUGRA_VX_QUIESCED; fi`;
+    // the host's own `docker exec` clients, and what they started INSIDE the container (a killed host client leaves its import or a Mongo switch running there)
+    const ctr = dbContainerName({ id: dbId });
+    const script = `if ps -eo args 2>/dev/null | grep -F 'docker exec' | grep -F -- '${ctr}' | grep -v grep >/dev/null; then echo TUGRA_VX_RUNNING; exit 1; elif docker top '${ctr}' -eo comm 2>/dev/null | grep -qxE 'mysql|mariadb|mongorestore|mongosh|mongo|pg_restore|psql'; then echo TUGRA_VX_RUNNING; exit 1; else echo TUGRA_VX_QUIESCED; fi`;
     for (;;) {
       let quiet = false;
       try {
@@ -1039,6 +1041,8 @@ export class ProjectMoveRunnerService {
         if (e instanceof DeadlinePassedError) await fail("timeout", "backup: the writers have been stopped for longer than the move may take, so it is given up");
         tail = e instanceof Error ? e.message : "";
       }
+      // a run that ended (whatever it said) after the deadline is the deadline's: never retried, never read as a storage failure
+      if (Date.now() >= until) await fail("timeout", "backup: the writers have been stopped for longer than the move may take, so it is given up");
       stalled = transferFailure(tail);
       const kind = classifyStorageFailure(tail);
       if (kind === "agent") throw new StepError("agent_offline");
@@ -1241,7 +1245,7 @@ export class ProjectMoveRunnerService {
    * cannot run, a fence that cannot be raised): false, and the copy goes back (PostgreSQL) or both are kept (see reverseSyncOther).
    */
   private async copyHoldsNothingNew(row: ProjectMove, plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string], running: (id: string) => Promise<void>): Promise<boolean> {
-    // (MySQL / MariaDB, Redis / KeyDB only: see below)
+    // (MySQL / MariaDB only: see below)
     const post = (st.post ??= {});
     if (post.reversed || !st.targetWritable || !st.targetDbId) return false;
     const save = () => this.savePlan(row, plan);
@@ -1249,7 +1253,8 @@ export class ProjectMoveRunnerService {
     if (!src) return false;
     // PostgreSQL: its comparison does not see large objects, so a match proves nothing about them; its copy goes back under the fence instead
     // (DbMoveService.reverseSync carries everything). MongoDB: the comparison does not cover users and roles. Neither is ever discarded on a match.
-    if (src.engine === "POSTGRES" || src.engine === "MONGO") return false;
+    // Redis / KeyDB: the fingerprint reads logical database 0 only, so a key the copy alone holds in another one would pass unseen.
+    if (src.engine === "POSTGRES" || src.engine === "MONGO" || src.engine === "REDIS" || src.engine === "KEYDB") return false;
     const f = this.otherFence;
     const c = this.otherConsistency;
     if (!f || !c) return false;

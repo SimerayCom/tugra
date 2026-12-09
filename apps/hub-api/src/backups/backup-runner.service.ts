@@ -312,7 +312,7 @@ export class BackupRunnerService {
       if (destError) throw new Error(destError);
       const r = await this.agentWs.sendCommand(
         db.serverId,
-        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, dispatchBudget(limit.deadlineAt) !== undefined ? { deadlineSec: dispatchBudget(limit.deadlineAt) } : {}),
+        buildBackupScript(this.toSpec(db), filename, dest, sizeNonce, ((b) => (b !== undefined ? { deadlineSec: b } : {}))(dispatchBudget(limit.deadlineAt))),
         "backup",
         commandTimeoutMs(BACKUP_TIMEOUT_MS, deadlineSec),
         undefined,
@@ -465,10 +465,15 @@ const DEADLINE_GRACE_SEC = 60;
 /** The script's own clock starts on the host, after the dispatch: it is handed this much less, so it ends BEFORE the caller's deadline, not after. */
 export const DEADLINE_MARGIN_SEC = 5;
 
-/** The budget a script is handed at the moment it is dispatched: the time left now, less the margin, at least one second; undefined without a deadline. */
+/**
+ * The budget a script is handed at the moment it is dispatched: the time left now, less the margin; undefined without a deadline. When less than a
+ * second would be left the run is not sent at all ({@link DeadlinePassedError}): a script that could only stop again at once is not started.
+ */
 export function dispatchBudget(deadlineAt: number | undefined, now = Date.now()): number | undefined {
   if (deadlineAt === undefined || !Number.isFinite(deadlineAt)) return undefined;
-  return Math.max(1, Math.floor((deadlineAt - now) / 1000) - DEADLINE_MARGIN_SEC);
+  const left = Math.floor((deadlineAt - now) / 1000) - DEADLINE_MARGIN_SEC;
+  if (left < 1) throw new DeadlinePassedError();
+  return left;
 }
 
 /**

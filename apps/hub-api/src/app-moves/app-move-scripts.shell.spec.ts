@@ -527,12 +527,12 @@ describe("move scripts executed in a simulated two-host lab", () => {
       }
     });
 
-    it("a cleanup that held the move lock removes its lock file on the way out (nothing accumulates per move)", () => {
+    it("the move lock file is never unlinked (an unlinked lock file would let two holders on two inodes both run)", () => {
       const { l, apply } = held();
       expect(apply().code).toBe(0);
       const c = l.dst.run(buildMoveCleanupScript(MOVE_ID, { honorApplyLock: true, removeRollbackFor: [`${MOVE_ID}_0`] }));
       expect(c.out).toContain("TUGRA_VX_CLEANUP_DONE");
-      expect(existsSync(join(l.dst.staging, `.lock.${MOVE_ID}`))).toBe(false);
+      expect(existsSync(join(l.dst.staging, `.lock.${MOVE_ID}`))).toBe(true);
     });
 
     it("an apply reaps only its OWN helpers: a live helper of another volume's apply of the same move is left alone", () => {
