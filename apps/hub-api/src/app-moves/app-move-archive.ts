@@ -65,7 +65,9 @@ export function hasKeptSnapshots(move: Pick<AppMove, "volumes">): boolean {
 export async function purgeMoveSource(deps: ArchiveDeps, move: AppMove, opts: { stampWhenLive: boolean }): Promise<PurgeOutcome> {
   const stamp = (): Promise<unknown> => deps.prisma.appMove.update({ where: { id: move.id }, data: { sourcePurgedAt: new Date() } });
   const names = archiveVolumeNames(move);
-  if (names.length === 0) {
+  // a container the move kept on the source (the new server did not answer for the app) goes with the archive
+  const keptContainer = (move.plan as { sourceContainerKept?: unknown } | null)?.sourceContainerKept === true;
+  if (names.length === 0 && !keptContainer) {
     await stamp();
     return "nothing";
   }
@@ -88,10 +90,10 @@ export async function purgeMoveSource(deps: ArchiveDeps, move: AppMove, opts: { 
   }
   if (!deps.agentWs.isOnline(move.sourceServerId)) return "offline";
   try {
-    const r = await deps.agentWs.sendCommand(move.sourceServerId, buildMoveArchivePurgeScript(names), "backup", 5 * 60_000);
+    const r = await deps.agentWs.sendCommand(move.sourceServerId, buildMoveArchivePurgeScript(names, keptContainer ? { keptContainerOf: move.appId } : {}), "backup", 5 * 60_000);
     if (r.exitCode !== 0) return "failed";
     const parsed = parseMoveVolResults(r.output, names);
-    if (!parsed.complete || parsed.leftover.length) return "partial";
+    if (!parsed.complete || parsed.leftover.length || (keptContainer && !/^TUGRA_VX_CONTAINER removed$/m.test(r.output ?? ""))) return "partial";
     await stamp();
     return "purged";
   } catch {

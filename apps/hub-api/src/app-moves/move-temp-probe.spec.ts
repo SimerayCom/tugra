@@ -89,4 +89,10 @@ describe("what the owner is told about a failed probe is true (evening review)",
     const reasons = (web("projectMove.json").dns as { reason: Record<string, string> }).reason;
     expect(reasons["target_not_serving"]).toMatch(/did not answer/i);
   });
+  it("the kept source container is announced, with its reason, and says how it goes", () => {
+    const t = web("apps.json")["moveWarn_source_container_kept"] as string;
+    expect(t).toMatch(/did not answer/i);
+    expect(t).toMatch(/kept/i);
+    expect(t).toMatch(/remove/i);
+  });
 });

@@ -161,6 +161,8 @@ export const APP_MOVE_WARNING_CODES = [
   "cert_pending",
   "cert_failed",
   "temp_check_differs",
+  // The new server did not answer for the app through its own address: the old container was kept on the old server (and its names left there).
+  "source_container_kept",
   // The new server did not answer for the app's name by its address, before DNS was touched.
   "temp_probe_failed",
   // A compose app's running image could not be given its ref on the target: the target already holds another image under it, which the move never replaces.

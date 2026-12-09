@@ -167,3 +167,38 @@ describe("AppMoveArchiveSweeper.sweep", () => {
     expect(await retryTargetCleanup(u as never, move({ phase: "FAILED" }) as never)).toBe("purged");
   });
 });
+
+describe("a source container kept because the new server did not answer (evening review)", () => {
+  const APP = "ckappabcdefghijklmnopqrstu";
+  const kept = (over: Record<string, unknown> = {}) => move({ appId: APP, volumes: [], plan: { sourceContainerKept: true }, ...over });
+  const gone = "TUGRA_VX_CONTAINER removed\nTUGRA_VX_CLEANUP_DONE\n";
+
+  it("an app with no volumes is still purged: the stopped container (and its uploaded certificate) go, only once the app lives elsewhere", async () => {
+    const t = make({ moves: [kept()], out: { exitCode: 0, output: gone } });
+    expect(await purgeMoveSource(t as never, kept() as never, { stampWhenLive: false })).toBe("purged");
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].server).toBe("s1");
+    expect(t.sent[0].script).toContain(`name=^/tugra_${APP}`);
+    expect(t.sent[0].script).toContain("docker rm -f");
+    expect(t.sent[0].script).toContain(`tls-${APP}.yml`);
+    expect(t.updates.some((u) => u.data.sourcePurgedAt)).toBe(true);
+  });
+
+  it("a container that could not be removed is a partial purge (retried), never stamped as purged", async () => {
+    const t = make({ moves: [kept()], out: { exitCode: 0, output: "TUGRA_VX_CONTAINER kept\nTUGRA_VX_CLEANUP_DONE\n" } });
+    expect(await purgeMoveSource(t as never, kept() as never, { stampWhenLive: false })).toBe("partial");
+    expect(t.updates.some((u) => u.data.sourcePurgedAt)).toBe(false);
+  });
+
+  it("a move that kept nothing and has no volumes still has nothing to purge, and the source is never asked", async () => {
+    const t = make({ moves: [kept({ plan: {} })] });
+    expect(await purgeMoveSource(t as never, kept({ plan: {} }) as never, { stampWhenLive: false })).toBe("nothing");
+    expect(t.sent).toHaveLength(0);
+  });
+
+  it("while the app lives on the source server (a move back), the kept container is live and is left alone", async () => {
+    const t = make({ moves: [kept()], appServer: "s1" });
+    expect(await purgeMoveSource(t as never, kept() as never, { stampWhenLive: false })).toBe("skipped_live");
+    expect(t.sent).toHaveLength(0);
+  });
+});

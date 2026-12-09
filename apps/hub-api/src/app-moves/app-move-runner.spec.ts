@@ -799,6 +799,41 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     expect(codes).toEqual(expect.arrayContaining(["temp_probe_failed", "dns_review_required"]));
   });
 
+  it("a failed probe also keeps the source container exactly as it is (and its uploaded certificate): said in a warning, recorded on the move, and left for the archive purge", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0); // nothing was removed from the old server
+    expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
+    expect((w.move.warnings as Array<{ code: string }>).map((x) => x.code)).toContain("source_container_kept");
+    // the archive clock runs for it even though no volume moved, and the move is not marked as having nothing left on the source
+    expect(w.move.archiveUntil).toBeInstanceOf(Date);
+    expect(w.move.sourcePurgedAt ?? null).toBeNull();
+  });
+
+  it("with the repoint left to the owner (repointDns off) a failed probe keeps the container as well: the names still point at the old server", async () => {
+    const w = new FakeWorld({ repointDns: false });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 000 28\n" })];
+    await go(w);
+    expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
+    expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
+  });
+
+  it("a probe that answered keeps today's behaviour: the old container is removed, nothing is marked kept", async () => {
+    const w = new FakeWorld({ repointDns: false });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    await go(w);
+    expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1").length).toBeGreaterThan(0);
+    expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBeUndefined();
+    expect((w.move.warnings as Array<{ code: string }>).map((x) => x.code)).not.toContain("source_container_kept");
+  });
+
   it("a probe that answered lets the DNS repoint go ahead as before (the hold is for a failed probe only)", async () => {
     const w = new FakeWorld({ repointDns: true });
     w.app.domain = "blog.example.com";
@@ -857,6 +892,25 @@ describe("AppMoveRunnerService — a writer a project move stopped: its domain w
     expect(w.provider.records[0].content).toBe("5.6.7.8");
     const dom = (w.move.domainsReport as { domains: Array<{ hostname: string; probe?: { ok: boolean } }> }).domains.find((x) => x.hostname === "blog.example.com")!;
     expect(dom.probe).toMatchObject({ ok: true });
+  });
+
+  it("the old container is not removed until the probe has been read: not by the deferred move's own finalize, and then removed only for a probe that answered", async () => {
+    const ok = setup();
+    const r1 = ok.build();
+    await r1.run(MOVE_ID);
+    expect(ok.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
+    await r1.finishDeferredDomains(MOVE_ID);
+    expect(ok.commands.filter((c) => c.kind === "remove" && c.server === "s1").length).toBeGreaterThan(0);
+    expect((ok.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBeUndefined();
+    const bad = setup();
+    const r2 = bad.build();
+    await r2.run(MOVE_ID);
+    bad.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    await r2.finishDeferredDomains(MOVE_ID);
+    expect(bad.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
+    expect((bad.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
+    expect(bad.move.archiveUntil).toBeInstanceOf(Date); // the move had finished already: the archive clock starts now for the kept container
+    expect(bad.move.sourcePurgedAt ?? null).toBeNull();
   });
 
   it("and when that probe fails, the names are held where they are", async () => {

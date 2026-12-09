@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { BACKUP_HELPER_IMAGE, SNAPSHOT_DATA_DIR, safeWipeExtract } from "../volume-backups/volume-backup-script";
 import { scrubRunOutput } from "../backups/backup-script";
+import { buildCustomCertRemoveScript } from "../deploy/deploy-script";
 
 /** Staging root on BOTH hosts (same /etc/tugra tree the volume backups use). */
 export const MOVE_STAGING_ROOT = "/etc/tugra/app-moves";
@@ -757,8 +758,18 @@ export function parseMoveVolResults(output: string, expected: string[], endMarke
  * (source, sweeper / purge-source) Remove the archived original volumes. Docker refuses an in-use volume — the last
  * safety net — and the sweeper's own guards run before this is ever sent. Same output markers as cleanup.
  */
-export function buildMoveArchivePurgeScript(dockerNames: string[]): string {
+export function buildMoveArchivePurgeScript(dockerNames: string[], opts: { keptContainerOf?: string } = {}): string {
   const lines = ["set +e"];
+  if (opts.keptContainerOf !== undefined) {
+    // a container a move kept on the source (the new server did not answer for the app): every container of the app, and its uploaded certificate
+    const id = opts.keptContainerOf;
+    if (!APP_ID_RE.test(id)) throw new Error(`invalid app id: ${JSON.stringify(id)}`);
+    lines.push(
+      `ids=$(docker ps -aq --filter 'name=^/tugra_${id}'); [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1`,
+      `if [ -z "$(docker ps -aq --filter 'name=^/tugra_${id}')" ]; then echo "TUGRA_VX_CONTAINER removed"; else echo "TUGRA_VX_CONTAINER kept"; fi`,
+      ...buildCustomCertRemoveScript(id).split("\n").slice(1), // its uploaded certificate files (the first line is `set -e`)
+    );
+  }
   for (const n of dockerNames) {
     const name = assertDockerName(n);
     const q = shq(name);
