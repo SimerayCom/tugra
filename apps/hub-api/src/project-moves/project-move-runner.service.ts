@@ -993,9 +993,11 @@ export class ProjectMoveRunnerService {
   private async backupToStorage(row: ProjectMove, it: ProjectMoveItemView, plan: StoredPlan, save: () => Promise<unknown>): Promise<{ id: string; status: string }> {
     let stalled: ReturnType<typeof transferFailure> = null;
     const fail = async (code: ProjectMoveFailureCode, detail: string): Promise<never> => {
-      plan.failureInfo = { app: it.name, detail: stalled ? `backup: ${transferFailureText(stalled)}` : detail, ...(stalled ? { reason: stalled } : {}) };
+      // a run the byte watcher stopped says so in words (the watcher cannot tell the dump from the upload, so it is the dump that failed, not a guess at the storage)
+      const asStall = !!stalled && (code === "storage_timeout" || code === "db_backup_failed");
+      plan.failureInfo = { app: it.name, detail: asStall ? `backup: ${transferFailureText(stalled!)}` : detail, ...(asStall ? { reason: stalled! } : {}) };
       await save();
-      throw new StepError(code);
+      throw new StepError(asStall ? "db_backup_failed" : code);
     };
     const where = await this.storageName(it.refId);
     // the freeze is ONE absolute deadline: no attempt starts after it, and one that is under way when it comes is given up on (the backup
