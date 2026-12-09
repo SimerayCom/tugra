@@ -105,10 +105,12 @@ case "$2" in %s) wc -c < "$3" | tr -d ' ' ;; %d) echo 7 ;; *) exit 1 ;; esac
 // flock(1) on an inherited fd, via the kernel's own flock(2) (python's fcntl): the lock belongs to the open file description, so - exactly as
 // with util-linux - it outlives this helper and is held for as long as the calling shell (and any command it started) keeps the fd open
 const FLOCK = `#!/bin/bash
-[ "$1" = "-n" ] || exit 2
+mode=LOCK_EX; nb=""
+while [ $# -gt 1 ]; do case "$1" in -n) nb=1; shift ;; -s) mode=LOCK_SH; shift ;; -x) mode=LOCK_EX; shift ;; *) break ;; esac; done
+[ -n "$nb" ] || exit 2
 exec python3 -c "import fcntl,sys
-try: fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError: sys.exit(1)" "$2"
+try: fcntl.flock(int(sys.argv[1]), fcntl.$mode | fcntl.LOCK_NB)
+except OSError: sys.exit(1)" "$1"
 `;
 // cp that fails when asked to (the volume runs out of space while a snapshot is put back), but never for the snapshot being made
 const CP = `#!/bin/bash
@@ -496,6 +498,33 @@ describe("move scripts executed in a simulated two-host lab", () => {
         expect(line).toContain(`tugra.vx-op=${MOVE_ID}_0`);
       }
       expect(existsSync(join(dstVol, "precious.txt"))).toBe(false); // applied
+    });
+
+    it("a cleanup holds the move's lock for its whole run: an apply cannot start while it runs, and a cleanup cannot start while an apply holds it", () => {
+      const { l, apply } = held();
+      const lockFile = join(l.dst.staging, `.lock.${MOVE_ID}`);
+      // a cleanup in progress: the move-wide lock held EXCLUSIVE by another process
+      const flag = `${lockFile}.held`;
+      const holder = spawn("bash", ["-c", `exec 7>${JSON.stringify(lockFile)}; flock -n 7 && echo locked > ${JSON.stringify(flag)} && sleep 30`], { env: { PATH: `${bin}:${process.env.PATH}` }, stdio: "ignore", detached: true });
+      try {
+        for (let i = 0; i < 100 && !existsSync(flag); i++) spawnSync("sleep", ["0.05"]);
+        const r = apply();
+        expect(r.code).toBe(73);
+        expect(readFileSync(join(l.dst.vols, VOL, "precious.txt"), "utf8")).toBe("the earlier archive");
+      } finally {
+        process.kill(-holder.pid!, "SIGKILL");
+      }
+      // an apply in progress: the lock held SHARED; the cleanup keeps everything
+      const flag2 = `${lockFile}.shared`;
+      const sharer = spawn("bash", ["-c", `exec 8>${JSON.stringify(lockFile)}; flock -s -n 8 && echo locked > ${JSON.stringify(flag2)} && sleep 30`], { env: { PATH: `${bin}:${process.env.PATH}` }, stdio: "ignore", detached: true });
+      try {
+        for (let i = 0; i < 100 && !existsSync(flag2); i++) spawnSync("sleep", ["0.05"]);
+        const c = l.dst.run(buildMoveCleanupScript(MOVE_ID, { honorApplyLock: true, removeRollbackFor: [`${MOVE_ID}_0`] }));
+        expect(c.out).toContain(`TUGRA_VX_VOL tugra_restore_rb_${MOVE_ID}_0 kept`);
+        expect(c.out).toContain("TUGRA_VX_CLEANUP_DONE");
+      } finally {
+        process.kill(-sharer.pid!, "SIGKILL");
+      }
     });
 
     it("an apply reaps only its OWN helpers: a live helper of another volume's apply of the same move is left alone", () => {

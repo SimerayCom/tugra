@@ -385,6 +385,30 @@ export class DbMoveService {
     return true;
   }
 
+  /**
+   * An automatic rollback's question before it discards an opened copy: does the copy hold anything the source does not? The copy is fenced (proven
+   * live), then both are compared in both directions (every database, schema and rows, nothing sampled). The same: nothing to carry back, recorded
+   * as done; the copy stays fenced until it is removed. Throws or returns false otherwise (the caller carries it back under the fence).
+   */
+  async copyMatchesSource(ctx: DbMoveCtx, st: StoredDb, save: () => Promise<void>, running: (id: string) => Promise<void>): Promise<boolean> {
+    const post = (st.post ??= {});
+    if (post.reversed) return true;
+    await running(ctx.srcId);
+    await running(ctx.copyId);
+    await this.setFence("target", ctx, st, save, true);
+    await this.holdsFence("target", ctx, st);
+    const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
+    if (!src || !copy || src.engine !== "POSTGRES") return false;
+    const srcSide = { serverId: ctx.sourceServerId, spec: this.runner.toSpec(src) };
+    const copySide = { serverId: ctx.targetServerId, spec: this.runner.toSpec(copy) };
+    const same = consistencyOk(await this.checkConsistency({ agentWs: this.agentWs }, copySide, srcSide)) && consistencyOk(await this.checkConsistency({ agentWs: this.agentWs }, srcSide, copySide));
+    if (!same) return false;
+    post.reversed = true;
+    await save();
+    await this.audit.log({ actor: ctx.actor, action: "project.move.copy-unchanged", target: ctx.srcId, meta: { moveId: ctx.moveId } }).catch(() => undefined);
+    return true;
+  }
+
   /** The source's fence (PostgreSQL) was raised before its data was read and still holds; anything else is no proof that the copy is the newer side. */
   private async sourceStillFenced(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
     const row = await this.prisma.database.findUnique({ where: { id: ctx.srcId }, select: { engine: true } });
