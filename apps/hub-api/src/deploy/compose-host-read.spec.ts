@@ -64,3 +64,34 @@ describe("host reads and cross-container references block in every stance, grace
     expect(CRITICAL_RULES).toContain("docker-socket");
   });
 });
+
+describe("an image in a Tugra-owned namespace is another app's private image: a tenant may not declare it (critical, never excusable)", () => {
+  const img = (ref: string) => `services:\n  web:\n    image: ${ref}\n`;
+  const rules = (ref: string) => evaluateComposePolicy(img(ref), DEPLOY).map((v) => `${v.severity}:${v.rule}`);
+  const FOREIGN = [
+    "localhost/tugra-exact/app-other:aaaaaaaaaaaa",
+    "localhost/tugra-exact/service-other:aaaaaaaaaaaa",
+    "localhost/tugra-exact/database-other:aaaaaaaaaaaa",
+    "tugra_other:v1",
+    "localhost/tugra_other:v1",
+    "tugra-proxy:latest",
+    "tugra-patch",
+  ];
+  it.each(FOREIGN)("%s is refused", (ref) => {
+    const v = evaluateComposePolicy(img(ref), DEPLOY);
+    expect(v.map((x) => x.severity)).toEqual(["critical"]);
+    expect(decideViolations(v, EVERYTHING_EXCUSED).blocking).toHaveLength(1); // not even an exception for every rule there is
+    expect(CRITICAL_RULES).not.toContain(v[0].rule);
+  });
+  it("the app's OWN refs, and ordinary images (an org that merely starts with tugra), are fine", () => {
+    for (const ref of ["localhost/tugra-exact/app-abc:aaaaaaaaaaaa", "tugra_abc:v1", "nginx:1.25", "tugra-labs/web:1", "ghcr.io/tugra-io/thing:2", "registry.example.com/tugra_x/y:1"]) expect(rules(ref)).toEqual([]);
+  });
+  it("the hub's own carry override (generated after the check) still passes", () => {
+    const app: AppSpec = { id: "abc", source: "COMPOSE", composeFile: img("nginx:1.25"), env: {}, hostPort: null, containerPort: null, composeCarry: { web: { exact: "localhost/tugra-exact/app-abc:aaaaaaaaaaaa", original: "nginx:1.25" } } };
+    expect(() => buildComposeUpScript(app)).not.toThrow();
+  });
+  it("a stored compose of an existing app declaring another app's image fails its deploy", () => {
+    const app: AppSpec = { id: "abc", source: "COMPOSE", composeFile: img("localhost/tugra-exact/app-other:aaaaaaaaaaaa"), env: {}, hostPort: null, containerPort: null, composePolicy: EVERYTHING_EXCUSED };
+    expect(() => buildComposeUpScript(app)).toThrow(/compose policy blocks this deploy/);
+  });
+});

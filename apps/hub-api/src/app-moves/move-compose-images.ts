@@ -37,13 +37,15 @@ export interface ComposeCarryGroup {
   members: { service: string; original: string }[];
 }
 
-/** (source, read-only) One `TUGRA_CIMG <service> <image id> <ref>` line per running container of the stack. */
+/**
+ * (source, read-only) One `TUGRA_CIMG <service> <image id> <ref>` line per container of the stack: the running ones first, then every
+ * container of the project (a stopped stack is carried too: a project undo stops its stack before it moves it back). The first line of a
+ * service decides (see composeCarryGroups).
+ */
 export function composeRunningImagesScript(app: { id: string; composeAdopt?: unknown }): string {
-  return [
-    `for c in $(docker ps -q --filter ${shq(`label=com.docker.compose.project=${composeProject(app)}`)}); do`,
-    `  docker inspect -f '${MARK} {{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.Config.Image}}' "$c"`,
-    "done",
-  ].join("\n");
+  const filter = shq(`label=com.docker.compose.project=${composeProject(app)}`);
+  const inspect = `  docker inspect -f '${MARK} {{index .Config.Labels "com.docker.compose.service"}} {{.Image}} {{.Config.Image}}' "$c"`;
+  return [`for c in $(docker ps -q --filter ${filter}); do`, inspect, "done", `for c in $(docker ps -aq --filter ${filter}); do`, inspect, "done"].join("\n");
 }
 
 export function parseComposeImages(output: string): ComposeImage[] {
@@ -64,7 +66,10 @@ export function parseComposeImages(output: string): ComposeImage[] {
 export function composeCarryGroups(app: { id: string; serverId?: string | null; composeCarry?: unknown }, images: readonly ComposeImage[]): ComposeCarryGroup[] {
   const groups = new Map<string, ComposeCarryGroup>();
   const previous = parseAppCarry(app.composeCarry, app.serverId);
+  const seen = new Set<string>();
   for (const img of images) {
+    if (seen.has(img.service)) continue; // the first container listed for a service (a running one) decides; older stopped ones do not
+    seen.add(img.service);
     let original = img.ref;
     if (img.ref.includes("@") || BARE_ID_RE.test(img.ref)) continue;
     if (isLocalExactRef(img.ref)) {
@@ -81,7 +86,7 @@ export function composeCarryGroups(app: { id: string; serverId?: string | null; 
     }
     if (isLocalExactRef(img.ref) && img.ref !== g.exact) continue; // an exact tag of ANOTHER image id than the one it runs: not ours to name
     if (!g.refs.includes(original)) g.refs.push(original);
-    if (!g.members.some((m) => m.service === img.service)) g.members.push({ service: img.service, original });
+    g.members.push({ service: img.service, original });
   }
   return [...groups.values()];
 }
@@ -107,12 +112,6 @@ export function dropComposeCarryScript(exacts: readonly string[]): string {
   return `docker rmi ${exacts.map(shq).join(" ")} >/dev/null 2>&1 || true`;
 }
 
-/** (target) Remove every move-owned tag of one app (never forced: an image a container uses keeps working). A project move that is rolled back after its staging step. */
-export function dropAppExactTagsScript(appId: string): string {
-  const ref = `localhost/tugra-exact/app-${appId.toLowerCase()}`;
-  return [`for r in $(docker image ls --format '{{.Repository}}:{{.Tag}}' --filter ${shq(`reference=${ref}:*`)} 2>/dev/null); do docker rmi "$r" >/dev/null 2>&1 || true; done`, "true"].join("\n");
-}
-
 export interface ComposeCarryDeps {
   /** One agent command on a host. */
   cmd(serverId: string, script: string): Promise<{ exitCode: number; output: string }>;
@@ -133,16 +132,17 @@ export async function carryComposeImages(
   srcServerId: string,
   dstServerId: string,
   baseIdx: number,
-): Promise<{ carried: number; refs: ComposeCarry }> {
+): Promise<{ carried: number; refs: ComposeCarry; created: string[] }> {
   const listed = await deps.cmd(srcServerId, composeRunningImagesScript(app));
   const groups = listed.exitCode === 0 ? composeCarryGroups({ ...app, serverId: app.serverId ?? srcServerId }, parseComposeImages(listed.output)) : [];
   if (groups.length === 0) {
     deps.note("no running image of the stack to carry: the target pulls what the compose file names");
-    return { carried: 0, refs: {} };
+    return { carried: 0, refs: {}, created: [] };
   }
   let carried = 0;
   const refs: ComposeCarry = {};
   const tagged: string[] = [];
+  const created: string[] = []; // tags THIS carry put on the target (one the target already held is not ours to remove)
   try {
     for (const [i, g] of groups.entries()) {
       try {
@@ -154,6 +154,7 @@ export async function carryComposeImages(
           await deps.ensure(g.exact, baseIdx + i);
           const v = await deps.cmd(dstServerId, targetHoldsComposeImageScript(g.id, g.exact));
           if (v.exitCode !== 0) throw new Error("the carried image is not on the target");
+          created.push(g.exact);
         }
         for (const m of g.members) refs[m.service] = { exact: g.exact, original: m.original };
         carried++;
@@ -166,5 +167,5 @@ export async function carryComposeImages(
     if (tagged.length) await deps.cmd(srcServerId, dropComposeCarryScript(tagged)).catch(() => undefined);
   }
   deps.note(`${carried} running image(s) of the stack carried to the target (no new download); the stack runs them from the move's own tags`);
-  return { carried, refs };
+  return { carried, refs, created };
 }

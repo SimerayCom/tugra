@@ -148,6 +148,7 @@ import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compo
 import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
 import { parseAppCarry, parseCarryServices, type ComposeCarry } from "../deploy/compose-carry";
+import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
@@ -2277,9 +2278,24 @@ export class ApplicationsService {
   private async moveComposeCarry(dep: Deployment, app: Application): Promise<ComposeCarry | null> {
     const moveId = dep.trigger === "move" && app.source === "COMPOSE" ? moveForwardKeyId(dep.idempotencyKey) : null;
     if (!moveId) return null;
-    const row = await this.prisma.appMove.findUnique({ where: { id: moveId }, select: { composeCarry: true } });
+    // this app's own move, to the server it is on now: another app's (or another server's) move id yields nothing
+    const row = await this.prisma.appMove.findFirst({ where: { id: moveId, appId: app.id, targetServerId: app.serverId }, select: { composeCarry: true } });
     const out = parseCarryServices(row?.composeCarry);
     return Object.keys(out).length ? out : null;
+  }
+
+  /**
+   * After a successful deploy: the app's carry record as it must be from now on. A service that now runs another image than the one it was
+   * carried for loses its entry for good (editing the image back, or a rollback to it, must not bring the old pin back); the move's own
+   * deploy records what it actually applied. Nothing to write when nothing changed.
+   */
+  private carryRecordAfter(app: Application, dep: Deployment, spec: AppSpec): { composeCarry?: Prisma.InputJsonValue } {
+    const input = spec.composeCarry;
+    if (!input || Object.keys(input).length === 0) return {};
+    const applied = spec.composeCarryApplied ?? {};
+    const isMove = dep.trigger === "move" && !!moveForwardKeyId(dep.idempotencyKey);
+    if (!isMove && Object.keys(applied).length === Object.keys(input).length) return {};
+    return { composeCarry: { serverId: app.serverId, services: applied } as unknown as Prisma.InputJsonValue };
   }
 
   /**
@@ -2803,6 +2819,9 @@ export class ApplicationsService {
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
       // deploy fails here instead of silently running --privileged/host binds again. No-op for COMPOSE/null.
       assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+      if (app.source === "IMAGE" && app.image && foreignOwnedImage(app.image, app.id)) {
+        throw new BadRequestException("this image is in a Tugra-owned local namespace (the private image of the hub or of another app): use an image from a registry");
+      }
       this.assertStoredCustomLabels(app);
       await this.healGitUrlCredential(app); // a row stored with a credential in its URL is cleaned now (the spec below reads the clean one)
       const isCompose = app.source === "COMPOSE";
@@ -3184,7 +3203,7 @@ export class ApplicationsService {
       await tx.application.update({
         where: { id: app.id },
         // A rolled-back deploy keeps the previous container running → app is still RUNNING.
-        data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED },
+        data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? this.carryRecordAfter(app, dep, spec) : {}) },
       });
         if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
           else if (rolledBack) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
@@ -3616,7 +3635,7 @@ export class ApplicationsService {
       });
       await tx.application.update({
         where: { id: app.id },
-        data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED },
+        data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED, ...(ok ? this.carryRecordAfter(app, dep, spec) : {}) },
       });
         if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // a rollback is serving from its end
       });

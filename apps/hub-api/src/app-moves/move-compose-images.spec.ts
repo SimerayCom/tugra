@@ -6,7 +6,6 @@ import {
   carryComposeImages,
   composeCarryGroups,
   composeRunningImagesScript,
-  dropAppExactTagsScript,
   dropComposeCarryScript,
   targetHasComposeImageScript,
   parseComposeImages,
@@ -109,7 +108,7 @@ describe("carryComposeImages: the orchestration, with every host and the carrier
   it("tags each distinct image on the source, carries it, checks it sits under the move's own ref on the target, and tidies the source's travel tags", async () => {
     const t = mk();
     const r = await carryComposeImages(t.deps, app, "s1", "s2", 3);
-    expect(r).toEqual({ carried: 2, refs: { web: { exact: "localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", original: "nginx:1.25" }, worker: { exact: "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb", original: "acme/worker:2" } } });
+    expect(r).toEqual({ carried: 2, created: ["localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb"], refs: { web: { exact: "localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa", original: "nginx:1.25" }, worker: { exact: "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb", original: "acme/worker:2" } } });
     expect(t.ensured).toEqual(["localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa#3", "localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb#4"]);
     expect(t.cmds.filter((c) => c.server === "s2").every((c) => !/docker (tag|rmi|pull|rm|run)/.test(c.script))).toBe(true); // the target is only asked, never written to
     const last = t.cmds[t.cmds.length - 1];
@@ -129,8 +128,8 @@ describe("carryComposeImages: the orchestration, with every host and the carrier
   });
 
   it("nothing running (or an unreadable listing) carries nothing and is not an error: the stack pulls as before", async () => {
-    expect(await carryComposeImages(mk({ listing: { exitCode: 0, output: "" } }).deps, app, "s1", "s2", 0)).toEqual({ carried: 0, refs: {} });
-    expect(await carryComposeImages(mk({ listing: { exitCode: 1, output: "boom" } }).deps, app, "s1", "s2", 0)).toEqual({ carried: 0, refs: {} });
+    expect(await carryComposeImages(mk({ listing: { exitCode: 0, output: "" } }).deps, app, "s1", "s2", 0)).toEqual({ carried: 0, refs: {}, created: [] });
+    expect(await carryComposeImages(mk({ listing: { exitCode: 1, output: "boom" } }).deps, app, "s1", "s2", 0)).toEqual({ carried: 0, refs: {}, created: [] });
   });
 
   it("an image the carrier reports as delivered but the target does not hold under the move's ref is not claimed as carried", async () => {
@@ -138,7 +137,7 @@ describe("carryComposeImages: the orchestration, with every host and the carrier
     const orig = t.deps.cmd.getMockImplementation()!;
     t.deps.cmd.mockImplementation(async (server: string, script: string) => (script.startsWith('[ "$(docker image inspect') ? { exitCode: 1, output: "" } : orig(server, script)));
     const r = await carryComposeImages(t.deps, app, "s1", "s2", 0);
-    expect(r).toEqual({ carried: 0, refs: {} });
+    expect(r).toEqual({ carried: 0, refs: {}, created: [] });
     expect(t.notes.join("\n")).toContain("could not be carried");
   });
 
@@ -257,27 +256,5 @@ describe("a second move of the same app carries the images it runs from the move
     const r = await carryComposeImages(deps, { id: "ckapp1", composeCarry: prior, serverId: "s1" } as never, "s1", "s3", 0);
     expect(r.refs.web).toEqual({ exact: EXACT_A, original: "nginx:1.25" });
     expect(r.refs.worker.original).toBe("acme/worker:2");
-  });
-});
-
-describe("dropAppExactTagsScript (a rolled-back project move takes its staged images off the target)", () => {
-  it("untags every move-owned tag of that app only, never forced, and never fails the caller", () => {
-    const dir = mkdtempSync(join(tmpdir(), "tugra-cimg-drop-"));
-    try {
-      const log = join(dir, "log");
-      writeFileSync(log, "");
-      // `image ls --filter reference=...` answers two tags of the app; `rmi` of one of them fails (a container uses it)
-      writeFileSync(join(dir, "docker"), `#!/bin/bash\necho "$*" >> "${log}"\nif [ "$1 $2" = "image ls" ]; then echo localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa; echo localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb; fi\nif [ "$1" = rmi ] && [ "$2" = localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa ]; then exit 1; fi\nexit 0\n`);
-      chmodSync(join(dir, "docker"), 0o755);
-      const r = spawnSync("bash", ["-c", dropAppExactTagsScript("ckapp1")], { env: { PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8" });
-      expect(r.status).toBe(0);
-      const calls = readFileSync(log, "utf8");
-      expect(calls).toContain("reference=localhost/tugra-exact/app-ckapp1:*");
-      expect(calls).toContain("rmi localhost/tugra-exact/app-ckapp1:aaaaaaaaaaaa");
-      expect(calls).toContain("rmi localhost/tugra-exact/app-ckapp1:bbbbbbbbbbbb");
-      expect(calls).not.toMatch(/rmi (-f|--force)/);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

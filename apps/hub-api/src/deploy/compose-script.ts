@@ -448,6 +448,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   const extraNetworks = [...new Set((app.composeNetworks ?? []).map((r) => r.network))];
   const restartServices = composeRestartServicesOf(app);
   const carry = effectiveComposeCarry(app.composeCarry, composeText);
+  app.composeCarryApplied = carry;
   const writeOverride = magic || mounts.length > 0 || (app.serviceDomains?.length ?? 0) > 0 || extraNetworks.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0;
 
   const lines = [

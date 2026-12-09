@@ -42,7 +42,7 @@ import { describeBuildFailure } from "./build-failure";
 import { DAEMON_ARCH_SCRIPT, adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, parseDaemonArch, parseRunningFacts, runningFactsScript, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { decideImageStrategy, normArch, type ImageStrategy } from "./move-preflight-fit";
 import { ImageCarryError, ImageCarryService, MAX_IMAGE_BYTES, imageIdx } from "../image-carry/image-carry.service";
-import { carryComposeImages, dropAppExactTagsScript, dropComposeCarryScript } from "./move-compose-images";
+import { carryComposeImages, dropComposeCarryScript } from "./move-compose-images";
 import { parseCarryServices } from "../deploy/compose-carry";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
@@ -435,12 +435,12 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * carry it, for a small target), under the commit-keyed tag its own move then takes over. Nothing is built for an app that is not built
    * from Git on its deploy server, or whose running commit is unknown. Throws {@link MoveAbort} (reason, detail) when the build fails.
    */
-  async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number): Promise<"built" | "skipped"> {
+  async stagePrebuild(appId: string, srcServerId: string, dstServerId: string, stagingId: string, idx: number, onStaged?: (tags: string[]) => Promise<void> | void): Promise<"built" | "skipped"> {
     const app = await this.prisma.application.findUnique({ where: { id: appId } });
     if (!app) return "skipped";
     if (app.source === "COMPOSE") {
       const run: MoveRun = { moveId: stagingId, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
-      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx, false)) > 0 ? "built" : "skipped";
+      return (await this.carryComposeRunning(run, app, stagingId, srcServerId, dstServerId, idx, false, onStaged)) > 0 ? "built" : "skipped";
     }
     const bp = await this.apps.moveBuildPlan(app, stagingId);
     if (!bp.prebuild || !bp.pin) return "skipped";
@@ -539,7 +539,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
    * must run from (AppMove.composeCarry): the target's deploy reads it. A project move's staging step (no AppMove of its own yet) records nothing;
    * each app's own move asks again and finds the image already on the target.
    */
-  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number, record: boolean): Promise<number> {
+  private async carryComposeRunning(run: MoveRun, app: Application, id: string, srcServerId: string, dstServerId: string, idx: number, record: boolean, onStaged?: (tags: string[]) => Promise<void> | void): Promise<number> {
     const images = this.images;
     if (!images) return 0;
     try {
@@ -554,6 +554,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         dstServerId,
         idx,
       );
+      if (onStaged && r.created.length) await onStaged(r.created);
       if (record && r.carried > 0) await this.prisma.appMove.update({ where: { id }, data: { composeCarry: r.refs as unknown as Prisma.InputJsonValue } });
       await this.flushLog(run);
       return r.carried;
@@ -1030,6 +1031,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
 
           const upd = await tx.application.updateMany({ where: { id: cur.id, serverId: move.sourceServerId }, data: this.toData(cp.data) });
           if (upd.count !== 1) throw new MoveAbort("changed_under_us", prev);
+          if (cheap) await this.writeComposeCarry(tx, move); // a cheap move is COMPLETED by this very commit: the carry record goes with it
           if (drains.length) await tx.logDrain.updateMany({ where: { id: { in: drains.map((d) => d.id) } }, data: { serverId: target.id } });
           // These rows record where their DATA physically lives (legacy NULL = "the current server").
           await tx.deployment.updateMany({ where: { appId: cur.id, runServerId: null }, data: { runServerId: move.sourceServerId } });
@@ -1184,12 +1186,16 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const now = new Date();
     const archiveUntil = moved && phase === "COMPLETED" ? new Date(now.getTime() + move.retainDays * 24 * HOUR_MS) : null;
     if (phase === "COMPLETED") {
-      await this.prisma.appMove.update({
-        where: { id },
-        data: { phase: "COMPLETED", finishedAt: move.finishedAt ?? now, ownerId: null, archiveUntil, ...(moved ? {} : { sourcePurgedAt: move.sourcePurgedAt ?? now }) },
+      // ONE commit: the move is COMPLETED together with the app's carry record. A failed record write fails the completion (recovery
+      // does not revisit a terminal move, so a record lost after COMPLETED would be lost for good).
+      await this.prisma.$transaction(async (tx) => {
+        await tx.appMove.update({
+          where: { id },
+          data: { phase: "COMPLETED", finishedAt: move.finishedAt ?? now, ownerId: null, archiveUntil, ...(moved ? {} : { sourcePurgedAt: move.sourcePurgedAt ?? now }) },
+        });
+        await this.writeComposeCarry(tx, move);
       });
     }
-    if (phase === "COMPLETED") await this.recordComposeCarry(move);
     await this.flushLog(run);
     const [src, dst] = await Promise.all([
       this.prisma.server.findUnique({ where: { id: move.sourceServerId }, select: { name: true } }),
@@ -1206,28 +1212,30 @@ export class AppMoveRunnerService implements OnModuleDestroy {
   }
 
   /**
-   * The images this move carried stay in use: later deploys of the app on the target (and a second move) must find them. The record is
-   * written when the move COMPLETES, onto the app (Application.composeCarry: {serverId, services}), so it does not depend on the move row
-   * surviving (moves are archived and purged) and a rolled-back or failed move leaves nothing behind. A compose move that carried nothing
-   * clears any older record: it pointed at tags on a server the app has left.
+   * The images this move carried stay in use: later deploys of the app on the target (and a second move) must find them. The record lives on
+   * the app (Application.composeCarry: {serverId, services}), so it does not depend on the move row surviving, and it is written INSIDE the
+   * transaction that completes the move (errors propagate). The move's own deploy already recorded what it actually applied (a service whose
+   * image was edited before the move is not in it): a record for the target is kept as it is. A compose move that carried nothing clears
+   * any older record, which pointed at tags on a server the app has left.
    */
-  private async recordComposeCarry(move: AppMove): Promise<void> {
-    const app = await this.prisma.application.findUnique({ where: { id: move.appId }, select: { source: true } }).catch(() => null);
+  private async writeComposeCarry(tx: Prisma.TransactionClient, move: AppMove): Promise<void> {
+    const app = await tx.application.findUnique({ where: { id: move.appId }, select: { source: true, composeCarry: true } });
     if (app?.source !== "COMPOSE") return;
+    const cur = app.composeCarry as { serverId?: unknown } | null;
+    if (cur && typeof cur === "object" && cur.serverId === move.targetServerId) return;
     const services = parseCarryServices(move.composeCarry);
     const data = Object.keys(services).length ? ({ serverId: move.targetServerId, services } as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
-    await this.prisma.application.update({ where: { id: move.appId }, data: { composeCarry: data } }).catch(() => undefined);
+    await tx.application.update({ where: { id: move.appId }, data: { composeCarry: data } });
   }
 
   /**
-   * A project move that is rolled back after its staging step: the images staged for a compose app whose own move never started are taken
-   * off the target (every move-owned tag of that app there; never forced). Best effort.
+   * A project move that is rolled back after its staging step: the move-owned tags that staging itself put on the target (recorded in the
+   * project move's plan) are taken off, and only those. Never forced; best effort.
    */
-  async dropStagedCarry(appId: string, dstServerId: string): Promise<void> {
-    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true } });
-    if (app?.source !== "COMPOSE" || !this.agentWs.isOnline(dstServerId)) return;
-    const run: MoveRun = { moveId: `drop-${appId}`, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
-    await this.cmd(run, dstServerId, dropAppExactTagsScript(appId), "deploy", MOVE_TIMEOUTS.prepare);
+  async dropStagedCarry(dstServerId: string, tags: string[]): Promise<void> {
+    if (tags.length === 0 || !this.agentWs.isOnline(dstServerId)) return;
+    const run: MoveRun = { moveId: "drop-staged", cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
+    await this.cmd(run, dstServerId, dropComposeCarryScript(tags), "deploy", MOVE_TIMEOUTS.prepare);
   }
 
   /** retainDays = 0: remove the archive right away (the sweeper would do it next tick; this just does not wait). */

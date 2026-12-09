@@ -1321,6 +1321,20 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     expect(w.app.composeCarry).toEqual({ serverId: "s2", services: rec });
   });
 
+  it("COMPLETED and the app's carry record are one commit: a failed record write never leaves a completed move without it", async () => {
+    const w = new FakeWorld({ app: composeApp });
+    w.images = { ensureOnTarget: jest.fn(async () => ({ transferred: true, imageId: "x", sizeBytes: 1 })) };
+    w.handlers.other = [(_n, _s, script) => listing(script)];
+    guard(w);
+    const appUpdate = w.prisma.application.update;
+    w.prisma.application.update = jest.fn(async (a: { data: Row }) => {
+      if ("composeCarry" in a.data) throw new Error("db write failed");
+      return appUpdate(a);
+    });
+    await go(w);
+    expect(w.move.phase === "COMPLETED" && !w.app.composeCarry).toBe(false); // either both are there, or the move is not completed
+  });
+
   it("a move that carried nothing leaves the app with no carry record (a stale one would pin images that are no longer there)", async () => {
     const w = new FakeWorld({ app: { ...composeApp, composeCarry: { serverId: "s1", services: { web: { exact: `localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, original: "nginx:1.25" } } } } });
     guard(w);

@@ -333,13 +333,14 @@ function make(o: Opts = {}) {
   const lease = { bootId: "boot1" };
   const appMoveRunner = o.prebuild
     ? {
-        stagePrebuild: jest.fn(async (appId: string) => {
+        stagePrebuild: jest.fn(async (appId: string, _src: string, _dst: string, _staging: string, _idx: number, onStaged?: (tags: string[]) => Promise<void> | void) => {
           w.calls.push(`prebuild:${appId}`);
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
+          await onStaged?.([`localhost/tugra-exact/app-${appId}:aaaaaaaaaaaa`]); // the tag staging put on the target
           return "built" as const;
         }),
-        // the images a compose app's staging step put on the target (move-owned tags): removed when the project move is rolled back
-        dropStagedCarry: jest.fn(async (appId: string, dstServerId: string) => void w.calls.push(`dropcarry:${appId}:${dstServerId}`)),
+        // the tags staging created on the target: removed (and only those) when the project move is rolled back
+        dropStagedCarry: jest.fn(async (dstServerId: string, tags: string[]) => void w.calls.push(`dropcarry:${dstServerId}:${tags.join(",")}`)),
       }
     : undefined;
   const pitr = {
@@ -1504,11 +1505,12 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     expect(w.audits.some((a) => a.action === "project.move.prebuild-failed")).toBe(true);
   });
 
-  it("a move that fails after staging takes the images it staged off the target (apps whose own move never started)", async () => {
+  it("a move that fails after staging takes off the tags its staging created (those, not the app's whole namespace)", async () => {
     const { svc, w } = make({ prebuild: { failApp: "a2" } });
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
-    expect(w.calls).toEqual(expect.arrayContaining(["dropcarry:a1:s2", "dropcarry:a2:s2"]));
+    expect((planOf(w) as unknown as { stagedCarry?: unknown }).stagedCarry).toEqual({ a1: ["localhost/tugra-exact/app-a1:aaaaaaaaaaaa"] });
+    expect(w.calls.filter((c) => c.startsWith("dropcarry:"))).toEqual(["dropcarry:s2:localhost/tugra-exact/app-a1:aaaaaaaaaaaa"]);
   });
 });
 

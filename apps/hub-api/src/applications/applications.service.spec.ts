@@ -7853,6 +7853,16 @@ describe("ApplicationsService — git/build settings", () => {
     return { svc: make(prisma, accessWith({}), agentWs), calls, depUpdate };
   }
 
+  it("an IMAGE app cannot run another app's private image (a Tugra-owned local ref): the deploy fails before anything is sent", async () => {
+    for (const image of ["localhost/tugra-exact/app-other:aaaaaaaaaaaa", "tugra_other:v1"]) {
+      const d = deployDeps({ ...app, source: "IMAGE", image, clusterId: null });
+      await d.svc.deploy("u1", "app1").catch(() => undefined);
+      await new Promise((r) => setImmediate(r));
+      expect(d.calls).toEqual([]);
+      expect(JSON.stringify(d.depUpdate.mock.calls)).toContain("Tugra-owned");
+    }
+  });
+
   it("a persistent disableBuildCache ORs into the deploy's noCache and is recorded on the deployment", async () => {
     const d = deployDeps({ ...gitApp, buildType: "NIXPACKS", disableBuildCache: true });
     await d.svc.deploy("u1", "app1");
@@ -7979,7 +7989,7 @@ describe("ApplicationsService — git/build settings", () => {
     const run = async (dep: Record<string, unknown>, carry: Record<string, unknown> | null = { web: REC }, row: Record<string, unknown> = composeRow) => {
       const d = deployDeps(row);
       const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as Record<string, unknown>;
-      prisma.appMove = { findUnique: jest.fn().mockResolvedValue(carry ? { id: MOVE, composeCarry: carry } : { id: MOVE, composeCarry: null }) };
+      prisma.appMove = { findFirst: jest.fn().mockResolvedValue(carry ? { id: MOVE, composeCarry: carry } : { id: MOVE, composeCarry: null }), findUnique: jest.fn().mockResolvedValue(carry ? { id: MOVE, composeCarry: carry } : { id: MOVE, composeCarry: null }) };
       await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...dep }, row, "u1", false);
       return d;
     };
@@ -8005,6 +8015,33 @@ describe("ApplicationsService — git/build settings", () => {
       expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
     });
 
+    it("the move lookup is scoped to this app and to the server the app is on now (a move id of another app or server yields nothing)", async () => {
+      const d = await run(fwd);
+      const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as { appMove: { findFirst: jest.Mock; findUnique: jest.Mock } };
+      expect(prisma.appMove.findUnique).not.toHaveBeenCalled();
+      expect(prisma.appMove.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: MOVE, appId: "app1", targetServerId: "s1" }) }));
+    });
+
+    describe("a service that changed its image drops its carry for good", () => {
+      const manual = { trigger: "manual", idempotencyKey: null, commitSha: null };
+      const carryWrites = (d: Awaited<ReturnType<typeof run>>) =>
+        ((d.svc as unknown as { prisma: PrismaService }).prisma.application.update as jest.Mock).mock.calls.map((c) => c[0].data).filter((x: Record<string, unknown>) => "composeCarry" in x).map((x: Record<string, unknown>) => ({ composeCarry: x.composeCarry }));
+      it("after a successful deploy that runs another image than the recorded original, the entry is gone from the app's record", async () => {
+        const changed = { ...composeRow, composeFile: (composeRow.composeFile as string).replace("nginx:1.25", "nginx:1.27"), composeCarry: durable() };
+        const d = await run(manual, null, changed);
+        expect(carryWrites(d)).toEqual([{ composeCarry: { serverId: "s1", services: {} } }]);
+      });
+      it("a deploy that still declares the original leaves the record alone", async () => {
+        const d = await run(manual, null, { ...composeRow, composeCarry: durable() });
+        expect(carryWrites(d)).toEqual([]);
+      });
+      it("the move's own deploy records what it actually applied (a service edited before the move is not pinned later)", async () => {
+        const edited = { ...composeRow, composeFile: (composeRow.composeFile as string).replace("nginx:1.25", "nginx:1.27") };
+        const d = await run(fwd, { web: REC }, edited);
+        expect(carryWrites(d)).toEqual([{ composeCarry: { serverId: "s1", services: {} } }]);
+      });
+    });
+
     describe("the carry is durable: every later deploy of the app on that server applies it, while the declared image is unchanged", () => {
       const manual = { trigger: "manual", idempotencyKey: null, commitSha: null };
       it("an ordinary redeploy runs the carried service from the move's own ref (the original ref may exist only on the old server)", async () => {
@@ -8026,7 +8063,7 @@ describe("ApplicationsService — git/build settings", () => {
         const row = { ...composeRow, composeCarry: durable() };
         const d = deployDeps(row);
         const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as Record<string, unknown>;
-        prisma.appMove = { findUnique: jest.fn().mockResolvedValue(null) };
+        prisma.appMove = { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) };
         const plan = { isCompose: true, composeFile: row.composeFile, registryPull: null, target: { id: "t0", configSnapshot: { composeFile: row.composeFile } } };
         await (d.svc as unknown as { executeRollback: (...a: unknown[]) => Promise<unknown> }).executeRollback({ id: "r1", appId: "app1", status: "RUNNING" }, row, plan, "u1", "t0");
         expect(decoded(d.calls[0].cmd)).toContain("pull_policy: never");

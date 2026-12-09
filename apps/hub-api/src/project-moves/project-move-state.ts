@@ -154,6 +154,8 @@ export interface StoredPlan {
   warnings: string[];
   /** Every app's image was built (or found built) for the commit it runs, before anything was stopped. */
   prebuilt?: boolean;
+  /** App id -> the move-owned image tags the staging step put on the target (what a rolled-back project move takes off again). */
+  stagedCarry?: Record<string, string[]>;
   /** Why that build failed: the app and the last lines of its build (scrubbed), so the failure says more than its code. */
   prebuildFailure?: { app: string; detail: string };
   /** What stopped the move, in words: the item, the step and the error it gave (scrubbed, short). Shown with the failure code. */
@@ -185,6 +187,9 @@ export function parsePlan(v: unknown): StoredPlan {
     ...(o.undo && typeof o.undo === "object" ? { undo: { apps: o.undo.apps ?? {}, dbs: o.undo.dbs ?? {} } } : {}),
     warnings: Array.isArray(o.warnings) ? o.warnings.filter((x): x is string => typeof x === "string") : [],
     ...(o.prebuilt === true ? { prebuilt: true } : {}),
+    ...(o.stagedCarry && typeof o.stagedCarry === "object" && !Array.isArray(o.stagedCarry)
+      ? { stagedCarry: Object.fromEntries(Object.entries(o.stagedCarry).map(([k, v]) => [k, Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []])) }
+      : {}),
     ...(o.failureInfo && typeof o.failureInfo === "object" && typeof o.failureInfo.app === "string" && typeof o.failureInfo.detail === "string"
       ? { failureInfo: { app: o.failureInfo.app, detail: o.failureInfo.detail } }
       : {}),
