@@ -270,3 +270,34 @@ func TestRunMarksTruncationWhenALaterWriteIsDropped(t *testing.T) {
 		t.Fatalf("an output of exactly the cap is whole, got len %d", len(exact.Output))
 	}
 }
+
+// Row 27 of the project-move matrix (a Redis restore that finishes in a few seconds): the hub's stall watcher is a background subshell that
+// holds the run's output open and looks for its script every second (backups/backup-script.ts `stallWatchLines`). The agent waits for that output
+// to close and cuts the run with "WaitDelay expired" when it is still open WaitDelay (5 s) after the script ended. A watcher that leaves within a
+// second of its script is never cut, even when a later EXIT trap replaced the one that stops it; one that outlives it is (the control).
+func TestRunStreamingWatcherThatLeavesWithItsScriptIsNotCutByWaitDelay(t *testing.T) {
+	watcher := "( set +e; while sleep 1 </dev/null >/dev/null 2>&1; do kill -0 $$ 2>/dev/null || exit 0; done ) &\n"
+	t0 := time.Now()
+	r := RunStreaming(context.Background(), watcher+"trap 'true' EXIT\nsleep 0.3\necho restored", 60*time.Second, func(string) {})
+	took := time.Since(t0)
+	if r.ExitCode != 0 || !strings.Contains(r.Output, "restored") {
+		t.Fatalf("a quick restore with its watcher must succeed, got exit %d output %q", r.ExitCode, r.Output)
+	}
+	if strings.Contains(r.Output, "WaitDelay") {
+		t.Fatalf("the agent cut the run: %q", r.Output)
+	}
+	if took > 4*time.Second {
+		t.Fatalf("the run held on %v after a 0.3 s script: the watcher did not leave within a second of its script", took)
+	}
+}
+
+func TestRunStreamingWatcherThatOutlivesItsScriptIsCutByWaitDelay(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes the WaitDelay")
+	}
+	straggler := "( sleep 9 ) &\n"
+	r := RunStreaming(context.Background(), straggler+"echo restored", 60*time.Second, func(string) {})
+	if !strings.Contains(r.Output, "WaitDelay") {
+		t.Fatalf("control: a straggler that holds the output must be cut by WaitDelay, got exit %d output %q", r.ExitCode, r.Output)
+	}
+}

@@ -73,7 +73,7 @@ describe("OtherDbConsistencyService", () => {
   });
 
   it("Redis: reads the sums of both servers with the same base time; an empty answer is not a match", async () => {
-    const sums = `TUGRA_FP\tK${"\t0".repeat(69)}\nTUGRA_FP_DONE\n`;
+    const sums = `TUGRA_FP\tK\t0${"\t0".repeat(69)}\nTUGRA_FP\tD\t1\nTUGRA_FP_DONE\n`;
     const { svc, sendCommand } = make("KEYDB", [ok(sums), ok(sums)]);
     expect((await svc.check("src", "dst"))!.ok).toBe(true);
     const base = /EVAL "\$LUA" 0 "\$cur" 500 (\d+)/;
