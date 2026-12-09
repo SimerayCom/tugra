@@ -43,6 +43,21 @@ export interface OtherDbProbe {
   canFence?: boolean | null;
   /** MariaDB (a server without super_read_only): accounts other than root that hold SUPER and so write through read_only; null when unknown or not applicable. */
   privilegedWriters?: number | null;
+  /** Redis / KeyDB: `redis_mode` (standalone, cluster, sentinel). */
+  mode?: string;
+  /** Redis / KeyDB: `role` of INFO replication (master, slave). */
+  role?: string;
+  /** Redis / KeyDB: replicas connected to this server. */
+  replicas?: number;
+  /** Redis / KeyDB: the modules the server has loaded, with the file each was loaded from (null when MODULE LIST did not say). */
+  modules?: Array<{ name: string; path: string | null }>;
+  /** Redis / KeyDB: where the container has mounts (a module file under one comes from a volume, not from the image). */
+  mounts?: string[];
+  /** Redis / KeyDB: live `maxmemory` in bytes (0 = no limit) and `maxmemory-policy`. */
+  maxmemory?: number;
+  policy?: string;
+  /** Redis / KeyDB: connections open besides the probe's own. */
+  clients?: number;
 }
 
 export interface OtherDbFacts {
@@ -53,6 +68,14 @@ export interface OtherDbFacts {
   /** The config file of the source (MongoDB: may declare a replica set the live probe cannot see when the node is not yet initiated). */
   configReplicaSet: string | null;
   probe: OtherDbProbe | null;
+  /** Redis / KeyDB: the host port the database publishes on the source server (null = internal only). */
+  hostPort?: number | null;
+  /** Redis / KeyDB: the text of the custom config file the copy is started with (null = none). */
+  configText?: string | null;
+  /** Redis / KeyDB: the memory of the server the copy goes to, when it is known. */
+  targetMemBytes?: number | null;
+  /** Redis / KeyDB: modules of the source that the copy's image does not have; `null` = the image could not be asked. */
+  missingModules?: string[] | null;
 }
 
 /** The dotted number a version or an image tag starts with (`7.0.14`, `8`, `11-alpine` → 11), as components; null for `latest` and the like. */
@@ -115,8 +138,56 @@ export function assessOtherDbMoves(facts: OtherDbFacts[], acks: { mongoReplicaSe
     }
     if ((f.engine === "MYSQL" || f.engine === "MARIADB") && (f.probe.privilegedWriters ?? 0) > 0) blockers.push({ code: "db_privileged_writers", ref: f.name });
     if ((f.engine === "REDIS" || f.engine === "KEYDB") && f.probe.canFence === false) blockers.push({ code: "db_cannot_fence", ref: f.name });
+    if (f.engine === "REDIS" || f.engine === "KEYDB") assessRedis(f, blockers, warnings);
   }
   return { blockers, warnings };
+}
+
+/** A Redis memory size as the server's own config accepts it (`256mb`, `1gb`, `1000`): bytes, or null when it is not one. */
+export function redisMemoryBytes(v: string): number | null {
+  const m = /^(\d+)([kmg]b?)?$/i.exec(v.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  const u = (m[2] ?? "").toLowerCase();
+  if (u === "") return n;
+  const mult = u.length === 2 ? { k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[u[0] as "k" | "m" | "g"] : { k: 1000, m: 1000 ** 2, g: 1000 ** 3 }[u as "k" | "m" | "g"];
+  return n * mult;
+}
+
+/** What a custom redis.conf says about memory (the last uncommented line wins, as it does for the server). */
+export function configMemory(text: string | null | undefined): { maxmemory: number | null; policy: string | null } {
+  let maxmemory: number | null = null;
+  let policy: string | null = null;
+  for (const raw of (text ?? "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("#")) continue;
+    const mm = /^maxmemory\s+(\S+)/i.exec(line);
+    if (mm) maxmemory = redisMemoryBytes(mm[1]);
+    const mp = /^maxmemory-policy\s+(\S+)/i.exec(line);
+    if (mp) policy = mp[1].toLowerCase();
+  }
+  return { maxmemory, policy };
+}
+
+/** The rules for a Redis / KeyDB source (rows R5, R6, R11 and R12 of the move matrix). */
+function assessRedis(f: OtherDbFacts, blockers: PlanBlocker[], warnings: Plan["warnings"]): void {
+  const p = f.probe!;
+  // R11: Sentinel and replication are not supported: the copy is ONE standalone server, nothing is told to the replicas or the sentinels
+  if (p.mode === "sentinel") blockers.push({ code: "db_redis_sentinel", ref: f.name });
+  else if (p.role === "slave" || p.role === "replica" || (p.replicas ?? 0) > 0) blockers.push({ code: "db_redis_replication", ref: f.name });
+  // R5: a module the source has loaded that the image of the copy does not have (the data would not load)
+  if ((f.missingModules ?? []).length > 0) blockers.push({ code: "db_redis_module_unavailable", ref: f.name, codes: f.missingModules! });
+  else if ((p.modules ?? []).length > 0 && f.missingModules === null) warnings.push({ code: "db_redis_modules_unverified", ref: f.name });
+  // R6: the limit and the eviction policy the server runs with: they travel only through the config file of the record
+  const live = p.maxmemory ?? 0;
+  if (live > 0 && f.targetMemBytes && live > f.targetMemBytes) warnings.push({ code: "db_redis_maxmemory_exceeds_target", ref: f.name, bytes: live });
+  const cfg = configMemory(f.configText);
+  const policy = p.policy ?? "noeviction";
+  const limitCarried = live === 0 || cfg.maxmemory === live;
+  const policyCarried = policy === "noeviction" || cfg.policy === policy;
+  if (!limitCarried || !policyCarried) warnings.push({ code: "db_redis_memory_not_carried", ref: f.name, ...(live > 0 ? { bytes: live } : {}) });
+  // R12: the published port and the clients on it: whoever writes from outside the project keeps writing to the OLD server
+  if (typeof f.hostPort === "number") warnings.push({ code: "db_published_port_writers", ref: `${f.name}|${f.hostPort}|${p.clients ?? "?"}` });
 }
 
 // ───────────────────────────── the probes ─────────────────────────────
@@ -139,14 +210,60 @@ export function mysqlProbeCommand(container: string): string {
   return `docker exec ${container} sh -c ${shq(body)} tugra-probe`;
 }
 
-/** Redis / KeyDB: the server's version. */
+/**
+ * Redis / KeyDB: the version, the mode (sentinel), the role and replicas, the modules (name and file) and the container's mounts, the memory
+ * limit and policy, the connections open, whether ACL answers and whether a write pause can be held. Read-only (the pause lasts one millisecond).
+ */
 export function redisProbeCommand(container: string, cli: "redis-cli" | "keydb-cli", password: string): string {
+  const q = (cmd: string, sedProgram: string) => `${cli} --no-auth-warning ${cmd} 2>&1 | tr -d '\\r' | sed -n ${shq(sedProgram)}`;
   const body = [
-    `${cli} --no-auth-warning INFO server 2>&1 | tr -d '\\r' | sed -n 's/^redis_version:\\(.*\\)$/TUGRA_PROBE version=\\1/p'`,
+    q("INFO server", "s/^redis_version:\\(.*\\)$/TUGRA_PROBE version=\\1/p; s/^redis_mode:\\(.*\\)$/TUGRA_PROBE mode=\\1/p"),
+    q("INFO replication", "s/^role:\\(.*\\)$/TUGRA_PROBE role=\\1/p; s/^connected_slaves:\\([0-9]*\\)$/TUGRA_PROBE replicas=\\1/p"),
+    q("INFO modules", "s/^module:name=\\([^,]*\\),.*$/TUGRA_PROBE module=\\1/p"),
+    // MODULE LIST prints one word per line: the file follows the word `path`, the name the word `name`
+    `${cli} --no-auth-warning MODULE LIST 2>/dev/null | tr -d '\\r' | awk 'k=="name"{n=$0;k="";next} k=="path"{print "TUGRA_PROBE modpath=" n "=" $0;k="";next} $0=="name"||$0=="path"{k=$0}'`,
+    `m=$(${cli} --no-auth-warning CONFIG GET maxmemory 2>/dev/null | tr -d '\\r' | sed -n 2p); case "$m" in ''|*[!0-9]*) ;; *) echo "TUGRA_PROBE maxmemory=$m";; esac`,
+    `m=$(${cli} --no-auth-warning CONFIG GET maxmemory-policy 2>/dev/null | tr -d '\\r' | sed -n 2p); case "$m" in ''|*[!a-z-]*) ;; *) echo "TUGRA_PROBE policy=$m";; esac`,
+    // the probe's own connection is the one whose last command is `client`
+    `m=$(${cli} --no-auth-warning CLIENT LIST 2>/dev/null | tr -d '\\r' | grep -vc ' cmd=client'); case "$m" in ''|*[!0-9]*) ;; *) echo "TUGRA_PROBE clients=$m";; esac`,
     `a=$(${cli} --no-auth-warning ACL LIST 2>&1); case "$a" in "user "*) echo "TUGRA_PROBE accounts=ok";; *"unknown command"*|*"unknown subcommand"*) echo "TUGRA_PROBE accounts=ok";; *) echo "TUGRA_PROBE accounts=no";; esac`,
     `p=$(${cli} --no-auth-warning CLIENT PAUSE 1 WRITE 2>&1); [ "$p" = OK ] && echo "TUGRA_PROBE fence=ok" || echo "TUGRA_PROBE fence=no"`,
   ].join("\n");
-  return `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH ${container} sh -c ${shq(body)}`;
+  // the host's own view of the container comes after the server's answers; the answer's exit code is the server's
+  return `REDISCLI_AUTH=${shq(password)} docker exec -e REDISCLI_AUTH ${container} sh -c ${shq(body)}; rc=$?; docker inspect -f '{{range .Mounts}}TUGRA_PROBE mount={{.Destination}}{{println}}{{end}}' ${container} 2>/dev/null || true; exit $rc`;
+}
+
+/**
+ * On the TARGET: which of the module files (paths inside the image) the copy's image holds, read in a throwaway container with no network and
+ * no data (the image is pulled first when the server lacks it: the copy needs it there anyway). Prints `TUGRA_MOD ok|missing <path>`.
+ */
+export function redisModuleTargetLines(image: string, paths: string[]): string[] {
+  const ref = shq(image);
+  return [
+    `__id=$(docker image inspect --format '{{.Id}}' ${ref} 2>/dev/null || true)`,
+    `[ -n "$__id" ] || { docker pull -q ${ref} >/dev/null 2>&1 || true; __id=$(docker image inspect --format '{{.Id}}' ${ref} 2>/dev/null || true); }`,
+    `[ -n "$__id" ] || { echo "TUGRA_NO_IMAGE" >&2; exit 5; }`,
+    `docker run --rm --network none --entrypoint sh ${ref} -c 'for p in "$@"; do if [ -f "$p" ]; then echo "TUGRA_MOD ok $p"; else echo "TUGRA_MOD missing $p"; fi; done' sh ${paths.map(shq).join(" ")}`,
+  ];
+}
+
+/**
+ * Which of the source's modules the copy's image lacks. A module file under one of the container's mounts comes from a volume the move carries,
+ * not from the image: it is not judged here. A module whose file is unknown, or an image that could not be asked, is `null` (unverified).
+ */
+export function judgeModules(modules: Array<{ name: string; path: string | null }>, mounts: string[], targetOutput: string | null): string[] | null {
+  const onMount = (path: string) => mounts.some((m) => m !== "/" && (path === m || path.startsWith(`${m.replace(/\/$/, "")}/`)));
+  const inImage = modules.filter((m) => !(m.path && onMount(m.path)));
+  if (inImage.length === 0) return [];
+  if (inImage.some((m) => !m.path || !/^[A-Za-z0-9_./+-]+$/.test(m.path))) return null;
+  if (targetOutput === null) return null;
+  const status = new Map<string, string>();
+  for (const l of targetOutput.split("\n")) {
+    const m = /^TUGRA_MOD (ok|missing) (\S+)$/.exec(l.trim());
+    if (m) status.set(m[2], m[1]);
+  }
+  if (inImage.some((m) => !status.has(m.path!))) return null;
+  return inImage.filter((m) => status.get(m.path!) === "missing").map((m) => m.name);
 }
 
 export function parseProbe(engine: string, output: string): OtherDbProbe | null {
@@ -162,7 +279,31 @@ export function parseProbe(engine: string, output: string): OtherDbProbe | null 
     const priv = output.match(/^TUGRA_PROBE privileged=(\d+)/m)?.[1];
     return { version, privilegedWriters: priv !== undefined ? Number(priv) : null, extraSchemas: sc && sc !== "?" ? Number(sc) : null, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, orphanDefiners: orph !== undefined ? Number(orph) : null };
   }
-  return { version, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, canFence: output.includes("TUGRA_PROBE fence=ok") ? true : output.includes("TUGRA_PROBE fence=no") ? false : null };
+  const probe: OtherDbProbe = { version, accountsReadable: output.includes("TUGRA_PROBE accounts=ok") ? true : output.includes("TUGRA_PROBE accounts=no") ? false : null, canFence: output.includes("TUGRA_PROBE fence=ok") ? true : output.includes("TUGRA_PROBE fence=no") ? false : null };
+  const word = (key: string) => output.match(new RegExp(`^TUGRA_PROBE ${key}=(\\S+)`, "m"))?.[1];
+  const num = (key: string) => {
+    const v = word(key);
+    return v !== undefined && /^\d+$/.test(v) ? Number(v) : undefined;
+  };
+  const mode = word("mode");
+  if (mode) probe.mode = mode;
+  const role = word("role");
+  if (role) probe.role = role;
+  const replicas = num("replicas");
+  if (replicas !== undefined) probe.replicas = replicas;
+  const maxmemory = num("maxmemory");
+  if (maxmemory !== undefined) probe.maxmemory = maxmemory;
+  const policy = word("policy");
+  if (policy) probe.policy = policy;
+  const clients = num("clients");
+  if (clients !== undefined) probe.clients = clients;
+  const paths = new Map<string, string>();
+  for (const m of output.matchAll(/^TUGRA_PROBE modpath=([^=\n]+)=(\S+)$/gm)) paths.set(m[1], m[2]);
+  const names = [...output.matchAll(/^TUGRA_PROBE module=(\S+)$/gm)].map((m) => m[1]);
+  if (names.length) probe.modules = names.map((name) => ({ name, path: paths.get(name) ?? null }));
+  const mounts = [...output.matchAll(/^TUGRA_PROBE mount=(\S+)$/gm)].map((m) => m[1]);
+  if (mounts.length) probe.mounts = mounts;
+  return probe;
 }
 
 /** Probes the running source databases of a project move (read-only) and applies the rules. */
@@ -183,7 +324,7 @@ export class OtherDbPreflightService {
     return { ...(await this.probeRow(d, d.serverId, true)), engine: d.engine, image: d.image, name: d.name };
   }
 
-  private async probeRow(d: { id: string; name: string; engine: string; image: string; credentials: string; configFileEnc: string | null }, serverId: string, online: boolean): Promise<{ probe: OtherDbProbe | null; configReplicaSet: string | null }> {
+  private async probeRow(d: { id: string; name: string; engine: string; image: string; credentials: string; configFileEnc: string | null }, serverId: string, online: boolean): Promise<{ probe: OtherDbProbe | null; configReplicaSet: string | null; configText: string | null }> {
     let creds: DbCredentials | null = null;
     let config: string | null = null;
     try {
@@ -208,18 +349,51 @@ export class OtherDbPreflightService {
         this.log.warn(`database probe failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
       }
     }
-    return { probe, configReplicaSet: d.engine === "MONGO" ? configReplicaSet(config) : null };
+    return { probe, configReplicaSet: d.engine === "MONGO" ? configReplicaSet(config) : null, configText: config };
   }
 
-  async assess(input: { databaseIds: string[]; serverId: string; online: boolean; acknowledge: { mongoReplicaSet?: boolean; mysqlOrphanDefiners?: boolean } }): Promise<{ blockers: PlanBlocker[]; warnings: Plan["warnings"] }> {
+  /** The modules of a Redis / KeyDB source that the image of its copy lacks: null when that could not be established (see judgeModules). */
+  private async missingModules(probe: OtherDbProbe, image: string, targetServerId: string | undefined): Promise<string[] | null> {
+    const modules = probe.modules ?? [];
+    if (modules.length === 0) return [];
+    const mounts = probe.mounts ?? [];
+    const needTarget = modules.filter((m) => !(m.path && mounts.some((x) => x !== "/" && (m.path === x || m.path!.startsWith(`${x.replace(/\/$/, "")}/`)))));
+    const paths = needTarget.map((m) => m.path).filter((x): x is string => !!x && /^[A-Za-z0-9_./+-]+$/.test(x));
+    let out: string | null = null;
+    if (paths.length > 0 && targetServerId) {
+      try {
+        const r = await this.agentWs.sendCommand(targetServerId, redisModuleTargetLines(image, paths).join("\n"), "database", 15 * 60_000);
+        out = r.exitCode === 0 ? r.output : null;
+      } catch (e) {
+        this.log.warn(`module check failed: ${e instanceof Error ? e.constructor.name : "unknown"}`);
+      }
+    }
+    return judgeModules(modules, mounts, out);
+  }
+
+  async assess(input: { databaseIds: string[]; serverId: string; online: boolean; acknowledge: { mongoReplicaSet?: boolean; mysqlOrphanDefiners?: boolean }; targetServerId?: string }): Promise<{ blockers: PlanBlocker[]; warnings: Plan["warnings"] }> {
     const rows = await this.prisma.database.findMany({
       where: { id: { in: input.databaseIds }, serverId: input.serverId, status: "RUNNING", engine: { in: [...PREFLIGHT_OTHER_ENGINES] as never } },
-      select: { id: true, name: true, engine: true, image: true, credentials: true, configFileEnc: true },
+      select: { id: true, name: true, engine: true, image: true, credentials: true, configFileEnc: true, hostPort: true },
     });
+    let targetMem: number | null | undefined;
     const facts: OtherDbFacts[] = [];
     for (const d of rows) {
       const r = await this.probeRow(d, input.serverId, input.online);
-      facts.push({ name: d.name, engine: d.engine, image: d.image, configReplicaSet: r.configReplicaSet, probe: r.probe });
+      const fact: OtherDbFacts = { name: d.name, engine: d.engine, image: d.image, configReplicaSet: r.configReplicaSet, probe: r.probe };
+      if ((d.engine === "REDIS" || d.engine === "KEYDB") && r.probe) {
+        fact.hostPort = (d as { hostPort?: number | null }).hostPort ?? null;
+        fact.configText = r.configText;
+        if (input.targetServerId && (r.probe.maxmemory ?? 0) > 0) {
+          if (targetMem === undefined) {
+            const t = await this.prisma.server?.findUnique({ where: { id: input.targetServerId }, select: { memTotalBytes: true } }).catch(() => null);
+            targetMem = t?.memTotalBytes != null ? Number(t.memTotalBytes) : null;
+          }
+          fact.targetMemBytes = targetMem;
+        }
+        if ((r.probe.modules ?? []).length > 0) fact.missingModules = input.online ? await this.missingModules(r.probe, d.image, input.targetServerId) : null;
+      }
+      facts.push(fact);
     }
     return assessOtherDbMoves(facts, input.acknowledge);
   }

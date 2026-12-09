@@ -227,7 +227,7 @@ export class ProjectMovesService {
     }
     // MongoDB replica set, server versions, MySQL schemas and accounts: asked of each running source database (read-only)
     if (this.otherDbs && source.serverId && source.serverId !== target.id) {
-      const extra = await this.otherDbs.assess({ databaseIds: dbIds, serverId: source.serverId, online: bothOnline, acknowledge: input.acknowledge });
+      const extra = await this.otherDbs.assess({ databaseIds: dbIds, serverId: source.serverId, online: bothOnline, acknowledge: input.acknowledge, targetServerId: target.id });
       plan.blockers.push(...extra.blockers);
       plan.warnings.push(...extra.warnings);
     }

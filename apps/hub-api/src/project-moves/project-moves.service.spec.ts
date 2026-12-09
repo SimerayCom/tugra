@@ -112,7 +112,7 @@ describe("ProjectMovesService.preview: MySQL / MariaDB, MongoDB and Redis / KeyD
   it("asks the probes about the running databases of the source server, with the owner's acknowledgements, and adds what they find", async () => {
     const t = make({ otherDbs: { blockers: [{ code: "db_replica_set", ref: "main" }], warnings: [{ code: "db_extra_schemas", ref: "main" }] } });
     const p = await t.svc.preview("u1", { ...(PREVIEW as object), acknowledge: { mongoReplicaSet: true } } as never);
-    expect(t.otherDbs.assess).toHaveBeenCalledWith({ databaseIds: ["d1"], serverId: "s1", online: true, acknowledge: { mongoReplicaSet: true } });
+    expect(t.otherDbs.assess).toHaveBeenCalledWith({ databaseIds: ["d1"], serverId: "s1", online: true, acknowledge: { mongoReplicaSet: true }, targetServerId: "s2" });
     expect(p.blockers).toContainEqual({ code: "db_replica_set", ref: "main" });
     expect(p.warnings).toContainEqual({ code: "db_extra_schemas", ref: "main" });
   });
