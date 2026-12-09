@@ -281,8 +281,11 @@ export type ProbeVia = "coolify" | "tugra-dark" | "local";
  * judged by its own check, not here). The body is hashed on the host and never printed. `twice` fetches twice so a page that changes on
  * every request (a timestamp, a nonce) can be told from one that is the same each time: both hashes are printed.
  */
-export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly string[]; path: string; twice?: boolean; paths?: Readonly<Record<string, string>> }): string {
+export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly string[]; path: string; twice?: boolean; paths?: Readonly<Record<string, string>>; fetchSecs?: number }): string {
   assertHosts(o.hosts);
+  // the time one fetch may take (curl's -m): 10 s unless the caller has less time left (the dark test runs on a deadline)
+  const secs = o.fetchSecs === undefined ? 10 : Math.floor(o.fetchSecs);
+  if (!Number.isInteger(secs) || secs < 1 || secs > 10) throw new Error("inplace: invalid fetch time");
   if (!PROBE_PATH_RE.test(o.path)) throw new Error("inplace: invalid path");
   // a host routed at a path (Coolify's `Host && PathPrefix`) is probed there: its root may not be the app at all
   const own = o.hosts.filter((h) => o.paths?.[h] !== undefined && o.paths[h] !== o.path);
@@ -296,7 +299,7 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
       : ["IP=127.0.0.1"];
   // status, size and (for a redirect) where to, as one word each; the query string and fragment of a redirect never leave the host
   const one = (n: number) => [
-    `  o${n}=$(curl -ksS -o "$T" -m 10 -w '%{http_code} %{size_download} %{redirect_url}' --resolve "$H:443:$IP" "https://$H$P" 2>/dev/null) || o${n}="000 0 "`,
+    `  o${n}=$(curl -ksS -o "$T" -m ${secs} -w '%{http_code} %{size_download} %{redirect_url}' --resolve "$H:443:$IP" "https://$H$P" 2>/dev/null) || o${n}="000 0 "`,
     `  c${n}=\${o${n}%% *}; r${n}=\${o${n}#* }; z${n}=\${r${n}%% *}; l${n}=\${r${n}#* }`,
     `  h${n}=$(hashfile "$T")`,
   ];
@@ -318,7 +321,7 @@ export function buildInPlaceProbeScript(o: { via: ProbeVia; hosts: readonly stri
     ...one(1),
     ...(o.twice ? one(2) : ["  c2=$c1; h2=$h1"]),
     '  l1=${l1%%[?#]*}; l1=$(printf %s "$l1" | tr -d \'|\\r\\n\' | cut -c1-200)',
-    `  printf '${IP_MARK.probe}|%s|%s|%s|%s|%s|%s\\n' "$H" "\${c1:-000}" "\${h1:-none}" "\${h2:-none}" "\${z1:-0}" "$l1"`,
+    `  printf '${IP_MARK.probe}|%s|%s|%s|%s|%s|%s|%s\\n' "$H" "\${c1:-000}" "\${h1:-none}" "\${h2:-none}" "\${z1:-0}" "$l1" "\${c2:-000}"`,
     "done",
     `echo ${IP_MARK.probeEnd}`,
     "",
@@ -336,6 +339,11 @@ export interface ProbeResult {
   size?: number | null;
   /** Where the first fetch redirected to (no query string, no fragment), when it did. */
   location?: string | null;
+  /**
+   * HTTP status of the second fetch (null = no answer), when the host fetched twice and said so (absent in a record of an older hub or a single fetch).
+   * A pair whose two statuses differ is not a reading of the page: it cannot show that the page varies, and it cannot stand as a yardstick.
+   */
+  status2?: number | null;
 }
 export type ProbeOutput = { kind: "noproxy" } | { kind: "nocurl" } | { kind: "ok"; hosts: Record<string, ProbeResult> };
 
@@ -351,11 +359,13 @@ export function parseInPlaceProbe(out: string, requested: readonly string[]): Pr
   const h = (v: string): string | null => (HEX64.test(v) ? v : null);
   for (const l of lines) {
     const f = l.split("|");
-    if (f[0] !== IP_MARK.probe || (f.length !== 5 && f.length !== 7) || !want.has(f[1]) || !/^\d{3}$/.test(f[2])) continue;
+    if (f[0] !== IP_MARK.probe || (f.length !== 5 && f.length !== 7 && f.length !== 8) || !want.has(f[1]) || !/^\d{3}$/.test(f[2])) continue;
     const status = Number(f[2]);
-    const size = f.length === 7 && /^\d{1,12}$/.test(f[5]) ? Number(f[5]) : null;
-    const loc = f.length === 7 && /^[\x21-\x7e]{1,200}$/.test(f[6]) ? f[6] : null;
-    hosts[f[1]] = { status: status === 0 ? null : status, hash: h(f[3]), hash2: h(f[4]), size, location: loc };
+    const long = f.length >= 7;
+    const size = long && /^\d{1,12}$/.test(f[5]) ? Number(f[5]) : null;
+    const loc = long && /^[\x21-\x7e]{1,200}$/.test(f[6]) ? f[6] : null;
+    const status2 = f.length === 8 && /^\d{3}$/.test(f[7]) ? (Number(f[7]) === 0 ? null : Number(f[7])) : undefined;
+    hosts[f[1]] = { status: status === 0 ? null : status, hash: h(f[3]), hash2: h(f[4]), size, location: loc, ...(status2 !== undefined ? { status2 } : {}) };
   }
   return { kind: "ok", hosts };
 }

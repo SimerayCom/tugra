@@ -91,6 +91,8 @@ export interface TakeoverItem extends Omit<TakeoverItemView, "members"> {
   issues: TakeoverIssueCode[];
   /** What Coolify's proxy answered for each domain before the switch (the yardstick of every later check). */
   baseline: Record<string, ProbeResult>;
+  /** When each host of `baseline` was last read (ISO): a test that has to go on over several calls reuses what it read recently instead of reading it all again. */
+  baselineAt?: Record<string, string>;
   /** Serial of the fallback certificate per domain, once it was installed (hex), and when it started to be served. */
   fallbackSerial: Record<string, string | null>;
   fallbackAt: Record<string, string>;
@@ -251,9 +253,18 @@ export const checkOf = (reason: CheckReason, coolify: ProbeResult | undefined, t
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 const isRedirect = (status: number | null): boolean => status !== null && REDIRECT_CODES.has(status);
 
+/**
+ * Do the two fetches of a read of one side agree on the status? A pair of two different statuses (one fetch answered, the other timed out or was
+ * an error page) is not a reading of the page: it cannot stand as a yardstick, and the unequal bodies it holds do not show that the page varies.
+ * A read that carries no second status (an older hub, a single fetch) has nothing to disagree.
+ */
+export const pairOk = (p: ProbeResult | undefined): boolean => !p || p.status2 === undefined || p.status2 === p.status;
+
 export function judgeProbe(baseline: ProbeResult | undefined, candidate: ProbeResult | undefined): CheckVerdict {
   if (!candidate) return { ok: false, reason: "no_answer" };
   if (candidate.status === null) return { ok: false, reason: "unreachable" };
+  // a yardstick whose two fetches disagree cannot judge anything: neither a pass nor a difference
+  if (!pairOk(baseline)) return { ok: false, reason: "no_answer" };
   const b = baseline;
   const baseBroken = !b || b.status === null || b.status >= 500;
   if (baseBroken) {
@@ -395,22 +406,61 @@ export const CERT_BATCH = 5;
 
 // ───────────────────────────── gates ─────────────────────────────
 
-export type SwapGate = { ok: true } | { ok: false; code: "no_items" | "not_tested" | "test_failed" | "item_not_ready"; itemRef?: string; host?: string };
+export type SwapGate = { ok: true } | { ok: false; code: "no_items" | "not_tested" | "test_failed" | "item_not_ready" | "route_ambiguous" | "no_baseline"; itemRef?: string; host?: string };
+
+/**
+ * A hostname that is routed at more than one path across the takeover's domains (or at a path in one app and at its root in another). The test
+ * and the check after the switch look at one path per hostname, so a pass on one route would stand for the other. Until every route has its own
+ * look, such a takeover is not taken over. Returns the first such host and the app of its second route.
+ */
+export function ambiguousRoute(items: readonly Pick<TakeoverItem, "state" | "itemRef" | "domains">[]): { host: string; itemRef: string } | null {
+  const seen = new Map<string, string>();
+  for (const i of items) {
+    if (i.state === "skipped") continue;
+    for (const d of i.domains) {
+      const path = d.path ?? "/";
+      const before = seen.get(d.host);
+      if (before === undefined) seen.set(d.host, path);
+      else if (before !== path) return { host: d.host, itemRef: i.itemRef };
+    }
+  }
+  return null;
+}
 
 /**
  * May the ports be taken? Every app that takes part must be prepared. Every domain of an app that runs alongside must have PASSED the
  * temporary check. Apps that share data with Coolify's copy cannot run alongside, so their domains are checked right after the switch
  * instead (and "give back" is the answer to a failure there); they never block here for lack of a test, only for a prepared failure.
  */
-export function swapGate(items: readonly TakeoverItem[]): SwapGate {
+/** How long what a test settled (a domain that passed, a yardstick that was read) is good for: a pass older than this does not authorize the switch. */
+export const EVIDENCE_FRESH_MS = 10 * 60_000;
+
+/** Is Coolify's answer for this host read and fit to compare with (both of its fetches agree)? A broken answer is a reading too. */
+export const hasBaseline = (i: Pick<TakeoverItem, "baseline">, host: string): boolean => !!i.baseline[host] && pairOk(i.baseline[host]);
+
+export function swapGate(items: readonly TakeoverItem[], latest: string | null = null, now?: Date): SwapGate {
   const active = items.filter((i) => i.state !== "skipped");
   if (active.length === 0) return { ok: false, code: "no_items" };
+  const route = ambiguousRoute(items);
+  if (route) return { ok: false, code: "route_ambiguous", itemRef: route.itemRef, host: route.host };
+  // the latest test could not be made (a probe that cannot be read), or is not finished (it was interrupted): an earlier pass does not stand for it
+  if (latest === "probe_unavailable" || latest === "test_open") {
+    for (const i of active) {
+      if (i.exclusive || i.afterSwitch) continue;
+      const d = i.domains[0];
+      if (d) return { ok: false, code: "not_tested", itemRef: i.itemRef, host: d.host };
+    }
+  }
   for (const i of active) {
     if (i.state !== "prepared") return { ok: false, code: "item_not_ready", itemRef: i.itemRef };
+    // every routed domain, an app that starts at the switch included, needs Coolify's answer read before the switch: the check after it holds the copy to it
+    if (now) for (const d of i.domains) if (!hasBaseline(i, d.host)) return { ok: false, code: "no_baseline", itemRef: i.itemRef, host: d.host };
     if (i.exclusive || i.afterSwitch) continue;
     for (const d of i.domains) {
       if (d.tempCheck === "failed") return { ok: false, code: "test_failed", itemRef: i.itemRef, host: d.host };
       if (d.tempCheck !== "ok") return { ok: false, code: "not_tested", itemRef: i.itemRef, host: d.host };
+      // a pass is good for a while: one produced longer ago than that (the owner came back late) is tested again, whatever the flag says
+      if (now && !(d.passedAt && now.getTime() - Date.parse(d.passedAt) < EVIDENCE_FRESH_MS)) return { ok: false, code: "not_tested", itemRef: i.itemRef, host: d.host };
     }
   }
   return { ok: true };
@@ -484,7 +534,7 @@ export function toItemView(i: TakeoverItem): TakeoverItemView {
     ...(i.switchReason ? { switchReason: i.switchReason } : i.exclusive ? { switchReason: "shares_data" as const } : {}),
     ...(i.ready ? { ready: i.ready } : {}),
     ...(i.issues.length ? { issues: i.issues } : {}),
-    domains: i.domains.map((d) => ({ host: d.host, ...(d.path ? { path: d.path } : {}), tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}) })),
+    domains: i.domains.map((d) => ({ host: d.host, ...(d.path ? { path: d.path } : {}), tempCheck: d.tempCheck, finalCheck: d.finalCheck, cert: d.cert, ...(d.check ? { check: d.check } : {}), ...(d.finalCheckInfo ? { finalCheckInfo: d.finalCheckInfo } : {}) })),
   };
 }
 

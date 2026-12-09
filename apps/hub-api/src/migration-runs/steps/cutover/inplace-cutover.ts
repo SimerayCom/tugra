@@ -18,6 +18,7 @@ import { RunLeaseLostError, StepFailure, makeGate, type ActResult, type CompResu
 import { INPLACE_RUN_PORT, type InPlaceRunPort, type RunTakeoverState } from "../../../coolify-inplace/inplace-run";
 import { approvalValid, chk, iso, webhookRepointChecks } from "./run-cutover-logic";
 import { CutoverWorld, type GitWebhookApp, type SwapRow } from "./cutover-world.service";
+import { ambiguousRoute } from "../../../coolify-inplace/inplace-plan";
 import { CUTOVER_FAILURE, INPLACE_CERT_DEADLINE_MS, dbFailureParams, dbLoginBlock, dbSpecBlock, INPLACE_POLL_MS, INPLACE_VERIFY_DEADLINE_MS, activeHosts, activeRefs, afterSwapFindings, isCleanPutBack, planDrift, refusalOf, staleWorkers } from "../inplace/inplace-run-logic";
 
 /** What this step reads of CUTOVER's observation (the handler's own type extends it). */
@@ -173,7 +174,9 @@ export class InPlaceCutover {
     // was being compared when the step stopped (not tested yet, a failed try) is compared the next time too: the swap never rests on an unchecked plan.
     const stale = st.status === "TESTING" && staleWorkers(st).length > 0;
     const driftPending = ctx.step.compensation?.inPlaceDriftPending === true && st.status === "TESTING";
-    if (((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") || stale || driftPending) {
+    // the passes of the dark test expire: the owner's go-ahead may come long after them, and the swap then asks for the test again (against the same reviewed plan)
+    const retest = st.status === "TESTING" && !st.gate.ok && st.gate.code === "not_tested";
+    if (((isCleanPutBack(st) || (st.status === "GIVEN_BACK" && driftRefused)) && ctx.trigger === "retry") || stale || driftPending || retest) {
       const verify = ctx.stepState("VERIFY");
       if (verify.status !== "PASSED") throw new StepFailure("cutover.verify-not-passed", {}, false);
       // the owner's "Try again" is the go-ahead for the same reviewed plan (the drift check below refuses any other): an approval that stood when the first
@@ -300,14 +303,20 @@ export class InPlaceCutover {
     // the verify put the swap back by itself (a domain, certificate or database check failed): Coolify serves and runs its jobs again
     if (st.status === "GIVEN_BACK" || st.status === "FAILED") await this.reholdSettings(ctx);
     const found = afterSwapFindings(st);
-    if (found.checkFailed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
+    // the ports were found lost: nothing below completes the step, whatever the domains passed before (Coolify's proxy may be serving them)
+    if (st.failureCode === "swap_lost" || st.failureCode === "route_ambiguous" || st.failureCode === "baseline_missing") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
+    // a takeover made before routes were told apart may serve one hostname at two paths: its passes stood for one look per hostname, so it does not complete
+    if (ambiguousRoute(st.items.map((i) => ({ state: (i.skipped ? "skipped" : "prepared") as "skipped" | "prepared", itemRef: i.itemRef, domains: i.domains })))) throw new StepFailure(CUTOVER_FAILURE.route_ambiguous, dbFailureParams(st), true);
+    // the freeze ends only when every active host has passed its check through Tugra's own proxy: one still pending is not served yet
+    const notPassed = st.status === "SWAPPED" || st.status === "VERIFIED" ? found.unverified : found.checkFailed;
+    if (notPassed.length === 0 && !run.freezeEndedAt) await ctx.patchRun({ freezeEndedAt: ctx.now() });
     if (st.verified) {
       await this.releaseSettings(ctx);
       await this.releaseAutoDeploy(ctx);
       return { outcome: "done" };
     }
 
-    if (found.checkFailed.length > 0 && age > INPLACE_VERIFY_DEADLINE_MS) throw new StepFailure("cutover.inplace-host-not-verified", { hosts: found.checkFailed.slice(0, 20), minutes: Math.round(INPLACE_VERIFY_DEADLINE_MS / 60_000) }, true);
+    if (notPassed.length > 0 && age > INPLACE_VERIFY_DEADLINE_MS) throw new StepFailure("cutover.inplace-host-not-verified", { hosts: [...new Set(notPassed)].slice(0, 20), minutes: Math.round(INPLACE_VERIFY_DEADLINE_MS / 60_000) }, true);
     if (st.failureCode && st.failureCode !== "fallback_overdue") throw new StepFailure(CUTOVER_FAILURE[st.failureCode], dbFailureParams(st), true);
     // attempts used up (or the deadline passed): Coolify's certificate stays on those domains and the owner decides; never a quiet stop
     if ((!st.certWorkLeft && found.noCert.length > 0) || age > INPLACE_CERT_DEADLINE_MS) throw new StepFailure("cutover.inplace-certs-pending", { domains: found.noCert.slice(0, 20) }, true);

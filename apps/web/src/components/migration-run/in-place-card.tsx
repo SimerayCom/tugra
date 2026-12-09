@@ -46,7 +46,7 @@ function StateMark({ state }: { state: AppState }) {
 }
 
 /** What each side answered, side by side, so the owner sees the difference instead of being told there is one. */
-function Evidence({ reason, coolify, tugra }: { reason: DomainEvidence["reason"]; coolify: DomainAnswer | null; tugra: DomainAnswer | null }) {
+function Evidence({ reason, coolify, tugra, checks }: { reason: DomainEvidence["reason"]; coolify: DomainAnswer | null; tugra: DomainAnswer | null; checks?: DomainEvidence["checks"] }) {
   const t = useT();
   const side = (name: string, a: DomainAnswer | null) => (
     <div style={{ minWidth: 0, flex: "1 1 160px" }}>
@@ -62,6 +62,11 @@ function Evidence({ reason, coolify, tugra }: { reason: DomainEvidence["reason"]
   return (
     <div data-testid="in-place-evidence" role="group" aria-label={t("inPlaceRun.evidence.title")} style={{ marginTop: 4 }}>
       <div data-testid="in-place-reason" style={{ fontSize: 12, color: "var(--c-tx2)", lineHeight: 1.5 }}>{t(`inPlaceRun.reason.${reason}`)}</div>
+      {checks && (
+        <div data-testid="in-place-checks" style={{ fontSize: 12, color: "var(--c-tx3)", lineHeight: 1.5 }}>
+          {[checks.readyPolls > 0 ? t("inPlaceRun.evidence.waited", { count: checks.readyPolls }) : "", checks.comparisons > 0 ? t("inPlaceRun.evidence.compared", { count: checks.comparisons }) : ""].filter(Boolean).join(" ")}
+        </div>
+      )}
       {(coolify || tugra) && (
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 4 }}>
           {side(t("inPlaceRun.evidence.coolify"), coolify)}
@@ -104,11 +109,11 @@ function AppRow({ item, takeover }: { item: TakeoverItemView; takeover: Takeover
         {item.kind !== "database" && item.kind !== "service" && item.domains.length > 0 && (
           <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 2 }}>
             {item.domains.map((d) => {
-              const ev = d.tempCheck !== "ok" ? domainEvidence(d) : null;
+              const ev = d.tempCheck !== "ok" || d.finalCheck === "failed" ? domainEvidence(d) : null;
               return (
                 <li key={d.host} style={{ minWidth: 0 }}>
                   <span className="mono" style={{ fontSize: 12, color: d.tempCheck === "failed" ? "var(--c-r)" : "var(--c-tx2)", overflowWrap: "anywhere" }}>{d.host}</span>
-                  {ev && <Evidence reason={ev.reason} coolify={ev.coolify} tugra={ev.tugra} />}
+                  {ev && <Evidence reason={ev.reason} coolify={ev.coolify} tugra={ev.tugra} checks={ev.checks} />}
                 </li>
               );
             })}

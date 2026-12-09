@@ -238,6 +238,8 @@ export interface DomainEvidence {
   reason: TakeoverCheckReason;
   coolify: DomainAnswer | null;
   tugra: DomainAnswer | null;
+  /** What the verdict rests on, when the hub said (absent for a record of an older hub): looks that found the copy not answering yet, and looks compared with Coolify's answer. */
+  checks?: { readyPolls: number; comparisons: number };
 }
 
 type ItemDomain = TakeoverItemView["domains"][number];
@@ -254,9 +256,10 @@ const answerOf = (a: TakeoverAnswer | null | undefined): DomainAnswer | null => 
  * say "no answer" for it rather than leave it out.
  */
 export function domainEvidence(d: ItemDomain): DomainEvidence | null {
-  const c = d.check;
+  // after the switch the verdict of the check through Tugra's own proxy is the one that counts; before it, the test beside Coolify's copy
+  const c = d.finalCheck === "failed" ? (d.finalCheckInfo ?? d.check) : d.check;
   if (!c || c.reason === "ok") return null;
-  return { reason: c.reason, coolify: answerOf(c.coolify), tugra: answerOf(c.tugra) };
+  return { reason: c.reason, coolify: answerOf(c.coolify), tugra: answerOf(c.tugra), ...(c.checks && (c.checks.readyPolls > 0 || c.checks.comparisons > 0) ? { checks: { readyPolls: c.checks.readyPolls, comparisons: c.checks.comparisons } } : {}) };
 }
 
 /** The Tugra app behind an item (for its favicon) and the key of its image's brand icon, when the hub sent them. */

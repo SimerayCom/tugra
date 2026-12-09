@@ -268,6 +268,16 @@ export class Box implements InPlaceWorld {
   appExits = new Set<string>();
   /** hosts whose app answers 502 through Tugra for the next N probes even though its container is up (a server that listens late) */
   warm = new Map<string, number>();
+  /** the same through the proxy that owns the box's ports (the check right after the switch): 502 for the next N probes */
+  warmFinal = new Map<string, number>();
+  /** a page Tugra's copy serves instead of the usual one, by host */
+  tugraPage = new Map<string, string>();
+  /** a page Coolify serves instead of the usual one (the live site changed meanwhile), by host */
+  coolifyPage = new Map<string, string>();
+  /** per host: for each next probe of Coolify's proxy, true = it answers 502 (an outage of the live site), "second" = the first fetch is fine and the second fails (502), false = as usual; consumed one per probe */
+  coolifyOutage = new Map<string, Array<boolean | "second">>();
+  /** hosts that answer different content through the proxy that owns the ports for the next N probes (a page that is still rendering), then the real one */
+  differsFinal = new Map<string, number>();
   /** hosts that answer a redirect through Tugra */
   redirects = new Map<string, string>();
   noCurl = false;
@@ -568,11 +578,11 @@ export class Box implements InPlaceWorld {
     }
     const app = this.apps.find((a) => a.host === host);
     if (!app) return { status: 404, content: "404 page not found" };
-    if (via === "coolify") return app.ctrId && this.ctrs.get(app.ctrId)?.running ? { status: 200, content: `page ${host}` } : { status: 502, content: "bad gateway" };
+    if (via === "coolify") return app.ctrId && this.ctrs.get(app.ctrId)?.running ? { status: 200, content: this.coolifyPage.get(host) ?? `page ${host}` } : { status: 502, content: "bad gateway" };
     if (!this.tugraRunning.has(app.appId)) return { status: 404, content: "404 page not found" };
     // a container that is still coming up answers nothing yet: the proxy says bad gateway
     if ((this.booting.get(app.appId) ?? 0) > 0) return { status: 502, content: "bad gateway" };
-    return { status: 200, content: this.differs.has(host) ? `other ${host}` : `page ${host}` };
+    return { status: 200, content: this.differs.has(host) ? `other ${host}` : (this.tugraPage.get(host) ?? `page ${host}`) };
   }
   private answer(host: string, who: "coolify" | "tugra", n: number): { status: number; hash: string } {
     const p = this.page(host, who);
@@ -1123,11 +1133,25 @@ export class Box implements InPlaceWorld {
         this.warm.set(h, (this.warm.get(h) as number) - 1);
         a = { status: 502, hash: sha("bad gateway") };
       }
-      const b = twice ? this.answer(h, who, 2) : a;
+      if (!dark && who === "tugra" && (this.warmFinal.get(h) ?? 0) > 0) {
+        this.warmFinal.set(h, (this.warmFinal.get(h) as number) - 1);
+        a = { status: 502, hash: sha("bad gateway") };
+      } else if (!dark && who === "tugra" && (this.differsFinal.get(h) ?? 0) > 0) {
+        this.differsFinal.set(h, (this.differsFinal.get(h) as number) - 1);
+        a = { status: a.status, hash: sha("half rendered") };
+      }
+      let b = twice ? this.answer(h, who, 2) : a;
+      const outage = !dark && who === "coolify" ? this.coolifyOutage.get(h) : undefined;
+      const hit = outage?.length ? outage.shift() : false;
+      if (hit === "second") b = { status: 502, hash: sha("bad gateway") };
+      else if (hit) {
+        a = { status: 502, hash: sha("bad gateway") };
+        b = a;
+      }
       const redirect = dark ? this.redirects.get(h) : undefined;
       const status = redirect ? 301 : a.status;
       const size = status === 502 ? 11 : redirect ? 0 : 1000 + h.length;
-      return `TUGRA_IP_PROBE|${h}|${status}|${a.hash}|${b.hash}|${size}|${redirect ?? ""}`;
+      return `TUGRA_IP_PROBE|${h}|${status}|${a.hash}|${b.hash}|${size}|${redirect ?? ""}|${redirect ? 301 : b.status}`;
     });
     this.events.push(`probe:${dark ? "dark" : who === "tugra" ? "local" : "coolify"}`);
     return [...out, "TUGRA_IP_PROBE_END"].join("\n");
@@ -1444,6 +1468,10 @@ export class Box implements InPlaceWorld {
   async sleep(): Promise<void> {
     this.sleeps += 1;
     this.clock = new Date(this.clock.getTime() + 5_000);
+  }
+  /** The test world's monotonic clock moves with its clock (a sleep or a slow command), so a deadline can be proved on it. */
+  mono(): number {
+    return this.clock.getTime();
   }
   now(): Date {
     return this.clock;

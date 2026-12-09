@@ -111,6 +111,8 @@ export class InPlaceRunSteps {
     const gate = state.gate;
     if (!gate.ok) {
       if (gate.code === "no_items") throw new StepFailure("deploy-dark.inplace-no-apps", {}, false);
+      // a hostname routed at more than one path cannot be told apart by the test (one look per hostname): the owner is told which, never left waiting
+      if (gate.code === "route_ambiguous") throw new StepFailure("deploy-dark.inplace-route-ambiguous", { host: gate.host ?? "" }, false);
       if (gate.code === "test_failed") {
         // the domain that did not pass, with the app's name and why (what each side answered is on the takeover's item: the run page shows it)
         const item = state.items.find((i) => i.itemRef === gate.itemRef);
@@ -122,6 +124,9 @@ export class InPlaceRunSteps {
             app: item?.name ?? "",
             item: gate.itemRef ?? "",
             reason: check?.reason ?? "",
+            // what the verdict rests on: looks that found the copy not answering yet, and looks compared with Coolify's answer
+            readyPolls: check?.checks?.readyPolls ?? null,
+            comparisons: check?.checks?.comparisons ?? null,
             // what each side answered (status, bytes, where a redirect goes): no body, no query string
             coolifyStatus: check?.coolify?.status ?? null,
             coolifyBytes: check?.coolify?.bytes ?? null,
