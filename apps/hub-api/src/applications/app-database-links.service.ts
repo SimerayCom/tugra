@@ -11,7 +11,7 @@ import { hasNetworkOpt } from "../deploy/deploy-script";
 import { isLinkEnvKeyAllowed } from "../common/env-key";
 import { encodeEnvMeta, parseEnvMeta, pruneMeta } from "../common/env-flags";
 import type { DbEngine } from "../databases/database-script";
-import { linkRoute, linkRouteReasonText, defaultEnvVar, derivedEnvVar, redisDbIndexOf, supportsDbIndex, withRedisDbIndex } from "./db-link";
+import { linkRoute, linkRouteReasonText, defaultEnvVar, derivedEnvVar, redisDbIndexOf, redisDbIndexUnkeepable, supportsDbIndex, withRedisDbIndex } from "./db-link";
 
 /** One link as returned by the read API — NEVER the URI/host/password (those live only on the DB's own
  *  connection card + in the deploy env-file). A DB the caller can't access is a `restricted` placeholder. */
@@ -170,7 +170,9 @@ export class AppDatabaseLinksService {
 
     const envVar = this.chooseEnvVar(input.envVar, db, await this.takenEnvVars(appId));
 
-    const adopt = input.adoptEnv === true && this.appEnvKeys(app).has(envVar);
+    // a variable that names a database number the link cannot keep (`/cache`) is never taken over: deleting it would send the app to database 0
+    const unkeepable = input.dbIndex === undefined && supportsDbIndex(db.engine) && redisDbIndexUnkeepable(this.appEnv(app)[envVar] ?? "");
+    const adopt = input.adoptEnv === true && this.appEnvKeys(app).has(envVar) && !unkeepable;
     // the logical database the app already uses (redis://host:port/3 in the variable the link takes over): it is kept, never reset to 0
     const adopted = adopt && supportsDbIndex(db.engine) ? redisDbIndexOf(this.appEnv(app)[envVar] ?? "") : null;
     const dbIndex = input.dbIndex !== undefined ? input.dbIndex : adopted;

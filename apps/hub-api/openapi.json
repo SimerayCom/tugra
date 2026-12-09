@@ -24883,6 +24883,11 @@
                   },
                   "adoptEnv": {
                     "type": "boolean"
+                  },
+                  "dbIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
                   }
                 },
                 "required": [
@@ -62742,6 +62747,9 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128
+                  },
+                  "shortOutage": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

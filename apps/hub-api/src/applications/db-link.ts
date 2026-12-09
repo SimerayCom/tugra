@@ -81,8 +81,8 @@ export function derivedEnvVar(name: string, engine: DbEngine): string {
 }
 
 const REDIS_FAMILY: ReadonlySet<DbEngine> = new Set<DbEngine>(["REDIS", "KEYDB", "DRAGONFLY"]);
-/** The highest logical database number a link accepts (a server's `databases` setting is 16 by default and may be raised). */
-export const MAX_REDIS_DB_INDEX = 1023;
+/** The highest logical database number a link accepts: what the column holds (a server's `databases` setting is 16 by default and may be raised far past that). */
+export const MAX_REDIS_DB_INDEX = 2_147_483_647;
 
 /** Whether the engine's connection string can name a logical database (`redis://host:port/3`). */
 export const supportsDbIndex = (engine: string): boolean => REDIS_FAMILY.has(engine as DbEngine);
@@ -96,10 +96,27 @@ export function withRedisDbIndex(engine: string, uri: string, dbIndex: number | 
   return `${uri.replace(/\/\d*$/, "")}/${dbIndex}`;
 }
 
-/** The logical database a connection string names: `redis://:pw@host:6379/3` or `...?db=3`; null for none (database 0) or a value out of range. */
+const REDIS_URI_PATH = /^rediss?:\/\/[^/?#]*\/([^?#]*)(?:[?#].*)?$/i;
+const REDIS_URI_DB_PARAM = /^rediss?:\/\/[^?#]*\?(?:[^#]*&)?db=([^&#]*)(?:[&#].*)?$/i;
+/** What a connection string names as its database: the path (`/3`) or `?db=3`; null when it names none. */
+const namedDb = (value: string): string | null => {
+  const v = value.trim();
+  const m = REDIS_URI_PATH.exec(v) ?? REDIS_URI_DB_PARAM.exec(v);
+  return m && m[1] !== "" ? m[1] : null;
+};
+
+/** The logical database a connection string names: `redis://:pw@host:6379/3` or `...?db=3`; null for none (database 0) or a value that is not a number a link can keep. */
 export function redisDbIndexOf(value: string): number | null {
-  const m = /^rediss?:\/\/[^/?#]*\/(\d{1,4})(?:[?#].*)?$/i.exec(value.trim()) ?? /^rediss?:\/\/[^?#]*\?(?:[^#]*&)?db=(\d{1,4})(?:[&#].*)?$/i.exec(value.trim());
-  if (!m) return null;
-  const n = Number(m[1]);
+  const raw = namedDb(value);
+  if (raw === null || !/^\d{1,10}$/.test(raw)) return null;
+  const n = Number(raw);
   return n >= 1 && n <= MAX_REDIS_DB_INDEX ? n : null;
+}
+
+/** The string names a database that is not a plain number a link can keep (`/cache`, a number past what the column holds): adopting it would lose where the app's data is. */
+export function redisDbIndexUnkeepable(value: string): boolean {
+  const raw = namedDb(value);
+  if (raw === null) return false;
+  if (!/^\d{1,10}$/.test(raw)) return true;
+  return Number(raw) > MAX_REDIS_DB_INDEX;
 }
