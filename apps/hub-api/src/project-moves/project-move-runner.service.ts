@@ -1188,6 +1188,11 @@ export class ProjectMoveRunnerService {
       const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
       if (exists) await this.databases.remove(row.actorId, st.targetDbId, { keepVolume: false });
     }
+    // The images the staging step put on the target for apps whose own move never started (compose apps carry theirs under move-owned tags):
+    // nothing else would ever remove them. An app that did start its move is cleaned up by that move's own rollback.
+    for (const [appId, st] of Object.entries(plan.apps)) {
+      if (st.stage === "pending") await this.appMoveRunner?.dropStagedCarry(appId, row.targetServerId).catch(() => undefined);
+    }
     await this.audit.log({ actor: row.actorId, action: "project.move.rolled_back", target: row.projectId, meta: { moveId: row.id } });
   }
 

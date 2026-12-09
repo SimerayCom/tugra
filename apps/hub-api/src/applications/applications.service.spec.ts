@@ -7942,11 +7942,13 @@ describe("ApplicationsService — git/build settings", () => {
     const EXACT = "localhost/tugra-exact/app-app1:aaaaaaaaaaaa";
     const composeRow = { ...app, source: "COMPOSE", image: null, clusterId: null, composeFile: "services:\n  web:\n    image: nginx:1.25\n    pull_policy: always\n  worker:\n    image: acme/worker:2\n" };
     const fwd = { trigger: "move", idempotencyKey: `move:${MOVE}`, commitSha: null };
-    const run = async (dep: Record<string, unknown>, carry: Record<string, string> | null = { web: EXACT }) => {
-      const d = deployDeps(composeRow);
+    const REC = { exact: EXACT, original: "nginx:1.25" };
+    const durable = (over: Record<string, unknown> = {}) => ({ serverId: "s1", services: { web: REC }, ...over });
+    const run = async (dep: Record<string, unknown>, carry: Record<string, unknown> | null = { web: REC }, row: Record<string, unknown> = composeRow) => {
+      const d = deployDeps(row);
       const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as Record<string, unknown>;
       prisma.appMove = { findUnique: jest.fn().mockResolvedValue(carry ? { id: MOVE, composeCarry: carry } : { id: MOVE, composeCarry: null }) };
-      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...dep }, composeRow, "u1", false);
+      await (d.svc as unknown as { executeDeploy: (...a: unknown[]) => Promise<unknown> }).executeDeploy({ id: "d1", appId: "app1", status: "RUNNING", ...dep }, row, "u1", false);
       return d;
     };
     const decoded = (cmd: string) => [...cmd.matchAll(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d/g)].map((m) => Buffer.from(m[1], "base64").toString("utf8")).join("\n---\n");
@@ -7969,6 +7971,34 @@ describe("ApplicationsService — git/build settings", () => {
     it("a move that carried nothing deploys exactly as before", async () => {
       const d = await run(fwd, null);
       expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
+    });
+
+    describe("the carry is durable: every later deploy of the app on that server applies it, while the declared image is unchanged", () => {
+      const manual = { trigger: "manual", idempotencyKey: null, commitSha: null };
+      it("an ordinary redeploy runs the carried service from the move's own ref (the original ref may exist only on the old server)", async () => {
+        const d = await run(manual, null, { ...composeRow, composeCarry: durable() });
+        const text = decoded(d.calls[0].cmd);
+        expect(text).toContain(`image: "${EXACT}"`);
+        expect(text).toContain("pull_policy: never");
+      });
+      it("a record for another server (the app was moved again, or rolled back) is not applied", async () => {
+        const d = await run(manual, null, { ...composeRow, composeCarry: durable({ serverId: "s9" }) });
+        expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
+      });
+      it("a deliberate image change drops the override for that service", async () => {
+        const changed = { ...composeRow, composeFile: (composeRow.composeFile as string).replace("nginx:1.25", "nginx:1.27"), composeCarry: durable() };
+        const d = await run(manual, null, changed);
+        expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
+      });
+      it("a rollback of the app re-deploys the compose it restores under the same rule", async () => {
+        const row = { ...composeRow, composeCarry: durable() };
+        const d = deployDeps(row);
+        const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as Record<string, unknown>;
+        prisma.appMove = { findUnique: jest.fn().mockResolvedValue(null) };
+        const plan = { isCompose: true, composeFile: row.composeFile, registryPull: null, target: { id: "t0", configSnapshot: { composeFile: row.composeFile } } };
+        await (d.svc as unknown as { executeRollback: (...a: unknown[]) => Promise<unknown> }).executeRollback({ id: "r1", appId: "app1", status: "RUNNING" }, row, plan, "u1", "t0");
+        expect(decoded(d.calls[0].cmd)).toContain("pull_policy: never");
+      });
     });
   });
 

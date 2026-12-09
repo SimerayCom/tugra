@@ -41,7 +41,8 @@ import { MovePreflightService } from "./move-preflight.service";
 import { describeBuildFailure } from "./build-failure";
 import { adoptCarriedScript, adoptStagedScript, builtImageIdScript, carryRefFor, dropSourceBuildScript, gib, moveBuildHost, parseBuiltImageId, tagForCarryScript, tagRunningImageScript } from "./move-build-carry";
 import { ImageCarryError, ImageCarryService, imageIdx } from "../image-carry/image-carry.service";
-import { carryComposeImages, dropComposeCarryScript } from "./move-compose-images";
+import { carryComposeImages, dropAppExactTagsScript, dropComposeCarryScript } from "./move-compose-images";
+import { parseCarryServices } from "../deploy/compose-carry";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
@@ -1166,6 +1167,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         data: { phase: "COMPLETED", finishedAt: move.finishedAt ?? now, ownerId: null, archiveUntil, ...(moved ? {} : { sourcePurgedAt: move.sourcePurgedAt ?? now }) },
       });
     }
+    if (phase === "COMPLETED") await this.recordComposeCarry(move);
     await this.flushLog(run);
     const [src, dst] = await Promise.all([
       this.prisma.server.findUnique({ where: { id: move.sourceServerId }, select: { name: true } }),
@@ -1179,6 +1181,31 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (phase === "COMPLETED" && moved && move.retainDays === 0) {
       void this.purgeArchiveNow(id).catch(() => undefined);
     }
+  }
+
+  /**
+   * The images this move carried stay in use: later deploys of the app on the target (and a second move) must find them. The record is
+   * written when the move COMPLETES, onto the app (Application.composeCarry: {serverId, services}), so it does not depend on the move row
+   * surviving (moves are archived and purged) and a rolled-back or failed move leaves nothing behind. A compose move that carried nothing
+   * clears any older record: it pointed at tags on a server the app has left.
+   */
+  private async recordComposeCarry(move: AppMove): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id: move.appId }, select: { source: true } }).catch(() => null);
+    if (app?.source !== "COMPOSE") return;
+    const services = parseCarryServices(move.composeCarry);
+    const data = Object.keys(services).length ? ({ serverId: move.targetServerId, services } as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
+    await this.prisma.application.update({ where: { id: move.appId }, data: { composeCarry: data } }).catch(() => undefined);
+  }
+
+  /**
+   * A project move that is rolled back after its staging step: the images staged for a compose app whose own move never started are taken
+   * off the target (every move-owned tag of that app there; never forced). Best effort.
+   */
+  async dropStagedCarry(appId: string, dstServerId: string): Promise<void> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { source: true } });
+    if (app?.source !== "COMPOSE" || !this.agentWs.isOnline(dstServerId)) return;
+    const run: MoveRun = { moveId: `drop-${appId}`, cancelled: false, handles: new Set(), reqs: new Map(), log: [] };
+    await this.cmd(run, dstServerId, dropAppExactTagsScript(appId), "deploy", MOVE_TIMEOUTS.prepare);
   }
 
   /** retainDays = 0: remove the archive right away (the sweeper would do it next tick; this just does not wait). */
@@ -1394,7 +1421,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         const rm = app ? this.apps.movePrebuildRemoveScript(app, move.id) : null;
         if (rm) await this.cmd(run, move.targetServerId, rm, "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
         // the images a compose stack's move carried stay on the target under the move's own tags while the move lives; a move that did not complete takes them off (never forced)
-        const carry = move.composeCarry && typeof move.composeCarry === "object" && !Array.isArray(move.composeCarry) ? [...new Set(Object.values(move.composeCarry as Record<string, unknown>).filter((v): v is string => typeof v === "string"))] : [];
+        const carry = [...new Set(Object.values(parseCarryServices(move.composeCarry)).map((r) => r.exact))];
         if (carry.length) await this.cmd(run, move.targetServerId, dropComposeCarryScript(carry), "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
       } catch {
         targetDone = false;

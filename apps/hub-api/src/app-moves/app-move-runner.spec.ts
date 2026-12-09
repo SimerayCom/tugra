@@ -1269,7 +1269,18 @@ describe("AppMoveRunnerService — a compose app's running images travel before 
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.commands.some((c) => c.server === "s2" && /docker tag [^\n]*'(nginx:1\.25|acme\/worker:2)'/.test(c.script))).toBe(false);
-    expect(w.move.composeCarry).toEqual({ web: `localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, worker: `localhost/tugra-exact/app-${APP_ID}:bbbbbbbbbbbb` });
+    const rec = { web: { exact: `localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, original: "nginx:1.25" }, worker: { exact: `localhost/tugra-exact/app-${APP_ID}:bbbbbbbbbbbb`, original: "acme/worker:2" } };
+    expect(w.move.composeCarry).toEqual(rec);
+    // the carry outlives the move: once it completed, EVERY later deploy of the app on the target applies it (durable, on the app)
+    expect(w.app.composeCarry).toEqual({ serverId: "s2", services: rec });
+  });
+
+  it("a move that carried nothing leaves the app with no carry record (a stale one would pin images that are no longer there)", async () => {
+    const w = new FakeWorld({ app: { ...composeApp, composeCarry: { serverId: "s1", services: { web: { exact: `localhost/tugra-exact/app-${APP_ID}:aaaaaaaaaaaa`, original: "nginx:1.25" } } } } });
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.app.composeCarry ?? null).toBeNull();
   });
 
   it("an agent that goes offline while carrying rolls the move back with the source untouched", async () => {

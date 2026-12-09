@@ -325,6 +325,8 @@ function make(o: Opts = {}) {
           if (o.prebuild?.failApp === appId) throw new MoveAbort("prebuild_failed", "PRECHECK", "the build ran out of memory on small (3.8 GB RAM) | nest build | signal SIGKILL");
           return "built" as const;
         }),
+        // the images a compose app's staging step put on the target (move-owned tags): removed when the project move is rolled back
+        dropStagedCarry: jest.fn(async (appId: string, dstServerId: string) => void w.calls.push(`dropcarry:${appId}:${dstServerId}`)),
       }
     : undefined;
   const pitr = {
@@ -1361,6 +1363,13 @@ describe("ProjectMoveRunnerService: every app's image is built before anything s
     expect([...w.apps.values()].every((a) => a.status === "RUNNING" && a.serverId === "s1")).toBe(true);
     expect(planOf(w).prebuildFailure).toEqual({ app: "worker", detail: expect.stringContaining("ran out of memory") });
     expect(w.audits.some((a) => a.action === "project.move.prebuild-failed")).toBe(true);
+  });
+
+  it("a move that fails after staging takes the images it staged off the target (apps whose own move never started)", async () => {
+    const { svc, w } = make({ prebuild: { failApp: "a2" } });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    expect(w.calls).toEqual(expect.arrayContaining(["dropcarry:a1:s2", "dropcarry:a2:s2"]));
   });
 });
 

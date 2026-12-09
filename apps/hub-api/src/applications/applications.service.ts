@@ -147,7 +147,7 @@ import { resolveVariables } from "../templates/template-resolver";
 import { rewriteHostPorts, substituteSelfUrls } from "../templates/install-compose";
 import { assertAllowedComposeKeys, assertSafeCompose, assertSafeEnvFiles, collectTemplateExceptions, evaluateComposePolicy } from "../deploy/compose-safety";
 import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-effective";
-import { isLocalExactRef } from "../importer/exact-image";
+import { parseAppCarry, parseCarryServices, type ComposeCarry } from "../deploy/compose-carry";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
@@ -2274,17 +2274,22 @@ export class ApplicationsService {
    * An app move of a COMPOSE app: the move-owned refs its carried images sit under on the target (service -> ref), recorded on the move.
    * Only the move's own forward deploy uses them; every other deploy (and the rollback's `move:<id>:rb`) is an ordinary one.
    */
-  private async moveComposeCarry(dep: Deployment, app: Application): Promise<Record<string, string> | null> {
+  private async moveComposeCarry(dep: Deployment, app: Application): Promise<ComposeCarry | null> {
     const moveId = dep.trigger === "move" && app.source === "COMPOSE" ? moveForwardKeyId(dep.idempotencyKey) : null;
     if (!moveId) return null;
     const row = await this.prisma.appMove.findUnique({ where: { id: moveId }, select: { composeCarry: true } });
-    const raw = row?.composeCarry;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const out: Record<string, string> = {};
-    for (const [service, ref] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof ref === "string" && isLocalExactRef(ref) && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(service)) out[service] = ref;
-    }
+    const out = parseCarryServices(row?.composeCarry);
     return Object.keys(out).length ? out : null;
+  }
+
+  /**
+   * The carry every later deploy applies: what the last COMPLETED move of this app carried to the server it runs on now (kept on the app, so it
+   * does not depend on the move row). Only while that is still this server; the deploy then applies it per service while the service declares
+   * the image it was carried for (effectiveComposeCarry). Undefined when there is none.
+   */
+  private durableComposeCarry(app: Application): ComposeCarry | undefined {
+    const c = parseAppCarry(app.composeCarry, app.serverId);
+    return Object.keys(c).length ? c : undefined;
   }
 
   /** Untag the move's pre-built image (rollback cleanup). Null when the app is never pre-built. Never forced: an image a
@@ -2816,7 +2821,7 @@ export class ApplicationsService {
       // App move of an IMAGE app: the target pulls the digest the app ran (its registry credentials ride the same private login), never what the tag points at today.
       const movePull = !app.buildServerId && !(app.pushToRegistry && app.registryId) ? await this.moveImageRef(dep, app) : null;
       const spec = await this.buildDeploySpec(app, dep.id, { dispatch: true, markNonce, moveBuild: this.moveBuildOverride(dep, app), movePull, serviceDomains });
-      if (isCompose) spec.composeCarry = (await this.moveComposeCarry(dep, app)) ?? undefined; // an app move: run the carried images from the move's own refs, pulling nothing over them
+      if (isCompose) spec.composeCarry = (await this.moveComposeCarry(dep, app)) ?? this.durableComposeCarry(app); // carried images run from the move's own refs, pulling nothing over them
       // The fingerprint of the exact spec this deploy dispatches (deploy/input-fingerprint.ts), recorded on its SUCCESS row and compared by a later push
       // (pushMatchesRunning). An app move's deploy builds a pinned commit with its own overrides and a preview is its own app: never a skip target (null).
       const inputFingerprint = dep.trigger === "move" || app.isPreview ? null : dispatchedSpecHash(app as unknown as Record<string, unknown>, spec, dep.id, serviceDomains).fingerprint;
@@ -3535,6 +3540,7 @@ export class ApplicationsService {
       // point at the CURRENT version's service/port against the old container (silent 502 / phantom service).
       const spec = this.toSpec(isCompose ? { ...app, composeFile: composeFile! } : app);
       if (isCompose) spec.serviceDomains = await this.loadServiceDomains(app.id); // keep per-service routes on rollback
+      if (isCompose) spec.composeCarry = this.durableComposeCarry(app); // the restored compose runs from the move's own refs too, where it still declares the carried image
       spec.composePolicy = await loadPolicyStance(this.prisma, app);
       await this.attachNetworkGrants(app, spec);
       this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: false })).autoMultiline);
