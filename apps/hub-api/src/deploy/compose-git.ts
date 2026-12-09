@@ -167,6 +167,7 @@ export function buildComposeGitUpScript(
   // validated (the sha lock below guarantees it is what runs). Absent (a bare unit-test call) → nothing injected.
   const restartServices = composeRestartServices(renderedCompose);
   const carry = effectiveComposeCarry(app.composeCarry, renderedCompose);
+  app.composeCarryApplied = carry;
   const writeOverride = rows.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0;
   const overridePath = `${composeGitDir(app)}/override.yml`;
   lines.push(

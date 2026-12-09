@@ -435,7 +435,11 @@ export class ProjectMoveRunnerService {
           if (!st || st.stage !== "pending") continue;
           if (await cancelled()) throw new StepError("cancelled");
           try {
-            await this.appMoveRunner.stagePrebuild(it.refId, row.sourceServerId, row.targetServerId, row.id, PREBUILD_IMAGE_IDX + n++);
+            await this.appMoveRunner.stagePrebuild(it.refId, row.sourceServerId, row.targetServerId, row.id, PREBUILD_IMAGE_IDX + n++, async (tags) => {
+              // recorded the moment they exist: a rollback (or a restart) knows exactly what staging put on the target
+              (plan.stagedCarry ??= {})[it.refId] = [...new Set([...(plan.stagedCarry?.[it.refId] ?? []), ...tags])];
+              await save();
+            });
           } catch (e) {
             if (!(e instanceof MoveAbort)) throw this.wrap(e, "prebuild_failed");
             plan.prebuildFailure = { app: it.name, detail: (e.detail ?? e.reason).replace(/\s+/g, " ").trim().slice(-400) };
@@ -1188,11 +1192,10 @@ export class ProjectMoveRunnerService {
       const exists = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { id: true } });
       if (exists) await this.databases.remove(row.actorId, st.targetDbId, { keepVolume: false });
     }
-    // The images the staging step put on the target for apps whose own move never started (compose apps carry theirs under move-owned tags):
-    // nothing else would ever remove them. An app that did start its move is cleaned up by that move's own rollback.
-    for (const [appId, st] of Object.entries(plan.apps)) {
-      if (st.stage === "pending") await this.appMoveRunner?.dropStagedCarry(appId, row.targetServerId).catch(() => undefined);
-    }
+    // The move-owned image tags the staging step put on the target (compose apps carry their images under them): nothing else would ever
+    // remove them for an app whose own move never started. Only the recorded tags, never the app's whole namespace.
+    const staged = [...new Set(Object.values(plan.stagedCarry ?? {}).flat())];
+    if (staged.length) await this.appMoveRunner?.dropStagedCarry(row.targetServerId, staged).catch(() => undefined);
     await this.audit.log({ actor: row.actorId, action: "project.move.rolled_back", target: row.projectId, meta: { moveId: row.id } });
   }
 

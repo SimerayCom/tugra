@@ -328,6 +328,8 @@ export interface AppSpec {
    *  from that ref with pulling off, so no shared ref (another app's `nginx:1.25`) is ever retagged and `pull_policy: always` cannot
    *  fetch a different image over the carried one. Absent = an ordinary deploy. */
   composeCarry?: ComposeCarry;
+  /** Filled by the up-script builders: the part of `composeCarry` that actually applied to this compose (the services that still declare the image they were carried for). */
+  composeCarryApplied?: ComposeCarry;
   /** For a COMPOSE app: the instance owner's per-app override (`allowPrivilegedDockerOptions`): host binds outside the
    *  app's own data folder are accepted. */
   allowHostBinds?: boolean;

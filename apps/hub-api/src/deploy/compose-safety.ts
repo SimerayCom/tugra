@@ -3,6 +3,7 @@ import { BadRequestException } from "@nestjs/common";
 import { parse } from "yaml";
 import { reservedLabelNamespace } from "./label-namespaces";
 import { classifyViolation, type Violation } from "./compose-policy-rules";
+import { appIdOfProject, foreignOwnedImage } from "./owned-image";
 
 // A fork-free compose OVERRIDE is user-authored, written verbatim to the host, and run by the agent
 // (`docker compose up`) with the host docker socket — so `privileged`, a docker.sock bind, host
@@ -490,6 +491,9 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
   // CAP_MKNOD a rule like "a *:* rwm" / "b 8:0 rwm" lets the container mknod + read the host's raw disk.
   for (const r of toArray(svc.device_cgroup_rules)) if (!allow(`device_cgroup_rule:${String(r)}`)) violate("device_cgroup_rules (host device access)");
   checkServiceKeys(svc, gitCloneRoot);
+  if (typeof svc.image === "string" && foreignOwnedImage(svc.image, appIdOfProject(opts.project))) {
+    violate(`image "${showKey(svc.image)}" is a Tugra-owned image namespace (the private local image of the hub or of another app)`);
+  }
   if (gitCloneRoot) checkBuild(svc.build, gitCloneRoot);
   // A service that BUILDS must not name its image: `up --build` tags the result with that name in the daemon-wide image store.
   if (gitCloneRoot && svc.build != null && typeof svc.image === "string" && svc.image !== "" && !allow(`image_tag:${svc.image}`)) {

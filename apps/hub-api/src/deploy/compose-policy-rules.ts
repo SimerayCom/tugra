@@ -45,6 +45,7 @@ interface RuleDef {
 // runs build steps nobody reviewed. With all of them refused outright, nothing can add to the model Compose resolves: the text the
 // policy validated (after the hub's own interpolation) IS the model that is activated.
 const RULES: RuleDef[] = [
+  { rule: "owned-image", severity: "critical", field: "image", excusable: false, test: /Tugra-owned image/i, fix: "Use an image from a registry (or one your own app built): the Tugra-owned local images belong to the hub and to one app each." },
   { rule: "unvalidated-file", severity: "critical", field: "compose", excusable: false, test: /^(include|extends|secrets|configs|top-level (secrets|configs))\b/i, fix: "Remove include / extends / secrets / configs: Compose would read files from the host that this policy never validated. Put the settings in the compose file itself." },
   { rule: "cross-container-ref", severity: "critical", field: "services", excusable: false, test: /^(volumes_from|external_links)\b/i, fix: "Remove volumes_from / external_links: they reach another container's mounts or network. Share data through a named volume of this app, or request a network grant." },
   { rule: "stored-build", severity: "critical", field: "build", excusable: false, test: /^build$/i, fix: "A pasted compose cannot build: use an image, or deploy the project from Git so the hub validates the build." },
