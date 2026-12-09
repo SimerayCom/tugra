@@ -1441,6 +1441,27 @@ describe("AppMoveRunnerService — a short outage: the volumes travel while the 
     expect(idx(a, "precopy")).toBe(-1);
   });
 
+  it("before the full copy replaces a pre-copied volume, that volume is emptied (no room for two copies)", async () => {
+    const w = shortOutage();
+    w.handlers["delta-apply"] = [() => ({ exitCode: 69, output: "the volume does not match the source after the delta" })];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).toBe("COMPLETED");
+    const drop = idx(w, "precopy-drop");
+    expect(drop).toBeGreaterThan(idx(w, "delta-apply"));
+    expect(drop).toBeLessThan(w.commands.findIndex((c, i) => c.kind === "pack" && i > idx(w, "stop")));
+  });
+
+  it("a delta apply that does not answer (its helper may still write) is never followed by a full copy: the move rolls back", async () => {
+    const w = shortOutage();
+    w.handlers["delta-apply"] = [() => { throw new Error("command timed out"); }];
+    guard(w);
+    await go(w);
+    expect(w.move.phase).not.toBe("COMPLETED");
+    expect(after(w, "pack", "stop")).toHaveLength(0);
+    expect(w.move.failureReason).toBe("apply_failed");
+  });
+
   it("without the option nothing changes: no pre-copy, the full copy after the stop", async () => {
     const w = new FakeWorld();
     guard(w);

@@ -219,6 +219,70 @@ exec "\${out[@]}"
     expect(tree(l.dst.vol)).toEqual(before);
   });
 
+  it("bytes that differ under identical metadata (a write through a memory map leaves no new timestamp) fail the proof (69): content is compared", () => {
+    const l = lab();
+    seed(l.src.vol);
+    settle();
+    precopy(l);
+    const f = join(l.dst.vol, "keep.txt");
+    const st = lstatSync(f);
+    writeFileSync(f, "UNCHANGEd"); // same size as "unchanged"
+    utimesSync(f, st.atime, st.mtime);
+    const { packed } = delta(l);
+    const a = l.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(l), verify: packed!.verify }));
+    expect(a.code).toBe(69);
+  });
+
+  it("a symlink's target and the volume root's mode are part of the proof", () => {
+    const l = lab();
+    seed(l.src.vol);
+    settle();
+    precopy(l);
+    rmSync(join(l.dst.vol, "link"));
+    symlinkSync("edit.txt", join(l.dst.vol, "link")); // same kind, same name, another target
+    const { packed } = delta(l);
+    expect(l.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(l), verify: packed!.verify })).code).toBe(69);
+
+    const m = lab();
+    seed(m.src.vol);
+    settle();
+    precopy(m);
+    chmodSync(m.src.vol, 0o700); // only the root changed
+    const d2 = delta(m);
+    const r = m.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(m), verify: d2.packed!.verify }));
+    expect(r.code).toBe(69); // the delta does not carry the root: the proof refuses, and the full copy runs
+  });
+
+  it("a path whose parent is a symlink on the target is never touched: refused (72) before anything changes", () => {
+    const l = lab();
+    seed(l.src.vol);
+    settle();
+    precopy(l);
+    writeFileSync(join(l.src.vol, "uploads", "2026", "a.jpg"), "image-A2");
+    // on the target the parent directory became a symlink pointing elsewhere in the volume
+    rmSync(join(l.dst.vol, "uploads", "2026"), { recursive: true });
+    mkdirSync(join(l.dst.vol, "elsewhere"));
+    writeFileSync(join(l.dst.vol, "elsewhere", "a.jpg"), "must stay");
+    symlinkSync("../elsewhere", join(l.dst.vol, "uploads", "2026"));
+    const { packed } = delta(l);
+    const a = l.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(l), verify: packed!.verify }));
+    expect(a.code).toBe(72);
+    expect(readFileSync(join(l.dst.vol, "elsewhere", "a.jpg"), "utf8")).toBe("must stay");
+  });
+
+  it("an EMPTY volume at the pre-copy: everything written after it travels in the delta (an empty old listing is no reason to skip)", () => {
+    const l = lab();
+    settle();
+    precopy(l);
+    seed(l.src.vol);
+    const { d, packed } = delta(l);
+    expect(d.code).toBe(0);
+    expect(packed!.changed).toBeGreaterThan(40);
+    const a = l.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(l), verify: packed!.verify }));
+    expect(a.code).toBe(0);
+    expect(tree(l.dst.vol)).toEqual(tree(l.src.vol));
+  });
+
   it("no pre-copy listing, or a name with a newline: no delta (75), the caller copies in full", () => {
     const l = lab();
     seed(l.src.vol);
