@@ -223,10 +223,11 @@ describe("DbMoveService.reverseSync: a copy that may hold commits is carried bac
     const st = stored({ targetWritable: true, fence: { source: "on", target: "off" } });
     expect(await sync(t, st)).toBe(true);
     // the source's fence is proven to hold first, and what the source holds afterwards is compared with the copy both ways
-    expect(t.calls).toEqual(["run:d1", "run:d1copy", "holds:s1", "fence:s2", "backup:d1copy", "restore:d1copy->d1", "compare:s2->s1", "compare:s1->s2"]);
+    // the copy's fence is proven after it is raised, and the source's once more right before its data is replaced
+    expect(t.calls).toEqual(["run:d1", "run:d1copy", "holds:s1", "fence:s2", "holds:s2", "backup:d1copy", "holds:s1", "restore:d1copy->d1", "compare:s2->s1", "compare:s1->s2"]);
     expect(st.post?.reversed).toBe(true);
     expect(await sync(t, st)).toBe(false);
-    expect(t.calls).toHaveLength(8);
+    expect(t.calls).toHaveLength(10);
   });
 
   it("a copy that was never opened has nothing to carry back, unless the caller knows an app wrote to it", async () => {

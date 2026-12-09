@@ -747,8 +747,8 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
   });
 });
 
-describe("ProjectMoveRunnerService: an automatic rollback carries a copy of another engine back only with proof (M1 r3 High)", () => {
-  const fwd = (o: Partial<Parameters<typeof make>[0]> = {}, db: Record<string, unknown> = {}) => {
+describe("ProjectMoveRunnerService: an automatic rollback never overwrites a source it cannot prove untouched (M1 r3 Highs)", () => {
+  const fwd = (o: Partial<Parameters<typeof make>[0]> = {}, copy: Record<string, unknown> = {}) => {
     const t = make({
       fence: "ok",
       consistency: "ok",
@@ -759,54 +759,54 @@ describe("ProjectMoveRunnerService: an automatic rollback carries a copy of anot
       moveRow: { phase: "ROLLING_BACK", failureReason: "app_move_failed" },
       ...o,
     });
-    Object.assign(t.w.dbs.get("d1")!, { engine: "MYSQL", ...db });
-    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "MYSQL" });
+    Object.assign(t.w.dbs.get("d1")!, { engine: "MYSQL" });
+    t.w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2", engine: "MYSQL", hostPort: null, ...copy });
     t.w.apps.get("a1")!.status = "STOPPED";
     t.w.apps.get("a2")!.status = "STOPPED";
     return t;
   };
   const detail = (w: World) => (w.move.plan as { failureInfo?: { detail: string } }).failureInfo?.detail ?? "";
+  const restoredOver = (w: World) => w.calls.some((c) => c.startsWith("restore:d1copy->d1"));
 
-  it("with the source's fence held since its data was read and nothing outside the move able to write: the copy is fenced, backed up, the source unlocked only for the restore, and compared before the copy goes", async () => {
+  it("a copy nothing could reach (no published port, no running app linked to it) holds only what was copied: it is discarded, the source is never overwritten", async () => {
     const { svc, w } = fwd();
     await svc.run("pm1");
     expect(w.move.phase).toBe("ROLLED_BACK");
-    expect(increasing(order(w, "fence.verify:d1", "fence.raise:d1copy", "backup:d1copy", "fence.release:d1", "restore:d1copy->d1", "consistency:d1copy->d1", "db.remove:d1copy"))).toBe(true);
+    expect(w.calls).not.toContain("backup:d1copy");
+    expect(restoredOver(w)).toBe(false);
+    expect(w.calls).toContain("fence.release:d1");
+    expect(w.calls).toContain("db.remove:d1copy");
   });
 
-  it("a fence that was lost (or never held) proves nothing: both stay, nothing is restored over the source and the copy is not removed", async () => {
-    for (const fence of ["lost", "lapsed"] as const) {
-      const { svc, w } = fwd({ fence });
-      if (fence === "lapsed") (w.move.plan as StoredPlan).dbs.d1.engineFence = { ...(w.move.plan as StoredPlan).dbs.d1.engineFence!, broken: true };
-      await svc.run("pm1");
+  it("an app of the database that went as far as its own move may have written to the copy (even stopped by now): it is not discarded, and another engine's source is not overwritten", async () => {
+    const t = fwd({
+      plan: {
+        frozen: ["a1", "a2"],
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+        apps: { a1: { stage: "moving", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true }, a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false } },
+      },
+    });
+    t.w.appMoves.set("mv-a1", { id: "mv-a1", phase: "ROLLED_BACK", plan: {} });
+    await t.svc.run("pm1");
+    expect(detail(t.w)).toContain("both databases were kept");
+    expect(restoredOver(t.w)).toBe(false);
+    expect(t.w.dbs.has("d1copy")).toBe(true);
+  });
+
+  it("a copy that may hold writes (a published port, or a running app linked to it): another engine's source is NOT overwritten (its lock would have to be lifted for the restore); both stay and the move says why", async () => {
+    const published = fwd({}, { hostPort: 3307 });
+    await published.svc.run("pm1");
+    const linked = fwd();
+    linked.w.apps.get("a1")!.status = "RUNNING";
+    linked.w.links.push({ id: "l7", appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL" });
+    await linked.svc.run("pm1");
+    for (const { w } of [published, linked]) {
       expect(w.move.phase).not.toBe("ROLLED_BACK");
       expect(detail(w)).toContain("both databases were kept");
       expect(w.calls).not.toContain("backup:d1copy");
-      expect(w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
+      expect(restoredOver(w)).toBe(false);
       expect(w.dbs.has("d1copy")).toBe(true);
     }
-  });
-
-  it("a source reachable from outside the move (a published port, or a running app this move did not freeze) is not overwritten either", async () => {
-    const a = fwd({}, { hostPort: 3306 });
-    await a.svc.run("pm1");
-    expect(detail(a.w)).toContain("both databases were kept");
-    expect(a.w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
-    const b = fwd({ plan: { frozen: [], dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", targetWritable: true, engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } } } });
-    b.w.apps.get("a1")!.status = "RUNNING";
-    await b.svc.run("pm1");
-    expect(detail(b.w)).toContain("both databases were kept");
-    expect(b.w.calls.some((c) => c.startsWith("restore:d1copy->d1"))).toBe(false);
-    expect(b.w.dbs.has("d1copy")).toBe(true);
-  });
-
-  it("a restore that does not match the copy keeps both and stops; the copy is not removed", async () => {
-    const { svc, w } = fwd({ consistency: "mismatch" });
-    await svc.run("pm1");
-    expect(w.calls).toContain("consistency:d1copy->d1");
-    expect(detail(w)).toContain("both databases were kept");
-    expect(w.dbs.has("d1copy")).toBe(true);
-    expect(w.move.phase).not.toBe("ROLLED_BACK");
   });
 });
 

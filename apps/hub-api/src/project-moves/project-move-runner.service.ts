@@ -1161,9 +1161,12 @@ export class ProjectMoveRunnerService {
     };
     for (const [sourceId, st] of Object.entries(plan.dbs)) {
       if (!st.targetDbId) continue;
-      // a copy of another engine than PostgreSQL that was opened to its clients goes back first, while the source is still fenced (its own lock is
-      // lifted only for the restore, and only when nothing outside this move can write to it in that moment)
-      if (!st.configOnly) await this.reverseSyncOther(row, plan, sourceId, st, runIt);
+      // a copy that was opened to its clients but that nothing could reach holds only what was copied: nothing to carry back (any engine);
+      // one that may hold writes is carried back for PostgreSQL (its fence stays up through the restore) and held for the owner otherwise
+      if (!st.configOnly) {
+        await this.copyTookNoWrites(plan, sourceId, st, () => this.savePlan(row, plan));
+        await this.reverseSyncOther(row, plan, sourceId, st);
+      }
       await this.liftFence(sourceId, st); // the source is writable again before anything else is put back
       if (st.configOnly) {
         await this.databases.moveToServer(row.actorId, sourceId, row.sourceServerId).catch(() => undefined);
@@ -1174,8 +1177,16 @@ export class ProjectMoveRunnerService {
         if (this.dbx) {
           const ctx = this.ctxFor(row, sourceId, st);
           const save = () => this.savePlan(row, plan);
-          // the copy was opened to its clients: its data goes back first (the copy is fenced again, the source still is)
-          await this.dbx.reverseSync(ctx, st, save, runIt);
+          // the copy was opened to its clients: its data goes back first (the copy is fenced again, the source still is). A refusal keeps both
+          // and says why on the move (the owner decides)
+          await this.dbx.reverseSync(ctx, st, save, runIt).catch(async (e: unknown) => {
+            if (e instanceof DbMoveFailure) {
+              plan.failureInfo = { app: st.oldName ?? sourceId, detail: oneLine(`rollback: ${e.detail}`) };
+              await save();
+              throw new StepError("rollback_incomplete");
+            }
+            throw e;
+          });
           // the source is given back: the fence is lifted (proven by a live connection) and its backup jobs are put back as they were
           await this.dbx.releaseSource(ctx, st, save);
         }
@@ -1195,67 +1206,46 @@ export class ProjectMoveRunnerService {
   }
 
   /**
-   * The automatic rollback of a database of another engine than PostgreSQL whose copy was opened to its clients: the copy may hold commits the
-   * source does not, and the source must not lose any of its own. The copy is carried back only with proof that it is the newer side:
-   *  1. the source took no write since its data was read: our fence on it held without a break and holds now, or the source was stopped;
-   *  2. nothing outside this move can write to the source while its lock is lifted for the restore: no published host port, and no running app
-   *     that is not frozen by this move is linked to it;
-   * then the copy is fenced (nothing commits to it while it is read), backed up, the source's lock is lifted, the backup restored, and what the
-   * source holds compared with the copy. Without the proof, or with a difference, both stay as they are and the rollback stops with the reason
-   * (the owner decides): nothing is overwritten and nothing is removed. Resumable: a backup already taken is reused.
+   * Before an automatic rollback discards a copy that was opened to its clients (`targetWritable`): could anything have written to it? A client
+   * through its published host port, an app linked to it that is running, or an app of this database that went as far as its own move (it may have
+   * run against the copy and stopped since). None of these: the copy holds exactly what was copied from the (fenced)
+   * source, so there is nothing to carry back and the source is never overwritten (recorded as done). Returns whether that was settled.
    */
-  private async reverseSyncOther(row: ProjectMove, plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string], running: (id: string) => Promise<void>): Promise<void> {
+  private async copyTookNoWrites(plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string], save: () => Promise<void>): Promise<boolean> {
+    const post = (st.post ??= {});
+    if (post.reversed || !st.targetWritable || !st.targetDbId) return false;
+    // an app of this database that went as far as its own move may have run against the copy, even if it is stopped by now
+    const touched = Object.values(plan.apps).some((a) => a.stage !== "pending" && a.stage !== "unlinking" && a.stage !== "unlinked" && a.links.some((l) => l.databaseId === sourceId));
+    if (touched) return false;
+    const copy = await this.prisma.database.findUnique({ where: { id: st.targetDbId }, select: { hostPort: true } });
+    if (!copy) return false;
+    const running = await this.prisma.appDatabaseLink.count({ where: { databaseId: st.targetDbId, app: { status: "RUNNING" } } }).catch(() => -1);
+    if (copy.hostPort != null || running !== 0) return false;
+    post.reversed = true; // nothing could reach it: nothing to carry back
+    await save();
+    return true;
+  }
+
+  /**
+   * The automatic rollback of a database of another engine than PostgreSQL whose copy may hold writes (see {@link copyTookNoWrites}). Carrying it back
+   * would need the source's write lock (read-only, an fsync lock, a client pause) lifted for the restore, and nothing proves that no client writes to
+   * the source in that moment: the restore would overwrite such a write without a trace. So the source is never overwritten here: both stay as they
+   * are and the rollback stops with the reason (the owner decides which copy is kept).
+   */
+  private async reverseSyncOther(row: ProjectMove, plan: StoredPlan, sourceId: string, st: StoredPlan["dbs"][string]): Promise<void> {
     const post = (st.post ??= {});
     if (post.reversed || !st.targetWritable || !st.targetDbId) return;
-    const src = await this.prisma.database.findUnique({ where: { id: sourceId }, select: { engine: true, hostPort: true } });
-    if (!src || src.engine === "POSTGRES") return; // PostgreSQL: DbMoveService.reverseSync, with its own fence and checks
-    const save = () => this.savePlan(row, plan);
-    const keepBoth = async (detail: string): Promise<never> => {
-      plan.failureInfo = { app: st.oldName ?? sourceId, detail: oneLine(`rollback: both databases were kept, ${detail}`) };
-      await save();
-      throw new StepError("rollback_incomplete");
+    const src = await this.prisma.database.findUnique({ where: { id: sourceId }, select: { engine: true } });
+    if (!src || src.engine === "POSTGRES") return; // PostgreSQL: DbMoveService.reverseSync, whose fence stays up through the restore
+    plan.failureInfo = {
+      app: st.oldName ?? sourceId,
+      detail: oneLine(
+        "rollback: both databases were kept: the new copy was reachable by clients (a published port or a running app) and may hold writes the old database does not, and carrying it back automatically could overwrite writes the old one takes while its lock is lifted for the restore",
+      ),
     };
-    const f = this.otherFence;
-    const fenceHeld = st.sourceStopped === true || (!!f && st.engineFence?.on === true && st.engineFence.broken !== true && (await f.verify(sourceId, st.engineFence).catch(() => false)));
-    if (!fenceHeld) await keepBoth("the old database was not provably locked against writes since its data was copied, so the new copy cannot be carried back over it");
-    const outside = await this.prisma.appDatabaseLink.count({ where: { databaseId: sourceId, appId: { notIn: plan.frozen }, app: { status: "RUNNING" } } }).catch(() => -1);
-    if (src.hostPort != null || outside !== 0) await keepBoth("the old database can be written to by clients outside this move (a published port or a running app), so carrying the new copy back could overwrite their writes");
-    if (!f || !this.otherConsistency) await keepBoth("the new copy cannot be locked and compared on this hub");
-    const rev = (st.reverse ??= {});
-    let stopKeeper: (() => void) | undefined;
-    try {
-      await running(sourceId);
-      await running(st.targetDbId);
-      // the copy is fenced (stored before it is raised, like every fence of the move) so nothing commits to it after its backup
-      const prepared = await f!.prepare(st.targetDbId, rev.copyFence);
-      if (!prepared) await keepBoth("the new copy cannot be locked against writes");
-      rev.copyFence = prepared!;
-      await save();
-      rev.copyFence = (await f!.raise(st.targetDbId, prepared!)) ?? prepared!;
-      await save();
-      stopKeeper = f!.keep(st.targetDbId, rev.copyFence, save);
-      if (!rev.backupId) {
-        const b = await this.backups.backupNow(row.actorId, st.targetDbId);
-        if (b.status !== "SUCCESS") throw new StepError("rollback_incomplete");
-        rev.backupId = b.id;
-        await save();
-      }
-      // the source is unlocked only for the restore (its writers are frozen and nothing else can reach it: checked above)
-      await this.liftFence(sourceId, st);
-      await save();
-      await this.backups.restoreTo(row.actorId, st.targetDbId, rev.backupId, sourceId, { carry: true, mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true });
-      const back = await this.otherConsistency!.check(st.targetDbId, sourceId, { mapOrphanDefiners: plan.acks.mysqlOrphanDefiners === true });
-      if (!back || !back.ok) await keepBoth(`after the data came back the old database does not match the copy: ${back ? mismatchDetail(back) : "the comparison could not run"}`);
-    } catch (e) {
-      if (e instanceof StepError) throw e;
-      if (e instanceof FenceError) throw new StepError("rollback_incomplete");
-      throw this.wrap(e, "rollback_incomplete");
-    } finally {
-      stopKeeper?.();
-    }
-    post.reversed = true;
-    await save();
-    await this.audit.log({ actor: row.actorId, action: "project.move.reverse-sync", target: sourceId, meta: { moveId: row.id } }).catch(() => undefined);
+    await this.savePlan(row, plan);
+    await this.audit.log({ actor: row.actorId, action: "project.move.reverse-sync-held", target: sourceId, meta: { moveId: row.id } }).catch(() => undefined);
+    throw new StepError("rollback_incomplete");
   }
 
   // ───────────────────────────── the owner's undo of a failed move ─────────────────────────────
