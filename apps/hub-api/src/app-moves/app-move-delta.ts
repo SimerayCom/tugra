@@ -8,8 +8,8 @@
  * (`type|size|mtime|ctime|inode|mode|uid:gid|./<path>`), and the second the listing started. The delta compares the stopped source's listing with
  * it: a line that differs, OR a path whose change time is within a second of the listing's start (the listing has whole seconds only, so a write in
  * that same second would leave the line unchanged), is sent again; a path that is gone (or changed between directory and non-directory) is deleted.
- * The proof compares, by hash, a normalised listing (type, size and mtime of non-directories except a symlink's mtime, mode, owner, path), the content
- * of every regular file, every symlink's target and the volume root's mode and owner, of both ends.
+ * The proof compares, by hash, a normalised listing (type, size, mtime and link count of files, mode, owner, path), the content of every regular file,
+ * every symlink's target (hex) and the volume root's mode and owner, of both ends.
  * Names with a newline cannot be listed line by line: such a volume is never pre-copied.
  */
 import { BACKUP_HELPER_IMAGE } from "../volume-backups/volume-backup-script";
@@ -48,18 +48,19 @@ const PATH_OF = `function pathof(s) { sub(/^[^|]*\\|[^|]*\\|[^|]*\\|[^|]*\\|[^|]
 const PROOF_CMD = [
   "cd /data",
   "echo '#S'",
-  "find . -mindepth 1 -exec stat -c '%F|%s|%Y|%Z|%i|%a|%u:%g|%n' {} +",
+  "find . -mindepth 1 -exec stat -c '%F|%s|%Y|%Z|%h|%a|%u:%g|%n' {} +",
   "echo '#C'",
   "find . -type f -exec sha256sum {} +",
   "echo '#L'",
-  `find . -type l -exec sh -c 'for l; do printf "%s|%s\\n" "$l" "$(readlink "$l")"; done' sh {} +`,
+  // the target in hex: a target that ends in a newline must not look like the same target without it
+  `find . -type l -exec sh -c 'for l; do printf "%s|%s\\n" "$l" "$(readlink "$l" | od -An -tx1 | tr -d " \\n")"; done' sh {} +`,
   "echo '#R'",
   "stat -c '%a|%u:%g' .",
 ].join("; ");
 /** (agent) The proof's sections normalised: what a correct copy must reproduce exactly (no inode or ctime: they differ by nature). */
 const NORMALIZE_AWK = `${PATH_OF}
 /^#[SCLR]$/ { sec = $0; next }
-sec == "#S" { p = pathof($0); if ($1 == "directory") print "d|" $6 "|" $7 "|" p; else if ($1 == "symbolic link") print "l|" $6 "|" $7 "|" p; else print $1 "|" $2 "|" $3 "|" $6 "|" $7 "|" p; next }
+sec == "#S" { p = pathof($0); if ($1 == "directory") print "d|" $6 "|" $7 "|" p; else if ($1 == "symbolic link") print "l|" $6 "|" $7 "|" p; else print $1 "|" $2 "|" $3 "|" $5 "|" $6 "|" $7 "|" p; next }
 sec == "#C" { print "c|" $0; next }
 sec == "#L" { print "t|" $0; next }
 sec == "#R" { print "r|" $0; next }`;

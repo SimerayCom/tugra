@@ -832,7 +832,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         // the full copy replaces it: the pre-copied content goes first, so the full apply's snapshot holds nothing and two copies never need room
         let dr: { exitCode: number; output: string };
         try {
-          dr = await this.cmd(run, dst, buildMovePrecopyDropScript(id, i, vol.dockerName), "backup", MOVE_TIMEOUTS.prepare);
+          dr = await this.cmd(run, dst, buildMovePrecopyDropScript(id, i, vol.dockerName), "backup", await this.withinDeadline(run, id, MOVE_TIMEOUTS.apply(vol.sizeBytes ?? 0)));
         } catch (e) {
           throw new MoveAbort(this.offline(e) ? "agent_offline" : "apply_failed", "TRANSFERRING");
         }

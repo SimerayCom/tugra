@@ -253,6 +253,33 @@ exec "\${out[@]}"
     expect(r.code).toBe(69); // the delta does not carry the root: the proof refuses, and the full copy runs
   });
 
+  it("a symlink target that differs only by a trailing newline, and a hard link turned into two files, fail the proof", () => {
+    const l = lab();
+    seed(l.src.vol);
+    spawnSync("ln", [join(l.src.vol, "keep.txt"), join(l.src.vol, "hard.txt")]);
+    settle();
+    precopy(l);
+    rmSync(join(l.dst.vol, "link"));
+    symlinkSync("keep.txt\n", join(l.dst.vol, "link"));
+    const { packed } = delta(l);
+    expect(l.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(l), verify: packed!.verify })).code).toBe(69);
+
+    const m = lab();
+    seed(m.src.vol);
+    spawnSync("ln", [join(m.src.vol, "keep.txt"), join(m.src.vol, "hard.txt")]);
+    settle();
+    precopy(m);
+    // on the target the pair became two independent files with the same bytes
+    const t = join(m.dst.vol, "hard.txt");
+    const st = lstatSync(t);
+    rmSync(t);
+    writeFileSync(t, readFileSync(join(m.dst.vol, "keep.txt")));
+    chmodSync(t, st.mode & 0o7777);
+    utimesSync(t, st.atime, st.mtime);
+    const d2 = delta(m);
+    expect(m.dst.run(buildMoveDeltaApplyScript({ moveId: MOVE_ID, idx: 0, dockerVolume: VOL, parts: carry(m), verify: d2.packed!.verify })).code).toBe(69);
+  });
+
   it("a path whose parent is a symlink on the target is never touched: refused (72) before anything changes", () => {
     const l = lab();
     seed(l.src.vol);
