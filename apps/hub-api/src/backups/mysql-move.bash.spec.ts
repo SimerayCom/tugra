@@ -94,7 +94,7 @@ describe("MySQL / MariaDB move: the backup stores the accounts beside the dump (
     const r = backup("MYSQL");
     expect(r.stderr).toBe("");
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/TUGRA_BACKUP_SIZE \d+/);
+    expect(r.stdout).toMatch(/TUGRA_BACKUP_SIZE=\d+/);
     const users = stored("t.sql.gz.d/users.sql.gz");
     expect(users).toContain("CREATE USER IF NOT EXISTS 'app'@'%' IDENTIFIED WITH 'caching_sha2_password'");
     expect(users).toContain("CREATE USER IF NOT EXISTS 'reports'@'10.%'");

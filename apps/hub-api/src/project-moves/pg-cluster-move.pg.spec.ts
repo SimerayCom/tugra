@@ -61,7 +61,7 @@ describePg("a cluster moves end to end, in the runner's order, against a real Po
       // 2. the real backup script: the main database, the others, the roles
       const b = lab().bash(local(buildBackupScript(spec("src"), FILE, LOCAL_DEST)));
       expect({ status: b.status, cut: b.stdout.includes("truncated") }).toEqual({ status: 0, cut: false });
-      expect(b.stdout).toMatch(/TUGRA_BACKUP_SIZE \d+/);
+      expect(b.stdout).toMatch(/TUGRA_BACKUP_SIZE=\d+/);
 
       // 3. before the restore, on the empty copy: the extensions at their installed versions, then the roles
       const wanted = wantedExtensions(await readClusterExtensions(deps(), { serverId: "s", spec: spec("src") }));

@@ -89,7 +89,7 @@ describe("Redis / KeyDB move: the backup stores the ACL users beside the snapsho
   ] as const)("%s: every user but the default one, one line each; the snapshot is still the main object", (engine, cli) => {
     const r = backup(engine);
     expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/TUGRA_BACKUP_SIZE \d+/);
+    expect(r.stdout).toMatch(/TUGRA_BACKUP_SIZE=\d+/);
     expect(gunzipSync(readFileSync(join(lab.dir, "backups", "src1", "t.rdb.gz"))).toString()).toContain("REDIS0011");
     const acl = storedAcl();
     expect(acl).toContain(`user svc on #${H1} ~svc:* &* -@all +get +set`);
