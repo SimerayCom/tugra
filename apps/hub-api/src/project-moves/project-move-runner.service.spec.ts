@@ -19,7 +19,7 @@ interface World {
   move: Row;
   apps: Map<string, Row>;
   dbs: Map<string, Row>;
-  links: Array<{ id: string; appId: string; databaseId: string; envVar: string }>;
+  links: Array<{ id: string; appId: string; databaseId: string; envVar: string; dbIndex?: number }>;
   appMoves: Map<string, Row>;
   restores: Array<{ databaseId: string; status: string; errorTail?: string }>;
   calls: string[];
@@ -257,9 +257,9 @@ function make(o: Opts = {}) {
   };
   const links = {
     remove: jest.fn(async (_u: string, appId: string, linkId: string) => { w.calls.push(`link.remove:${appId}:${linkId}`); w.links = w.links.filter((l) => l.id !== linkId); }),
-    create: jest.fn(async (_u: string, appId: string, i: { databaseId: string; envVar: string }) => {
+    create: jest.fn(async (_u: string, appId: string, i: { databaseId: string; envVar: string; dbIndex?: number }) => {
       w.calls.push(`link.create:${appId}:${i.databaseId}:${i.envVar}`);
-      w.links.push({ id: `l${++seq + 10}`, appId, databaseId: i.databaseId, envVar: i.envVar });
+      w.links.push({ id: `l${++seq + 10}`, appId, databaseId: i.databaseId, envVar: i.envVar, ...(i.dbIndex ? { dbIndex: i.dbIndex } : {}) });
       w.apps.get(appId)!.dbNetwork = true;
     }),
   };
@@ -454,6 +454,18 @@ const inOrder = (w: World, ...calls: string[]): boolean => {
 };
 
 describe("ProjectMoveRunnerService: the good path", () => {
+  it("row R10: an app whose link names a Redis logical database (redis://…/3) is linked to the copy with the same number", async () => {
+    const { svc, w } = make();
+    w.links[0].dbIndex = 3;
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(w.links).toEqual([expect.objectContaining({ appId: "a1", databaseId: "d1copy", envVar: "DATABASE_URL", dbIndex: 3 })]);
+    // a link without a number stays without one
+    const plain = make();
+    await plain.svc.run("pm1");
+    expect(plain.w.links[0]).not.toHaveProperty("dbIndex");
+  });
+
   it("copies the database, freezes its writer, moves each app, relinks, redeploys and sets the old database aside", async () => {
     const { svc, w } = make();
     await svc.run("pm1");
@@ -809,7 +821,7 @@ describe("ProjectMoveRunnerService: an automatic rollback never overwrites a sou
     }
   });
 
-  it("a MongoDB or Redis / KeyDB copy is never discarded on a match (their comparisons do not cover users and roles / logical databases past 0): both stay", async () => {
+  it("a MongoDB or Redis / KeyDB copy is never discarded on a match (MongoDB's comparison does not cover users and roles; Redis / KeyDB's time-to-live comparison is a sum per class, so a moved deadline can hide in it): both stay", async () => {
     for (const engine of ["MONGO", "REDIS", "KEYDB"]) {
       const { svc, w } = fwd();
       Object.assign(w.dbs.get("d1")!, { engine });

@@ -118,7 +118,7 @@ export interface StoredApp {
   stage: AppStage;
   moveId?: string;
   /** The managed-database links the move removed and puts back on the copies: envVar and the SOURCE database id. */
-  links: Array<{ envVar: string; databaseId: string }>;
+  links: Array<{ envVar: string; databaseId: string; /** Redis: the logical database the app's connection string names. */ dbIndex?: number }>;
   hadDbNetwork: boolean;
   wasRunning: boolean;
   /** The app's variables (count and a hash of the names, never a name or a value) before its first link was touched: the report compares them after the move. */
