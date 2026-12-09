@@ -9,7 +9,8 @@ import { probeSsl, type SslStatus } from "../applications/ssl-probe";
  * days first reach a threshold (14/7/3/1), whichever day the check happens to run on; the
  * threshold already warned about is stored on the token / application, so a repeat run is
  * silent, a check that skipped days warns once for the nearest threshold, and a renewal
- * (remaining days back above the largest threshold) starts the count again.
+ * (remaining days back above the largest threshold, or another certificate with another expiry date)
+ * starts the count again. The threshold is recorded only after the notification was accepted.
  */
 const NOTIFY_DAYS = [14, 7, 3, 1];
 
@@ -57,14 +58,17 @@ export class ExpiryRunnerService {
       const ssl = await this.probeDomain(app.domain!);
       const days = ssl.daysRemaining;
       if (days == null) continue;
-      const warned = app.sslWarnedDays ?? null;
-      if (this.renewed(days, warned)) {
-        await this.prisma.application.update({ where: { id: app.id }, data: { sslWarnedDays: null } });
+      const warnedBefore = app.sslWarnedDays ?? null;
+      if (this.renewed(days, warnedBefore)) {
+        await this.prisma.application.update({ where: { id: app.id }, data: { sslWarnedDays: null, sslWarnedValidTo: null } });
         continue;
       }
-      const threshold = this.crossedThreshold(days, warned);
+      // another certificate than the one the warnings were for (another expiry date): its thresholds start again
+      const replaced = warnedBefore !== null && !!ssl.validTo && !!app.sslWarnedValidTo && ssl.validTo !== app.sslWarnedValidTo;
+      const threshold = this.crossedThreshold(days, replaced ? null : warnedBefore);
       if (threshold === null) continue;
-      await this.notifications
+      // recorded only once the notification was accepted: a failed hand-over must not use the threshold up
+      const accepted = await this.notifications
         .fireForEvent(app.teamId, "ssl_expiring", {
           appId: app.id,
           appName: app.name,
@@ -73,8 +77,8 @@ export class ExpiryRunnerService {
           validTo: ssl.validTo ?? "",
           issuer: ssl.issuer ?? "",
         })
-        .catch(() => {});
-      await this.prisma.application.update({ where: { id: app.id }, data: { sslWarnedDays: threshold } });
+        .then(() => true, () => false);
+      if (accepted) await this.prisma.application.update({ where: { id: app.id }, data: { sslWarnedDays: threshold, sslWarnedValidTo: ssl.validTo ?? null } });
     }
   }
 
@@ -90,16 +94,19 @@ export class ExpiryRunnerService {
       const threshold = this.crossedThreshold(days, warned);
       if (threshold === null) continue;
       const memberships = await this.prisma.membership.findMany({ where: { userId: token.userId } });
+      let accepted = true;
       for (const m of memberships) {
-        await this.notifications
+        const ok = await this.notifications
           .fireForEvent(m.teamId, "token_expiring", {
             tokenName: token.name,
             days,
             expiresAt: token.expiresAt?.toISOString() ?? "",
           })
-          .catch(() => {});
+          .then(() => true, () => false);
+        if (!ok) accepted = false;
       }
-      await this.prisma.apiToken.update({ where: { id: token.id }, data: { expiryWarnedDays: threshold } });
+      // recorded only when every team's notification was accepted: a failed hand-over must not use the threshold up
+      if (accepted) await this.prisma.apiToken.update({ where: { id: token.id }, data: { expiryWarnedDays: threshold } });
     }
   }
 }
