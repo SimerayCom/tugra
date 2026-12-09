@@ -28,35 +28,69 @@ const urlFor = (app: NetServer, path: string) => {
 
 const originalEnd = Test.prototype.end as (this: LoopbackTest, fn?: (err: unknown, res?: unknown) => void) => unknown;
 
+/** Bind `app` to 127.0.0.1 unless a bind is already under way; the caller that starts it owns (and later closes) the listener. */
+const startBind = (t: LoopbackTest, app: NetServer): void => {
+  if (app.address() || binding.has(app)) return;
+  binding.add(app);
+  const done = () => binding.delete(app);
+  app.once("listening", done);
+  app.once("error", done);
+  t._server = app.listen(0, "127.0.0.1");
+};
+
+/** Run `go` once `app` is listening (now, or after the bind under way / a fresh one this request starts and owns). */
+const whenListening = (t: LoopbackTest, app: NetServer, go: () => void, fail: (err: unknown) => void): void => {
+  if (app.address()) return go();
+  startBind(t, app); // a request built before an earlier one closed the shared listener binds again instead of waiting forever
+  const onError = (err: unknown) => {
+    app.off("listening", onListening);
+    fail(err);
+  };
+  const onListening = () => {
+    app.off("error", onError);
+    go();
+  };
+  app.once("listening", onListening);
+  app.once("error", onError);
+};
+
 Test.prototype.serverAddress = function (this: LoopbackTest, app: NetServer, path: string): string {
   this._loopbackApp = app;
   this._loopbackPath = path;
-  if (!app.address() && !binding.has(app)) {
-    binding.add(app);
-    const done = () => binding.delete(app);
-    app.once("listening", done);
-    app.once("error", done);
-    this._server = app.listen(0, "127.0.0.1");
-  }
+  startBind(this, app);
   return urlFor(app, path);
 };
 
 Test.prototype.end = function (this: LoopbackTest, fn?: (err: unknown, res?: unknown) => void) {
   const app = this._loopbackApp;
-  if (app && !app.address()) {
-    const onError = (err: unknown) => {
-      app.off("listening", onListening);
-      if (fn) fn(err);
-    };
-    const onListening = () => {
-      app.off("error", onError);
+  if (!app) return originalEnd.call(this, fn);
+  whenListening(
+    this,
+    app,
+    () => {
       this.url = urlFor(app, this._loopbackPath ?? "");
       originalEnd.call(this, fn);
-    };
-    app.once("listening", onListening);
-    app.once("error", onError);
-    return this;
+    },
+    (err) => fn?.(err),
+  );
+  return this;
+};
+
+const originalPipe = Test.prototype.pipe as (this: LoopbackTest, stream: NodeJS.WritableStream, options?: unknown) => NodeJS.WritableStream;
+Test.prototype.pipe = function (this: LoopbackTest, stream: NodeJS.WritableStream, options?: unknown) {
+  const app = this._loopbackApp;
+  if (!app || app.address()) {
+    if (app) this.url = urlFor(app, this._loopbackPath ?? "");
+    return originalPipe.call(this, stream, options);
   }
-  if (app) this.url = urlFor(app, this._loopbackPath ?? "");
-  return originalEnd.call(this, fn);
+  whenListening(
+    this,
+    app,
+    () => {
+      this.url = urlFor(app, this._loopbackPath ?? "");
+      originalPipe.call(this, stream, options);
+    },
+    (err) => (stream as NodeJS.WritableStream & { destroy?: (e?: unknown) => void }).destroy?.(err),
+  );
+  return stream;
 };

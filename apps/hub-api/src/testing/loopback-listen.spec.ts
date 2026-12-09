@@ -25,6 +25,26 @@ describe("test harness: supertest binds an unbound server to 127.0.0.1", () => {
     expect(seen).toEqual(["127.0.0.1", "127.0.0.1"]);
   });
 
+  it("two requests built before either is sent, then awaited one after the other, both complete (no wait on a closed listener)", async () => {
+    const first = request(server).get("/1");
+    const second = request(server).get("/2");
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    expect(seen).toEqual(["127.0.0.1", "127.0.0.1"]);
+  });
+
+  it("a piped response from an unbound server is delivered once the bind is up", async () => {
+    const { PassThrough } = await import("node:stream");
+    const sink = new PassThrough();
+    const chunks: Buffer[] = [];
+    sink.on("data", (c: Buffer) => chunks.push(c));
+    const ended = new Promise<void>((r) => sink.on("end", () => r()));
+    request(server).get("/p").pipe(sink);
+    await ended;
+    expect(Buffer.concat(chunks).toString()).toBe("ours");
+    await new Promise<void>((r) => (server.listening ? server.close(() => r()) : r()));
+  });
+
   it("an already listening server is used as it is", async () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
     const port = (server.address() as AddressInfo).port;
