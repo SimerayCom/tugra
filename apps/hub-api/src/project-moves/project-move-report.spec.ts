@@ -279,3 +279,11 @@ describe("buildReport (end)", () => {
     });
   });
 });
+
+describe("overlayDomains keeps the measured downtime", () => {
+  it("the part taken fresh from the app moves does not drop the outage the move measured", () => {
+    const downtime = { apps: [{ itemRef: "a1", name: "web", stoppedAt: "2026-12-15T10:00:05.000Z", servedAt: "2026-12-15T10:00:47.000Z", seconds: 42 }], totalSeconds: 42 };
+    const r = overlayDomains({ checks: [], warnings: [], dns: [{ hostname: "web.example.com", targetIp: "5.6.7.8", repointed: true }], downtime }, [], "5.6.7.8")!;
+    expect(r.downtime).toEqual(downtime);
+  });
+});

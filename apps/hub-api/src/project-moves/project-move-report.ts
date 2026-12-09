@@ -1,4 +1,4 @@
-import type { DbConsistencySummary, MoveDomainsReport, ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveJobsResult, ProjectMoveReport, ProjectMoveRolesResult } from "@tugra/shared";
+import type { DbConsistencySummary, MoveDomainsReport, ProjectMoveDowntime, ProjectMoveCheck, ProjectMoveConsistency, ProjectMoveDnsStep, ProjectMovePitrResult, ProjectMoveJobsResult, ProjectMoveReport, ProjectMoveRolesResult } from "@tugra/shared";
 import type { DbPost } from "./project-move-state";
 import { sameEnv, type EnvPrint } from "./project-move-env";
 
@@ -53,6 +53,8 @@ export interface ReportFacts {
   repointDns: boolean;
   retainDays: number;
   warnings: string[];
+  /** The outage the move measured (see project-move-downtime.ts); absent when it recorded none. */
+  downtime?: ProjectMoveDowntime;
 }
 
 export function buildReport(f: ReportFacts): ProjectMoveReport {
@@ -121,7 +123,7 @@ export function buildReport(f: ReportFacts): ProjectMoveReport {
   // name with no recorded outcome at all (nothing proves what happened to it) is open work too
   const needsAction = (s: ProjectMoveDnsStep) => s.outcome === undefined || s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target";
   const actionRequired = dns.some(needsAction) || checks.some((c) => !c.ok && c.advisory);
-  return { checks, dns, warnings: f.warnings, ...(actionRequired ? { actionRequired: true } : {}), ...(jobs.length ? { jobs } : {}), ...(pitr.length ? { pitr } : {}), ...(consistency.length ? { consistency } : {}), ...(roles.length ? { roles } : {}) };
+  return { checks, dns, warnings: f.warnings, ...(actionRequired ? { actionRequired: true } : {}), ...(jobs.length ? { jobs } : {}), ...(pitr.length ? { pitr } : {}), ...(consistency.length ? { consistency } : {}), ...(roles.length ? { roles } : {}), ...(f.downtime ? { downtime: f.downtime } : {}) };
 }
 
 /**
@@ -159,5 +161,5 @@ export function overlayDomains(report: ProjectMoveReport | null, children: Array
   if (!report && dns.length === 0) return null;
   const needs = dns.some((s) => s.outcome === undefined || s.outcome === "failed" || s.outcome === "review" || s.outcome === "points_at_target");
   const stale = report?.checks.some((c) => !c.ok && c.advisory) && !undone;
-  return { checks: undone ? (report?.checks ?? []).filter((c) => c.code !== "dns_repointed") : (report?.checks ?? []), dns, warnings: report?.warnings ?? [], ...(needs || stale ? { actionRequired: true } : {}) };
+  return { checks: undone ? (report?.checks ?? []).filter((c) => c.code !== "dns_repointed") : (report?.checks ?? []), dns, warnings: report?.warnings ?? [], ...(needs || stale ? { actionRequired: true } : {}), ...(report?.downtime ? { downtime: report.downtime } : {}) };
 }

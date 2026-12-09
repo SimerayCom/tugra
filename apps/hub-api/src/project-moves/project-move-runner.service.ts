@@ -21,6 +21,7 @@ import { OtherDbCopyService } from "./db-copy-other";
 import { FenceError, OtherDbFenceService, type FenceState } from "./db-fence-other";
 import { XFER_POLL_MS, transferFailure, transferFailureText, watchTransferBytes } from "./db-transfer-progress";
 import { isTerminalPhase } from "./project-move-plan";
+import { downtimeOf, markFreezeEnd, markFreezeStart, markServed, markStopped } from "./project-move-downtime";
 import { buildReport, reportOk, type ReportApp, type ReportDb } from "./project-move-report";
 import { envFingerprint } from "./project-move-env";
 import { gatherAppExtras } from "./project-move-extras";
@@ -95,6 +96,9 @@ export class ProjectMoveRunnerService {
     @Optional() private readonly otherCopy?: OtherDbCopyService,
     @Optional() private readonly otherFence?: OtherDbFenceService,
   ) {}
+
+  /** The clock the outage is measured with; tests move it. */
+  now: () => Date = () => new Date();
 
   private sleep(ms: number): Promise<void> {
     return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
@@ -543,6 +547,7 @@ export class ProjectMoveRunnerService {
     if (copying.size) {
       if (!plan.freezeUntil) {
         plan.freezeUntil = new Date(Date.now() + this.freezeBudgetMs).toISOString();
+        markFreezeStart(plan, this.now());
         await save();
       }
       const used = await this.prisma.appDatabaseLink.findMany({ where: { appId: { in: appItems.map((a) => a.refId) }, databaseId: { in: [...copying] } }, select: { appId: true } });
@@ -555,7 +560,10 @@ export class ProjectMoveRunnerService {
         if (wasFrozen && (await this.writerQuiet(row.sourceServerId, appId))) continue;
         if (wasFrozen) restarted = true;
         await this.apps.stop(row.actorId, appId);
-        if (!wasFrozen) plan.frozen.push(appId);
+        if (!wasFrozen) {
+          plan.frozen.push(appId);
+          markStopped(plan, appId, this.now());
+        }
         await save();
         if (!(await this.writerQuiet(row.sourceServerId, appId))) await this.freezeFailed(plan, it_name(appItems, appId), save);
       }
@@ -793,8 +801,17 @@ export class ProjectMoveRunnerService {
           });
         }
         st.stage = "redeployed";
+        // a writer this move stopped serves again here (an app that never stopped has no entry to close)
+        if (plan.downtime?.apps[it.refId] && (await this.prisma.application.findUnique({ where: { id: it.refId }, select: { status: true } }))?.status === "RUNNING") markServed(plan, it.refId, this.now());
+        // the database freeze ends the moment the last writer it stopped serves again
+        if (plan.frozen.length > 0 && plan.frozen.every((id) => plan.downtime?.apps[id]?.servedAt)) markFreezeEnd(plan, this.now());
         await save();
       }
+    }
+    // nothing was stopped, or the last of them already served (the freeze ended then): the freeze is over here at the latest
+    if (plan.frozen.every((id) => plan.downtime?.apps[id]?.servedAt)) {
+      markFreezeEnd(plan, this.now());
+      await save();
     }
 
     // 5. Set the source databases aside as the safety copy: stopped, renamed, kept for `retainDays`.
@@ -911,7 +928,11 @@ export class ProjectMoveRunnerService {
       );
       dbs.push({ sourceId, name: st.oldName, configOnly: st.configOnly, target, restoreOk: st.configOnly || !!restore, relinked: linked.every(Boolean), source, setAside: st.setAside === true, ...(st.post ? { post: st.post } : {}), ...(st.consistency ? { consistency: st.consistency } : {}) });
     }
-    const report = buildReport({ targetServerId: row.targetServerId, targetIp: plan.targetIp, apps, dbs, repointDns: row.repointDns, retainDays: row.retainDays, warnings: plan.warnings });
+    // a writer that runs on the target only now (its redeploy had not finished when its step ended) serves again from this moment
+    for (const a of appRows) if (a.serverId === row.targetServerId && a.status === "RUNNING") markServed(plan, a.id, this.now());
+    if (plan.frozen.every((id) => plan.downtime?.apps[id]?.servedAt)) markFreezeEnd(plan, this.now());
+    const nameOf = new Map(appRows.map((a) => [a.id, a.name]));
+    const report = buildReport({ targetServerId: row.targetServerId, targetIp: plan.targetIp, apps, dbs, repointDns: row.repointDns, retainDays: row.retainDays, warnings: plan.warnings, downtime: downtimeOf(plan.downtime, (id) => nameOf.get(id) ?? id) });
     plan.report = report;
     await this.prisma.projectMove.update({ where: { id: row.id }, data: { plan: plan as unknown as Prisma.InputJsonValue } });
     if (!reportOk(report)) {
@@ -1223,7 +1244,10 @@ export class ProjectMoveRunnerService {
     for (const appId of plan.frozen) {
       const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true } });
       if (app && app.status !== "RUNNING") await this.apps.start(row.actorId, appId);
+      if (app) markServed(plan, appId, this.now()); // running on the source again
     }
+    markFreezeEnd(plan, this.now());
+    await this.savePlan(row, plan);
     for (const [, st] of Object.entries(plan.dbs)) {
       if (!st.targetDbId || st.configOnly) continue;
       // The copy is ours (we created it) and everything it held is back on the source: remove it.
@@ -1558,6 +1582,13 @@ export class ProjectMoveRunnerService {
         const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true } });
         if (app && app.status !== "RUNNING" && !touched.some(([id]) => id === appId)) await this.apps.start(actor, appId);
       }
+      // every writer the move stopped runs again (on the source): the outage ends here
+      for (const appId of plan.frozen) {
+        const app = await this.prisma.application.findUnique({ where: { id: appId }, select: { status: true, serverId: true } });
+        if (app?.status === "RUNNING" && app.serverId === row.sourceServerId) markServed(plan, appId, this.now());
+      }
+      if (plan.frozen.every((id) => plan.downtime?.apps[id]?.servedAt)) markFreezeEnd(plan, this.now());
+      await save();
 
       // 6. the copies go (or, for a database never deployed, the row goes back)
       // a copy fence that is still valid after a restart of the hub is kept again until the copy is gone

@@ -554,6 +554,71 @@ describe("ProjectMoveRunnerService: the good path", () => {
   });
 });
 
+describe("ProjectMoveRunnerService: measured downtime (matrix row 98)", () => {
+  const T0 = Date.parse("2026-12-15T10:00:00.000Z");
+  /** A clock the test moves: each stop, app move, deploy and start takes the stated time. */
+  const timed = (o: Parameters<typeof make>[0], took: { stop?: number; appMove?: number; deploy?: number; start?: number }) => {
+    const m = make(o);
+    let clock = T0;
+    (m.svc as unknown as { now: () => Date }).now = () => new Date(clock);
+    const wrap = (fn: jest.Mock, ms: number | undefined) => {
+      const orig = fn.getMockImplementation()!;
+      fn.mockImplementation(async (...a: unknown[]) => {
+        clock += ms ?? 0;
+        return orig(...a);
+      });
+    };
+    wrap(m.apps.stop, took.stop);
+    wrap(m.apps.deploy, took.deploy);
+    wrap(m.apps.start, took.start);
+    wrap(m.appMoves.start, took.appMove);
+    return m;
+  };
+  const iso = (sec: number) => new Date(T0 + sec * 1000).toISOString();
+
+  it("records, as it happens, when the writer stopped and when it served again on the target, and reports the seconds per app and for the move; an app that never stopped has no entry", async () => {
+    const { svc, w } = timed({}, { stop: 5_000, appMove: 30_000, deploy: 12_000 });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    const plan = planOf(w);
+    expect(plan.downtime?.apps).toEqual({ a1: { stoppedAt: iso(5), servedAt: iso(47) } });
+    expect(plan.downtime?.freezeStartedAt).toBe(iso(0));
+    expect(plan.downtime?.freezeEndedAt).toBe(iso(47));
+    expect(plan.report?.downtime).toEqual({
+      apps: [{ itemRef: "a1", name: "web", stoppedAt: iso(5), servedAt: iso(47), seconds: 42 }],
+      totalSeconds: 42,
+      databaseFreeze: { startedAt: iso(0), endedAt: iso(47), seconds: 47 },
+    });
+  });
+
+  it("a rollback records when the stopped writer ran again on the source", async () => {
+    const { svc, w } = timed({ failBackup: true }, { stop: 5_000, start: 7_000 });
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("ROLLED_BACK");
+    const plan = planOf(w);
+    expect(plan.downtime?.apps).toEqual({ a1: { stoppedAt: iso(5), servedAt: iso(12) } });
+    expect(plan.downtime?.freezeEndedAt).toBe(iso(12));
+  });
+
+  it("the stored timestamps survive a restart: an app already stopped keeps its first stop, and a served one is not stamped again", async () => {
+    const { svc, w } = timed({ plan: { frozen: ["a1"], freezeUntil: iso(21_600), downtime: { freezeStartedAt: iso(-100), apps: { a1: { stoppedAt: iso(-90) } } } } }, { appMove: 30_000, deploy: 12_000 });
+    w.apps.get("a1")!.status = "STOPPED";
+    await svc.run("pm1");
+    expect(planOf(w).downtime?.apps.a1).toEqual({ stoppedAt: iso(-90), servedAt: iso(42) });
+    expect(planOf(w).downtime?.freezeStartedAt).toBe(iso(-100));
+    expect(planOf(w).downtime?.freezeEndedAt).toBe(iso(42));
+  });
+
+  it("a move that stops no app and copies no database has no downtime in its report", async () => {
+    const { svc, w } = timed({ items: "plain", plan: { dbs: {} } }, {});
+    (w.move.items as unknown[]).splice(0, 1);
+    await svc.run("pm1");
+    expect(w.move.phase).toBe("COMPLETED");
+    expect(planOf(w).downtime).toBeUndefined();
+    expect(planOf(w).report?.downtime).toBeUndefined();
+  });
+});
+
 describe("ProjectMoveRunnerService: the restored copy is compared with the source before any app moves (row 20)", () => {
   it("a copy that holds what the source holds goes on; the report carries what was compared, with the large tables labelled estimated", async () => {
     const { svc, w } = make({ consistency: "estimated" });

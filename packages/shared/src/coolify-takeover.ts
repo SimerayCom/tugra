@@ -1009,6 +1009,28 @@ export interface ProjectMoveJobsResult {
   reasons: Array<"backup_not_set" | "verify_not_set" | "base_not_set">;
 }
 
+/**
+ * The outage a project move measured for one app whose writers it stopped (an app that never stopped has no entry). `stoppedAt`: its stop was
+ * confirmed; `servedAt`: it ran again (on the target after its redeploy, or on the source after a rollback); null = it did not (yet).
+ */
+export interface ProjectMoveAppDowntime {
+  itemRef: string;
+  name: string;
+  stoppedAt: string;
+  servedAt: string | null;
+  /** Whole seconds between the two; null while the app has not served again. */
+  seconds: number | null;
+}
+
+/** What a project move measured: per app, over the whole move (first stop to last app serving again) and for the database freeze window. */
+export interface ProjectMoveDowntime {
+  apps: ProjectMoveAppDowntime[];
+  /** From the first stop to the last app serving again; null while one is still down. */
+  totalSeconds: number | null;
+  /** The database freeze: from the moment the freeze deadline was set to the moment the apps were back. Absent when no database was copied. */
+  databaseFreeze?: { startedAt: string; endedAt: string | null; seconds: number | null };
+}
+
 export interface ProjectMoveReport {
   checks: ProjectMoveCheck[];
   dns: ProjectMoveDnsStep[];
@@ -1023,6 +1045,8 @@ export interface ProjectMoveReport {
   jobs?: ProjectMoveJobsResult[];
   /** DNS needs the owner's hands (a repoint failed or a name is left for review): the move is completed, this is the open work. */
   actionRequired?: boolean;
+  /** The measured outage (see {@link ProjectMoveDowntime}); absent when the move stopped no app and froze no database. */
+  downtime?: ProjectMoveDowntime;
 }
 
 export interface ProjectMoveRequest {

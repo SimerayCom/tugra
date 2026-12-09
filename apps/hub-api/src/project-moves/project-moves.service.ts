@@ -19,6 +19,7 @@ import { ProjectMoveRunnerService } from "./project-move-runner.service";
 import { hasUndoable, parseItems, parsePlan, type StoredPlan } from "./project-move-state";
 import { NotificationsService } from "../notifications/notifications.service";
 import { overlayDomains } from "./project-move-report";
+import { downtimeOf } from "./project-move-downtime";
 import { parseReport } from "../app-moves/move-domain-plan";
 import type { PreviewProjectMoveInput, RollbackProjectMoveInput, StartProjectMoveInput } from "./dto";
 
@@ -525,18 +526,22 @@ export class ProjectMovesService {
 
   toView(row: ProjectMove): ProjectMoveView {
     const plan = parsePlan(row.plan);
+    const items = parseItems(row.items);
+    // the measured outage is read from what was recorded as it happened (an undo still adds to it); a move with no report still shows it
+    const downtime = downtimeOf(plan.downtime, (id) => items.find((i) => i.refId === id)?.name ?? id);
+    const report = plan.report ? (downtime ? { ...plan.report, downtime } : plan.report) : downtime ? { checks: [], dns: [], warnings: [], downtime } : null;
     return {
       id: row.id,
       projectId: row.projectId,
       sourceServerId: row.sourceServerId,
       targetServerId: row.targetServerId,
       phase: row.phase as ProjectMovePhase,
-      items: finalItems(row.phase, parseItems(row.items)),
+      items: finalItems(row.phase, items),
       retainDays: row.retainDays,
       archiveUntil: row.archiveUntil?.toISOString() ?? null,
       failureCode: row.failureReason,
       failureDetail: plan.prebuildFailure ?? plan.failureInfo ?? null,
-      report: plan.report ?? null,
+      report,
       rollbackAvailable: row.phase === "FAILED" && !plan.safetyPurged && hasUndoable(plan),
       rollback: row.phase === "FAILED" || row.phase === "ROLLING_BACK" ? rollbackReport(plan.rollbackRemaining ?? []) : null,
       createdAt: row.createdAt.toISOString(),

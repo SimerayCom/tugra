@@ -14,6 +14,7 @@ import { Badge, Btn, SectionCard, Working } from "./ui";
 import { Checkbox, Select } from "./form";
 import { useConfirm } from "./confirm";
 import { ProjectMoveDbReport } from "./project-move-db-report";
+import { ProjectMoveDowntimeReport } from "./project-move-downtime";
 import { ProjectMoveDbPorts } from "./project-move-db-ports";
 import { MoveRollbackReport } from "./move-rollback-report";
 import { ProjectMoveDns } from "./project-move-dns";
@@ -116,7 +117,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
       </ul>
       {move.report && (
         <>
-          <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.report.title")}</h4>
+          {move.report.checks.length > 0 && <h4 style={{ margin: "14px 0 4px", fontSize: 13 }}>{t("projectMove.report.title")}</h4>}
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {move.report.checks.map((c, idx) => (
               <li key={`${c.code}:${c.itemRef}:${idx}`} style={li}>
@@ -131,6 +132,7 @@ function Progress({ move }: { move: ProjectMoveView }) {
             ))}
           </ul>
           <ProjectMoveDbReport report={move.report} />
+          {move.report.downtime && <ProjectMoveDowntimeReport downtime={move.report.downtime} />}
           {move.report.dns.length > 0 && <ProjectMoveDns steps={move.report.dns} phase={move.phase} actionRequired={move.report.actionRequired} />}
           {warnings.length > 0 && (
             <ul style={{ listStyle: "none", margin: "10px 0 0", padding: 0 }}>

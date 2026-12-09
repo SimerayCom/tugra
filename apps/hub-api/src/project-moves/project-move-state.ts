@@ -125,6 +125,15 @@ export interface StoredApp {
   env?: EnvPrint;
 }
 
+/** The outage a move measured, written as it happens (ISO times): see project-move-downtime.ts. */
+export interface StoredDowntime {
+  /** When the writers' freeze deadline was set (the database freeze starts); and when the apps were back. */
+  freezeStartedAt?: string;
+  freezeEndedAt?: string;
+  /** Per app whose writers the move stopped: when it stopped, and when it ran again (on the target, or on the source after a rollback). */
+  apps: Record<string, { stoppedAt: string; servedAt?: string }>;
+}
+
 export interface StoredPlan {
   v: 1;
   acks: MoveAckInput;
@@ -146,6 +155,8 @@ export interface StoredPlan {
   carryOps?: Record<string, string>;
   /** The ABSOLUTE moment (ISO) the writers' freeze must be over: every command, retry and reconnect of the copy runs inside it. */
   freezeUntil?: string;
+  /** What the move measured of the outage (see {@link StoredDowntime}); absent until a writer is stopped or the freeze starts. */
+  downtime?: StoredDowntime;
   /** The owner's undo has its own absolute deadline (ISO): set before the undo stops anything, renewed when the owner presses Undo again. */
   undoUntil?: string;
   /** The owner asked for the undo of a failed move (the runner then runs the full rollback, not the automatic one). */
@@ -165,6 +176,18 @@ export interface StoredPlan {
 /** Something happened that an undo would have to put back: an app left its first step, or a database copy exists. */
 export const hasUndoable = (p: StoredPlan): boolean => Object.values(p.apps).some((a) => a.stage !== "pending") || Object.values(p.dbs).some((d) => !!d.targetDbId);
 
+/** A stored outage record: only well-formed times survive. */
+function parseDowntime(v: unknown): StoredDowntime | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Partial<StoredDowntime>;
+  const apps: StoredDowntime["apps"] = {};
+  for (const [id, a] of Object.entries(o.apps && typeof o.apps === "object" ? o.apps : {})) {
+    if (!a || typeof a !== "object" || typeof a.stoppedAt !== "string") continue;
+    apps[id] = { stoppedAt: a.stoppedAt, ...(typeof a.servedAt === "string" ? { servedAt: a.servedAt } : {}) };
+  }
+  return { ...(typeof o.freezeStartedAt === "string" ? { freezeStartedAt: o.freezeStartedAt } : {}), ...(typeof o.freezeEndedAt === "string" ? { freezeEndedAt: o.freezeEndedAt } : {}), apps };
+}
+
 export function parsePlan(v: unknown): StoredPlan {
   const o = v && typeof v === "object" && !Array.isArray(v) ? (v as Partial<StoredPlan>) : {};
   return {
@@ -181,6 +204,7 @@ export function parsePlan(v: unknown): StoredPlan {
     ...(typeof o.safetyRemindedAt === "string" ? { safetyRemindedAt: o.safetyRemindedAt } : {}),
     ...(o.carryOps && typeof o.carryOps === "object" ? { carryOps: o.carryOps } : {}),
     ...(typeof o.freezeUntil === "string" ? { freezeUntil: o.freezeUntil } : {}),
+    ...(parseDowntime(o.downtime) ? { downtime: parseDowntime(o.downtime) } : {}),
     ...(typeof o.undoUntil === "string" ? { undoUntil: o.undoUntil } : {}),
     ...(Array.isArray(o.rollbackRemaining) ? { rollbackRemaining: parseRemaining(o.rollbackRemaining) } : {}),
     ownerRollback: o.ownerRollback === true,
@@ -191,7 +215,7 @@ export function parsePlan(v: unknown): StoredPlan {
       ? { stagedCarry: Object.fromEntries(Object.entries(o.stagedCarry).map(([k, v]) => [k, Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []])) }
       : {}),
     ...(o.failureInfo && typeof o.failureInfo === "object" && typeof o.failureInfo.app === "string" && typeof o.failureInfo.detail === "string"
-      ? { failureInfo: { app: o.failureInfo.app, detail: o.failureInfo.detail } }
+      ? { failureInfo: { app: o.failureInfo.app, detail: o.failureInfo.detail, ...(o.failureInfo.reason?.kind === "stalled" && typeof o.failureInfo.reason.idleSec === "number" ? { reason: { kind: "stalled" as const, idleSec: o.failureInfo.reason.idleSec } } : {}) } }
       : {}),
     ...(o.prebuildFailure && typeof o.prebuildFailure === "object" && typeof o.prebuildFailure.app === "string" && typeof o.prebuildFailure.detail === "string"
       ? { prebuildFailure: { app: o.prebuildFailure.app, detail: o.prebuildFailure.detail } }

@@ -196,6 +196,19 @@
   "none": "No move yet. Nothing changes until you start one.",
   "dnsWait": "Leave DNS as it is until the move is verified: the old server keeps serving until then.",
   "retry": "Try again",
+  "downtime": {
+    "title": "Downtime",
+    "app": "{name}: down for {duration}",
+    "appNotServed": "{name}: stopped, has not served again",
+    "total": "Whole move: {duration}, from the first stop to the last app serving again",
+    "freeze": "Database freeze: {duration}",
+    "freezeOpen": "Database freeze: not over yet",
+    "duration": {
+      "s": "{s} s",
+      "ms": "{m} min {s} s",
+      "hms": "{h} h {m} min {s} s"
+    }
+  },
   "db": {
     "pitrTitle": "Point-in-time recovery",
     "pitr": {

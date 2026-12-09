@@ -775,4 +775,14 @@ describe("ProjectMovePanel: a database's dump and restore show their bytes", () 
     await screen.findByTestId("project-move-progress");
     expect(screen.queryByTestId("project-move-progress-d1")).toBeNull();
   });
+
+  it("shows the measured downtime of a finished move, and of a rolled-back one that has no other report", async () => {
+    const T = "2026-12-15T10:00:00.000Z";
+    const downtime = { apps: [{ itemRef: "a1", name: "web", stoppedAt: T, servedAt: T, seconds: 42 }], totalSeconds: 42, databaseFreeze: { startedAt: T, endedAt: T, seconds: 47 } };
+    vi.spyOn(api, "projectMoveList").mockResolvedValue([move({ phase: "ROLLED_BACK", report: { checks: [], dns: [], warnings: [], downtime } })]);
+    show();
+    expect((await screen.findByTestId("project-move-downtime-a1")).textContent).toContain("web: down for 42 s");
+    expect(screen.getByTestId("project-move-downtime-freeze").textContent).toContain("47 s");
+    expect(screen.queryByText("Report")).toBeNull();
+  });
 });
