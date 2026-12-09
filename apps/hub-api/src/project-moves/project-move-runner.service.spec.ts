@@ -607,7 +607,7 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
     expect(w.move.phase).toBe("COMPLETED");
     expect(increasing(order(w, "app.stop:a1", "fence.raise:d1", "backup:d1", "restore:d1->d1copy", "consistency:d1->d1copy", "appmove.start:a1", "db.stop:d1"))).toBe(true);
     expect(w.calls).not.toContain("fence.release:d1"); // a stopped server holds no fence
-    expect(planOf(w).dbs.d1.fence).toBeUndefined();
+    expect(planOf(w).dbs.d1.engineFence).toBeUndefined();
   });
 
   it("a fence that cannot be raised stops the move before anything is copied, with the reason's code", async () => {
@@ -630,7 +630,7 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
   it("a fence that is lost after the dump (a Redis pause that lapsed during a restart) means the data is read again, under a new fence", async () => {
     const { svc, w } = make({
       fence: "lapsed",
-      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "REDIS", on: true, renewedAt: 1 } } } },
+      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", engineFence: { engine: "REDIS", on: true, renewedAt: 1 } } } },
     });
     w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
     w.move.phase = "MOVING";
@@ -654,7 +654,7 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
     expect(w.move.failureReason).toBe("db_fence_failed");
     expect(w.calls).toContain("fence.release:d1");
     expect(increasing(order(w, "fence.raise:d1", "fence.release:d1", "db.remove:d1copy"))).toBe(true);
-    expect(planOf(w).dbs.d1.fence).toBeUndefined();
+    expect(planOf(w).dbs.d1.engineFence).toBeUndefined();
   });
 
   it("r2 H1: a fence lost while the data was copied stops the move before any app moves (never certified on the old read)", async () => {
@@ -678,7 +678,7 @@ describe("ProjectMoveRunnerService: the source database is fenced against writes
   it("a fence that held all along keeps the dump that was taken under it", async () => {
     const { svc, w } = make({
       fence: "ok",
-      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true } } } },
+      plan: { dbs: { d1: { stage: "backed_up", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", engineFence: { engine: "MYSQL", on: true } } } },
     });
     w.dbs.set("d1copy", { id: "d1copy", name: "main", status: "RUNNING", serverId: "s2" });
     w.move.phase = "MOVING";
@@ -695,7 +695,7 @@ describe("ProjectMoveRunnerService: the owner's undo fences in reverse", () => {
       plan: {
         ownerRollback: true,
         frozen: ["a1", "a2"],
-        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", fence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
+        dbs: { d1: { stage: "restored", configOnly: false, oldName: "main", targetDbId: "d1copy", backupId: "b0", engineFence: { engine: "MYSQL", on: true, prev: { ro: "0", sro: "0", ev: "ON" } } } },
         apps: {
           a1: { stage: "redeployed", moveId: "mv-a1", links: [{ envVar: "DATABASE_URL", databaseId: "d1" }], hadDbNetwork: true, wasRunning: true },
           a2: { stage: "pending", links: [], hadDbNetwork: false, wasRunning: false },
