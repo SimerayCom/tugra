@@ -56,9 +56,20 @@ case "$cmd" in
         echo "$name"; exit 0 ;;
       rm) name="$1"; [ -d "$V/$name" ] || exit 1; [ -f "$V/$name.inuse" ] && exit 1; rm -rf "$V/$name" "$V/$name.labels"; exit 0 ;;
     esac ;;
+  ps)
+    # docker ps -aq --filter label=K=V : the helper containers still known to the daemon (a file per container under .ctr, holding its labels)
+    [ -n "$PS_FAIL" ] && exit 1
+    want=""; while [ $# -gt 0 ]; do case "$1" in --filter) want="\${2#label=}"; shift 2 ;; *) shift ;; esac; done
+    mkdir -p "$V/.ctr"; for c in "$V/.ctr"/*; do [ -f "$c" ] || continue; grep -qxF "$want" "$c" && basename "$c"; done; exit 0 ;;
+  rm)
+    [ "$1" = "-f" ] && shift
+    for c in "$@"; do echo "rm $c" >> "$V/.runs"; done
+    [ -n "$STUCK_HELPER" ] && exit 1
+    for c in "$@"; do rm -f "$V/.ctr/$c"; done; exit 0 ;;
   run)
-    mounts=()
-    while [ $# -gt 0 ]; do case "$1" in --rm|-i|--pull=never) shift ;; -v) mounts+=("$2"); shift 2 ;; *) break ;; esac; done
+    mounts=(); rlabels=""
+    while [ $# -gt 0 ]; do case "$1" in --rm|-i|--pull=never) shift ;; -v) mounts+=("$2"); shift 2 ;; --label) rlabels="$rlabels $2"; shift 2 ;; *) break ;; esac; done
+    echo "run labels=[$rlabels ]" >> "$V/.runs"
     shift
     out=()
     for a in "$@"; do
@@ -460,6 +471,52 @@ describe("move scripts executed in a simulated two-host lab", () => {
       expect(ok.out).toContain("TUGRA_VX_ALREADY_APPLIED");
       expect(parseMoveApplyOk(ok.out)).toBe(packed.entries);
       expect(existsSync(join(l.dst.vols, RB))).toBe(true); // the held previous generation is still there
+    });
+
+    /** A helper container an earlier apply started, still known to the daemon after that apply's shell was killed at its deadline. */
+    function leftoverHelper(l: ReturnType<typeof lab>, id = "oldhelper1") {
+      mkdirSync(join(l.dst.vols, ".ctr"), { recursive: true });
+      writeFileSync(join(l.dst.vols, ".ctr", id), `tugra.vx-move=${MOVE_ID}\n`);
+      return join(l.dst.vols, ".ctr", id);
+    }
+    const runLog = (l: ReturnType<typeof lab>) => (existsSync(join(l.dst.vols, ".runs")) ? readFileSync(join(l.dst.vols, ".runs"), "utf8").trim().split("\n") : []);
+
+    it("every helper a held apply starts carries the move's label, and one left running by a killed earlier apply is removed and confirmed gone BEFORE the volume is touched", () => {
+      const { l, apply, dstVol } = held();
+      const old = leftoverHelper(l);
+      const r = apply();
+      expect(r.code).toBe(0);
+      expect(existsSync(old)).toBe(false);
+      const log = runLog(l);
+      const firstRun = log.findIndex((x) => x.startsWith("run "));
+      expect(log.indexOf("rm oldhelper1")).toBeGreaterThan(-1);
+      expect(log.indexOf("rm oldhelper1")).toBeLessThan(firstRun);
+      for (const line of log.filter((x) => x.startsWith("run "))) expect(line).toContain(`tugra.vx-move=${MOVE_ID}`);
+      expect(existsSync(join(dstVol, "precious.txt"))).toBe(false); // applied
+    });
+
+    it("a helper that cannot be stopped (or a daemon that cannot list them) makes the replay refuse as busy (73) with the volume and snapshot untouched", () => {
+      for (const env of [{ STUCK_HELPER: "1" }, { PS_FAIL: "1" }] as Array<Record<string, string>>) {
+        const { l, apply, dstVol } = held();
+        leftoverHelper(l);
+        const r = apply({ env });
+        expect(r.code).toBe(73);
+        expect(readFileSync(join(dstVol, "precious.txt"), "utf8")).toBe("the earlier archive");
+        expect(existsSync(join(l.dst.vols, RB))).toBe(false);
+        expect(runLog(l).some((x) => x.startsWith("run "))).toBe(false);
+      }
+    });
+
+    it("cleanup removes nothing while a helper of this move is still alive and cannot be stopped; once it is gone the cleanup proceeds", () => {
+      const { l, apply } = held();
+      expect(apply().code).toBe(0);
+      leftoverHelper(l);
+      const cleanup = buildMoveCleanupScript(MOVE_ID, { honorApplyLock: true, removeRollbackFor: [`${MOVE_ID}_0`] });
+      const stuck = l.dst.run(cleanup, { STUCK_HELPER: "1" });
+      expect(stuck.out).toContain(`TUGRA_VX_VOL ${RB} kept`);
+      expect(existsSync(join(l.dst.vols, RB))).toBe(true);
+      const ok = l.dst.run(cleanup);
+      expect(ok.out).toContain(`TUGRA_VX_VOL ${RB} removed`);
     });
 
     /** Holds the apply lock of `restoreId` on a host, the way a running apply does (a real flock held by another process), until released. */

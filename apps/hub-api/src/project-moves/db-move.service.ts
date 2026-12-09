@@ -122,10 +122,11 @@ export class DbMoveService {
    * the unix socket. Asked again right before the copy is opened to clients and before the cutover: a fence raised once proves nothing
    * about the minutes after it. Nothing is asked of a side that was never fenced (another engine).
    */
-  async holdsFence(side: "source" | "target", ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+  async holdsFence(side: "source" | "target", ctx: DbMoveCtx, st: StoredDb, opts: { running?: boolean } = {}): Promise<void> {
     if (st.fence?.[side] !== "on") return;
-    // a source stopped for its extra volumes runs nothing: no session, no writer, and nothing to ask (a rollback starts it again and lifts the fence)
-    if (side === "source" && st.sourceStopped) return;
+    // a source stopped for its extra volumes runs nothing: no session, no writer, and nothing to ask (a rollback starts it again and lifts the fence);
+    // once a rollback started it again (`running`) the fence it carries in its data directory is asked like any other
+    if (side === "source" && st.sourceStopped && !opts.running) return;
     const row = await this.prisma.database.findUnique({ where: { id: side === "source" ? ctx.srcId : ctx.copyId } });
     if (!row || row.engine !== "POSTGRES") return;
     const spec = this.runner.toSpec(row);
@@ -351,6 +352,10 @@ export class DbMoveService {
     try {
       await running(ctx.srcId);
       await running(ctx.copyId);
+      // An automatic rollback carries the copy back over the source only while the copy is PROVABLY the newer side: the source's fence has held
+      // since its data was read (a stopped source keeps it in its data directory) and holds right now, so no commit of its own can be overwritten.
+      // Without that proof both stay as they are and the rollback stops (the owner decides).
+      if (!force) await this.sourceStillFenced(ctx, st);
       await this.setFence("target", ctx, st, save, true);
       let backupId = hooks.backupId;
       if (!backupId) {
@@ -367,10 +372,52 @@ export class DbMoveService {
     }
     // the caller's own restore keeps its own failures (a deadline, an agent that dropped): the undo reads them as they are
     if (restoreWith) await restoreWith.run(restoreWith.backupId);
+    // what the source holds now must BE the fenced copy before the copy may go: a restore loads only what the backup holds, so a database or a
+    // table the copy no longer has (dropped while it was open) would survive on the source and the rollback would report success without it
+    await this.verifyBack(ctx);
     post.reversed = true;
     await save();
     await this.audit.log({ actor: ctx.actor, action: "project.move.reverse-sync", target: ctx.srcId, meta: { moveId: ctx.moveId } }).catch(() => undefined);
     return true;
+  }
+
+  /** The source's fence (PostgreSQL) was raised before its data was read and still holds; anything else is no proof that the copy is the newer side. */
+  private async sourceStillFenced(ctx: DbMoveCtx, st: StoredDb): Promise<void> {
+    const row = await this.prisma.database.findUnique({ where: { id: ctx.srcId }, select: { engine: true } });
+    if (row?.engine !== "POSTGRES") return; // the other engines are proven by the runner, with their own fence (see ProjectMoveRunnerService)
+    const unproven = "both databases were kept: the old database was not provably locked against writes since its data was copied, so the new copy cannot be carried back over it";
+    if (st.fence?.source !== "on") throw new DbMoveFailure("rollback_incomplete", unproven);
+    try {
+      await this.holdsFence("source", ctx, st, { running: true });
+    } catch {
+      throw new DbMoveFailure("rollback_incomplete", unproven);
+    }
+  }
+
+  /**
+   * After a reverse restore (PostgreSQL): the source and the fenced copy are compared in BOTH directions (every database of each cluster, its schema
+   * and rows), so a database or table on only one side is named. A difference, or a comparison that cannot run, keeps both and stops.
+   */
+  private async verifyBack(ctx: DbMoveCtx): Promise<void> {
+    const [src, copy] = await Promise.all([this.prisma.database.findUnique({ where: { id: ctx.srcId } }), this.prisma.database.findUnique({ where: { id: ctx.copyId } })]);
+    if (!src || !copy) throw new DbMoveFailure("rollback_incomplete", "a database row disappeared while its data was carried back, so both were kept");
+    if (src.engine !== "POSTGRES") return;
+    const srcSide = { serverId: ctx.sourceServerId, spec: this.runner.toSpec(src) };
+    const copySide = { serverId: ctx.targetServerId, spec: this.runner.toSpec(copy) };
+    let fromCopy: ProjectMoveConsistencyDb[];
+    let fromSource: ProjectMoveConsistencyDb[];
+    try {
+      fromCopy = await this.checkConsistency({ agentWs: this.agentWs }, copySide, srcSide);
+      fromSource = await this.checkConsistency({ agentWs: this.agentWs }, srcSide, copySide);
+    } catch {
+      throw new DbMoveFailure("rollback_incomplete", "the old database could not be compared with the copy its data came back from, so both were kept");
+    }
+    const ok = consistencyOk(fromCopy) && consistencyOk(fromSource);
+    await this.audit.log({ actor: ctx.actor, action: "project.move.reverse-check", target: ctx.srcId, meta: { moveId: ctx.moveId, ok } }).catch(() => undefined);
+    if (!ok) {
+      const words = [consistencyOk(fromCopy) ? "" : describeConsistency(fromCopy), consistencyOk(fromSource) ? "" : describeConsistency(fromSource)].filter(Boolean).join("; ");
+      throw new DbMoveFailure("rollback_incomplete", `both databases were kept: after the data came back the old database does not match the copy (${words})`);
+    }
   }
 
   /**

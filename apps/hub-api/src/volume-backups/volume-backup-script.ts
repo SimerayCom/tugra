@@ -128,6 +128,12 @@ export type WipeExtractInput =
        * (see buildMoveSnapshotReleaseScript). Absent/false = byte-identical to every existing caller.
        */
       hold?: boolean;
+      /**
+       * Opt-in (the app and project moves): every helper container this run starts carries this `key=value` label, so a helper the daemon
+       * kept running after the shell that started it was killed (a deadline) can be found and stopped before anything touches the volume
+       * again (see buildMoveApplyScript). Absent = byte-identical to every existing caller.
+       */
+      helperLabel?: string;
     };
 
 /**
@@ -141,20 +147,23 @@ export const SNAPSHOT_DATA_DIR = "files";
 export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlags: string, input: WipeExtractInput = { kind: "tmp" }): string[] {
   const img = BACKUP_HELPER_IMAGE;
   if (input.kind === "stream" && !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(input.fn)) throw new Error("invalid stream function name");
+  if (input.kind === "stream" && input.helperLabel !== undefined && !/^[a-z][a-z0-9.-]{0,62}=[A-Za-z0-9_]{1,80}$/.test(input.helperLabel)) throw new Error("invalid helper label");
+  // every helper of a labelled run says whose it is (`docker run --label k=v`); an unlabelled run emits exactly what it always did
+  const dr = input.kind === "stream" && input.helperLabel ? `docker run --label ${input.helperLabel}` : "docker run";
   // Stream mode: `<fn> |` feeds each docker invocation (pipefail, already set, makes a failed/truncated producer fail the
   // pipeline); tmp mode: the staged file is redirected in, byte-for-byte what restore/import have always emitted.
   const drain = input.kind === "stream" && input.drain === true;
   const validateCmd =
     input.kind === "stream"
       ? drain
-        ? `${input.fn} | docker run --rm -i ${img} sh -c 'tar -tf -; r=$?; cat >/dev/null; exit $r' > "$TMP.list" 2>/dev/null || { echo "invalid archive" >&2; exit 72; }`
-        : `${input.fn} | docker run --rm -i ${img} tar -tf - > "$TMP.list" 2>/dev/null || { echo "invalid archive" >&2; exit 72; }`
+        ? `${input.fn} | ${dr} --rm -i ${img} sh -c 'tar -tf -; r=$?; cat >/dev/null; exit $r' > "$TMP.list" 2>/dev/null || { echo "invalid archive" >&2; exit 72; }`
+        : `${input.fn} | ${dr} --rm -i ${img} tar -tf - > "$TMP.list" 2>/dev/null || { echo "invalid archive" >&2; exit 72; }`
       : `docker run --rm -i ${img} tar -tf - < "$TMP" > "$TMP.list" 2>/dev/null || { echo "invalid archive" >&2; exit 72; }`;
   const extractIf = (vol: string): string =>
     input.kind === "stream"
       ? drain
-        ? `if ${input.fn} | docker run --rm -i -v ${vol}:/data ${img} sh -c 'cd /data && find . -mindepth 1 -delete; tar ${tarFlags}-xf -; r=$?; cat >/dev/null; exit $r'; then`
-        : `if ${input.fn} | docker run --rm -i -v ${vol}:/data ${img} sh -c 'cd /data && find . -mindepth 1 -delete; tar ${tarFlags}-xf -'; then`
+        ? `if ${input.fn} | ${dr} --rm -i -v ${vol}:/data ${img} sh -c 'cd /data && find . -mindepth 1 -delete; tar ${tarFlags}-xf -; r=$?; cat >/dev/null; exit $r'; then`
+        : `if ${input.fn} | ${dr} --rm -i -v ${vol}:/data ${img} sh -c 'cd /data && find . -mindepth 1 -delete; tar ${tarFlags}-xf -'; then`
       : `if docker run --rm -i -v ${vol}:/data ${img} sh -c 'cd /data && find . -mindepth 1 -delete; tar ${tarFlags}-xf -' < "$TMP"; then`;
   const rb = `tugra_restore_rb_${restoreId}`;
   const vol = shq(dockerVolume);
@@ -183,11 +192,11 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
           // a COMPLETE snapshot from an earlier run of this very operation is the original: keep it. An incomplete one was never followed
           // by a wipe (the wipe waits for the marker), so the volume is intact and the snapshot is made again.
           `if docker volume inspect ${rbq} >/dev/null 2>&1; then`,
-          `  if docker run --rm -v ${rbq}:/src:ro ${img} test -e /src/${SNAPSHOT_COMPLETE_MARKER}; then echo TUGRA_VX_SNAPSHOT_REUSED; else docker volume rm ${rbq} >/dev/null 2>&1 || { echo "stale snapshot cannot be removed" >&2; exit 72; }; fi`,
+          `  if ${dr} --rm -v ${rbq}:/src:ro ${img} test -e /src/${SNAPSHOT_COMPLETE_MARKER}; then echo TUGRA_VX_SNAPSHOT_REUSED; else docker volume rm ${rbq} >/dev/null 2>&1 || { echo "stale snapshot cannot be removed" >&2; exit 72; }; fi`,
           `fi`,
           `if ! docker volume inspect ${rbq} >/dev/null 2>&1; then`,
           `  docker volume create --label tugra.restore-rb=${shq(restoreId)} ${rbq} >/dev/null || { echo "snapshot volume create failed" >&2; exit 72; }`,
-          `  docker run --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'mkdir -p /dst/${SNAPSHOT_DATA_DIR} && cp -a /src/. /dst/${SNAPSHOT_DATA_DIR}/ && : > /dst/${SNAPSHOT_COMPLETE_MARKER}' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
+          `  ${dr} --rm -v ${vol}:/src:ro -v ${rbq}:/dst ${img} sh -c 'mkdir -p /dst/${SNAPSHOT_DATA_DIR} && cp -a /src/. /dst/${SNAPSHOT_DATA_DIR}/ && : > /dst/${SNAPSHOT_COMPLETE_MARKER}' || { docker volume rm ${rbq} >/dev/null 2>&1 || true; echo "snapshot failed" >&2; exit 72; }`,
           `fi`,
         ]
       : [
@@ -198,7 +207,7 @@ export function safeWipeExtract(dockerVolume: string, restoreId: string, tarFlag
     extractIf(vol),
     ...(hold ? [] : [`  docker volume rm ${rbq} >/dev/null 2>&1 || true`]),
     `  echo TUGRA_RESTORE_OK`,
-    `elif docker run --rm -v ${rbq}:/src:ro -v ${vol}:/data ${img} sh -c '${restoreCmd}'; then`,
+    `elif ${dr} --rm -v ${rbq}:/src:ro -v ${vol}:/data ${img} sh -c '${restoreCmd}'; then`,
     `  docker volume rm ${rbq} >/dev/null 2>&1 || true`,
     `  echo TUGRA_RESTORE_FAILED_ROLLED_BACK >&2; exit 71`,
     `else`,
