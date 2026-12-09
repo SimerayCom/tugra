@@ -8059,6 +8059,22 @@ describe("ApplicationsService — git/build settings", () => {
         const d = await run(manual, null, changed);
         expect(decoded(d.calls[0].cmd)).not.toContain("pull_policy: never");
       });
+      it("a rollback to a deployment that RAN a carried image uses the carry that deployment ran with, even after a later deploy dropped the entry (same server only)", async () => {
+        const row = { ...composeRow, composeCarry: null };
+        for (const [recorded, expected] of [[{ serverId: "s1", services: { web: REC } }, true], [{ serverId: "s9", services: { web: REC } }, false]] as const) {
+          const d = deployDeps(row);
+          const prisma = (d.svc as unknown as { prisma: PrismaService }).prisma as unknown as Record<string, unknown>;
+          prisma.appMove = { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) };
+          const plan = { isCompose: true, composeFile: row.composeFile, registryPull: null, target: { id: "t0", composeCarryApplied: recorded, configSnapshot: { composeFile: row.composeFile } } };
+          await (d.svc as unknown as { executeRollback: (...a: unknown[]) => Promise<unknown> }).executeRollback({ id: "r1", appId: "app1", status: "RUNNING" }, row, plan, "u1", "t0");
+          expect(decoded(d.calls[0].cmd).includes("pull_policy: never")).toBe(expected);
+        }
+      });
+      it("a deploy records, on its own row, the carry it actually ran with (what a later rollback to it needs)", async () => {
+        const d = await run(manual, null, { ...composeRow, composeCarry: durable() });
+        const updates = ((d.svc as unknown as { prisma: PrismaService }).prisma.deployment.update as jest.Mock).mock.calls.map((c) => c[0].data).filter((x: Record<string, unknown>) => "composeCarryApplied" in x);
+        expect(updates).toEqual([{ composeCarryApplied: { serverId: "s1", services: { web: REC } } }]);
+      });
       it("a rollback of the app re-deploys the compose it restores under the same rule", async () => {
         const row = { ...composeRow, composeCarry: durable() };
         const d = deployDeps(row);

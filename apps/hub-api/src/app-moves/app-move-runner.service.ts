@@ -43,7 +43,7 @@ import { DAEMON_ARCH_SCRIPT, adoptCarriedScript, adoptStagedScript, builtImageId
 import { decideImageStrategy, normArch, type ImageStrategy } from "./move-preflight-fit";
 import { ImageCarryError, ImageCarryService, MAX_IMAGE_BYTES, imageIdx } from "../image-carry/image-carry.service";
 import { carryComposeImages, dropComposeCarryScript } from "./move-compose-images";
-import { parseCarryServices } from "../deploy/compose-carry";
+import { parseCarryServices, withoutCreated } from "../deploy/compose-carry";
 import { movePrebuildVersion, stagedPrebuildVersion } from "../applications/move-build";
 import { PartTransferService, type PartTransferHandle } from "./part-transfer.service";
 import { MAX_AGENT_DROPS, transferPartResilient } from "./part-retry";
@@ -552,13 +552,13 @@ export class AppMoveRunnerService implements OnModuleDestroy {
           cmd: (server, script) => this.cmd(run, server, script, "deploy", MOVE_TIMEOUTS.stat),
           ensure: (ref, n) => images.ensureOnTarget({ moveId: id, idx: imageIdx(n), srcServerId, dstServerId, ref }).then(() => undefined),
           note: (line) => this.note(run, line),
+          created: (tag) => onStaged?.([tag]),
         },
         app,
         srcServerId,
         dstServerId,
         idx,
       );
-      if (onStaged && r.created.length) await onStaged(r.created);
       if (record && r.carried > 0) await this.prisma.appMove.update({ where: { id }, data: { composeCarry: r.refs as unknown as Prisma.InputJsonValue } });
       await this.flushLog(run);
       return r.carried;
@@ -1227,7 +1227,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (app?.source !== "COMPOSE") return;
     const cur = app.composeCarry as { serverId?: unknown } | null;
     if (cur && typeof cur === "object" && cur.serverId === move.targetServerId) return;
-    const services = parseCarryServices(move.composeCarry);
+    const services = withoutCreated(parseCarryServices(move.composeCarry));
     const data = Object.keys(services).length ? ({ serverId: move.targetServerId, services } as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
     await tx.application.update({ where: { id: move.appId }, data: { composeCarry: data } });
   }
@@ -1455,7 +1455,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
         const rm = app ? this.apps.movePrebuildRemoveScript(app, move.id) : null;
         if (rm) await this.cmd(run, move.targetServerId, rm, "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
         // the images a compose stack's move carried stay on the target under the move's own tags while the move lives; a move that did not complete takes them off (never forced)
-        const carry = [...new Set(Object.values(parseCarryServices(move.composeCarry)).map((r) => r.exact))];
+        const carry = [...new Set(Object.values(parseCarryServices(move.composeCarry)).filter((r) => r.created === true).map((r) => r.exact))]; // only the tags THIS move put there
         if (carry.length) await this.cmd(run, move.targetServerId, dropComposeCarryScript(carry), "deploy", MOVE_TIMEOUTS.prepare).catch(() => undefined);
       } catch {
         targetDone = false;

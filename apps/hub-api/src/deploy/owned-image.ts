@@ -6,18 +6,33 @@
  */
 const EXACT = /^localhost\/tugra-exact\/(?:app|database|service)-([a-z0-9][a-z0-9-]*)(?=[:@]|$)/;
 const OWN_BUILT = /^(?:localhost\/)?tugra_([a-z0-9][a-z0-9-]*)(?=[:@]|$)/;
-const HUB_INFRA = /^(?:localhost\/)?tugra-[^/@:]*(?:[:@][^/]*)?$/;
+const DOCKER_HUB = /^(?:index\.docker\.io|registry-1\.docker\.io|docker\.io)\//;
 
-/** True when `ref` is in a Tugra-owned local namespace and `ownAppId` is not the record that owns it. */
+/**
+ * The ref the way Docker resolves it: a name with no registry, `docker.io/<name>`, `index.docker.io/<name>` and `registry-1.docker.io/<name>`
+ * are the same Docker Hub name, and a Hub name with no namespace lives in `library/`. A locally cached image answers to every one of those
+ * spellings, so the match below must see through them.
+ */
+export function normalizeImageRef(ref: string): string {
+  let r = ref.trim().toLowerCase();
+  r = r.replace(DOCKER_HUB, "");
+  return r.replace(/^library\//, "");
+}
+
+/**
+ * True when `ref` is in a Tugra-owned LOCAL namespace and `ownAppId` is not the record that owns it. What the hub names locally (and nothing
+ * else is reserved): `localhost/tugra-exact/<app|database|service>-<id>:<tag>` (the exact image a takeover or a move kept) and
+ * `tugra_<app id>:<version>` (the image the hub built for an app). Its other `tugra-*` names are container names (tugra-proxy, tugra-patch,
+ * tugra-cfd), and its agent / updater images are registry images (ghcr.io/simeraycom/...), so an operator's own `tugra-*` image is not touched.
+ */
 export function foreignOwnedImage(ref: string, ownAppId: string | null): boolean {
-  const r = ref.trim().toLowerCase();
+  const r = normalizeImageRef(ref);
   if (r.startsWith("localhost/tugra-exact/")) {
     const m = EXACT.exec(r);
     return !(m && ownAppId && m[1] === ownAppId.toLowerCase());
   }
   const built = OWN_BUILT.exec(r);
-  if (built) return !(ownAppId && built[1] === ownAppId.toLowerCase());
-  return HUB_INFRA.test(r);
+  return !!built && !(ownAppId && built[1] === ownAppId.toLowerCase());
 }
 
 /** The app id a compose policy call is for (its project is `tugra_<id>`), or null when it is not known. */
