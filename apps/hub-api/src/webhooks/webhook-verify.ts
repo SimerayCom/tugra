@@ -112,6 +112,51 @@ export function parseHeadCommitMessage(payload: unknown): string | null {
   return typeof last === "string" ? last : null;
 }
 
+/** A pushed head the hub can trust as THE head of the configured branch of the configured repository: its commit and its tree id (lower-case hex). */
+export interface VerifiedPush {
+  commit: string;
+  tree: string;
+}
+
+const HEX_ID_RE = /^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
+const hexId = (v: unknown): string | null => (typeof v === "string" && HEX_ID_RE.test(v) ? v.toLowerCase() : null);
+const GITHUB_URL_RE = /^(?:https?:\/\/(?:[^/@]*@)?|ssh:\/\/(?:[^/@]*@)?|[^/\s@]+@)github\.com[/:]/i;
+
+/**
+ * The pushed head of a push the hub may compare with what runs, or null (the push then deploys as it always did). GitHub is the only provider
+ * whose payload carries the tree id, and the only claim that is checked here is the one a skip would rest on, so ALL of this must hold:
+ *  - the request is a GitHub push whose signature verified (`githubSigVerified`: the sha256 signature, with the app's or the source's secret),
+ *    with no other provider's event header (Gitea and Forgejo also send GitHub-style headers);
+ *  - the app's repository is a github.com one and the payload's `repository.full_name` is exactly that repository;
+ *  - the pushed ref is the app's configured branch, the push is not a deletion, and the app is not pinned to a commit;
+ *  - `head_commit.id` equals `after` (both full hex ids) and `head_commit.tree_id` is a full hex id.
+ */
+export function verifiedGithubPush(input: {
+  githubSigVerified: boolean;
+  headers: WebhookHeaders;
+  payload: unknown;
+  gitUrl: string | null | undefined;
+  gitBranch: string | null | undefined;
+  pinned?: boolean;
+}): VerifiedPush | null {
+  const { headers, payload } = input;
+  if (!input.githubSigVerified || input.pinned) return null;
+  if (header(headers, "x-github-event") !== "push") return null;
+  for (const other of ["x-gitea-event", "x-forgejo-event", "x-gitlab-event", "x-event-key"]) if (header(headers, other) != null) return null;
+  if (!input.gitUrl || !GITHUB_URL_RE.test(input.gitUrl.trim()) || !input.gitBranch) return null;
+  if (!payload || typeof payload !== "object") return null;
+  const p = payload as { ref?: unknown; after?: unknown; deleted?: unknown; repository?: { full_name?: unknown }; head_commit?: { id?: unknown; tree_id?: unknown } };
+  const mine = repoFullName(input.gitUrl);
+  const theirs = typeof p.repository?.full_name === "string" ? p.repository.full_name.trim().toLowerCase() : null;
+  if (!mine || !theirs || mine !== theirs) return null;
+  if (p.ref !== `refs/heads/${input.gitBranch}` || p.deleted === true) return null;
+  const commit = hexId(p.head_commit?.id);
+  const after = hexId(p.after);
+  const tree = hexId(p.head_commit?.tree_id);
+  if (!commit || !after || !tree || commit !== after) return null;
+  return { commit, tree };
+}
+
 /**
  * True when the commit message carries a CI/CD skip marker (e.g. `[skip ci]`,
  * `[skip deploy]`) — standard convention for suppressing an auto-deploy.

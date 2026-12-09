@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,6 +25,12 @@ import {
   buildRemoveScript,
   buildBuildCachePruneScript,
   buildRunScript,
+  buildInvocationDirsRemoveScript,
+  gitCloneSteps,
+  stripHttpsUserinfo,
+  gitRemoteHeadScript,
+  parseRemoteHead,
+  parseTree,
   buildRegistryPushSteps,
   registryLoginPrelude,
   registryLogoutSteps,
@@ -466,6 +472,184 @@ describe("digest pin", () => {
     expect(parseImageDigest("no marker here")).toBeNull();
     // first marker wins if two ever appear
     expect(parseImageDigest("TUGRA_DIGEST=a@sha256:1\nTUGRA_DIGEST=b@sha256:2")).toBe("a@sha256:1");
+  });
+});
+
+describe("tree marker (a push of the tree that already runs is not rebuilt)", () => {
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", buildType: "DOCKERFILE", markNonce: NONCE };
+  const T40 = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d";
+
+  it("a GIT build echoes the tree of the clone with the deploy's nonce right after the commit, before the build; an IMAGE deploy emits none", () => {
+    const s = buildRunScript(git, "v1", true);
+    expect(s).toContain("rev-parse 'HEAD^{tree}' 2>/dev/null || true");
+    expect(s).toContain(`echo "TUGRA_TREE=$TUGRA_TR:${NONCE}"`);
+    expect(s.indexOf("TUGRA_COMMIT_MSG_B64=$TUGRA_CM")).toBeLessThan(s.indexOf("TUGRA_TREE="));
+    expect(s.indexOf("TUGRA_TREE=")).toBeLessThan(s.indexOf("docker build"));
+    expect(buildRunScript(base, "v1", true)).not.toContain("TUGRA_TREE");
+    expect(buildRunScript(git, "old1", false)).not.toContain("TUGRA_TREE");
+    // no nonce on the spec: no marker the hub could trust, so none is printed
+    expect(buildRunScript({ ...git, markNonce: undefined }, "v1", true)).not.toContain("TUGRA_TREE");
+  });
+
+  it("parseTree takes the first 40 or 64 hex line that carries THIS deploy's nonce, and nothing else", () => {
+    expect(parseTree(`TUGRA_COMMIT=${T40}\nTUGRA_TREE=${T40}:${NONCE}\nbuild\nTUGRA_TREE=${"f".repeat(40)}:${NONCE}`, NONCE)).toBe(T40);
+    expect(parseTree(`TUGRA_TREE=${"a".repeat(64)}:${NONCE}`, NONCE)).toBe("a".repeat(64));
+    expect(parseTree(`TUGRA_TREE=${T40}\n`, NONCE)).toBeNull(); // no nonce: forged
+    expect(parseTree(`TUGRA_TREE=${T40}:${"1".repeat(32)}\n`, NONCE)).toBeNull(); // another deploy's
+    expect(parseTree(`TUGRA_TREE=${"b".repeat(40)}\nTUGRA_TREE=${T40}:${NONCE}`, NONCE)).toBe(T40); // a forged line first does not win
+    expect(parseTree(`TUGRA_TREE=:${NONCE}\n`, NONCE)).toBeNull();
+    expect(parseTree(`TUGRA_TREE=abc123:${NONCE}\n`, NONCE)).toBeNull();
+    expect(parseTree(`echo TUGRA_TREE=${T40}:${NONCE}`, NONCE)).toBeNull();
+    expect(parseTree(`TUGRA_TREE=${T40}:${NONCE}`, undefined)).toBeNull();
+    expect(parseTree("", NONCE)).toBeNull();
+  });
+
+  it("the clone step prints the real tree of the cloned commit (git run for real on a local repository)", () => {
+    const work = mkdtempSync(join(tmpdir(), "tugra-tree-"));
+    try {
+      const repo = join(work, "repo");
+      const env = { ...process.env, GIT_AUTHOR_NAME: "Ömer AYDINOĞLU", GIT_AUTHOR_EMAIL: "o.aydinoglu@simeray.com", GIT_COMMITTER_NAME: "Ömer AYDINOĞLU", GIT_COMMITTER_EMAIL: "o.aydinoglu@simeray.com" };
+      const git2 = (args: string[], cwd = repo) => spawnSync("git", args, { cwd, env, encoding: "utf8" });
+      expect(spawnSync("git", ["init", "-q", "-b", "main", repo], { env }).status).toBe(0);
+      writeFileSync(join(repo, "a.txt"), "same code\n");
+      git2(["add", "."]);
+      git2(["commit", "-q", "-m", "one"]);
+      const tree1 = git2(["rev-parse", "HEAD^{tree}"]).stdout.trim();
+      const clone = (dst: string) => {
+        const script = ["set -e", ...gitCloneSteps({ ...git, gitUrl: `file://${repo}`, gitBranch: "main" }, dst)].join("\n");
+        return spawnSync("bash", ["-c", script], { env, encoding: "utf8" });
+      };
+      const r1 = clone(join(work, "c1"));
+      expect(r1.status).toBe(0);
+      expect(parseTree(r1.stdout, NONCE)).toBe(tree1);
+      // a second commit with the same files (an empty commit): another commit, the same tree
+      git2(["commit", "-q", "--allow-empty", "-m", "two"]);
+      const r2 = clone(join(work, "c2"));
+      expect(parseCommit(r2.stdout)?.sha).not.toBe(parseCommit(r1.stdout)?.sha);
+      expect(parseTree(r2.stdout, NONCE)).toBe(tree1);
+      // a real change: another tree
+      writeFileSync(join(repo, "a.txt"), "changed\n");
+      git2(["commit", "-q", "-am", "three"]);
+      expect(parseTree(clone(join(work, "c3")).stdout, NONCE)).not.toBe(tree1);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("what the branch points at on the remote (the push-skip's stale-delivery check)", () => {
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", gitBranch: "main", buildType: "DOCKERFILE" };
+
+  it("reads the branch head of a local repository with the real git, one line carrying the nonce", () => {
+    const work = mkdtempSync(join(tmpdir(), "tugra-head-"));
+    try {
+      const repo = join(work, "repo");
+      const env = { ...process.env, GIT_AUTHOR_NAME: "Ömer AYDINOĞLU", GIT_AUTHOR_EMAIL: "o.aydinoglu@simeray.com", GIT_COMMITTER_NAME: "Ömer AYDINOĞLU", GIT_COMMITTER_EMAIL: "o.aydinoglu@simeray.com" };
+      expect(spawnSync("git", ["init", "-q", "-b", "main", repo], { env }).status).toBe(0);
+      writeFileSync(join(repo, "a.txt"), "x\n");
+      spawnSync("git", ["add", "."], { cwd: repo, env });
+      spawnSync("git", ["commit", "-q", "-m", "one"], { cwd: repo, env });
+      const sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, env, encoding: "utf8" }).stdout.trim();
+      const run = (spec: AppSpec) => spawnSync("bash", ["-c", gitRemoteHeadScript(spec, NONCE)], { env, encoding: "utf8" });
+      const ok = run({ ...git, gitUrl: `file://${repo}` });
+      expect(ok.status).toBe(0);
+      expect(parseRemoteHead(ok.stdout, NONCE)).toBe(sha);
+      // another branch name: no answer (an empty head), not an error
+      const other = run({ ...git, gitUrl: `file://${repo}`, gitBranch: "nope" });
+      expect(other.stdout.trim()).toBe(`TUGRA_HEAD=:${NONCE}`);
+      expect(parseRemoteHead(other.stdout, NONCE)).toBeNull();
+      // an unreachable remote: no answer either
+      expect(parseRemoteHead(run({ ...git, gitUrl: `file://${work}/missing` }).stdout, NONCE)).toBeNull();
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+
+  it("authenticates like the clone (token through GIT_ASKPASS, deploy key through GIT_SSH_COMMAND), never in argv, and is bounded", () => {
+    const tok = gitRemoteHeadScript({ ...git, gitToken: "ghs_secret" }, NONCE);
+    expect(tok).toContain('GIT_ASKPASS="$sd/askpass"');
+    expect(tok).not.toContain("ghs_secret");
+    expect(tok).toContain('timeout 20');
+    const key = gitRemoteHeadScript({ ...git, gitUrl: "git@github.com:x/y.git", gitSshKey: "-----BEGIN KEY-----" }, NONCE);
+    expect(key).toContain("GIT_SSH_COMMAND=");
+    expect(key).not.toContain("BEGIN KEY");
+    expect(gitRemoteHeadScript({ ...git, gitUrl: "git@github.com:x/y.git" }, NONCE)).toBe(`set -e\necho "TUGRA_HEAD=:${NONCE}"`); // an SSH repo with no key: no answer
+    expect(spawnSync("bash", ["-n", "-c", tok]).status).toBe(0);
+    expect(() => gitRemoteHeadScript(git, "nope")).toThrow();
+  });
+
+  it("never hands git a URL that carries a credential: userinfo is stripped and the secret goes through GIT_ASKPASS", () => {
+    expect(stripHttpsUserinfo("https://user:s3cret@github.com/x/y.git")).toEqual({ url: "https://github.com/x/y.git", secret: "s3cret" });
+    expect(stripHttpsUserinfo("https://ghp_TOKEN@github.com/x/y")).toEqual({ url: "https://github.com/x/y", secret: "ghp_TOKEN" });
+    expect(stripHttpsUserinfo("https://github.com/x/y")).toEqual({ url: "https://github.com/x/y", secret: null });
+    expect(stripHttpsUserinfo("git@github.com:x/y.git")).toEqual({ url: "git@github.com:x/y.git", secret: null });
+    const head = gitRemoteHeadScript({ ...git, gitUrl: "https://user:s3cret@github.com/x/y.git" }, NONCE);
+    expect(head).not.toContain("s3cret");
+    expect(head).not.toContain("user:");
+    expect(head).toContain('GIT_ASKPASS="$sd/askpass"');
+    const clone = gitCloneSteps({ ...git, gitUrl: "https://ghp_TOKEN@github.com/x/y" }, "/etc/tugra/builds/abc").join("\n");
+    expect(clone).not.toContain("ghp_TOKEN");
+    expect(clone).toContain('GIT_ASKPASS="$sd/askpass"');
+    expect(clone).toContain("git clone --depth 1 --branch 'main' -- 'https://x-access-token@github.com/x/y'");
+    // an explicit token wins over the one in the URL
+    expect(gitRemoteHeadScript({ ...git, gitUrl: "https://old@github.com/x/y", gitToken: "NEW" }, NONCE)).not.toContain("old");
+  });
+
+  it("takes only the line with its own nonce, a 40 or 64 hex head", () => {
+    const h = "a".repeat(40);
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}:${NONCE}\n`, NONCE)).toBe(h);
+    expect(parseRemoteHead(`TUGRA_HEAD=${"b".repeat(64)}:${NONCE}`, NONCE)).toBe("b".repeat(64));
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}\n`, NONCE)).toBeNull();
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}:${"1".repeat(32)}\n`, NONCE)).toBeNull();
+    expect(parseRemoteHead(`TUGRA_HEAD=abc:${NONCE}\n`, NONCE)).toBeNull();
+    expect(parseRemoteHead(`TUGRA_HEAD=${h}:${NONCE}`, undefined)).toBeNull();
+  });
+});
+
+describe("each build invocation has its own checkout (an early prebuild cannot re-clone under a running build)", () => {
+  const A = "a".repeat(32);
+  const B = "b".repeat(32);
+  const git: AppSpec = { ...base, source: "GIT", gitUrl: "https://github.com/x/y", buildType: "DOCKERFILE" };
+
+  it("clones, builds and cleans up in a directory named for the invocation's nonce; two nonces never share one", () => {
+    const sa = buildRunScript({ ...git, markNonce: A }, "prebuild");
+    const sb = buildRunScript({ ...git, markNonce: B }, "prebuild");
+    expect(sa).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}`);
+    expect(sa).not.toContain(`/etc/tugra/builds/abc-${B.slice(0, 12)}`);
+    expect(sb).toContain(`/etc/tugra/builds/abc-${B.slice(0, 12)}`);
+    expect(sa).not.toMatch(/\/etc\/tugra\/builds\/abc( |\n|$)/m); // never the shared per-app directory
+    expect(sa).toContain(`rm -rf /etc/tugra/builds/abc-${A.slice(0, 12)}`);
+    // the invocation takes its own lock BEFORE anything of the checkout exists; the age of a directory decides nothing
+    const bid = `abc-${A.slice(0, 12)}`;
+    expect(sa).toContain(`TUGRA_LK=/etc/tugra/builds/${bid}.lock`);
+    expect(sa).toContain('exec 9>>"$TUGRA_LK"');
+    expect(sa).toMatch(/flock -w 60 9 \|\| \{ echo "TUGRA: could not take the build lock"; exit 1; \}/); // it waits, then FAILS: it never goes on without the lock
+    expect(sa).toContain('[ "$TUGRA_LK" -ef /proc/self/fd/9 ]'); // the path still names the file it locked
+    expect(sa).not.toContain("-mmin");
+    expect(sa.indexOf("could not take the build lock")).toBeLessThan(sa.indexOf(`rm -rf /etc/tugra/builds/${bid} && mkdir -p`)); // lock first, checkout after
+    expect(spawnSync("bash", ["-n", "-c", sa]).status).toBe(0);
+  });
+
+  it("the generated Dockerfiles and the nixpacks plan are the invocation's own too", () => {
+    const inline = buildRunScript({ ...git, markNonce: A, inlineDockerfile: "FROM scratch", buildArgs: { X: "1" } }, "v1");
+    expect(inline).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}.Dockerfile`);
+    expect(inline).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}.args.Dockerfile`);
+    expect(inline).not.toContain("/etc/tugra/builds/abc.Dockerfile");
+    const nix = buildRunScript({ ...git, buildType: "NIXPACKS", markNonce: A }, "v1");
+    expect(nix).toContain(`/etc/tugra/builds/abc-${A.slice(0, 12)}.plan.json`);
+  });
+
+  it("without a nonce (a caller that runs alone) the per-app directory is kept, byte for byte", () => {
+    const s = buildRunScript(git, "v1");
+    expect(s).toContain("/etc/tugra/builds/abc");
+    expect(s).not.toContain("abc-");
+  });
+
+  it("removing the app removes the invocation directories and generated files a failed build left", () => {
+    expect(buildInvocationDirsRemoveScript({ id: "abc" })).toBe("find /etc/tugra/builds -maxdepth 1 -name 'abc-*' -exec rm -rf {} + 2>/dev/null || true");
+    expect(buildRemoveScript({ id: "abc" })).not.toContain("abc-"); // the byte-identical teardown is untouched; the sweep is its own command
   });
 });
 
@@ -3375,7 +3559,7 @@ describe("inline Dockerfile (D4 feature D)", () => {
     const AP = IP.replace(/\.Dockerfile$/, ".args.Dockerfile");
     expect(s).toContain(`awk '{ print } toupper($1) == "FROM" { printf "ARG A\\n" }' '${IP}' > '${AP}'`);
     const build = lines.find((l) => l.startsWith("docker build "));
-    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; rm -f '${IP}' '${AP}'; exit $rc; }`);
+    expect(build).toBe(`docker build $TUGRA_CGP--target 'prod' --build-arg 'A=1' -t tugra_abc:v1 -f '${AP}' ${BD} || { rc=$?; { rm -f '${IP}' '${AP}'; } || true; tugra_build_failed "$rc" || true; exit $rc; }`);
     expect(lines[lines.indexOf(build as string) + 1]).toBe(`rm -f '${IP}' '${AP}'`); // after a successful build
     expect(s).not.toContain("docker/Dockerfile"); // the repo path is not used while inline is active
     expect(s.indexOf(IP)).toBeLessThan(s.indexOf(`rm -rf ${BD}\n`)); // the sibling is not the clone dir

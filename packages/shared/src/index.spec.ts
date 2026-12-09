@@ -1,5 +1,6 @@
 import {
   canonicalCommand,
+  canonicalCommandSensitive,
   canonicalCommandCancel,
   canonicalCommandStatus,
   AGENT_FEATURE_CMD_JOURNAL,
@@ -181,6 +182,9 @@ describe("shared protocol", () => {
     expect(AGENT_FEATURE_CMD_JOURNAL).toBe("cmd_journal_v1");
     // the durable flag is NOT signed: canonicalCommand's input is unchanged by it
     expect(canonicalCommand("r1", "echo hi", 5000, "deploy")).toBe("cmd\nr1\necho hi\n5000\ndeploy");
+    // the sensitive flag IS signed: its own prefix, so one form can never verify as the other
+    expect(canonicalCommandSensitive("r1", "echo hi", 5000, "deploy")).toBe("cmds\nr1\necho hi\n5000\ndeploy");
+    expect(canonicalCommandSensitive("r1", "echo hi", 5000, "deploy")).not.toBe(canonicalCommand("r1", "echo hi", 5000, "deploy"));
   });
 
   it("canonicalHubEndpoints / canonicalHubProof goldens are byte-identical to the Go agent's", () => {

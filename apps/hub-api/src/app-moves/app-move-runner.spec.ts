@@ -1,4 +1,4 @@
-import { APP_ID, FakeWorld, MOVE_ID, type CommandRecord, type Row, type WorldOptions } from "./testing/fake-world";
+import { APP_ID, FakeWorld, MOVE_BUILD_NONCE, MOVE_ID, type CommandRecord, type Row, type WorldOptions } from "./testing/fake-world";
 
 const SRC_VOL = `tugra_appv_${APP_ID}_data`;
 
@@ -1008,16 +1008,34 @@ describe("AppMoveRunnerService — a small target: the source builds, the image 
     expect(w.move.logTail).toContain("on the source (the target has 3.8 GB of memory, the source 16.0 GB)");
   });
 
-  it("an out-of-memory build says so in the move record, and the source was never stopped", async () => {
+  it("an out-of-memory build says so in the move record when the build host reported it, and the source was never stopped", async () => {
     const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
     w.servers.s2.name = "small";
     w.servers.s2.memTotalBytes = BigInt(Math.round(3.8 * GB));
-    w.handlers.prebuild = [() => ({ exitCode: 1, output: 'nest build\nCommand failed with signal "SIGKILL"\n' })];
+    w.handlers.prebuild = [() => ({ exitCode: 137, output: `nest build\nKilled\nTUGRA_FAILURE=build_oom:${MOVE_BUILD_NONCE}\n` })];
     guard(w);
     await go(w);
     expect(w.move.phase).toBe("ROLLED_BACK");
     expect(w.move.failureReason).toBe("prebuild_failed");
     expect(w.move.logTail).toContain("the build ran out of memory on small (3.8 GB RAM)");
     expect(w.commands.some((c) => c.kind === "stop")).toBe(false);
+  });
+
+  it("a SIGKILL line in a failed build's output is not taken for an out-of-memory build (only the host's nonce-checked marker is)", async () => {
+    const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
+    w.handlers.prebuild = [() => ({ exitCode: 1, output: 'nest build\nCommand failed with signal "SIGKILL"\nTUGRA_FAILURE=build_oom\n' })];
+    guard(w);
+    await go(w);
+    expect(w.move.failureReason).toBe("prebuild_failed");
+    expect(w.move.logTail).not.toMatch(/ran out of memory|killed for memory/);
+  });
+
+  it("a process killed for memory during a build that failed another way is reported as that, not as the cause", async () => {
+    const w = new FakeWorld({ app: { source: "GIT", gitBranch: "main", gitCommit: null }, commit: SHA });
+    w.handlers.prebuild = [() => ({ exitCode: 1, output: `tsc error TS2304\nTUGRA_EVIDENCE=oom_kill:${MOVE_BUILD_NONCE}\n` })];
+    guard(w);
+    await go(w);
+    expect(w.move.logTail).toContain("a process was killed for memory during the build");
+    expect(w.move.logTail).not.toContain("the build ran out of memory");
   });
 });

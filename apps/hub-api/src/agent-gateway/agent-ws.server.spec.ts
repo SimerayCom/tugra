@@ -1,8 +1,8 @@
 import { ForbiddenException, HttpException, ServiceUnavailableException } from "@nestjs/common";
-import { canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
+import { canonicalCommand, canonicalCommandSensitive, canonicalCoolifySecrets, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySsh, COMMAND_STATE_BUSY } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { AgentWsServer, CoolifySecretsRemoteException } from "./agent-ws.server";
-import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
+import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "./agent-offline.exception";
 
 /**
  * Unit-level coverage of command/log/result correlation. The full agent
@@ -917,6 +917,101 @@ describe("AgentWsServer durable commands + adoption (cmd_journal_v1)", () => {
     await (server as any).onMessage(sock, JSON.stringify({ type: "auth", protocol: 2, serverId: "s2", signature: "x", features: ["cmd_journal_v1", 42, "x".repeat(100)] }));
     expect(server.agentSupports("s2", "cmd_journal_v1")).toBe(true);
     expect((server as any).state.get(sock).features.size).toBe(1);
+  });
+
+  describe("the sensitive flag (cmd_sensitive_v1)", () => {
+    const signedWith = () => (hubSign.sign as jest.Mock).mock.calls.at(-1)![0] as string;
+    it("a sensitive command to an agent that supports it carries the flag AND is signed in the sensitive form (the flag is inside the signature)", async () => {
+      const { server, lastSent } = harness2(["cmd_journal_v1", "cmd_sensitive_v1"]);
+      server.sendCommand("s1", "deploy.sh", "deploy", 5000, undefined, undefined, { reqId: "r1", sensitive: true }).catch(() => undefined);
+      await flush();
+      const frame = lastSent();
+      expect(frame).toMatchObject({ type: "command", reqId: "r1", sensitive: true, sig: "SIG" });
+      expect(signedWith()).toBe(canonicalCommandSensitive("r1", "deploy.sh", 5000, "deploy"));
+      expect(signedWith()).not.toBe(canonicalCommand("r1", "deploy.sh", 5000, "deploy"));
+    });
+
+    it("a command that is not sensitive is signed exactly as before and carries no flag", async () => {
+      const { server, lastSent } = harness2(["cmd_journal_v1", "cmd_sensitive_v1"]);
+      server.sendCommand("s1", "docker image prune -f", "cleanup", 5000, undefined, undefined, { reqId: "r2" }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+      expect(signedWith()).toBe(canonicalCommand("r2", "docker image prune -f", 5000, "cleanup"));
+    });
+
+    it("a sensitive command to an agent that does not advertise cmd_sensitive_v1 is REFUSED before beforeSend, with a typed error that says to update the agent: never downgraded to a plain frame", async () => {
+      const { server, sent } = harness2(["cmd_journal_v1"]);
+      const beforeSend = jest.fn().mockResolvedValue(undefined);
+      const err = await server.sendCommand("s1", "deploy.sh", "deploy", 5000, undefined, undefined, { reqId: "r3", sensitive: true, beforeSend }).catch((e) => e);
+      expect(err).toBeInstanceOf(AgentUpdateRequiredException);
+      expect(err.getStatus()).toBe(409);
+      expect(err.getResponse()).toMatchObject({ code: "agent_update_required" });
+      expect(String(err.message)).toMatch(/update the agent/i);
+      expect(beforeSend).not.toHaveBeenCalled();
+      expect(sent()).toEqual([]); // nothing reached the wire, signed or not
+    });
+
+    it("…and again AFTER beforeSend: an agent that reconnected as an older one while the hook ran does not get the script", async () => {
+      const { server, socket, sent } = harness2(["cmd_journal_v1", "cmd_sensitive_v1"]);
+      const beforeSend = jest.fn(async () => { (server as any).state.get(socket).features = new Set(["cmd_journal_v1"]); });
+      const err = await server.sendCommand("s1", "deploy.sh", "deploy", 5000, undefined, undefined, { reqId: "r3b", durable: true, sensitive: true, beforeSend }).catch((e) => e);
+      expect(err).toBeInstanceOf(AgentUpdateRequiredException);
+      expect(beforeSend).toHaveBeenCalledTimes(1);
+      expect(sent()).toEqual([]);
+    });
+
+    it("an explicit sensitive:false still goes to an old agent (the updater path: an old agent must always be updatable), with the plain signature and no flag", async () => {
+      const { server, lastSent } = harness2(["cmd_journal_v1"]);
+      server.sendCommand("s1", 'GIT_ASKPASS="$sd/x" refresh.sh', "deploy", 5000, undefined, undefined, { reqId: "r3c", sensitive: false }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+      expect(signedWith()).toBe(canonicalCommand("r3c", 'GIT_ASKPASS="$sd/x" refresh.sh', 5000, "deploy"));
+    });
+
+    it("a command that merely LOOKS sensitive is refused for an old agent too (a swarm join token, an S3 credential, a literal-path env payload), unless the caller says it is not", async () => {
+      const { server } = harness2(["cmd_journal_v1"]);
+      (server as any).servers.grantedCapabilities = jest.fn().mockResolvedValue([...ALL_CAPS, "swarm"]);
+      for (const [cmd, cap] of [
+        ["docker swarm join --token SWMTKN-1-x 10.0.0.1:2377", "swarm"],
+        ["docker run -e MC_HOST_tdest='https://a:b@s3' mc ls", "backup"],
+        ["printf %s 'QUJD' | base64 -d > /etc/tugra/app.env", "deploy"],
+        ["docker run -e POSTGRES_PASSWORD=hunter2 postgres", "database"],
+        ["cloudflared tunnel run --token abc", "deploy"],
+        ["echo hello", "swarm"], // a swarm-capability script is sensitive by capability alone
+      ] as const) {
+        const err = await server.sendCommand("s1", cmd, cap, 5000).catch((e) => e);
+        expect([cmd, err instanceof AgentUpdateRequiredException]).toEqual([cmd, true]);
+      }
+      // a cleanup is not, and runs on the old agent
+      server.sendCommand("s1", "docker image prune -f", "cleanup", 5000, undefined, undefined, { reqId: "clean1" }).catch(() => undefined);
+      await flush();
+    });
+
+    it("a request id that could carry the field separator is never signed or sent: a command, a cancel and a status query", async () => {
+      const { server, sent } = harness2(["cmd_journal_v1", "cmd_sensitive_v1"]);
+      await expect(server.sendCommand("s1", "x", "deploy", 5000, undefined, undefined, { reqId: "r1\necho evil" })).rejects.toThrow(/invalid request id/);
+      await expect(server.sendCommand("s1", "x", "deploy", 5000, undefined, undefined, { reqId: "" })).rejects.toThrow(/invalid request id/);
+      expect(() => server.cancelCommand("s1", "r1\nx")).toThrow(/invalid request id/);
+      expect(() => server.queryCommand("s1", "r1\nx")).toThrow(/invalid request id/);
+      expect(sent()).toEqual([]);
+      // the ids the hub really uses are fine
+      server.sendCommand("s1", "x", "deploy", 5000, undefined, undefined, { reqId: "dep-cmx0mjn8b0ekvq701vic02ysr" }).catch(() => undefined);
+      await flush();
+      expect(sent().length).toBe(1);
+    });
+
+    it("left unsaid, it is decided from the script: a git askpass is sensitive, a cleanup is not; an explicit false wins", async () => {
+      const { server, lastSent } = harness2(["cmd_sensitive_v1"]);
+      server.sendCommand("s1", 'GIT_ASKPASS="$sd/askpass" git ls-remote x', "deploy", 5000, undefined, undefined, { reqId: "r4" }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).toMatchObject({ sensitive: true });
+      server.sendCommand("s1", "rm -rf /etc/tugra/builds/x", "cleanup", 5000, undefined, undefined, { reqId: "r5" }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+      server.sendCommand("s1", 'GIT_ASKPASS="$sd/askpass" git ls-remote x', "deploy", 5000, undefined, undefined, { reqId: "r6", sensitive: false }).catch(() => undefined);
+      await flush();
+      expect(lastSent()).not.toHaveProperty("sensitive");
+    });
   });
 
   it("sendCommand opts: caller reqId + durable flag on the wire, beforeSend awaited BEFORE the frame, a throw there sends nothing", async () => {

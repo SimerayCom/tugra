@@ -13,6 +13,7 @@ import {
   hasSkipMarker,
   header,
   parseHeadCommitMessage,
+  verifiedGithubPush,
   parseRef,
   refMatchesBranch,
   repoFullName,
@@ -20,6 +21,7 @@ import {
   verifyWebhookRequest,
 } from "./webhook-verify";
 import { detectGitEvent, isSafePreviewBranch, normalizePullRequest, type NormalizedPr, type PrProvider } from "./pr-events";
+import { isSkipUnchangedPushAvailable } from "../applications/skip-unchanged-push";
 import { parseChangedFiles, pushMatchesWatchPaths } from "./watch-paths";
 import type { Application } from "@prisma/client";
 
@@ -52,12 +54,12 @@ export class WebhooksService {
     headers: Headers,
     rawBody: Buffer | string,
   ): Promise<WebhookResult> {
-    const app = await this.authenticate(token, headers, rawBody);
+    const { app, githubSig } = await this.authenticate(token, headers, rawBody);
     const ev = detectGitEvent(headers);
     if (ev.kind === "pr" && ev.provider) return this.handlePullRequest(app, ev.provider, ev.name, rawBody);
     // Gitea/Forgejo pull_request_* siblings (review, comment, label …) must not fall into handlePush.
     if (ev.kind === "ignore") return { deployed: false, reason: `${ev.name} (ignored)` };
-    return this.handlePush(app, rawBody);
+    return this.handlePush(app, rawBody, { githubSig, headers });
   }
 
   /**
@@ -95,7 +97,7 @@ export class WebhooksService {
     const isPr = header(headers, "x-github-event") === "pull_request";
     let deployed = false;
     for (const app of matched) {
-      const r = isPr ? await this.handlePullRequest(app, "github", "pull_request", rawBody) : await this.handlePush(app, rawBody);
+      const r = isPr ? await this.handlePullRequest(app, "github", "pull_request", rawBody) : await this.handlePush(app, rawBody, { githubSig: true, headers });
       deployed = deployed || r.deployed;
     }
     return { deployed };
@@ -106,7 +108,7 @@ export class WebhooksService {
     token: string,
     headers: Headers,
     rawBody: Buffer | string,
-  ): Promise<Application> {
+  ): Promise<{ app: Application; githubSig: boolean }> {
     const app = await this.prisma.application.findUnique({
       where: { webhookToken: token },
     });
@@ -120,7 +122,9 @@ export class WebhooksService {
     // Any present scheme that verifies is accepted (see verifyWebhookRequest) — no unsigned path exists.
     const ok = verifyWebhookRequest(secret, headers, rawBody);
     if (!ok) throw new UnauthorizedException("invalid webhook signature");
-    return app;
+    // Which scheme verified matters to a skip (verifiedGithubPush): only GitHub's own sha256 signature vouches for a GitHub payload.
+    const ghSig = header(headers, "x-hub-signature-256");
+    return { app, githubSig: !!ghSig && verifyGithubSignature(secret, rawBody, ghSig) };
   }
 
   /**
@@ -224,6 +228,7 @@ export class WebhooksService {
   private async handlePush(
     app: Application,
     rawBody: Buffer | string,
+    from: { githubSig: boolean; headers: Headers } = { githubSig: false, headers: {} },
   ): Promise<WebhookResult> {
     const payload = this.parseBody(rawBody);
     const ref = parseRef(payload);
@@ -281,6 +286,22 @@ export class WebhooksService {
         meta: { trigger: "git-push", ref: ref ?? null, reason: "skip marker" },
       });
       return { deployed: false, reason: "skipped by commit message" };
+    }
+
+    // A push of the very code that already runs (a force push that changes no file, an empty commit) would rebuild the same thing: skip it.
+    // NOT OFFERED in this release (skip-unchanged-push.ts): the switch is off, so every push deploys whatever the column says. When it is on:
+    // only when the app opted in (`skipUnchangedPush`, off by default), for a verified GitHub push of the configured branch of the configured
+    // repository, and only when the app says the same tree and inputs are what runs now (ApplicationsService.pushMatchesRunning). Anything
+    // else, or any doubt, deploys as before.
+    const head = verifiedGithubPush({ githubSigVerified: from.githubSig, headers: from.headers, payload, gitUrl: app.gitUrl, gitBranch: app.gitBranch, pinned: !!app.gitCommit });
+    if (isSkipUnchangedPushAvailable() && app.skipUnchangedPush && head && gitSourced && (await this.apps.pushMatchesRunning(app.id, head))) {
+      await this.audit.log({
+        actor: "webhook",
+        action: "app.deploy.skipped",
+        target: app.id,
+        meta: { trigger: "git-push", ref: ref ?? null, reason: "same tree as the running deployment", tree: head.tree, commit: head.commit },
+      });
+      return { deployed: false, reason: "same tree as the running deployment (ignored)" };
     }
 
     await this.audit.log({

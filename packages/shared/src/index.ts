@@ -179,6 +179,21 @@ export function canonicalCommand(
 ): string {
   return `cmd\n${reqId}\n${command}\n${timeoutMs}\n${capability}`;
 }
+/**
+ * The signed payload of a command the hub marks `sensitive` (its script carries secrets: a git token or deploy key, registry or storage
+ * credentials, the deploy's environment). Its own prefix: the flag is INSIDE the signed bytes, so a sensitive command can only verify as
+ * sensitive. A frame whose flag was stripped no longer verifies against {@link canonicalCommand} (the hub never signed that), and a flag added
+ * to a command the hub did not mark fails here: a tampered flag can never downgrade a command's safety, it can only get it rejected. An agent
+ * that advertises {@link AGENT_FEATURE_CMD_SENSITIVE} verifies this form for a `sensitive` frame; the hub signs it only for such an agent.
+ */
+export function canonicalCommandSensitive(
+  reqId: string,
+  command: string,
+  timeoutMs: number,
+  capability: string,
+): string {
+  return `cmds\n${reqId}\n${command}\n${timeoutMs}\n${capability}`;
+}
 /** Signed payload to cancel an in-flight command: just the reqId of the running command to kill. The agent
  *  verifies this (hub-origin proof) before killing that command's process group — the command was already
  *  capability-gated + signed when it started, so cancelling it needs no further grant. */
@@ -201,6 +216,9 @@ export function canonicalCommandStatus(reqId: string): string {
  *   `command_status` with `command_state`. Deploys dispatched to such an agent can be adopted after a hub restart.
  */
 export const AGENT_FEATURE_CMD_JOURNAL = "cmd_journal_v1";
+/** `cmd_sensitive_v1`: the agent understands the signed `sensitive` flag on a command (canonicalCommandSensitive) and, for such a command, fails
+ *  CLOSED when it cannot create its private script file instead of putting the script on a shell command line. Other commands keep the fallback. */
+export const AGENT_FEATURE_CMD_SENSITIVE = "cmd_sensitive_v1";
 /** `log_drains_v2`: the agent accepts the signed, `logs`-capability-gated `log_drains_v2` frame (per-app scope,
  *  container match, per-transport options, egress policy) and reports `drain_status`. */
 export const AGENT_FEATURE_LOG_DRAINS_V2 = "log_drains_v2";
@@ -777,6 +795,10 @@ export interface CommandMsg {
    *  LogStartMsg.service): the signed reqId/command/timeout/capability are unchanged, and an old agent simply
    *  ignores the flag and runs the command exactly as before. */
   durable?: boolean;
+  /** The script carries secrets (cmd_sensitive_v1). SIGNED: the hub signs canonicalCommandSensitive for such a frame, so the flag cannot be
+   *  stripped or added without the signature failing. Sent only to an agent advertising AGENT_FEATURE_CMD_SENSITIVE; absent = not sensitive
+   *  (an older hub, or an older agent). */
+  sensitive?: boolean;
 }
 
 /** Hub -> Agent: what happened to command `reqId`? (cmd_journal_v1; signed with canonicalCommandStatus). The

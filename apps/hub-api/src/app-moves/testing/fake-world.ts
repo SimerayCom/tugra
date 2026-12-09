@@ -8,6 +8,9 @@ import { Prisma } from "@prisma/client";
 import { AppMoveRunnerService } from "../app-move-runner.service";
 import { MOVE_STAGING_ROOT } from "../app-move-scripts";
 
+/** The marker nonce the fake world's move build script carries (a real one is fresh per invocation). */
+export const MOVE_BUILD_NONCE = "0123456789abcdef0123456789abcdef";
+
 export type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** Deep clone that keeps Dates in the TEST realm (structuredClone would hand back foreign-realm Dates). */
@@ -302,6 +305,7 @@ export class FakeWorld {
       moveBuildScript: async (a: Row, moveId: string, pin: { sha: string }) => ({
         script: `# TUGRA_PREBUILD ${pin.sha}\ndocker build -t tugra_${a.id}:mv${moveId} .`,
         timeoutMs: 1000,
+        nonce: MOVE_BUILD_NONCE,
       }),
       movePrebuildRemoveScript: (a: Row, moveId: string) => (a.source === "GIT" ? `docker rmi tugra_${a.id}:mv${moveId} 2>/dev/null || true` : null),
       submitMoveDeploy: async (appId: string, actor: string, key: string, pin: { sha: string; message: string | null } | null = null) => {

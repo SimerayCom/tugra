@@ -829,7 +829,7 @@ export class SwarmService {
   }
 
   private run(serverId: string, script: string, timeoutMs?: number): Promise<{ exitCode: number; output: string }> {
-    return this.agentWs.sendCommand(serverId, script, "swarm", timeoutMs);
+    return this.agentWs.sendCommand(serverId, script, "swarm", timeoutMs, undefined, undefined, { sensitive: true }); // join and rotate scripts carry the swarm tokens
   }
 
   private async markServer(

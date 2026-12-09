@@ -434,7 +434,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
 
   /** Probe the stack through the local agent and decide what lags. Throws when the agent cannot be asked. */
   private async observe(local: { id: string; agentVersion: string | null }, own: string, project: string): Promise<Observation> {
-    const r = await this.agentWs.sendCommand(local.id, buildProbeScript(project), "deploy", PROBE_TIMEOUT_MS);
+    const r = await this.agentWs.sendCommand(local.id, buildProbeScript(project), "deploy", PROBE_TIMEOUT_MS, undefined, undefined, { sensitive: false }); // the updater path is never sensitive: an old agent must always be able to update
     const probe = parseProbeOutput(r.output);
     await this.saveProbe(probe);
     const agentVersion = probe.agent?.version ?? local.agentVersion;
@@ -563,7 +563,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
       rec = { ...rec, services: [...new Set([...forced, ...plannedServices(decision), ...plannedServices(refresh)])] };
       let res;
       try {
-        const r = await this.agentWs.sendCommand(local.id, buildRefreshScript(refresh), "deploy", REFRESH_TIMEOUT_MS);
+        const r = await this.agentWs.sendCommand(local.id, buildRefreshScript(refresh), "deploy", REFRESH_TIMEOUT_MS, undefined, undefined, { sensitive: false });
         res = parseRefreshOutput(r.exitCode, r.output);
       } catch (e) {
         this.logger.warn(`updater refresh failed: ${errCode(e)}`);
@@ -622,7 +622,7 @@ export class StackConvergeService implements OnApplicationBootstrap, OnModuleDes
   /** Remove exited helpers whose trace is already in the record (labelled, owned: the script checks again). */
   private async reap(serverId: string, project: string, ids: string[]): Promise<void> {
     try {
-      await this.agentWs.sendCommand(serverId, buildReapScript(project, ids), "deploy", PROBE_TIMEOUT_MS);
+      await this.agentWs.sendCommand(serverId, buildReapScript(project, ids), "deploy", PROBE_TIMEOUT_MS, undefined, undefined, { sensitive: false });
     } catch {
       /* best effort: the age-based prune of the next refresh gets it */
     }

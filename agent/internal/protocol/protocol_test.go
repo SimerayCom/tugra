@@ -440,3 +440,66 @@ func TestFeaturesAdvertiseHubEndpoints(t *testing.T) {
 		t.Fatalf("Features must advertise hub_endpoints_v1: %v", Features)
 	}
 }
+
+// The sensitive flag is inside the signed bytes: a frame can only verify as the form the hub signed it as, so stripping the flag, or adding it
+// to a command the hub did not mark, makes the signature fail (the command is rejected; its safety is never downgraded).
+func TestCommandSensitiveFlagIsSigned(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseHubKey(hubKeyB64(t, pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func(c string) string { return base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(c))) }
+	if got := CanonicalCommandSensitive("r1", "echo hi", 5000, "deploy"); got != "cmds\nr1\necho hi\n5000\ndeploy" {
+		t.Fatalf("CanonicalCommandSensitive mismatch: %q", got)
+	}
+	base := ServerMsg{Type: "command", ReqID: "r1", Command: "echo hi", TimeoutMs: 5000, Capability: "deploy"}
+	plain, sens := base, base
+	sens.Sensitive = true
+	plain.Sig = sign(CanonicalCommand("r1", "echo hi", 5000, "deploy"))
+	sens.Sig = sign(CanonicalCommandSensitive("r1", "echo hi", 5000, "deploy"))
+	if !VerifySig(parsed, CanonicalCommandFor(plain), plain.Sig) || !VerifySig(parsed, CanonicalCommandFor(sens), sens.Sig) {
+		t.Fatal("each form must verify as itself")
+	}
+	stripped := sens
+	stripped.Sensitive = false
+	if VerifySig(parsed, CanonicalCommandFor(stripped), stripped.Sig) {
+		t.Fatal("a sensitive command whose flag was stripped verified: the flag is not signed")
+	}
+	added := plain
+	added.Sensitive = true
+	if VerifySig(parsed, CanonicalCommandFor(added), added.Sig) {
+		t.Fatal("a plain command with a forged flag verified")
+	}
+}
+
+func TestAgentAdvertisesSensitiveCommandFeature(t *testing.T) {
+	for _, f := range Features {
+		if f == FeatureCmdSensitive {
+			return
+		}
+	}
+	t.Fatalf("Features must advertise %s: %v", FeatureCmdSensitive, Features)
+}
+
+// A request id is a field of the signed bytes: only the shapes the hub uses (a UUID, `dep-<id>`) are accepted, never one that could carry the
+// field separator and shift the boundary between the id and the script.
+func TestValidReqID(t *testing.T) {
+	for _, ok := range []string{"dep-cmx0mjn8b0ekvq701vic02ysr", "3f2b8c1e-9d4a-4c55-8f0e-1a2b3c4d5e6f", "r1", "a.b:c_d-e"} {
+		if !ValidReqID(ok) {
+			t.Fatalf("%q must be a valid request id", ok)
+		}
+	}
+	for _, bad := range []string{"", "r1\necho evil", "r1\n", "\nr1", "a b", "-x", ".x", "r1;rm", "r1\r", "é", strings.Repeat("a", 129)} {
+		if ValidReqID(bad) {
+			t.Fatalf("%q must be refused", bad)
+		}
+	}
+	// the boundary shift the check exists for: two different (id, script) pairs sign the SAME bytes, so the id must not be allowed to hold a newline
+	if CanonicalCommand("r1\necho evil", "x", 1, "deploy") != CanonicalCommand("r1", "echo evil\nx", 1, "deploy") {
+		t.Fatal("the canonical form is expected to be ambiguous without the id check")
+	}
+}

@@ -4,6 +4,7 @@ package exec
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -79,17 +80,37 @@ func RunStreaming(ctx context.Context, command string, timeout time.Duration, on
 // environment. With no extra entries cmd.Env stays nil (the child inherits the process environment exactly as
 // before), so every existing caller behaves byte-identically.
 func RunStreamingEnv(ctx context.Context, command string, timeout time.Duration, extraEnv []string, onChunk func(string)) Result {
+	return RunStreamingEnvSensitive(ctx, command, timeout, extraEnv, false, onChunk)
+}
+
+// RunStreamingEnvSensitive is RunStreamingEnv with the hub's `sensitive` mark for the command (its script carries secrets: a git token or deploy
+// key, registry or storage credentials, the deploy's environment). The two differ only when the private script file cannot be created:
+//   - a sensitive command FAILS CLOSED (exit -1, the command does not run, its text is never passed to a shell as an argument);
+//   - any other command keeps the old fallback (`-c <script>`) with a warning on stderr that names no part of the script. The disk cleanup that
+//     frees a full disk is such a command: it must still run on the host where it cannot create a temp file.
+func RunStreamingEnvSensitive(ctx context.Context, command string, timeout time.Duration, extraEnv []string, sensitive bool, onChunk func(string)) Result {
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	// The script goes to the shell as a private file, not as `-c <script>`: an argument is readable by every user of the host in
-	// /proc/<pid>/cmdline for as long as the script runs, and a script carries credentials (a database password, an S3 key, a
-	// backup passphrase). The file is 0600, owned by the agent's user, and removed when the run ends. A host where the file cannot
-	// be written still runs the command the old way.
+	// /proc/<pid>/cmdline for as long as the script runs, and a script can carry credentials (a database password, an S3 key, a backup
+	// passphrase, a git token, the deploy's marker nonce). The file is 0600, owned by the agent's user, and removed when the run ends.
 	args := []string{"-c", command}
 	if f, err := writeScript(command); err == nil {
 		defer os.Remove(f)
 		args = []string{f}
+	} else if sensitive {
+		msg := "the agent could not create its private script file, so it did not run this command (it will not pass a script that carries secrets on the command line): " + err.Error()
+		if onChunk != nil {
+			onChunk(msg)
+		}
+		return Result{ExitCode: -1, Output: msg}
+	} else {
+		// Deliberately open (a design decision, not an oversight): a command that is NOT marked sensitive (a plain frame, which is also all an
+		// older hub can send) keeps this fallback, because the cleanup that frees a full disk is such a command and must run where no temp
+		// file can be made. An older hub does not exist after an upgrade (hub and agents ship together); the hub never sends a script that
+		// carries secrets without the signed flag, and refuses to send one at all to an agent that cannot honour it.
+		fmt.Fprintln(os.Stderr, "warning: could not create a private script file; running a command with the script on the shell command line:", err.Error())
 	}
 	cmd := exec.CommandContext(c, shellBin, args...)
 	if len(extraEnv) > 0 {

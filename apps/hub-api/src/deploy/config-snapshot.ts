@@ -1,3 +1,4 @@
+import { cleanGitUrl } from "./git-url";
 import { createHash } from "node:crypto";
 import type { AppSpec } from "./deploy-script";
 import { flagsToken } from "../common/env-flags";
@@ -195,7 +196,7 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     snapV: 2,
     source: spec.source,
     image: spec.image ?? null,
-    gitUrl: spec.gitUrl ?? null,
+    gitUrl: cleanGitUrl(spec.gitUrl) ?? null,
     gitBranch: spec.gitBranch ?? null,
     gitSubmodules: spec.gitSubmodules,
     gitLfs: spec.gitLfs,
@@ -284,8 +285,10 @@ export function diffSnapshots(
     // An old snapshot (no snapV) never recorded restartPolicy, so its absence is not 'unset' - skip rather than
     // report a false before:'—' diff against every newer snapshot.
     if (f === "restartPolicy" && prev.snapV === undefined) continue;
-    const a = (prev as unknown as Record<string, unknown>)[f] ?? SNAPSHOT_DEFAULTS[f];
-    const b = (next as unknown as Record<string, unknown>)[f] ?? SNAPSHOT_DEFAULTS[f];
+    // a snapshot recorded before URLs were stored clean may still hold `https://user:secret@host/…`: never show it
+    const clean = (v: unknown) => (f === "gitUrl" && typeof v === "string" ? cleanGitUrl(v) : v);
+    const a = clean((prev as unknown as Record<string, unknown>)[f]) ?? SNAPSHOT_DEFAULTS[f];
+    const b = clean((next as unknown as Record<string, unknown>)[f]) ?? SNAPSHOT_DEFAULTS[f];
     if (show(a) !== show(b)) {
       changes.push({ field: f, kind: "changed", before: show(a), after: show(b) });
     }

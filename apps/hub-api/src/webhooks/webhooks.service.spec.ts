@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AuditService } from "../audit/audit.service";
 import { ApplicationsService } from "../applications/applications.service";
+import * as skipFlag from "../applications/skip-unchanged-push";
 
 const SECRET = "wh-secret";
 const crypto = { decrypt: () => SECRET } as unknown as CryptoService;
@@ -542,5 +543,125 @@ describe("WebhooksService.handle: apps a guided migration run holds (R17/R64)", 
     const quiet = make({ application: { findUnique: jest.fn().mockResolvedValue(base) }, bulkTask: { count: none } } as unknown as PrismaService, { deployFromWebhook });
     expect((await call(quiet)).deployed).toBe(true);
     expect(none).not.toHaveBeenCalled();
+  });
+});
+
+describe("WebhooksService.handle: a push of the code that is already running", () => {
+  const TREE = "a".repeat(40);
+  const COMMIT = "b".repeat(40);
+  const appRow = { id: "a1", source: "GIT", gitBranch: "main", gitUrl: "https://github.com/acme/web.git", webhookToken: "tok", webhookSecret: "enc", status: "RUNNING", skipUnchangedPush: true };
+  const payload = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({ ref: "refs/heads/main", after: COMMIT, forced: true, repository: { full_name: "acme/web" }, head_commit: { id: COMMIT, tree_id: TREE, message: "x" }, ...over });
+  const GH = { "x-github-event": "push" };
+
+  function setup(opts: { redundant?: boolean; app?: Record<string, unknown> } = {}) {
+    const deployFromWebhook = jest.fn().mockResolvedValue(undefined);
+    const pushMatchesRunning = jest.fn().mockResolvedValue(opts.redundant ?? true);
+    const svc = make({ application: { findUnique: jest.fn().mockResolvedValue({ ...appRow, ...opts.app }) } } as unknown as PrismaService, { deployFromWebhook, pushMatchesRunning });
+    /** `sig`: which signature header the request carries (GitHub's sha256 by default). */
+    const send = (body: string, headers: Record<string, string> = GH, sig: "github" | "gitea" = "github") =>
+      svc.handle("tok", { ...(sig === "github" ? { "x-hub-signature-256": sign(body) } : { "x-gitea-signature": createHmac("sha256", SECRET).update(body).digest("hex") }), ...headers }, body);
+    return { deployFromWebhook, pushMatchesRunning, send, svc };
+  }
+
+  // the decision itself is exercised with the feature turned on; the release ships it off (see the last test)
+  let flag: jest.SpyInstance;
+  beforeEach(() => {
+    (audit.log as jest.Mock).mockClear();
+    flag = jest.spyOn(skipFlag, "isSkipUnchangedPushAvailable").mockReturnValue(true);
+  });
+  afterEach(() => flag.mockRestore());
+
+  it("skips the rebuild and audits it when the app says the same code and inputs already run", async () => {
+    const t = setup();
+    const r = await t.send(payload());
+    expect(r.deployed).toBe(false);
+    expect(r.reason).toMatch(/same tree as the running deployment/);
+    expect(t.pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: COMMIT, tree: TREE });
+    expect(t.deployFromWebhook).not.toHaveBeenCalled();
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "app.deploy.skipped", target: "a1", meta: expect.objectContaining({ trigger: "git-push", reason: "same tree as the running deployment" }) }),
+    );
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy" }));
+  });
+
+  it("never skips while the setting is off (the default): the push deploys and the app is not even asked", async () => {
+    const t = setup({ app: { skipUnchangedPush: false } });
+    expect((await t.send(payload())).deployed).toBe(true);
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
+  });
+
+  it("deploys when the app does not vouch for it (another tree, other inputs, something queued or unknown: pushMatchesRunning says no)", async () => {
+    const t = setup({ redundant: false });
+    expect((await t.send(payload())).deployed).toBe(true);
+    expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
+  });
+
+  it("deploys, without asking, when the provenance is not a verified GitHub push of the configured branch of the configured repository", async () => {
+    const cases: Array<[string, () => Promise<unknown>]> = [];
+    const t = setup();
+    const go = (name: string, body: string, headers?: Record<string, string>, sig?: "github" | "gitea") => cases.push([name, () => t.send(body, headers, sig)]);
+    go("signed with another scheme", payload(), GH, "gitea");
+    go("no GitHub event header", payload(), {});
+    go("a Gitea delivery with GitHub-style headers", payload(), { ...GH, "x-gitea-event": "push" });
+    go("another repository's hook", payload({ repository: { full_name: "acme/other" } }));
+    go("head_commit.id is not `after`", payload({ after: "c".repeat(40) }));
+    go("no tree id", payload({ head_commit: { id: COMMIT } }));
+    go("a branch deletion", payload({ deleted: true }));
+    for (const [, fn] of cases) expect((await fn() as { deployed: boolean }).deployed).toBe(true);
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).toHaveBeenCalledTimes(cases.length);
+  });
+
+  it("a push to another branch is ignored as before and never asks", async () => {
+    const t = setup();
+    const r = await t.send(payload({ ref: "refs/heads/feature" }));
+    expect(r).toMatchObject({ deployed: false, reason: "branch mismatch (ignored)" });
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).not.toHaveBeenCalled();
+  });
+
+  it("deploys an app that is pinned to a commit or whose repository is not on github.com, without asking", async () => {
+    const pinned = setup({ app: { gitCommit: "d".repeat(40) } });
+    expect((await pinned.send(payload())).deployed).toBe(true);
+    expect(pinned.pushMatchesRunning).not.toHaveBeenCalled();
+    const elsewhere = setup({ app: { gitUrl: "https://git.example.com/acme/web.git" } });
+    expect((await elsewhere.send(payload())).deployed).toBe(true);
+    expect(elsewhere.pushMatchesRunning).not.toHaveBeenCalled();
+  });
+
+  it("a stale retry (a delivery for an older tree while another runs) is for pushMatchesRunning to refuse, and then it deploys", async () => {
+    const t = setup({ redundant: false });
+    expect((await t.send(payload({ after: "e".repeat(40), head_commit: { id: "e".repeat(40), tree_id: "9".repeat(40) } }))).deployed).toBe(true);
+    expect(t.pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: "e".repeat(40), tree: "9".repeat(40) });
+  });
+
+  it("verifies the signature on the GitHub App route too, and only a matched app's own repository counts", async () => {
+    const deployFromWebhook = jest.fn().mockResolvedValue(undefined);
+    const pushMatchesRunning = jest.fn().mockResolvedValue(true);
+    const body = payload();
+    const svc = make(
+      {
+        gitSource: { findUnique: jest.fn().mockResolvedValue({ id: "s1", webhookSecretEnc: "enc" }) },
+        application: { findMany: jest.fn().mockResolvedValue([{ ...appRow, gitSourceId: "s1" }]) },
+      } as unknown as PrismaService,
+      { deployFromWebhook, pushMatchesRunning },
+    );
+    const r = await svc.handleGithubApp("s1", { "x-hub-signature-256": sign(body), "x-github-event": "push" }, body);
+    expect(r.deployed).toBe(false);
+    expect(pushMatchesRunning).toHaveBeenCalledWith("a1", { commit: COMMIT, tree: TREE });
+    await expect(svc.handleGithubApp("s1", { "x-hub-signature-256": "sha256=bad", "x-github-event": "push" }, body)).rejects.toThrow(/signature/);
+  });
+
+  it("this release does not offer the skip: a push deploys even when the app's column is true in the database, and the decision is never asked", async () => {
+    flag.mockRestore(); // the real switch: off
+    expect(skipFlag.SKIP_UNCHANGED_PUSH_AVAILABLE).toBe(false);
+    const t = setup({ app: { skipUnchangedPush: true }, redundant: true });
+    const r = await t.send(payload());
+    expect(r.deployed).toBe(true);
+    expect(t.pushMatchesRunning).not.toHaveBeenCalled();
+    expect(t.deployFromWebhook).toHaveBeenCalledWith("a1");
+    expect(audit.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: "app.deploy.skipped", meta: expect.objectContaining({ reason: "same tree as the running deployment" }) }));
   });
 });

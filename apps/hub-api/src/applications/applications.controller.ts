@@ -36,7 +36,7 @@ import { RedactSecretsInterceptor } from "../api-tokens/redact-secrets.intercept
 import { AuthUser } from "../auth/strategies/jwt.strategy";
 import { SetTagsSchema, type SetTagsInput } from "../common/tags";
 import { ApiZodBody, ApiZodResponse } from "../openapi/openapi";
-import { ArchivedDeploymentLogSchema, ArchivedDeploymentRowSchema, DeploymentDetailSchema, DeploymentRowSchema } from "./deployment-view";
+import { ArchivedDeploymentLogSchema, ArchivedDeploymentRowSchema, DeploymentDetailSchema, DeploymentRowSchema, toPublicDeployment } from "./deployment-view";
 import { ApplicationsService, AppViewSchema, CloneAppResultSchema, GitSshKeyResultSchema, DomainViewSchema } from "./applications.service";
 import { ImageUpdateCheckResultSchema } from "./image-update";
 import { ComposePreviewResultSchema } from "../deploy/compose-preview";
@@ -405,7 +405,7 @@ export class ApplicationsController {
     // service, which survives a Redis flush / hub crash. A blank/absent header → null key → today's behavior.
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.apps.deploy(user.userId, id, body, idempotencyKey);
+    return this.apps.deploy(user.userId, id, body, idempotencyKey).then(toPublicDeployment);
   }
 
   // Cancel a deploy: a QUEUED one (CAS) or a RUNNING one (kills its build on the agent → CANCELLED). A swarm
@@ -414,7 +414,7 @@ export class ApplicationsController {
   @RequireScopes("deploy")
   @HttpCode(200)
   cancelDeployment(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("depId") depId: string) {
-    return this.apps.cancelDeployment(user.userId, id, depId);
+    return this.apps.cancelDeployment(user.userId, id, depId).then(toPublicDeployment);
   }
 
   @Get(":id/env")
@@ -713,6 +713,18 @@ export class ApplicationsController {
     @Body(new ZodValidationPipe(SetReadOnlyRootfsSchema)) body: SetReadOnlyRootfsInput,
   ) {
     await this.apps.setReadOnlyRootfs(user.userId, id, body.enabled, body.writablePaths);
+    return { ok: true };
+  }
+
+  @Put(":id/skip-unchanged-push")
+  @HttpCode(200)
+  @ApiZodBody(SetAutoDeploySchema)
+  async setSkipUnchangedPush(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetAutoDeploySchema)) body: SetAutoDeployInput,
+  ) {
+    await this.apps.setSkipUnchangedPush(user.userId, id, body.enabled);
     return { ok: true };
   }
 
@@ -1259,7 +1271,7 @@ export class ApplicationsController {
     @Param("id") id: string,
     @Param("deploymentId") deploymentId: string,
   ) {
-    return this.apps.rollback(user.userId, id, deploymentId);
+    return this.apps.rollback(user.userId, id, deploymentId).then(toPublicDeployment);
   }
 
   @Post(":id/stop")

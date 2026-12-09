@@ -4,6 +4,7 @@ import {
   generateWebhookToken,
   hasSkipMarker,
   parseHeadCommitMessage,
+  verifiedGithubPush,
   parseRef,
   refMatchesBranch,
   repoFullName,
@@ -182,6 +183,52 @@ describe("webhook-verify", () => {
       expect(repoFullName("https://github.com/acme/app-2.git") === push).toBe(false);
       expect(repoFullName("https://github.com/acme/application.git") === push).toBe(false);
       expect(repoFullName("https://github.com/evil/acme-app.git") === push).toBe(false);
+    });
+  });
+
+  describe("verifiedGithubPush", () => {
+    const C = "c".repeat(40);
+    const T = "d".repeat(40);
+    const headers = { "x-github-event": "push" };
+    const payload = (over: Record<string, unknown> = {}) => ({
+      ref: "refs/heads/main",
+      after: C,
+      repository: { full_name: "Acme/Web" },
+      head_commit: { id: C, tree_id: T },
+      ...over,
+    });
+    const ok: { githubSigVerified: boolean; headers: Record<string, string>; gitUrl: string | null; gitBranch: string | null } = { githubSigVerified: true, headers, gitUrl: "https://github.com/acme/web.git", gitBranch: "main" };
+
+    it("accepts a verified GitHub push of the configured branch of the configured repository (ids lowercased)", () => {
+      expect(verifiedGithubPush({ ...ok, payload: payload() })).toEqual({ commit: C, tree: T });
+      expect(verifiedGithubPush({ ...ok, gitUrl: "git@github.com:acme/web.git", payload: payload({ after: C.toUpperCase(), head_commit: { id: C.toUpperCase(), tree_id: T.toUpperCase() } }) })).toEqual({ commit: C, tree: T });
+      expect(verifiedGithubPush({ ...ok, gitUrl: "https://x-access-token@github.com/acme/web", payload: payload() })).toEqual({ commit: C, tree: T });
+    });
+
+    it("answers null (the push deploys) whenever one claim is missing or does not match", () => {
+      const bad = (over: Partial<typeof ok> & { payload?: unknown; pinned?: boolean }) => verifiedGithubPush({ ...ok, payload: payload(), ...over } as never);
+      expect(bad({ githubSigVerified: false })).toBeNull(); // another scheme verified (Gitea, GitLab token…)
+      expect(bad({ headers: {} })).toBeNull(); // no x-github-event
+      expect(bad({ headers: { "x-github-event": "ping" } })).toBeNull();
+      expect(bad({ headers: { "x-github-event": "push", "x-gitea-event": "push" } })).toBeNull(); // Gitea sends GitHub-style headers too
+      expect(bad({ headers: { "x-github-event": "push", "x-gitlab-event": "Push Hook" } })).toBeNull();
+      expect(bad({ gitUrl: "https://gitlab.com/acme/web.git" })).toBeNull(); // not a github.com repository
+      expect(bad({ gitUrl: "https://evil.example/github.com/acme/web.git" })).toBeNull();
+      expect(bad({ gitUrl: null })).toBeNull();
+      expect(bad({ payload: payload({ repository: { full_name: "acme/web-2" } }) })).toBeNull(); // the hook is for another repository
+      expect(bad({ payload: payload({ repository: {} }) })).toBeNull();
+      expect(bad({ payload: payload({ ref: "refs/heads/feature" }) })).toBeNull();
+      expect(bad({ gitBranch: "release" })).toBeNull();
+      expect(bad({ gitBranch: null })).toBeNull();
+      expect(bad({ payload: payload({ deleted: true }) })).toBeNull();
+      expect(bad({ payload: payload({ after: "e".repeat(40) }) })).toBeNull(); // head_commit.id is not the pushed `after`
+      expect(bad({ payload: payload({ after: undefined }) })).toBeNull();
+      expect(bad({ payload: payload({ head_commit: { id: C } }) })).toBeNull(); // no tree id (older GitHub Enterprise)
+      expect(bad({ payload: payload({ head_commit: { id: C, tree_id: "abc" } }) })).toBeNull();
+      expect(bad({ payload: payload({ head_commit: { id: "abc", tree_id: T }, after: "abc" }) })).toBeNull(); // not a full id
+      expect(bad({ pinned: true })).toBeNull(); // the app deploys a pinned commit, not the head
+      expect(bad({ payload: null })).toBeNull();
+      expect(bad({ payload: "x" })).toBeNull();
     });
   });
 });

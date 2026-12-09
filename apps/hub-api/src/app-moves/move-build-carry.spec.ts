@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { describeBuildFailure, looksOutOfMemory } from "./build-failure";
+import { describeBuildFailure } from "./build-failure";
 import {
   SMALL_BUILD_HOST_BYTES,
   adoptCarriedScript,
@@ -54,14 +54,20 @@ describe("carrying an image built on the source", () => {
 });
 
 describe("a failed build says why", () => {
-  const oom = 'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @isbulkibris/api@0.1.0 build: `nest build`\nCommand failed with signal "SIGKILL"\n';
-  it("recognises the memory kill and names the server and its memory", () => {
-    expect(looksOutOfMemory(oom)).toBe(true);
-    expect(looksOutOfMemory("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory")).toBe(true);
-    expect(looksOutOfMemory("error TS2304: Cannot find name 'x'")).toBe(false);
-    const d = describeBuildFailure(oom, { serverName: "Olgu - Ömer Ortak Server", memBytes: BigInt(Math.round(3.8 * GB)) });
-    expect(d).toMatch(/^the build ran out of memory on Olgu - Ömer Ortak Server \(3\.8 GB RAM\) \| /);
-    expect(d).toContain("SIGKILL");
+  const NONCE = "0123456789abcdef0123456789abcdef";
+  const noisy = 'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @isbulkibris/api@0.1.0 build: `nest build`\nCommand failed with signal "SIGKILL"\nKilled\n';
+  it("names the memory kill only when the build host reported it with the build's own nonce, with the server and its memory", () => {
+    const where = { serverName: "Olgu - Ömer Ortak Server", memBytes: BigInt(Math.round(3.8 * GB)) };
+    const cause = describeBuildFailure(`${noisy}TUGRA_FAILURE=build_oom:${NONCE}\n`, where, NONCE);
+    expect(cause).toMatch(/^the build ran out of memory on Olgu - Ömer Ortak Server \(3\.8 GB RAM\) \| /);
+    const evidence = describeBuildFailure(`${noisy}TUGRA_EVIDENCE=oom_kill:${NONCE}\n`, where, NONCE);
+    expect(evidence).toMatch(/^a process was killed for memory during the build on Olgu - Ömer Ortak Server \(3\.8 GB RAM\) \| /);
+  });
+  it("does not take a SIGKILL or a `Killed` line, or a marker without the nonce, for an out-of-memory build", () => {
+    expect(describeBuildFailure(noisy)).not.toMatch(/memory/);
+    expect(describeBuildFailure(`${noisy}TUGRA_FAILURE=build_oom\n`, undefined, NONCE)).not.toMatch(/memory/);
+    expect(describeBuildFailure(`${noisy}TUGRA_FAILURE=build_oom:${"1".repeat(32)}\n`, undefined, NONCE)).not.toMatch(/memory/);
+    expect(describeBuildFailure("FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n", undefined, NONCE)).not.toMatch(/^the build ran out of memory/);
   });
   it("keeps only the last lines, credentials scrubbed, for any other failure", () => {
     const out = `${"line\n".repeat(40)}remote: https://x-access-token:ghs_abcdefghijklmnopqrstuvwxyz0123@github.com/o/r.git\nerror: build failed`;

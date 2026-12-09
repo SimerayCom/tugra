@@ -115,13 +115,22 @@ export class RetentionRunnerService {
     // digest). A QUEUED/RUNNING row or any still-rollbackable row — including the live version, whose image is
     // never pruned — is kept, so rollback() and the auto-rollback prev-finder keep working. Each row holds up
     // to 64KB of logs, so this is the main unbounded-growth bound.
+    // The deployment an app's serving pointer names is never deleted, whatever its age or tags (a compose stack has no image tag, and it is the
+    // row a push-skip decision and a rollback read to know what runs). The pointers are read for the scan AND again right before each delete, with the
+    // terminal state in the delete's own condition: a queued deploy that ended and became serving after the scan began is spared.
+    const servingNow = async (): Promise<string[]> =>
+      (await this.prisma.application.findMany({ where: { servingDeploymentId: { not: null } }, select: { servingDeploymentId: true } })).map((a) => a.servingDeploymentId as string);
+    const servingIds = await servingNow();
     const deployment = await this.pruneOlderThan(
       (take) => this.prisma.deployment.findMany({
-        where: { createdAt: { lt: deployCutoff }, status: { in: ["SUCCESS", "FAILED", "CANCELLED"] }, imageTag: null, registryImage: null, imageDigest: null },
+        where: { createdAt: { lt: deployCutoff }, status: { in: ["SUCCESS", "FAILED", "CANCELLED"] }, imageTag: null, registryImage: null, imageDigest: null, ...(servingIds.length ? { id: { notIn: servingIds } } : {}) },
         select: { id: true },
         take,
       }),
-      (ids) => this.prisma.deployment.deleteMany({ where: { id: { in: ids } } }),
+      async (ids) => {
+        const spared = new Set(await servingNow());
+        return this.prisma.deployment.deleteMany({ where: { id: { in: ids.filter((i) => !spared.has(i)) }, status: { in: ["SUCCESS", "FAILED", "CANCELLED"] } } });
+      },
     );
     // Delivered/failed notification rows past the cutoff; a still-PENDING delivery is never touched.
     const notificationDelivery = await this.pruneOlderThan(

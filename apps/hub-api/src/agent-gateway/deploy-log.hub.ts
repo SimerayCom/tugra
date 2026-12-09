@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { Observable, Subject } from "rxjs";
+import { FAILURE_EVIDENCE, FAILURE_REASONS, isMarkNonce, type FailureEvidence, type FailureReason } from "../deploy/build-cap";
 
 /** A live build-log event for a deployment. */
 export type DeployLogEvent =
@@ -27,15 +28,22 @@ interface DeployStream {
   /** The build guard's measurements (build-cap.ts), from the LAST marker line seen in the live stream: the agent's own result keeps
    *  only the head of a long build's output, the stream has all of it. */
   marks: DeployBuildMarks;
+  /** This deploy's marker nonce: a `TUGRA_FAILURE=` line counts only with it (build output cannot know it). */
+  nonce: string | null;
 }
 
 /** What the build guard measured during a deploy (null = not seen). */
 export interface DeployBuildMarks {
   buildPeakBytes: number | null;
   imageBytes: number | null;
+  /** Why the build failed, when the host said so (`TUGRA_FAILURE=<reason>`, a known reason only). */
+  failureReason?: FailureReason | null;
+  /** What the host observed during a failed build without proving it is why it failed (same nonce rule). */
+  failureEvidence?: FailureEvidence | null;
 }
 
 const MARK_RE = /^TUGRA_(BUILD_PEAK|IMAGE_BYTES)=(\d{1,15})\s*$/;
+const FAILURE_RE = /^TUGRA_(FAILURE|EVIDENCE)=([a-z_]{1,32}):([0-9a-f]{16,64})\s*$/;
 const TAIL_MAX = 256;
 
 /**
@@ -49,8 +57,8 @@ const TAIL_MAX = 256;
 export class DeployLogHub {
   private readonly streams = new Map<string, DeployStream>();
 
-  /** Start (or restart) a stream for an app's deploy. */
-  begin(appId: string): void {
+  /** Start (or restart) a stream for an app's deploy. `nonce` is the deploy's marker nonce (without one no failure reason is read). */
+  begin(appId: string, nonce?: string | null): void {
     this.dispose(appId);
     this.streams.set(appId, {
       buffer: [],
@@ -60,6 +68,7 @@ export class DeployLogHub {
       done: false,
       tail: "",
       marks: { buildPeakBytes: null, imageBytes: null },
+      nonce: isMarkNonce(nonce) ? nonce : null,
     });
   }
 
@@ -74,7 +83,16 @@ export class DeployLogHub {
     const rest = lines.pop() ?? "";
     s.tail = rest.length > TAIL_MAX ? "" : rest; // a marker line is short; anything longer is build output
     for (const line of lines) {
-      const m = MARK_RE.exec(line.replace(/\r$/, ""));
+      const clean = line.replace(/\r$/, "");
+      const f = FAILURE_RE.exec(clean);
+      if (f) {
+        if (s.nonce !== null && f[3] === s.nonce) {
+          if (f[1] === "FAILURE" && (FAILURE_REASONS as readonly string[]).includes(f[2])) s.marks.failureReason = f[2] as FailureReason;
+          if (f[1] === "EVIDENCE" && (FAILURE_EVIDENCE as readonly string[]).includes(f[2])) s.marks.failureEvidence = f[2] as FailureEvidence;
+        }
+        continue;
+      }
+      const m = MARK_RE.exec(clean);
       if (!m) continue;
       const n = Number(m[2]);
       if (!Number.isSafeInteger(n) || n <= 0) continue;

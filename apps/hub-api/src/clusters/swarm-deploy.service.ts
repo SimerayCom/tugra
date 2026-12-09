@@ -1,3 +1,4 @@
+import { BuildFailedError } from "../deploy/build-failed.error";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -149,9 +150,11 @@ export class SwarmDeployService {
         "deploy",
         opts.timeoutMs,
         opts.onChunk,
+        undefined,
+        { sensitive: true }, // the build script carries the app's build environment, git and registry credentials
       );
       buildLog = br.output;
-      if (br.exitCode !== 0) throw new Error(`image build failed\n${br.output}`);
+      if (br.exitCode !== 0) throw new BuildFailedError(br.exitCode, br.output, "image build failed");
       ref = spec.registryPush.tag;
       auth = spec.registryPush.auth;
       registryRef = spec.registryPush.tag;
@@ -300,12 +303,13 @@ export class SwarmDeployService {
     // multiline values are base64'd into this one `bash -c` argument (twice, via the secret body): fail clearly up front
     if (mlKeys.length > 0) assertScriptFits(script);
     const timeoutMs = (pollSec + 30) * 1000;
-    if (!durable) return this.agentWs.sendCommand(managerId, script, "swarm", timeoutMs, onChunk);
+    if (!durable) return this.agentWs.sendCommand(managerId, script, "swarm", timeoutMs, onChunk, undefined, { sensitive: true });
     // Durable dispatch: the agent journals this exact command (reqId), so a hub restart re-adopts its real outcome
     // (DeployRecoveryService) instead of guessing — the command is NEVER re-sent, so no double-apply.
     return this.agentWs.sendCommand(managerId, script, "swarm", timeoutMs, onChunk, undefined, {
       reqId: durable.reqId,
       durable: true,
+      sensitive: true, // the swarm deploy script carries the service's environment and registry credentials
       beforeSend: (reqId) => durable.beforeDispatch(reqId, timeoutMs),
     });
   }

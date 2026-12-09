@@ -2223,6 +2223,10 @@ export interface Application {
   baseDirectory: string | null;
   watchPaths: string[];
   autoDeploy: boolean;
+  /** Opt-in: a verified GitHub push of the tree and inputs that already run is not rebuilt. */
+  skipUnchangedPush?: boolean;
+  /** Whether this hub offers the setting at all (false in this release: every push deploys). The checkbox is hidden unless true. */
+  skipUnchangedPushAvailable?: boolean;
   imageUpdate?: ImageUpdate | null; // optional so older fixtures/clients still type-check; the hub always sends it
   /** The app's live (non-terminal) move, null when none. Drives the lock on edit/lifecycle controls. */
   move?: { id: string; phase: AppMovePhase } | null;
@@ -2474,6 +2478,10 @@ export interface Deployment {
   waitReason?: BuildWait | null;
   /** Peak memory of this deploy's image build, bytes (null = not measured). */
   buildPeakBytes?: number | null;
+  /** Why a FAILED deploy failed, when the hub knows (`build_oom`: the build was killed for memory). */
+  failureReason?: string | null;
+  /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`). */
+  failureEvidence?: string | null;
   /** Rollout state the deploy script reported (healthy | converged | rolled_back | rollback_failed | failed), hub-parsed. */
   rollout?: string | null;
   /** The row has a persisted log (a slim list row carries logs: null even when true). */

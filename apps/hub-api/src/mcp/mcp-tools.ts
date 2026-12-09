@@ -4,6 +4,7 @@ import { normalizeTags } from "../common/tags";
 import { ENV_KEY_RE, ENV_KEY_DENY } from "../common/env-key";
 import type { Scope } from "../api-tokens/scopes";
 import type { ApplicationsService } from "../applications/applications.service";
+import { toPublicDeployment } from "../applications/deployment-view";
 import type { AppDatabaseLinksService } from "../applications/app-database-links.service";
 import type { ServersService } from "../servers/servers.service";
 import type { ClustersService } from "../clusters/clusters.service";
@@ -199,9 +200,10 @@ const APP_STATUSES = new Set(["NEW", "RUNNING", "STOPPED", "FAILED"]);
  *  a deploy-only caller can't exfiltrate config a read of the app would deny them. Undefined for a null row. */
 function stripDeployment(dep: unknown): Record<string, unknown> | undefined {
   if (!dep || typeof dep !== "object") return undefined;
-  // Also drop commitMessage: it is the deployed repo's commit subject — third-party-controlled free text,
-  // so keep it out of LLM context (prompt-injection surface). commitSha stays (hex provenance).
-  const { logs: _logs, configSnapshot: _cs, commitMessage: _cm, ...rest } = dep as Record<string, unknown>;
+  // The public columns only (deployment-view.ts PUBLIC_DEPLOYMENT_FIELDS: never the lease/recovery columns, the dispatch plan with its nonce, the
+  // input fingerprint or the serving timestamp), minus the raw build logs and, because it is the deployed repo's commit subject
+  // (third-party-controlled free text), the commit message: keep that out of LLM context (prompt-injection surface). commitSha stays.
+  const { logs: _logs, commitMessage: _cm, ...rest } = toPublicDeployment(dep) as Record<string, unknown>;
   return rest;
 }
 

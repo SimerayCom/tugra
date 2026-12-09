@@ -4,7 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
-import { buildGuardSteps, buildMeasureSteps } from "./build-cap";
+import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce } from "./build-cap";
 import { pullOrLocalSteps } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { DB_NET } from "../databases/database-script"; // single source for the managed-DB network name
@@ -78,6 +78,9 @@ export interface AppSpec {
    *  `tugra_<id>:<version>`, from commit `sha`). The deploy retags it as its own version instead of cloning and
    *  building again; when that tag is gone it builds the pinned commit as usual. Never persisted on the app row. */
   prebuilt?: { version: string; sha: string; message?: string | null } | null;
+  /** A per-deploy random hex nonce (hub-made, never persisted on the app): the markers a deploy script prints for the hub to trust
+   *  (`TUGRA_TREE=`, `TUGRA_FAILURE=`) carry it, so build output cannot forge them; it also keeps a build's cgroup name unique. */
+  markNonce?: string | null;
   /** The disk a build of this app needs (twice its last image, at least 5 GiB; build-cap.ts). Unset → the default. Never persisted. */
   buildDiskNeedBytes?: number | null;
   /** Init + update git submodules after clone/pin. undefined/false -> none (byte-identical). */
@@ -552,6 +555,20 @@ export function parseCommit(output: string): { sha: string; message: string | nu
   return { sha: shaM[1], message };
 }
 
+/**
+ * The git tree id of the deployed commit from a GIT deploy's output: the `TUGRA_TREE=<tree>:<nonce>` line gitCloneSteps echoes right
+ * after the clone, before any build output. Only a line carrying THIS deploy's nonce counts (the first such line), the tree must be 40
+ * or 64 hex. null when absent, forged (no or another nonce) or when there is no nonce to check. CALLERS must gate on the same sources as
+ * {@link parseCommit}: no other deploy emits a real marker.
+ */
+export function parseTree(output: string, nonce: string | null | undefined): string | null {
+  if (!isMarkNonce(nonce)) return null;
+  for (const m of (output ?? "").matchAll(/^TUGRA_TREE=([0-9a-f]{40}|[0-9a-f]{64}):([0-9a-f]{16,64})\s*$/gm)) {
+    if (m[2] === nonce) return m[1];
+  }
+  return null;
+}
+
 /** The registry reference the built image is pushed to:
  *  `[<host>/]<namespace>/tugra_<appId>:<version>`. Docker Hub has no host component. The
  *  namespace is the configured imagePrefix, falling back to the username — a bare
@@ -712,6 +729,9 @@ export function gitUrlHost(url: string): string | null {
   const m = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/(?:[^@/]+@)?([^:/]+)/.exec(u); // scheme://[user@]host[:port]/...
   return m ? m[1].toLowerCase() : null;
 }
+
+import { stripHttpsUserinfo } from "./git-url";
+export { stripHttpsUserinfo };
 
 export function gitAuthUrl(gitUrl: string): string {
   return gitUrl.replace(/^https:\/\//i, "https://x-access-token@");
@@ -1022,6 +1042,58 @@ export function staticNginxConf(): string {
 }
 
 /**
+ * What the branch an app deploys points at on the remote RIGHT NOW, read with the deploy's own credentials (the same deploy key or token a
+ * clone would use) and a bounded time (`timeout` when the host has it, and the hub bounds the command too). Prints one line
+ * `TUGRA_HEAD=<sha>:<nonce>` (the sha empty when the remote did not answer). The push-skip decision compares it with the pushed head: a
+ * stale delivery (the branch moved on since) must not be taken for the current code.
+ */
+export function gitRemoteHeadScript(app: AppSpec, nonce: string): string {
+  if (!isMarkNonce(nonce)) throw new Error("gitRemoteHeadScript: invalid nonce");
+  const branch = app.gitBranch || "main";
+  const stripped = stripHttpsUserinfo(app.gitUrl ?? "");
+  const url = stripped.url; // never a credential in git's arguments
+  const gitTokenValue = app.gitToken || stripped.secret;
+  const ssh = isSshGitUrl(url);
+  const useSsh = !!app.gitSshKey && ssh;
+  const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
+  const steps = ["set -e"];
+  let env = "GIT_TERMINAL_PROMPT=0";
+  let target = url;
+  if (useSsh) {
+    env = `GIT_SSH_COMMAND="ssh -F /dev/null -i $sd/id -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${SSH_DIR}/known_hosts" GIT_TERMINAL_PROMPT=0`;
+    steps.push(...secretsDirPrelude(), `printf %s ${shq(b64(app.gitSshKey!))} | base64 -d > "$sd/id"`, 'chmod 600 "$sd/id"', `mkdir -p ${SSH_DIR}`);
+  } else if (ssh) {
+    // an SSH repo with no deploy key cannot be asked: no answer (the caller deploys)
+    return [...steps, `echo "TUGRA_HEAD=:${nonce}"`].join("\n");
+  } else if (useToken) {
+    env = `GIT_ASKPASS="$sd/askpass" GIT_TERMINAL_PROMPT=0`;
+    target = gitAuthUrl(url);
+    steps.push(
+      ...secretsDirPrelude(),
+      `printf %s ${shq(b64(gitTokenValue!))} | base64 -d > "$sd/token"`,
+      'chmod 600 "$sd/token"',
+      `printf '%s\\n' '#!/bin/sh' 'cat "$(dirname "$0")/token"' > "$sd/askpass"`,
+      'chmod 700 "$sd/askpass"',
+    );
+  }
+  steps.push(
+    `TUGRA_LT=""; command -v timeout >/dev/null 2>&1 && TUGRA_LT="timeout 20"`,
+    `TUGRA_H=$(${env} $TUGRA_LT git ls-remote -- ${shq(target)} ${shq(`refs/heads/${branch}`)} 2>/dev/null | awk -v r=${shq(`refs/heads/${branch}`)} '$2==r{print $1; exit}') || TUGRA_H=""`,
+    `echo "TUGRA_HEAD=$TUGRA_H:${nonce}"`,
+  );
+  return steps.join("\n");
+}
+
+/** The branch head a {@link gitRemoteHeadScript} run printed (40 or 64 hex, lower-case), only from the line carrying THIS run's nonce; else null. */
+export function parseRemoteHead(output: string, nonce: string | null | undefined): string | null {
+  if (!isMarkNonce(nonce)) return null;
+  for (const m of (output ?? "").matchAll(/^TUGRA_HEAD=([0-9a-f]{40}|[0-9a-f]{64}):([0-9a-f]{16,64})\s*$/gm)) {
+    if (m[2] === nonce) return m[1];
+  }
+  return null;
+}
+
+/**
  * Clone the app's git repo into `dir` and echo the deployed-commit markers (TUGRA_COMMIT /
  * TUGRA_COMMIT_MSG_B64). Shared by the GIT build path (prepSteps) and the COMPOSE-from-git
  * render/up scripts so both authenticate the clone identically (ssh deploy key / https token via
@@ -1029,7 +1101,9 @@ export function staticNginxConf(): string {
  */
 export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   const branch = app.gitBranch || "main";
-  const url = app.gitUrl ?? "";
+  const stripped = stripHttpsUserinfo(app.gitUrl ?? "");
+  const url = stripped.url; // never a URL with a credential in it: git gets the secret through GIT_ASKPASS below
+  const gitTokenValue = app.gitToken || stripped.secret;
   // Pin to a commit → full branch history (drop --depth 1) so the SHA is reachable for checkout; else shallow.
   const depthFlag = app.gitCommit || app.gitShallowClone === false ? "" : "--depth 1 ";
   const shallow = depthFlag !== "";
@@ -1038,7 +1112,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
   const wantSub = app.gitSubmodules === true;
   const ssh = isSshGitUrl(url);
   const useSsh = !!app.gitSshKey && ssh;
-  const useToken = !!app.gitToken && /^https:\/\//i.test(url);
+  const useToken = !!gitTokenValue && /^https:\/\//i.test(url);
   const steps = [`rm -rf ${dir} && mkdir -p ${dir}`];
   if (lfsManaged) {
     // Never let a host-global smudge filter pull LFS during clone/checkout/submodule update; deterministic across hosts.
@@ -1068,7 +1142,7 @@ export function gitCloneSteps(app: AppSpec, dir: string): string[] {
     authEnv = tokEnv;
     steps.push(
       ...secretsDirPrelude(),
-      `printf %s ${shq(b64(app.gitToken!))} | base64 -d > "$sd/token"`,
+      `printf %s ${shq(b64(gitTokenValue!))} | base64 -d > "$sd/token"`,
       'chmod 600 "$sd/token"',
     );
     if (wantSub || wantLfs) {
@@ -1129,13 +1203,57 @@ esac
     `echo "TUGRA_COMMIT=$TUGRA_C"`,
     `TUGRA_CM=$(git -C ${dir} log -1 --format=%s 2>/dev/null | head -c 300 | base64 | tr -d '\\n' || true)`,
     `echo "TUGRA_COMMIT_MSG_B64=$TUGRA_CM"`,
+    // the tree of that commit: what a later push is compared with to tell "same code, new commit" from a real change
+    ...(isMarkNonce(app.markNonce)
+      ? [`TUGRA_TR=$(git -C ${dir} rev-parse 'HEAD^{tree}' 2>/dev/null || true)`, `echo "TUGRA_TREE=$TUGRA_TR:${app.markNonce}"`]
+      : []),
   );
   return steps;
+}
+
+/** How long a build waits for its own lock (only the sweeper, briefly, can hold it) before it gives up instead of touching the checkout. */
+export const BUILD_LOCK_WAIT_SEC = 60;
+
+/**
+ * The invocation's own lock, and a sweep of what OTHER invocations of this app left behind.
+ *
+ * Acquisition comes first and is not optional: the build opens `<dir>.lock` (created if missing), takes `flock` on it (waiting, then failing the
+ * deploy: it never goes on without the lock), and then checks that the path still names the file it locked (`-ef`, same device and inode). The
+ * sweeper deletes a lock file only while holding it, so a build that won the open but lost the lock to a sweep finds its path gone or replaced,
+ * and reopens: the path and the lock stay bound to one inode from acquisition to cleanup. Only then does the checkout exist. The lock is held on
+ * fd 9 for the life of the deploy shell and everything it starts.
+ *
+ * The sweep takes each OTHER invocation's lock with `flock -n`, re-checks that the path is still the file it holds, and only then deletes the
+ * checkout, its generated files and the lock file. A build still running holds its lock, so it is never swept however long it has been going;
+ * the age of a directory decides nothing. A host without `flock` neither locks nor sweeps.
+ */
+export function buildDirLockSteps(appId: string, bid: string, waitSec: number = BUILD_LOCK_WAIT_SEC): string[] {
+  const lock = `/etc/tugra/builds/${bid}.lock`;
+  return [
+    "mkdir -p /etc/tugra/builds",
+    `TUGRA_LK=${lock}`,
+    `if command -v flock >/dev/null 2>&1; then`,
+    `  TUGRA_LOCKED=""`,
+    `  for TUGRA_TRY in 1 2 3 4 5 6 7 8; do`,
+    `    exec 9>>"$TUGRA_LK" || { echo "TUGRA: cannot open the build lock"; exit 1; }`,
+    `    flock -w ${Math.max(1, Math.round(waitSec))} 9 || { echo "TUGRA: could not take the build lock"; exit 1; }`,
+    `    if [ "$TUGRA_LK" -ef /proc/self/fd/9 ]; then TUGRA_LOCKED=1; break; fi`,
+    `  done`,
+    `  [ -n "$TUGRA_LOCKED" ] || { echo "TUGRA: could not take the build lock"; exit 1; }`,
+    `  for lk in /etc/tugra/builds/${appId}-*.lock; do`,
+    `    [ -e "$lk" ] || continue`,
+    `    [ "$lk" = "$TUGRA_LK" ] && continue`,
+    `    ( flock -n 9 || exit 0; [ "$lk" -ef /proc/self/fd/9 ] || exit 0; b="\${lk%.lock}"; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.plan.json" "$b.plan.json.tmp"; rm -f "$lk" ) 9>>"$lk" 2>/dev/null || true`,
+    `  done`,
+    `fi`,
+  ];
 }
 
 /** Build the prep steps (clone+build, or pull) that produce `tugra_<appId>:<version>`. */
 function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
   const tag = runTag(app, version);
+  // The build's own cgroup: unique per deploy (the nonce), else per app, so two builds sharing a version (every early build) never share one.
+  const cgUniq = isMarkNonce(app.markNonce) ? app.markNonce : createHash("sha256").update(app.id).digest("hex").slice(0, 16);
   // App move: the image was built on this host before the freeze. Retag it (no clone, no build in the downtime window);
   // if it is gone, fall back to the normal build of the same pinned commit. Hex-validated sha, base64 subject.
   if (app.prebuilt && app.source === "GIT" && !app.registryPull && /^[0-9a-fA-F]{7,64}$/.test(app.prebuilt.sha)) {
@@ -1211,13 +1329,17 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       ? [`echo "TUGRA: ${secretKeys.length} build secret(s) are set but this build pack cannot mount them (Dockerfile builds only) — they were NOT passed to the build"`]
       : [];
   if (app.source === "GIT") {
-    const bd = `/etc/tugra/builds/${app.id}`;
+    // Every deploy invocation (a nonce on the spec) clones into its OWN directory and writes its own generated files: another invocation of
+    // the same app (an early prebuild, a move's build, a retry) can never re-clone under a build that already read its tree. Without a
+    // nonce (a caller that does not run concurrently) the old per-app directory is kept.
+    const bid = isMarkNonce(app.markNonce) ? `${app.id}-${app.markNonce.slice(0, 12)}` : app.id;
+    const bd = `/etc/tugra/builds/${bid}`;
     // Monorepo: the repo is still cloned WHOLE into `bd` (clone / rm / commit-markers stay on the repo root);
     // only the build CONTEXT and the builder ROOT move to the subdirectory. `baseDirectory` is validated by
     // BASE_DIR (no leading `/`, no `..`, charset bars spaces/metachars), so it is safe unquoted — and when it
     // is null `base === bd`, keeping every build command byte-identical to the pre-monorepo output.
     const base = app.baseDirectory ? `${bd}/${app.baseDirectory}` : bd;
-    const steps = gitCloneSteps(app, bd);
+    const steps = [...(bid !== app.id ? buildDirLockSteps(app.id, bid) : []), ...gitCloneSteps(app, bd)];
     if (app.baseDirectory) {
       // The clone is untrusted: a `baseDirectory` like `apps/api` could be a symlink to `/` or `/etc`, which
       // docker/nixpacks would then use as the build context and `COPY . .` would bake host files into the
@@ -1260,28 +1382,28 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       // Inline Dockerfile override: the text is written to a SIBLING of the clone dir (`<bd>.Dockerfile`) — outside the
       // untrusted clone, so a symlink planted in the repo can never redirect the write, and the `rm -rf` of the clone
       // never touches it. The path is built only from the hub cuid. The repo is still the build context (`${base}`).
-      const ip = app.inlineDockerfile ? `/etc/tugra/builds/${app.id}.Dockerfile` : null;
+      const ip = app.inlineDockerfile ? `/etc/tugra/builds/${bid}.Dockerfile` : null;
       const srcDf = ip ?? `${base}/${df}`;
       // Build args reach a Dockerfile only through an `ARG` it declares. Coolify (and other PaaS) add `ARG <key>` after
       // every FROM, so a project built there never declared them, and its NEXT_PUBLIC_ / VITE_ values silently fell back to
       // defaults here. Do the same: a copy of the Dockerfile, written beside the clone (never into it), with the ARG lines.
       const argKeys = [...new Set([...argKeysOf(dfArgFlags), ...(commitArg ? ["SOURCE_COMMIT"] : [])])];
-      const ap = argKeys.length ? `/etc/tugra/builds/${app.id}.args.Dockerfile` : null;
+      const ap = argKeys.length ? `/etc/tugra/builds/${bid}.args.Dockerfile` : null;
       const dfFlag = shq(ap ?? srcDf);
       const inlineWrite = ip ? [`rm -f ${shq(ip)}`, `( umask 077; printf %s ${shq(b64(app.inlineDockerfile as string))} | base64 -d > ${shq(ip)} )`] : [];
       const argWrite = ap ? dockerfileArgSteps(srcDf, ap, argKeys) : [];
       const tidy = [ip, ap].filter((x): x is string => !!x).map((x) => shq(x)).join(" ");
-      const inlineFail = tidy ? ` || { rc=$?; rm -f ${tidy}; exit $rc; }` : "";
+      const inlineFail = buildFailedTail(tidy ? `rm -f ${tidy}` : "");
       steps.push(
         ...secretSteps,
         ...injNote,
         ...inlineWrite,
         ...argWrite,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq),
         `${buildKit}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
-      steps.push(...buildMeasureSteps(version, tag));
+      steps.push(...buildMeasureSteps(version, tag, cgUniq));
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');
@@ -1295,9 +1417,9 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `rm -f ${base}/Dockerfile.tugra ${base}/tugra-nginx.conf`,
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined),
-        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}`,
-        ...buildMeasureSteps(version, tag),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq),
+        `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}${buildFailedTail()}`,
+        ...buildMeasureSteps(version, tag, cgUniq),
       );
     } else if (app.buildType === "RAILPACK") {
       // Railpack (Railway's modern builder) — builds an OCI image via BuildKit.
@@ -1324,7 +1446,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       // The plan lives OUTSIDE bd (a sibling path) so Nixpacks' `COPY . /app` never bakes it
       // into the image; it's removed after the build.
       steps.push(...secretsIgnoredNote);
-      const plan = `/etc/tugra/builds/${app.id}.plan.json`;
+      const plan = `/etc/tugra/builds/${bid}.plan.json`;
       // First-class command overrides → NIXPACKS_*_CMD env, passed to BOTH plan and build (alongside the
       // user's build args). shq makes each `K=V` one shell word; the command runs inside Nixpacks' build
       // container (the install/build/start phase), never in this deploy shell.
@@ -2878,6 +3000,11 @@ export function buildRestartScript(app: { id: string }): string {
 
 /** `docker network create --label` ownership marker for the user-named networks a deploy creates. */
 export const NETWORK_OWNER_LABEL = "tugra.managed=true";
+
+/** Remove the per-invocation checkouts and generated build files of an app that a failed build left behind (`/etc/tugra/builds/<id>-<nonce>…`). */
+export function buildInvocationDirsRemoveScript(app: { id: string }): string {
+  return `find /etc/tugra/builds -maxdepth 1 -name '${app.id}-*' -exec rm -rf {} + 2>/dev/null || true`;
+}
 
 /**
  * Remove an app's container, volumes and build tree. With `opts.networks` it also removes those user networks, but

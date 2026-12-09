@@ -1,7 +1,7 @@
 import { RetentionRunnerService } from "./retention-runner.service";
 
 describe("RetentionRunnerService", () => {
-  function make(cfg: Record<string, unknown> = {}, opts: { newest5m?: { bucket: Date } | null; oldest5m?: { bucket: Date } | null } = {}) {
+  function make(cfg: Record<string, unknown> = {}, opts: { newest5m?: { bucket: Date } | null; oldest5m?: { bucket: Date } | null; serving?: { servingDeploymentId: string }[] } = {}) {
     const statements: Array<{ table: string; sql: string; values: unknown[] }> = [];
     const deleted: Record<string, number[]> = {};
     // Each model: findMany returns queued pages (one array per call), then [] to end the loop.
@@ -29,6 +29,7 @@ describe("RetentionRunnerService", () => {
     const prisma = {
       heartbeat: model("heartbeat"),
       deployment: model("deployment"),
+      application: { findMany: jest.fn().mockResolvedValue(opts.serving ?? []) },
       notificationDelivery: model("notificationDelivery"),
       auditLog: model("auditLog"),
       containerEvent: model("containerEvent"),
@@ -161,6 +162,24 @@ describe("RetentionRunnerService", () => {
     expect(where.imageDigest).toBeNull();
     expect(where.createdAt.lt).toBeInstanceOf(Date);
     expect(prisma.deployment.deleteMany.mock.calls[0][0].where.id.in).toEqual(["d-old"]);
+  });
+
+  it("never deletes the deployment an app's serving pointer names, however old and without an image tag (a compose stack's row)", async () => {
+    const { svc, prisma, pages } = make({ DEPLOYMENT_RETENTION_DAYS: 90 }, { serving: [{ servingDeploymentId: "d-serving" }, { servingDeploymentId: "d-other" }] });
+    pages.deployment = [[{ id: "d-old" }]];
+    await svc.prune();
+    expect(prisma.application.findMany.mock.calls[0][0].where).toEqual({ servingDeploymentId: { not: null } });
+    expect(prisma.deployment.findMany.mock.calls[0][0].where.id).toEqual({ notIn: ["d-serving", "d-other"] });
+  });
+
+  it("re-reads the serving pointers right before it deletes, and deletes only rows that are still terminal: a deploy that ended and became serving after the scan is spared", async () => {
+    const { svc, prisma, pages } = make({ DEPLOYMENT_RETENTION_DAYS: 90 });
+    prisma.application.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ servingDeploymentId: "d-late" }]);
+    pages.deployment = [[{ id: "d-old" }, { id: "d-late" }]];
+    await svc.prune();
+    const del = prisma.deployment.deleteMany.mock.calls[0][0].where;
+    expect(del.id.in).toEqual(["d-old"]); // d-late became serving between the scan and the delete
+    expect(del.status).toEqual({ in: ["SUCCESS", "FAILED", "CANCELLED"] }); // and a row that went back to QUEUED/RUNNING is never deleted
   });
 
   it("prunes delivered/failed notifications but never a PENDING one", async () => {

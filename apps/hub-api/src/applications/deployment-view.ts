@@ -85,8 +85,26 @@ export function predatesMove(
   return row.runServerId != null && !!currentServerId && row.runServerId !== currentServerId && !row.registryImage && !row.imageDigest;
 }
 
-/** Internal bookkeeping that never leaves the hub (lease / recovery columns + the raw snapshot). */
-const STRIP = ["configSnapshot", "ownerId", "heartbeatAt", "phase", "agentReqId", "agentServerId", "deadlineAt", "dispatchPlan", "waitReason"] as const;
+/**
+ * The deployment columns the API may return: an ALLOWLIST, so a column added to the table later (a lease field, a dispatch plan, a nonce, a
+ * fingerprint, a serving timestamp) stays inside the hub until someone puts it here on purpose. Everything else on a row is internal
+ * bookkeeping: the lease and recovery columns (`ownerId`, `heartbeatAt`, `phase`, `agentReqId`, `agentServerId`, `deadlineAt`), the frozen
+ * `dispatchPlan` (it carries the deploy's marker nonce and input fingerprint), `inputFingerprint`, `liveAt`, the raw `configSnapshot` and `waitReason`
+ * (the latter is returned in its own shape, only while queued).
+ */
+export const PUBLIC_DEPLOYMENT_FIELDS = [
+  "id", "appId", "status", "kind", "logs", "exitCode", "imageTag", "registryImage", "imageDigest", "durationMs", "runServerId", "trigger", "noCache",
+  "requestedBy", "startedAt", "commitSha", "commitMessage", "treeSha", "idempotencyKey", "buildPeakBytes", "imageBytes", "failureReason", "failureEvidence", "createdAt",
+] as const;
+
+/** A deployment row reduced to {@link PUBLIC_DEPLOYMENT_FIELDS}: what every endpoint that returns a deployment row (deploy, an idempotent replay,
+ *  rollback, cancel, the tools) gives back. null stays null. */
+export function toPublicDeployment<T extends object>(row: T | null | undefined): Partial<Pick<Deployment, (typeof PUBLIC_DEPLOYMENT_FIELDS)[number]>> | null {
+  if (!row) return null;
+  const out: Record<string, unknown> = {};
+  for (const k of PUBLIC_DEPLOYMENT_FIELDS) if (k in row) out[k] = (row as Record<string, unknown>)[k];
+  return out as Partial<Pick<Deployment, (typeof PUBLIC_DEPLOYMENT_FIELDS)[number]>>;
+}
 
 export interface DeploymentRowOpts {
   isCompose: boolean;
@@ -101,7 +119,7 @@ export interface DeploymentRowOpts {
 /** The ONE row mapper shared by the list and the detail endpoint. */
 export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
   const snapshot = (d.configSnapshot as ConfigSnapshot | null) ?? null;
-  const rest = Object.fromEntries(Object.entries(d).filter(([k]) => !(STRIP as readonly string[]).includes(k))) as Omit<Deployment, (typeof STRIP)[number]>;
+  const rest = toPublicDeployment(d) as Pick<Deployment, (typeof PUBLIC_DEPLOYMENT_FIELDS)[number]>;
   const row = {
     ...rest,
     configChanges: snapshot ? diffSnapshots(opts.prevSnapshot, snapshot) : [],
@@ -112,6 +130,8 @@ export function toDeploymentRow(d: Deployment, opts: DeploymentRowOpts) {
     // the build guard's measurements stay as columns; why a queued build waits is shown only while it is queued
     buildPeakBytes: d.buildPeakBytes ?? null,
     imageBytes: d.imageBytes ?? null,
+    failureReason: d.failureReason ?? null,
+    failureEvidence: d.failureEvidence ?? null,
     waitReason: d.status === "QUEUED" ? asBuildWait((d as { waitReason?: unknown }).waitReason) : null,
   };
   if (opts.slim) row.logs = null;
@@ -160,6 +180,10 @@ export const DeploymentRowSchema = z.object({
   buildPeakBytes: z.number().nullable(),
   /** Size of the image this deploy built, bytes (null = not measured). */
   imageBytes: z.number().nullable(),
+  /** Machine-readable why a FAILED deploy failed (`build_oom`: the build was killed for memory); null = not known. */
+  failureReason: z.string().nullable(),
+  /** What the host saw during a FAILED build without proving it is why it failed (`oom_kill`: a process was killed for memory); null = nothing. */
+  failureEvidence: z.string().nullable(),
   /** QUEUED only: why the build waits (`ram` not enough free memory, `cap` the server's limit, `unknown` no fresh memory reading). */
   waitReason: z
     .object({ code: z.enum(["ram", "cap", "unknown"]), needBytes: z.number(), freeBytes: z.number().nullable(), running: z.number(), limit: z.number().nullable() })

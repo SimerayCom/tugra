@@ -29,10 +29,11 @@ import type {
   TermExitMsg,
   TermOutputMsg,
 } from "@tugra/shared";
-import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
+import { sensitiveByDefault } from "./sensitive-command";
+import { PROTOCOL_VERSION, checkAgentCompat, canonicalCommand, canonicalCommandSensitive, AGENT_FEATURE_CMD_SENSITIVE, canonicalCommandCancel, canonicalCommandStatus, canonicalTermStart, canonicalLogStart, canonicalAgentUpdate, canonicalFs, canonicalLogDrains, canonicalFs2, fs2RequiredCapabilities, AGENT_FEATURE_FS2, canonicalHubEndpoints, canonicalHubProof, canonicalCoolifySecrets, AGENT_FEATURE_COOLIFY_SECRETS, COOLIFY_SECRETS_REFUSAL_CODES, COOLIFY_SECRETS_MAX_REFS_PER_FRAME, COOLIFY_FRAME_MAX_EXP_SEC, canonicalCoolifySsh, AGENT_FEATURE_COOLIFY_SSH } from "@tugra/shared";
 import { FsRemoteException } from "../files/fs-errors";
 import { HubSigningService } from "./hub-signing.service";
-import { AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
+import { AgentUpdateRequiredException, AgentCommandTimeoutException, AgentDisconnectedException, AgentOfflineException } from "./agent-offline.exception";
 
 /** A sink for one live container-log stream (chunks + terminal exit), keyed by streamId. */
 export interface LogListener {
@@ -92,12 +93,33 @@ interface ConnState {
   features: Set<string>;
 }
 
+/**
+ * A request id is part of the bytes the hub signs and the agent verifies (`cmd\n<reqId>\n<command>…`), so it must not be able to carry the field
+ * separator: a newline in it would shift the boundary between the id and the script without changing the signed bytes. UUIDs and `dep-<cuid>` are
+ * what the hub uses; the agent checks the same pattern before it verifies (agent/internal/protocol ValidReqID).
+ */
+export const REQ_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export function assertValidReqId(reqId: unknown): asserts reqId is string {
+  if (typeof reqId !== "string" || !REQ_ID_RE.test(reqId)) throw new Error("invalid request id");
+}
+
 /** Options for sendCommand beyond the positional parameters (all optional; the legacy call shape is unchanged). */
 export interface SendCommandOptions {
   /** Caller-chosen reqId (must be unique per hub; used as the agent's journal key). Default: a fresh UUID. */
   reqId?: string;
   /** Mark the command `durable` so a cmd_journal_v1 agent journals it (survives a socket drop, never re-run). */
   durable?: boolean;
+  /**
+   * The script carries secrets: an agent that cannot create its private script file then refuses to run it rather than put it on a shell command
+   * line. Left out, it is decided from the capability and the script (sensitiveByDefault); a caller that knows says so, and one that knows it is not
+   * (the updater, a cleanup) says false. The flag is SIGNED (canonicalCommandSensitive). A sensitive command is REFUSED (AgentUpdateRequiredException,
+   * before beforeSend and again after it) for an agent that does not advertise cmd_sensitive_v1: it is never downgraded to a plain frame.
+   *
+   * The other direction is deliberately left open: a command with NO flag (a plain frame, as an older hub sends, and every non-sensitive one) still
+   * runs on a current agent with the old argv fallback when the private file cannot be created, because the disk cleanup that frees a full disk is
+   * such a command and must run there. An older hub does not exist after an upgrade: hub and agents ship together.
+   */
+  sensitive?: boolean;
   /** Awaited AFTER the online + capability checks and BEFORE the frame is written; a throw aborts the send (nothing
    *  reaches the agent). Lets a caller persist the reqId with a compare-and-set so a crash can never leave a
    *  dispatched command the DB does not know about. */
@@ -645,13 +667,18 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
       throw new ForbiddenException(`capability "${capability}" is not granted for this server`);
     }
     const reqId = opts.reqId ?? randomUUID();
+    assertValidReqId(reqId);
     if (this.pending.has(reqId)) throw new Error(`a command with reqId ${reqId} is already in flight`);
+    // A command that carries secrets goes only to an agent that can keep it off a shell command line: refuse BEFORE anything is persisted or sent.
+    const sensitive = opts.sensitive ?? sensitiveByDefault(command, capability);
+    if (sensitive && !this.agentSupports(serverId, AGENT_FEATURE_CMD_SENSITIVE)) throw new AgentUpdateRequiredException();
     // Persist-before-send hook (durable deploys): a throw here aborts BEFORE anything reaches the agent, so a
     // crash can never leave a dispatched command the DB does not know about.
     if (opts.beforeSend) await opts.beforeSend(reqId);
-    // Re-check the socket: the await above may have outlived the connection.
+    // Re-check the socket: the await above may have outlived the connection (and the agent that reconnected may be an older one).
     const live = this.sockets.get(serverId);
     if (!live || live.readyState !== WebSocket.OPEN) throw new AgentOfflineException();
+    if (sensitive && !this.agentSupports(serverId, AGENT_FEATURE_CMD_SENSITIVE)) throw new AgentUpdateRequiredException();
     const durable = opts.durable === true;
     const hubTimeoutMs = durable ? timeoutMs + DURABLE_TIMEOUT_SLACK_MS : timeoutMs;
     return new Promise((resolve, reject) => {
@@ -664,7 +691,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
       timer.unref?.();
       this.pending.set(reqId, { serverId, resolve, reject, timer });
       if (onChunk) this.chunkListeners.set(reqId, onChunk);
-      this.send(live, this.signOutbound({ type: "command", reqId, command, timeoutMs, capability, ...(durable ? { durable: true } : {}) }));
+      this.send(live, this.signOutbound({ type: "command", reqId, command, timeoutMs, capability, ...(durable ? { durable: true } : {}), ...(sensitive ? { sensitive: true } : {}) }));
       // Expose the reqId to the caller AFTER the command is on the wire, so a cancel can target it.
       onStart?.(reqId);
     });
@@ -684,6 +711,7 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
    * AgentDisconnectedException if its socket drops meanwhile. Read-only: the agent never re-runs anything.
    */
   queryCommand(serverId: string, reqId: string, timeoutMs = 10_000): Promise<CommandStateMsg | null> {
+    assertValidReqId(reqId);
     const socket = this.sockets.get(serverId);
     if (!socket || socket.readyState !== WebSocket.OPEN) throw new AgentOfflineException();
     return new Promise<CommandStateMsg | null>((resolve) => {
@@ -1114,15 +1142,11 @@ export class AgentWsServer implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** Sign command/term_start (capability included) so the agent can verify + scope. */
   private signOutbound(msg: Record<string, unknown>): Record<string, unknown> {
+    if (msg.type === "command" || msg.type === "command_cancel" || msg.type === "command_status") assertValidReqId(msg.reqId); // never sign an id that could shift the field boundary
     if (msg.type === "command") {
-      msg.sig = this.hubSign.sign(
-        canonicalCommand(
-          msg.reqId as string,
-          msg.command as string,
-          msg.timeoutMs as number,
-          msg.capability as string,
-        ),
-      );
+      // A sensitive command is signed in its own form: the flag is inside the signed bytes, so it cannot be stripped or added without the signature failing.
+      const canonical = msg.sensitive === true ? canonicalCommandSensitive : canonicalCommand;
+      msg.sig = this.hubSign.sign(canonical(msg.reqId as string, msg.command as string, msg.timeoutMs as number, msg.capability as string));
     } else if (msg.type === "command_cancel") {
       msg.sig = this.hubSign.sign(canonicalCommandCancel(msg.reqId as string));
     } else if (msg.type === "command_status") {
