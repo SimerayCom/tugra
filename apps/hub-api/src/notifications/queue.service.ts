@@ -106,11 +106,20 @@ export class NotificationQueueService implements OnApplicationBootstrap {
    * await, so one channel's DB/Redis hiccup must not abort the loop or reject to the caller.
    */
   async enqueue(channelId: string, event: NotificationEvent, opts: EnqueueOpts = {}): Promise<void> {
+    await this.enqueueAccepted(channelId, event, opts);
+  }
+
+  /**
+   * {@link enqueue}, saying whether the alert was handed over: `true` once its snapshot is stored and the job is queued (or, with no queue, sent
+   * once inline), or when the channel's policy held it for a later summary; `false` when the snapshot or the job could not be stored. Still never throws.
+   * A caller that records "warned" (the expiry runner) must record only on `true`.
+   */
+  async enqueueAccepted(channelId: string, event: NotificationEvent, opts: EnqueueOpts = {}): Promise<boolean> {
     // Policy gate (quiet hours → repeat window → rate limit), BEFORE the snapshot — a held alert creates no
     // delivery row and no job; it is folded into one summary later. Fail-open: a Redis/DB hiccup must never
     // drop an alert (availability > policy), and nothing here may throw (enqueue is best-effort). The test
     // button (deliverNow) and bypassPolicy callers (digests, summaries) skip it entirely.
-    if (!opts.bypassPolicy && !(await this.admit(channelId, event, opts))) return;
+    if (!opts.bypassPolicy && !(await this.admit(channelId, event, opts))) return true; // held: folded into a summary later
     let delivery: { id: string };
     try {
       delivery = await this.snapshot(channelId, event);
@@ -118,7 +127,7 @@ export class NotificationQueueService implements OnApplicationBootstrap {
       // Couldn't even record it (e.g. the channel was deleted between the fire query and here → FK
       // violation). Log and move on so the remaining channels in the loop still fire.
       this.logger.error(`enqueue snapshot(${channelId}): ${sanitizeError(err)}`);
-      return;
+      return false;
     }
     if (this.queue) {
       try {
@@ -138,8 +147,9 @@ export class NotificationQueueService implements OnApplicationBootstrap {
         // Queue unavailable (Redis down) — don't leave the row stuck PENDING and don't reject the fire.
         this.logger.error(`enqueue add(${channelId}): ${sanitizeError(err)}`);
         await this.markFailed(delivery.id, 0, err, false).catch(() => undefined);
+        return false;
       }
-      return;
+      return true;
     }
     // test / no-Redis: one synchronous attempt; record the outcome and swallow (fire is best-effort).
     try {
@@ -148,6 +158,7 @@ export class NotificationQueueService implements OnApplicationBootstrap {
       await this.markFailed(delivery.id, 1, err, false).catch(() => undefined);
       await this.audit.log({ actor: "system", action: "notification.failed", target: channelId }).catch(() => undefined);
     }
+    return true;
   }
 
   /** true = deliver now; false = held (and folded into a later summary). Never throws. */

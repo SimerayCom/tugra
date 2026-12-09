@@ -368,6 +368,11 @@ export class NotificationsService {
 
   /** Fire all enabled team channels subscribed to a global event (deploy/server/backup/ssl). */
   async fireForEvent(teamId: string, eventType: string, ctx: Record<string, unknown> = {}): Promise<void> {
+    await this.fireForEventAccepted(teamId, eventType, ctx);
+  }
+
+  /** {@link fireForEvent}, saying whether every channel's alert was handed to the queue (true also when nothing is subscribed). */
+  async fireForEventAccepted(teamId: string, eventType: string, ctx: Record<string, unknown> = {}): Promise<boolean> {
     // Subscribed by event id (legacy/fine-grained) or by the event's category (routing rule).
     const category = categoryOfEvent(eventType);
     const candidates = await this.prisma.notificationChannel.findMany({
@@ -377,12 +382,14 @@ export class NotificationsService {
         OR: [{ eventTypes: { has: eventType } }, ...(category ? [{ categories: { has: category } }] : [])],
       },
     });
-    if (!candidates.length) return;
+    if (!candidates.length) return true;
     const severity: NotificationSeverity = eventSeverity({ type: eventType, teamId, ctx });
     const channels = candidates.filter((ch) => channelWantsEvent(ch, eventType, severity));
+    let accepted = true;
     for (const ch of channels) {
       const event: NotificationEvent = { type: eventType, teamId, locale: ch.locale, ctx };
-      await this.queue.enqueue(ch.id, event, { channel: { type: ch.type, policy: ch.policy } });
+      if (!(await this.queue.enqueueAccepted(ch.id, event, { channel: { type: ch.type, policy: ch.policy } }))) accepted = false;
     }
+    return accepted;
   }
 }

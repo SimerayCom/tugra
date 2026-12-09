@@ -2,8 +2,9 @@ import { ExpiryRunnerService } from "./expiry-runner.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 
-function make(prisma: Partial<PrismaService>, fire = jest.fn().mockResolvedValue(undefined)) {
-  const notifications = { fireForEvent: fire } as unknown as NotificationsService;
+function make(prisma: Partial<PrismaService>, fire = jest.fn().mockResolvedValue(true)) {
+  // the runner asks whether the notification was ACCEPTED (handed to the queue), never merely whether the call returned
+  const notifications = { fireForEventAccepted: fire } as unknown as NotificationsService;
   const svc = new ExpiryRunnerService(prisma as PrismaService, notifications);
   return { svc, fire };
 }
@@ -83,7 +84,7 @@ describe("ExpiryRunnerService", () => {
         apiToken: { findMany: jest.fn().mockResolvedValue([{ id: "t1", name: "ci", userId: "u1", expiresAt: inDays(5), expiryWarnedDays: null }]), update: jest.fn().mockResolvedValue({}) },
         membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "team1" }]) },
       };
-      const fire = jest.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
+      const fire = jest.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(true);
       const { svc } = make(prisma as unknown as PrismaService, fire);
       await svc.checkTokens();
       expect(prisma.apiToken.update).not.toHaveBeenCalled();
@@ -99,11 +100,27 @@ describe("ExpiryRunnerService", () => {
       };
       const fire = jest.fn().mockImplementation(async (team: string) => {
         if (team === "team2") throw new Error("queue down");
+        return true;
       });
       const { svc } = make(prisma as unknown as PrismaService, fire);
       await svc.checkTokens();
       expect(fire).toHaveBeenCalledTimes(2);
       expect(prisma.apiToken.update).not.toHaveBeenCalled();
+    });
+
+    it("a queue that took nothing (it answers false: the snapshot or the job could not be stored) does not use up the threshold either", async () => {
+      const prisma = {
+        apiToken: { findMany: jest.fn().mockResolvedValue([{ id: "t1", name: "ci", userId: "u1", expiresAt: inDays(5), expiryWarnedDays: null }]), update: jest.fn().mockResolvedValue({}) },
+        membership: { findMany: jest.fn().mockResolvedValue([{ teamId: "team1" }, { teamId: "team2" }]) },
+      };
+      const fire = jest.fn().mockImplementation(async (team: string) => team === "team1");
+      const { svc } = make(prisma as unknown as PrismaService, fire);
+      await svc.checkTokens();
+      expect(fire).toHaveBeenCalledTimes(2);
+      expect(prisma.apiToken.update).not.toHaveBeenCalled();
+      const all = make(prisma as unknown as PrismaService, jest.fn().mockResolvedValue(true));
+      await all.svc.checkTokens();
+      expect(prisma.apiToken.update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { expiryWarnedDays: 7 } });
     });
 
     it("ignores tokens far from expiry", async () => {
@@ -165,7 +182,7 @@ describe("ExpiryRunnerService", () => {
       const prisma = {
         application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", teamId: "team1", domain: "x.io", sslWarnedDays: null, sslWarnedValidTo: null }]), update: jest.fn().mockResolvedValue({}) },
       };
-      const fire = jest.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
+      const fire = jest.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(true);
       const { svc } = make(prisma as unknown as PrismaService, fire);
       jest.spyOn(svc, "probeDomain").mockResolvedValue({ state: "expiring", daysRemaining: 5, validTo: "2026-12-15T00:00:00.000Z", issuer: null });
       await svc.checkSsl();
@@ -194,6 +211,19 @@ describe("ExpiryRunnerService", () => {
       await same.svc.checkSsl();
       expect(same.fire).not.toHaveBeenCalled();
       expect(same.update).not.toHaveBeenCalled();
+    });
+
+    it("a certificate warning the queue did not take (it answers false) is not recorded as warned", async () => {
+      const prisma = {
+        application: { findMany: jest.fn().mockResolvedValue([{ id: "a1", teamId: "team1", domain: "x.io", sslWarnedDays: null, sslWarnedValidTo: null }]), update: jest.fn().mockResolvedValue({}) },
+      };
+      const fire = jest.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+      const { svc } = make(prisma as unknown as PrismaService, fire);
+      jest.spyOn(svc, "probeDomain").mockResolvedValue({ state: "expiring", daysRemaining: 1, validTo: "2026-12-11T00:00:00.000Z", issuer: null });
+      await svc.checkSsl();
+      expect(prisma.application.update).not.toHaveBeenCalled();
+      await svc.checkSsl();
+      expect(prisma.application.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { sslWarnedDays: 1, sslWarnedValidTo: "2026-12-11T00:00:00.000Z" } });
     });
 
     it("skips healthy certs and probe errors", async () => {

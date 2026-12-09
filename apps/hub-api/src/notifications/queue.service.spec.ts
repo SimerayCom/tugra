@@ -268,3 +268,30 @@ describe("sanitizeError", () => {
     expect(sanitizeError(new Error("webhook: HTTP 500"))).toBe("webhook: HTTP 500");
   });
 });
+
+describe("NotificationQueueService.enqueueAccepted: did the alert actually get handed over?", () => {
+  it("inline (test) mode: an attempt was made and recorded, accepted; a provider failure is recorded on its row, still accepted", async () => {
+    const prisma = prismaMock();
+    expect(await make(prisma).enqueueAccepted("c1", EVENT)).toBe(true);
+    mockSend.mockRejectedValueOnce(new Error("HTTP 500"));
+    expect(await make(prismaMock()).enqueueAccepted("c1", EVENT)).toBe(true);
+  });
+
+  it("a snapshot that could not be stored (the row create fails) is NOT accepted", async () => {
+    const prisma = prismaMock({ notificationDelivery: { create: jest.fn().mockRejectedValue(new Error("P2003 FK violation")), updateMany: jest.fn() } });
+    expect(await make(prisma).enqueueAccepted("c1", EVENT)).toBe(false);
+  });
+
+  it("queued (prod) mode: a job that was added is accepted; one the queue refused (Redis down) is not", async () => {
+    const ok = make(prismaMock());
+    (ok as unknown as { queue: { add: jest.Mock } }).queue = { add: jest.fn().mockResolvedValue(undefined) };
+    expect(await ok.enqueueAccepted("c1", EVENT)).toBe(true);
+    const down = make(prismaMock());
+    (down as unknown as { queue: { add: jest.Mock } }).queue = { add: jest.fn().mockRejectedValue(new Error("ECONNREFUSED")) };
+    expect(await down.enqueueAccepted("c1", EVENT)).toBe(false);
+  });
+
+  it("enqueue itself stays best-effort and returns nothing", async () => {
+    await expect(make(prismaMock()).enqueue("c1", EVENT)).resolves.toBeUndefined();
+  });
+});

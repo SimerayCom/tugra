@@ -69,7 +69,7 @@ export class ExpiryRunnerService {
       if (threshold === null) continue;
       // recorded only once the notification was accepted: a failed hand-over must not use the threshold up
       const accepted = await this.notifications
-        .fireForEvent(app.teamId, "ssl_expiring", {
+        .fireForEventAccepted(app.teamId, "ssl_expiring", {
           appId: app.id,
           appName: app.name,
           domain: app.domain,
@@ -77,7 +77,7 @@ export class ExpiryRunnerService {
           validTo: ssl.validTo ?? "",
           issuer: ssl.issuer ?? "",
         })
-        .then(() => true, () => false);
+        .then((r) => r === true, () => false);
       if (accepted) await this.prisma.application.update({ where: { id: app.id }, data: { sslWarnedDays: threshold, sslWarnedValidTo: ssl.validTo ?? null } });
     }
   }
@@ -97,12 +97,12 @@ export class ExpiryRunnerService {
       let accepted = true;
       for (const m of memberships) {
         const ok = await this.notifications
-          .fireForEvent(m.teamId, "token_expiring", {
+          .fireForEventAccepted(m.teamId, "token_expiring", {
             tokenName: token.name,
             days,
             expiresAt: token.expiresAt?.toISOString() ?? "",
           })
-          .then(() => true, () => false);
+          .then((r) => r === true, () => false);
         if (!ok) accepted = false;
       }
       // recorded only when every team's notification was accepted: a failed hand-over must not use the threshold up

@@ -217,6 +217,18 @@ describe("NotificationsService", () => {
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "notification.failed", target: "c1" }));
   });
 
+  it("fireForEventAccepted: true when nothing is subscribed or every channel took it; false as soon as one channel's alert could not be handed over", async () => {
+    const none = make({ notificationChannel: { findMany: jest.fn().mockResolvedValue([]) } } as unknown as PrismaService, {});
+    expect(await none.fireForEventAccepted("t1", "deploy_failed", {})).toBe(true);
+    const chA = { id: "cA", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://a" })})` };
+    const chB = { id: "cB", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://b" })})` };
+    const okAll = make({ notificationChannel: { findMany: jest.fn().mockResolvedValue([chA, chB]), findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === "cA" ? chA : chB)) }, notificationDelivery: deliveryStub() } as unknown as PrismaService, {});
+    expect(await okAll.fireForEventAccepted("t1", "deploy_failed", {})).toBe(true);
+    const create = jest.fn().mockRejectedValueOnce(new Error("P2003")).mockResolvedValue({ id: "d2" });
+    const oneLost = make({ notificationChannel: { findMany: jest.fn().mockResolvedValue([chA, chB]), findUnique: jest.fn().mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === "cA" ? chA : chB)) }, notificationDelivery: { create, updateMany: jest.fn().mockResolvedValue({ count: 1 }) } } as unknown as PrismaService, {});
+    expect(await oneLost.fireForEventAccepted("t1", "deploy_failed", {})).toBe(false);
+  });
+
   it("fireForEvent isolates a per-channel enqueue failure — the remaining channels still fire", async () => {
     const chA = { id: "cA", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://a" })})` };
     const chB = { id: "cB", teamId: "t1", type: "webhook", eventTypes: ["deploy_failed"], configEnc: `enc(${JSON.stringify({ url: "https://b" })})` };
