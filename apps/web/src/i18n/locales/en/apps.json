@@ -1514,7 +1514,7 @@
   "moveWarn_image_carried": "The registry no longer serves {image}; the copy on the old server travels with the move.",
   "moveWarn_registry_unverified": "Could not check whether the registry still serves {image}. The new server pulls it when the app starts.",
   "moveWarn_docker_version_skew": "The servers run different Docker versions ({source} and {target}); the copied image is loaded by the new one.",
-  "moveBlocker_target_unreachable_timeout": "{server} got no answer from {target}. A stateless firewall (for example Contabo's) does exactly this when it blocks the replies to outgoing connections: allow established and returning traffic.",
+  "moveBlocker_target_unreachable_timeout": "{server} got no answer from {target}. A move only needs outgoing connections from the server, so no inbound port has to be opened for it. A stateless firewall (for example Contabo's) does exactly this when it blocks the replies to those connections: allow established and returning traffic.",
   "moveBlocker_target_unreachable_dns": "{server} cannot resolve the name {target}. Check that server's DNS settings.",
   "moveBlocker_target_unreachable_refused": "{target} refused the connection from {server}.",
   "moveBlocker_target_unreachable_tls": "{server} could not verify the certificate of {target}.",
