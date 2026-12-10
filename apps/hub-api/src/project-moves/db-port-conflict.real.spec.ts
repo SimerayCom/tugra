@@ -10,6 +10,8 @@ import { judgePorts } from "./db-move-ports";
  */
 const have = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
 const PORT = 47000 + (process.pid % 1000);
+/** A public image whose default awk is mawk, like the agent image (Debian bookworm), so the fallback runs the same on CI. */
+const MAWK_IMAGE = "debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e";
 const sh = (args: string[]) => spawnSync("docker", args, { encoding: "utf8" });
 
 (have ? describe : describe.skip)("a port that something listens on at the target is a conflict (row 12, real listener)", () => {
@@ -40,7 +42,7 @@ const sh = (args: string[]) => spawnSync("docker", args, { encoding: "utf8" });
   });
 
   it("the agent image's fallback (no netstat: /proc/net/tcp read with mawk) names the same port", () => {
-    const r = sh(["run", "--rm", "--network", "host", "p0fix-debian-node-full", "sh", "-c", `cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | mawk '${PROC_TCP_PORTS_AWK}'`]);
+    const r = sh(["run", "--rm", "--network", "host", MAWK_IMAGE, "sh", "-c", `cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | mawk '${PROC_TCP_PORTS_AWK}'`]);
     expect(r.status).toBe(0);
     expect(r.stdout.split("\n").map(Number)).toContain(PORT);
   });
