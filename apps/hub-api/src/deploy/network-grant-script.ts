@@ -70,7 +70,8 @@ function adoptedCase(name: string, n: string, label: string, grant: NetworkGrant
   const fn = adoptedCheckName(name);
   return [
     `[ "$(docker network inspect -f '{{json .Labels}}' ${n} 2>/dev/null)" = "{}" ] || { echo "TUGRA: the Docker network ${label} carries labels of another tool, so it was not attached"; exit 1; }`,
-    `${fn}; TUGRA_RC=$?`,
+    // inside an \`if\`: under \`set -e\` a bare call that returns non-zero would end the script before it says why
+    `if ${fn}; then TUGRA_RC=0; else TUGRA_RC=$?; fi`,
     `if [ "$TUGRA_RC" = 1 ]; then echo "TUGRA: the Docker network ${label} also holds a container of another project or team, so it was not attached"; exit 1; fi`,
     `if [ "$TUGRA_RC" != 0 ]; then echo "TUGRA: the members of the Docker network ${label} could not be read, so it was not attached"; exit 1; fi`,
     `if ${held}; then echo "TUGRA: the network ${label} was made by Coolify for this project (${record}) and this app's running container is already on it, so it stays attached (legacy)"; else echo "TUGRA: the Docker network ${label} was made outside Tugra and this app's running container is not on it, so it was not attached"; exit 1; fi`,

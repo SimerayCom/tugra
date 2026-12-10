@@ -17,7 +17,7 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
         "#!/bin/bash",
         `echo "$@" >> "${dir}/calls"`,
         // the network's label set (FAKE_NET_LABELS, default "{}") and its member ids (FAKE_MEMBER_IDS = "id id ")
-        'if [ "$1 $2" = "network inspect" ] && [[ "$4" == *json* ]]; then printf "%s" "${FAKE_NET_LABELS-\\{\\}}"; exit 0; fi',
+        'if [ "$1 $2" = "network inspect" ] && [[ "$4" == *json* ]]; then L="${FAKE_NET_LABELS-}"; [ -n "$L" ] || L="{}"; printf "%s" "$L"; exit 0; fi',
         'if [ "$1 $2" = "network inspect" ] && [[ "$4" == *Containers* ]]; then printf "%s" "$FAKE_MEMBER_IDS"; exit 0; fi',
         // a member as Docker describes it: FAKE_M_<id> = "/<name>|<compose project>|<working dir>"
         'if [ "$1" = "inspect" ] && [[ "$3" == *compose.project* ]]; then v="FAKE_M_$4"; [ -n "${!v+x}" ] || exit 1; printf "%s" "${!v}"; exit 0; fi',
