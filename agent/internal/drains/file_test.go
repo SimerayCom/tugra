@@ -46,6 +46,9 @@ func TestFileSenderAppendsPerAppAndDay(t *testing.T) {
 	s, root := newTestStore(t, nil)
 	d1 := time.Date(2026, 12, 2, 23, 59, 59, 0, time.UTC)
 	d2 := d1.Add(2 * time.Second)
+	// the store's clock is the test's: the sweep after the write judges age against it, never against the wall clock
+	// (with time.Now the day-1 file fell out of the 7-day retention on 10 Dec 2026 and was swept before it was read)
+	s.now = func() time.Time { return d2.Add(time.Minute) }
 	lines := []LogLine{
 		{Container: "tugra_app1", Message: "hello\n", TS: d1, Stream: "stdout"},
 		{Container: "tugra_app1__rollout", Message: "multi\nline", TS: d2, Stream: "stderr"},
