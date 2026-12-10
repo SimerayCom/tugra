@@ -13,7 +13,7 @@ on:
 
 jobs:
   node:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16-alpine
@@ -65,7 +65,7 @@ jobs:
       - run: pnpm --filter @tugra/hub-api test:e2e
 
   agent:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: agent
@@ -84,7 +84,7 @@ jobs:
   # caps, a read-write volume mount), so they are exercised against a REAL Docker daemon, not a stubbed one. Gated
   # behind the `dockerit` build tag so a plain `go test ./...` (above, and on any dev box) never needs Docker.
   agent-docker-it:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: agent
@@ -126,7 +126,7 @@ jobs:
   # OpenAPI contract vs the base branch. (The node job's drift-guard already proves the spec matches the code.)
   openapi-breaking:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:

@@ -51,7 +51,7 @@ jobs:
   # workflow_dispatch from a non-main ref. ("Ancestor of main" is the exact rule: an older main commit
   # stays releasable, which a hotfix tag may legitimately want.)
   guard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -353,7 +353,7 @@ jobs:
   publish-manifest:
     needs: build-push
     if: ${{ github.event.inputs.dry_run != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Serialize with the manual notice workflow (same group) so the two gh-pages manifest writers never
     # race the non-force push — a loser hard-fails instead of corrupting.
     concurrency:
@@ -466,7 +466,7 @@ jobs:
   github-release:
     needs: [build-push, publish-manifest]
     if: ${{ github.event.inputs.dry_run != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # create/edit releases
     steps:
