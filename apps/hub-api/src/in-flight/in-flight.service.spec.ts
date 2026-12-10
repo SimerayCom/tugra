@@ -177,6 +177,17 @@ describe("InFlightService.list", () => {
       expect(await make({ takeover: [takeover(status)] }).svc.list()).toEqual([]);
     });
 
+    it("a SWAPPED takeover whose Coolify side is proven gone does not hold its server: no port handover can happen any more", async () => {
+      const gone = takeover("SWAPPED", { coolifySide: { guard: "on", source: { goneSince: T0.toISOString() } } });
+      expect(await make({ takeover: [gone] }).svc.list()).toEqual([]);
+    });
+
+    it("a SWAPPED takeover with no such proof, or only a note that the box was unreadable, still holds it; so does a gone note on a takeover that is not SWAPPED", async () => {
+      expect((await make({ takeover: [takeover("SWAPPED", { coolifySide: { guard: "on" } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      expect((await make({ takeover: [takeover("SWAPPED", { coolifySide: { source: { unreadSince: T0.toISOString() } } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      for (const status of ["TESTING", "SWAPPING", "GIVING_BACK"]) expect((await make({ takeover: [takeover(status, { coolifySide: { source: { goneSince: T0.toISOString() } } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+    });
+
     it("does not list a takeover twice when the run that carries it is listed", async () => {
       const { svc } = make({ run: [run()], takeover: [takeover("SWAPPING", { runId: "run1" })] });
       expect((await svc.list()).map((i) => i.kind)).toEqual(["migration-run"]);

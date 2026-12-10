@@ -243,6 +243,8 @@ export class Box implements InPlaceWorld {
   mentionsUnreadable = new Set<string>();
   ctrs = new Map<string, Ctr>();
   coolifyProxy = { running: true, restart: "unless-stopped" };
+  /** Coolify's proxy container does not exist any more (Coolify was removed from the box): the recorded id reads `absent`, and nothing named `coolify-proxy` runs. */
+  coolifyProxyGone = false;
   /** The id the container named `coolify-proxy` has now (a recreated proxy has another one). */
   proxyId = PROXY_ID;
   tugraProxy: { state: "absent" | "running" | "exited"; published: boolean } = { state: "absent", published: false };
@@ -627,6 +629,7 @@ export class Box implements InPlaceWorld {
     if (g !== null) return g;
     if (s.includes("TUGRA_IP_APP_END")) return this.appReadyOut(s);
     if (s.includes("TUGRA_SWAP_END")) {
+      if (this.coolifyProxyGone) return "TUGRA_SWAP_ABSENT";
       return ["TUGRA_SWAP_ID=" + this.proxyId, "TUGRA_SWAP_NAME=/coolify-proxy", "TUGRA_SWAP_IMAGE=traefik:v3.1", `TUGRA_SWAP_RESTART=${this.coolifyProxy.restart}`, `TUGRA_SWAP_RUNNING=${this.coolifyProxy.running}`, "TUGRA_SWAP_PORTS=80>80/tcp,443>443/tcp,", `TUGRA_SWAP_CONTROL_PLANE=${this.controlPlane}`, "TUGRA_SWAP_END"].join("\n");
     }
     if (s.includes('docker update --restart=no "$ID"') && s.includes('docker stop "$ID"')) {
@@ -645,7 +648,7 @@ export class Box implements InPlaceWorld {
       return [`TUGRA_SWAP_SOURCE_RUNNING=true`, `TUGRA_SWAP_TARGET=${this.tugraProxy.state}`].join("\n");
     }
     if (s.includes("TUGRA_SWAP_STATUS_END")) {
-      return [`TUGRA_SWAP_SOURCE_RUNNING=${this.coolifyProxy.running}`, `TUGRA_SWAP_TARGET=${this.tugraProxy.state}`, `TUGRA_SWAP_TARGET_PORTS=${this.tugraProxy.published ? "80>80/tcp,443>443/tcp," : ""}`, "TUGRA_SWAP_STATUS_END"].join("\n");
+      return [`TUGRA_SWAP_SOURCE_RUNNING=${this.coolifyProxyGone ? "absent" : this.coolifyProxy.running}`, `TUGRA_SWAP_TARGET=${this.tugraProxy.state}`, `TUGRA_SWAP_TARGET_PORTS=${this.tugraProxy.published ? "80>80/tcp,443>443/tcp," : ""}`, "TUGRA_SWAP_STATUS_END"].join("\n");
     }
     if (s === buildProxyStopScript()) {
       this.events.push("proxy:stop");

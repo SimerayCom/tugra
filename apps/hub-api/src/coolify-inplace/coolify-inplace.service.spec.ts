@@ -3781,3 +3781,103 @@ describe("an imported app never keeps another project's environment values", () 
     expect(itemOf(await t.svc.get(ACTOR, p.id)).issues).toBeUndefined();
   });
 });
+
+describe("a swapped takeover whose Coolify side is gone from the box", () => {
+  const sourceOf = (t: ReturnType<typeof build>, id: string) => ((t.rows.get(id)!.coolifySide ?? {}) as { source?: { goneSince?: string; unreadSince?: string } }).source ?? {};
+  /** SWAPPED and kept so by a certificate that does not come (the domains themselves passed). */
+  const stuck = async (t: ReturnType<typeof build>) => {
+    t.box.leWorks = false;
+    const v = await swapOk(t);
+    expect(v.status).toBe("SWAPPED");
+    return v;
+  };
+  const unreadable = (t: ReturnType<typeof build>) => {
+    const exec = t.box.exec.bind(t.box);
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => (c.includes("TUGRA_SWAP_STATUS_END") || c.includes("TUGRA_SWAP_END") ? { exitCode: 0, output: "garbage" } : exec(s, c, ...rest));
+  };
+
+  it("Coolify's proxy is gone and Tugra's holds the ports: the pass credits the domains and the takeover is VERIFIED through the normal path", async () => {
+    const t = build();
+    const v = await swapOk(t);
+    t.box.coolifyProxyGone = true;
+    const after = await t.svc.verify(ACTOR, v.id);
+    expect(after.status).toBe("VERIFIED");
+    expect(after.failureCode).toBeNull();
+    expect(after.items.flatMap((i) => i.domains).map((d) => d.finalCheck)).toEqual(["ok", "ok"]);
+  });
+  it("while it waits (a certificate that does not come) it is recorded as no longer holding its server, once, with the time", async () => {
+    const t = build();
+    const v = await stuck(t);
+    expect(sourceOf(t, v.id).goneSince).toBeUndefined();
+    t.box.coolifyProxyGone = true;
+    await t.svc.verify(ACTOR, v.id);
+    const first = sourceOf(t, v.id).goneSince;
+    expect(typeof first).toBe("string");
+    t.box.clock = new Date(t.box.clock.getTime() + 600_000);
+    await t.svc.verify(ACTOR, v.id);
+    expect(sourceOf(t, v.id).goneSince).toBe(first);
+  });
+  it("Coolify's proxy still exists, stopped: nothing is recorded, as before (a give-back can still start it)", async () => {
+    const t = build();
+    const v = await stuck(t);
+    await t.svc.verify(ACTOR, v.id);
+    await t.svc.sweepFallbacks();
+    expect(sourceOf(t, v.id)).toEqual({});
+  });
+  it("Coolify's proxy is gone but Tugra's does not hold the ports: swap_lost, and the takeover keeps holding its server", async () => {
+    const t = build();
+    const v = await stuck(t);
+    t.box.coolifyProxyGone = true;
+    t.box.tugraProxy = { state: "running", published: false };
+    expect((await t.svc.verify(ACTOR, v.id)).failureCode).toBe("swap_lost");
+    expect(sourceOf(t, v.id).goneSince).toBeUndefined();
+  });
+  it("Coolify's proxy comes back (recreated): the record is taken back and the takeover holds its server again", async () => {
+    const t = build();
+    const v = await stuck(t);
+    t.box.coolifyProxyGone = true;
+    await t.svc.verify(ACTOR, v.id);
+    expect(sourceOf(t, v.id).goneSince).toBeDefined();
+    t.box.coolifyProxyGone = false;
+    await t.svc.verify(ACTOR, v.id);
+    expect(sourceOf(t, v.id).goneSince).toBeUndefined();
+  });
+  it("a box that cannot be read is never proof: nothing is recorded as gone, however long it lasts", async () => {
+    const t = build();
+    const v = await stuck(t);
+    t.box.coolifyProxyGone = true;
+    unreadable(t);
+    for (let i = 0; i < 3; i++) {
+      t.box.clock = new Date(t.box.clock.getTime() + 3_600_000);
+      await t.svc.verify(ACTOR, v.id);
+    }
+    expect(sourceOf(t, v.id).goneSince).toBeUndefined();
+  });
+  it("a box unreadable for a short while says nothing; unreadable for long, the owner sees source_unreadable (audited once), and a readable pass clears it", async () => {
+    const t = build();
+    const v = await stuck(t);
+    unreadable(t);
+    expect((await t.svc.verify(ACTOR, v.id)).failureCode ?? null).toBeNull();
+    t.box.clock = new Date(t.box.clock.getTime() + 10 * 60_000);
+    expect((await t.svc.verify(ACTOR, v.id)).failureCode ?? null).toBeNull();
+    t.box.clock = new Date(t.box.clock.getTime() + 25 * 60_000);
+    const late = await t.svc.verify(ACTOR, v.id);
+    expect(late.status).toBe("SWAPPED");
+    expect(late.failureCode).toBe("source_unreadable");
+    expect(late.items.flatMap((i) => i.domains).every((d) => d.finalCheck === "pending")).toBe(true);
+    await t.svc.verify(ACTOR, v.id);
+    expect(t.audit.log.mock.calls.filter((c) => (c[0] as { meta?: { failure?: string } }).meta?.failure === "source_unreadable")).toHaveLength(1);
+    t.box.exec = Object.getPrototypeOf(t.box).exec.bind(t.box);
+    t.box.leWorks = true;
+    const back = await t.svc.verify(ACTOR, v.id);
+    expect(back.failureCode ?? null).toBeNull();
+    expect(sourceOf(t, v.id).unreadSince).toBeUndefined();
+  });
+  it("the timer does the same for a SWAPPED row nobody presses a button for", async () => {
+    const t = build();
+    const v = await stuck(t);
+    t.box.coolifyProxyGone = true;
+    await t.svc.sweepFallbacks();
+    expect(sourceOf(t, v.id).goneSince).toBeDefined();
+  });
+});
