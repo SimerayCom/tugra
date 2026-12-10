@@ -287,6 +287,8 @@ export const TAKEOVER_FAILURE_CODES = [
   "swap_error",
   "swap_interrupted",
   "swap_lost",
+  // the box's proxies could not be read for a long while after the switch: nothing can be proven either way (Coolify's side, Tugra's ports), so no domain is credited and the owner is told
+  "source_unreadable",
   // a hostname is served at more than one path: one look per hostname cannot stand for each route, so no domain is credited and the step does not complete
   "route_ambiguous",
   // a switched domain has no usable reading of Coolify's answer (a takeover made before every routed domain was read before the switch): it cannot be verified, so nothing is credited and the owner decides

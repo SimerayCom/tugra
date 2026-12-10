@@ -29,6 +29,8 @@ import { CUTOVER_HOSTNAME_RE, PROBE_PATH_RE } from "../cutover/cutover.logic";
 import { buildProxyStopScript, containerName, type ComposeNetworkRow } from "../deploy/deploy-script";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "../deploy/network-names";
 import { dbContainerName, managedEnvNames, type DbEngine } from "../databases/database-script";
+import { sourceProof, tugraServes, type SourceProof } from "./inplace-source";
+import { UNREADABLE_SURFACE_MS, type SourceNote } from "./source-note";
 import { blockingFiles, buildCatchallInstallScript, buildCatchallRemoveScript, buildProxyConfigReadScript, parseProxyConfig, type ProxyConfig } from "./proxy-dynamic";
 import { classifyEnv, hashDiffering } from "./env-integrity";
 import { isTugraName, namesHost, namesSameResources, ownHostsIn, type OwnScope } from "./env-guard";
@@ -236,6 +238,8 @@ interface SideDoc {
   holder?: string;
   /** What the give-back could not start again: Coolify's recorded container of these items is gone (names). */
   gone?: string[];
+  /** What the timer and the verify pass found of Coolify's side while the takeover is SWAPPED (see {@link SourceNote}). */
+  source?: SourceNote;
 }
 const emptySide = (): SideDoc => ({ guard: "off", api: "none", changes: [], hits: [], pins: [], imagePins: [], localTags: [], blockers: [], warnings: [] });
 
@@ -3189,6 +3193,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     if (row.status !== "SWAPPED" && row.status !== "VERIFIED") throw new ConflictException("takeover_not_swapped");
     const items = this.itemsOf(row);
     if (retry) for (const i of items) for (const d of i.domains) if (certExhausted(i, d.host, d.cert)) i.certAttempts[d.host] = 0;
+    // what the box says of Coolify's side: a takeover whose Coolify side is provably gone no longer holds its server, and one whose box cannot be read says so
+    const look = row.status === "SWAPPED" ? await this.lookAtSource(row, server.id) : null;
     // Who holds :80/:443 right now. The domain probes below go through whichever proxy answers, so they cannot tell Tugra's from Coolify's:
     // when Coolify's proxy runs again (or Tugra's lost the ports) nothing below is judged as if Tugra served it.
     if (await this.portsLost(userId, row, server.id, auto)) return this.fresh(row.id);
@@ -3200,6 +3206,11 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       await this.saveItems(row.id, items);
       // and a VERIFIED row whose checks were taken back is SWAPPED again, so the run asks for the verification (and the timer does it) instead of waiting on checks nobody remakes
       if (row.status === "VERIFIED") await this.setStatus(row, "SWAPPED", (row.failureCode as string | null) ?? null);
+      // stuck with a box nobody can read: the owner is told, not left with domains that stay pending without a word
+      else if (look && look.proof === "unread" && look.unreadMs >= UNREADABLE_SURFACE_MS && row.failureCode !== "source_unreadable") {
+        await this.setStatus(row, "SWAPPED", "source_unreadable");
+        await this.audit.log({ actor: userId, action: "coolify.takeover.verify", target: row.id, meta: { failure: "source_unreadable", minutes: Math.round(look.unreadMs / 60_000), ...(auto ? { auto: true } : {}) } });
+      }
       return this.fresh(row.id);
     }
     // a pass that ran out of time goes on from what it settled (within its freshness window) instead of starting from the first host again
@@ -3246,6 +3257,35 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
       },
     });
     return this.fresh(row.id);
+  }
+
+  /**
+   * Look at Coolify's side of a SWAPPED takeover, read from the box, and keep what it proves in the row (`coolifySide.source`):
+   *  - Coolify's proxy is GONE (no container is named so and the recorded one does not exist) while Tugra's proxy is seen holding :80/:443: no port
+   *    handover can happen any more, so the takeover stops counting as work in flight on its server (`goneSince`, kept from the first look that proved it);
+   *  - Coolify's proxy exists, or Tugra's does not hold the ports: nothing is proven, the note is taken back and the takeover holds its server as before;
+   *  - the box cannot be read: nothing is proven either way (`unreadSince` counts how long, so a takeover stuck this way can say so).
+   * A box that cannot be read is never proof of anything.
+   */
+  private async lookAtSource(row: Row, serverId: string): Promise<{ proof: SourceProof; unreadMs: number }> {
+    const held = await swapHostState(this.host, serverId, this.planOf(row).proxy.containerId).catch(() => null);
+    const inspect = await inspectSourceProxy(this.host, serverId);
+    const proof = sourceProof(inspect, held);
+    const now = this.world.now();
+    const fresh = await this.rowOf(row.id);
+    const side = this.sideOf(fresh);
+    const before = JSON.stringify(side.source ?? {});
+    const note: SourceNote = { ...(side.source ?? {}) };
+    if (proof === "gone" && tugraServes(held)) note.goneSince ??= now.toISOString();
+    else delete note.goneSince;
+    if (proof === "unread") note.unreadSince ??= now.toISOString();
+    else delete note.unreadSince;
+    if (JSON.stringify(note) !== before) {
+      if (Object.keys(note).length > 0) side.source = note;
+      else delete side.source;
+      await this.saveSide(row.id, side);
+    }
+    return { proof, unreadMs: note.unreadSince ? now.getTime() - Date.parse(note.unreadSince) : 0 };
   }
 
   /**

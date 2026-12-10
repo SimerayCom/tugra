@@ -5,6 +5,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TERMINAL_RUN_STATUSES } from "../migration-runs/core/run-contract";
 import type { InFlightItem } from "./in-flight.dto";
 import { InFlightRegistry } from "./in-flight.registry";
+import { isSourceGone } from "../coolify-inplace/source-note";
 
 /** Takeover states in which the hub or the agent is acting on the box, or Tugra's proxy owns the ports but Coolify's certificates are not replaced yet. PLANNED (nothing started), VERIFIED (settled) and the ended ones are not in flight. */
 export const TAKEOVER_ACTIVE = ["TESTING", "SWAPPING", "SWAPPED", "GIVING_BACK"];
@@ -80,7 +81,7 @@ export class InFlightService {
   async list(): Promise<InFlightItem[]> {
     const now = Date.now();
     const p = this.prisma;
-    const [runs, takeovers, cleanups, cutovers, projectMoves, appMoves, transfers, objects] = await Promise.all([
+    const [runs, takeoverRows, cleanups, cutovers, projectMoves, appMoves, transfers, objects] = await Promise.all([
       p.migrationRun.findMany({
         // a FAILED run waits for the owner and runs nothing, so it does not hold an update (the fix may be in that update)
         where: { dryRun: false, status: { notIn: [...TERMINAL_RUN_STATUSES, "FAILED"] } },
@@ -103,7 +104,7 @@ export class InFlightService {
           steps: { select: { key: true, status: true } },
         },
       }),
-      p.coolifyTakeover.findMany({ where: { status: { in: TAKEOVER_ACTIVE } }, select: { id: true, teamId: true, serverId: true, runId: true, status: true, phase: true, createdAt: true } }),
+      p.coolifyTakeover.findMany({ where: { status: { in: TAKEOVER_ACTIVE } }, select: { id: true, teamId: true, serverId: true, runId: true, status: true, phase: true, createdAt: true, coolifySide: true } }),
       p.coolifyCleanup.findMany({ where: { status: { in: CLEANUP_ACTIVE }, updatedAt: { gt: ago(now, CLEANUP_STALE_MS) } }, select: { id: true, teamId: true, serverId: true, createdAt: true } }),
       p.cutoverRun.findMany({ where: { status: "running", activeKey: { not: null }, heartbeatAt: { gt: ago(now, CUTOVER_ALIVE_MS) } }, select: { id: true, opId: true, startedAt: true } }),
       p.projectMove.findMany({ where: { phase: { in: PROJECT_MOVE_ACTIVE } }, select: { id: true, teamId: true, sourceServerId: true, targetServerId: true, items: true, startedAt: true, createdAt: true } }),
@@ -141,6 +142,10 @@ export class InFlightService {
         select: { id: true, createdAt: true, tasks: { where: { status: { in: ["PENDING", "RUNNING"] } }, select: { serverId: true } } },
       }),
     ]);
+
+    // A SWAPPED takeover whose Coolify side was proven gone (read from the box, with Tugra's proxy holding the ports) has no port handover left
+    // to make: it waits only for certificates and checks, which its own timer does and which a restart does not cut. Not in flight.
+    const takeovers = takeoverRows.filter((t) => !(t.status === "SWAPPED" && isSourceGone(t.coolifySide)));
 
     // A real run counts only while it really works: a step is RUNNING, its takeover is handing over ports, or its freeze window is open (the
     // source is stopped and its data is moving). A run parked at an approval, at the owner's command, at a reconnect or on a timer does nothing

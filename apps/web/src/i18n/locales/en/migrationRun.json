@@ -1713,6 +1713,7 @@
     "cutover_inplace-route-ambiguous": "A domain is served at more than one path, and Tugra cannot check each path yet, so nothing is counted as verified. Undo to put Coolify back.",
     "cutover_inplace-baseline-missing": "Tugra has no reading of Coolify's answer for a domain, so it cannot check it, and nothing is counted as verified. Undo to put Coolify back.",
     "cutover_inplace-swap-lost": "Tugra's proxy no longer holds ports 80 and 443, or Coolify's proxy runs again. Undo to put Coolify back, or stop Coolify's proxy and retry.",
+    "cutover_inplace-source-unreadable": "Tugra cannot read this server's proxies and has not been able to for a while, so nothing is counted as verified. Check that the server's agent is online and Docker answers, then retry.",
     "deploy-dark_inplace-box-blocked": "{why} Nothing was stopped or changed on the server. Fix it, then try again.",
     "deploy-dark_inplace-volume-pin": "The data of {app} could not be protected from Coolify's cleanup, so Tugra does not run on it. Check that the server's agent is up to date, then try again.",
     "deploy-dark_inplace-image-pin": "The image {image} of {app} could not be kept on the server, so a cleanup could delete it and it may not be downloadable again. Check that the server's agent is up to date, then try again.",

@@ -140,6 +140,7 @@
     "swap_error": "Something went wrong inside the switch. Everything was put back.",
     "swap_interrupted": "The hub restarted while the ports were being handed over. Give the server back to Coolify to put everything as it was.",
     "swap_lost": "Tugra's proxy no longer holds ports 80 and 443, or Coolify's proxy runs again. Give the server back to Coolify, or stop Coolify's proxy and check again.",
+    "source_unreadable": "Tugra cannot read this server's proxies and has not been able to for a while, so nothing is counted as verified. Check that the server's agent is online and Docker answers, then check again.",
     "route_ambiguous": "A domain is served at more than one path, and each path cannot be checked yet. Nothing is counted as verified. Give the server back to Coolify.",
     "baseline_missing": "Tugra has no reading of Coolify's answer for a domain, so it cannot check it against Coolify. Nothing is counted as verified. Give the server back to Coolify.",
     "exclusive_gone": "Coolify replaced one of its containers since the test (a new deploy or a restart), so it was not taken as stopped. Everything was put back. Plan the takeover again.",
