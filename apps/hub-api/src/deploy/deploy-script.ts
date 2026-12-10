@@ -1672,7 +1672,7 @@ function dbNetPreludeFor(app: AppSpec): string[] {
     n === DB_NET || n === APPS_NETWORK
       ? [`docker network create ${n} 2>/dev/null || true`]
       : app.networkGrants?.[n]
-        ? networkGrantSteps(n, app.networkGrants[n])
+        ? networkGrantSteps(n, app.networkGrants[n], { container: containerName(app) })
         : [`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`];
   return [
     ...(app.dbNetwork ? make(DB_NET) : []), // first line byte-identical to the db-only form

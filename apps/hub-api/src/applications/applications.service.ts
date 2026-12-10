@@ -150,6 +150,7 @@ import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-
 import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
+import { adoptedNetworkProof } from "./adopted-networks";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
@@ -6787,6 +6788,13 @@ export class ApplicationsService {
       if (decision.blocking.length > 0) throw new BadRequestException(formatBlocking(decision.blocking, stance));
       // excused for now: use the legacy (unlabeled, tugra.managed) network exactly as before, never another grant's network
       grants = Object.fromEntries(names.map((n) => [n, { id: "excused", legacy: true }]));
+    }
+    // A legacy network another tool made (Coolify) carries no label: it is tied to this project only by Tugra's own takeover or import
+    // record, and the deploy script then checks its members on the server (adopted-networks.ts). An excused grant gets no proof.
+    for (const [n, g] of Object.entries(grants)) {
+      if (!g.legacy || g.id === "excused") continue;
+      const adopted = await adoptedNetworkProof(this.prisma, app, n);
+      if (adopted) grants[n] = { ...g, adopted };
     }
     spec.networkGrants = grants;
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));
