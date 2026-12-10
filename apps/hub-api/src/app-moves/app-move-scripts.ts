@@ -817,16 +817,38 @@ export function buildMoveLinkProbeFileScript(probeId: string): string {
 /** An app id (cuid) as it appears in container names. */
 const APP_ID_RE = /^[a-z0-9]{20,32}$/;
 
+/** A Compose project name as it may reach a shell filter (Compose's own rule, and no quote or space). */
+const COMPOSE_PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+
 /**
- * (source or target) Prove nothing of the app is running: no container whose name starts with `tugra_<appId>` (the classic
- * container, its rolling twin and every compose service container). Prints `TUGRA_VX_QUIESCED`, else `TUGRA_VX_RUNNING`
- * and exits 1. Read-only. Stop-before-read is the consistency guarantee of the copy, so this is checked, not assumed.
+ * Shell: `look <ps-flag>` sets IDS to every container of the app - by its name (`tugra_<appId>`: the classic container, its rolling twin,
+ * Tugra's own compose services) AND by the project label Compose stamps on a stack's services (a service with its own container_name has no
+ * tugra_<id> name). It returns 1 when Docker could not be asked: an unanswered lookup is never read as "nothing there".
  */
-export function buildMoveVerifyStoppedScript(appId: string): string {
+function appContainersLookup(appId: string, project: string | undefined): string[] {
   if (typeof appId !== "string" || !APP_ID_RE.test(appId)) throw new Error(`invalid app id: ${JSON.stringify(appId)}`);
+  const p = project ?? `tugra_${appId}`;
+  if (!COMPOSE_PROJECT_RE.test(p)) throw new Error(`invalid compose project: ${JSON.stringify(p)}`);
   return [
-    `R=$(docker ps -q --filter 'name=^/tugra_${appId}')`,
-    'if [ -z "$R" ]; then echo TUGRA_VX_QUIESCED; else echo TUGRA_VX_RUNNING; exit 1; fi',
+    "look() {",
+    `  A=$(docker ps $1 -q --filter 'name=^/tugra_${appId}') || return 1`,
+    `  B=$(docker ps $1 -q --filter 'label=com.docker.compose.project=${p}') || return 1`,
+    `  IDS=$(printf '%s %s' "$A" "$B" | tr -s ' ' '\\n' | sort -u | tr '\\n' ' ')`,
+    "  return 0",
+    "}",
+  ];
+}
+
+/**
+ * (source or target) Prove nothing of the app is running: no container of the app (by name or by its compose project's label) runs.
+ * Prints `TUGRA_VX_QUIESCED`, else `TUGRA_VX_RUNNING` and exits 1; a lookup Docker did not answer prints `TUGRA_VX_LOOKUP_FAILED` and exits 1.
+ * Read-only. Stop-before-read is the consistency guarantee of the copy, so this is checked, not assumed.
+ */
+export function buildMoveVerifyStoppedScript(appId: string, composeProject?: string): string {
+  return [
+    ...appContainersLookup(appId, composeProject),
+    'if ! look ""; then echo TUGRA_VX_LOOKUP_FAILED; exit 1; fi',
+    'if [ -z "$(echo $IDS)" ]; then echo TUGRA_VX_QUIESCED; else echo TUGRA_VX_RUNNING; exit 1; fi',
   ].join("\n");
 }
 
@@ -838,11 +860,15 @@ export interface FenceEntry {
   policy: (typeof RESTART_POLICIES)[number];
 }
 
-/** (source, read-only) The app's containers and the restart policy each one has, one `TUGRA_VX_FENCE <name> <policy>` line per container. */
-export function buildMoveFenceReadScript(appId: string): string {
-  if (typeof appId !== "string" || !APP_ID_RE.test(appId)) throw new Error(`invalid app id: ${JSON.stringify(appId)}`);
+/**
+ * (source, read-only) The app's containers (by name and by its compose project's label, stopped ones included) and the restart policy each
+ * one has, one `TUGRA_VX_FENCE <name> <policy>` line per container. A lookup Docker did not answer ends without the done marker (no read).
+ */
+export function buildMoveFenceReadScript(appId: string, composeProject?: string): string {
   return [
-    `for ID in $(docker ps -aq --filter 'name=^/tugra_${appId}'); do N=$(docker inspect -f '{{.Name}}' "$ID") || exit 1; P=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$ID") || exit 1; echo "TUGRA_VX_FENCE \${N#/} \${P:-no}"; done`,
+    ...appContainersLookup(appId, composeProject),
+    'look -a || exit 1',
+    `for ID in $IDS; do N=$(docker inspect -f '{{.Name}}' "$ID") || exit 1; P=$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$ID") || exit 1; echo "TUGRA_VX_FENCE \${N#/} \${P:-no}"; done`,
     "echo TUGRA_VX_FENCE_READ_DONE",
   ].join("\n");
 }

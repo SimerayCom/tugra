@@ -748,6 +748,12 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     return true;
   }
 
+  /** The app's Compose project (its adopted one, else tugra_<id>): the fence and the stopped check also find its services by that label. */
+  private async projectOf(appId: string): Promise<string> {
+    const app = await this.prisma.application.findUnique({ where: { id: appId } });
+    return composeProject({ id: appId, composeAdopt: app?.composeAdopt });
+  }
+
   /**
    * The write fence of the source: the app is proven stopped NOW. A source that rebooted (or whose agent dropped) can bring the app back
    * up by itself (a restart policy), and then everything packed or copied before that is a stale snapshot: the move never goes on to apply
@@ -757,7 +763,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     const move = await this.load(id);
     let r: { exitCode: number; output: string };
     try {
-      r = await this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(move.appId), "deploy", 60_000);
+      r = await this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(move.appId, await this.projectOf(move.appId)), "deploy", 60_000);
     } catch (e) {
       throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "TRANSFERRING");
     }
@@ -804,7 +810,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     };
     const verify = async (): Promise<boolean> => {
       try {
-        const r = await this.idempotent(run, id, "STOPPING_SOURCE", [move.sourceServerId], () => this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(app.id), "deploy", 60_000));
+        const r = await this.idempotent(run, id, "STOPPING_SOURCE", [move.sourceServerId], () => this.cmd(run, move.sourceServerId, buildMoveVerifyStoppedScript(app.id, composeProject(app)), "deploy", 60_000));
         return r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
       } catch (e) {
         if (e instanceof MoveAbort) throw e;
@@ -839,7 +845,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (this.plan(move).fence) return;
     let read: { exitCode: number; output: string };
     try {
-      read = await this.cmd(run, move.sourceServerId, buildMoveFenceReadScript(move.appId), "deploy", MOVE_TIMEOUTS.stat);
+      read = await this.cmd(run, move.sourceServerId, buildMoveFenceReadScript(move.appId, await this.projectOf(move.appId)), "deploy", MOVE_TIMEOUTS.stat);
     } catch (e) {
       throw new MoveAbort(this.offline(e) ? "agent_offline" : "stop_unverified", "STOPPING_SOURCE");
     }
@@ -1566,7 +1572,7 @@ export class AppMoveRunnerService implements OnModuleDestroy {
     if (!(await this.waitForAgents(run, move.id, null, [move.targetServerId]).catch(() => false))) return false;
     if (!(await this.removeTargetContainer(run, move))) return false;
     try {
-      const r = await this.cmd(run, move.targetServerId, buildMoveVerifyStoppedScript(move.appId), "deploy", 60_000);
+      const r = await this.cmd(run, move.targetServerId, buildMoveVerifyStoppedScript(move.appId, await this.projectOf(move.appId)), "deploy", 60_000);
       return r.exitCode === 0 && hasMarker(r.output, "TUGRA_VX_QUIESCED");
     } catch {
       return false;
