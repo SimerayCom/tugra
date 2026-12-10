@@ -124,7 +124,7 @@ function make(
     },
     // claimNext's build-slot gate reads the app: a test that stubs no application.findUnique gets "no app" (never held back).
     ...((prisma as { application?: object }).application
-      ? { application: { findUnique: jest.fn().mockResolvedValue(null), ...(prisma as { application?: object }).application } }
+      ? { application: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]), ...(prisma as { application?: object }).application } }
       : {}),
     // App-move guards (assertNoActiveMove / claimNext / list): default to "no live move" so every existing test is unchanged.
     appMove: {
@@ -2897,7 +2897,7 @@ describe("ApplicationsService", () => {
       let claimed: Record<string, unknown> | null = null; // the row a createMany claim wrote (read back by the grant lookup, as the database would)
       const grantFind = jest.fn().mockImplementation(() => Promise.resolve(claimed));
       const prisma = {
-        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update, findFirst: jest.fn().mockResolvedValue(null) },
+        application: { findUnique: jest.fn().mockResolvedValue({ ...composeApp, ...appOver }), update, findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
         deployment: { findFirst: jest.fn().mockResolvedValue(null) },
         hubNetwork: { findUnique: grantFind, createMany: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown>[] }) => { claimed = { id: "g1", legacy: false, ...data[0] }; return Promise.resolve({ count: 1 }); }) },
         environment: { findUnique: jest.fn().mockResolvedValue({ id: "env1", name: "E", project: { id: "p1", name: "P" } }) },
