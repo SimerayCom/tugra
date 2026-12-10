@@ -500,17 +500,16 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // Pre/post-deploy hooks (null -> nothing emitted, byte-identical). Throws BadRequestException (a pre-swap failure)
   // when the hook service is not in the stored file.
   const hooks = composeHookPlan(app, app.composeFile ?? "");
+  // an adopted (Coolify-made) network is checked again right before anything joins it: the pre-deploy hook, `up`, the post-deploy hook
+  const recheck = extraNetworks.filter((n) => (app.composeNetworks ?? []).find((r) => r.network === n)?.grant?.adopted).map((n) => `${adoptedRecheck(n)} || exit 1`);
   const hookOpts = { proj, files: `-f ${file} ${overrideArg}`, envArg, prefix: mlPrefix(plan.shell), noCache };
+  if (hooks?.pre) lines.push(...recheck);
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
+  lines.push(...recheck);
   // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
   const upCmd = `${composeEnv(mlPrefix(plan.shell))}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
-  // an adopted (Coolify-made) network is checked again right before `up` joins the services to it
-  for (const n of extraNetworks) {
-    const grant = (app.composeNetworks ?? []).find((r) => r.network === n)?.grant;
-    if (grant?.adopted) lines.push(`${adoptedRecheck(n)} || exit 1`);
-  }
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.
@@ -520,6 +519,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     // port / image would otherwise fail the final step of an otherwise successful deploy).
     `${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}ps`,
   );
+  if (hooks?.post) lines.push(...recheck);
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
   lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");

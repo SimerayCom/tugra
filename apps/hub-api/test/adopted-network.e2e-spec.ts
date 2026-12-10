@@ -89,7 +89,7 @@ describe("A network Coolify made, adopted only on Tugra's record for this projec
     const foreign = await imageApp(`foreign-${stamp}`, envB);
     // the import joined the app to the Coolify service's network; the takeover recorded that service as this project's gotenberg
     await prisma.application.update({ where: { id: api }, data: { networks: [NET] } });
-    await prisma.coolifyTakeover.create({ data: { teamId, serverId, actorId: userId, status: "VERIFIED", items: [{ itemRef: `service:srv:${NET}`, appId: gotenberg, name: "gotenberg" }] } });
+    await prisma.coolifyTakeover.create({ data: { teamId, serverId, actorId: userId, status: "VERIFIED", items: [{ itemRef: `service:srv:${NET}`, appId: gotenberg, name: "gotenberg", state: "switched" }] } });
 
     const script = await deployScript(api);
     expect(script).toContain(NET);
@@ -108,7 +108,7 @@ describe("A network Coolify made, adopted only on Tugra's record for this projec
     const otherSvc = await imageApp(`othersvc-${stamp}`, envD);
     const NET2 = "e8800gkosk8w0wco8sswckog";
     await prisma.application.update({ where: { id: api2 }, data: { networks: [NET2] } });
-    await prisma.coolifyTakeover.create({ data: { teamId, serverId, actorId: userId, status: "VERIFIED", items: [{ itemRef: `service:srv:${NET2}`, appId: otherSvc, name: "othersvc" }] } });
+    await prisma.coolifyTakeover.create({ data: { teamId, serverId, actorId: userId, status: "VERIFIED", items: [{ itemRef: `service:srv:${NET2}`, appId: otherSvc, name: "othersvc", state: "switched" }] } });
     commands.length = 0;
     await request(http()).post(`/apps/${api2}/deploy`).set(auth()).expect(200);
     const script = commands.find((c) => c.includes(NET2)) ?? "";

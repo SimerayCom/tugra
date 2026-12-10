@@ -117,9 +117,9 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
       expect(r.stdout).not.toContain("cmx7y3bjs2lfiv801sstwsuc4");
       expect(run(legacyAdopted, env({ m1: own, m2: "/coolify-db-xyz||" }), holder).status).toBe(1);
     });
-    it("a foreign compose container cannot pass by its name: its compose labels give it away", () => {
+    it("neither a name nor labels alone make a member ours: a foreign docker-run container with our compose labels baked into its image, a foreign compose container named like ours", () => {
       // named like this project's app or its gotenberg, but its compose project and working dir are another app's
-      for (const fake of [`/tugra_${A}|tugra_evil00000000000000000000|/etc/tugra/compose/evil00000000000000000000`, `/tugra_${G}-gotenberg-9|tugra_evil00000000000000000000|/etc/tugra/compose/evil00000000000000000000`, `/tugra_${G}-x-1|tugra_${G}|/home/someone`]) {
+      for (const fake of [`/tugra_cmxother0000000000000000|tugra_${G}|/etc/tugra/compose/${G}`, `/tugra_${A}|tugra_evil00000000000000000000|/etc/tugra/compose/evil00000000000000000000`, `/tugra_${G}-gotenberg-9|tugra_evil00000000000000000000|/etc/tugra/compose/evil00000000000000000000`, `/tugra_${G}-x-1|tugra_${G}|/home/someone`]) {
         const r = run(legacyAdopted, env({ m1: own, m2: fake }), holder);
         expect(`${fake}:${r.status}`).toBe(`${fake}:1`);
       }

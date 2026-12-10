@@ -1,3 +1,4 @@
+import { adoptedCheckName } from "./network-grant-script";
 import {
   buildComposeDownScript,
   buildComposeRestartScript,
@@ -578,6 +579,14 @@ describe("compose shared networks (hub-owned extra attachments)", () => {
     expect(Object.keys(doc.networks).sort()).toEqual(["svc-search", "tugra-proxy"]);
   });
 
+  it("an adopted (Coolify-made) network is checked again right before `up`", () => {
+    const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c", apps: [], composeApps: ["cmx5w3hso2x7jry01y1lfucs8"], dbs: [] };
+    const up = buildComposeUpScript({ ...base, composeNetworks: nets.map((n) => ({ ...n, grant: { id: "g1", legacy: true, adopted } })) });
+    const fn = adoptedCheckName("svc-search");
+    expect(up).toContain(`${fn}() {`);
+    const upAt = up.indexOf("up -d");
+    expect(up.lastIndexOf(`${fn} ||`, upAt)).toBeGreaterThan(up.indexOf(`${fn}() {`));
+  });
   it("the up script creates the labelled network before up, writes the override and uses it", () => {
     const up = buildComposeUpScript({ ...base, composeNetworks: nets.map((n) => ({ ...n, grant: { id: "g1", legacy: false } })) });
     expect(up).toContain("docker network create --label tugra.managed=true --label tugra.net.grant=g1 'svc-search'");

@@ -32,17 +32,17 @@ export function adoptedCheckName(name: string): string {
 }
 
 /**
- * Shell function: every container on network `name` is this project's, by what Docker says about it - a compose member carries THIS
- * project's compose project label and the working directory Tugra gave it; a docker-run member has an exact Tugra name of this project
- * and no compose label at all (Compose always sets one, so a container from any compose file cannot pass as a docker-run one; names are
- * unique per host). Returns 0 (only this project), 1 (another project's or team's container is on it) or 2 (unreadable).
+ * Shell function: every container on network `name` is this project's, by what Docker says about it - a compose member has the name Tugra
+ * gives that app's services (`tugra_<id>-...`) AND carries THIS project's compose project label and the working directory Tugra gave it
+ * (an image can bake labels in, but a docker-run container is always named `tugra_<its own id>`, and names are unique per host); a
+ * docker-run member has an exact Tugra name of this project and no compose label at all (Compose always sets one). Returns 0 (only this project), 1 (another project's or team's container is on it) or 2 (unreadable).
  */
 export function adoptedMembersFunction(name: string, adopted: NonNullable<NetworkGrantRef["adopted"]>): string {
   for (const id of [...adopted.apps, ...adopted.composeApps, ...adopted.dbs]) if (!ID.test(id)) throw new Error(`invalid id: ${JSON.stringify(id)}`);
   const pats = [
     ...adopted.apps.flatMap((id) => [`'/tugra_${id}||'`, `'/tugra_${id}__'*'||'`]),
     ...adopted.dbs.map((id) => `'/tugra_db_${id}||'`),
-    ...adopted.composeApps.map((id) => `'/'*'|tugra_${id}|/etc/tugra/compose/${id}'`),
+    ...adopted.composeApps.map((id) => `'/tugra_${id}-'*'|tugra_${id}|/etc/tugra/compose/${id}'`),
   ];
   const arms = pats.length ? `${pats.join("|")}) ;;` : "";
   return [

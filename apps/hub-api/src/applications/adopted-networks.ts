@@ -56,11 +56,13 @@ export async function adoptedNetworkProof(prisma: PrismaService, app: ProofApp, 
   // A takeover on this server whose item for that Coolify resource became an app of this project. Only a takeover counts: it read the
   // resource on THIS server itself. (An import task's id comes from a source the hub reads over its API, possibly another host, so it
   // could name any local network: it is not a proof.)
-  const takeovers = await prisma.coolifyTakeover.findMany({ where: { serverId: app.serverId }, select: { id: true, items: true } });
+  // Only an item that really took over the resource on this box counts (state "switched", in a takeover that switched): a planned or
+  // skipped item may carry a reference copied from an import plan for a resource that never ran here.
+  const takeovers = await prisma.coolifyTakeover.findMany({ where: { serverId: app.serverId, status: { in: ["SWAPPED", "VERIFIED"] } }, select: { id: true, items: true } });
   for (const t of takeovers) {
-    const items = Array.isArray(t.items) ? (t.items as Array<{ itemRef?: string; appId?: string }>) : [];
+    const items = Array.isArray(t.items) ? (t.items as Array<{ itemRef?: string; appId?: string; state?: string }>) : [];
     for (const i of items) {
-      if (coolifyIdOf(i.itemRef) === name && typeof i.appId === "string" && (await sameProject(i.appId))) {
+      if (i.state === "switched" && coolifyIdOf(i.itemRef) === name && typeof i.appId === "string" && (await sameProject(i.appId))) {
         record = `takeover ${t.id} item ${i.itemRef}`;
         break;
       }

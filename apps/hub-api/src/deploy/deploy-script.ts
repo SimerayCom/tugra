@@ -1829,7 +1829,8 @@ export function aliasAttachLines(app: AppSpec, name: string, onFail: string): st
   // own hostname resolves to; an app bound to it (Next.js standalone with HOSTNAME=<container id>) would stop answering.
   return appNetworkPlan(app).connect.map((n) => {
     const net = n === DB_NET ? n : shq(n);
-    return `  if ! { docker network disconnect ${net} ${name} && docker network connect ${args} ${net} ${name}; }; then ${onFail}; fi`;
+    const re = app.networkGrants?.[n]?.adopted ? `${adoptedRecheck(n)} && ` : "";
+    return `  if ! { ${re}docker network disconnect ${net} ${name} && docker network connect ${args} ${net} ${name}; }; then ${onFail}; fi`;
   });
 }
 

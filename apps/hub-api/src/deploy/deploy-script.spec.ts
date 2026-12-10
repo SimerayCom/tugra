@@ -1,4 +1,5 @@
 import { adoptedCheckName } from "./network-grant-script";
+import { aliasAttachLines } from "./deploy-script";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -3034,6 +3035,11 @@ describe("container ops + networking", () => {
       const plain = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true } } }, "v1");
       expect(plain).not.toContain(`${fn}() {`);
       expect(plain).toContain("no Tugra takeover record ties it to this project");
+    });
+    it("the rolling copy's alias reconnect on an adopted network checks its members again", () => {
+      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c", apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
+      const lines = aliasAttachLines({ ...dom, networkAliases: ["api"], networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, adopted } } } as never, "tugra_x__new", "false").join("\n");
+      expect(lines).toContain(`${adoptedCheckName("t4kkwgcwwc840g0ocskgo00c")} ||`);
     });
     it("a raw --network gives none of it", () => {
       const s = buildRunScript({ ...base, dockerOptions: "--network mynet", networks: ["a"] }, "v1");
