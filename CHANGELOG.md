@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.90] - 2026-12-10
+
+- **Safer moves.** Optional short-outage app moves (the volumes are copied while the app runs, then only the proven changes after it stops), measured downtime per app, consistency checks on every database engine, and a probe before DNS is repointed that holds DNS and keeps the old container when the new server's proxy, not the app, answers.
+- **Update agents right after the hub.** Deploys and database backups that carry credentials are refused on servers whose agent is older than this release, until that agent is updated.
+- **Compose policy for new apps.** The compose safety policy is enforced for new apps; existing apps have a 30-day grace period.
+
 ## [0.1.0-beta.89] - 2026-12-06
 
 - **Moving an app takes the image it runs, not a rebuild.** A project or app move now carries the exact image the app's container runs on the source (by image id) to the target; it builds only when nothing of the app runs there. A commit the branch no longer has (a rewritten history) no longer stops a move; when a build is still needed and its commit is gone, the move says so in words.
