@@ -3,7 +3,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 
 const app = { id: "a1", serverId: "s1", teamId: "t1", environmentId: "env1" };
 /** An in-memory HubNetwork table with real transaction semantics (a thrown callback rolls every write back). */
-function db(over: { grant?: Record<string, unknown> | null; squatter?: boolean; project?: string | null; others?: Record<string, Record<string, unknown>> } = {}) {
+function db(over: { grant?: Record<string, unknown> | null; squatter?: boolean; project?: string | null; others?: Record<string, Record<string, unknown>>; sameTeamEnvs?: string[] } = {}) {
   let rows: Record<string, Record<string, unknown>> = { ...(over.others ?? {}) };
   let n = 0;
   const create = jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => {
@@ -21,8 +21,16 @@ function db(over: { grant?: Record<string, unknown> | null; squatter?: boolean; 
   };
   const prisma = {
     hubNetwork,
-    application: { findFirst: jest.fn().mockResolvedValue(over.squatter ? { id: "x" } : null) },
-    environment: { findUnique: jest.fn().mockResolvedValue(over.project === null ? null : { id: "env1", name: "E", project: { id: over.project ?? "p1", name: "P" } }) },
+    application: {
+      findFirst: jest.fn().mockResolvedValue(over.squatter ? { id: "x" } : null),
+      // other apps of the SAME team that name the network: their environments ("envP2" is another project)
+      findMany: jest.fn().mockResolvedValue((over.sameTeamEnvs ?? []).map((environmentId) => ({ environmentId }))),
+    },
+    environment: {
+      findUnique: jest.fn().mockImplementation(({ where }: { where: { id: string } }) =>
+        Promise.resolve(where.id === "envP2" ? { id: "envP2", name: "E", project: { id: "p2", name: "P2" } } : over.project === null ? null : { id: "env1", name: "E", project: { id: over.project ?? "p1", name: "P" } }),
+      ),
+    },
     $transaction: jest.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
       const snapshot = { ...rows };
       try {
@@ -67,6 +75,15 @@ describe("network grants: a network name on a server belongs to one team (and pr
     const { prisma, claimed } = db({ squatter: true });
     await expect(authorizeNetworks(prisma, app, ["svc-db"])).rejects.toThrow(NETWORK_NOT_AVAILABLE);
     expect(claimed()).toEqual([]);
+  });
+
+  it("a name another PROJECT of the same team also uses is not claimable first by either project (an empty pre-grant network stays nobody's)", async () => {
+    const { prisma, claimed } = db({ sameTeamEnvs: ["envP2"] });
+    await expect(authorizeNetworks(prisma, app, ["svc-db"], { userId: null, legacy: true })).rejects.toThrow(NETWORK_NOT_AVAILABLE);
+    expect(claimed()).toEqual([]);
+    // the same project's other app naming it does not stop the claim
+    const same = db({ sameTeamEnvs: ["env1"] });
+    expect((await authorizeNetworks(same.prisma, app, ["svc-db"], { userId: null, legacy: true }))["svc-db"]).toEqual({ id: "new1", legacy: true });
   });
 
   it("an app outside any project claims at team level", async () => {
