@@ -94,10 +94,11 @@ describe("A network Coolify made, adopted only on Tugra's record for this projec
     const script = await deployScript(api);
     expect(script).toContain(NET);
     expect(script).toContain(`was made by Coolify for this project (takeover`);
-    expect(script).toContain(`tugra_${gotenberg}-*`); // this project's members are allowed
-    expect(script).toContain(`tugra_${api}`);
+    expect(script).toContain(`/tugra_${gotenberg}||`); // this project's members are allowed (exact name, no compose label)
+    expect(script).toContain(`/tugra_${api}||`);
     expect(script).not.toContain(`tugra_${foreign}`); // another project's never are
-    expect(script).toContain("container(s) of another project or team, so it was not attached");
+    expect(script).toContain("also holds a container of another project or team, so it was not attached");
+    expect(script).toContain("changed before the attach"); // and the check runs again right before the connect
   });
 
   it("a record that maps the Coolify resource to ANOTHER project's app gives no proof: the script refuses the network", async () => {
@@ -112,7 +113,7 @@ describe("A network Coolify made, adopted only on Tugra's record for this projec
     await request(http()).post(`/apps/${api2}/deploy`).set(auth()).expect(200);
     const script = commands.find((c) => c.includes(NET2)) ?? "";
     expect(script).toContain(NET2);
-    expect(script).toContain("no Tugra takeover or import record ties it to this project");
+    expect(script).toContain("no Tugra takeover record ties it to this project");
     expect(script).not.toContain("was made by Coolify for this project");
   });
 });

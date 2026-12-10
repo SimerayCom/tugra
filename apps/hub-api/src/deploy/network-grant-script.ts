@@ -13,27 +13,66 @@ export interface NetworkGrantRef {
    * A legacy network another tool made (no labels at all), tied to this project by Tugra's own takeover or import record
    * (see applications/adopted-networks.ts): `members` are the container-name patterns of this project's apps and databases.
    */
-  adopted?: { record: string; members: string[] };
+  adopted?: { record: string; apps: string[]; composeApps: string[]; dbs: string[] };
 }
 
-const MEMBER = /^tugra_(db_)?[a-z0-9]{20,32}(-\*|__\*)?$/;
+const ID = /^[a-z0-9]{20,32}$/;
+
+/** The member check again, right before a container joins the network (the network step ran earlier in the script): another
+ *  project's container that joined in between stops the attach. */
+export function adoptedRecheck(name: string): string {
+  return `{ ${adoptedCheckName(name)} || { echo "TUGRA: the Docker network ${name.replace(/["$`\\]/g, "")} changed before the attach (a container of another project or team, or unreadable), so it was not attached"; false; }; }`;
+}
+
+/** A shell-safe function name for the member check of one network. */
+export function adoptedCheckName(name: string): string {
+  let h = 0;
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `tugra_adopted_members_${h.toString(16)}`;
+}
 
 /**
- * The `'|'` arm (a network with no labels at all) for a legacy grant: accepted only with Tugra's record for this project, the app's own
- * running container on it, and nothing but this project's containers on it. Every refusal says which condition failed (never whose
- * container it is: only a count).
+ * Shell function: every container on network `name` is this project's, by what Docker says about it - a compose member carries THIS
+ * project's compose project label and the working directory Tugra gave it; a docker-run member has an exact Tugra name of this project
+ * and no compose label at all (Compose always sets one, so a container from any compose file cannot pass as a docker-run one; names are
+ * unique per host). Returns 0 (only this project), 1 (another project's or team's container is on it) or 2 (unreadable).
  */
-function adoptedCase(n: string, label: string, grant: NetworkGrantRef, held: string | null): string {
-  if (!grant.adopted || !held) {
-    return `echo "TUGRA: the Docker network ${label} was made outside Tugra and no Tugra takeover or import record ties it to this project, so it was not attached"; exit 1`;
-  }
-  for (const m of grant.adopted.members) if (!MEMBER.test(m)) throw new Error(`invalid member pattern: ${JSON.stringify(m)}`);
-  const record = grant.adopted.record.replace(/[^A-Za-z0-9 :._-]/g, "");
-  const allowed = grant.adopted.members.length ? grant.adopted.members.join("|") : "TUGRA_NO_MEMBER";
+export function adoptedMembersFunction(name: string, adopted: NonNullable<NetworkGrantRef["adopted"]>): string {
+  for (const id of [...adopted.apps, ...adopted.composeApps, ...adopted.dbs]) if (!ID.test(id)) throw new Error(`invalid id: ${JSON.stringify(id)}`);
+  const pats = [
+    ...adopted.apps.flatMap((id) => [`'/tugra_${id}||'`, `'/tugra_${id}__'*'||'`]),
+    ...adopted.dbs.map((id) => `'/tugra_db_${id}||'`),
+    ...adopted.composeApps.map((id) => `'/'*'|tugra_${id}|/etc/tugra/compose/${id}'`),
+  ];
+  const arms = pats.length ? `${pats.join("|")}) ;;` : "";
   return [
-    `TUGRA_M=$(docker network inspect -f '{{range $k,$v := .Containers}}{{$v.Name}} {{end}}' ${n} 2>/dev/null) || { echo "TUGRA: the members of the Docker network ${label} could not be read, so it was not attached"; exit 1; }`,
-    `TUGRA_FOREIGN=0; for TUGRA_X in $TUGRA_M; do case "$TUGRA_X" in ${allowed}) ;; *) TUGRA_FOREIGN=$((TUGRA_FOREIGN+1)) ;; esac; done`,
-    `if [ "$TUGRA_FOREIGN" -gt 0 ]; then echo "TUGRA: the Docker network ${label} also holds $TUGRA_FOREIGN container(s) of another project or team, so it was not attached"; exit 1; fi`,
+    `${adoptedCheckName(name)}() {`,
+    `  TUGRA_IDS=$(docker network inspect -f '{{range $k,$v := .Containers}}{{$k}} {{end}}' ${shq(name)} 2>/dev/null) || return 2`,
+    `  for TUGRA_I in $TUGRA_IDS; do`,
+    `    TUGRA_L=$(docker inspect -f '{{.Name}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$TUGRA_I" 2>/dev/null) || return 2`,
+    `    case "$TUGRA_L" in ${arms} *) return 1 ;; esac`,
+    `  done`,
+    `  return 0`,
+    `}`,
+  ].join("\n");
+}
+
+/**
+ * The `'|'` arm (no tugra labels) for a legacy grant: accepted only with Tugra's takeover record for this project, a network with no labels
+ * at all, the app's own running container on it, and nothing but this project's containers on it. Refusals say which condition failed,
+ * never whose container it is.
+ */
+function adoptedCase(name: string, n: string, label: string, grant: NetworkGrantRef, held: string | null): string {
+  if (!grant.adopted || !held) {
+    return `echo "TUGRA: the Docker network ${label} was made outside Tugra and no Tugra takeover record ties it to this project, so it was not attached"; exit 1`;
+  }
+  const record = grant.adopted.record.replace(/[^A-Za-z0-9 :._-]/g, "");
+  const fn = adoptedCheckName(name);
+  return [
+    `[ "$(docker network inspect -f '{{json .Labels}}' ${n} 2>/dev/null)" = "{}" ] || { echo "TUGRA: the Docker network ${label} carries labels of another tool, so it was not attached"; exit 1; }`,
+    `${fn}; TUGRA_RC=$?`,
+    `if [ "$TUGRA_RC" = 1 ]; then echo "TUGRA: the Docker network ${label} also holds a container of another project or team, so it was not attached"; exit 1; fi`,
+    `if [ "$TUGRA_RC" != 0 ]; then echo "TUGRA: the members of the Docker network ${label} could not be read, so it was not attached"; exit 1; fi`,
     `if ${held}; then echo "TUGRA: the network ${label} was made by Coolify for this project (${record}) and this app's running container is already on it, so it stays attached (legacy)"; else echo "TUGRA: the Docker network ${label} was made outside Tugra and this app's running container is not on it, so it was not attached"; exit 1; fi`,
   ].join("; ");
 }
@@ -78,12 +117,13 @@ export function networkGrantSteps(name: string, grant: NetworkGrantRef, holder?:
   const refuse = `echo "TUGRA: the Docker network ${label} on this server is not this project's granted network, so it was not attached"; exit 1`;
   const held = grant.legacy && grant.adopted ? heldBy(n, holder) : null;
   return [
+    ...(grant.legacy && grant.adopted ? [adoptedMembersFunction(name, grant.adopted)] : []),
     `docker network inspect -f ${fmt} ${n} >/dev/null 2>&1 || docker network create --label ${NET_MANAGED_LABEL} --label ${NET_GRANT_LABEL}=${grant.id} ${n} >/dev/null 2>&1 || true`,
     `TUGRA_NG=$(docker network inspect -f ${fmt} ${n} 2>/dev/null) || { echo "TUGRA: the Docker network ${label} does not exist and could not be created"; exit 1; }`,
     `case "$TUGRA_NG" in`,
     `  ${shq(`${grant.id}|`)}*) ;;`,
     ...(grant.legacy ? [`  '|true') echo "TUGRA: the network ${label} predates grants (legacy): it keeps working until it is recreated" ;;`] : []),
-    ...(grant.legacy ? [`  '|') ${adoptedCase(n, label, grant, held)} ;;`] : []),
+    ...(grant.legacy ? [`  '|') ${adoptedCase(name, n, label, grant, held)} ;;`] : []),
     `  *) ${refuse} ;;`,
     `esac`,
   ];

@@ -25,7 +25,7 @@ import {
   type TraefikLabelInput,
 } from "./deploy-script";
 import { assertScriptFits, mlPrefix, mlPrelude, planEnv } from "./env-render";
-import { networkGrantSteps } from "./network-grant-script";
+import { adoptedRecheck, networkGrantSteps } from "./network-grant-script";
 import { STRICT_STANCE } from "./compose-policy-rules";
 import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
 import { artifactGate, gatedLifecycle, labelLifecycleSteps, publishArtifactSteps, type LifecycleOp } from "./lifecycle-script";
@@ -506,6 +506,11 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // never fails the deploy (see image-fallback.ts). A plain deploy only pulls what is missing and is unchanged.
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}config`));
   const upCmd = `${composeEnv(mlPrefix(plan.shell))}docker compose --progress plain -p ${proj} -f ${file} ${overrideArg}${envArg}up -d ${noCache ? "$TUGRA_PULL " : ""}--remove-orphans`;
+  // an adopted (Coolify-made) network is checked again right before `up` joins the services to it
+  for (const n of extraNetworks) {
+    const grant = (app.composeNetworks ?? []).find((r) => r.network === n)?.grant;
+    if (grant?.adopted) lines.push(`${adoptedRecheck(n)} || exit 1`);
+  }
   lines.push(
     // `--progress plain`: emit clean, append-only pull/build status (no TTY `\r`-animated "Downloading
     // [===>] MB" bars) so the deploy log reads like a tidy build log, not hundreds of progress frames.

@@ -1,3 +1,4 @@
+import { adoptedCheckName } from "./network-grant-script";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -3020,6 +3021,19 @@ describe("container ops + networking", () => {
       const none = buildRunScript({ ...dom, networks: ["a"] }, "v1");
       expect(none).toContain("has no network grant for this project, so it was not attached");
       expect(none).not.toContain("docker network create --label");
+    });
+    it("an adopted (Coolify-made) network: its member check is defined at the network step and run again right before the connect", () => {
+      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c", apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
+      const s = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, adopted } } }, "v1");
+      const fn = adoptedCheckName("t4kkwgcwwc840g0ocskgo00c");
+      expect(s).toContain(`${fn}() {`);
+      const connect = s.indexOf("docker network connect 't4kkwgcwwc840g0ocskgo00c'");
+      expect(connect).toBeGreaterThan(0);
+      expect(s.lastIndexOf(`${fn} ||`, connect)).toBeGreaterThan(s.indexOf(`${fn}() {`)); // the re-check sits in the connect chain
+      // without the record nothing defines or runs the check, and the unlabeled network is refused
+      const plain = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true } } }, "v1");
+      expect(plain).not.toContain(`${fn}() {`);
+      expect(plain).toContain("no Tugra takeover record ties it to this project");
     });
     it("a raw --network gives none of it", () => {
       const s = buildRunScript({ ...base, dockerOptions: "--network mynet", networks: ["a"] }, "v1");

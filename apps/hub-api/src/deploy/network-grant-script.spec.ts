@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
+import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
 
 // REAL bash and a fake `docker`: the network is created with the grant label, and an existing network is joined only when it
 // carries that label (or, for a legacy grant, the old tugra.managed label alone).
@@ -16,8 +16,11 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
       [
         "#!/bin/bash",
         `echo "$@" >> "${dir}/calls"`,
-        // the members of the network (the deploy reads them by a format that ranges over .Containers): FAKE_MEMBERS = "name name "
-        'if [ "$1 $2" = "network inspect" ] && [[ "$4" == *Containers* ]]; then printf "%s" "$FAKE_MEMBERS"; exit 0; fi',
+        // the network's label set (FAKE_NET_LABELS, default "{}") and its member ids (FAKE_MEMBER_IDS = "id id ")
+        'if [ "$1 $2" = "network inspect" ] && [[ "$4" == *json* ]]; then printf "%s" "${FAKE_NET_LABELS-\\{\\}}"; exit 0; fi',
+        'if [ "$1 $2" = "network inspect" ] && [[ "$4" == *Containers* ]]; then printf "%s" "$FAKE_MEMBER_IDS"; exit 0; fi',
+        // a member as Docker describes it: FAKE_M_<id> = "/<name>|<compose project>|<working dir>"
+        'if [ "$1" = "inspect" ] && [[ "$3" == *compose.project* ]]; then v="FAKE_M_$4"; [ -n "${!v+x}" ] || exit 1; printf "%s" "${!v}"; exit 0; fi',
         'if [ "$1 $2" = "network inspect" ]; then',
         `  if [ -f "${dir}/created" ]; then cat "${dir}/created"; exit 0; fi`,
         '  if [ -z "$FAKE_NET_EXISTS" ]; then exit 1; fi',
@@ -79,64 +82,96 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
     }
   });
 
-  // 10 Dec 2026: an app taken over from Coolify still joins the network Coolify made (no Tugra label at all). A legacy grant accepts it
-  // only on Tugra's own record (a takeover/import item of THIS project is that Coolify resource), with the app's own running container on
-  // it and nothing but this project's containers on it. Isolation between teams and projects is kept.
+  // 10 Dec 2026: an app taken over from Coolify still joins the network Coolify made (no labels at all). A legacy grant accepts it only
+  // on Tugra's own takeover record for THIS project, with the app's own running container on it and nothing on it but this project's
+  // containers - judged by what Docker says about each member (compose labels Tugra set, or an exact Tugra name with no compose label).
   describe("a legacy grant and a network Coolify made (no labels)", () => {
-    const A = "cmx5w3h5m2x4iry0122pbzhrs"; // the deploying app
+    const A = "cmx5w3h5m2x4iry0122pbzhrs"; // the deploying app (docker-run)
     const G = "cmx5w3hso2x7jry01y1lfucs8"; // its project's gotenberg (compose)
     const D = "cmx5w045v2tftry01inn45iz0"; // its project's database
-    const adopted = { record: "takeover cmx5w3zv item service:x:t4kk", members: [`tugra_${A}`, `tugra_${A}-*`, `tugra_${A}__*`, `tugra_${G}`, `tugra_${G}-*`, `tugra_${G}__*`, `tugra_db_${D}`] };
-    const own = { container: `tugra_${A}` };
+    const adopted = { record: "takeover cmx5w3zv item service:x:t4kk", apps: [A], composeApps: [G], dbs: [D] };
     const legacyAdopted = { id: "g1", legacy: true, adopted };
-    const env = (members: string, ctr = "true|tugra-net svc-db ") => ({ FAKE_NET_EXISTS: "1", FAKE_NET: "|", FAKE_MEMBERS: members, FAKE_CTR: ctr });
-    // the fake answers `inspect` for "tugra_app1" only: point the holder at that name
-    const holder = { container: "tugra_app1" };
+    const holder = { container: "tugra_app1" }; // the fake answers the holder inspect for this name
+    const own = `/tugra_${A}||`;
+    const gotenberg = `/tugra_${G}-gotenberg-1|tugra_${G}|/etc/tugra/compose/${G}`;
+    const env = (members: Record<string, string>, extra: Record<string, string> = {}) => ({
+      FAKE_NET_EXISTS: "1",
+      FAKE_NET: "|",
+      FAKE_CTR: "true|tugra-net svc-db ",
+      FAKE_MEMBER_IDS: Object.keys(members).join(" ") + " ",
+      ...Object.fromEntries(Object.entries(members).map(([id, v]) => [`FAKE_M_${id}`, v])),
+      ...extra,
+    });
 
-    it("is attached with the record, the app's own running container on it and only this project's containers, and the log names the record", () => {
-      const r = run(legacyAdopted, env(`tugra_${A} tugra_${G}-gotenberg-1 tugra_db_${D} `), holder);
+    it("is attached on the record, with the app's own running container on it and only this project's containers, and the log names the record", () => {
+      const r = run(legacyAdopted, env({ m1: own, m2: gotenberg, m3: `/tugra_db_${D}||` }), holder);
       expect(r.stdout).toContain("was made by Coolify for this project (takeover cmx5w3zv item service:x:t4kk)");
       expect(r.status).toBe(0);
       expect(r.stdout).toContain("ATTACHED");
       expect(calls()).not.toContain("network create");
     });
-    it("is refused when a container of another project or team is on it (only a count is said)", () => {
-      const r = run(legacyAdopted, env(`tugra_${A} tugra_cmx7y3bjs2lfiv801sstwsuc4 `), holder);
+    it("is refused when a container of another project or team is on it, without naming it", () => {
+      const r = run(legacyAdopted, env({ m1: own, m2: "/tugra_cmx7y3bjs2lfiv801sstwsuc4||" }), holder);
       expect(r.status).toBe(1);
-      expect(r.stdout).toContain("also holds 1 container(s) of another project or team");
+      expect(r.stdout).toContain("also holds a container of another project or team");
       expect(r.stdout).not.toContain("cmx7y3bjs2lfiv801sstwsuc4");
-      const coolifyLeft = run(legacyAdopted, env(`tugra_${A} coolify-db-xyz `), holder);
-      expect(coolifyLeft.status).toBe(1);
+      expect(run(legacyAdopted, env({ m1: own, m2: "/coolify-db-xyz||" }), holder).status).toBe(1);
+    });
+    it("a foreign compose container cannot pass by its name: its compose labels give it away", () => {
+      // named like this project's app or its gotenberg, but its compose project and working dir are another app's
+      for (const fake of [`/tugra_${A}|tugra_evil00000000000000000000|/etc/tugra/compose/evil00000000000000000000`, `/tugra_${G}-gotenberg-9|tugra_evil00000000000000000000|/etc/tugra/compose/evil00000000000000000000`, `/tugra_${G}-x-1|tugra_${G}|/home/someone`]) {
+        const r = run(legacyAdopted, env({ m1: own, m2: fake }), holder);
+        expect(`${fake}:${r.status}`).toBe(`${fake}:1`);
+      }
+    });
+    it("is refused when the network carries labels of another tool", () => {
+      const r = run(legacyAdopted, env({ m1: own }, { FAKE_NET_LABELS: '{"com.example.owner":"x"}' }), holder);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain("carries labels of another tool");
+    });
+    it("is refused when a member cannot be read", () => {
+      const r = run(legacyAdopted, { ...env({ m1: own }), FAKE_MEMBER_IDS: "m1 ghost " }, holder);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain("could not be read");
     });
     it("is refused when the app's own container is not on it, is stopped, or does not exist", () => {
       for (const ctr of ["true|tugra-net ", "false|svc-db ", ""]) {
-        const r = run(legacyAdopted, env(`tugra_${A} `, ctr), holder);
+        const r = run(legacyAdopted, env({ m1: own }, { FAKE_CTR: ctr }), holder);
         expect(`${ctr}:${r.status}`).toBe(`${ctr}:1`);
         expect(r.stdout).toContain("this app's running container is not on it");
       }
     });
     it("is refused without Tugra's record, even when the app's container is on it and nobody else is", () => {
-      const r = run({ id: "g1", legacy: true }, env(`tugra_${A} `), holder);
+      const r = run({ id: "g1", legacy: true }, env({ m1: own }), holder);
       expect(r.status).toBe(1);
-      expect(r.stdout).toContain("no Tugra takeover or import record ties it to this project");
+      expect(r.stdout).toContain("no Tugra takeover record ties it to this project");
     });
     it("is refused for a grant that is not legacy, and for a network labeled for another grant", () => {
-      expect(run({ id: "g1", legacy: false, adopted }, env(`tugra_${A} `), holder).status).toBe(1);
-      expect(run(legacyAdopted, { ...env(`tugra_${A} `), FAKE_NET: "g2|true" }, holder).status).toBe(1);
-      expect(run(legacyAdopted, { ...env(`tugra_${A} `), FAKE_NET: "|false" }, holder).status).toBe(1);
+      expect(run({ id: "g1", legacy: false, adopted }, env({ m1: own }), holder).status).toBe(1);
+      expect(run(legacyAdopted, { ...env({ m1: own }), FAKE_NET: "g2|true" }, holder).status).toBe(1);
+      expect(run(legacyAdopted, { ...env({ m1: own }), FAKE_NET: "|false" }, holder).status).toBe(1);
     });
-    it("a compose app: accepted when a running container of ITS project is on it, refused when only another project's is", () => {
-      const members = `tugra_${G}-gotenberg-1 `;
-      const ok = run(legacyAdopted, { FAKE_NET_EXISTS: "1", FAKE_NET: "|", FAKE_MEMBERS: members, FAKE_PS_proj1: "c1", FAKE_CTR_c1: "proj1_default svc-db " }, { composeProject: "proj1" });
+    it("the same check runs again right before the attach, and stops it when another project's container joined in between", () => {
+      const script = (members: Record<string, string>) => ["set -e", ...networkGrantSteps("svc-db", legacyAdopted, holder), `${adoptedRecheck("svc-db")} && echo CONNECTED`].join("\n");
+      const ok = spawnSync("/bin/bash", ["-c", script({})], { env: { PATH: `${dir}:/usr/bin:/bin`, ...env({ m1: own }) }, encoding: "utf8" });
+      expect(ok.stdout).toContain("CONNECTED");
+      // the network step saw only this project; by the time of the attach a foreign container is on it
+      const later = ["set -e", ...networkGrantSteps("svc-db", legacyAdopted, holder), 'FAKE_MEMBER_IDS="m1 m9 "; export FAKE_MEMBER_IDS', `${adoptedRecheck("svc-db")} && echo CONNECTED`].join("\n");
+      const bad = spawnSync("/bin/bash", ["-c", later], { env: { PATH: `${dir}:/usr/bin:/bin`, ...env({ m1: own }), FAKE_M_m9: "/intruder|other|/x" }, encoding: "utf8" });
+      expect(bad.stdout).not.toContain("CONNECTED");
+      expect(bad.stdout).toContain("changed before the attach");
+    });
+    it("a compose app as the deployer: accepted when a running container of ITS project is on it", () => {
+      const ok = run(legacyAdopted, { ...env({ m2: gotenberg }), FAKE_PS_proj1: "c1", FAKE_CTR_c1: "proj1_default svc-db " }, { composeProject: "proj1" });
       expect(ok.status).toBe(0);
-      const other = run(legacyAdopted, { FAKE_NET_EXISTS: "1", FAKE_NET: "|", FAKE_MEMBERS: members, FAKE_PS_proj1: "c1", FAKE_CTR_c1: "proj1_default " }, { composeProject: "proj1" });
-      expect(other.status).toBe(1);
+      const notOn = run(legacyAdopted, { ...env({ m2: gotenberg }), FAKE_PS_proj1: "c1", FAKE_CTR_c1: "proj1_default " }, { composeProject: "proj1" });
+      expect(notOn.status).toBe(1);
     });
-    it("a holder, member pattern or record a shell must never see is refused or cleaned before any script exists", () => {
+    it("a holder, id or record a shell must never see is refused or cleaned before any script exists", () => {
       expect(() => networkGrantSteps("svc-db", legacyAdopted, { container: "x; reboot" })).toThrow();
       expect(() => networkGrantSteps("svc-db", legacyAdopted, { composeProject: "a b" })).toThrow();
-      expect(() => networkGrantSteps("svc-db", { id: "g1", legacy: true, adopted: { record: "r", members: ["*"] } }, own)).toThrow();
-      expect(networkGrantSteps("svc-db", { id: "g1", legacy: true, adopted: { record: "x$(reboot)`id`", members: [] } }, own).join("\n")).not.toMatch(/\$\(reboot\)|`id`/);
+      expect(() => networkGrantSteps("svc-db", { id: "g1", legacy: true, adopted: { ...adopted, apps: ["*"] } }, holder)).toThrow();
+      expect(networkGrantSteps("svc-db", { id: "g1", legacy: true, adopted: { ...adopted, record: "x$(reboot)`id`" } }, holder).join("\n")).not.toMatch(/\$\(reboot\)|`id`/);
     });
   });
 });

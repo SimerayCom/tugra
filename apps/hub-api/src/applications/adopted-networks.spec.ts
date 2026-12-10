@@ -17,7 +17,7 @@ const ids = {
 interface World {
   takeovers: Array<{ id: string; serverId: string; items: unknown }>;
   tasks: Array<{ opId: string; serverId: string; itemRef: string | null; resourceType: string | null; resourceId: string | null }>;
-  apps: Array<{ id: string; serverId: string; teamId: string; environmentId: string }>;
+  apps: Array<{ id: string; serverId: string; teamId: string; environmentId: string; source?: string }>;
   dbs: Array<{ id: string; serverId: string; teamId: string; environmentId: string | null }>;
 }
 const envs: Record<string, string> = { envA: "projA", envB: "projB" };
@@ -42,7 +42,7 @@ const base = (): World => ({
   tasks: [],
   apps: [
     { id: ids.api, serverId: S, teamId: T, environmentId: "envA" },
-    { id: ids.gotenberg, serverId: S, teamId: T, environmentId: "envA" },
+    { id: ids.gotenberg, serverId: S, teamId: T, environmentId: "envA", source: "COMPOSE" },
     { id: ids.otherProjectApp, serverId: S, teamId: T, environmentId: "envB" },
     { id: ids.otherTeamApp, serverId: S, teamId: "team2", environmentId: "envA" },
   ],
@@ -56,12 +56,13 @@ describe("adoptedNetworkProof: Tugra's own record ties a Coolify network to a pr
   it("a takeover item of THIS project that is that Coolify resource: proof, members only this project's apps and databases", async () => {
     const p = await adoptedNetworkProof(prisma(base()), api, NET);
     expect(p?.record).toBe(`takeover tk1 item service:x:${NET}`);
-    expect(p?.members).toEqual(
-      expect.arrayContaining([`tugra_${ids.api}`, `tugra_${ids.gotenberg}`, `tugra_${ids.gotenberg}-*`, `tugra_${ids.gotenberg}__*`, `tugra_db_${ids.db}`]),
-    );
-    expect(p?.members.join(" ")).not.toContain(ids.otherProjectApp);
-    expect(p?.members.join(" ")).not.toContain(ids.otherTeamApp);
-    expect(p?.members.join(" ")).not.toContain(ids.otherDb);
+    expect(p?.apps).toEqual([ids.api]);
+    expect(p?.composeApps).toEqual([ids.gotenberg]);
+    expect(p?.dbs).toEqual([ids.db]);
+    const all = JSON.stringify(p);
+    expect(all).not.toContain(ids.otherProjectApp);
+    expect(all).not.toContain(ids.otherTeamApp);
+    expect(all).not.toContain(ids.otherDb);
   });
 
   it("the resource became an app of ANOTHER project, or of another team, or lives on another server: no proof", async () => {
@@ -84,12 +85,10 @@ describe("adoptedNetworkProof: Tugra's own record ties a Coolify network to a pr
     expect(await adoptedNetworkProof(prisma(w), api, NET)).toBeNull();
   });
 
-  it("an import task that created an app of this project from that Coolify resource is a record too", async () => {
+  it("an import task is NOT a record (its id comes from a source read over an API, possibly another host)", async () => {
     const w = base();
     w.takeovers = [];
     w.tasks = [{ opId: "op1", serverId: S, itemRef: `service:x:${NET}`, resourceType: "application", resourceId: ids.gotenberg }];
-    expect((await adoptedNetworkProof(prisma(w), api, NET))?.record).toBe(`import op1 item service:x:${NET}`);
-    w.tasks[0].resourceId = ids.otherProjectApp;
     expect(await adoptedNetworkProof(prisma(w), api, NET)).toBeNull();
   });
 

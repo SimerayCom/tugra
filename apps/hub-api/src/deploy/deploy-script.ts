@@ -5,7 +5,7 @@
  */
 
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce } from "./build-cap";
-import { networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
+import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
 import type { ComposeCarry } from "./compose-carry";
 import type { ComposePolicyStance } from "./compose-policy-rules";
 import { pullOrLocalSteps } from "./image-fallback";
@@ -1995,7 +1995,8 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
   // ONE trailing cleanup covers a failed run and any failed connect.
   if (plan.connect.length === 0) return run;
   const connects = plan.connect.map(
-    (n) => `docker network connect ${connectAliasArgs ? connectAliasArgs + " " : ""}${n === DB_NET ? n : shq(n)} ${name}`,
+    (n) =>
+      `${app.networkGrants?.[n]?.adopted ? `${adoptedRecheck(n)} && ` : ""}docker network connect ${connectAliasArgs ? connectAliasArgs + " " : ""}${n === DB_NET ? n : shq(n)} ${name}`,
   );
   return `${run} && ${connects.join(" && ")} || { docker rm -f ${name} 2>/dev/null; false; }`;
 }
