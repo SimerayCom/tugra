@@ -73,8 +73,14 @@ export async function authorizeNetworksIn(
         select: { id: true },
       });
       if (squatter) throw new BadRequestException(NETWORK_NOT_AVAILABLE);
-      // ...and so does another PROJECT of the same team: a name two projects' apps use is nobody's to claim first (an empty pre-grant network
-      // would otherwise go to whichever project deploys first, while the other project's apps still name it).
+      // INSERT .. ON CONFLICT DO NOTHING, then read the winner: a lost race must not abort the transaction (a failed INSERT would).
+      await client.hubNetwork.createMany({ data: [{ serverId: app.serverId, name, teamId: app.teamId, projectId, legacy: !!opts.legacy, createdBy: opts.userId }], skipDuplicates: true });
+      grant = await client.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } });
+    }
+    // A name another PROJECT of the same team also uses is nobody's: not claimable first, and not kept through a LEGACY grant an earlier deploy
+    // claimed before this check existed (an empty pre-grant network would otherwise stay with whichever project deployed first). A grant made
+    // since grants exist is not affected: its network carries its own label.
+    if (!grant || grant.legacy) {
       const sameTeam = await client.application.findMany({
         where: {
           serverId: app.serverId,
@@ -87,9 +93,6 @@ export async function authorizeNetworksIn(
       for (const o of sameTeam) {
         if ((await loadProjectCtx(client, o.environmentId)).projectId !== projectId) throw new BadRequestException(NETWORK_NOT_AVAILABLE);
       }
-      // INSERT .. ON CONFLICT DO NOTHING, then read the winner: a lost race must not abort the transaction (a failed INSERT would).
-      await client.hubNetwork.createMany({ data: [{ serverId: app.serverId, name, teamId: app.teamId, projectId, legacy: !!opts.legacy, createdBy: opts.userId }], skipDuplicates: true });
-      grant = await client.hubNetwork.findUnique({ where: { serverId_name: { serverId: app.serverId, name } } });
     }
     if (!grant || grant.teamId !== app.teamId || (grant.projectId !== null && grant.projectId !== projectId)) {
       throw new BadRequestException(NETWORK_NOT_AVAILABLE);

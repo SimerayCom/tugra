@@ -86,6 +86,14 @@ describe("network grants: a network name on a server belongs to one team (and pr
     expect((await authorizeNetworks(same.prisma, app, ["svc-db"], { userId: null, legacy: true }))["svc-db"]).toEqual({ id: "new1", legacy: true });
   });
 
+  it("a LEGACY grant an earlier deploy claimed is not kept when another project of the team also uses the name; a grant made since grants exist is", async () => {
+    const legacyGrant = { id: "gL", teamId: "t1", projectId: "p1", legacy: true };
+    await expect(authorizeNetworks(db({ grant: legacyGrant, sameTeamEnvs: ["envP2"] }).prisma, app, ["svc-db"])).rejects.toThrow(NETWORK_NOT_AVAILABLE);
+    expect((await authorizeNetworks(db({ grant: legacyGrant, sameTeamEnvs: ["env1"] }).prisma, app, ["svc-db"]))["svc-db"]).toEqual({ id: "gL", legacy: true });
+    const labelledGrant = { id: "gN", teamId: "t1", projectId: "p1", legacy: false };
+    expect((await authorizeNetworks(db({ grant: labelledGrant, sameTeamEnvs: ["envP2"] }).prisma, app, ["svc-db"]))["svc-db"]).toEqual({ id: "gN", legacy: false });
+  });
+
   it("an app outside any project claims at team level", async () => {
     const { prisma } = db({ project: null });
     await authorizeNetworks(prisma, { ...app, environmentId: null }, ["svc-db"]);
