@@ -68,7 +68,6 @@ export class PgLab {
   start(container: string, databaseOrOpts: string | StartOptions = "app"): Cluster {
     const o: StartOptions = typeof databaseOrOpts === "string" ? { database: databaseOrOpts } : databaseOrOpts;
     const database = o.database ?? "app";
-    const port = this.nextPort++;
     const dir = join(this.root, container);
     const socket = join(dir, "sock");
     mkdirSync(socket, { recursive: true });
@@ -77,7 +76,18 @@ export class PgLab {
       if (r.status !== 0) throw new Error(`${cmd} failed: ${r.stderr}`);
     };
     run("initdb", ["-D", join(dir, "data"), "-U", "tugra", "--auth=trust"]);
-    run("pg_ctl", ["-D", join(dir, "data"), "-w", "-o", `-p ${port} -k ${socket} -c listen_addresses=${o.tcp ? "127.0.0.1" : ""} ${(o.args ?? []).join(" ")}`, "-l", join(dir, "log"), "start"]);
+    // The port comes from a fixed range per process, inside the system's ephemeral range: another process's outgoing connection (or a
+    // parallel lab) can already hold it. Only THAT failure moves on to the next port; any other start failure is thrown with the log's tail.
+    let port = 0;
+    for (let attempt = 1; ; attempt++) {
+      port = this.nextPort++;
+      const log = join(dir, "log"); // one log (Postgres appends): logOf() reads it
+      const r = spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-w", "-o", `-p ${port} -k ${socket} -c listen_addresses=${o.tcp ? "127.0.0.1" : ""} ${(o.args ?? []).join(" ")}`, "-l", log, "start"], { encoding: "utf8", env: this.env });
+      if (r.status === 0) break;
+      const tail = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(-15).join("\n") : "";
+      if (attempt < 5 && /already in use|could not bind|could not create any TCP\/IP sockets|could not create .*socket/i.test(tail)) continue;
+      throw new Error(`pg_ctl failed (port ${port}, attempt ${attempt}): ${r.stderr}\n--- postgres log ---\n${tail}`);
+    }
     const c: Cluster = { dir, socket, port, stop: () => void spawnSync(join(this.bin, "pg_ctl"), ["-D", join(dir, "data"), "-m", "immediate", "stop"], { env: this.env }) };
     this.clusters.push(c);
     this.containers.set(container, { socket, port });

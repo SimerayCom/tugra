@@ -38,20 +38,27 @@ describe("withIdleSlowdown", () => {
 
 describe("PollingQueryClient", () => {
   it("wraps refetchInterval exactly once and tracks idle state", () => {
-    // Read the clock BEFORE the client stamps its own start, so a slow runner can't make "IDLE - 1 ms" already idle.
-    const now = Date.now();
-    const qc = new PollingQueryClient();
-    const o = qc.defaultQueryOptions({ queryKey: ["a"], queryFn: async () => 1, refetchInterval: 10_000 });
-    expect(typeof o.refetchInterval).toBe("function");
-    expect(qc.defaultQueryOptions(o)).toBe(o);
-    qc.checkIdle(now + IDLE_AFTER_MS - 1);
-    expect(qc.isIdle()).toBe(false);
-    qc.checkIdle(now + IDLE_AFTER_MS + 10);
-    expect(qc.isIdle()).toBe(true);
-    expect((o.refetchInterval as () => number)()).toBe(40_000);
-    qc.markActive();
-    expect(qc.isIdle()).toBe(false);
-    expect((o.refetchInterval as () => number)()).toBe(10_000);
+    // The clock stands still for this test: the client stamps its start at exactly `now` (a slow runner could otherwise put more than
+    // 10 ms between reading the clock here and the client's own stamp, and "IDLE + 10 ms" would not be idle yet).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+    try {
+      const now = Date.now();
+      const qc = new PollingQueryClient();
+      const o = qc.defaultQueryOptions({ queryKey: ["a"], queryFn: async () => 1, refetchInterval: 10_000 });
+      expect(typeof o.refetchInterval).toBe("function");
+      expect(qc.defaultQueryOptions(o)).toBe(o);
+      qc.checkIdle(now + IDLE_AFTER_MS - 1);
+      expect(qc.isIdle()).toBe(false);
+      qc.checkIdle(now + IDLE_AFTER_MS + 10);
+      expect(qc.isIdle()).toBe(true);
+      expect((o.refetchInterval as () => number)()).toBe(40_000);
+      qc.markActive();
+      expect(qc.isIdle()).toBe(false);
+      expect((o.refetchInterval as () => number)()).toBe(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refetches a polling query immediately when activity returns, and not a static one", async () => {

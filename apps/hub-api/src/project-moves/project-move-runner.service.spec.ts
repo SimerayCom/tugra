@@ -16,6 +16,8 @@ const ALIKE_DBS = [{ database: "app", state: "ok" as const, tablesFull: 1, table
 type Row = Record<string, unknown>;
 
 interface World {
+  /** The fake server's transfer byte counter (see the TUGRA_XFER_BYTES answer). */
+  xferNow?: number;
   move: Row;
   apps: Map<string, Row>;
   dbs: Map<string, Row>;
@@ -236,7 +238,13 @@ function make(o: Opts = {}) {
       }
       if (cmd.includes("TUGRA_MAIN_SIZE")) return { exitCode: 0, output: "TUGRA_MAIN_SIZE 1000" };
       if (cmd.includes("TUGRA_XFER_BYTES") && o.slowTransfer) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${cmd.includes("d1") ? 4_200_000 : 0}\n` };
-      if (cmd.includes("TUGRA_XFER_BYTES")) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${o.extras?.slow?.bytes.shift() ?? 0}` };
+      // ONE counter on the server, read by two watchers: the step's progress probe (xfer-progress.ts, `__sum`) moves it to its next
+      // value; the runner's display probe (db-transfer-progress.ts) only reads it. A read never takes a value away from the other watcher.
+      if (cmd.includes("TUGRA_XFER_BYTES") && cmd.includes("__sum")) {
+        w.xferNow = o.extras?.slow?.bytes.shift() ?? w.xferNow ?? 0;
+        return { exitCode: 0, output: `TUGRA_XFER_BYTES ${w.xferNow}` };
+      }
+      if (cmd.includes("TUGRA_XFER_BYTES")) return { exitCode: 0, output: `TUGRA_XFER_BYTES ${w.xferNow ?? 0}` };
       if (cmd.includes("TUGRA_RD ")) {
         const names = o.extras?.roles?.(serverId) ?? [];
         const digest = (role: string, what: string): string => (serverId === "s2" && o.extras?.roleDiffers?.[role] === what ? "b" : "a").repeat(32);
@@ -2044,6 +2052,9 @@ describe("ProjectMoveRunnerService: a dump and a restore show how many bytes hav
 
   it("while the dump runs the item says bytes so far (no total, so no percentage); while the restore runs it adds the stored size", async () => {
     const { svc, w, prisma } = make({ dbBackups: { engine: "POSTGRES" }, extras: { slow: { ms: 60, bytes: [100, 250, 250, 400, 700, 900] } } });
+    // the runner's own display watcher polls far more often than the step's progress watcher: both read the same counter on the server,
+    // so neither may take a reading away from the other (a busy CI runner made this order happen by chance)
+    svc.xferPollMs = 1;
     await svc.run("pm1");
     expect(w.move.phase).toBe("COMPLETED");
     const s = seen(prisma as never);
