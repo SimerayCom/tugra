@@ -494,7 +494,7 @@ export class FakeWorld {
         const names = [...script.matchAll(/TUGRA_VX_VOL (\S+) removed/g)].map((m) => m[1]);
         return { exitCode: 0, output: names.map((n) => `TUGRA_VX_VOL ${n} removed`).join("\n") + "\nTUGRA_VX_CLEANUP_DONE\n" };
       }
-      case "temp-probe": return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\n" };
+      case "temp-probe": return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" };
       default: return { exitCode: 0, output: "" };
     }
   }

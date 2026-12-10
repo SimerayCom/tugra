@@ -28,7 +28,7 @@ function world(o: { saveFails?: boolean; loadFails?: boolean; domain?: string | 
     },
     sendAgent: async (server: string, script: string) => {
       sent.push({ server, script });
-      return o.answer === undefined ? "TUGRA_TEMP_PROBE 200 0\n" : o.answer;
+      return o.answer === undefined ? "TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" : o.answer;
     },
     now: () => T0,
     probeLost: new Set<string>(),
@@ -61,10 +61,10 @@ describe("probeTempAddress (row 72): the app is asked once, through the new serv
   });
 
   it("a server error, a refused connection and a dead agent are each recorded as failed and warn, with the status when there is one", async () => {
-    const e = world({ answer: "TUGRA_TEMP_PROBE 503 0\n" });
+    const e = world({ answer: "TUGRA_TEMP_PROBE 503 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" });
     expect(await probeTempAddress(e.deps, "m1")).toEqual([{ code: "temp_probe_failed", details: { hostname: "shop.example.com", status: 503 } }]);
     expect(e.getReport().domains[0].probe).toMatchObject({ ok: false, status: 503 });
-    const refused = world({ answer: "TUGRA_TEMP_PROBE 000 7\n" });
+    const refused = world({ answer: "TUGRA_TEMP_PROBE 000 7\nTUGRA_TEMP_PROBE_CONTROL differs\n" });
     expect(await probeTempAddress(refused.deps, "m1")).toEqual([{ code: "temp_probe_failed", details: { hostname: "shop.example.com", status: null } }]);
     expect(refused.getReport().domains[0].probe).toMatchObject({ ok: false, status: null });
     const dead = world({ answer: null });

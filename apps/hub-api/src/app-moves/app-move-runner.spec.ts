@@ -755,7 +755,7 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
         phaseAtProbe = String(w.move.phase);
         runsOnAtProbe = server;
         expect(script).toContain("--resolve 'blog.example.com:443:5.6.7.8'");
-        return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\n" };
+        return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" };
       },
     ];
     await go(w);
@@ -774,7 +774,7 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     const w = new FakeWorld({ repointDns: false });
     w.app.domain = "blog.example.com";
     w.app.domainKind = "custom";
-    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 502 0\n" })];
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 502 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.move.warnings).toEqual(expect.arrayContaining([{ code: "temp_probe_failed", details: { hostname: "blog.example.com", status: 502 } }]));
@@ -787,7 +787,7 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
-    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     await go(w);
     expect(w.move.phase).toBe("COMPLETED"); // the app is on the new server; the decision about its name is the owner's
     expect(w.provider.applied).toHaveLength(0); // no DNS record was written
@@ -803,7 +803,7 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     const w = new FakeWorld({ repointDns: true });
     w.app.domain = "blog.example.com";
     w.app.domainKind = "custom";
-    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     await go(w);
     expect(w.move.phase).toBe("COMPLETED");
     expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0); // nothing was removed from the old server
@@ -818,7 +818,7 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     const w = new FakeWorld({ repointDns: false });
     w.app.domain = "blog.example.com";
     w.app.domainKind = "custom";
-    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 000 28\n" })];
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 000 28\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     await go(w);
     expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
     expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
@@ -841,7 +841,7 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
     w.provider.credentials = ["c1"];
     w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
-    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     // the database refuses exactly the write that would keep the probe's result
     const update = (w.prisma as { appMove: { update: (a: { data: Record<string, unknown> }) => Promise<unknown> } }).appMove.update.bind((w.prisma as { appMove: object }).appMove);
     (w.prisma as { appMove: { update: unknown } }).appMove.update = async (a: { data: { domainsReport?: { domains?: Array<{ probe?: unknown }> } } }) => {
@@ -853,6 +853,23 @@ describe("AppMoveRunnerService — the temporary address is probed before any DN
     expect(w.provider.records[0].content).toBe("1.2.3.4");
     expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
     expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
+  });
+
+  it("the proxy answering in the app's place (its answer identical to the one for a name nobody serves) holds DNS and keeps the source container (acceptance E2)", async () => {
+    const w = new FakeWorld({ repointDns: true });
+    w.app.domain = "blog.example.com";
+    w.app.domainKind = "custom";
+    w.domains.push({ id: "d1", applicationId: APP_ID, hostname: "blog.example.com", mode: "auto", dnsCredentialId: "c1", recordIds: null });
+    w.provider.credentials = ["c1"];
+    w.provider.add({ type: "A", name: "blog.example.com", content: "1.2.3.4" });
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 404 0\nTUGRA_TEMP_PROBE_CONTROL same\n" })];
+    await go(w);
+    expect(w.provider.applied).toHaveLength(0);
+    expect(w.provider.records[0].content).toBe("1.2.3.4");
+    expect(w.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
+    expect((w.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
+    const dom = (w.move.domainsReport as { domains: Array<{ hostname: string; probe?: { ok: boolean; status: number | null } }> }).domains.find((x) => x.hostname === "blog.example.com")!;
+    expect(dom.probe).toMatchObject({ ok: false, status: 404 });
   });
 
   it("a probe that answered lets the DNS repoint go ahead as before (the hold is for a failed probe only)", async () => {
@@ -904,7 +921,7 @@ describe("AppMoveRunnerService — a writer a project move stopped: its domain w
     w.handlers["temp-probe"] = [
       () => {
         dnsAtProbe = w.provider.applied.length;
-        return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\n" };
+        return { exitCode: 0, output: "TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" };
       },
     ];
     await runner.finishDeferredDomains(MOVE_ID);
@@ -926,7 +943,7 @@ describe("AppMoveRunnerService — a writer a project move stopped: its domain w
     const bad = setup();
     const r2 = bad.build();
     await r2.run(MOVE_ID);
-    bad.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\n" })];
+    bad.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 503 0\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     await r2.finishDeferredDomains(MOVE_ID);
     expect(bad.commands.filter((c) => c.kind === "remove" && c.server === "s1")).toHaveLength(0);
     expect((bad.move.plan as { sourceContainerKept?: boolean }).sourceContainerKept).toBe(true);
@@ -952,7 +969,7 @@ describe("AppMoveRunnerService — a writer a project move stopped: its domain w
     const w = setup();
     const runner = w.build();
     await runner.run(MOVE_ID);
-    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 000 28\n" })];
+    w.handlers["temp-probe"] = [() => ({ exitCode: 0, output: "TUGRA_TEMP_PROBE 000 28\nTUGRA_TEMP_PROBE_CONTROL differs\n" })];
     await runner.finishDeferredDomains(MOVE_ID);
     expect(w.provider.applied).toHaveLength(0);
     expect(w.provider.records[0].content).toBe("1.2.3.4");
