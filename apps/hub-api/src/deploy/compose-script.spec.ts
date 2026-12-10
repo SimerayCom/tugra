@@ -580,8 +580,9 @@ describe("compose shared networks (hub-owned extra attachments)", () => {
   });
 
   it("an adopted (Coolify-made) network is checked again right before `up`", () => {
-    const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c", apps: [], composeApps: ["cmx5w3hso2x7jry01y1lfucs8"], dbs: [] };
-    const up = buildComposeUpScript({ ...base, composeNetworks: nets.map((n) => ({ ...n, grant: { id: "g1", legacy: true, adopted } })) });
+    const members = { apps: [], composeApps: ["cmx5w3hso2x7jry01y1lfucs8"], dbs: [] };
+    const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c" };
+    const up = buildComposeUpScript({ ...base, composeNetworks: nets.map((n) => ({ ...n, grant: { id: "g1", legacy: true, members, adopted } })) });
     const fn = adoptedCheckName("svc-search");
     expect(up).toContain(`${fn}() {`);
     const upAt = up.indexOf("up -d");

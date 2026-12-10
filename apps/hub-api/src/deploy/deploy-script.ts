@@ -1829,7 +1829,7 @@ export function aliasAttachLines(app: AppSpec, name: string, onFail: string): st
   // own hostname resolves to; an app bound to it (Next.js standalone with HOSTNAME=<container id>) would stop answering.
   return appNetworkPlan(app).connect.map((n) => {
     const net = n === DB_NET ? n : shq(n);
-    const re = app.networkGrants?.[n]?.adopted ? `${adoptedRecheck(n)} && ` : "";
+    const re = app.networkGrants?.[n]?.members ? `${adoptedRecheck(n)} && ` : "";
     return `  if ! { ${re}docker network disconnect ${net} ${name} && docker network connect ${args} ${net} ${name}; }; then ${onFail}; fi`;
   });
 }
@@ -1997,7 +1997,7 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
   if (plan.connect.length === 0) return run;
   const connects = plan.connect.map(
     (n) =>
-      `${app.networkGrants?.[n]?.adopted ? `${adoptedRecheck(n)} && ` : ""}docker network connect ${connectAliasArgs ? connectAliasArgs + " " : ""}${n === DB_NET ? n : shq(n)} ${name}`,
+      `${app.networkGrants?.[n]?.members ? `${adoptedRecheck(n)} && ` : ""}docker network connect ${connectAliasArgs ? connectAliasArgs + " " : ""}${n === DB_NET ? n : shq(n)} ${name}`,
   );
   return `${run} && ${connects.join(" && ")} || { docker rm -f ${name} 2>/dev/null; false; }`;
 }

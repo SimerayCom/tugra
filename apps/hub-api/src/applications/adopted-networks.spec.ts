@@ -1,4 +1,4 @@
-import { adoptedNetworkProof } from "./adopted-networks";
+import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
 import type { PrismaService } from "../prisma/prisma.service";
 
 // The hub half of the adopted-network rule: a network Coolify made is tied to an app ONLY by Tugra's own takeover/import record of a
@@ -59,10 +59,11 @@ describe("adoptedNetworkProof: Tugra's own record ties a Coolify network to a pr
   it("a takeover item of THIS project that is that Coolify resource: proof, members only this project's apps and databases", async () => {
     const p = await adoptedNetworkProof(prisma(base()), api, NET);
     expect(p?.record).toBe(`takeover tk1 item service:x:${NET}`);
-    expect(p?.apps).toEqual([ids.api]);
-    expect(p?.composeApps).toEqual([ids.gotenberg]);
-    expect(p?.dbs).toEqual([ids.db]);
-    const all = JSON.stringify(p);
+    const m = await projectMembers(prisma(base()), api);
+    expect(m?.apps).toEqual([ids.api]);
+    expect(m?.composeApps).toEqual([ids.gotenberg]);
+    expect(m?.dbs).toEqual([ids.db]);
+    const all = JSON.stringify(m);
     expect(all).not.toContain(ids.otherProjectApp);
     expect(all).not.toContain(ids.otherTeamApp);
     expect(all).not.toContain(ids.otherDb);

@@ -150,7 +150,7 @@ import { composeContentHash, isTrustedTemplateCompose } from "../deploy/compose-
 import { parseAppCarry, parseCarryServices, sameCarry, type ComposeCarry } from "../deploy/compose-carry";
 import { foreignOwnedImage } from "../deploy/owned-image";
 import { appNetworkNames, authorizeNetworks, authorizeNetworksIn } from "./network-grants";
-import { adoptedNetworkProof } from "./adopted-networks";
+import { adoptedNetworkProof, projectMembers } from "./adopted-networks";
 import { assertServingExceptionsActive, loadPolicyStance, usedPolicyExceptionIds } from "./policy-stance";
 import { classifyViolation, decideViolations, formatBlocking, STRICT_STANCE } from "../deploy/compose-policy-rules";
 import type { NetworkGrantRef } from "../deploy/network-grant-script";
@@ -6791,10 +6791,14 @@ export class ApplicationsService {
     }
     // A legacy network another tool made (Coolify) carries no label: it is tied to this project only by Tugra's own takeover or import
     // record, and the deploy script then checks its members on the server (adopted-networks.ts). An excused grant gets no proof.
-    for (const [n, g] of Object.entries(grants)) {
-      if (!g.legacy || g.id === "excused") continue;
+    // Every legacy grant (not an admin-excused one) carries who may be on the network: only this project's containers. A network another
+    // tool made also needs Tugra's own takeover record for this project.
+    const legacy = Object.entries(grants).filter(([, g]) => g.legacy && g.id !== "excused");
+    const members = legacy.length ? await projectMembers(this.prisma, app) : null;
+    for (const [n, g] of legacy) {
+      if (!members) continue;
       const adopted = await adoptedNetworkProof(this.prisma, app, n);
-      if (adopted) grants[n] = { ...g, adopted };
+      grants[n] = { ...g, members, ...(adopted ? { adopted } : {}) };
     }
     spec.networkGrants = grants;
     if (spec.composeNetworks) spec.composeNetworks = spec.composeNetworks.map((r) => ({ ...r, grant: grants[r.network] }));

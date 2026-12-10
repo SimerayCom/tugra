@@ -13,15 +13,19 @@ import { loadProjectCtx } from "../common/resource-project";
  * Anything else - another team's or another project's resource, a name nothing in Tugra recorded - is refused. Isolation between teams
  * and projects is kept; a container being on a network is never enough by itself.
  */
+/** Who may be on a legacy network of this project: its apps and databases on the server, told apart the way the deploy script checks them. */
+export interface ProjectMembers {
+  /** Docker-run apps: a member `tugra_<id>` / `tugra_<id>__*` WITHOUT any compose label. */
+  apps: string[];
+  /** Compose apps: a member named `tugra_<id>-...` whose compose project label is `tugra_<id>` and working dir `/etc/tugra/compose/<id>`. */
+  composeApps: string[];
+  /** Databases: a member `tugra_db_<id>` without any compose label. */
+  dbs: string[];
+}
+
 export interface AdoptedNetworkProof {
   /** Which record tied the network to this project, for the deploy log (ids only). */
   record: string;
-  /** This project's docker-run apps on the server: a member `tugra_<id>` / `tugra_<id>__*` WITHOUT any compose label. */
-  apps: string[];
-  /** This project's compose apps: a member whose compose project label is `tugra_<id>` and working dir `/etc/tugra/compose/<id>`. */
-  composeApps: string[];
-  /** This project's databases: a member `tugra_db_<id>` without any compose label. */
-  dbs: string[];
 }
 
 /** A Coolify resource id (the shape Coolify gives its network names). */
@@ -71,19 +75,25 @@ export async function adoptedNetworkProof(prisma: PrismaService, app: ProofApp, 
   }
   if (!record) return null;
 
-  // who may be on the network: this project's apps and databases on this server, told apart the way the script checks them
+  return { record };
+}
+
+/** This project's apps and databases on the app's server (nothing of another project or team). Null when the app has no project. */
+export async function projectMembers(prisma: PrismaService, app: ProofApp): Promise<ProjectMembers | null> {
+  const project = (await loadProjectCtx(prisma, app.environmentId)).projectId;
+  if (!project) return null;
   const [apps, dbs] = await Promise.all([
     prisma.application.findMany({ where: { serverId: app.serverId, teamId: app.teamId }, select: { id: true, environmentId: true, source: true } }),
     prisma.database.findMany({ where: { serverId: app.serverId, teamId: app.teamId }, select: { id: true, environmentId: true } }),
   ]);
-  const proof: AdoptedNetworkProof = { record, apps: [], composeApps: [], dbs: [] };
+  const out: ProjectMembers = { apps: [], composeApps: [], dbs: [] };
   for (const a of apps) {
     if (!TUGRA_ID.test(a.id) || (await loadProjectCtx(prisma, a.environmentId)).projectId !== project) continue;
-    (a.source === "COMPOSE" ? proof.composeApps : proof.apps).push(a.id);
+    (a.source === "COMPOSE" ? out.composeApps : out.apps).push(a.id);
   }
   for (const d of dbs) {
     if (!d.environmentId || !TUGRA_ID.test(d.id) || (await loadProjectCtx(prisma, d.environmentId)).projectId !== project) continue;
-    proof.dbs.push(d.id);
+    out.dbs.push(d.id);
   }
-  return proof;
+  return out;
 }

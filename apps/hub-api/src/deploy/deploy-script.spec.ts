@@ -3024,8 +3024,9 @@ describe("container ops + networking", () => {
       expect(none).not.toContain("docker network create --label");
     });
     it("an adopted (Coolify-made) network: its member check is defined at the network step and run again right before the connect", () => {
-      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c", apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
-      const s = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, adopted } } }, "v1");
+      const members = { apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
+      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c" };
+      const s = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, members, adopted } } }, "v1");
       const fn = adoptedCheckName("t4kkwgcwwc840g0ocskgo00c");
       expect(s).toContain(`${fn}() {`);
       const connect = s.indexOf("docker network connect 't4kkwgcwwc840g0ocskgo00c'");
@@ -3033,12 +3034,13 @@ describe("container ops + networking", () => {
       expect(s.lastIndexOf(`${fn} ||`, connect)).toBeGreaterThan(s.indexOf(`${fn}() {`)); // the re-check sits in the connect chain
       // without the record nothing defines or runs the check, and the unlabeled network is refused
       const plain = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true } } }, "v1");
-      expect(plain).not.toContain(`${fn}() {`);
+      expect(plain).not.toContain(`${fn}() {`); // no member list: an admin-excused grant
       expect(plain).toContain("no Tugra takeover record ties it to this project");
     });
     it("the rolling copy's alias reconnect on an adopted network checks its members again", () => {
-      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c", apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
-      const lines = aliasAttachLines({ ...dom, networkAliases: ["api"], networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, adopted } } } as never, "tugra_x__new", "false").join("\n");
+      const members = { apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
+      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c" };
+      const lines = aliasAttachLines({ ...dom, networkAliases: ["api"], networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, members, adopted } } } as never, "tugra_x__new", "false").join("\n");
       expect(lines).toContain(`${adoptedCheckName("t4kkwgcwwc840g0ocskgo00c")} ||`);
     });
     it("a raw --network gives none of it", () => {

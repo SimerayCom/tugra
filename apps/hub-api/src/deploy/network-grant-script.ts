@@ -13,7 +13,10 @@ export interface NetworkGrantRef {
    * A legacy network another tool made (no labels at all), tied to this project by Tugra's own takeover or import record
    * (see applications/adopted-networks.ts): `members` are the container-name patterns of this project's apps and databases.
    */
-  adopted?: { record: string; apps: string[]; composeApps: string[]; dbs: string[] };
+  /** Who may be on a LEGACY network: this project's containers (see applications/adopted-networks.ts). Absent for an admin-excused grant. */
+  members?: { apps: string[]; composeApps: string[]; dbs: string[] };
+  /** A network another tool made (no labels): tied to this project by Tugra's own takeover record. */
+  adopted?: { record: string };
 }
 
 const ID = /^[a-z0-9]{20,32}$/;
@@ -37,7 +40,7 @@ export function adoptedCheckName(name: string): string {
  * (an image can bake labels in, but a docker-run container is always named `tugra_<its own id>`, and names are unique per host); a
  * docker-run member has an exact Tugra name of this project and no compose label at all (Compose always sets one). Returns 0 (only this project), 1 (another project's or team's container is on it) or 2 (unreadable).
  */
-export function adoptedMembersFunction(name: string, adopted: NonNullable<NetworkGrantRef["adopted"]>): string {
+export function adoptedMembersFunction(name: string, adopted: NonNullable<NetworkGrantRef["members"]>): string {
   for (const id of [...adopted.apps, ...adopted.composeApps, ...adopted.dbs]) if (!ID.test(id)) throw new Error(`invalid id: ${JSON.stringify(id)}`);
   const pats = [
     ...adopted.apps.flatMap((id) => [`'/tugra_${id}||'`, `'/tugra_${id}__'*'||'`]),
@@ -63,7 +66,7 @@ export function adoptedMembersFunction(name: string, adopted: NonNullable<Networ
  * never whose container it is.
  */
 function adoptedCase(name: string, n: string, label: string, grant: NetworkGrantRef, held: string | null): string {
-  if (!grant.adopted || !held) {
+  if (!grant.adopted || !grant.members || !held) {
     return `echo "TUGRA: the Docker network ${label} was made outside Tugra and no Tugra takeover record ties it to this project, so it was not attached"; exit 1`;
   }
   const record = grant.adopted.record.replace(/[^A-Za-z0-9 :._-]/g, "");
@@ -116,14 +119,21 @@ export function networkGrantSteps(name: string, grant: NetworkGrantRef, holder?:
   const label = name.replace(/["$`\\]/g, "");
   const fmt = `'{{index .Labels "${NET_GRANT_LABEL}"}}|{{index .Labels "tugra.managed"}}'`;
   const refuse = `echo "TUGRA: the Docker network ${label} on this server is not this project's granted network, so it was not attached"; exit 1`;
-  const held = grant.legacy && grant.adopted ? heldBy(n, holder) : null;
+  const held = grant.legacy && grant.adopted && grant.members ? heldBy(n, holder) : null;
   return [
-    ...(grant.legacy && grant.adopted ? [adoptedMembersFunction(name, grant.adopted)] : []),
+    ...(grant.legacy && grant.members ? [adoptedMembersFunction(name, grant.members)] : []),
     `docker network inspect -f ${fmt} ${n} >/dev/null 2>&1 || docker network create --label ${NET_MANAGED_LABEL} --label ${NET_GRANT_LABEL}=${grant.id} ${n} >/dev/null 2>&1 || true`,
     `TUGRA_NG=$(docker network inspect -f ${fmt} ${n} 2>/dev/null) || { echo "TUGRA: the Docker network ${label} does not exist and could not be created"; exit 1; }`,
     `case "$TUGRA_NG" in`,
     `  ${shq(`${grant.id}|`)}*) ;;`,
-    ...(grant.legacy ? [`  '|true') echo "TUGRA: the network ${label} predates grants (legacy): it keeps working until it is recreated" ;;`] : []),
+    ...(grant.legacy
+      ? [
+          grant.members
+            ? // a network Tugra made before grants: kept only while nothing of another project or team is on it
+              `  '|true') if ${adoptedCheckName(name)}; then echo "TUGRA: the network ${label} predates grants (legacy): it keeps working until it is recreated"; else echo "TUGRA: the Docker network ${label} also holds a container of another project or team (or could not be read), so it was not attached"; exit 1; fi ;;`
+            : `  '|true') echo "TUGRA: the network ${label} predates grants (legacy): it keeps working until it is recreated" ;;`,
+        ]
+      : []),
     ...(grant.legacy ? [`  '|') ${adoptedCase(name, n, label, grant, held)} ;;`] : []),
     `  *) ${refuse} ;;`,
     `esac`,

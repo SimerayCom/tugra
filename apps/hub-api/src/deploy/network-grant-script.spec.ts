@@ -89,8 +89,9 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
     const A = "cmx5w3h5m2x4iry0122pbzhrs"; // the deploying app (docker-run)
     const G = "cmx5w3hso2x7jry01y1lfucs8"; // its project's gotenberg (compose)
     const D = "cmx5w045v2tftry01inn45iz0"; // its project's database
-    const adopted = { record: "takeover cmx5w3zv item service:x:t4kk", apps: [A], composeApps: [G], dbs: [D] };
-    const legacyAdopted = { id: "g1", legacy: true, adopted };
+    const members = { apps: [A], composeApps: [G], dbs: [D] };
+    const adopted = { record: "takeover cmx5w3zv item service:x:t4kk" };
+    const legacyAdopted = { id: "g1", legacy: true, members, adopted };
     const holder = { container: "tugra_app1" }; // the fake answers the holder inspect for this name
     const own = `/tugra_${A}||`;
     const gotenberg = `/tugra_${G}-gotenberg-1|tugra_${G}|/etc/tugra/compose/${G}`;
@@ -124,6 +125,16 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
         expect(`${fake}:${r.status}`).toBe(`${fake}:1`);
       }
     });
+    it("a network Tugra made before grants (tugra.managed) is kept only while nothing of another project or team is on it", () => {
+      const ok = run({ id: "g1", legacy: true, members }, { ...env({ m1: own, m2: gotenberg }), FAKE_NET: "|true" }, holder);
+      expect(ok.status).toBe(0);
+      expect(ok.stdout).toContain("predates grants (legacy)");
+      const shared = run({ id: "g1", legacy: true, members }, { ...env({ m1: own, m2: "/tugra_cmxother0000000000000000||" }), FAKE_NET: "|true" }, holder);
+      expect(shared.status).toBe(1);
+      expect(shared.stdout).toContain("also holds a container of another project or team");
+      // an admin-excused grant (no member list) keeps the old acceptance
+      expect(run({ id: "excused", legacy: true }, { ...env({ m1: own, m2: "/tugra_cmxother0000000000000000||" }), FAKE_NET: "|true" }).status).toBe(0);
+    });
     it("is refused when the network carries labels of another tool", () => {
       const r = run(legacyAdopted, env({ m1: own }, { FAKE_NET_LABELS: '{"com.example.owner":"x"}' }), holder);
       expect(r.status).toBe(1);
@@ -142,12 +153,12 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
       }
     });
     it("is refused without Tugra's record, even when the app's container is on it and nobody else is", () => {
-      const r = run({ id: "g1", legacy: true }, env({ m1: own }), holder);
+      const r = run({ id: "g1", legacy: true, members }, env({ m1: own }), holder);
       expect(r.status).toBe(1);
       expect(r.stdout).toContain("no Tugra takeover record ties it to this project");
     });
     it("is refused for a grant that is not legacy, and for a network labeled for another grant", () => {
-      expect(run({ id: "g1", legacy: false, adopted }, env({ m1: own }), holder).status).toBe(1);
+      expect(run({ id: "g1", legacy: false, members, adopted }, env({ m1: own }), holder).status).toBe(1);
       expect(run(legacyAdopted, { ...env({ m1: own }), FAKE_NET: "g2|true" }, holder).status).toBe(1);
       expect(run(legacyAdopted, { ...env({ m1: own }), FAKE_NET: "|false" }, holder).status).toBe(1);
     });
@@ -170,8 +181,8 @@ describe("networkGrantSteps (real bash, fake docker)", () => {
     it("a holder, id or record a shell must never see is refused or cleaned before any script exists", () => {
       expect(() => networkGrantSteps("svc-db", legacyAdopted, { container: "x; reboot" })).toThrow();
       expect(() => networkGrantSteps("svc-db", legacyAdopted, { composeProject: "a b" })).toThrow();
-      expect(() => networkGrantSteps("svc-db", { id: "g1", legacy: true, adopted: { ...adopted, apps: ["*"] } }, holder)).toThrow();
-      expect(networkGrantSteps("svc-db", { id: "g1", legacy: true, adopted: { ...adopted, record: "x$(reboot)`id`" } }, holder).join("\n")).not.toMatch(/\$\(reboot\)|`id`/);
+      expect(() => networkGrantSteps("svc-db", { id: "g1", legacy: true, members: { ...members, apps: ["*"] }, adopted }, holder)).toThrow();
+      expect(networkGrantSteps("svc-db", { id: "g1", legacy: true, members, adopted: { record: "x$(reboot)`id`" } }, holder).join("\n")).not.toMatch(/\$\(reboot\)|`id`/);
     });
   });
 });
