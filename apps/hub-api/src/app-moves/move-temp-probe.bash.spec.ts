@@ -58,7 +58,7 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
   it("reaches the listener by the app's NAME resolved to the address: the Host header is the app's host name and the status comes back", async () => {
     const r = await probe();
     expect(r.code).toBe(0);
-    expect(r.parsed).toEqual({ status: 200, curlExit: 0, sameAsUnknownName: false });
+    expect(r.parsed).toEqual({ status: 200, curlExit: 0, control: "differs" });
     expect(hosts).toEqual([`shop.example.com:${port}`, `${CONTROL}:${port}`]); // the app's name, then the control name nobody serves
     expect(tempProbeOk(r.parsed)).toBe(true);
   });
@@ -73,7 +73,7 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
     for (const [status, ok] of [[204, true], [301, true], [401, true], [404, true], [500, false], [502, false], [503, false]] as const) {
       answer = { status };
       const r = await probe();
-      expect(r.parsed).toEqual({ status, curlExit: 0, sameAsUnknownName: false });
+      expect(r.parsed).toEqual({ status, curlExit: 0, control: "differs" });
       expect(tempProbeOk(r.parsed)).toBe(ok);
     }
   });
@@ -81,14 +81,14 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
   it("an app that answers 404 itself (an API without a root page) still counts as serving", async () => {
     answer = { status: 404, body: '{"error":"no such route"}' };
     const r = await probe();
-    expect(r.parsed).toEqual({ status: 404, curlExit: 0, sameAsUnknownName: false });
+    expect(r.parsed).toEqual({ status: 404, curlExit: 0, control: "differs" });
     expect(tempProbeOk(r.parsed)).toBe(true);
   });
 
   it("the proxy answering in the app's place (no router for the name, or one it dropped) is not the app: identical to the unknown name's answer, never ok", async () => {
     answer = { status: 404, body: "404 page not found\n" };
     const r = await probe();
-    expect(r.parsed).toEqual({ status: 404, curlExit: 0, sameAsUnknownName: true });
+    expect(r.parsed).toEqual({ status: 404, curlExit: 0, control: "same" });
     expect(tempProbeOk(r.parsed)).toBe(false);
     // a catch-all that answers every unknown name with a page of its own: the same page for the app's name is still not the app
     unknown = { status: 200, body: "<h1>parked</h1>" };
@@ -110,19 +110,30 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
     expect(tempProbeOk((await probe()).parsed)).toBe(true);
   });
 
-  it("a proxy that gives an unknown name no HTTP answer at all (the control fails) while the app's name answers: the app answered", async () => {
+  it("a control that gets no answer proves nothing: the probe fails closed even though the app's name answered", async () => {
     const script = buildTempProbeScript({ host: "shop.example.com", address: "127.0.0.1", https: false, port, controlHost: CONTROL });
     // the control's request is made to fail by pointing its --resolve at a closed port; the app's request is untouched
     const broken = script.replace(`'${CONTROL}:${port}:127.0.0.1' 'http://${CONTROL}:${port}/'`, `'${CONTROL}:1:127.0.0.1' 'http://${CONTROL}:1/'`);
     expect(broken).not.toBe(script);
     const r = await bash(broken, { PATH: process.env.PATH ?? "/usr/bin:/bin" });
-    expect(parseTempProbe(r.stdout)).toEqual({ status: 200, curlExit: 0, sameAsUnknownName: false });
+    const a = parseTempProbe(r.stdout);
+    expect(a).toEqual({ status: 200, curlExit: 0, control: "unknown" });
+    expect(tempProbeOk(a)).toBe(false);
   });
+
+  it("a large answer is read only up to 64 KiB (nothing more is written to the target's disk) and still counts as the app", async () => {
+    answer = { status: 200, body: "x".repeat(4 * 1024 * 1024) };
+    const r = await probe();
+    expect(r.parsed).toEqual({ status: 200, curlExit: 0, control: "differs" });
+    expect(tempProbeOk(r.parsed)).toBe(true);
+    const s = buildTempProbeScript({ host: "shop.example.com", address: "127.0.0.1", https: false, port });
+    expect(s).toContain("head -c 65537");
+  }, 30_000);
 
   it("nothing listening: no status, curl's own exit code (connection refused), never ok", async () => {
     const r = await probe({ port: 1 });
     expect(r.code).toBe(0); // the script always reports; it is the parse that decides
-    expect(r.parsed).toEqual({ status: null, curlExit: 7, sameAsUnknownName: false });
+    expect(r.parsed).toEqual({ status: null, curlExit: 7, control: "unknown" });
     expect(tempProbeOk(r.parsed)).toBe(false);
   });
 
@@ -130,7 +141,7 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
     answer = { status: 200, delayMs: 30_000 };
     const script = buildTempProbeScript({ host: "shop.example.com", address: "127.0.0.1", https: false, port, maxTimeSec: 2, controlHost: CONTROL });
     const r = await bash(script, { PATH: process.env.PATH ?? "/usr/bin:/bin" });
-    expect(parseTempProbe(r.stdout)).toEqual({ status: null, curlExit: 28, sameAsUnknownName: false });
+    expect(parseTempProbe(r.stdout)).toEqual({ status: null, curlExit: 28, control: "unknown" });
   }, 20_000);
 
   it("refuses a name, address or port a shell must never see", () => {
@@ -154,13 +165,15 @@ d("the temporary-address probe (real bash, real curl, real listener)", () => {
   });
 
   it("parseTempProbe reads one marker line of each kind and nothing else", () => {
-    expect(parseTempProbe("TUGRA_TEMP_PROBE 000 28\nTUGRA_TEMP_PROBE_CONTROL differs\n")).toEqual({ status: null, curlExit: 28, sameAsUnknownName: false });
-    expect(parseTempProbe("noise\nTUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL same\n")).toEqual({ status: 200, curlExit: 0, sameAsUnknownName: true });
+    expect(parseTempProbe("TUGRA_TEMP_PROBE 000 28\nTUGRA_TEMP_PROBE_CONTROL unknown\n")).toEqual({ status: null, curlExit: 28, control: "unknown" });
+    expect(parseTempProbe("noise\nTUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL same\n")).toEqual({ status: 200, curlExit: 0, control: "same" });
     expect(parseTempProbe("TUGRA_TEMP_PROBE 200 0\n")).toBeNull(); // no control: the probe cannot tell the app from the proxy
     expect(parseTempProbe("")).toBeNull();
     expect(parseTempProbe("TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE 500 0\nTUGRA_TEMP_PROBE_CONTROL differs\n")).toBeNull();
     expect(parseTempProbe("TUGRA_TEMP_PROBE 200 0\nTUGRA_TEMP_PROBE_CONTROL maybe\n")).toBeNull();
     expect(parseTempProbe("TUGRA_TEMP_PROBE abc 0\nTUGRA_TEMP_PROBE_CONTROL differs")).toBeNull();
     expect(tempProbeOk(null)).toBe(false);
+    expect(tempProbeOk({ status: 200, curlExit: 0, control: "unknown" })).toBe(false);
+    expect(tempProbeOk({ status: 200, curlExit: 0, control: "differs" })).toBe(true);
   });
 });

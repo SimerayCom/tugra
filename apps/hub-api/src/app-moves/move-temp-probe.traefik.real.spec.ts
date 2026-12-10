@@ -65,6 +65,8 @@ const bash = (script: string): Promise<string> =>
     if (r2.status !== 0) throw new Error(`run own404: ${r2.stderr}`);
     app(names.sick, "sick.example.test", "never seen", ["--health-cmd", "false", "--health-interval", "1s", "--health-retries", "1"]);
     await until("the router of the healthy app", async () => (await probe("ok.example.test"))?.status === 200);
+    // the API's router is ready when busybox's own 404 page comes back through Traefik (checked without the probe under test)
+    await until("the router of the API", async () => (await bash(`curl -s -H 'Host: api.example.test' http://127.0.0.1:${port}/`)).includes("The requested URL was not found"));
     await until("the unhealthy app's health to fail", async () => docker(null, ["inspect", "-f", "{{.State.Health.Status}}", names.sick]).stdout.trim() === "unhealthy");
   }, 300_000);
 
@@ -74,25 +76,25 @@ const bash = (script: string): Promise<string> =>
 
   it("an app Traefik routes to answers, and that is the app", async () => {
     const a = await probe("ok.example.test");
-    expect(a).toEqual({ status: 200, curlExit: 0, sameAsUnknownName: false });
+    expect(a).toEqual({ status: 200, curlExit: 0, control: "differs" });
     expect(tempProbeOk(a)).toBe(true);
   }, 60_000);
 
   it("a name Traefik has no router for gets Traefik's own 404: not the app, never ok", async () => {
     const a = await probe("missing.example.test");
-    expect(a).toEqual({ status: 404, curlExit: 0, sameAsUnknownName: true });
+    expect(a).toEqual({ status: 404, curlExit: 0, control: "same" });
     expect(tempProbeOk(a)).toBe(false);
   }, 60_000);
 
   it("an unhealthy app whose router Traefik dropped: Traefik's 404 again, never ok", async () => {
     const a = await probe("sick.example.test");
-    expect(a).toEqual({ status: 404, curlExit: 0, sameAsUnknownName: true });
+    expect(a).toEqual({ status: 404, curlExit: 0, control: "same" });
     expect(tempProbeOk(a)).toBe(false);
   }, 60_000);
 
   it("an app that answers / with a 404 of its own (an API without a root page) is the app", async () => {
     const a = await probe("api.example.test");
-    expect(a).toEqual({ status: 404, curlExit: 0, sameAsUnknownName: false });
+    expect(a).toEqual({ status: 404, curlExit: 0, control: "differs" });
     expect(tempProbeOk(a)).toBe(true);
   }, 60_000);
 });
