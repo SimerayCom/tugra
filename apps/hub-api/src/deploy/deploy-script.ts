@@ -1672,7 +1672,7 @@ function dbNetPreludeFor(app: AppSpec): string[] {
     n === DB_NET || n === APPS_NETWORK
       ? [`docker network create ${n} 2>/dev/null || true`]
       : app.networkGrants?.[n]
-        ? networkGrantSteps(n, app.networkGrants[n], { container: containerName(app) })
+        ? networkGrantSteps(n, app.networkGrants[n])
         : [`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`];
   return [
     ...(app.dbNetwork ? make(DB_NET) : []), // first line byte-identical to the db-only form
@@ -2033,9 +2033,17 @@ function preDeploySteps(app: AppSpec, version: string): string[] {
   if (!cmd) return [];
   const args = preDeployContainerArgs(app);
   const ref = runTag(app, version);
+  // the hook joins the app's first user network: a legacy one is checked again right before it does, and the hook runs under a name the
+  // member check knows as this app's (`tugra_<id>__hook`)
+  const hookNet = !app.dbNetwork && app.networks?.length && !hasNetworkOpt(app.dockerOptions) ? app.networks[0] : null;
+  const recheck = hookNet && app.networkGrants?.[hookNet]?.members ? `${adoptedRecheck(hookNet)} || exit 1` : null;
+  const name = `${containerName(app)}__hook`;
   return [
     `echo "TUGRA_PREDEPLOY: running"`,
-    `if ${envRunFlags(app).prefix}docker run --rm ${args ? args + " " : ""}--entrypoint sh ${shq(ref)} -c ${shq(cmd)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+    // a hook container left by an agent that died mid-hook (the run is --rm)
+    `docker container rm -f ${name} >/dev/null 2>&1 || true`,
+    ...(recheck ? [recheck] : []),
+    `if ${envRunFlags(app).prefix}docker run --rm ${args ? args + " " : ""}--name ${name} --entrypoint sh ${shq(ref)} -c ${shq(cmd)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
   ];
 }
 

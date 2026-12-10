@@ -476,7 +476,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   for (const n of extraNetworks) {
     const grant = (app.composeNetworks ?? []).find((r) => r.network === n)?.grant;
     // verified by the grant's label before anything joins it; without a grant the deploy stops (never attach by name alone)
-    if (grant) lines.push(...networkGrantSteps(n, grant, { composeProject: composeProject(app) }));
+    if (grant) lines.push(...networkGrantSteps(n, grant));
     else lines.push(`echo ${shq(`TUGRA: the network ${n} has no network grant for this project, so it was not attached`)}; exit 1`);
   }
   if (writeOverride) {

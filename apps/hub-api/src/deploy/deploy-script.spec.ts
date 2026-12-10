@@ -758,7 +758,7 @@ describe("pre/post-deploy hooks (feature C)", () => {
     expect(frag).not.toContain("exit 3");
   });
 
-  it("pre-deploy container carries the env-file, DB network and volumes but not --name/--restart/labels", () => {
+  it("pre-deploy container carries the env-file, DB network and volumes but not the live --name/--restart/labels", () => {
     const app = {
       ...git,
       env: { A: "1" },
@@ -772,7 +772,9 @@ describe("pre/post-deploy hooks (feature C)", () => {
     expect(line).toContain("--network tugra-net");
     expect(line).toContain(":/data");
     expect(line).toContain("'/srv/x:/m:ro'");
-    expect(line).not.toContain("--name");
+    // never the live container's name: only its own one-off name, which the adopted-network member check knows (tugra_<id>__hook)
+    expect(line).not.toMatch(/--name tugra_abc(?!__hook)/);
+    expect(line).toContain("--name tugra_abc__hook");
     expect(line).not.toContain("--restart");
     expect(line).not.toContain("--label");
   });
@@ -3036,6 +3038,16 @@ describe("container ops + networking", () => {
       const plain = buildRunScript({ ...dom, networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true } } }, "v1");
       expect(plain).not.toContain(`${fn}() {`); // no member list: an admin-excused grant
       expect(plain).toContain("no Tugra takeover record ties it to this project");
+    });
+    it("B3: the docker-run pre-deploy hook joins an adopted network only after the member check runs again, under a name the check knows", () => {
+      const members = { apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };
+      const adopted = { record: "takeover tk1 item service:x:t4kkwgcwwc840g0ocskgo00c" };
+      const s = buildRunScript({ ...dom, source: "GIT", gitUrl: "https://github.com/acme/app.git", gitBranch: "main", preDeployCommand: "migrate", networks: ["t4kkwgcwwc840g0ocskgo00c"], networkGrants: { t4kkwgcwwc840g0ocskgo00c: { id: "g1", legacy: true, members, adopted } } } as AppSpec, "v1", true);
+      const fn = adoptedCheckName("t4kkwgcwwc840g0ocskgo00c");
+      const hook = s.indexOf("--network 't4kkwgcwwc840g0ocskgo00c'");
+      expect(hook).toBeGreaterThan(0);
+      expect(s.lastIndexOf(`${fn} ||`, hook)).toBeGreaterThan(s.lastIndexOf("TUGRA_PREDEPLOY: running", hook));
+      expect(s.slice(s.lastIndexOf("\n", hook), s.indexOf("\n", hook))).toContain("--name tugra_abc__hook");
     });
     it("the rolling copy's alias reconnect on an adopted network checks its members again", () => {
       const members = { apps: ["cmx5w3h5m2x4iry0122pbzhrs"], composeApps: [], dbs: [] };

@@ -7,9 +7,9 @@ import { loadProjectCtx } from "../common/resource-project";
  * legacy grant only on Tugra's OWN records:
  *  - a Coolify takeover item on the same server whose Coolify resource id IS the network's name, mapped to a Tugra app of the same
  *    team and project as the app that deploys; and
- *  - (checked on the server, by the deploy script) the network has no labels at all, the deploying app's own running container is
- *    already on it, and every container on it is this project's - by what Docker says about it (compose project label and working
- *    directory Tugra set, or an exact Tugra name with no compose label), never by its name alone.
+ *  - (checked on the server, by the deploy script) the network has no labels at all and every container on it is this project's - by
+ *    what Docker says about it (compose project label and working directory Tugra set, or an exact Tugra name with no compose label),
+ *    never by its name alone. The deploying app's own container need not be running (a stopped or crashed app stays deployable).
  * Anything else - another team's or another project's resource, a name nothing in Tugra recorded - is refused. Isolation between teams
  * and projects is kept; a container being on a network is never enough by itself.
  */
