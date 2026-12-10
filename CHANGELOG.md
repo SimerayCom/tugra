@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.92] - 2026-12-10
+
+- **Fixed: apps taken over from Coolify could not deploy.** beta.91 refused every network Coolify had made, so an app that still joins one (its database or search service) could no longer deploy. Such a network is used again when Tugra's own takeover record ties it to the app's project and only that project's containers are on it; it is checked again right before anything joins it. A network another project or team also uses is refused with the reason. A network Tugra made before network grants keeps working only while nothing of another project is on it.
+
 ## [0.1.0-beta.91] - 2026-12-10
 
 - beta.90 tag was not published (CI image change).
