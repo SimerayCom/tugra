@@ -1,5 +1,6 @@
 "use client";
 
+import { buildTimeline } from "../../../../lib/deployment-timeline";
 import { BuildWaitNote } from "../../../../components/build-wait-note";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -22,9 +23,18 @@ import { TERMINAL_PRE_STYLE } from "../../../../lib/terminal-theme";
 import { type Application, type ArchivedDeployment, type Deployment } from "../../../../lib/types";
 import { ContainerPickerModal } from "./app-detail-misc-cards";
 import { LogDrainCard } from "../../../../components/log-drains/log-drain-card";
-import { ROLLOUT_KNOWN, rolloutColor } from "./app-detail-shared";
+import { ROLLOUT_KNOWN, formatDuration, rolloutColor } from "./app-detail-shared";
 import { useChartTimes } from "../../../../lib/appearance";
 import { formatDateTime } from "../../../../lib/format-time";
+
+/** A finished deployment's times on its list row: the total, and how it splits when it had to wait. */
+function DeploymentTimes({ d }: { d: Parameters<typeof buildTimeline>[0] }) {
+  const t = useT();
+  const { totalMs, queueWaitMs, runMs } = buildTimeline(d);
+  if (totalMs == null || queueWaitMs == null || runMs == null) return null;
+  const text = queueWaitMs >= 1000 ? t("apps.depListTimes", { total: formatDuration(totalMs), queued: formatDuration(queueWaitMs), run: formatDuration(runMs) }) : formatDuration(totalMs);
+  return <span style={{ fontSize: 11, color: "var(--c-tx2)" }}>{text}</span>;
+}
 
 export function LiveContainerLogsCard({ id, isCompose, neverDeployed = false, clustered = false, appName, services }: { id: string; isCompose: boolean; neverDeployed?: boolean; clustered?: boolean; appName?: string; services?: readonly string[] }) {
   const t = useT();
@@ -248,6 +258,7 @@ export function DeploymentsTab({
               )}
               {d.exitCode != null && <span className="mono" style={{ fontSize: 11, color: "var(--c-tx3)" }}>{t("apps.exit", { code: d.exitCode })}</span>}
               <span style={{ flex: 1 }} />
+              <DeploymentTimes d={d} />
               <span style={{ fontSize: 11, color: "var(--c-tx3)" }}>{formatDateTime(d.createdAt, chartTimes)}</span>
               {d.status === "QUEUED" && <BuildWaitNote wait={d.waitReason} compact />}
               <ChevronRight size={15} aria-hidden style={{ color: "var(--c-tx3)", flexShrink: 0 }} />

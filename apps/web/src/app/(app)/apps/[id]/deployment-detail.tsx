@@ -92,7 +92,9 @@ export function DeploymentDetailView({
   const facts: { label: string; node: ReactNode }[] = [
     { label: t("apps.trigger"), node: d.trigger ? (TRIGGER_KNOWN.has(d.trigger) ? t(`apps.trigger_${d.trigger}`) : d.trigger) : t(`apps.kind_${d.kind}`) },
     { label: t("apps.depActor"), node: actorText },
-    ...(d.durationMs != null ? [{ label: t("apps.durationLabel"), node: formatDuration(d.durationMs) }] : []),
+    ...(timeline.totalMs != null ? [{ label: t("apps.depTotalTime"), node: formatDuration(timeline.totalMs) }] : []),
+    ...(timeline.queueWaitMs != null ? [{ label: t("apps.depQueueTime"), node: formatDuration(timeline.queueWaitMs) }] : []),
+    ...(timeline.runMs != null ? [{ label: t("apps.depRunningTime"), node: formatDuration(timeline.runMs) }] : []),
     ...(d.registryImage || d.imageTag ? [{ label: t("apps.imageLabel"), node: <span className="mono" style={{ wordBreak: "break-all" }}>{d.registryImage ?? d.imageTag}</span> }] : []),
     ...(d.imageDigest ? [{ label: t("apps.digestLabel"), node: <span className="mono" title={d.imageDigest} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><Lock size={11} aria-hidden /> {shortDigest(d.imageDigest)}</span> }] : []),
     ...(d.commitSha
@@ -182,11 +184,6 @@ export function DeploymentDetailView({
             );
           })}
         </ol>
-        {(timeline.queueWaitMs != null || timeline.runMs != null) && (
-          <div style={{ fontSize: 12, color: "var(--c-tx3)" }}>
-            {[timeline.queueWaitMs != null ? t("apps.depQueueWait", { dur: formatDuration(timeline.queueWaitMs) }) : null, timeline.runMs != null ? t("apps.depRunTime", { dur: formatDuration(timeline.runMs) }) : null].filter(Boolean).join(" · ")}
-          </div>
-        )}
       </div>
 
       {/* Facts grid */}

@@ -75,11 +75,13 @@ describe("DeploymentDetailPage", () => {
     wrap();
     expect(await screen.findByText("fix checkout")).toBeTruthy();
     expect(api.getDeployment).toHaveBeenCalledWith("app1", "d2");
-    // timeline: three steps with the derived queue wait + run time
+    // timeline: three steps; total, queue wait and run time as separate facts
     expect(screen.getByText("Queued")).toBeTruthy();
     expect(screen.getByText("Finished")).toBeTruthy();
-    expect(screen.getByText(/waited 2s in the queue/)).toBeTruthy();
-    expect(screen.getByText(/ran for 8s/)).toBeTruthy();
+    const fact = (label: string) => screen.getByText(label, { exact: true }).nextElementSibling?.textContent;
+    expect(fact("Total time")).toBe("10s");
+    expect(fact("In the queue")).toBe("2s");
+    expect(fact("Running")).toBe("8s");
     // actor + trigger
     expect(screen.getByText("Git webhook")).toBeTruthy();
     // commit links to the repo's commit page (https only, via gitWebUrls)

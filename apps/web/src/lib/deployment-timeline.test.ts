@@ -42,4 +42,15 @@ describe("buildTimeline", () => {
   it("never reports a negative queue wait on clock skew", () => {
     expect(buildTimeline({ ...base, startedAt: "2026-11-14T09:59:59.000Z" }).queueWaitMs).toBe(0);
   });
+
+  it("splits the total into the queue wait and the run (a deploy that waited 8:42 and ran 5:12 took 13:54)", () => {
+    const t = buildTimeline({ status: "SUCCESS", createdAt: "2026-12-11T08:48:35.000Z", startedAt: "2026-12-11T08:57:17.000Z", durationMs: 312_000 });
+    expect(t.queueWaitMs).toBe(522_000);
+    expect(t.runMs).toBe(312_000);
+    expect(t.totalMs).toBe(834_000);
+  });
+
+  it("has no total while the run is not over", () => {
+    expect(buildTimeline({ ...base, status: "RUNNING", durationMs: null, finishedAt: null }).totalMs).toBeNull();
+  });
 });

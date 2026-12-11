@@ -16,6 +16,8 @@ export interface DeploymentTimeline {
   queueWaitMs: number | null;
   /** startedAt → finishedAt (durationMs); null while not finished. */
   runMs: number | null;
+  /** From the moment it was asked for to the end (queue wait + run); null until both are known. */
+  totalMs: number | null;
 }
 
 const TERMINAL = new Set(["SUCCESS", "FAILED", "CANCELLED"]);
@@ -45,5 +47,6 @@ export function buildTimeline(d: Pick<Deployment, "status" | "createdAt" | "star
   const startedMs = startedAt ? Date.parse(startedAt) : NaN;
   const queueWaitMs = Number.isFinite(createdMs) && Number.isFinite(startedMs) ? Math.max(0, startedMs - createdMs) : null;
   const runMs = terminal && d.durationMs != null ? d.durationMs : null;
-  return { steps: [{ key: "queued", at: d.createdAt, state: "done" }, started, finished], queueWaitMs, runMs };
+  const totalMs = queueWaitMs != null && runMs != null ? queueWaitMs + runMs : null;
+  return { steps: [{ key: "queued", at: d.createdAt, state: "done" }, started, finished], queueWaitMs, runMs, totalMs };
 }
