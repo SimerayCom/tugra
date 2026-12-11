@@ -368,3 +368,12 @@ d("build guard (real bash + stub docker)", () => {
     expect(spawnSync("bash", ["-n", "-c", st]).status).toBe(0);
   });
 });
+
+describe("the host helpers get the build's cgroup name from the deploy shell", () => {
+  it("every helper that reads or resets the cgroup forwards TUGRA_BCG (without it peak and OOM detection are silently lost)", () => {
+    const script = [...buildGuardSteps("v1", 5 * 1024 ** 3, undefined, "a".repeat(32), stableCgroupName("app")), ...buildMeasureSteps("tugra_a:v1")].join("\n");
+    const helpers = [...script.matchAll(/printf %s '([A-Za-z0-9+/=]{200,})' \| base64 -d \| bash/g)].map((m) => Buffer.from(m[1], "base64").toString("utf8"));
+    expect(helpers.length).toBeGreaterThanOrEqual(3); // guard (reset), failure (OOM), measure (peak)
+    for (const h of helpers) expect(h).toContain("-e TUGRA_BCG ");
+  });
+});

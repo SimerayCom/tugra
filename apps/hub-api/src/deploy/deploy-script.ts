@@ -381,6 +381,21 @@ export function dockerfileArgSteps(src: string, out: string, keys: string[]): st
   ];
 }
 
+/**
+ * BuildKit looks for `<dockerfile>.dockerignore` next to the file given with `-f`. A copy of the Dockerfile therefore needs its
+ * own copy of that file: without it, what the file excludes from the build context goes into the image. A symlink is refused
+ * like a symlinked Dockerfile.
+ */
+export function dockerfileIgnoreSteps(src: string, out: string): string[] {
+  const from = shq(`${src}.dockerignore`);
+  const to = shq(`${out}.dockerignore`);
+  return [
+    `rm -f ${to}`,
+    `if [ -L ${from} ]; then echo "TUGRA: the Dockerfile's .dockerignore is a symlink - refusing to read it"; exit 1; fi`,
+    `if [ -f ${from} ]; then ( umask 077; cp ${from} ${to} ); fi`,
+  ];
+}
+
 /** A writable path under a read-only root: absolute, plain characters, no `..`, not the root itself (DTO-checked too). */
 export const WRITABLE_PATH_RE = /^(?!.*(?:^|\/)\.\.(?:\/|$))\/[A-Za-z0-9._/-]{1,200}$/;
 
@@ -1275,7 +1290,7 @@ export function buildDirLockSteps(appId: string, bid: string, waitSec: number = 
     `  for lk in /etc/tugra/builds/${appId}-*.lock; do`,
     `    [ -e "$lk" ] || continue`,
     `    [ "$lk" = "$TUGRA_LK" ] && continue`,
-    `    ( flock -n 9 || exit 0; [ "$lk" -ef /proc/self/fd/9 ] || exit 0; b="\${lk%.lock}"; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.plan.json" "$b.plan.json.tmp"; rm -f "$lk" ) 9>>"$lk" 2>/dev/null || true`,
+    `    ( flock -n 9 || exit 0; [ "$lk" -ef /proc/self/fd/9 ] || exit 0; b="\${lk%.lock}"; rm -rf "$b" "$b.Dockerfile" "$b.args.Dockerfile" "$b.args.Dockerfile.dockerignore" "$b.plan.json" "$b.plan.json.tmp"; rm -f "$lk" ) 9>>"$lk" 2>/dev/null || true`,
     `  done`,
     `fi`,
   ];
@@ -1431,7 +1446,10 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       const dfFlag = shq(ap ?? srcDf);
       const inlineWrite = ip ? [`rm -f ${shq(ip)}`, `( umask 077; printf %s ${shq(b64(app.inlineDockerfile as string))} | base64 -d > ${shq(ip)} )`] : [];
       const argWrite = !ap ? [] : hasHidden ? secretMountSteps(srcDf, ap, argKeys, hidden) : dockerfileArgSteps(srcDf, ap, argKeys);
-      const tidy = [ip, ap].filter((x): x is string => !!x).map((x) => shq(x)).join(" ");
+      // only a copy of the repository's own file: an inline Dockerfile is written outside the clone and never had one
+      const ignored = ap && !ip ? `${ap}.dockerignore` : null;
+      const ignoreWrite = ap && !ip ? dockerfileIgnoreSteps(srcDf, ap) : [];
+      const tidy = [ip, ap, ignored].filter((x): x is string => !!x).map((x) => shq(x)).join(" ");
       const inlineFail = buildFailedTail(tidy ? `rm -f ${tidy}` : "");
       steps.push(
         ...secretSteps,
@@ -1439,6 +1457,7 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...injNote,
         ...inlineWrite,
         ...argWrite,
+        ...ignoreWrite,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
         `${buildKit || (hasHidden ? "DOCKER_BUILDKIT=1 " : "")}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );

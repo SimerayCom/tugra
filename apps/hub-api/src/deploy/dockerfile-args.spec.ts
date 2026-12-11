@@ -47,3 +47,39 @@ describe("build args reach a Dockerfile that never declared them (Coolify parity
     expect(without).not.toContain(".args.Dockerfile");
   });
 });
+
+describe("a Dockerfile's own .dockerignore goes with the copy it is built from", () => {
+  const base = { id: "app1", name: "a", source: "GIT", buildType: "DOCKERFILE", gitUrl: "https://github.com/o/r.git", gitBranch: "main" };
+  /** Runs the script's `.dockerignore` lines (those before the build) against a fake clone. */
+  const prepare = (spec: object, files: Record<string, string>, link?: string) => {
+    const d = mkdtempSync(join(tmpdir(), "dfignore-"));
+    execFileSync("mkdir", ["-p", join(d, "app1")]);
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(d, "app1", name), body);
+    if (link) symlinkSync("/etc/hosts", join(d, "app1", link));
+    const script = buildBuildOnlyScript({ ...base, ...spec } as never, "v1", false);
+    const lines = script.split("\n");
+    const before = lines.slice(0, lines.findIndex((l) => l.includes("docker build "))).filter((l) => l.includes(".dockerignore") && !l.includes("for lk in") && !l.includes("flock"));
+    run(before.map((l) => l.replaceAll("/etc/tugra/builds", d)));
+    return { script, read: (n: string) => { try { return readFileSync(join(d, n), "utf8"); } catch { return null; } } };
+  };
+
+  it.each([
+    ["only build secrets", { buildSecrets: { NPM_TOKEN: "t" } }],
+    ["build arguments", { buildArgs: { API_URL: "https://a" } }],
+    ["a secret-looking build variable", { buildArgs: { API_TOKEN: "t" } }],
+  ])("with %s: what it excludes stays out of the image", (_n, spec) => {
+    const r = prepare(spec, { Dockerfile: "FROM x\n", "Dockerfile.dockerignore": "secret.env\n" });
+    expect(r.read("app1.args.Dockerfile.dockerignore")).toBe("secret.env\n");
+    expect(r.script).toMatch(/rm -f [^\n]*args\.Dockerfile\.dockerignore/);
+  });
+
+  it("follows a Dockerfile with another name, and adds nothing when there is no such file", () => {
+    const named = prepare({ dockerfilePath: "api.Dockerfile", buildSecrets: { T: "t" } }, { "api.Dockerfile": "FROM x\n", "api.Dockerfile.dockerignore": "k\n", "Dockerfile.dockerignore": "other\n" });
+    expect(named.read("app1.args.Dockerfile.dockerignore")).toBe("k\n");
+    expect(prepare({ buildSecrets: { T: "t" } }, { Dockerfile: "FROM x\n" }).read("app1.args.Dockerfile.dockerignore")).toBeNull();
+  });
+
+  it("refuses a symlinked one", () => {
+    expect(() => prepare({ buildSecrets: { T: "t" } }, { Dockerfile: "FROM x\n" }, "Dockerfile.dockerignore")).toThrow();
+  });
+});
