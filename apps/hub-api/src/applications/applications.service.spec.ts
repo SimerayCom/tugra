@@ -10606,14 +10606,19 @@ describe("ApplicationsService — app move guards", () => {
         expect(timeoutMs).toBeGreaterThan(0);
       });
 
-      it("moveBuildScript gives every invocation its own nonce, and so its own cgroup (a retry never reuses one)", async () => {
+      it("moveBuildScript gives every invocation its own nonce and fallback cgroup, and the same app slot (cached steps are reused)", async () => {
         const t = mk(null, { sharedVariable: { findMany: jest.fn().mockResolvedValue([]) } });
         const a = await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null });
         const b = await t.svc.moveBuildScript(gitMoving as never, "mv9", { sha: SHA, message: null });
         expect(a.nonce).toMatch(/^[0-9a-f]{32}$/);
         expect(a.nonce).not.toBe(b.nonce);
         expect(a.script).toContain(`TUGRA_FAILURE=build_oom:${a.nonce}`);
-        expect(/--cgroup-parent=\S+\/(b\S+) /.exec(a.script)?.[1]).not.toBe(/--cgroup-parent=\S+\/(b\S+) /.exec(b.script)?.[1]);
+        const own = (s: string) => /^TUGRA_BCG=(b\S+)$/m.exec(s)?.[1];
+        const slot = (s: string) => /TUGRA_BCG=(c[a-f0-9]{24});/.exec(s)?.[1];
+        expect(own(a.script)).toBeDefined();
+        expect(own(a.script)).not.toBe(own(b.script)); // two builds running at once never share a cgroup
+        expect(slot(a.script)).toBeDefined();
+        expect(slot(a.script)).toBe(slot(b.script));
       });
 
       it("a monorepo app keeps its build context and Dockerfile in the move's build (rows: subfolder preserved)", async () => {

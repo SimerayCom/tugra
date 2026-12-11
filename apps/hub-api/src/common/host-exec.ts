@@ -88,14 +88,18 @@ const NS_RUNNER = 'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
  * its network, pid and ipc. Only the short-lived helper is `--privileged`: no stronger than the docker socket the agent already holds.
  * Every unmet precondition prints `TUGRA_HOST_UNAVAILABLE reason=...` and exits 1; there is never a fallback to the container.
  */
-export function onHostNamespaces(script: string, opts?: { deadlineSec?: number }): string {
+export function onHostNamespaces(script: string, opts?: { deadlineSec?: number; /** Variables of the caller's shell the host script may read. */ forwardEnv?: string[] }): string {
   const d = deadline(opts);
+  const forward = (opts?.forwardEnv ?? []).map((n) => {
+    if (!/^TUGRA_[A-Z0-9_]+$/.test(n)) throw new Error("host-exec: invalid forwarded variable name");
+    return `-e ${n} `;
+  }).join("");
   return fits([
     ...IMAGE_LINES,
     ...NAME_LINES,
     `docker run --rm --pull never --name "$HN" --label tugra.role=host-ns-helper \\`,
     `  --privileged --pid=host --userns=host --network none \\`,
-    `  -e TUGRA_AGENT_IMAGE="$IMG" -e TUGRA_HX_B64='${b64(script)}' -e TUGRA_HX_RUN='${b64(NS_RUNNER)}' --entrypoint sh "$IMG" -c '`,
+    `  ${forward}-e TUGRA_AGENT_IMAGE="$IMG" -e TUGRA_HX_B64='${b64(script)}' -e TUGRA_HX_RUN='${b64(NS_RUNNER)}' --entrypoint sh "$IMG" -c '`,
     `[ "$(readlink /proc/1/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" ] || { echo "${HOST_UNAVAILABLE_MARK} reason=not-host-pid"; exit 1; }`,
     `grep -Eq "^ *0 +0 +4294967295$" /proc/self/uid_map || { echo "${HOST_UNAVAILABLE_MARK} reason=userns"; exit 1; }`,
     `command -v nsenter >/dev/null 2>&1 || { echo "${HOST_UNAVAILABLE_MARK} reason=no-nsenter"; exit 1; }`,

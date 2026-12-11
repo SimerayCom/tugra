@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BUILD_SLICE, buildCgroupName, buildFailedTail, buildGuardHostScript, buildGuardSteps, buildMeasureSteps, buildMemoryHostScript, buildPeakHostScript, parseBuildPeak, parseFailureEvidence, parseFailureInfo, parseFailureReason, parseImageBytes, withFailureNote } from "./build-cap";
+import { BUILD_SLICE, buildCgroupName, stableCgroupName, buildFailedTail, buildGuardHostScript, buildGuardSteps, buildMeasureSteps, buildMemoryHostScript, buildPeakHostScript, parseBuildPeak, parseFailureEvidence, parseFailureInfo, parseFailureReason, parseImageBytes, withFailureNote } from "./build-cap";
 import { buildRunScript, type AppSpec } from "./deploy-script";
 
 const bashAvailable = spawnSync("bash", ["-c", "echo ok"]).stdout?.toString().trim() === "ok";
@@ -84,7 +84,7 @@ d("build guard (real bash + stub docker)", () => {
   });
 
   it("prints the build's peak memory and the image size after the build", () => {
-    const r = run({ DRUNS: `${ok(50 * GIB)};TUGRA_PEAK 2147483648`, IMGSIZE: "734003200" }, 5 * GIB, buildMeasureSteps("cmx1abc", "tugra_a:v1"));
+    const r = run({ DRUNS: `${ok(50 * GIB)};TUGRA_PEAK 2147483648`, IMGSIZE: "734003200" }, 5 * GIB, buildMeasureSteps("tugra_a:v1"));
     expect(r.code).toBe(0);
     expect(parseBuildPeak(r.out)).toBe(2147483648);
     expect(parseImageBytes(r.out)).toBe(734003200);
@@ -204,19 +204,77 @@ d("build guard (real bash + stub docker)", () => {
       expect(bare.out).not.toContain("TUGRA_FAILURE");
     });
 
-    it("every build invocation gets its own cgroup: the same version with another nonce (or app) is another name", () => {
+    it("without an app slot every build invocation gets a cgroup name of its own", () => {
       const a = buildGuardSteps("prebuild", 5 * GIB, undefined, "a".repeat(32)).join("\n");
       const b = buildGuardSteps("prebuild", 5 * GIB, undefined, "b".repeat(32)).join("\n");
-      expect(a).toContain(`${BUILD_SLICE}/bprebuild${"a".repeat(12)}`);
-      expect(b).toContain(`${BUILD_SLICE}/bprebuild${"b".repeat(12)}`);
+      expect(a).toContain(`TUGRA_BCG=bprebuild${"a".repeat(12)}`);
+      expect(b).toContain(`TUGRA_BCG=bprebuild${"b".repeat(12)}`);
       expect(buildCgroupName("prebuild", "a".repeat(32))).not.toBe(buildCgroupName("prebuild", "b".repeat(32)));
       expect(buildCgroupName("prebuild")).toBe("bprebuild");
       expect(buildCgroupName("x".repeat(80), "a".repeat(32)).length).toBeLessThanOrEqual(49);
+    });
+
+    it("every deploy of an app asks for the same cgroup (the layer cache depends on it); another app asks for another", () => {
       const spec = { id: "appA", name: "w", image: null, port: 3000, env: {}, domain: null, source: "GIT", gitUrl: "https://g/x.git", gitBranch: "main", buildType: "DOCKERFILE" } as unknown as AppSpec;
-      const cgOf = (sp: AppSpec) => /--cgroup-parent=\S+\/(b\S+) /.exec(buildRunScript(sp, "prebuild"))?.[1];
-      expect(cgOf({ ...spec, markNonce: "a".repeat(32) })).toBe(`bprebuild${"a".repeat(12)}`);
-      expect(cgOf({ ...spec, markNonce: "a".repeat(32) })).not.toBe(cgOf({ ...spec, markNonce: "b".repeat(32) }));
-      expect(cgOf(spec)).not.toBe(cgOf({ ...spec, id: "appB" })); // no nonce: still one cgroup per app
+      const slot = (sp: AppSpec, version: string) => /TUGRA_BCG=(c[a-f0-9]{24});/.exec(buildRunScript(sp, version))?.[1];
+      expect(slot({ ...spec, markNonce: "a".repeat(32) }, "dep1")).toBe(stableCgroupName("appA"));
+      expect(slot({ ...spec, markNonce: "b".repeat(32) }, "dep2")).toBe(stableCgroupName("appA"));
+      expect(slot({ ...spec, id: "appB" }, "dep1")).toBe(stableCgroupName("appB"));
+      expect(stableCgroupName("appA")).not.toBe(stableCgroupName("appB"));
+      expect(buildRunScript(spec, "dep1")).toContain(`--cgroup-parent=${BUILD_SLICE}/$TUGRA_BCG `);
+    });
+
+    describe("the app's cgroup slot", () => {
+      const stable = stableCgroupName("appA");
+      const UNIQ = "a".repeat(32);
+      const own = buildCgroupName("cmx1abc", UNIQ);
+      const slotRun = (o: { flockRc?: number; guard?: string; before?: string[]; after?: string[]; path?: string }) => {
+        const locks = mkdtempSync(join(dir, "locks-"));
+        const bin = mkdtempSync(join(dir, "bin-"));
+        if (o.flockRc !== undefined) {
+          writeFileSync(join(bin, "flock"), `#!/bin/sh\nexit ${o.flockRc}\n`);
+          chmodSync(join(bin, "flock"), 0o755);
+        }
+        const script = ["set -e", ...(o.before ?? []).map((l) => l.replaceAll("$LOCKS", locks)), ...buildGuardSteps("cmx1abc", 5 * GIB, undefined, UNIQ, stable, locks), 'echo "CGP=[$TUGRA_CGP]"', ...(o.after ?? [])].join("\n");
+        const log = join(bin, "log");
+        writeFileSync(log, "");
+        const r = spawnSync("bash", ["-c", script], { env: { PATH: `${bin}:${dir}:${process.env.PATH}`, TUGRA_AGENT_IMAGE: "agent:1", CNT: join(bin, "cnt"), LOG: log, DRUNS: o.guard ?? ok(50 * GIB) }, encoding: "utf8" });
+        return r.stdout + r.stderr;
+      };
+
+      it("uses the stable name when the slot is free", () => {
+        expect(slotRun({ flockRc: 0 })).toContain(`CGP=[--cgroup-parent=${BUILD_SLICE}/${stable} ]`);
+      });
+
+      it("a second build of the app gets a cgroup of its own while the slot is taken", () => {
+        const out = slotRun({ flockRc: 1 });
+        expect(out).toContain(`CGP=[--cgroup-parent=${BUILD_SLICE}/${own} ]`);
+        expect(out).toContain("another build of this app is running");
+      });
+
+      it("leaves a cgroup alone that still has processes in it", () => {
+        const out = slotRun({ flockRc: 0, guard: `TUGRA_CGBUSY ${ok(50 * GIB)}` });
+        expect(out).toContain(`CGP=[--cgroup-parent=${BUILD_SLICE}/${own} ]`);
+      });
+
+      const hasFlock = spawnSync("bash", ["-c", "command -v flock"]).status === 0;
+      (hasFlock ? it : it.skip)("with the real flock: a held lock sends the next build to its own cgroup", () => {
+        const held = slotRun({ before: [`( flock 7; sleep 3 ) 7>>$LOCKS/.cg-${stable}.lock & sleep 0.5`] });
+        expect(held).toContain(`CGP=[--cgroup-parent=${BUILD_SLICE}/${own} ]`);
+        expect(slotRun({})).toContain(`CGP=[--cgroup-parent=${BUILD_SLICE}/${stable} ]`);
+      });
+
+      it("the host scripts read the chosen name from the environment and ignore anything that is not one", () => {
+        const root = mkdtempSync(join(dir, "cgenv-"));
+        mkdirSync(join(root, BUILD_SLICE, stable), { recursive: true });
+        writeFileSync(join(root, BUILD_SLICE, "memory.max"), "2147483648\n");
+        writeFileSync(join(root, BUILD_SLICE, stable, "memory.events"), "oom 1\noom_kill 1\n");
+        const mem = (name: string) => spawnSync("bash", ["-c", buildMemoryHostScript(null, root)], { env: { PATH: process.env.PATH, TUGRA_BCG: name }, encoding: "utf8" }).stdout.trim();
+        expect(mem("../x")).toBe("");
+        expect(mem("zzz")).toBe("");
+        expect(mem("")).toBe("");
+        expect(mem(stable)).toContain("oom_kill=1");
+      });
     });
 
     describe("the host script, on a cgroup directory it can read", () => {

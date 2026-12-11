@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { onHostNamespaces } from "../common/host-exec";
 
 /**
@@ -11,6 +12,11 @@ import { onHostNamespaces } from "../common/host-exec";
  *    caps the slice (all builds together) at what is free now (MemAvailable plus what the slice already holds, minus a headroom), with no
  *    swap and a low CPU and IO weight. A build that needs more fails with "cannot allocate memory" in its own log; the box stays up (on
  *    3 Dec 2026 two unbounded Nuxt builds on a 4 GiB server ran it out of memory and every site on it went down).
+ *  - Layer cache: BuildKit makes the cgroup parent part of the cache key of every RUN step, so a name that changes per deploy means
+ *    no RUN step is ever reused. Each app therefore has ONE stable name ({@link stableCgroupName}), held with a lock for the time of
+ *    the build and reset before it (peak and OOM counters start at zero). The name is per app, so one app never reuses the RUN layers
+ *    of another. A second build of the same app running at the same time takes a name of its own and builds without that reuse: two
+ *    builds never share a cgroup.
  *  - Measure: after the build, the peak memory of the build's own cgroup (`memory.peak`) and the image size are printed as markers. The
  *    hub keeps them on the deployment and sizes the next build of the app from them (build-slots.ts admits it only when it fits).
  *
@@ -74,7 +80,29 @@ export function buildCgroupName(version: string, uniq?: string): string {
   return `b${v || "x"}${suffix}`;
 }
 
-/** What the host runs before a build: print the free space of Docker's data root, then cap the slice. Markers only, never a value. */
+/** The app's stable build cgroup: `c` + 24 hex of its id. */
+export function stableCgroupName(appId: string): string {
+  return `c${createHash("sha256").update(appId).digest("hex").slice(0, 24)}`;
+}
+
+const CG_NAME_RE = /^[bc][a-z0-9]{1,48}$/;
+
+/**
+ * The shell lines that name the build's cgroup directory for a host script: a fixed name (`cg`), or, with null, the one the deploy
+ * shell chose at run time and forwards as `TUGRA_BCG` (anything that is not a plain build cgroup name ends the script).
+ */
+function cgroupDir(cg: string | null, root: string): { pre: string[]; dir: string } {
+  if (cg !== null) {
+    if (!CG_NAME_RE.test(cg)) throw new Error("build-cap: invalid cgroup name");
+    return { pre: [], dir: `${root}/${BUILD_SLICE}/${cg}` };
+  }
+  return {
+    pre: [`cg="\${TUGRA_BCG:-}"`, `case "$cg" in *[!a-z0-9]*) exit 0 ;; b?*|c?*) ;; *) exit 0 ;; esac`],
+    dir: `${root}/${BUILD_SLICE}/$cg`,
+  };
+}
+
+/** What the host runs before a build: print the free space of Docker's data root, reset the app's own cgroup, then cap the slice. Markers only, never a value. */
 export function buildGuardHostScript(): string {
   return [
     `root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null); [ -n "$root" ] || root=/var/lib/docker`,
@@ -84,7 +112,10 @@ export function buildGuardHostScript(): string {
     `avail=$(awk '/^MemAvailable:/{printf "%.0f", $2*1024}' /proc/meminfo)`,
     `[ -n "$avail" ] || { echo "TUGRA_BUILDCAP skip=no-meminfo"; exit 0; }`,
     // a per-build cgroup of a build that failed or was killed: gone once old and idle (rmdir refuses a busy one)
-    `for c in /sys/fs/cgroup/${BUILD_SLICE}/b*; do [ -d "$c" ] && [ -n "$(find "$c" -maxdepth 0 -mmin +${STALE_CG_MIN} 2>/dev/null)" ] && find "$c" -depth -type d -exec rmdir {} \\; 2>/dev/null; done; true`,
+    `for c in /sys/fs/cgroup/${BUILD_SLICE}/[bc]*; do [ -d "$c" ] && [ -n "$(find "$c" -maxdepth 0 -mmin +${STALE_CG_MIN} 2>/dev/null)" ] && find "$c" -depth -type d -exec rmdir {} \\; 2>/dev/null; done; true`,
+    // the app's stable cgroup, which this deploy holds the lock of: removed so peak and OOM counters start at zero. One that cannot
+    // be removed still has processes in it, and the build then takes a name of its own.
+    `cg="\${TUGRA_BCG:-}"; case "$cg" in *[!a-z0-9]*) ;; c?*) d=/sys/fs/cgroup/${BUILD_SLICE}/$cg; [ -d "$d" ] && find "$d" -depth -type d -exec rmdir {} \\; 2>/dev/null; [ -d "$d" ] && echo "TUGRA_CGBUSY" ;; esac; true`,
     `cur=$(cat /sys/fs/cgroup/${BUILD_SLICE}/memory.current 2>/dev/null || echo 0)`,
     `max=$((avail + cur - ${BUILD_HEADROOM_MIB} * 1048576))`,
     `[ "$max" -ge $((${BUILD_FLOOR_MIB} * 1048576)) ] || max=$((${BUILD_FLOOR_MIB} * 1048576))`,
@@ -94,10 +125,10 @@ export function buildGuardHostScript(): string {
 }
 
 /** What the host runs after a build: the build cgroup's peak memory, then the cgroup is removed. */
-export function buildPeakHostScript(cg: string): string {
-  if (!/^b[a-z0-9]{1,48}$/.test(cg)) throw new Error("build-cap: invalid cgroup name");
-  const dir = `/sys/fs/cgroup/${BUILD_SLICE}/${cg}`;
+export function buildPeakHostScript(cg: string | null): string {
+  const { pre, dir } = cgroupDir(cg, "/sys/fs/cgroup");
   return [
+    ...pre,
     `p=$(cat ${dir}/memory.peak 2>/dev/null); case "$p" in ''|*[!0-9]*) ;; *) echo "TUGRA_PEAK $p" ;; esac`,
     `[ -d ${dir} ] && find ${dir} -depth -type d -exec rmdir {} \\; 2>/dev/null; true`,
   ].join("\n");
@@ -108,11 +139,11 @@ export function buildPeakHostScript(cg: string): string {
  * `TUGRA_BUILD_MEM oom_kill=<n> oom=<n> max=<bytes> peak=<bytes>` (a value that is not a number is left empty), then the cgroup is
  * removed. `root` is the cgroup mount (a parameter only so a test can point it at a directory it made).
  */
-export function buildMemoryHostScript(cg: string, root = "/sys/fs/cgroup"): string {
-  if (!/^b[a-z0-9]{1,48}$/.test(cg)) throw new Error("build-cap: invalid cgroup name");
+export function buildMemoryHostScript(cg: string | null, root = "/sys/fs/cgroup"): string {
   if (!/^[A-Za-z0-9_./-]+$/.test(root)) throw new Error("build-cap: invalid cgroup root");
-  const dir = `${root}/${BUILD_SLICE}/${cg}`;
+  const { pre, dir } = cgroupDir(cg, root);
   return [
+    ...pre,
     `num() { case "$1" in ''|*[!0-9]*) ;; *) printf %s "$1" ;; esac; }`,
     `ev=$(cat ${dir}/memory.events 2>/dev/null)`,
     `k=$(num "$(printf '%s\\n' "$ev" | awk '$1=="oom_kill"{print $2; exit}')")`,
@@ -124,7 +155,7 @@ export function buildMemoryHostScript(cg: string, root = "/sys/fs/cgroup"): stri
   ].join("\n");
 }
 
-const helperB64 = (script: string): string => Buffer.from(onHostNamespaces(script, { deadlineSec: 30 }), "utf8").toString("base64");
+const helperB64 = (script: string): string => Buffer.from(onHostNamespaces(script, { deadlineSec: 30, forwardEnv: ["TUGRA_BCG"] }), "utf8").toString("base64");
 
 /**
  * `tugra_build_failed`, defined before the build and called by {@link buildFailedTail} when `docker build` exits non-zero: with no
@@ -134,8 +165,8 @@ const helperB64 = (script: string): string => Buffer.from(onHostNamespaces(scrip
  *  - `oom` above zero without a kill: the limit was hit, nothing says a step was killed. The log says only that; no reason is recorded.
  * Every command in it is best-effort: it always returns 0 and never touches the build's exit code.
  */
-function buildFailedFunction(cg: string, nonce?: string): string[] {
-  const helper = helperB64(buildMemoryHostScript(cg));
+function buildFailedFunction(nonce?: string): string[] {
+  const helper = helperB64(buildMemoryHostScript(null));
   const mark = isMarkNonce(nonce);
   return [
     "tugra_build_failed() {",
@@ -173,28 +204,41 @@ export function buildFailedTail(cleanup = ""): string {
  * when it stays short), and set `$TUGRA_CGP` to the `--cgroup-parent` flag (with a trailing space) or to "". The host helper travels
  * base64 (piped to bash), so none of its text (its own `docker run`, `docker rm -f`, labels) shows up as a line of the deploy script.
  */
-export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT_BUILD_DISK_BYTES, nonce?: string, uniq: string | undefined = nonce): string[] {
+export function buildGuardSteps(version: string, diskNeedBytes: number = DEFAULT_BUILD_DISK_BYTES, nonce?: string, uniq: string | undefined = nonce, stable?: string, lockDir = "/etc/tugra/builds"): string[] {
   const need = Math.max(1, Math.round(diskNeedBytes));
-  const cg = buildCgroupName(version, uniq);
+  const own = buildCgroupName(version, uniq);
+  if (stable !== undefined && !/^c[a-f0-9]{24}$/.test(stable)) throw new Error("build-cap: invalid stable cgroup name");
+  if (!/^[A-Za-z0-9_./-]+$/.test(lockDir)) throw new Error("build-cap: invalid lock directory");
+  // fd 8 holds the app's slot until the build is measured (fd 9 is the checkout's own lock). No flock, no lock directory or a slot
+  // that is taken: this build gets its own cgroup.
+  const choose = stable
+    ? [
+        `if command -v flock >/dev/null 2>&1 && mkdir -p ${lockDir} 2>/dev/null; then exec 8>>${lockDir}/.cg-${stable}.lock; if flock -n 8; then TUGRA_BCG=${stable}; else exec 8>&-; echo "TUGRA: another build of this app is running; this one does not reuse cached build steps"; fi; fi`,
+      ]
+    : [];
   const guard = `printf %s '${helperB64(buildGuardHostScript())}' | base64 -d | bash 2>&1`;
   const disk = `printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_DISK avail=\\([0-9]*\\).*/\\1/p' | head -n 1`;
   const gib = (v: string) => `$(tugra_gb ${v})`;
   return [
+    `TUGRA_BCG=${own}`,
+    ...choose,
+    "export TUGRA_BCG",
     `TUGRA_CGP=""; tugra_gb() { awk -v b="$1" 'BEGIN{printf "%.1f", b/1073741824}'; }`,
     `TUGRA_BC=$([ -n "\${TUGRA_AGENT_IMAGE:-}" ] && ${guard}) || true`,
     `TUGRA_DA=$(${disk})`,
     `if [ -n "$TUGRA_DA" ] && [ "$TUGRA_DA" -lt ${need} ]; then echo "TUGRA: low disk: ${gib('"$TUGRA_DA"')} GB free, the build needs ~${gib(String(need))} GB; removing the unused build cache and untagged images (no volumes, no containers, no tagged images)"; docker builder prune -af >/dev/null 2>&1 || true; docker image prune -f >/dev/null 2>&1 || true; TUGRA_BC=$(${guard}) || true; TUGRA_DA=$(${disk}); if [ -n "$TUGRA_DA" ] && [ "$TUGRA_DA" -lt ${need} ]; then echo "TUGRA: not enough disk space to build: needs ~${gib(String(need))} GB, ${gib('"$TUGRA_DA"')} GB free after cleanup. Free some space on the server and deploy again."; exit 1; fi; echo "TUGRA: ${gib('"$TUGRA_DA"')} GB free after cleanup"; fi`,
-    `case "$TUGRA_BC" in *"TUGRA_BUILDCAP ok max="*) TUGRA_CGP="--cgroup-parent=${BUILD_SLICE}/${cg} "; TUGRA_BM=$(printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_BUILDCAP ok max=\\([0-9]*\\).*/\\1/p' | head -n 1); echo "TUGRA: build memory capped at $((\${TUGRA_BM:-0} / 1048576)) MiB, low CPU and disk priority" ;; *) echo "TUGRA: build limits not applied ($(printf %s "$TUGRA_BC" | grep -oE 'TUGRA_BUILDCAP skip=[a-z0-9-]*|TUGRA_HOST_UNAVAILABLE reason=[a-z-]*' | head -n 1))" ;; esac`,
-    ...buildFailedFunction(cg, nonce),
+    `case "$TUGRA_BC" in *TUGRA_CGBUSY*) echo "TUGRA: an earlier build of this app is still running processes; this one does not reuse cached build steps"; TUGRA_BCG=${own} ;; esac`,
+    `case "$TUGRA_BC" in *"TUGRA_BUILDCAP ok max="*) TUGRA_CGP="--cgroup-parent=${BUILD_SLICE}/$TUGRA_BCG "; TUGRA_BM=$(printf %s "$TUGRA_BC" | sed -n 's/.*TUGRA_BUILDCAP ok max=\\([0-9]*\\).*/\\1/p' | head -n 1); echo "TUGRA: build memory capped at $((\${TUGRA_BM:-0} / 1048576)) MiB, low CPU and disk priority" ;; *) echo "TUGRA: build limits not applied ($(printf %s "$TUGRA_BC" | grep -oE 'TUGRA_BUILDCAP skip=[a-z0-9-]*|TUGRA_HOST_UNAVAILABLE reason=[a-z-]*' | head -n 1))" ;; esac`,
+    ...buildFailedFunction(nonce),
   ];
 }
 
 /** The deploy-script lines AFTER a successful `docker build` of `tag`: print the build's peak memory and the image size as markers. */
-export function buildMeasureSteps(version: string, tag: string, nonce?: string): string[] {
-  const cg = buildCgroupName(version, nonce);
+export function buildMeasureSteps(tag: string): string[] {
   return [
-    `if [ -n "$TUGRA_CGP" ]; then TUGRA_PK=$(printf %s '${helperB64(buildPeakHostScript(cg))}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_PEAK \\([0-9]*\\)$/\\1/p' | head -n 1) || true; [ -z "$TUGRA_PK" ] || echo "TUGRA_BUILD_PEAK=$TUGRA_PK"; fi`,
+    `if [ -n "$TUGRA_CGP" ]; then TUGRA_PK=$(printf %s '${helperB64(buildPeakHostScript(null))}' | base64 -d | bash 2>&1 | sed -n 's/^TUGRA_PEAK \\([0-9]*\\)$/\\1/p' | head -n 1) || true; [ -z "$TUGRA_PK" ] || echo "TUGRA_BUILD_PEAK=$TUGRA_PK"; fi`,
     `TUGRA_IB=$(docker image inspect -f '{{.Size}}' ${tag} 2>/dev/null || true); case "$TUGRA_IB" in ''|*[!0-9]*) ;; *) echo "TUGRA_IMAGE_BYTES=$TUGRA_IB" ;; esac`,
+    "exec 8>&-", // the app's slot is free for its next build: the rest of the deploy builds nothing
   ];
 }
 

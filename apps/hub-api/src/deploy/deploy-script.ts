@@ -4,7 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
-import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce } from "./build-cap";
+import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
 import type { ComposeCarry } from "./compose-carry";
 import type { ComposePolicyStance } from "./compose-policy-rules";
@@ -1430,11 +1430,11 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         ...injNote,
         ...inlineWrite,
         ...argWrite,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
         `${buildKit}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
-      steps.push(...buildMeasureSteps(version, tag, cgUniq));
+      steps.push(...buildMeasureSteps(tag));
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');
@@ -1448,9 +1448,9 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
         `rm -f ${base}/Dockerfile.tugra ${base}/tugra-nginx.conf`,
         `printf %s ${shq(b64(staticDockerfile(app.buildCommand, app.outputDir)))} | base64 -d > ${base}/Dockerfile.tugra`,
         `printf %s ${shq(b64(staticNginxConf()))} | base64 -d > ${base}/tugra-nginx.conf`,
-        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq),
+        ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
         `docker build $TUGRA_CGP${nc}${buildArgFlags}-t ${tag} -f ${base}/Dockerfile.tugra ${base}${buildFailedTail()}`,
-        ...buildMeasureSteps(version, tag, cgUniq),
+        ...buildMeasureSteps(tag),
       );
     } else if (app.buildType === "RAILPACK") {
       // Railpack (Railway's modern builder) — builds an OCI image via BuildKit.

@@ -23,8 +23,9 @@ export const BUILD_NEED_MARGIN = 1.25;
 export const BUILD_ADMIT_HEADROOM_BYTES = 512 * 1024 ** 2;
 /** A memory reading older than this is not trusted for admitting a further build. */
 export const METRIC_FRESH_MS = 3 * 60 * 1000;
-/** How many measured builds of an app size its next one. */
-export const BUILD_NEED_HISTORY = 5;
+/** How many measured builds of an app size its next one (the highest of them counts). Wide on purpose: a build that reuses cached
+ *  steps peaks far below one that has to run them, and the next one may have to run them all again. */
+export const BUILD_NEED_HISTORY = 30;
 /** The highest upper limit an operator can set. */
 export const BUILD_SLOTS_MAX = 8;
 /** The disk a build needs when the app has no image size on record (build-cap.ts uses the same floor). */
