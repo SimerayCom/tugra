@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
 import type { ComposeCarry } from "./compose-carry";
@@ -178,6 +179,8 @@ export interface AppSpec {
    *  image — unlike a build arg. Keys are identifiers (DTO-validated); values are written to a 0600 file in the
    *  wiped secrets dir (the docker argv sees only the path; the script text itself does carry the base64 while
    *  the build runs). Ignored for non-Dockerfile builders (no mount contract there; the build log says so). */
+  /** Hub-keyed salt of this app's secret-cache id (build-secret-args.ts); without it secret builds do not reuse cached steps. */
+  buildCacheSalt?: string;
   buildSecrets?: Record<string, string>;
   /** Raw extra flags appended to `docker run` (advanced; passed through verbatim). */
   dockerOptions?: string | null;
@@ -1396,13 +1399,18 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       // injectEnvAsBuildArgs: the runtime env rides `--build-arg` (explicit build args win, secrets + non-identifier
       // keys are skipped). Flag off -> the original string, byte-identical. Messages carry key NAMES only.
       const inj = app.injectEnvAsBuildArgs ? injectableBuildArgs(app) : null;
-      const dfArgFlags = inj
-        ? Object.entries(inj.args).map(([k, v]) => `--build-arg ${shq(`${k}=${v}`)}`).join(" ") + (Object.keys(inj.args).length ? " " : "")
-        : buildArgFlags;
+      // Secret-looking variables never ride --build-arg (it is written into the image history): they become BuildKit secrets
+      // (build-secret-args.ts). Without one of those the flags are exactly the build args.
+      const allArgs: Record<string, string> = inj ? inj.args : (ba ?? {});
+      const hidden = Object.fromEntries(Object.entries(allArgs).filter(([k, v]) => isSecretBuildVar(k, v)));
+      const hasHidden = Object.keys(hidden).length > 0;
+      const plainArgs = Object.fromEntries(Object.entries(allArgs).filter(([k]) => !(k in hidden)));
+      const injectedPlain = Object.keys(plainArgs);
+      if (hasHidden || secretKeys.length) plainArgs[SECRETS_ID_ARG] = secretsCacheId(app.buildCacheSalt, { ...(bs ?? {}), ...hidden }, cgUniq);
+      const dfArgFlags = Object.entries(plainArgs).map(([k, v]) => `--build-arg ${shq(`${k}=${v}`)}`).join(" ") + (Object.keys(plainArgs).length ? " " : "");
       const injNote = inj && inj.keys.length
         ? [
-            `echo ${shq(`TUGRA: injectEnvAsBuildArgs is on - ${inj.keys.length} variable(s) are baked into the image history (docker history): ${inj.keys.join(", ")}`)}`,
-            ...(inj.sensitive.length ? [`echo ${shq(`TUGRA: WARNING - secret-looking variables are being baked into the image: ${inj.sensitive.join(", ")}`)}`] : []),
+            ...(injectedPlain.length ? [`echo ${shq(`TUGRA: injectEnvAsBuildArgs is on - ${injectedPlain.length} variable(s) are baked into the image history (docker history): ${injectedPlain.join(", ")}`)}`] : []),
             ...(inj.flaggedOnly
               ? [`echo ${shq("TUGRA: the app marks its build-time variables, so only those are passed as build arguments; the rest of the environment stays out of the image")}`]
               : inj.skipped
@@ -1419,25 +1427,27 @@ function prepSteps(app: AppSpec, version: string, noCache = false): string[] {
       // every FROM, so a project built there never declared them, and its NEXT_PUBLIC_ / VITE_ values silently fell back to
       // defaults here. Do the same: a copy of the Dockerfile, written beside the clone (never into it), with the ARG lines.
       const argKeys = [...new Set([...argKeysOf(dfArgFlags), ...(commitArg ? ["SOURCE_COMMIT"] : [])])];
-      const ap = argKeys.length ? `/etc/tugra/builds/${bid}.args.Dockerfile` : null;
+      const ap = argKeys.length || hasHidden ? `/etc/tugra/builds/${bid}.args.Dockerfile` : null;
       const dfFlag = shq(ap ?? srcDf);
       const inlineWrite = ip ? [`rm -f ${shq(ip)}`, `( umask 077; printf %s ${shq(b64(app.inlineDockerfile as string))} | base64 -d > ${shq(ip)} )`] : [];
-      const argWrite = ap ? dockerfileArgSteps(srcDf, ap, argKeys) : [];
+      const argWrite = !ap ? [] : hasHidden ? secretMountSteps(srcDf, ap, argKeys, hidden) : dockerfileArgSteps(srcDf, ap, argKeys);
       const tidy = [ip, ap].filter((x): x is string => !!x).map((x) => shq(x)).join(" ");
       const inlineFail = buildFailedTail(tidy ? `rm -f ${tidy}` : "");
       steps.push(
         ...secretSteps,
+        ...(hasHidden && !secretKeys.length ? secretsDirPrelude() : []),
         ...injNote,
         ...inlineWrite,
         ...argWrite,
         ...buildGuardSteps(version, app.buildDiskNeedBytes ?? undefined, app.markNonce ?? undefined, cgUniq, stableCgroupName(app.id)),
-        `${buildKit}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
+        `${buildKit || (hasHidden ? "DOCKER_BUILDKIT=1 " : "")}docker build $TUGRA_CGP${nc}${targetFlag}${dfArgFlags}${commitArg}${secretFlags}${hasHidden ? SECRET_ARG_FLAGS : ""}-t ${tag} -f ${dfFlag} ${base}${inlineFail}`,
       );
       if (tidy) steps.push(`rm -f ${tidy}`);
       steps.push(...buildMeasureSteps(tag));
       // The secret files are needed only by the build: shred them at once rather than at script exit (the rest of
       // the deploy — push, health gate, soak — can run for minutes). The EXIT trap remains the backstop.
       if (secretKeys.length) steps.push('rm -f "$sd"/bs_*');
+      if (hasHidden) steps.push('rm -f "$sd"/ba_*');
     } else if (app.buildType === "STATIC") {
       // Generate an nginx (+ optional node build stage) Dockerfile and config.
       steps.push(...secretsIgnoredNote);
@@ -1606,7 +1616,7 @@ function buildFlagNote(app: AppSpec): string[] {
   const out: string[] = [];
   if (keys.length) {
     out.push(`echo ${shq(`TUGRA_BUILD_ENV: ${keys.length} variable(s) passed to the build (Build time flag): ${keys.join(", ")}`)}`);
-    if (app.buildType === "DOCKERFILE" || app.buildType === "STATIC") {
+    if (app.buildType === "STATIC") {
       const sensitive = keys.filter(looksSensitiveKey);
       if (sensitive.length) {
         out.push(`echo ${shq(`TUGRA: WARNING - build variables are baked into the image history (docker history); use Build secrets for secrets: ${sensitive.join(", ")}`)}`);

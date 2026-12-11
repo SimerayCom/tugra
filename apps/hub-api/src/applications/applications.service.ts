@@ -1459,6 +1459,7 @@ export class ApplicationsService {
     spec.markNonce = randomBytes(16).toString("hex"); // its own build cgroup: two early builds never share the `prebuild` version's
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
+    spec.buildCacheSalt = this.buildCacheSalt(app.id);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     const res = await this.agentWs.sendCommand(app.serverId, buildBuildOnlyScript(spec, "prebuild", app.disableBuildCache), "deploy", this.deployTimeoutMs(app), undefined, undefined, { sensitive: true });
@@ -1555,6 +1556,7 @@ export class ApplicationsService {
     const resolved = await this.attachResolvedEnv(app, spec, { withBuild: true }); // shared vars + app env (app wins) + flags; build-time vars
     if (o.dispatch) this.logAutoMultiline(app.id, resolved.autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app); // BuildKit secret mounts (DOCKERFILE builds)
+    spec.buildCacheSalt = this.buildCacheSalt(app.id);
     // injectEnvAsBuildArgs: fail early (pre-swap, any path) if the env cannot ride argv; prepSteps recomputes the same pure result.
     if (app.source === "GIT" && app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     await this.hydrateCertSpec(app, spec);
@@ -2245,6 +2247,7 @@ export class ApplicationsService {
     spec.gitCommit = pin.sha;
     this.logAutoMultiline(app.id, (await this.attachResolvedEnv(app, spec, { withBuild: true })).autoMultiline);
     spec.buildSecrets = this.appBuildSecrets(app);
+    spec.buildCacheSalt = this.buildCacheSalt(app.id);
     if (app.buildType === "DOCKERFILE" && app.injectEnvAsBuildArgs) injectableBuildArgs(spec);
     if (app.gitSourceId) spec.gitToken = await this.gitSources.cloneToken(app.gitSourceId, app.gitUrl);
     return { script: buildBuildOnlyScript(spec, version, app.disableBuildCache), timeoutMs: this.deployTimeoutMs(app), nonce: spec.markNonce };
@@ -6584,6 +6587,15 @@ export class ApplicationsService {
       return JSON.parse(this.crypto.decrypt(app.buildArgsEnc)) as Record<string, string>;
     } catch {
       return {};
+    }
+  }
+
+  /** Keys the cache id of an app's secret build variables, so the id in an image's history cannot be used to guess them. */
+  private buildCacheSalt(appId: string): string | undefined {
+    try {
+      return this.crypto.hmac(`build-cache:${appId}`);
+    } catch {
+      return undefined; // no key: a build with secrets then reuses nothing (secretsCacheId), it does not fail
     }
   }
 

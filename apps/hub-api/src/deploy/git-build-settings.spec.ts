@@ -182,12 +182,14 @@ describe("prepSteps: sourceCommitMode BUILD", () => {
 
 describe("prepSteps: injectEnvAsBuildArgs", () => {
   const inj = { ...git, injectEnvAsBuildArgs: true, env: { API_URL: "https://api", DB_PASSWORD: "hunter2", "bad-key": "x" } };
-  it("passes env as --build-arg for DOCKERFILE and warns with key names only", () => {
+  it("passes plain env as --build-arg for DOCKERFILE and the secret-looking one as a build secret, naming keys only", () => {
     const s = buildRunScript(inj, "v1");
     expect(s).toContain("--build-arg 'API_URL=https://api'");
-    expect(s).toContain("--build-arg 'DB_PASSWORD=hunter2'");
-    expect(s).toContain("2 variable(s) are baked into the image history");
-    expect(s).toContain("secret-looking variables are being baked into the image: DB_PASSWORD");
+    const build = s.split("\n").find((l) => l.includes("docker build "))!;
+    expect(build).not.toContain("hunter2");
+    expect(build).toContain("${TUGRA_BX[@]");
+    expect(s).toContain('--secret "id=DB_PASSWORD,src=$sd/ba_DB_PASSWORD"');
+    expect(s).toContain("1 variable(s) are baked into the image history");
     expect(s).toContain("skipped 1 variable(s)");
     const echoes = s.split("\n").filter((l) => l.startsWith("echo 'TUGRA: injectEnvAsBuildArgs") || l.startsWith("echo 'TUGRA: WARNING"));
     for (const l of echoes) expect(l).not.toContain("hunter2");
