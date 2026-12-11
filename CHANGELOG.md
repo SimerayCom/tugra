@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.94] - 2026-12-11
+
+- **Fixed: Docker builds never reused their cached steps.** The build guard gave every deploy its own cgroup, and BuildKit counts that in the cache key of each `RUN` step. Each app now has one stable build cgroup (a second build of the same app at the same time gets its own and builds without reuse), so installs are cached again. The memory cap and the out-of-memory detection are unchanged, and the memory history that sizes the next build is wider (30 builds) so a cached build does not make the next cold one look small.
+- **Security: secret-looking build variables no longer end up in the image history.** They are passed as BuildKit secrets (Docker 28 or newer) instead of build arguments. A variable the Dockerfile uses outside `RUN` (`ENV`, `FROM`, `COPY`, ...), or gives a default, stays a build argument and the deploy log says which and why. A keyed digest of the secrets goes into the cache key, so a changed secret rebuilds and one app's secret-made layers are never reused by another. **Behaviour change:** the build copy of the Dockerfile now carries the Dockerfile's own `.dockerignore`, and a `Dockerfile.dockerignore` that is a symlink makes the build fail instead of being read. Images built by earlier releases still carry their build arguments; rotate those secrets.
+- **Fixed: the update helper failed with "a container name or resource conflict".** An agent that updated itself lost its compose labels, so compose could not recreate it. The agent now keeps them, and the refresh moves an unlabelled agent aside (it keeps running) and puts it back if the recreate fails.
+- **The deployment screen shows the total, queued and running time** separately, in the detail view and the list; the chart marker of a deploy now sits at the end of its run.
+
 ## [0.1.0-beta.93] - 2026-12-11
 
 - beta.92 tag was not published (unstable tests in the release run).
