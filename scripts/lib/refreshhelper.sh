@@ -17,6 +17,7 @@
 #   hostfiles=applied|failed    the signed compose/scripts were (not) applied
 #   up=<exit> diag=<class>      the recreate's exit status, and a class of what it printed (disk_full, registry_denied, ...)
 #   prune=skipped               the install stopped agreeing after the recreate
+#   agent=adopted|restored      an agent compose did not know (see below) was replaced by the compose one, or put back
 #   error=lock-busy|stack-mismatch:<what>|no-flock
 # Exit: 0 done, 1 the recreate failed, 3 the lock is busy (or flock is missing), 5 the install is inconsistent (nothing changed).
 
@@ -32,9 +33,38 @@ _refreshhelper_classify() {
   esac
 }
 
+# An agent that updated itself was recreated with `docker run` and lost its compose labels: compose does not see it as the
+# service any more, wants to create one and fails because the name is taken, on every attempt. Such a container is renamed out of
+# the way - it keeps running - only when it is provably this stack's agent (its name, no compose project, the agent image and the
+# stack's own identity volume). Prints the new name when it renamed one.
+_refreshhelper_set_aside_agent() {
+  local name="$1-agent-1" facts
+  facts="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}|{{.Config.Image}}|{{range .Mounts}}{{if eq .Destination "/root/.tugra"}}{{.Name}}{{end}}{{end}}' "$name" 2>/dev/null)" || return 0
+  case "$facts" in
+    "|"*"/tugra-agent:"*"|$1_tugra-agent-data"|"|"*"/tugra-agent@"*"|$1_tugra-agent-data") ;;
+    *) return 0 ;;
+  esac
+  docker rename "$name" "$name-unmanaged" >/dev/null 2>&1 && echo "$name-unmanaged"
+}
+
+# After the recreate: the compose agent is up -> the old one goes; otherwise the old one gets its name back.
+_refreshhelper_settle_agent() {
+  local name="$1-agent-1" old="$2"
+  if [ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}} {{.State.Running}}' "$name" 2>/dev/null)" = "$1 true" ]; then
+    docker rm -f "$old" >/dev/null 2>&1 || true
+    echo "TUGRA_HELPER agent=adopted"
+    return 0
+  fi
+  # only a container this attempt created through compose is removed to free the name
+  [ "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$name" 2>/dev/null)" = "$1" ] && docker rm -f "$name" >/dev/null 2>&1
+  docker rename "$old" "$name" >/dev/null 2>&1 || true
+  docker start "$name" >/dev/null 2>&1 || true
+  echo "TUGRA_HELPER agent=restored"
+}
+
 refreshhelper_run() {
   local repo="${1%/}" project="$2" version="$3" lock="$4" hfdigest="$5" out rc chk; shift 5
-  local rcl
+  local rcl aside=""
   stacklock_acquire "$lock" "${REFRESHHELPER_LOCK_WAIT:-20}"
   rcl=$?
   if [ "$rcl" -eq 2 ]; then echo "TUGRA_HELPER error=no-flock"; return 3; fi
@@ -50,9 +80,11 @@ refreshhelper_run() {
   fi
   # Give the process that started this helper time to report before the services under it (it may be the agent) are recreated.
   sleep "${REFRESHHELPER_DELAY:-5}"
+  case " $* " in *" agent "*) aside="$(_refreshhelper_set_aside_agent "$project")" ;; esac
   out="$(docker compose --profile updater --project-directory "$repo/deploy" --env-file "$repo/.env" -f "$repo/deploy/docker-compose.yml" up -d --no-deps "$@" 2>&1)"
   rc=$?
   echo "TUGRA_HELPER up=$rc diag=$(_refreshhelper_classify "$out")"
+  [ -z "$aside" ] || _refreshhelper_settle_agent "$project" "$aside"
   [ "$rc" -eq 0 ] || return 1
   # Prune only while the install still agrees on the release it serves (never the running release, never the rollback target).
   if stackcheck_verify "$repo" "$project" "$version" >/dev/null 2>&1; then

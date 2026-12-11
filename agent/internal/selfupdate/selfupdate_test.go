@@ -308,3 +308,37 @@ exit 0
 		t.Errorf("a healthy recreate must not fall back to the old image\n---\n%s", log)
 	}
 }
+
+// A single-box agent is a compose service: its compose labels must survive the recreate, nothing else's.
+func TestBuildRecreateInvocationKeepsComposeLabels(t *testing.T) {
+	base := RecreateSpec{SelfName: "tugra-agent-1", DataVolume: "tugra_tugra-agent-data", HubURL: "ws://hub-api:3000/agent", NewImageRef: "img@sha256:new", OldImageRef: "img:old"}
+	plainArgv, plainScript, err := BuildRecreateInvocation(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plainScript, "--label") {
+		t.Fatalf("no labels expected: %s", plainScript)
+	}
+	with := base
+	with.ComposeLabels = []string{"com.docker.compose.service=agent", "com.docker.compose.project=tugra", "other.label=x", "com.docker.compose.bad=a\nb", ""}
+	argv, script, err := BuildRecreateInvocation(with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// both the new-image run and the fallback to the old image carry them
+	if got := strings.Count(script, `--label "$CL0" --label "$CL1"`); got != 2 {
+		t.Fatalf("labels on %d runs, want 2:\n%s", got, script)
+	}
+	joined := strings.Join(argv, "\x00")
+	for _, want := range []string{"CL0=com.docker.compose.project=tugra", "CL1=com.docker.compose.service=agent"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in %v", want, argv)
+		}
+	}
+	if strings.Contains(joined, "CL2=") || strings.Contains(joined, "other.label") {
+		t.Fatalf("only compose labels may be carried: %v", argv)
+	}
+	if len(argv) <= len(plainArgv) {
+		t.Fatalf("argv did not grow")
+	}
+}

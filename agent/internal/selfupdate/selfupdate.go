@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -111,6 +112,10 @@ type RecreateSpec struct {
 	// is applied via `docker run --network`, the rest via `docker network connect`. Empty = leave on the
 	// default bridge (the historical behaviour; correct for a remote agent that dials a public hub URL).
 	Networks []string
+	// ComposeLabels are the current container's `com.docker.compose.*` labels (`key=value`), carried over so that compose still
+	// knows the recreated container as its service. Without them the next `compose up` of a single-box stack tries to create
+	// the agent again and fails on the taken name. Empty (a remote agent) adds nothing.
+	ComposeLabels []string
 }
 
 // BuildRecreateInvocation returns the exact `docker run` argv for the detached helper and the fixed inner
@@ -154,8 +159,13 @@ func BuildRecreateInvocation(s RecreateSpec) (argv []string, innerScript string,
 	if s.HubPin != "" {
 		pinFlag = ` -e TUGRA_HUB_PIN="$HUB_PIN"`
 	}
-	runNew := `docker run -d --name "$SELF" --restart unless-stopped` + netFlag + ` -v /var/run/docker.sock:/var/run/docker.sock -v "$DATA_VOL":/root/.tugra -v /etc/tugra:/etc/tugra -e TUGRA_HUB="$HUB"` + pinFlag + ` -e TUGRA_AGENT_IMAGE="$NEW_IMAGE" "$NEW_IMAGE"`
-	runOld := `docker run -d --name "$SELF" --restart unless-stopped` + netFlag + ` -v /var/run/docker.sock:/var/run/docker.sock -v "$DATA_VOL":/root/.tugra -v /etc/tugra:/etc/tugra -e TUGRA_HUB="$HUB"` + pinFlag + ` -e TUGRA_AGENT_IMAGE="$OLD_IMAGE" "$OLD_IMAGE"`
+	labels := composeLabelsOnly(s.ComposeLabels)
+	labelFlags := ""
+	for i := range labels {
+		labelFlags += fmt.Sprintf(` --label "$CL%d"`, i)
+	}
+	runNew := `docker run -d --name "$SELF" --restart unless-stopped` + labelFlags + netFlag + ` -v /var/run/docker.sock:/var/run/docker.sock -v "$DATA_VOL":/root/.tugra -v /etc/tugra:/etc/tugra -e TUGRA_HUB="$HUB"` + pinFlag + ` -e TUGRA_AGENT_IMAGE="$NEW_IMAGE" "$NEW_IMAGE"`
+	runOld := `docker run -d --name "$SELF" --restart unless-stopped` + labelFlags + netFlag + ` -v /var/run/docker.sock:/var/run/docker.sock -v "$DATA_VOL":/root/.tugra -v /etc/tugra:/etc/tugra -e TUGRA_HUB="$HUB"` + pinFlag + ` -e TUGRA_AGENT_IMAGE="$OLD_IMAGE" "$OLD_IMAGE"`
 	// Connect any secondary networks to the just-created container (best-effort; the primary is already on via
 	// --network). Names are charset-validated above, so the unquoted `for` word-split is injection-safe.
 	connectExtras := ""
@@ -208,8 +218,25 @@ func BuildRecreateInvocation(s RecreateSpec) (argv []string, innerScript string,
 	if len(extras) > 0 {
 		argv = append(argv, "-e", "EXTRA_NETS="+strings.Join(extras, " "))
 	}
+	for i, l := range labels {
+		argv = append(argv, "-e", fmt.Sprintf("CL%d=%s", i, l))
+	}
 	argv = append(argv, s.NewImageRef, "-c", innerScript)
 	return argv, innerScript, nil
+}
+
+var composeLabelRe = regexp.MustCompile(`^com\.docker\.compose\.[a-z0-9._-]+=[^\x00\r\n]*$`)
+
+// composeLabelsOnly keeps the well-formed compose labels, sorted (the invocation is deterministic).
+func composeLabelsOnly(in []string) []string {
+	var out []string
+	for _, l := range in {
+		if composeLabelRe.MatchString(l) {
+			out = append(out, l)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Resolve inspects this agent's own container to discover its name, current image, and data volume, so the
@@ -230,6 +257,9 @@ func Resolve(ctx context.Context, hubURL, hubPin string) RecreateSpec {
 	// Capture the networks this container is on so the recreate re-attaches them (see RecreateSpec.Networks).
 	if raw := dockerInspect(ctx, host, `{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}`); raw != "" {
 		spec.Networks = orderNetworks(strings.Fields(raw))
+	}
+	if raw := dockerInspect(ctx, host, `{{range $k,$v := .Config.Labels}}{{$k}}={{$v}}{{println}}{{end}}`); raw != "" {
+		spec.ComposeLabels = composeLabelsOnly(strings.Split(raw, "\n"))
 	}
 	return spec
 }
