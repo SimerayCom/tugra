@@ -33,7 +33,7 @@ import { bindGuardSteps, guardPathsOf } from "./bind-guard-script";
 import { artifactGate, gatedLifecycle, labelLifecycleSteps, publishArtifactSteps, type LifecycleOp } from "./lifecycle-script";
 import { composeEnv, opEnvFile, trustedDotenv } from "./compose-env";
 import { buildEffectiveCompose } from "./compose-effective";
-import { composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
+import { composeHookDbNetworkOverride, composeHookPlan, composeHookPostSteps, composeHookPreSteps } from "./compose-hooks";
 import { composeRestartServices, DEFAULT_COMPOSE_RESTART } from "./compose-restart";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { ADOPT_IMAGE_PRELUDE, adoptedComposeCmd, adoptedComposeScript, parseComposeAdopt, type ComposeAdopt } from "./compose-adopt";
@@ -517,7 +517,8 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
   // a legacy network (Tugra-made before grants, or Coolify-made) is checked again right before anything joins it: just before the
   // pre-deploy hook's container runs (after its build or pull) and just before `up` (after a forced deploy's image refresh)
   const recheck = extraNetworks.filter((n) => (app.composeNetworks ?? []).find((r) => r.network === n)?.grant?.members).map((n) => `${adoptedRecheck(n)} || exit 1`);
-  const hookOpts = { proj, files: `-f ${file} ${overrideArg}`, envArg, prefix: mlPrefix(plan.shell), noCache };
+  const hookDbYaml = hooks ? composeHookDbNetworkOverride(app, hooks.service, composeText) : null;
+  const hookOpts = { proj, files: `-f ${file} ${overrideArg}`, envArg, prefix: mlPrefix(plan.shell), noCache, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
   const pre = hooks ? composeHookPreSteps(app, hooks, hookOpts) : [];
   if (pre.length) lines.push(...pre.slice(0, -1), ...recheck, pre[pre.length - 1]);
   // A forced deploy (`--pull always`) pulls each image on its own first: a registry that refuses an image that is already on the server

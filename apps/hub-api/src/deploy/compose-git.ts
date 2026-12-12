@@ -34,7 +34,7 @@ import { publishArtifactSteps } from "./lifecycle-script";
 import { composeRestartServices } from "./compose-restart";
 import { composeEnv, trustedDotenv } from "./compose-env";
 import { renderGuardSteps } from "./compose-render-guard";
-import { composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
+import { composeHookDbNetworkOverride, composeHookPostSteps, composeHookPreSteps, type ComposeHookPlan } from "./compose-hooks";
 
 // Re-export the shared path helpers (defined in compose-script.ts so the lifecycle builders there can reuse
 // them without a circular import) for this module's callers and tests.
@@ -191,7 +191,8 @@ export function buildComposeGitUpScript(
   lines.push(...registryLoginPrelude(app.registryAuth));
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";
   // Hooks run inside this already-cloned, sha-locked tree (never a re-clone), against the stored validated render.
-  const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache };
+  const hookDbYaml = hooks ? composeHookDbNetworkOverride(app, hooks.service, renderedCompose) : null;
+  const hookOpts = { proj, files: `-f ${shq(file)} ${overrideArg}`, envArg, prefix, noCache, dbNet: hookDbYaml ? { yaml: hookDbYaml, file: overridePath.replace(/\.yml$/, ".hook-db.yml") } : null };
   if (hooks) lines.push(...composeHookPreSteps(app, hooks, hookOpts));
   // A forced deploy (`--pull always`): each image is pulled on its own first, and a registry that refuses one that is on the server never fails it.
   if (noCache) lines.push(...composeRefreshSteps(`${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}config`));

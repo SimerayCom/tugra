@@ -21,6 +21,7 @@ import { BadRequestException } from "@nestjs/common";
 import { parse } from "yaml";
 import { composeEnv } from "./compose-env";
 import { shq, type AppSpec } from "./deploy-script";
+import { DB_NET } from "../databases/database-script";
 
 export interface ComposeHookPlan {
   service: string;
@@ -57,6 +58,25 @@ export function composeHookPlan(app: AppSpec, composeYaml: string): ComposeHookP
   return { service, pre, post, prepare: hasBuild ? "build" : "pull" };
 }
 
+/**
+ * The override layered on the PRE-deploy hook's one-off container only (`compose run`), for a compose app linked to a managed database: the
+ * hook (a migration, say) must reach the database like the service it migrates, and it runs BEFORE `up`, so the platform's attach step after
+ * `up` (compose-db-network.ts) comes too late for it. A `compose run` container carries no service-name alias (that needs `--use-aliases`),
+ * so on the shared network it answers only to its own container name: nothing the tenant chose. null when the app is not linked, the service
+ * runs in another container's network namespace (`network_mode`), or the compose cannot be read.
+ */
+export function composeHookDbNetworkOverride(app: { dbNetwork?: boolean | null }, service: string, composeYaml: string | null | undefined): string | null {
+  if (!app.dbNetwork || !composeYaml) return null;
+  const def = servicesOf(composeYaml)[service];
+  if (!def || typeof def !== "object") return null;
+  const d = def as { networks?: unknown; network_mode?: unknown };
+  if (d.network_mode != null) return null;
+  // a service that names networks keeps them (the lists merge); one that names none would lose its implicit `default` by naming any
+  const declares = Array.isArray(d.networks) ? d.networks.length > 0 : !!d.networks && typeof d.networks === "object" && Object.keys(d.networks).length > 0;
+  const nets = declares ? [DB_NET] : ["default", DB_NET];
+  return `services:\n  ${JSON.stringify(service)}:\n    networks:\n${nets.map((n) => `      - ${n}`).join("\n")}\nnetworks:\n  ${DB_NET}:\n    external: true\n`;
+}
+
 export interface ComposeHookOpts {
   proj: string;
   /** `-f <file> [-f <override>] ` exactly as the `up` line passes it. */
@@ -66,6 +86,8 @@ export interface ComposeHookOpts {
   /** mlPrefix(plan.shell). */
   prefix: string;
   noCache: boolean;
+  /** For a db-linked app: the hook-only override (see composeHookDbNetworkOverride) and the file it is written to for the one `run`. */
+  dbNet?: { yaml: string; file: string } | null;
 }
 
 /** The hub-fixed one-off container name (no user value ever reaches a Tugra-integrity flag). */
@@ -85,7 +107,14 @@ export function composeHookPreSteps(app: AppSpec, p: ComposeHookPlan, o: Compose
     `echo "TUGRA_PREDEPLOY: running"`,
     p.prepare === "build" ? `${stem(o, true)}build ${o.noCache ? "--no-cache " : ""}${svc}` : `${stem(o, true)}pull --quiet ${svc}`,
     `docker rm -f ${name} >/dev/null 2>&1 || true`,
-    `if ${stem(o)}run --rm -T -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+    ...(o.dbNet
+      ? [
+          // the network exists before the hook joins it (a first deploy has no attach step behind it yet)
+          `docker network create ${DB_NET} 2>/dev/null || true`,
+          `printf %s ${shq(Buffer.from(o.dbNet.yaml).toString("base64"))} | base64 -d > ${shq(o.dbNet.file)}`,
+          `if ${stem({ ...o, files: `${o.files}-f ${shq(o.dbNet.file)} ` })}run --rm -T -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then rm -f ${shq(o.dbNet.file)}; echo "TUGRA_PREDEPLOY: ok"; else rm -f ${shq(o.dbNet.file)}; echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`,
+        ]
+      : [`if ${stem(o)}run --rm -T -l traefik.enable=false --name ${name} --entrypoint sh ${svc} -c ${shq(p.pre)}; then echo "TUGRA_PREDEPLOY: ok"; else echo "TUGRA_PREDEPLOY: failed"; exit 1; fi`]),
   ];
 }
 

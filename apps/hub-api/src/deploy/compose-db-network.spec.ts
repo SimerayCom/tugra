@@ -2,6 +2,7 @@ import { buildComposeUpScript, composeOverride } from "./compose-script";
 import { buildComposeGitUpScript } from "./compose-git";
 import { buildEffectiveCompose } from "./compose-effective";
 import { assertSafeCompose } from "./compose-safety";
+import { composeHookPlan } from "./compose-hooks";
 import type { AppSpec } from "./deploy-script";
 
 // A compose app linked to a managed database (Redis, MariaDB, Postgres: the network is the same for every engine): the PLATFORM joins its
@@ -57,5 +58,45 @@ describe("the tenant still cannot name a Tugra network or a reserved name, linke
   it("a legitimate stack that reaches its database by the injected URI is accepted unchanged", () => {
     const ok = "services:\n  web:\n    image: nginx\n    environment:\n      DATABASE_URL: ${DATABASE_URL}\n      REDIS_URL: ${REDIS_URL}\n  worker:\n    image: nginx\n";
     expect(() => buildEffectiveCompose(ok, { DATABASE_URL: "mysql://u:p@tugra_db_x:3306/d", REDIS_URL: "redis://:p@tugra_db_y:6379" }, policy)).not.toThrow();
+  });
+});
+
+describe("the pre-deploy hook of a linked compose app joins the managed-DB network for its own run (a migration reaches its database)", () => {
+  const hooked = (over: Partial<AppSpec> = {}): AppSpec =>
+    ({ ...store, dbNetwork: true, composeHookService: "web", preDeployCommand: "npm run migrate", postDeployCommand: "npm run warm", ...over }) as AppSpec;
+  const runLine = (s: string) => s.split("\n").find((l) => l.includes(" run --rm -T "))!;
+  const upLine = (s: string) => s.split("\n").find((l) => / up -d /.test(l))!;
+  const hookFile = (s: string) => s.match(/base64 -d > '?(\S+hook-db\.yml)'?/)?.[1];
+
+  it("stored compose: the network is created, the hook-only override is written, used on the `run` line only, and removed", () => {
+    const s = buildComposeUpScript(hooked());
+    const file = hookFile(s)!;
+    expect(file).toBeTruthy();
+    expect(s).toContain("docker network create tugra-net");
+    expect(s.indexOf("docker network create tugra-net")).toBeLessThan(s.indexOf(" run --rm -T "));
+    expect(runLine(s)).toContain(`-f '${file}'`);
+    expect(upLine(s)).not.toContain("hook-db.yml");
+    expect(s).toContain(`rm -f '${file}'`);
+    const b64 = s.match(/printf %s '([A-Za-z0-9+/=]+)' \| base64 -d > '?\S+hook-db\.yml/)![1];
+    const o = Buffer.from(b64, "base64").toString();
+    expect(o).toBe('services:\n  "web":\n    networks:\n      - default\n      - tugra-net\nnetworks:\n  tugra-net:\n    external: true\n');
+  });
+  it("the post-deploy hook runs in the service container, which the attach step has joined by then", () => {
+    const s = buildComposeUpScript(hooked());
+    expect(s.indexOf(STEP)).toBeLessThan(s.indexOf("TUGRA_POSTDEPLOY: running"));
+  });
+  it("an app that is not linked, or has no pre-deploy hook, gets no hook override (the line is as it was)", () => {
+    expect(buildComposeUpScript(hooked({ dbNetwork: false }))).not.toContain("hook-db.yml");
+    expect(buildComposeUpScript(hooked({ preDeployCommand: undefined }))).not.toContain("hook-db.yml");
+  });
+  it("a compose cloned from git decides from the rendered stack", () => {
+    const rendered = "services:\n  web:\n    image: nginx\n";
+    const g = { ...git, dbNetwork: true, composeHookService: "web", preDeployCommand: "npm run migrate" } as AppSpec;
+    const plan = composeHookPlan(g, rendered);
+    const s = buildComposeGitUpScript(g, "a".repeat(40), false, plan, rendered);
+    expect(hookFile(s)).toBeTruthy();
+    expect(runLine(s)).toContain("hook-db.yml");
+    expect(upLine(s)).not.toContain("hook-db.yml");
+    expect(buildComposeGitUpScript({ ...g, dbNetwork: false }, "a".repeat(40), false, plan, rendered)).not.toContain("hook-db.yml");
   });
 });
