@@ -199,6 +199,25 @@ describe("InFlightService.list", () => {
       expect(await make({ takeover: [other] }).svc.list()).toEqual([]);
     });
 
+    it("an open order on any domain of any item holds it: the second domain, or the second item, not just the first", async () => {
+      const gone = { guard: "on", source: { goneSince: T0.toISOString() } };
+      const old = new Date("2026-11-27T09:00:00.000Z").toISOString();
+      const recent = new Date("2026-11-27T10:09:00.000Z").toISOString();
+      const secondDomain = takeover("SWAPPED", { coolifySide: gone, items: [{ certOrders: { "a.example.com": [old], "b.example.com": [old, recent] } }] });
+      expect((await make({ takeover: [secondDomain] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      const secondItem = takeover("SWAPPED", { coolifySide: gone, items: [{ certOrders: { "a.example.com": [old] } }, { certOrders: { "c.example.com": [recent] } }] });
+      expect((await make({ takeover: [secondItem] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      const allOld = takeover("SWAPPED", { coolifySide: gone, items: [{ certOrders: { "a.example.com": [old], "b.example.com": [old] } }, { certOrders: { "c.example.com": [old] } }] });
+      expect(await make({ takeover: [allOld] }).svc.list()).toEqual([]);
+    });
+
+    it("an order stamped far in the future (a clock that jumped) does not hold it; one a few seconds ahead (clock skew) does", async () => {
+      const gone = { guard: "on", source: { goneSince: T0.toISOString() } };
+      const at = (iso: string) => takeover("SWAPPED", { coolifySide: gone, items: [{ certOrders: { "a.example.com": [iso] } }] });
+      expect(await make({ takeover: [at("2026-11-27T10:30:00.000Z")] }).svc.list()).toEqual([]);
+      expect((await make({ takeover: [at("2026-11-27T10:10:20.000Z")] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+    });
+
     it("does not list a takeover twice when the run that carries it is listed", async () => {
       const { svc } = make({ run: [run()], takeover: [takeover("SWAPPING", { runId: "run1" })] });
       expect((await svc.list()).map((i) => i.kind)).toEqual(["migration-run"]);

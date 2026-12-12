@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { Role } from "@prisma/client";
 import { CoolifyInPlaceService, DB_FINGERPRINT_T, phaseOf } from "./coolify-inplace.service";
 import { RunLeaseLostError } from "../migration-runs/core/run-contract";
+import { hasOpenCertOrder } from "./source-note";
 import { ownRemovals } from "./inplace-guard.testing";
 import { Box, FakeCoolifyApi, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
@@ -3291,8 +3292,7 @@ describe("a test again looks at the box again", () => {
       if (script.includes("stop_one()")) seen.push({ n: [...script.matchAll(/^stop_one '/gm)].length, ms: ms ?? 0 });
       return orig(sid, script, ms, opts);
     };
-    const v = await swapOk(t);
-    await t.svc.verify(ACTOR, v.id);
+    await swapOk(t);
     expect(seen.length).toBeGreaterThan(0);
     for (const s of seen) expect(s.ms).toBe(30_000 + 130_000 * s.n);
     expect(seen.reduce((a, s) => a + s.n, 0)).toBeGreaterThanOrEqual(2);
@@ -3900,27 +3900,50 @@ describe("a swapped takeover whose Coolify side is gone from the box", () => {
     expect(sourceOf(t, v.id).goneSince).toBeUndefined();
     expect(sourceOf(t, v.id).unreadSince).toBeDefined();
   });
-  it("a certificate order is on the row before Coolify's certificate is taken away (the hub's in-flight view reads it)", async () => {
+  it("the order the pass writes keeps the takeover in flight at the very moment Coolify's certificate is taken away, and while it waits", async () => {
     const t = build();
     t.box.leWorks = false;
-    const seen: number[] = [];
     const exec = t.box.exec.bind(t.box);
     const sleep = t.box.sleep.bind(t.box);
-    let removed = false;
+    const openAt = (): boolean => hasOpenCertOrder([...t.rows.values()][0]?.items, t.box.clock.getTime());
+    const removals: boolean[] = [];
+    const waits: boolean[] = [];
+    let ordered = false;
     t.box.exec = async (s: string, c: string, ...rest: never[]) => {
-      if (c.includes("TUGRA_IP_FALLBACK_REMOVED")) removed = true;
+      if (c.includes("TUGRA_IP_FALLBACK_REMOVED")) {
+        removals.push(openAt()); // read from what is persisted, before the box is told to take the certificate away
+        ordered = true;
+      }
       return exec(s, c, ...rest);
     };
     t.box.sleep = async () => {
-      if (removed) {
-        const items = ([...t.rows.values()][0]?.items ?? []) as { certOrders?: Record<string, string[]> }[];
-        seen.push(items.reduce((n, i) => n + Object.values(i.certOrders ?? {}).reduce((m, l) => m + l.length, 0), 0));
-      }
+      if (ordered) waits.push(openAt());
       return sleep();
     };
     const v = await swapOk(t);
     await t.svc.verify(ACTOR, v.id);
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((n) => n >= 1)).toBe(true);
+    expect(removals.length).toBeGreaterThan(0);
+    expect(removals.every(Boolean)).toBe(true);
+    expect(waits.length).toBeGreaterThan(0);
+    expect(waits.every(Boolean)).toBe(true);
+  });
+  it("with several domains each order is persisted before its own certificate goes: the one ordered second is open when it is taken away", async () => {
+    const t = build();
+    t.box.leWorks = false;
+    const exec = t.box.exec.bind(t.box);
+    const hostsOpen = (): string[] => {
+      const items = ([...t.rows.values()][0]?.items ?? []) as { certOrders?: Record<string, string[]> }[];
+      return items.flatMap((i) => Object.keys(i.certOrders ?? {}));
+    };
+    const taken: { host: string; persisted: string[] }[] = [];
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      if (c.includes("TUGRA_IP_FALLBACK_REMOVED")) taken.push({ host: ["web.example.com", "api.example.com"].find((h) => c.includes(`fb-${h.replace(/[^a-z0-9]/g, "-")}.crt`)) ?? "", persisted: hostsOpen() });
+      return exec(s, c, ...rest);
+    };
+    const v = await swapOk(t);
+    await t.svc.verify(ACTOR, v.id);
+    const ordersTaken = taken.filter((x) => x.host);
+    expect(new Set(ordersTaken.map((x) => x.host)).size).toBeGreaterThan(1);
+    for (const x of ordersTaken) expect(x.persisted).toContain(x.host);
   });
 });
