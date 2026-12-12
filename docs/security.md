@@ -102,8 +102,16 @@ Every container Tugra runs for an app shares Docker networks with other apps and
   so the drop is not added to it: an adopted stack keeps `NET_RAW` until you take it over. This is an open exception, not a design goal.
 - **Names that belong to Tugra are reserved.** A tenant cannot use `tugra-` / `tugra_` names (the ingress proxy answers to `tugra-proxy`)
   as a compose service name, hostname, link or network alias, or through the Docker options `--hostname`, `-h`, `--network-alias`,
-  `--link`, `--name` or the `alias=` field of `--network`. The options are read the way Docker reads them (CSV with quotes, any case),
-  and the rule cannot be excused by an exception or a grace window.
+  `--link`, `--name` or the `alias=` field of `--network`, and a compose `container_name` is held to the same rule. The rule cannot be
+  excused by an exception or a grace window.
+- **Names must be plain ASCII.** Every name an app hands Docker (service, container and network names, hostnames, domain and DNS search
+  names, network aliases, both halves of a link, extra-hosts hosts, `network_mode` targets and label keys) may only use ASCII letters,
+  digits, `.`, `_` and `-` (label keys: printable ASCII). Docker reads these values with Go's Unicode rules and Tugra's checks run in
+  JavaScript, and outside ASCII the two disagree (Go lowercases `İ` to `i` and trims U+0085, JavaScript does neither), so a reserved name
+  could otherwise be spelt in a way only Docker recognises. Inside ASCII both read every name the same way, so the reserved-name check is
+  exact. Docker options also refuse control and invisible characters anywhere, a flag name Docker does not define, and a `--network`
+  field key Docker does not know. This rule cannot be excused either. A compose value written as `${VAR}` is judged on its resolved value
+  at every deploy.
 
 Upgrading: apps lose `NET_RAW` the next time they are deployed (nothing is restarted by the upgrade itself), and every compose app gets a
 small Tugra override file on its next deploy. If an app really needs raw sockets (a network scanner, a VPN that opens its own raw

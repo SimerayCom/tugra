@@ -2,8 +2,8 @@ import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
 import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
 import { LABEL_NAMESPACE_WHY, reservedLabelNamespace } from "./label-namespaces";
-import { isReservedName, RESERVED_NAME_WHY } from "./reserved-names";
-import { DockerOptionSyntaxError, dockerFlagNames, parseNetworkOpt } from "./docker-run-names";
+import { isPlainName, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
+import { DockerOptionSyntaxError, dockerFlagNameUse, parseNetworkOpt } from "./docker-run-names";
 
 /** Max host bind-mounts per app — a sane cap so one app can't attach an unbounded number of host dirs. */
 export const MAX_HOST_MOUNTS = 20;
@@ -50,7 +50,7 @@ const VALUE_FLAGS = new Set([
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
   "--security-opt", "--cgroup-parent", "--label", "-l",
   // names the container answers to (see reserved-names.ts)
-  "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname",
+  "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname", "--dns-search",
 ]);
 
 // docker-run short flags, split by whether they take a value (pflag semantics). Only `-v`/`-l` are gated,
@@ -79,6 +79,21 @@ function checkVolumeSource(source: string, what: string): void {
 function reservedFlag(flag: string): BadRequestException {
   return disallowed(`${flag} names a reserved name (${RESERVED_NAME_WHY})`);
 }
+
+function notPlainFlag(flag: string, value: string): BadRequestException {
+  return disallowed(`${flag} value "${showName(value)}" is not a plain name (${PLAIN_NAME_WHY})`);
+}
+
+/**
+ * Characters no `docker run` option has a use for, refused anywhere in the text before it is read: control characters other than the
+ * tab and line breaks that separate options (C0, DEL, C1 such as U+0085), the Unicode line and paragraph separators, and invisible
+ * format characters (zero-width, joiners, bidirectional overrides, U+FEFF). They are what a parser difference is built from (Go trims
+ * U+0085, JavaScript does not; a bidi override shows one flag and runs another), and they never appear in a real option.
+ */
+const INVISIBLE_OR_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]|\p{Cf}/u;
+
+/** A long flag name as Docker defines them: lowercase ASCII words and hyphens. Anything else is refused rather than guessed at. */
+const LONG_FLAG_NAME = /^--[a-z0-9][a-z0-9-]*$/;
 
 function disallowed(what: string): BadRequestException {
   return new BadRequestException(`dockerOptions contains a disallowed flag: ${what}`);
@@ -158,19 +173,27 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
   // (traefik.* labels, --label-file, --name, --env-file) stays blocked REGARDLESS — those hijack Tugra's
   // own routing/naming or read arbitrary host files, not a "my own box" prerogative (separate Dilim-2).
   const allow = opts.allowPrivileged === true;
+  const odd = INVISIBLE_OR_CONTROL.exec(raw);
+  if (odd) throw disallowed(`a control or invisible character (${showName(odd[0])}) is not accepted in Docker options`);
   const tokens = tokenizeOrThrow(raw);
 
   for (const { name, val } of walkFlags(tokens)) {
-    // EVERY flag that can make Docker answer to a name goes through the one parser (docker-run-names.ts), whatever the owner allowed: a tenant
-    // answering as the ingress proxy is an impersonation, not a host privilege.
-    let asked: string[] | null;
+    if (name.startsWith("--") && name !== "--" && !LONG_FLAG_NAME.test(name)) throw disallowed(`"${showName(name)}" is not a Docker flag name`);
+    // EVERY flag that carries a name goes through the one parser (docker-run-names.ts) and the one grammar (reserved-names.ts), whatever
+    // the owner allowed: a tenant answering as the ingress proxy is an impersonation, not a host privilege.
+    let use: { answers: string[]; plain: string[] } | null;
     try {
-      asked = dockerFlagNames(name, val);
+      use = dockerFlagNameUse(name, val);
     } catch (e) {
       if (e instanceof DockerOptionSyntaxError) throw disallowed(`${name} value is not one Docker accepts (${e.message})`);
       throw e;
     }
-    if (asked?.some((n) => isReservedName(n))) throw reservedFlag(name);
+    for (const n of use?.answers ?? []) {
+      const problem = tenantNameProblem(n);
+      if (problem === "reserved") throw reservedFlag(name);
+      if (problem) throw notPlainFlag(name, n);
+    }
+    for (const n of use?.plain ?? []) if (!isPlainName(n)) throw notPlainFlag(name, n);
 
     switch (name) {
       // ---- host-escape / privilege class: relaxed when `allow` (owner opted in) ----
@@ -260,6 +283,8 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         // with `apps:config` could declare a NEW router (`traefik.http.routers.x.rule=Host(`victim.com`)`)
         // that points ANOTHER team's hostname at their own container — a cross-tenant ingress hijack. Block
         // the namespace; non-traefik labels (monitoring, metadata) stay allowed.
+        // The KEY is read by Go (Docker, Traefik): only printable ASCII, where its case rules and JavaScript's agree (see reserved-names.ts).
+        if (!/^[\x20-\x7e]*$/.test(val.split("=")[0])) throw disallowed(`--label key "${showName(val.split("=")[0])}" is not plain ASCII`);
         if (val.split("=")[0].trim().toLowerCase().startsWith("traefik.")) {
           throw disallowed("--label in the traefik.* namespace (would hijack shared ingress routing)");
         }

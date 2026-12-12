@@ -4,7 +4,7 @@ import { parse } from "yaml";
 import { reservedLabelNamespace } from "./label-namespaces";
 import { classifyViolation, type Violation } from "./compose-policy-rules";
 import { appIdOfProject, foreignOwnedImage } from "./owned-image";
-import { isReservedName, linkNames, RESERVED_NAME_WHY } from "./reserved-names";
+import { isPlainName, isReservedName, linkNames, PLAIN_NAME_WHY, RESERVED_NAME_WHY, showName, tenantNameProblem } from "./reserved-names";
 
 // A fork-free compose OVERRIDE is user-authored, written verbatim to the host, and run by the agent
 // (`docker compose up`) with the host docker socket — so `privileged`, a docker.sock bind, host
@@ -346,6 +346,9 @@ function checkBuild(build: unknown, gitCloneRoot: string): void {
   if (isDangerousNamespace(b.network)) violate("build.network host");
 }
 
+/** A label key: printable ASCII (and the space, which both languages trim alike). */
+const PRINTABLE_LABEL_KEY = /^[\x20-\x7e]*$/;
+
 /** The label KEYS a compose `labels:` value declares. A map gives its keys; a list gives the part of each
  *  `"k=v"` entry before the first `=` (an entry without `=` is itself a key). */
 function composeLabelKeys(labels: unknown): string[] {
@@ -365,6 +368,8 @@ function checkServiceLabels(svc: Record<string, unknown>, gitCloneRoot: string |
     // reserved key the check below never sees. The KEY must be literal (values stay free: `${VAR}` is legitimate).
     // A rendered git stack has no interpolation left, so it is not subject to this.
     if (!gitCloneRoot && hasInterpolation(key)) violate(`label key "${key.trim()}" uses variable interpolation (a label key must be literal)`);
+    // Docker and Traefik read the key in Go: only printable ASCII, where Go's case rules and JavaScript's agree (reserved-names.ts)
+    if (!PRINTABLE_LABEL_KEY.test(key)) violate("name not accepted: a service label key is not plain ASCII (printable ASCII only)");
     const ns = reservedLabelNamespace(key);
     if (ns) violate(`service label "${key.trim()}" is in the reserved ${ns}* namespace`);
   }
@@ -459,23 +464,62 @@ function checkTopLevelKeys(doc: Record<string, unknown>): void {
 }
 
 /**
- * Every way a service can make Docker answer to a name besides its container name: the SERVICE NAME (an alias on every network it joins),
- * `hostname`, the aliases it asks for on a network, and the names of its `links`. None may be a reserved name (see reserved-names.ts).
- * The message starts with "reserved name:" (the policy rule `reserved-name`, never excusable). Interpolated values are judged on the
- * resolved model the hub builds at every deploy.
+ * Every name a service hands Docker, judged on ONE grammar (reserved-names.ts): the SERVICE NAME (an alias on every network it joins),
+ * `hostname`, `container_name`, the aliases it asks for on a network and both halves of its `links` are names other containers resolve,
+ * so each must be a plain name AND not a reserved one; `domainname`, `dns_search`, the hosts of `extra_hosts`, the networks it joins
+ * and `network_mode` only shape the service itself, but must still be plain names, so that nothing outside the grammar (where Go's
+ * Unicode rules and JavaScript's part ways) reaches Compose at all.
+ * A reserved name starts the message with "reserved name:", a name outside the grammar with "name not accepted:" (both policy rules are
+ * never excusable). Neither message repeats the value: on the resolved model it can come from a variable (see compose-effective scrubbing). On the raw text of a stored compose a `${VAR}` value is left to the resolved model the hub builds and judges at every
+ * deploy (`final` is false); on that model, and on a rendered git stack, every value is final.
  */
-function checkReservedNames(service: string, svc: Record<string, unknown>): void {
-  const bad = (field: string): void => violate(`reserved name: ${field} (${RESERVED_NAME_WHY})`);
-  if (isReservedName(service)) bad(`service name "${showKey(service)}"`);
-  if (isReservedName(svc.hostname)) bad(`service "${showKey(service)}" hostname`);
+function checkServiceNames(service: string, svc: Record<string, unknown>, final: boolean): void {
+  const deferred = (v: unknown): boolean => !final && typeof v === "string" && hasInterpolation(v);
+  const answer = (field: string, v: unknown): void => {
+    if (v == null || deferred(v)) return;
+    const problem = tenantNameProblem(v);
+    if (problem === "reserved") violate(`reserved name: ${field} (${RESERVED_NAME_WHY})`);
+    else if (problem) violate(`name not accepted: ${field} (${PLAIN_NAME_WHY})`);
+  };
+  const plain = (field: string, v: unknown): void => {
+    if (v == null || deferred(v)) return;
+    if (!isPlainName(v)) violate(`name not accepted: ${field} (${PLAIN_NAME_WHY})`);
+  };
+  const where = `service "${showKey(showName(service))}"`;
+  answer("service name", service);
+  answer(`${where} hostname`, svc.hostname);
+  answer(`${where} container_name`, svc.container_name);
   const nets = svc.networks;
   if (nets && typeof nets === "object" && !Array.isArray(nets)) {
     for (const [net, conf] of Object.entries(nets as Record<string, unknown>)) {
+      plain(`${where} network`, net);
       const aliases = conf && typeof conf === "object" && !Array.isArray(conf) ? (conf as { aliases?: unknown }).aliases : undefined;
-      for (const a of toArray(aliases)) if (isReservedName(a)) bad(`service "${showKey(service)}" network alias on "${showKey(net)}"`);
+      for (const a of toArray(aliases)) answer(`${where} network alias on "${showKey(showName(net))}"`, a);
     }
+  } else for (const net of toArray(nets)) plain(`${where} network`, net);
+  for (const l of toArray(svc.links)) {
+    if (deferred(l)) continue;
+    const halves = linkNames(l);
+    if (halves.length === 0 || halves.length > 2) violate(`name not accepted: ${where} link (a link is service or service:alias)`);
+    for (const h of halves) answer(`${where} link`, h);
   }
-  for (const l of toArray(svc.links)) if (linkNames(l).some((n) => isReservedName(n))) bad(`service "${showKey(service)}" link`);
+  plain(`${where} domainname`, svc.domainname);
+  for (const d of toArray(svc.dns_search)) if (d !== ".") plain(`${where} dns_search`, d);
+  const hosts = svc.extra_hosts;
+  const hostNames =
+    hosts && typeof hosts === "object" && !Array.isArray(hosts)
+      ? Object.keys(hosts as Record<string, unknown>)
+      : toArray(hosts).map((e) => {
+          const t = String(e);
+          const cut = t.includes("=") ? t.indexOf("=") : t.indexOf(":");
+          return cut === -1 ? t : t.slice(0, cut);
+        });
+  for (const h of hostNames) plain(`${where} extra_hosts host`, h);
+  // `network_mode` is a mode (`none`, `host`, `bridge`), `service:<name>` or `container:<name>`: the name part must be plain too
+  if (typeof svc.network_mode === "string" && !deferred(svc.network_mode)) {
+    const m = /^(service|container):(.*)$/.exec(svc.network_mode);
+    plain(`${where} network_mode`, m ? m[2] : svc.network_mode);
+  }
 }
 
 function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
@@ -491,10 +535,8 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
     if (svc.label_file != null) violate("label_file (labels read from a host file)");
     checkEnvFile(svc.env_file, opts.dataRoot);
   }
-  if (typeof svc.container_name === "string" && RESERVED_CONTAINER_NAME.test(svc.container_name)) {
-    violate(`container_name "${svc.container_name}" (the tugra-/tugra_ prefix is reserved for Tugra-managed containers)`);
-  }
-  checkReservedNames(name, svc);
+  // container_name with the reserved prefix is judged with the other names (never excusable: the container NAME is what Docker's DNS answers)
+  checkServiceNames(name, svc, gitCloneRoot !== null || !!opts.dataRoot);
   if (isDangerousNamespace(svc.network_mode) && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) violate("network_mode host/container");
   // `network_mode: <name>` joins ANY existing docker network by name (tugra-proxy, another tenant's, the panel's).
   if (svc.network_mode != null && !isDangerousNamespace(svc.network_mode) && String(svc.network_mode).trim().toLowerCase() !== "none" && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) {
@@ -670,6 +712,7 @@ function checkTopLevelResources(doc: Record<string, unknown>, gitCloneRoot: stri
         if (!allowedKeys[kind].has(k) && !isExtensionKey(k)) violate(`${kind}.${showKey(key)}: unknown key "${showKey(k)}"`);
       }
       for (const lk of composeLabelKeys(entry.labels)) {
+        if (!PRINTABLE_LABEL_KEY.test(lk)) violate(`name not accepted: a ${kind === "networks" ? "network" : "volume"} label key is not plain ASCII (printable ASCII only)`);
         const ns = reservedLabelNamespace(lk);
         if (ns) violate(`${kind === "networks" ? "network" : "volume"} label "${lk.trim()}" is in the reserved ${ns}* namespace`);
       }

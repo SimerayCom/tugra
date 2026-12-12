@@ -38,7 +38,7 @@ describe("evaluateComposePolicy: every violation, classified (one engine for dep
       [svc("    network_mode: bridge"), "critical:foreign-network"],
       [svc("    security_opt:\n      - seccomp=unconfined"), "critical:security-opt"],
       [svc("    some_future_key: 1"), "warning:unknown-key"],
-      [svc("    container_name: tugra-x"), "warning:container-name"],
+      [svc("    container_name: tugra-x"), "critical:reserved-name"], // a container NAME is what Docker DNS answers: never a warning
     ];
     for (const [c, expected] of cases) expect(rules(c)).toContain(expected);
     expect(rules(svc("    restart: always"))).toEqual([]);

@@ -180,14 +180,18 @@ describe("Compose policy: enforcement, exceptions, impact analysis, collaboratio
     });
 
     it("a warning passes only inside the recorded grace date; after it the same compose is blocked", async () => {
-      const warn = "services:\n  web:\n    image: nginx:alpine\n    container_name: tugra-fixed";
+      const warn = "services:\n  web:\n    image: nginx:alpine\n    some_future_key: 1";
       const id = await legacyApp("legacy-warn", warn);
       await prisma.instanceSettings.update({ where: { id: "singleton" }, data: { policyGraceEndsAt: new Date(Date.now() + 10 * DAY) } });
       expect((await deploy(id).expect(200)).body.status).toBe("SUCCESS");
+      // a reserved container NAME is no warning: Docker's DNS answers it, so the grace window does not carry it
+      const squat = await legacyApp("legacy-squat", "services:\n  web:\n    image: nginx:alpine\n    container_name: tugra-fixed");
+      expect((await deploy(squat).expect(200)).body.status).toBe("FAILED");
+      expect(await deployLog(squat)).toContain("reserved-name");
       await prisma.instanceSettings.update({ where: { id: "singleton" }, data: { policyGraceEndsAt: new Date(Date.now() - DAY) } });
       const blocked = await deploy(id).expect(200);
       expect(blocked.body.status).toBe("FAILED");
-      expect(await deployLog(id)).toContain("container-name");
+      expect(await deployLog(id)).toContain("unknown-key");
       await prisma.instanceSettings.update({ where: { id: "singleton" }, data: { policyGraceEndsAt: null } });
     });
 
@@ -216,7 +220,7 @@ describe("Compose policy: enforcement, exceptions, impact analysis, collaboratio
   describe("the impact analysis is read-only and says what each app needs", () => {
     it("classifies compliant / needs change / critical with rule, field and fix; writes nothing and reaches no server", async () => {
       const okId = await legacyApp("impact-ok", OK_COMPOSE);
-      const warnId = await legacyApp("impact-warn", "services:\n  web:\n    image: nginx:alpine\n    container_name: tugra-pinned");
+      const warnId = await legacyApp("impact-warn", "services:\n  web:\n    image: nginx:alpine\n    some_future_key: 1");
       const critId = await legacyApp("impact-crit", SOCKET_COMPOSE);
       const before = await prisma.application.findMany({ where: { id: { in: [okId, warnId, critId] } }, orderBy: { id: "asc" } });
       commands.length = 0;

@@ -10,6 +10,11 @@
  *    a DNS name the container gets on it; any other key is some other attachment setting; a field with no `=` or an empty key is an error;
  *  - otherwise the whole text is the network's name (the short form).
  * An unreadable long form is refused here (Docker would refuse it as well): never "no alias found".
+ *
+ * Docker does its lowercasing and trimming with Go's Unicode rules, which JavaScript does not share outside ASCII (see the plain-name
+ * grammar in reserved-names.ts). So a `--network` value is read only when it is printable ASCII, where both languages agree byte for
+ * byte, and a field key Docker does not know is refused as Docker refuses it. Every name the flags below carry is then judged by the
+ * gate on the grammar and on its canonical form ({@link dockerFlagNameUse}).
  */
 
 export interface NetworkOpt {
@@ -22,6 +27,10 @@ export interface NetworkOpt {
 export class DockerOptionSyntaxError extends Error {}
 
 const LONG_FORM = /\w+=\w+(,\w+=\w+)*/;
+/** Printable ASCII and the space: the only text whose case and space rules Go and JavaScript share. */
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+/** The field keys docker/cli knows (`opts.NetworkOpt.Set`); any other key is an error there, and here. */
+const NETWORK_KEYS: ReadonlySet<string> = new Set(["name", "alias", "ip", "ip6", "link-local-ip", "driver-opt", "mac-address", "gw-priority"]);
 
 /** Go's `encoding/csv` for ONE record (no `LazyQuotes`, no `TrimLeadingSpace`, no newlines: a token never holds one). */
 function csvRecord(text: string): string[] {
@@ -63,6 +72,9 @@ function csvRecord(text: string): string[] {
 
 /** Docker's reading of a `--network` / `--net` value. Throws {@link DockerOptionSyntaxError} where Docker would refuse the value. */
 export function parseNetworkOpt(value: string): NetworkOpt {
+  if (!PRINTABLE_ASCII.test(value)) {
+    throw new DockerOptionSyntaxError("only printable ASCII is accepted (Docker lowercases and trims this value with Go's Unicode rules)");
+  }
   if (!LONG_FORM.test(value)) return { target: value, aliases: [] };
   let target = "";
   const aliases: string[] = [];
@@ -72,11 +84,57 @@ export function parseNetworkOpt(value: string): NetworkOpt {
     if (eq === -1 || lower.slice(0, eq).trim() === "") throw new DockerOptionSyntaxError(`invalid field "${field}": it must be a key=value pair`);
     const key = lower.slice(0, eq).trim();
     const val = lower.slice(eq + 1).trim();
+    if (!NETWORK_KEYS.has(key)) throw new DockerOptionSyntaxError(`invalid field key "${key}"`);
     if (key === "name") target = val;
     else if (key === "alias") aliases.push(val);
   }
   if (target === "") throw new DockerOptionSyntaxError("network name/id is not specified");
   return { target, aliases };
+}
+
+/**
+ * The names a `docker run` flag carries, for the flags that carry one (null for any other flag):
+ *  - `answers`: names Docker's DNS will answer to for OTHER containers (an alias, the hostname, the container name, a link): each
+ *    must be a plain name and not a reserved one;
+ *  - `plain`: names that only shape the container's own view (the network it joins, its domain, a DNS search domain, a host of its
+ *    own hosts file): each must still be a plain name, so that no value outside the grammar reaches Docker at all.
+ * Throws {@link DockerOptionSyntaxError} where the value cannot be read as Docker reads it.
+ */
+export function dockerFlagNameUse(flag: string, value: string): { answers: string[]; plain: string[] } | null {
+  switch (flag) {
+    case "--network":
+    case "--net": {
+      const { target, aliases } = parseNetworkOpt(value);
+      // `container:<name|id>` joins another container's namespace (judged by the namespace rule); the part after it is a name
+      return { answers: aliases, plain: [target.startsWith("container:") ? target.slice("container:".length) : target] };
+    }
+    case "--network-alias":
+    case "--net-alias":
+    case "--hostname":
+    case "-h":
+    case "--name":
+      return { answers: [value], plain: [] };
+    case "--link": {
+      // docker's ParseLink: `name` or `name:alias`; more than one `:` is an error. Its `/name:/container/alias` form (what an inspected
+      // HostConfig carries) is not a plain name and is refused by the grammar rather than re-implemented.
+      const parts = value.split(":");
+      if (parts.length > 2) throw new DockerOptionSyntaxError("bad format for links");
+      return { answers: parts, plain: [] };
+    }
+    case "--add-host": {
+      // `host:ip` or `host=ip` (an IPv6 address carries `:` itself, so the host ends at the first separator)
+      const eq = value.indexOf("=");
+      const cut = eq !== -1 ? eq : value.indexOf(":");
+      if (cut === -1 || !/^[\x21-\x7e]+$/.test(value.slice(cut + 1))) throw new DockerOptionSyntaxError("an extra host is host:ip");
+      return { answers: [], plain: [value.slice(0, cut)] };
+    }
+    case "--domainname":
+      return { answers: [], plain: [value] };
+    case "--dns-search":
+      return { answers: [], plain: value === "." ? [] : [value] }; // `.` is Docker's "no search domain"
+    default:
+      return null;
+  }
 }
 
 /**
