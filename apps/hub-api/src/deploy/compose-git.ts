@@ -15,6 +15,7 @@
  * every symlink in the clone and refuses the deploy if any points outside it.
  */
 
+import { composeDbNetworkSteps } from "./compose-db-network";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -198,6 +199,7 @@ export function buildComposeGitUpScript(
     ...registryLogoutSteps(app.registryAuth),
     `${composeEnv(prefix)}docker compose -p ${proj} -f ${shq(file)} ${overrideArg}${envArg}ps`,
   );
+  lines.push(...composeDbNetworkSteps(app, proj));
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
   lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");

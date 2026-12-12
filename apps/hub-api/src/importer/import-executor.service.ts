@@ -2132,7 +2132,7 @@ export class ImportExecutorService {
     // The Tugra side of every migrated app and database (multi-host: which server each runs on; TLS state; whether the app can
     // join a private service network). One query each, read-only.
     const appRows = appEnvs.length
-      ? await this.prisma.application.findMany({ where: { id: { in: appEnvs.map((a) => a.appId) } }, select: { id: true, serverId: true, clusterId: true, source: true, dockerOptions: true, dbNetwork: true, isPreview: true } })
+      ? await this.prisma.application.findMany({ where: { id: { in: appEnvs.map((a) => a.appId) } }, select: { id: true, serverId: true, clusterId: true, source: true, composeAdopt: true, dockerOptions: true, dbNetwork: true, isPreview: true } })
       : [];
     const appRowById = new Map(appRows.map((r) => [r.id, r]));
     const dbRowIds = op.tasks.filter((t) => t.status === "DONE" && t.resourceType === "database" && !!t.resourceId).map((t) => t.resourceId as string);
@@ -2341,7 +2341,7 @@ export class ImportExecutorService {
         let reason: string | undefined;
         if (!row) reason = "app-unavailable";
         else if (row.clusterId) reason = "swarm";
-        else if (row.source === "COMPOSE") reason = "compose";
+        else if (row.source === "COMPOSE" && row.composeAdopt) reason = "compose-adopted";
         else if (refDbs.some((r) => dbServerOf(r) !== row.serverId)) reason = "cross-host"; // the DB is not on the app's own server
         else if (tokenizeDockerOptions(row.dockerOptions).some((t) => /^(--network|--net)(=|$)/.test(t))) reason = "dockerOptions-network";
         else if (serverDbCount === 0) reason = "no-database"; // mirror setDbNetwork's guard so preview + gate agree

@@ -4,13 +4,15 @@ import type { DbEngine } from "../databases/database-script";
  * DB<->App linking policy (pure, no I/O — unit-tested in isolation).
  *
  * v1 is INTERNAL-only: a link injects the database's node-local (tugra-net) connection URI into the
- * app's runtime env. That bridge only resolves for a classic, non-compose app with no custom --network,
- * co-located on the SAME server as the database. Every other topology (swarm/cluster, compose, a custom
- * network, or a different server) is refused at link time with a reason — never a silently dead link.
+ * app's runtime env. That bridge only resolves for an app with no custom --network that the platform can
+ * join to it, co-located on the SAME server as the database: a classic app (joined at `docker run`) or a
+ * compose app Tugra manages (its containers are joined after `up`, see deploy/compose-db-network.ts: the
+ * tenant compose never names the network). Every other topology (swarm/cluster, an adopted Coolify stack,
+ * a custom network, or a different server) is refused at link time with a reason — never a silently dead link.
  * Public / cross-server linking is a later, explicit opt-in (it would send credentials in clear text).
  */
 
-export type LinkRouteReason = "swarm-app" | "compose-app" | "custom-network" | "cross-server";
+export type LinkRouteReason = "swarm-app" | "compose-adopted" | "custom-network" | "cross-server";
 
 export interface LinkRoute {
   route: "internal" | null;
@@ -23,12 +25,14 @@ export interface LinkRouteApp {
   serverId: string;
   /** Whether the app's docker options declare a custom --network (computed by the caller via hasNetworkOpt). */
   hasCustomNetwork: boolean;
+  /** A compose app adopted in place from a Coolify stack: its files and networks stay as Coolify wrote them until it is taken over. */
+  composeAdopted?: boolean;
 }
 
 /** Decide whether an app can receive this database's internal URI, and why not when it can't. */
 export function linkRoute(app: LinkRouteApp, db: { serverId: string }): LinkRoute {
   if (app.clusterId) return { route: null, reason: "swarm-app" };
-  if (app.source === "COMPOSE") return { route: null, reason: "compose-app" };
+  if (app.source === "COMPOSE" && app.composeAdopted) return { route: null, reason: "compose-adopted" };
   if (app.hasCustomNetwork) return { route: null, reason: "custom-network" };
   if (app.serverId !== db.serverId) return { route: null, reason: "cross-server" };
   return { route: "internal" };
@@ -39,8 +43,8 @@ export function linkRouteReasonText(reason: LinkRouteReason): string {
   switch (reason) {
     case "swarm-app":
       return "a swarm/cluster app deploys on the overlay and can't reach a node-local database by name";
-    case "compose-app":
-      return "a compose app manages its own networks — declare tugra-net in the compose file instead";
+    case "compose-adopted":
+      return "this stack is still adopted from Coolify (its files and networks stay as they are) — take it over first, then link the database";
     case "custom-network":
       return "remove the --network flag from this app's docker options before linking a database";
     case "cross-server":

@@ -11,8 +11,22 @@ describe("linkRoute", () => {
     expect(linkRoute({ ...classic, clusterId: "c1" }, { serverId: "s1" })).toEqual({ route: null, reason: "swarm-app" });
   });
 
-  it("refuses a compose app", () => {
-    expect(linkRoute({ ...classic, source: "COMPOSE" }, { serverId: "s1" })).toEqual({ route: null, reason: "compose-app" });
+  it("allows a compose app Tugra manages: the platform joins its containers to the DB network, the tenant compose never names it", () => {
+    expect(linkRoute({ ...classic, source: "COMPOSE" }, { serverId: "s1" })).toEqual({ route: "internal" });
+    expect(linkRoute({ ...classic, source: "COMPOSE", composeAdopted: false }, { serverId: "s1" })).toEqual({ route: "internal" });
+  });
+
+  it("refuses a compose stack still adopted from Coolify (its files and networks stay as Coolify wrote them)", () => {
+    expect(linkRoute({ ...classic, source: "COMPOSE", composeAdopted: true }, { serverId: "s1" })).toEqual({ route: null, reason: "compose-adopted" });
+    // an adopted flag on a classic app means nothing
+    expect(linkRoute({ ...classic, composeAdopted: true }, { serverId: "s1" })).toEqual({ route: "internal" });
+  });
+
+  it("still refuses a compose app that is also a swarm app, on a custom network or on another server", () => {
+    const c = { ...classic, source: "COMPOSE" };
+    expect(linkRoute({ ...c, clusterId: "c1" }, { serverId: "s1" })).toEqual({ route: null, reason: "swarm-app" });
+    expect(linkRoute({ ...c, hasCustomNetwork: true }, { serverId: "s1" })).toEqual({ route: null, reason: "custom-network" });
+    expect(linkRoute(c, { serverId: "s2" })).toEqual({ route: null, reason: "cross-server" });
   });
 
   it("refuses an app with a custom --network", () => {
@@ -23,16 +37,16 @@ describe("linkRoute", () => {
     expect(linkRoute(classic, { serverId: "s2" })).toEqual({ route: null, reason: "cross-server" });
   });
 
-  it("checks cluster first, then compose, then network, then server (precedence is stable)", () => {
+  it("checks cluster first, then an adopted compose stack, then network, then server (precedence is stable)", () => {
     // every ineligibility at once -> the first reason in the chain wins
-    expect(linkRoute({ clusterId: "c1", source: "COMPOSE", serverId: "s1", hasCustomNetwork: true }, { serverId: "s2" }))
+    expect(linkRoute({ clusterId: "c1", source: "COMPOSE", composeAdopted: true, serverId: "s1", hasCustomNetwork: true }, { serverId: "s2" }))
       .toEqual({ route: null, reason: "swarm-app" });
   });
 });
 
 describe("linkRouteReasonText", () => {
   it("has human text for every reason", () => {
-    for (const r of ["swarm-app", "compose-app", "custom-network", "cross-server"] as const) {
+    for (const r of ["swarm-app", "compose-adopted", "custom-network", "cross-server"] as const) {
       expect(linkRouteReasonText(r).length).toBeGreaterThan(0);
     }
   });

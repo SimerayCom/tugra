@@ -5,6 +5,7 @@
  * the whole stack. The project name namespaces the stack so it can't collide.
  */
 
+import { composeDbNetworkSteps } from "./compose-db-network";
 import { parse } from "yaml";
 import { isLocalExactRef } from "../importer/exact-image";
 import { carryOf, type ComposeCarry } from "./compose-carry";
@@ -520,6 +521,7 @@ export function buildComposeUpScript(app: AppSpec, noCache = false): string {
     // port / image would otherwise fail the final step of an otherwise successful deploy).
     `${composeEnv(mlPrefix(plan.shell))}docker compose -p ${proj} -f ${file} ${overrideArg}${envArg}ps`,
   );
+  lines.push(...composeDbNetworkSteps(app, proj));
   if (hooks) lines.push(...composeHookPostSteps(app, hooks, hookOpts));
   lines.push(...publishArtifactSteps(art.next, art.file, art.marker));
   const script = lines.join("\n");

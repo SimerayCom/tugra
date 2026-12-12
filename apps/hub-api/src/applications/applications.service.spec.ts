@@ -5746,8 +5746,14 @@ describe("setDbNetwork + guards (S4d-4 managed-DB network link)", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("refuses ON for a COMPOSE app", async () => {
-    const { prisma, update } = prismaFor({ source: "COMPOSE" });
+  it("turns ON for a compose app Tugra manages: the platform joins its containers to the DB network (the compose never names it)", async () => {
+    const { prisma, update } = prismaFor({ source: "COMPOSE", clusterId: null, composeAdopt: null, dockerOptions: null });
+    await make(prisma, access, {} as AgentWsServer).setDbNetwork("u1", "app1", true);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "app1" }, data: { dbNetwork: true } }));
+  });
+
+  it("refuses ON for a compose stack still adopted from Coolify (its files and networks stay as they are)", async () => {
+    const { prisma, update } = prismaFor({ source: "COMPOSE", composeAdopt: { project: "p", workingDir: "/w", files: [], services: [] } });
     await expect(make(prisma, access, {} as AgentWsServer).setDbNetwork("u1", "app1", true)).rejects.toBeInstanceOf(BadRequestException);
     expect(update).not.toHaveBeenCalled();
   });

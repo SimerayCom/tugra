@@ -80,6 +80,8 @@ export interface ConfigGatingFacts {
   volumes: readonly unknown[];
   hasConfigMounts: boolean;
   composePath: string | null; // set → a COMPOSE app sourced from git (editable source), vs a pasted compose
+  /** Set → a compose stack still adopted from Coolify (its files and networks stay as they are): no database link until it is taken over. */
+  composeAdopt?: unknown;
 }
 
 const notCompose = (a: ConfigGatingFacts) => a.source !== "COMPOSE";
@@ -121,9 +123,10 @@ export const CONFIG_CARDS: { id: ConfigCardId; group: ConfigGroupKey; visible: (
   { id: "credentials", group: "build", visible: () => true },
   // Environment
   { id: "env", group: "environment", visible: () => true },
-  // Database links inject a managed DB's connection URI into the app's env; v1 is classic (non-swarm,
-  // non-compose) apps only, so hide the card where linking can never work.
-  { id: "databaseLinks", group: "environment", visible: (a) => notCompose(a) && !a.isPreview && !a.clusterId },
+  // Database links inject a managed DB's connection URI into the app's env; v1 is same-server, non-swarm apps: classic ones
+  // and compose apps Tugra manages (the platform joins their containers to the DB network). Hide the card where linking can never work:
+  // a preview, a swarm app, a compose stack still adopted from Coolify.
+  { id: "databaseLinks", group: "environment", visible: (a) => (notCompose(a) || !a.composeAdopt) && !a.isPreview && !a.clusterId },
   // External secret-store refs resolve on every deploy path (classic, compose, swarm) — only previews carry none.
   { id: "secretRefs", group: "environment", visible: (a) => !a.isPreview },
   // Domains & Network

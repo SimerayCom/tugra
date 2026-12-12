@@ -73,7 +73,7 @@ describe("visibleConfigGroups", () => {
     // general holds the description note (metadata, every app type) + the always-on cards (environment + tags)
     expect(group(f, "general")!.cardIds).toEqual(["description", "environment", "move", "tags"]);
     expect(group(f, "build")!.cardIds).toEqual(["containerLabels", "credentials"]); // labels: read-only applied view + a note
-    expect(group(f, "environment")!.cardIds).toEqual(["env", "secretRefs"]); // secret refs resolve on compose deploys too
+    expect(group(f, "environment")!.cardIds).toEqual(["env", "databaseLinks", "secretRefs"]); // secret refs resolve on compose deploys too; a managed compose app links managed databases
     expect(group(f, "domains")!.cardIds).toEqual(["expose", "serviceDomains"]); // compose gains per-service domains
   });
 
@@ -244,9 +244,10 @@ describe("visibleConfigGroups", () => {
     expect(group(facts({ domainKind: "auto" }), "domains")!.cardIds).not.toContain("domain");
   });
 
-  it("databaseLinks shows for a classic app and hides for compose / swarm / preview", () => {
+  it("databaseLinks shows for a classic app and for a compose app Tugra manages; it hides for an adopted stack / swarm / preview", () => {
     expect(group(facts(), "environment")!.cardIds).toEqual(["env", "databaseLinks", "secretRefs"]);
-    expect(group(facts({ source: "COMPOSE" }), "environment")!.cardIds).toEqual(["env", "secretRefs"]);
+    expect(group(facts({ source: "COMPOSE" }), "environment")!.cardIds).toEqual(["env", "databaseLinks", "secretRefs"]);
+    expect(group(facts({ source: "COMPOSE", composeAdopt: { project: "p" } }), "environment")!.cardIds).toEqual(["env", "secretRefs"]);
     expect(group(facts({ clusterId: "c1" }), "environment")!.cardIds).toEqual(["env", "secretRefs"]);
     expect(group(facts({ isPreview: true }), "environment")!.cardIds).toEqual(["env"]);
   });

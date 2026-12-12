@@ -211,7 +211,7 @@ export class AppDatabaseLinksService {
   // ---- helpers -------------------------------------------------------------
 
   private routeApp(app: Application) {
-    return { clusterId: app.clusterId, source: app.source, serverId: app.serverId, hasCustomNetwork: hasNetworkOpt(app.dockerOptions) };
+    return { clusterId: app.clusterId, source: app.source, serverId: app.serverId, hasCustomNetwork: hasNetworkOpt(app.dockerOptions), composeAdopted: !!app.composeAdopt };
   }
 
   private chooseEnvVar(requested: string | undefined, db: Database, taken: Set<string>): string {

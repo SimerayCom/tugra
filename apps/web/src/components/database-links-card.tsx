@@ -12,8 +12,9 @@ import { Select, fieldStyle } from "./form";
 
 /**
  * Link managed databases to an app so each one's connection URI is injected into the app's env on
- * deploy. v1 is node-local (same-server, classic) linking only; this card is hidden by config-groups
- * for compose/swarm/preview apps, so the picker only needs to offer the app server's unlinked databases.
+ * deploy. v1 is node-local (same-server) linking only; this card is hidden by config-groups
+ * for swarm/preview apps and for a compose stack still adopted from Coolify, so the picker only needs to
+ * offer the app server's unlinked databases.
  */
 export function DatabaseLinksCard({ id, serverId, canWrite }: { id: string; serverId: string; canWrite: boolean }) {
   const t = useT();

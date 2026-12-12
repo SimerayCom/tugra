@@ -73,11 +73,17 @@ describe("AppDatabaseLinksService.resolveLinkedEnv", () => {
     await expect(svc.resolveLinkedEnv(app, new Set())).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it("throws for a swarm app, a compose app and a custom-network app", async () => {
+  it("throws for a swarm app, an adopted compose stack and a custom-network app", async () => {
     const link = [{ envVar: "DATABASE_URL", database: dbRow() }];
     await expect(make(link).svc.resolveLinkedEnv({ ...app, clusterId: "c1" } as Application, new Set())).rejects.toBeInstanceOf(BadRequestException);
-    await expect(make(link).svc.resolveLinkedEnv({ ...app, source: "COMPOSE" } as Application, new Set())).rejects.toBeInstanceOf(BadRequestException);
+    await expect(make(link).svc.resolveLinkedEnv({ ...app, source: "COMPOSE", composeAdopt: { project: "p" } } as unknown as Application, new Set())).rejects.toBeInstanceOf(BadRequestException);
     await expect(make(link).svc.resolveLinkedEnv({ ...app, dockerOptions: "--network host" } as Application, new Set())).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("injects the URI into a compose app Tugra manages (the platform joins its containers to the DB network)", async () => {
+    const { svc } = make([{ envVar: "DATABASE_URL", database: dbRow() }]);
+    const env = await svc.resolveLinkedEnv({ ...app, source: "COMPOSE", composeAdopt: null } as unknown as Application, new Set());
+    expect(Object.keys(env)).toEqual(["DATABASE_URL"]);
   });
 
   it("throws when the linked database row is gone", async () => {

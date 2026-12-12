@@ -4606,7 +4606,8 @@ export class ApplicationsService {
     const app = await this.requireMutate(userId, id);
     if (on) {
       if (app.clusterId) throw new BadRequestException("a swarm/cluster app deploys on the overlay — it can't join the node-local DB network");
-      if (app.source === "COMPOSE") throw new BadRequestException("a compose app manages its own networks — declare tugra-net in the compose file instead");
+      // a compose app Tugra manages gets the network from the PLATFORM (its containers are joined after `up`); the tenant compose never names it
+      if (app.source === "COMPOSE" && app.composeAdopt) throw new BadRequestException("this stack is still adopted from Coolify (its files and networks stay as they are) — take it over first, then link the database");
       if (hasNetworkOpt(app.dockerOptions)) {
         throw new BadRequestException("remove the --network flag from this app's docker options before linking the DB network");
       }
