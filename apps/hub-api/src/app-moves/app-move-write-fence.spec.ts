@@ -17,13 +17,25 @@ const noCutover = (w: FakeWorld): void => {
 describe("the source's write fence survives a reconnect or a reboot (finding 3)", () => {
   it("the source reboots after the pack and its restart policy brings the app back: the move does NOT apply or cut over with the old pack", async () => {
     const w = new FakeWorld();
-    w.timingOverride = { agentReconnectWaitMs: 40 };
+    // The wait is bounded by a real clock; the agent is brought back by the runner's own look at it (not by a timer racing that clock), so a
+    // busy machine cannot make the reconnect late.
+    w.timingOverride = { agentReconnectWaitMs: 30_000 };
     // the agent drops while a part is measured; when it is back the app runs again (Docker restarted it on boot)
     w.handlers.stat = [
       (n) => {
         if (n !== 2) return undefined;
         w.online.s1 = false;
-        setTimeout(() => ((w.online.s1 = true), (w.running.s1 = true)), 8);
+        const agentWs = w.agentWs as { isOnline: (id: string) => boolean };
+        const real = agentWs.isOnline;
+        let looks = 0;
+        agentWs.isOnline = (id: string) => {
+          if (id === "s1" && w.online.s1 === false && (looks += 1) >= 2) {
+            w.online.s1 = true;
+            w.running.s1 = true;
+            agentWs.isOnline = real;
+          }
+          return real(id);
+        };
         return offlineErr();
       },
     ];

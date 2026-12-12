@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { HubHealthSampler, SAMPLE_KEEP, processSources, type SamplerSources } from "./sampler";
 import { evaluateWarnings } from "./warnings";
 import { HubHealthService, classifyBoot, parseBoot, parseInfo, restartsLast24h } from "./hub-health.service";
@@ -220,9 +221,19 @@ describe("processSources (real perf_hooks)", () => {
   it("reads ~0 for an idle loop and the stall for a blocked one", async () => {
     const src = processSources();
     try {
+      // The loop is watched by an independent timer over the same window: on a busy machine the OS can delay this whole process, and then the
+      // loop really did lag. An idle loop must read ~0 beyond what the loop is seen to have suffered (on a quiet machine that is nothing).
+      let last = performance.now();
+      let suffered = 0;
+      const watch = setInterval(() => {
+        const t = performance.now();
+        suffered = Math.max(suffered, t - last - 20);
+        last = t;
+      }, 20);
       await new Promise((r) => setTimeout(r, 300));
+      clearInterval(watch);
       const idle = src.takeLoop();
-      expect(idle.p99).toBeLessThan(15);
+      expect(idle.p99).toBeLessThan(15 + suffered);
       await new Promise((r) => setTimeout(r, 80)); // the first tick after a reset only re-arms the histogram
       const end = Date.now() + 200;
       await new Promise((r) => setImmediate(r));
