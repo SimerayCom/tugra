@@ -98,6 +98,22 @@ describe("SwarmDeployService.deploy", () => {
     expect(r).toMatchObject({ exitCode: 0, digest: "ghcr.io/org/app@sha256:dd", registryRef: null });
   });
 
+  it("raw sockets: the service the manager is told to create AND update drops NET_RAW, unless the app's owner opted in", async () => {
+    const { svc, send } = make();
+    await svc.deploy(app(), spec(), "dep1", { timeoutMs: 300_000 });
+    const script = send.mock.calls[0][1] as string;
+    expect(script).toMatch(/docker service create --detach [^\n]*--cap-drop NET_RAW/);
+    expect(script).toMatch(/docker service update --detach [^\n]*--cap-drop NET_RAW/);
+
+    const owner = make();
+    await owner.svc.deploy(app(), spec({ allowPrivilegedDockerOptions: true }), "dep2", { timeoutMs: 300_000 });
+    expect(owner.send.mock.calls[0][1] as string).not.toContain("NET_RAW");
+    // an explicit false is not an opt-in
+    const off = make();
+    await off.svc.deploy(app(), spec({ allowPrivilegedDockerOptions: false }), "dep3", { timeoutMs: 300_000 });
+    expect(off.send.mock.calls[0][1] as string).toContain("--cap-drop NET_RAW");
+  });
+
   it("GIT: builds+pushes on the build target first, then deploys the pushed ref on the manager", async () => {
     const send = jest.fn(async (serverId: string, _cmd: string, _cap: string) =>
       serverId === "build1"
