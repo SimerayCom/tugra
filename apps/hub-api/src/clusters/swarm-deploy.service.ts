@@ -1,3 +1,4 @@
+import { keepsNetRaw } from "../deploy/net-raw";
 import { BuildFailedError } from "../deploy/build-failed.error";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 import type { Application } from "@prisma/client";
@@ -275,6 +276,7 @@ export class SwarmDeployService {
     const script = [
       buildOverlayEnsureScript(SWARM_OVERLAY),
       buildServiceDeployScript({
+        keepNetRaw: keepsNetRaw(spec),
         serviceName: serviceName(app),
         ref,
         replicas,

@@ -15,6 +15,7 @@
  * every symlink in the clone and refuses the deploy if any points outside it.
  */
 
+import { composeNetRawDropServices } from "./net-raw";
 import { composeDbNetworkSteps } from "./compose-db-network";
 import { composeRefreshSteps, composeUpGuard } from "./image-fallback";
 import { createHash } from "node:crypto";
@@ -169,7 +170,8 @@ export function buildComposeGitUpScript(
   const restartServices = composeRestartServices(renderedCompose);
   const carry = effectiveComposeCarry(app.composeCarry, renderedCompose);
   app.composeCarryApplied = carry;
-  const writeOverride = rows.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0;
+  const netRawServices = composeNetRawDropServices(renderedCompose, app);
+  const writeOverride = rows.length > 0 || restartServices.length > 0 || Object.keys(carry).length > 0 || netRawServices.length > 0;
   const overridePath = `${composeGitDir(app)}/override.yml`;
   lines.push(
     ...RENDER_IMAGE_PRELUDE,
@@ -184,7 +186,7 @@ export function buildComposeGitUpScript(
     ...certPreludeFor(app),
   );
   if (writeOverride) {
-    lines.push(`printf %s ${shq(b64(composeOverride({ ...app, composeCarry: carry }, restartServices)))} | base64 -d > ${overridePath}`);
+    lines.push(`printf %s ${shq(b64(composeOverride({ ...app, composeCarry: carry }, restartServices, netRawServices)))} | base64 -d > ${overridePath}`);
   }
   lines.push(...registryLoginPrelude(app.registryAuth));
   const overrideArg = writeOverride ? `-f ${overridePath} ` : "";

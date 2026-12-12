@@ -6870,6 +6870,7 @@ export class ApplicationsService {
       composePath: app.composePath,
       composeExceptions: app.source === "COMPOSE" && isTrustedTemplateCompose(app) ? this.templateExceptionsFor(app.templateSlug as string) : [],
       allowHostBinds: !!app.allowPrivilegedDockerOptions,
+      allowPrivilegedDockerOptions: !!app.allowPrivilegedDockerOptions, // raw sockets (NET_RAW) stay only for an owner who opted in: deploy/net-raw.ts
       ...(app.source === "COMPOSE" && app.composeAdopt ? { composeAdopt: app.composeAdopt } : {}),
       healthCmd: app.healthCmd,
       healthCheckType: app.healthCheckType,

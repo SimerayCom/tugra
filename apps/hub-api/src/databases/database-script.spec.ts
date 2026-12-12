@@ -350,14 +350,14 @@ describe("database-script", () => {
       "docker network create tugra-net 2>/dev/null || true\n" +
       `${pullOrLocalSteps("postgres:16").join("\n")}\n` +
       "docker rm -f tugra_db_db1 2>/dev/null || true\n" +
-      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/var/lib/postgresql/data -e 'POSTGRES_USER=tugra' -e 'POSTGRES_PASSWORD=p@ss' -e 'POSTGRES_DB=appdb' 'postgres:16'\n" +
+      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/var/lib/postgresql/data --cap-drop NET_RAW -e 'POSTGRES_USER=tugra' -e 'POSTGRES_PASSWORD=p@ss' -e 'POSTGRES_DB=appdb' 'postgres:16'\n" +
       "docker ps --filter name=tugra_db_db1 --format '{{.Status}}'";
     const REDIS_GOLDEN =
       "set -e\n" +
       "docker network create tugra-net 2>/dev/null || true\n" +
       `${pullOrLocalSteps("redis:7-alpine").join("\n")}\n` +
       "docker rm -f tugra_db_db1 2>/dev/null || true\n" +
-      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/data 'redis:7-alpine' redis-server --requirepass 'p@ss'\n" +
+      "docker run -d --name tugra_db_db1 --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-net -v tugra_dbv_db1:/data --cap-drop NET_RAW 'redis:7-alpine' redis-server --requirepass 'p@ss'\n" +
       "docker ps --filter name=tugra_db_db1 --format '{{.Status}}'";
 
     it("a database stored on the exact image (postgres:16-alpine@sha256:...) pulls and runs that digest, on any server it is started on", () => {

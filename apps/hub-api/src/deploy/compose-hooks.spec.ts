@@ -9,12 +9,14 @@ import { composeEnv } from "./compose-env";
 const YAML = "services:\n  web:\n    image: nginx\n    restart: always\n  api:\n    image: app:1\n    restart: always\n  worker:\n    build: ./w\n    image: w:1\n    restart: always\n";
 // A STORED (pasted) compose never carries `build:` (the write gates and the deploy key gate refuse it); only a git stack does.
 const YAML_STORED = YAML.replace("    build: ./w\n", "");
-const base: AppSpec = { id: "abc", source: "COMPOSE", composeFile: YAML_STORED, env: {}, hostPort: null, containerPort: null };
+// The suite is about the OTHER override features: its apps use an owner who opted in to raw sockets (no NET_RAW drop is stamped, see net-raw.ts and net-raw.spec.ts for the default path).
+const base: AppSpec = { id: "abc", source: "COMPOSE", composeFile: YAML_STORED, env: {}, hostPort: null, containerPort: null, allowPrivilegedDockerOptions: true };
 const hooked: AppSpec = { ...base, composeHookService: "api", preDeployCommand: "npm run migrate", postDeployCommand: "npm run warm" };
 
 const gitBase: AppSpec = {
   id: "abc",
   source: "COMPOSE",
+  allowPrivilegedDockerOptions: true,
   composePath: "docker-compose.yml",
   gitUrl: "https://github.com/u/r.git",
   gitBranch: "main",

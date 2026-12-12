@@ -196,7 +196,11 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
       case "--cap-add":
         if (allow) break;
         if (!SAFE_CAPS.has(val.trim().toUpperCase().replace(/^CAP_/, ""))) {
-          throw disallowed(`--cap-add of a non-allowlisted capability ${val}`);
+          throw disallowed(
+            val.trim().toUpperCase().replace(/^CAP_/, "") === "NET_RAW"
+              ? "--cap-add NET_RAW (raw sockets are dropped from every container; only the instance owner can allow them for an app)"
+              : `--cap-add of a non-allowlisted capability ${val}`,
+          );
         }
         break;
       case "--volumes-from":

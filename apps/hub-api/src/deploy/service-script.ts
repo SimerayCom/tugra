@@ -14,6 +14,7 @@
  *    — an accepted Docker-Swarm trade-off, same as `--with-registry-auth`.)
  *  - Swarm resolves+pins every task to a digest; we capture it via `service inspect` for byte-exact rollback.
  */
+import { DROP_NET_RAW_FLAG } from "./net-raw";
 import { pullOrLocalSteps } from "./image-fallback";
 import { customContainerLabelFlags, assertSafeCustomLabels } from "./custom-labels";
 import { RegistryAuth, containerName, registryLoginPrelude, registryLogoutSteps, envFileB64, envFilePath, ENV_DIR } from "./deploy-script";
@@ -92,6 +93,8 @@ export function updateMonitorSec(healthCmd?: string | null): number {
 }
 
 export interface ServiceDeployOpts {
+  /** The instance owner opted this app in to raw sockets (see net-raw.ts). Absent / false: NET_RAW is dropped from every task. */
+  keepNetRaw?: boolean;
   serviceName: string;
   ref: string; // registry-hosted image ref (IMAGE upstream, or the pushed GIT tag) — reachable by all nodes
   replicas: number;
@@ -217,6 +220,7 @@ function pollFragment(svc: string, replicas: number, pollSec: number, failCleanu
 /** Common flag list for both create and update (image is passed positionally on create). */
 function commonServiceFlags(o: ServiceDeployOpts): string[] {
   const flags: string[] = [`--with-registry-auth`, `--update-failure-action rollback`, `--update-monitor ${updateMonitorSec(o.healthCmd)}s`];
+  if (!o.keepNetRaw) flags.push(DROP_NET_RAW_FLAG);
   if (o.memoryMb) flags.push(`--limit-memory ${o.memoryMb}m`);
   if (o.cpus) flags.push(`--limit-cpu ${o.cpus}`);
   if (o.reserveMemoryMb) flags.push(`--reserve-memory ${o.reserveMemoryMb}m`);

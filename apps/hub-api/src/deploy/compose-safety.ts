@@ -19,8 +19,10 @@ import { isReservedName, linkNames, RESERVED_NAME_WHY } from "./reserved-names";
 // a small set that is either already in Docker's default grant (adding it is a no-op) or is a common,
 // harmless addition. Anything else — including any future dangerous cap — is rejected.
 export const SAFE_CAPS = new Set([
-  // Docker default set (adding these via cap_add is a no-op):
-  "CHOWN", "DAC_OVERRIDE", "FSETID", "FOWNER", "MKNOD", "NET_RAW", "SETGID", "SETUID", "SETFCAP",
+  // Docker default set (adding these via cap_add is a no-op). NET_RAW is NOT here: Tugra drops it from every tenant container (raw sockets
+  // forge source addresses and ARP replies on networks shared with other tenants), so adding it is no longer a no-op: only the instance
+  // owner's opt-in or a hub-verified template's reviewed exception brings it back (see net-raw.ts).
+  "CHOWN", "DAC_OVERRIDE", "FSETID", "FOWNER", "MKNOD", "SETGID", "SETUID", "SETFCAP",
   "SETPCAP", "NET_BIND_SERVICE", "SYS_CHROOT", "KILL", "AUDIT_WRITE",
   // Common, non-escaping extras:
   "SYS_NICE", "IPC_LOCK",
@@ -523,8 +525,10 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
   }
   for (const c of toArray(svc.cap_add)) {
     const cap = String(c).toUpperCase().replace(/^CAP_/, "");
+    // raw sockets come back only with the instance owner's opt-in for the app (`allowHostBinds` carries it), see net-raw.ts
+    if (cap === "NET_RAW" && opts.allowHostBinds) continue;
     if (!SAFE_CAPS.has(cap) && !allow(`cap_add:${cap}`)) {
-      violate("cap_add of a non-allowlisted capability");
+      violate(cap === "NET_RAW" ? "cap_add of NET_RAW (raw sockets are dropped from every container; only the instance owner can allow them for an app)" : "cap_add of a non-allowlisted capability");
     }
   }
   for (const o of toArray(svc.security_opt)) {

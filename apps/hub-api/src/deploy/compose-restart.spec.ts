@@ -4,8 +4,9 @@ import { buildComposeUpScript, composeOverride } from "./compose-script";
 import { buildComposeGitUpScript } from "./compose-git";
 import type { AppSpec } from "./deploy-script";
 
+// The suite is about the OTHER override features: its apps use an owner who opted in to raw sockets (no NET_RAW drop is stamped, see net-raw.ts and net-raw.spec.ts for the default path).
 const app = (composeFile: string, extra: Partial<AppSpec> = {}): AppSpec =>
-  ({ id: "abc", source: "COMPOSE", composeFile, env: {}, hostPort: null, containerPort: null, ...extra }) as AppSpec;
+  ({ id: "abc", source: "COMPOSE", composeFile, env: {}, hostPort: null, containerPort: null, allowPrivilegedDockerOptions: true, ...extra }) as AppSpec;
 
 const overrideOf = (script: string, file = "docker-compose.tugra.yml"): string => {
   const m = script.match(new RegExp(`printf %s '([A-Za-z0-9+/=]+)' \\| base64 -d > \\S*${file.replace(".", "\\.")}`));

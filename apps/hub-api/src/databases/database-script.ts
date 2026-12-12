@@ -648,6 +648,8 @@ export function buildDatabaseRunScript(db: DbSpec): string {
     // the imported env first, then what the source's container ran with (its live env wins), then the managed login
     userEnvFlags,
     specRun ? specRun.flags.join(" ") : "",
+    // no raw sockets in a database container (a forged address or an ARP reply on tugra-net); a source container that was run with the capability keeps it
+    spec?.host?.capAdd?.some((c) => /^(CAP_)?(NET_RAW|ALL)$/i.test(c)) || spec?.host?.privileged ? "" : "--cap-drop NET_RAW",
     credEnvFlags,
     portFlag,
     shq(db.image),

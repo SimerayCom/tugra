@@ -3532,6 +3532,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        /**
+         * Allow privileged host options and raw sockets for an app (instance owner only)
+         * @description Instance owner, over a session (never a token). Turns on, for this app only: privileged docker options (--privileged, --device, host namespaces, host binds) and RAW SOCKETS. Every container Tugra runs for an app has the NET_RAW capability dropped by default: without it a container cannot forge the source address of a packet or send ARP replies on the networks it shares with other apps and with the ingress proxy. With this switch on, the app's containers keep Docker's default capabilities, NET_RAW included, and `cap_add: [NET_RAW]` / `--cap-add NET_RAW` are accepted. The change is recorded in the audit log. Applies on the next deploy.
+         */
         put: operations["AppPrivilegedController_set"];
         post?: never;
         delete?: never;

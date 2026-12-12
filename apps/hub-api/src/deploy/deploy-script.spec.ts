@@ -1329,7 +1329,7 @@ describe("deploy-script", () => {
     expect(s).toContain("docker pull -q 'nginx:1.27'");
     expect(s).toContain("docker tag 'nginx:1.27' tugra_abc:v1");
     expect(s).toContain("docker rm -f tugra_abc");
-    expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-apps 'tugra_abc:v1'");
+    expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v1'");
   });
 
   it("rollback (build=false): no prep, just runs the existing versioned tag", () => {
@@ -1337,7 +1337,7 @@ describe("deploy-script", () => {
     expect(s).not.toContain("docker pull");
     expect(s).not.toMatch(/^docker tag /m); // only the guarded re-naming of a lost tag, never a build tag
     expect(s).not.toContain("git clone");
-    expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-apps 'tugra_abc:old1'");
+    expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:old1'");
   });
 
   it("rollback (build=false): refuses (exit 7) if the local image is gone, BEFORE removing the live container", () => {
@@ -2517,7 +2517,7 @@ describe("deploy-script", () => {
     expect(s).not.toContain("/etc/tugra/builds/abc/.tugra-plan.json");
     expect(s).toContain("rm -f /etc/tugra/builds/abc.plan.json /etc/tugra/builds/abc.plan.json.tmp");
     expect(s).not.toContain("docker pull");
-    expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-apps 'tugra_abc:v2'");
+    expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v2'");
   });
 
   it("GIT + Dockerfile: docker build to the versioned tag", () => {
@@ -2640,7 +2640,7 @@ describe("deploy-script", () => {
       expect(s).not.toContain("nixpacks build");
       expect(s).not.toContain("docker push"); // pull path never pushes
       // and it still runs the container
-      expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network tugra-apps 'tugra_abc:v1'");
+      expect(s).toContain("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v1'");
     });
 
     it("buildBuildOnlyScript builds + pushes but does NOT run (for a build server)", () => {
@@ -2834,29 +2834,29 @@ describe("container ops + networking", () => {
 
   describe("byte-identity matrix (golden values; the scripts that pull an IMAGE were regenerated when the pull gained its local fallback)", () => {
     it("domain app run line is unchanged", () => {
-      expect(runLine(buildRunScript(dom, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --env-file /etc/tugra/env/abc.env --network tugra-proxy --label 'traefik.enable=true' --label 'traefik.http.routers.tugra_abc.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc.entrypoints=websecure' --label 'traefik.http.routers.tugra_abc.tls.certresolver=le' --label 'traefik.http.services.tugra_abc.loadbalancer.server.port=80' --label 'traefik.http.routers.tugra_abc-web.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc-web.entrypoints=web' --label 'traefik.http.routers.tugra_abc-web.middlewares=tugra_abc-redirect' --label 'traefik.http.middlewares.tugra_abc-redirect.redirectscheme.scheme=https' --label 'traefik.docker.network=tugra-proxy' 'tugra_abc:v1'");
+      expect(runLine(buildRunScript(dom, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --env-file /etc/tugra/env/abc.env --network tugra-proxy --label 'traefik.enable=true' --label 'traefik.http.routers.tugra_abc.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc.entrypoints=websecure' --label 'traefik.http.routers.tugra_abc.tls.certresolver=le' --label 'traefik.http.services.tugra_abc.loadbalancer.server.port=80' --label 'traefik.http.routers.tugra_abc-web.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc-web.entrypoints=web' --label 'traefik.http.routers.tugra_abc-web.middlewares=tugra_abc-redirect' --label 'traefik.http.middlewares.tugra_abc-redirect.redirectscheme.scheme=https' --label 'traefik.docker.network=tugra-proxy' 'tugra_abc:v1'");
     });
     it("domain + dbNetwork run line is unchanged (same single trailing cleanup + connect)", () => {
-      expect(runLine(buildRunScript({ ...dom, dbNetwork: true }, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --env-file /etc/tugra/env/abc.env --network tugra-proxy --label 'traefik.enable=true' --label 'traefik.http.routers.tugra_abc.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc.entrypoints=websecure' --label 'traefik.http.routers.tugra_abc.tls.certresolver=le' --label 'traefik.http.services.tugra_abc.loadbalancer.server.port=80' --label 'traefik.http.routers.tugra_abc-web.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc-web.entrypoints=web' --label 'traefik.http.routers.tugra_abc-web.middlewares=tugra_abc-redirect' --label 'traefik.http.middlewares.tugra_abc-redirect.redirectscheme.scheme=https' --label 'traefik.docker.network=tugra-proxy' 'tugra_abc:v1' && docker network connect tugra-net tugra_abc || { docker rm -f tugra_abc 2>/dev/null; false; }");
+      expect(runLine(buildRunScript({ ...dom, dbNetwork: true }, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --env-file /etc/tugra/env/abc.env --network tugra-proxy --label 'traefik.enable=true' --label 'traefik.http.routers.tugra_abc.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc.entrypoints=websecure' --label 'traefik.http.routers.tugra_abc.tls.certresolver=le' --label 'traefik.http.services.tugra_abc.loadbalancer.server.port=80' --label 'traefik.http.routers.tugra_abc-web.rule=Host(`x.com`)' --label 'traefik.http.routers.tugra_abc-web.entrypoints=web' --label 'traefik.http.routers.tugra_abc-web.middlewares=tugra_abc-redirect' --label 'traefik.http.middlewares.tugra_abc-redirect.redirectscheme.scheme=https' --label 'traefik.docker.network=tugra-proxy' 'tugra_abc:v1' && docker network connect tugra-net tugra_abc || { docker rm -f tugra_abc 2>/dev/null; false; }");
     });
     it("no-domain dbNetwork run line is unchanged", () => {
-      expect(runLine(buildRunScript({ ...withEnv, dbNetwork: true }, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --env-file /etc/tugra/env/abc.env --network tugra-net 'tugra_abc:v1'");
+      expect(runLine(buildRunScript({ ...withEnv, dbNetwork: true }, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW --env-file /etc/tugra/env/abc.env --network tugra-net 'tugra_abc:v1'");
     });
     it("no-domain raw --network run line is unchanged (operator owns the network)", () => {
-      expect(runLine(buildRunScript({ ...withEnv, dockerOptions: "--network mynet" }, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 '--network' 'mynet' --env-file /etc/tugra/env/abc.env 'tugra_abc:v1'");
+      expect(runLine(buildRunScript({ ...withEnv, dockerOptions: "--network mynet" }, "v1"))).toBe("docker run -d --name tugra_abc --restart unless-stopped --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --cap-drop NET_RAW '--network' 'mynet' --env-file /etc/tugra/env/abc.env 'tugra_abc:v1'");
     });
     it("whole swap scripts are unchanged when every new field is unset/null/0", () => {
       const unset: Partial<AppSpec> = { stopGracePeriodSec: null, drainSec: 0, restartMaxRetries: null, containerAlias: null, networks: [] };
-      expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("5be507e30b317b547e1ad336246fd618d8eabf903971511c778811b7b3db3f90");
-      expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6ad066fd43211f38ad1e00497c430454efadd685bf49b4940ef436a3a2e6e9fc");
-      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("784d90ff940ba9cf097672c271598cd25af800f7be76010c5d287561497cce84");
+      expect(sha(buildRunScript({ ...dom, ...unset }, "v1"))).toBe("b8847791455f40f136aacd0510cf242b5b860e289e24f298e74e8d2aa6b26962");
+      expect(sha(buildRunScript({ ...dom, dbNetwork: true, ...unset }, "v1"))).toBe("6f2a682b4abfedfa797b130a907a70b4cc925399786b803ef4762d653e738b17");
+      expect(sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", rollingOpts))).toBe("967585cb18c579a74e7f12b1b764676af981d024b695a8bff319c4eadfaa525a");
       expect(
         sha(buildRollingDeployScript({ ...dom, ...unset }, "v2", { ...rollingOpts, soak: { windowSec: 30, intervalSec: 5 } })),
-      ).toBe("0387b5452c28ac1d851c6f74a20a83f27f2f8765f7efdde37548a81c5090d65a");
+      ).toBe("0d73de2ad8fc2bdbc9422694cc92bdc827e69b72b219e450b97e4c17ed8326aa");
       expect(
         sha(buildRecreateDeployScript({ ...withEnv, dbNetwork: true, hostPort: 8080, ...unset }, "v2", { probe: { kind: "stableWait" }, prevVersion: "v1", ...gate })),
-      ).toBe("1c257250893b5f6cbaaf65548984b65b093b062e59733ba97b862eeba2a10055");
-      expect(sha(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("0a9c42f555a2cf0c14f6ef8bca38ab6f386be1a26f3272a683223ab2cad38bde");
+      ).toBe("0e1526ac57c73a2aba25236e53094f14f64a12c600d5f19760faa1b12a4c6ff1");
+      expect(sha(buildRunScript({ ...withEnv, dockerOptions: "--network mynet", ...unset }, "v1"))).toBe("a3cc1b832f98ddc88e645c7d4e13cf4f3787a31dbee53e05486c8713fbc9153c");
     });
   });
 
@@ -2905,10 +2905,10 @@ describe("container ops + networking", () => {
   describe("stopGracePeriodSec", () => {
     it("--stop-timeout sits after the log opts and before the image ref", () => {
       const l = runLine(buildRunScript({ ...base, stopGracePeriodSec: 45 }, "v1"));
-      expect(l).toContain("--log-opt max-file=3 --stop-timeout 45 --network tugra-apps 'tugra_abc:v1'");
+      expect(l).toContain("--log-opt max-file=3 --stop-timeout 45 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v1'");
     });
     it("unset keeps the contiguous pinned run line", () => {
-      expect(runLine(buildRunScript(base, "v1"))).toContain("--log-opt max-file=3 --network tugra-apps 'tugra_abc:v1'");
+      expect(runLine(buildRunScript(base, "v1"))).toContain("--log-opt max-file=3 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v1'");
       expect(runLine(buildRunScript(base, "v1"))).not.toContain("--stop-timeout");
     });
     it("hard cutover: docker stop -t N precedes rm -f, and follows the rollback exit-7 guard", () => {
@@ -3120,12 +3120,12 @@ describe("extra resource limits (swap, cpu shares, cpuset, pids, shm)", () => {
     expect(buildRunScript({ ...base, cpusetCpus: "" }, "v1")).toBe(plain);
     expect(runLine(plain)).not.toMatch(/--memory-swap|--cpu-shares|--cpuset-cpus|--pids-limit|--shm-size/);
     // the pre-existing pair stays contiguous and in its original place
-    expect(withLimits({ memoryMb: 256, cpus: 0.5 })).toContain("--log-opt max-file=3 --memory 256m --cpus 0.5 --network tugra-apps 'tugra_abc:v1'");
+    expect(withLimits({ memoryMb: 256, cpus: 0.5 })).toContain("--log-opt max-file=3 --memory 256m --cpus 0.5 --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v1'");
   });
 
   it("emits every flag, in a fixed order, right after --memory/--cpus", () => {
     const l = withLimits({ memoryMb: 256, memorySwapMb: 512, cpus: 0.5, cpuShares: 512, cpusetCpus: "0-1,3", pidsLimit: 200, shmSizeMb: 128 });
-    expect(l).toContain("--memory 256m --memory-swap 512m --cpus 0.5 --cpu-shares 512 --cpuset-cpus '0-1,3' --pids-limit 200 --shm-size 128m --network tugra-apps 'tugra_abc:v1'");
+    expect(l).toContain("--memory 256m --memory-swap 512m --cpus 0.5 --cpu-shares 512 --cpuset-cpus '0-1,3' --pids-limit 200 --shm-size 128m --cap-drop NET_RAW --network tugra-apps 'tugra_abc:v1'");
   });
 
   it("-1 is unlimited for swap and pids (tested with != null, not truthiness)", () => {

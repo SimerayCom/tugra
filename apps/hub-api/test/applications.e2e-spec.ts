@@ -1603,6 +1603,30 @@ describe("Applications / deploy (e2e)", () => {
     expect(deps.body[0].status).toBe("FAILED");
   });
 
+  it("raw sockets: every container Tugra runs for an app drops NET_RAW; only the instance owner's switch brings it back", async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request(app.getHttpServer()).post("/apps").set(auth).send({ name: "rawless", serverId, image: "nginx:alpine", hostPort: 8137 }).expect(201);
+    const id = created.body.id;
+    commands.length = 0;
+    nextExit = 0;
+    await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set(auth).expect(200);
+    await sleep(200);
+    const runLine = () => commands.join("\n").split("\n").find((l) => l.includes(`docker run -d --name tugra_${id}`)) ?? "";
+    expect(runLine()).toContain("--cap-drop NET_RAW");
+    // a member (a token) cannot take it back by asking for the capability
+    const res = await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: "--cap-add NET_RAW" }).expect(400);
+    expect(JSON.stringify(res.body)).toMatch(/NET_RAW/);
+    await request(app.getHttpServer()).put(`/apps/${id}/allow-privileged-docker-options`).set(auth).send({ allow: true }).expect(403);
+    // the owner's switch (what that endpoint sets): the app keeps Docker's default capabilities again, and the capability can be asked for
+    await prisma.application.update({ where: { id }, data: { allowPrivilegedDockerOptions: true } });
+    await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: "--cap-add NET_RAW" }).expect(200);
+    commands.length = 0;
+    await request(app.getHttpServer()).post(`/apps/${id}/deploy`).set(auth).expect(200);
+    await sleep(200);
+    expect(runLine()).not.toContain("--cap-drop NET_RAW");
+    expect(runLine()).toContain("--cap-add");
+  });
+
   it("deploys a host-port app via recreate and auto-rolls-back on a failed health gate (exit 3)", async () => {
     const created = await request(app.getHttpServer())
       .post("/apps")

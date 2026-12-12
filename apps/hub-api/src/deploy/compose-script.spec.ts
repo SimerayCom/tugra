@@ -28,9 +28,11 @@ const GATE = `if [ -f '/etc/tugra/compose/abc/.validated' ] && [ -f '/etc/tugra/
 const LABELS = "docker ps -aq --filter label=com.docker.compose.project=tugra_abc --filter label=com.docker.compose.project.working_dir='/etc/tugra/compose/abc'";
 const op = (sub: string): string => `${ENVF_PRE}\n${GATE}\n  ${opCmd(sub)}`;
 
+// The suite is about the OTHER override features: its apps use an owner who opted in to raw sockets (no NET_RAW drop is stamped, see net-raw.ts and net-raw.spec.ts for the default path).
 const base: AppSpec = {
   id: "abc",
   source: "COMPOSE",
+  allowPrivilegedDockerOptions: true,
   // the member states its own restart policy: the default-restart override (compose-restart.ts) is covered in its own suite
   composeFile: "services:\n  web:\n    image: nginx\n    restart: unless-stopped",
   env: {},
@@ -555,7 +557,7 @@ describe("composeTugraLabels (D5)", () => {
 
 
 describe("compose shared networks (hub-owned extra attachments)", () => {
-  const base = { id: "app1", name: "svc", composeFile: "services:\n  meilisearch:\n    image: a:1\n    restart: unless-stopped\n  web:\n    image: b:1\n    restart: unless-stopped\n", env: {} } as unknown as Parameters<typeof composeOverride>[0];
+  const base = { id: "app1", name: "svc", allowPrivilegedDockerOptions: true, composeFile: "services:\n  meilisearch:\n    image: a:1\n    restart: unless-stopped\n  web:\n    image: b:1\n    restart: unless-stopped\n", env: {} } as unknown as Parameters<typeof composeOverride>[0];
   const nets = [{ network: "svc-search", service: "meilisearch", aliases: ["meilisearch", "search"] }];
 
   it("without rows the override and the up script are exactly as before", () => {

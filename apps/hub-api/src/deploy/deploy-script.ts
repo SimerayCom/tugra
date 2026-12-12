@@ -4,6 +4,7 @@
  * (clone + Nixpacks/Dockerfile build) sources, optional domain (Traefik + SSL).
  */
 
+import { netRawFlags } from "./net-raw";
 import { SECRETS_ID_ARG, SECRET_ARG_FLAGS, isSecretBuildVar, secretMountSteps, secretsCacheId } from "./build-secret-args";
 import { buildFailedTail, buildGuardSteps, buildMeasureSteps, isMarkNonce, stableCgroupName } from "./build-cap";
 import { adoptedRecheck, networkGrantSteps, type NetworkGrantRef } from "./network-grant-script";
@@ -1990,6 +1991,8 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
     carry.ownLog ? "" : logRotationArgs(app.dockerOptions),
     limitArgs.join(" "),
     carry.flags,
+    // raw sockets (forged source addresses, ARP replies) only with the instance owner's opt-in: see net-raw.ts
+    netRawFlags(app),
     extraPortArgs,
     epFlag,
     // Operator-supplied raw flags (advanced) — tokenized + shell-quoted per word so they can't inject
@@ -2048,7 +2051,7 @@ function preDeployContainerArgs(app: AppSpec): string {
   const hostMountArgs = (app.hostMounts ?? [])
     .map((m) => `-v ${shq(`${m.hostPath}:${m.containerPath}${m.readOnly ? ":ro" : ""}`)}`)
     .join(" ");
-  return [envArg, net, volArgs, hostMountArgs].filter(Boolean).join(" ");
+  return [envArg, net, netRawFlags(app), volArgs, hostMountArgs].filter(Boolean).join(" ");
 }
 
 /** PRE-deploy hook: run the user command in a one-shot container of the NEW image, BEFORE the swap. Returns
