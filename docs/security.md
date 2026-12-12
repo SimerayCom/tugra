@@ -81,6 +81,34 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
 - **Registration gating.** After the first owner is created, sign-ups are closed unless the owner enables
   them or issues an invite.
 
+## Containers of tenant apps
+
+Every container Tugra runs for an app shares Docker networks with other apps and with the ingress proxy (`tugra-proxy`, `tugra-net`,
+`tugra-apps`). Two rules keep one app from answering for another:
+
+- **Raw sockets are off by default (`NET_RAW`).** Docker gives containers the `NET_RAW` capability, which lets a process forge the source
+  address of a packet and send ARP replies. On a shared bridge that is enough to pose as the proxy or as a neighbour's app at the address
+  level, whatever names the app is allowed to take. Tugra drops it from **every** container that runs app code: a classic `docker run`
+  (image, Git/Dockerfile, previews, apps taken over from Coolify) and its deploy hooks, every service of a compose stack (including the
+  hook run), swarm services, and managed databases. Ordinary traffic is unaffected: TCP, UDP, DNS, HTTP and `ping` (Docker lets `ping`
+  use unprivileged ICMP sockets) work as before. Build steps (`docker build`) and Tugra's own infrastructure containers are not covered by
+  this rule; the helpers already run with `--cap-drop ALL`.
+- **Only the instance owner can give it back, per app.** The switch is the owner-only, audited *Allow privileged host options and raw
+  sockets* setting of the app (`PUT /apps/:id/allow-privileged-docker-options`, session only, never a token). With it on, the app keeps
+  Docker's default capabilities (raw sockets included) and `cap_add: [NET_RAW]` / `--cap-add NET_RAW` are accepted. Nobody else can ask
+  for the capability in a compose file or in Docker options; a hub-verified catalog template may carry it only in its reviewed exceptions
+  (none do today). A service that adds the capability itself is left as it is: Docker will not drop what a container is told to add.
+- **Compose stacks adopted from Coolify keep their own files until they are taken over.** Tugra does not rewrite a stack it only adopted,
+  so the drop is not added to it: an adopted stack keeps `NET_RAW` until you take it over. This is an open exception, not a design goal.
+- **Names that belong to Tugra are reserved.** A tenant cannot use `tugra-` / `tugra_` names (the ingress proxy answers to `tugra-proxy`)
+  as a compose service name, hostname, link or network alias, or through the Docker options `--hostname`, `-h`, `--network-alias`,
+  `--link`, `--name` or the `alias=` field of `--network`. The options are read the way Docker reads them (CSV with quotes, any case),
+  and the rule cannot be excused by an exception or a grace window.
+
+Upgrading: apps lose `NET_RAW` the next time they are deployed (nothing is restarted by the upgrade itself), and every compose app gets a
+small Tugra override file on its next deploy. If an app really needs raw sockets (a network scanner, a VPN that opens its own raw
+sockets), the owner turns the switch on for that app.
+
 ## Outbound connections
 
 Every connection a Tugra hub can make, with its default state and off-switch. Nothing here carries app
