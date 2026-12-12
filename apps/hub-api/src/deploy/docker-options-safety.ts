@@ -2,7 +2,8 @@ import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
 import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
 import { LABEL_NAMESPACE_WHY, reservedLabelNamespace } from "./label-namespaces";
-import { isReservedName, linkNames, RESERVED_NAME_WHY } from "./reserved-names";
+import { isReservedName, RESERVED_NAME_WHY } from "./reserved-names";
+import { DockerOptionSyntaxError, dockerFlagNames, parseNetworkOpt } from "./docker-run-names";
 
 /** Max host bind-mounts per app — a sane cap so one app can't attach an unbounded number of host dirs. */
 export const MAX_HOST_MOUNTS = 20;
@@ -49,7 +50,7 @@ const VALUE_FLAGS = new Set([
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
   "--security-opt", "--cgroup-parent", "--label", "-l",
   // names the container answers to (see reserved-names.ts)
-  "--hostname", "-h", "--network-alias", "--net-alias", "--link",
+  "--hostname", "-h", "--network-alias", "--net-alias", "--link", "--add-host", "--domainname",
 ]);
 
 // docker-run short flags, split by whether they take a value (pflag semantics). Only `-v`/`-l` are gated,
@@ -160,6 +161,16 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
   const tokens = tokenizeOrThrow(raw);
 
   for (const { name, val } of walkFlags(tokens)) {
+    // EVERY flag that can make Docker answer to a name goes through the one parser (docker-run-names.ts), whatever the owner allowed: a tenant
+    // answering as the ingress proxy is an impersonation, not a host privilege.
+    let asked: string[] | null;
+    try {
+      asked = dockerFlagNames(name, val);
+    } catch (e) {
+      if (e instanceof DockerOptionSyntaxError) throw disallowed(`${name} value is not one Docker accepts (${e.message})`);
+      throw e;
+    }
+    if (asked?.some((n) => isReservedName(n))) throw reservedFlag(name);
 
     switch (name) {
       // ---- host-escape / privilege class: relaxed when `allow` (owner opted in) ----
@@ -176,12 +187,20 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         if (allow) break;
         throw disallowed("--device-cgroup-rule (host device access)");
       case "--network":
-      case "--net":
-        // `--network name=app_net,alias=tugra-proxy`: the alias key names the container on that network, owner opt-in or not
-        for (const m of val.matchAll(/(?:^|,)\s*alias\s*=\s*"?([^,"]*)"?/gi)) if (isReservedName(m[1])) throw reservedFlag(`${name} alias=`);
+      case "--net": {
+        // read as Docker reads it (CSV, quotes, case): a name asked for through `alias=` is judged above, owner opt-in or not (see the names pass)
+        let target: string;
+        try {
+          target = parseNetworkOpt(val).target;
+        } catch (e) {
+          if (e instanceof DockerOptionSyntaxError) throw disallowed(`${name} value is not one Docker accepts (${e.message})`);
+          throw e;
+        }
         if (allow) break;
-        if (dangerousNamespace(val)) throw disallowed(`${name} host/container`);
+        // `--network name=host` is the host network just like `--network host`: the namespace is judged on what Docker resolves
+        if (dangerousNamespace(target) || dangerousNamespace(val)) throw disallowed(`${name} host/container`);
         break;
+      }
       case "--pid":
       case "--ipc":
       case "--uts":
@@ -234,20 +253,6 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         }
         break;
       // ---- Tugra-integrity / cross-tenant class: ALWAYS blocked, even with `allow` ----
-      case "--hostname":
-      case "-h":
-        // Docker answers DNS for a container's hostname on every user-defined network it joins: `--hostname tugra-proxy` would be answered
-        // next to the real ingress proxy.
-        if (isReservedName(val)) throw reservedFlag(name);
-        break;
-      case "--network-alias":
-      case "--net-alias":
-        if (isReservedName(val)) throw reservedFlag(name);
-        break;
-      case "--link":
-        // `--link container[:alias]`: both halves are names
-        if (linkNames(val).some((n) => isReservedName(n))) throw reservedFlag(name);
-        break;
       case "--label":
       case "-l":
         // Tugra owns the `traefik.*` label namespace — it is how ingress routing/middleware is wired on the
