@@ -3229,7 +3229,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     let blind = row.failureCode === "cert_check_unavailable";
     // Let's Encrypt's weekly limit is per registered domain across the whole fleet: the orders of every takeover count
     const budget = queue.length > 0 ? await this.orderBudget(row.id, items, now) : new Map<string, number>();
-    for (const { i, d } of queue) if ((await this.renew(server.id, i, d, budget)) === "noopenssl") blind = true;
+    for (const { i, d } of queue) if ((await this.renew(server.id, i, d, budget, () => this.saveItems(row.id, items))) === "noopenssl") blind = true;
     await this.saveItems(row.id, items);
     const verified = isVerified(items);
     // a check the box cannot make, or Coolify's certificate still served past the limit, is a failure the owner sees, never a quiet stop
@@ -3344,7 +3344,7 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
    * One domain: is a new certificate already served? If not, and its registered domain has orders left this week, take the fallback away and
    * wait for one; put the fallback back when none comes. A certificate still valid past the renewal window is never taken away.
    */
-  private async renew(serverId: string, item: TakeoverItem, d: TakeoverItem["domains"][number], budget: Map<string, number>): Promise<"noopenssl" | void> {
+  private async renew(serverId: string, item: TakeoverItem, d: TakeoverItem["domains"][number], budget: Map<string, number>, persist: () => Promise<unknown>): Promise<"noopenssl" | void> {
     if (keepable(item, d.host, this.world.now())) {
       d.cert = "kept";
       return;
@@ -3370,6 +3370,8 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     budget.set(reg, (budget.get(reg) ?? 0) + 1);
     ((item.certOrders ??= {})[d.host] ??= []).push(this.world.now().toISOString());
     item.certOrders[d.host] = item.certOrders[d.host].slice(-10);
+    // written down before the fallback goes: the hub's in-flight view reads this to know an order is open (a restart now would leave the domain without Coolify's certificate)
+    await persist();
     // take the fallback away so the proxy asks for a new certificate, and wait for it
     await removeFallback();
     for (let n = 0; n < CERT_POLLS; n++) {

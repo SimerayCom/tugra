@@ -188,6 +188,17 @@ describe("InFlightService.list", () => {
       for (const status of ["TESTING", "SWAPPING", "GIVING_BACK"]) expect((await make({ takeover: [takeover(status, { coolifySide: { source: { goneSince: T0.toISOString() } } })] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
     });
 
+    it("a gone SWAPPED takeover still holds its server while a certificate order is open (Coolify's certificate is off for about a minute), and stops once the order is old", async () => {
+      const gone = { guard: "on", source: { goneSince: T0.toISOString() } };
+      const ordered = (at: Date) => [{ certOrders: { "a.example.com": [at.toISOString()] } }, { certOrders: {} }];
+      const open = takeover("SWAPPED", { coolifySide: gone, items: ordered(new Date("2026-11-27T10:08:00.000Z")) });
+      expect((await make({ takeover: [open] }).svc.list()).map((i) => i.kind)).toEqual(["takeover"]);
+      const old = takeover("SWAPPED", { coolifySide: gone, items: ordered(new Date("2026-11-27T10:00:00.000Z")) });
+      expect(await make({ takeover: [old] }).svc.list()).toEqual([]);
+      const other = takeover("SWAPPED", { coolifySide: gone, items: [{ certOrders: { "a.example.com": ["not a date"], "b.example.com": "x" } }, null, "x"] });
+      expect(await make({ takeover: [other] }).svc.list()).toEqual([]);
+    });
+
     it("does not list a takeover twice when the run that carries it is listed", async () => {
       const { svc } = make({ run: [run()], takeover: [takeover("SWAPPING", { runId: "run1" })] });
       expect((await svc.list()).map((i) => i.kind)).toEqual(["migration-run"]);

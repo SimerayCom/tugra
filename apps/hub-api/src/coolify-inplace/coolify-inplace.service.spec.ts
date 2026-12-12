@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { Role } from "@prisma/client";
 import { CoolifyInPlaceService, DB_FINGERPRINT_T, phaseOf } from "./coolify-inplace.service";
+import { RunLeaseLostError } from "../migration-runs/core/run-contract";
 import { ownRemovals } from "./inplace-guard.testing";
 import { Box, FakeCoolifyApi, H, PROXY_ID, type BoxApp, type BoxDb } from "./inplace-box";
 import { PlanSchema } from "./dto";
@@ -3290,7 +3291,8 @@ describe("a test again looks at the box again", () => {
       if (script.includes("stop_one()")) seen.push({ n: [...script.matchAll(/^stop_one '/gm)].length, ms: ms ?? 0 });
       return orig(sid, script, ms, opts);
     };
-    await swapOk(t);
+    const v = await swapOk(t);
+    await t.svc.verify(ACTOR, v.id);
     expect(seen.length).toBeGreaterThan(0);
     for (const s of seen) expect(s.ms).toBe(30_000 + 130_000 * s.n);
     expect(seen.reduce((a, s) => a + s.n, 0)).toBeGreaterThanOrEqual(2);
@@ -3879,5 +3881,46 @@ describe("a swapped takeover whose Coolify side is gone from the box", () => {
     t.box.coolifyProxyGone = true;
     await t.svc.sweepFallbacks();
     expect(sourceOf(t, v.id).goneSince).toBeDefined();
+  });
+  it("a read of the box that is refused (the lease is lost) is an unreadable box, never proof that Coolify's side is gone", async () => {
+    const t = build();
+    const v = await stuck(t);
+    t.box.coolifyProxyGone = true;
+    const exec = t.box.exec.bind(t.box);
+    let refused = false;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      if (!refused && c.includes("TUGRA_SWAP_STATUS_END")) {
+        refused = true;
+        throw new RunLeaseLostError("run1");
+      }
+      return exec(s, c, ...rest);
+    };
+    await t.svc.verify(ACTOR, v.id);
+    expect(refused).toBe(true);
+    expect(sourceOf(t, v.id).goneSince).toBeUndefined();
+    expect(sourceOf(t, v.id).unreadSince).toBeDefined();
+  });
+  it("a certificate order is on the row before Coolify's certificate is taken away (the hub's in-flight view reads it)", async () => {
+    const t = build();
+    t.box.leWorks = false;
+    const seen: number[] = [];
+    const exec = t.box.exec.bind(t.box);
+    const sleep = t.box.sleep.bind(t.box);
+    let removed = false;
+    t.box.exec = async (s: string, c: string, ...rest: never[]) => {
+      if (c.includes("TUGRA_IP_FALLBACK_REMOVED")) removed = true;
+      return exec(s, c, ...rest);
+    };
+    t.box.sleep = async () => {
+      if (removed) {
+        const items = ([...t.rows.values()][0]?.items ?? []) as { certOrders?: Record<string, string[]> }[];
+        seen.push(items.reduce((n, i) => n + Object.values(i.certOrders ?? {}).reduce((m, l) => m + l.length, 0), 0));
+      }
+      return sleep();
+    };
+    const v = await swapOk(t);
+    await t.svc.verify(ACTOR, v.id);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((n) => n >= 1)).toBe(true);
   });
 });
