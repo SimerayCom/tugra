@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.96] - 2026-12-12
+
+- **Fixed: a takeover whose Coolify is gone held the hub's update for ever.** A swapped Coolify takeover counted as work in flight until its certificates and checks were done, even when Coolify's proxy no longer exists on the server and Tugra's proxy holds the ports (for instance after Coolify was retired): the automatic update stayed on "held, in flight" for days. Such a takeover no longer holds its server, and one whose server cannot be read says so after 30 minutes instead of waiting silently. A takeover with a certificate order open (Coolify's certificate is off for about a minute) still counts as in flight.
+- Tests: the loop-lag and write-fence reboot specs are stable on a loaded machine.
+
 ## [0.1.0-beta.95] - 2026-12-11
 
 - beta.94 tag was not published (an unstable web test in the release run: a screen that settles after chained requests needed more than the 1 s default wait on a loaded runner). The tests now wait up to 5 s for a slow render; their assertions are unchanged.
