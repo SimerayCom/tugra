@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { BrandMark, PoweredBy } from "../../components/branding";
+import { AuthPageGuard } from "../../components/auth-page-guard";
 
 export default function AuthLayout({ children }: { children: ReactNode }) {
   return (
@@ -24,7 +25,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         >
           <BrandMark size={48} nameSize={28} />
         </div>
-        {children}
+        <AuthPageGuard>{children}</AuthPageGuard>
         <PoweredBy />
       </div>
     </div>
