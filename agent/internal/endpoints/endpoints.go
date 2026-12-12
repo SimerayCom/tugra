@@ -206,7 +206,16 @@ func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 	m.mu.Unlock()
 	done := make(chan SaveResult, 1)
 	go func() {
-		defer m.saving.Store(false)
+		// The worker is "saving" until its write is committed AND published, and not a moment after the caller can know it: the flag is
+		// cleared BEFORE the outcome is sent. Cleared after (a defer), an Apply that returned on the outcome could start the next one while
+		// the flag was still set and be refused with ErrSaveBusy by a worker that had already finished. The deferred clear only covers a
+		// panic on the way (it must not run after a normal release: by then a newer worker may own the flag).
+		released := false
+		defer func() {
+			if !released {
+				m.saving.Store(false)
+			}
+		}()
 		err := m.writeState(next)
 		res := SaveResult{Err: err}
 		if err == nil {
@@ -218,6 +227,8 @@ func (m *Manager) Apply(rev int64, list []Endpoint) (changed bool, err error) {
 		} else {
 			res.Err = fmt.Errorf("%w: %v", ErrSaveFailed, err)
 		}
+		released = true
+		m.saving.Store(false)
 		done <- res
 	}()
 	wait := m.persistTimeout

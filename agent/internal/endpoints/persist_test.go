@@ -127,3 +127,26 @@ func TestHungSaveIsPendingAndALateCommitPublishesWithTheFile(t *testing.T) {
 		t.Fatalf("a newer revision after the disk answered: changed=%v err=%v", changed, err)
 	}
 }
+
+// An Apply that has returned its outcome leaves nothing running: the next Apply is never refused as busy by a worker that already
+// finished. (The worker used to clear its "saving" flag after sending the outcome, so a caller that went straight on could meet it.)
+func TestAnApplyThatReturnedIsNeverFollowedByBusy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "endpoints.json")
+	m, err := Open(path, Endpoint{URL: bootURL}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.writeFile = func(name string, b []byte, perm os.FileMode) error { return os.WriteFile(name, b, perm) }
+	for rev := int64(1); rev <= 3000; rev++ {
+		url := "wss://a.example.com/agent"
+		if rev%2 == 0 {
+			url = "wss://b.example.com/agent"
+		}
+		if _, err := m.Apply(rev, list(url)); err != nil {
+			t.Fatalf("Apply(rev %d) right after the previous one returned: %v (a finished save must not read as busy)", rev, err)
+		}
+	}
+	if !m.Quiesce(2 * time.Second) {
+		t.Fatal("the worker is still saving after the last Apply returned")
+	}
+}
