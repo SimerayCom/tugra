@@ -4,6 +4,7 @@ import { parse } from "yaml";
 import { reservedLabelNamespace } from "./label-namespaces";
 import { classifyViolation, type Violation } from "./compose-policy-rules";
 import { appIdOfProject, foreignOwnedImage } from "./owned-image";
+import { isReservedName, linkNames, RESERVED_NAME_WHY } from "./reserved-names";
 
 // A fork-free compose OVERRIDE is user-authored, written verbatim to the host, and run by the agent
 // (`docker compose up`) with the host docker socket — so `privileged`, a docker.sock bind, host
@@ -93,7 +94,7 @@ const showKey = (k: string): string => (k.length > 64 ? `${k.slice(0, 64)}...` :
 // (managed apps/DBs). A tenant compose that sets `container_name` to one of these could collide with — or
 // impersonate — a Tugra-managed container (e.g. DoS the one-shot `tugra-patch` host-patch helper, or get a
 // name-based lookup to resolve to the tenant's container). The prefix is reserved.
-const RESERVED_CONTAINER_NAME = /^tugra[-_]/i;
+const RESERVED_CONTAINER_NAME = { test: (v: string): boolean => isReservedName(v) };
 
 // Host path prefixes whose bind-mount exposes the host filesystem / runtime to the container.
 const SENSITIVE_PREFIXES = [
@@ -455,6 +456,26 @@ function checkTopLevelKeys(doc: Record<string, unknown>): void {
   }
 }
 
+/**
+ * Every way a service can make Docker answer to a name besides its container name: the SERVICE NAME (an alias on every network it joins),
+ * `hostname`, the aliases it asks for on a network, and the names of its `links`. None may be a reserved name (see reserved-names.ts).
+ * The message starts with "reserved name:" (the policy rule `reserved-name`, never excusable). Interpolated values are judged on the
+ * resolved model the hub builds at every deploy.
+ */
+function checkReservedNames(service: string, svc: Record<string, unknown>): void {
+  const bad = (field: string): void => violate(`reserved name: ${field} (${RESERVED_NAME_WHY})`);
+  if (isReservedName(service)) bad(`service name "${showKey(service)}"`);
+  if (isReservedName(svc.hostname)) bad(`service "${showKey(service)}" hostname`);
+  const nets = svc.networks;
+  if (nets && typeof nets === "object" && !Array.isArray(nets)) {
+    for (const [net, conf] of Object.entries(nets as Record<string, unknown>)) {
+      const aliases = conf && typeof conf === "object" && !Array.isArray(conf) ? (conf as { aliases?: unknown }).aliases : undefined;
+      for (const a of toArray(aliases)) if (isReservedName(a)) bad(`service "${showKey(service)}" network alias on "${showKey(net)}"`);
+    }
+  }
+  for (const l of toArray(svc.links)) if (linkNames(l).some((n) => isReservedName(n))) bad(`service "${showKey(service)}" link`);
+}
+
 function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: string | null, opts: SafeComposeOpts = {}): void {
   const allow = allowFor(name, opts);
   if (isTrue(svc.privileged) && !allow("privileged")) violate("privileged: true");
@@ -471,6 +492,7 @@ function checkService(name: string, svc: Record<string, unknown>, gitCloneRoot: 
   if (typeof svc.container_name === "string" && RESERVED_CONTAINER_NAME.test(svc.container_name)) {
     violate(`container_name "${svc.container_name}" (the tugra-/tugra_ prefix is reserved for Tugra-managed containers)`);
   }
+  checkReservedNames(name, svc);
   if (isDangerousNamespace(svc.network_mode) && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) violate("network_mode host/container");
   // `network_mode: <name>` joins ANY existing docker network by name (tugra-proxy, another tenant's, the panel's).
   if (svc.network_mode != null && !isDangerousNamespace(svc.network_mode) && String(svc.network_mode).trim().toLowerCase() !== "none" && !allow(`network_mode:${String(svc.network_mode).trim().toLowerCase()}`)) {

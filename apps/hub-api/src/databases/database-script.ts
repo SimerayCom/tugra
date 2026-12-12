@@ -5,6 +5,7 @@
  * Redis which takes a `--requirepass` command argument).
  */
 
+import { isReservedName } from "../deploy/reserved-names";
 import { pullOrLocalSteps } from "../deploy/image-fallback";
 import { runSpecArgs, withManagedPassword, type DbRunSpec } from "./db-run-spec";
 
@@ -271,7 +272,7 @@ export function isFormerDbContainerName(a: string): boolean {
 }
 
 export function isDbNetworkAlias(a: string): boolean {
-  return a.length >= 1 && a.length <= 253 && !/^tugra[-_]/i.test(a) && a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+  return a.length >= 1 && a.length <= 253 && !isReservedName(a) && a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
 }
 
 export interface DbVolume {

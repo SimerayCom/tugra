@@ -9,6 +9,7 @@
  * Secrets: the host script prints every value base64-encoded; the hub parses them into memory and the database service stores the spec encrypted
  * (like the credentials). Nothing here logs, throws or returns a value in a message: a difference is a list of NAMES (flag names, variable names).
  */
+import { isReservedName } from "../deploy/reserved-names";
 import { createHash } from "node:crypto";
 
 export const SPEC_MARK = "TUGRA_DBSPEC";
@@ -405,7 +406,9 @@ export function hostOfRead(v: unknown): DbRunHost | null {
   const hn = top.Hostname;
   if (typeof hn === "string" && hn !== "" && hn !== id.slice(0, 12)) {
     if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(hn)) return null;
-    out.hostname = hn;
+    // a hostname Docker answers DNS for on every network the container joins: a reserved one would be answered next to a Tugra container
+    if (isReservedName(hn)) unsupported.push("hostname");
+    else out.hostname = hn;
   }
   const nets = top.Networks;
   if (nets && typeof nets === "object") {
@@ -483,7 +486,7 @@ function validHost(h: unknown): h is DbRunHost {
     if (["shmSize", "cpuShares", "nanoCpus", "cpuQuota", "cpuPeriod", "memory", "memorySwap", "memoryReservation", "memorySwappiness", "pidsLimit"].includes(k) && intOf(v) === null) return false;
     if (["init", "privileged", "readOnly", "oomKillDisable"].includes(k) && v !== true) return false;
     if ((k === "cpusetCpus" || k === "cpusetMems") && (typeof v !== "string" || !/^[0-9,-]{1,64}$/.test(v))) return false;
-    if (k === "hostname" && (typeof v !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(v))) return false;
+    if (k === "hostname" && (typeof v !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(v) || isReservedName(v))) return false;
     if ((k === "sysctls" || k === "tmpfs") && strMap(v) === null) return false;
     if (k === "ulimits" && (!Array.isArray(v) || !v.every((u: { name?: unknown; soft?: unknown; hard?: unknown }) => typeof u?.name === "string" && /^[a-z]{1,20}$/.test(u.name) && intOf(u.soft) !== null && intOf(u.hard) !== null))) return false;
     if (k === "log" && (!v || typeof v !== "object" || typeof (v as { type?: unknown }).type !== "string" || !/^[a-z0-9_-]{1,32}$/.test((v as { type: string }).type) || strMap((v as { opts?: unknown }).opts) === null)) return false;

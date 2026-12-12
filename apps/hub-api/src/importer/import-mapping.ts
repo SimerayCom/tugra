@@ -1,3 +1,4 @@
+import { isReservedName } from "../deploy/reserved-names";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
@@ -81,7 +82,6 @@ export function validateName(kind: NameKind, raw: string): NameCheck {
 }
 
 const ALIAS_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-const RESERVED_ALIAS_RE = /^tugra[-_]/i;
 const DB_IDENT_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 export const isValidAlias = (s: string): boolean => ALIAS_RE.test(s);
 export const isValidDbIdentifier = (s: string): boolean => DB_IDENT_RE.test(s);
@@ -382,7 +382,7 @@ export function resolveMapping(fleet: ForeignFleet, plan: ImportPlan, doc: Impor
         if (a !== null) bad("alias.unsupported", item.itemRef, "containerAlias");
       } else if (a !== null) {
         if (!isValidAlias(a)) bad("alias.invalid", item.itemRef, "containerAlias");
-        else if (RESERVED_ALIAS_RE.test(a)) bad("alias.reserved", item.itemRef, "containerAlias");
+        else if (isReservedName(a)) bad("alias.reserved", item.itemRef, "containerAlias");
         else {
           const key = lc(a);
           const own = existing?.containerAlias ? lc(existing.containerAlias) : undefined;

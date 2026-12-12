@@ -1,3 +1,4 @@
+import { isReservedName } from "../deploy/reserved-names";
 import { sourceUsableBy } from "../git-sources/source-scope";
 import type { PrProvider } from "../webhooks/pr-events";
 import {
@@ -5284,7 +5285,7 @@ export class ApplicationsService {
     if (app.clusterId) throw new BadRequestException("network aliases aren't supported for clustered (swarm) apps yet");
     // Defence-in-depth over the DTO: never let a reserved tugra- name onto the shared network (traefik,
     // the panel routers, the agent, tugra_db_<id>) — a tenant could otherwise hijack their DNS name.
-    const reserved = aliases.find((a) => /^tugra[-_]/i.test(a));
+    const reserved = aliases.find((a) => isReservedName(a));
     if (reserved) throw new BadRequestException(`'${reserved}' is reserved for Tugra-managed containers`);
     // A network alias equal to a stable container alias (this app's or another same-server app's) would bypass the
     // (serverId, containerAlias) unique index through this setter.
@@ -5319,7 +5320,7 @@ export class ApplicationsService {
       if (!isUserNetworkNameAllowed(n)) throw new BadRequestException(`'${n}' is a reserved network name`);
     }
     const alias = cfg.containerAlias;
-    if (alias && /^tugra[-_]/i.test(alias)) throw new BadRequestException(`'${alias}' is reserved for Tugra-managed containers`);
+    if (alias && isReservedName(alias)) throw new BadRequestException(`'${alias}' is reserved for Tugra-managed containers`);
     const names = (cfg.networks ?? []).filter((n) => n !== APPS_NETWORK);
     // ONE transaction: the claims on the network names and the write of the app's settings commit together. A refusal anywhere (another
     // team's name, a taken alias, a unique-index hit) rolls the claims back with it, so a refused request reserves nothing.

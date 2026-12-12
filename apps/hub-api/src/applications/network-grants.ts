@@ -1,3 +1,4 @@
+import { isReservedName } from "../deploy/reserved-names";
 import { BadRequestException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -106,5 +107,5 @@ export async function authorizeNetworksIn(
 export function appNetworkNames(app: { networks?: string[] | null; composeNetworks?: unknown }): string[] {
   const compose = Array.isArray(app.composeNetworks) ? (app.composeNetworks as { network?: string }[]).map((r) => r.network).filter((n): n is string => typeof n === "string") : [];
   // the hub's own networks (tugra-net, tugra-apps, tugra-proxy ...) are not grantable names
-  return [...new Set([...(app.networks ?? []), ...compose])].filter((n) => !/^tugra[-_]/i.test(n));
+  return [...new Set([...(app.networks ?? []), ...compose])].filter((n) => !isReservedName(n));
 }

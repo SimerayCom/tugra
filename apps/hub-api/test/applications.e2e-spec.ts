@@ -1038,6 +1038,34 @@ describe("Applications / deploy (e2e)", () => {
       .expect(400);
   });
 
+  it("refuses a reserved name on every path a tenant has to name a container (the ingress proxy answers to tugra-proxy)", async () => {
+    const auth = { Authorization: `Bearer ${token}` };
+    const bodies: Array<[string, string]> = [
+      ["hostname", "services:\n  web:\n    image: nginx\n    hostname: tugra-proxy\n"],
+      ["service name", "services:\n  tugra-proxy:\n    image: nginx\n"],
+      ["network alias", "services:\n  web:\n    image: nginx\n    networks:\n      default:\n        aliases: [tugra-proxy]\n"],
+      ["link", "services:\n  web:\n    image: nginx\n    links: ['db:tugra-proxy']\n"],
+    ];
+    for (const [what, composeFile] of bodies) {
+      const res = await request(app.getHttpServer()).post("/apps").set(auth).send({ name: `rn-${what.replace(" ", "-")}`, serverId, source: "COMPOSE", composeFile }).expect(400);
+      expect(JSON.stringify(res.body)).toMatch(/reserved name/);
+    }
+    const ok = await request(app.getHttpServer())
+      .post("/apps")
+      .set(auth)
+      .send({ name: "rn-fine", serverId, source: "COMPOSE", composeFile: "services:\n  web:\n    image: nginx\n    hostname: web-one\n" })
+      .expect(201);
+    const id = ok.body.id;
+    // the same gate on the update paths: the stored compose and the app's docker options
+    await request(app.getHttpServer()).put(`/apps/${id}/compose-file`).set(auth).send({ composeFile: bodies[0][1] }).expect(400);
+    for (const dockerOptions of ["--hostname tugra-proxy", "-h tugra-proxy", "--network-alias tugra-proxy", "--link x:tugra-proxy", "--network name=n,alias=tugra-proxy"]) {
+      const res = await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions }).expect(400);
+      expect(JSON.stringify(res.body)).toMatch(/reserved name/);
+    }
+    await request(app.getHttpServer()).put(`/apps/${id}/network-aliases`).set(auth).send({ aliases: ["TUGRA-proxy"] }).expect(400);
+    await request(app.getHttpServer()).put(`/apps/${id}/docker-options`).set(auth).send({ dockerOptions: "--hostname web-one --network-alias api" }).expect(200);
+  });
+
   it("stores private registry credentials without exposing the token", async () => {
     const appRes = await request(app.getHttpServer())
       .post("/apps")

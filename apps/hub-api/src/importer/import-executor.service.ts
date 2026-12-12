@@ -1,3 +1,4 @@
+import { isReservedName } from "../deploy/reserved-names";
 import { imageRegistryHost, registryUrlHost } from "./registry-host";
 import { DEPLOY_LOGS_PER_APP, type SourceDeployment } from "./sources/coolify-map";
 import { gitSourcesUsableBy } from "../git-sources/source-scope";
@@ -606,7 +607,7 @@ export class ImportExecutorService {
       if (internalOnly && choice?.privateNetwork !== false) {
         const member = res.membersKept[0];
         const net = privateNetworkName(name);
-        const alias = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(member) && member.length <= 63 && !/^tugra[-_]/i.test(member) ? member : undefined;
+        const alias = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(member) && member.length <= 63 && !isReservedName(member) ? member : undefined;
         // the member also answers to the source's own container name (Coolify: `<member>-<service uuid>`), so a dependent whose value
         // already names it keeps that value exactly as it is (a move never has to rewrite a working variable)
         const own = sourceKind === "coolify" ? `${member}-${svc.sourceRef}`.toLowerCase() : "";

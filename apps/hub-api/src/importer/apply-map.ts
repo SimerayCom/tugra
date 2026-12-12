@@ -1,3 +1,4 @@
+import { isReservedName } from "../deploy/reserved-names";
 import type { CreateDatabaseInput } from "../databases/dto";
 import type { CreateAppInput, SetBuildInput, SetContainerCommandInput, SetCustomLabelsInput, SetHealthCheckInput, SetLimitsInput, SetRestartPolicyInput } from "../applications/dto";
 import { INLINE_DOCKERFILE_MAX, SetBuildSchema, SetContainerCommandSchema, SetCustomLabelsSchema, SetDomainOptionsSchema, SetExtraDomainsSchema, SetHealthCheckSchema, SetLimitsSchema, SetRedirectsSchema, SetRestartPolicySchema, SetVolumesSchema, SetWatchPathsSchema, inlineDockerfileProblem } from "../applications/dto";
@@ -259,7 +260,7 @@ export interface PostCreateConfig {
  */
 export function importAliasOf(alias: string): string | undefined {
   const a = alias.trim().toLowerCase();
-  if (!a || a.length > 253 || /^tugra[-_]/.test(a)) return undefined;
+  if (!a || a.length > 253 || isReservedName(a)) return undefined;
   return a.split(".").every((l) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) ? a : undefined;
 }
 

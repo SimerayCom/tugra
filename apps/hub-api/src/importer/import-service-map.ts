@@ -1,3 +1,4 @@
+import { isReservedName } from "../deploy/reserved-names";
 import { parse, stringify } from "yaml";
 import { assertSafeCompose, isSensitivePath } from "../deploy/compose-safety";
 import { validateConfigMountTarget } from "../templates/template-manifest";
@@ -490,7 +491,7 @@ export function transformServiceCompose(input: ServiceTransformInput): ServiceTr
     for (const [key, raw] of Object.entries(top.networks as Record<string, unknown>)) {
       // A network that names a Tugra-managed one (or the host) is NOT quietly neutralised: the safety gate refuses it, so the whole service fails closed.
       const named = isObj(raw) ? String(typeof raw.name === "string" ? raw.name : isObj(raw.external) && typeof raw.external.name === "string" ? raw.external.name : key) : key;
-      const hostile = /^tugra[-_]/i.test(named) || named.toLowerCase() === "host";
+      const hostile = isReservedName(named) || named.toLowerCase() === "host";
       if (!hostile && isObj(raw) && (raw.external != null || raw.name != null || raw.driver != null || raw.driver_opts != null)) {
         nets[key] = {};
         note(`network:${key}`, "an external, named or driver-bound network is declared as a plain one on the target", "warn");

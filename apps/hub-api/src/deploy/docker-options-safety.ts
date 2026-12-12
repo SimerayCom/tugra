@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { SAFE_CAPS, isSensitivePath } from "./compose-safety";
 import { tokenizeDockerOptions, type HostMount } from "./deploy-script";
 import { LABEL_NAMESPACE_WHY, reservedLabelNamespace } from "./label-namespaces";
+import { isReservedName, linkNames, RESERVED_NAME_WHY } from "./reserved-names";
 
 /** Max host bind-mounts per app — a sane cap so one app can't attach an unbounded number of host dirs. */
 export const MAX_HOST_MOUNTS = 20;
@@ -47,6 +48,8 @@ const VALUE_FLAGS = new Set([
   "-v", "--volume", "--volumes-from", "--mount", "--device", "--device-cgroup-rule", "--cap-add",
   "--network", "--net", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
   "--security-opt", "--cgroup-parent", "--label", "-l",
+  // names the container answers to (see reserved-names.ts)
+  "--hostname", "-h", "--network-alias", "--net-alias", "--link",
 ]);
 
 // docker-run short flags, split by whether they take a value (pflag semantics). Only `-v`/`-l` are gated,
@@ -70,6 +73,10 @@ function checkVolumeSource(source: string, what: string): void {
   if (!source) return;
   if (isDockerSock(source)) throw disallowed("docker socket bind");
   if (isSensitivePath(source)) throw disallowed(`${what} of sensitive host path ${source}`);
+}
+
+function reservedFlag(flag: string): BadRequestException {
+  return disallowed(`${flag} names a reserved name (${RESERVED_NAME_WHY})`);
 }
 
 function disallowed(what: string): BadRequestException {
@@ -170,6 +177,8 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         throw disallowed("--device-cgroup-rule (host device access)");
       case "--network":
       case "--net":
+        // `--network name=app_net,alias=tugra-proxy`: the alias key names the container on that network, owner opt-in or not
+        for (const m of val.matchAll(/(?:^|,)\s*alias\s*=\s*"?([^,"]*)"?/gi)) if (isReservedName(m[1])) throw reservedFlag(`${name} alias=`);
         if (allow) break;
         if (dangerousNamespace(val)) throw disallowed(`${name} host/container`);
         break;
@@ -221,6 +230,20 @@ export function assertSafeDockerOptions(raw: string | null | undefined, opts: { 
         }
         break;
       // ---- Tugra-integrity / cross-tenant class: ALWAYS blocked, even with `allow` ----
+      case "--hostname":
+      case "-h":
+        // Docker answers DNS for a container's hostname on every user-defined network it joins: `--hostname tugra-proxy` would be answered
+        // next to the real ingress proxy.
+        if (isReservedName(val)) throw reservedFlag(name);
+        break;
+      case "--network-alias":
+      case "--net-alias":
+        if (isReservedName(val)) throw reservedFlag(name);
+        break;
+      case "--link":
+        // `--link container[:alias]`: both halves are names
+        if (linkNames(val).some((n) => isReservedName(n))) throw reservedFlag(name);
+        break;
       case "--label":
       case "-l":
         // Tugra owns the `traefik.*` label namespace — it is how ingress routing/middleware is wired on the
