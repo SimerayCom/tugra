@@ -73,6 +73,24 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
   Cloudflare edge range) and Cloudflare in front of the web port with no reverse proxy in between (list the Cloudflare
   ranges in `HUB_TRUSTED_PROXY_CIDRS` in that topology). Do not set `forwardedHeaders.trustedIPs` on the bundled
   Traefik entry points: the hub relies on Traefik reporting the peer it actually saw.
+- **Client address in deployed apps.** Every app behind the server's proxy receives `X-Forwarded-For` and `X-Real-Ip`
+  rebuilt by Traefik from the hop that connected to it (whatever a client sent in those two is discarded). Other
+  client-address headers (`CF-Connecting-IP`, `True-Client-IP`, `X-Client-IP`, `Forwarded` and similar) pass through
+  unchanged, so an app must not trust them unless the request provably came through the service that sets them. For a
+  domain proxied by Cloudflare, turn on **Only through Cloudflare** in the app's domain options (the `cloudflare` entry of
+  the IP allowlist; API `PUT /apps/:id/domain-options` with `"ipAllowlist": ["cloudflare"]`). The proxy then answers
+  403 to any hop outside Cloudflare's published edge ranges (the vendored list above, refreshed with each release and
+  applied on the app's next deploy), removes `True-Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`,
+  `Forwarded` and `X-Original-Forwarded-For`, and keys the app's rate limit on `CF-Connecting-IP`. The app reads the
+  visitor from `CF-Connecting-IP`; `X-Forwarded-For` carries the Cloudflare edge address. Other lines of the allowlist
+  stay admitted next to Cloudflare (and can send any header). The lock is refused for clustered apps (the swarm routing
+  mesh replaces the address), tunnel-exposed apps (`cloudflared` connects from inside the server) and servers whose proxy
+  does not take the public ports itself. Two limits: ports an app publishes on the host (extra ports, a domainless app's
+  host port) are reached directly, not through the proxy, so neither the allowlist nor the lock applies to them (publish
+  them on `127.0.0.1` with **This server only** when nothing outside needs them; Docker opens published ports even when
+  `ufw` blocks them); and if Docker on the server does not keep IPv6 client addresses (its default without IPv6 on the
+  bridge), requests Cloudflare sends to the server over IPv6 arrive from the bridge address and are refused, so point a
+  locked domain at the server's IPv4 address only (an A record, no AAAA).
 - **Two-factor auth & sessions.** TOTP 2FA with recovery codes; httpOnly session cookies with CSRF
   protection; `COOKIE_SECURE` + `HUB_TRUSTED_PROXY` for correct handling behind a TLS reverse proxy.
 - **SSRF protection.** Outbound targets (notifications, registries, git sources, monitors, update checks)
