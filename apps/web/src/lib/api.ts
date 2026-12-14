@@ -1969,7 +1969,7 @@ export const api = {
   setAppSkipUnchangedPush(id: string, enabled: boolean) {
     return apiFetch<{ ok: true }>(`/apps/${id}/skip-unchanged-push`, { method: "PUT", body: JSON.stringify({ enabled }) });
   },
-  setAppExtraPorts(id: string, ports: { hostPort: number; containerPort: number; protocol: "tcp" | "udp" }[]) {
+  setAppExtraPorts(id: string, ports: { hostPort: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback" }[]) {
     return apiFetch<{ ok: true }>(`/apps/${id}/extra-ports`, { method: "PUT", body: JSON.stringify({ ports }) });
   },
   setAppNetworkAliases(id: string, aliases: string[]) {

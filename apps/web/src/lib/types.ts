@@ -2232,7 +2232,7 @@ export interface Application {
   move?: { id: string; phase: AppMovePhase } | null;
   previewExcludeKeys: string[];
   previewLimit: number | null;
-  extraPorts: { hostPort: number; containerPort: number; protocol: "tcp" | "udp" }[];
+  extraPorts: { hostPort: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback" }[];
   networkAliases: string[];
   stopGracePeriodSec: number | null; // graceful-stop window; null = Docker's default (10s)
   drainSec: number | null; // rolling deploys: seconds both versions serve before the old one stops

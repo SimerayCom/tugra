@@ -94,4 +94,22 @@ describe("ExtraPortsCard", () => {
     await screen.findByText(/stops being published/i);
     expect(host()).toBeTruthy(); // row still there until confirmed
   });
+
+  it("publishes a row on 127.0.0.1 when marked This server only, and warns while any row is public", async () => {
+    const set = vi.spyOn(api, "setAppExtraPorts").mockResolvedValue({ ok: true });
+    wrap(<ExtraPortsCard id="a1" ports={[{ hostPort: 9000, containerPort: 9000, protocol: "tcp" }]} />);
+    expect(screen.getByRole("note")).toHaveTextContent(/open to the internet/i);
+    fireEvent.click(screen.getByLabelText("This server only"));
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(saveBtn()).toHaveProperty("disabled", false); // the binding is a change
+    fireEvent.click(saveBtn());
+    await waitFor(() => expect(set).toHaveBeenCalledWith("a1", [{ hostPort: 9000, containerPort: 9000, protocol: "tcp", bind: "loopback" }]));
+  });
+
+  it("reads a stored loopback port back as This server only (pristine, no warning)", () => {
+    wrap(<ExtraPortsCard id="a1" ports={[{ hostPort: 9000, containerPort: 9000, protocol: "tcp", bind: "loopback" }]} />);
+    expect((screen.getByLabelText("This server only") as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(saveBtn()).toHaveProperty("disabled", true);
+  });
 });

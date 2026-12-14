@@ -9,7 +9,7 @@ import { Btn } from "./ui";
 import { ConfigCard, NumberInput, Select, useSaveFeedback } from "./form";
 import { RowRemoveButton } from "./row-remove-button";
 
-type PortRow = { hostPort: string; containerPort: string; protocol: "tcp" | "udp" };
+type PortRow = { hostPort: string; containerPort: string; protocol: "tcp" | "udp"; loopback: boolean };
 
 /**
  * Publish extra host ports beyond the app's main port. Each row validates (whole 1..65535, both
@@ -17,11 +17,11 @@ type PortRow = { hostPort: string; containerPort: string; protocol: "tcp" | "udp
  * used to be silently dropped on save (data loss). Rows wrap on narrow cards, and removing a row
  * that mirrors live config confirms first.
  */
-export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: number; containerPort: number; protocol: "tcp" | "udp" }[] }) {
+export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback" }[] }) {
   const t = useT();
   const qc = useQueryClient();
   const feedback = useSaveFeedback("apps.saved");
-  const fromProps = useCallback((): PortRow[] => ports.map((p) => ({ hostPort: String(p.hostPort), containerPort: String(p.containerPort), protocol: p.protocol })), [ports]);
+  const fromProps = useCallback((): PortRow[] => ports.map((p) => ({ hostPort: String(p.hostPort), containerPort: String(p.containerPort), protocol: p.protocol, loopback: p.bind === "loopback" })), [ports]);
   const [rows, setRows] = useState<PortRow[]>(fromProps);
   useEffect(() => { setRows(fromProps()); }, [fromProps]);
   const setRow = (i: number, patch: Partial<PortRow>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -53,14 +53,16 @@ export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: n
   const errors = rows.map(rowErr);
   const hasError = errors.some(Boolean);
 
-  const toKeys = (rs: PortRow[]) => rs.filter(complete).map((r) => `${Number(r.hostPort)}/${Number(r.containerPort)}/${r.protocol}`);
+  const toKeys = (rs: PortRow[]) => rs.filter(complete).map((r) => `${Number(r.hostPort)}/${Number(r.containerPort)}/${r.protocol}${r.loopback ? "/lo" : ""}`);
   const savedKeys = toKeys(fromProps());
   const dirty = JSON.stringify(toKeys(rows)) !== JSON.stringify(savedKeys);
   const savedSet = new Set(savedKeys);
-  const isPersisted = (r: PortRow) => complete(r) && savedSet.has(`${Number(r.hostPort)}/${Number(r.containerPort)}/${r.protocol}`);
+  const isPersisted = (r: PortRow) => complete(r) && savedSet.has(`${Number(r.hostPort)}/${Number(r.containerPort)}/${r.protocol}${r.loopback ? "/lo" : ""}`);
+  // A port published on every interface is reached around the proxy (IP allowlist, Cloudflare lock, auth) and past the host firewall.
+  const anyPublic = rows.some((r) => complete(r) && !r.loopback);
 
   const save = useMutation({
-    mutationFn: () => api.setAppExtraPorts(id, rows.filter(complete).map((r) => ({ hostPort: Number(r.hostPort), containerPort: Number(r.containerPort), protocol: r.protocol }))),
+    mutationFn: () => api.setAppExtraPorts(id, rows.filter(complete).map((r) => ({ hostPort: Number(r.hostPort), containerPort: Number(r.containerPort), protocol: r.protocol, ...(r.loopback ? { bind: "loopback" as const } : {}) }))),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
     ...feedback,
   });
@@ -75,7 +77,7 @@ export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: n
       saving={save.isPending}
       saveDisabled={hasError}
       onSave={() => save.mutate()}
-      actions={<Btn variant="ghost" icon={Plus} onClick={() => setRows((rs) => [...rs, { hostPort: "", containerPort: "", protocol: "tcp" }])}>{t("apps.extraPortAdd")}</Btn>}
+      actions={<Btn variant="ghost" icon={Plus} onClick={() => setRows((rs) => [...rs, { hostPort: "", containerPort: "", protocol: "tcp", loopback: false }])}>{t("apps.extraPortAdd")}</Btn>}
     >
       {rows.length === 0 ? (
         <div style={{ fontSize: 12, color: "var(--c-tx3)", padding: "4px 0 2px" }}>{t("apps.extraPortsEmpty")}</div>
@@ -90,12 +92,17 @@ export function ExtraPortsCard({ id, ports }: { id: string; ports: { hostPort: n
                   <span style={{ color: "var(--c-tx3)" }}>:</span>
                   <NumberInput style={cell(e?.field === "container" || e?.field === "both")} min={1} max={65535} placeholder={t("apps.extraPortContainer")} aria-label={t("apps.extraPortContainer")} value={r.containerPort} onChange={(ev) => setRow(i, { containerPort: ev.target.value })} aria-invalid={e?.field === "container" || e?.field === "both"} />
                   <Select value={r.protocol} onChange={(v) => setRow(i, { protocol: v as "tcp" | "udp" })} ariaLabel={t("apps.extraPortProtocol")} options={[{ value: "tcp", label: "TCP" }, { value: "udp", label: "UDP" }]} style={{ flex: "0 0 92px", width: 92 }} />
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)" }} title={t("apps.extraPortLoopbackDesc")}>
+                    <input type="checkbox" checked={r.loopback} onChange={(ev) => setRow(i, { loopback: ev.target.checked })} />
+                    {t("apps.extraPortLoopback")}
+                  </label>
                   <RowRemoveButton label={t("apps.remove")} confirm={isPersisted(r)} confirmBody={t("apps.extraPortRemoveConfirm")} onRemove={() => setRows((rs) => rs.filter((_, j) => j !== i))} />
                 </div>
                 {e && <span role="alert" style={{ fontSize: 11, color: "var(--c-r)" }}>{e.msg}</span>}
               </div>
             );
           })}
+          {anyPublic && <span role="note" style={{ fontSize: 11, color: "var(--c-am)" }}>{t("apps.extraPortPublicWarning")}</span>}
         </div>
       )}
     </ConfigCard>

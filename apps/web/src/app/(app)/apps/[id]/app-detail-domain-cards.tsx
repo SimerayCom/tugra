@@ -13,6 +13,8 @@ import { api } from "../../../../lib/api";
 import { copyText } from "../../../../lib/clipboard";
 import { basicAuthSaveRemovesAll, canSaveBasicAuth, completeBasicAuthRows, hasIncompleteBasicAuthRow } from "../../../../lib/basic-auth";
 import { envField } from "./app-detail-shared";
+import { CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock } from "@tugra/shared";
+import { allowlistToSave } from "../../../../lib/ip-allowlist";
 import { formatDate } from "../../../../lib/format-time";
 
 /** Protect a routed app with HTTP Basic Auth. Passwords are write-only (the API returns only usernames), so
@@ -332,7 +334,9 @@ export function DomainOptionsCard({
   const [sec, setSec] = useState(securityHeaders);
   const [gz, setGz] = useState(gzip);
   const [fa, setFa] = useState(forwardAuth ?? "");
-  const [ips, setIps] = useState(ipAllowlist.join("\n"));
+  // The Cloudflare entry is shown as its own switch, not as a line of the address list.
+  const [cfLock, setCfLock] = useState(hasCloudflareLock(ipAllowlist));
+  const [ips, setIps] = useState(ipAllowlist.filter((e) => e !== CLOUDFLARE_ALLOWLIST_ENTRY).join("\n"));
   const [pfx, setPfx] = useState(pathPrefix ?? "");
   const [strip, setStrip] = useState(stripPrefix);
   const [rlOn, setRlOn] = useState(!!rateLimit);
@@ -346,7 +350,7 @@ export function DomainOptionsCard({
         securityHeaders: sec,
         gzip: gz,
         forwardAuth: fa.trim() || null,
-        ipAllowlist: ips.split("\n").map((l) => l.trim()).filter(Boolean),
+        ipAllowlist: allowlistToSave(cfLock, ips),
         pathPrefix: pfx.trim() || null,
         stripPrefix: strip,
         rateLimit: rlOn ? { average: Math.max(1, Number(rlAvg) || 0), burst: Math.max(1, Number(rlBurst) || 0), period: rlPeriod } : null,
@@ -401,6 +405,11 @@ export function DomainOptionsCard({
           style={{ width: "100%", minHeight: 72, maxHeight: 180, resize: "vertical", fontSize: 12, lineHeight: 1.5, color: "var(--c-tx)", background: "var(--c-el)", border: "1px solid var(--c-bd)", borderRadius: "var(--r1)", padding: 10, boxSizing: "border-box" }}
         />
         <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.ipAllowlistDesc")}</p>
+        <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)", marginTop: 8 }}>
+          <input type="checkbox" checked={cfLock} onChange={(e) => setCfLock(e.target.checked)} />
+          {t("apps.cloudflareLock")}
+        </label>
+        <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(cfLock ? "apps.cloudflareLockOnDesc" : "apps.cloudflareLockDesc")}</p>
       </div>
       <div style={{ marginTop: 10 }}>
         <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("apps.pathPrefix")}</div>
