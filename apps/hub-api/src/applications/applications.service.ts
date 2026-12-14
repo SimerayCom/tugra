@@ -18,7 +18,10 @@ import { ModuleRef } from "@nestjs/core";
 import { z } from "zod";
 import { Application, AppStatus, Deployment, Prisma, Role } from "@prisma/client";
 import type { FsEntry, TeamPermission } from "@tugra/shared";
-import { AGENT_FEATURE_CMD_JOURNAL, hasCloudflareLock, isResourceIconKey } from "@tugra/shared";
+import { AGENT_FEATURE_CMD_JOURNAL, CLOUDFLARE_ALLOWLIST_ENTRY, hasCloudflareLock, isResourceIconKey } from "@tugra/shared";
+import { composeOpenPorts, type ComposeOpenPort } from "../deploy/compose-open-ports";
+import { asksFixedAddress } from "../deploy/proxy-network";
+import { CLOUDFLARE_LOCK_CLUSTER_REFUSAL, originLockOutdated, originLockRecordAfter, originLockTagOf } from "./origin-lock-guard";
 import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common/app-move-guard";
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
@@ -120,6 +123,7 @@ import { AppDatabaseLinksService } from "./app-database-links.service";
 import { AppSecretRefsService } from "./app-secret-refs.service";
 import {
   buildConfigSnapshot,
+  diffSnapshots,
   type ConfigSnapshot,
 } from "../deploy/config-snapshot";
 import {
@@ -211,6 +215,17 @@ const DEFAULT_DEPLOY_IMAGE_KEEP = 5; // versioned images retained for rollback w
 // -v/--volume/--mount: an adopted container carries its named volume this way; two containers writing
 // one volume during a rolling overlap would corrupt it, so such apps must hard-cutover.
 const RISKY_DOCKER_OPTS = /(^|\s)(--ip6?|-p|--publish|--network|--name|-v|--volume|--mount)(\s|=|$)/;
+
+/**
+ * A domained classic app runs on the proxy network first (`--network tugra-proxy`); a fixed address asked for in its docker options would be
+ * taken there, where the proxy has a fixed address too (proxy-network.ts). Refused, so no tenant can sit on the proxy's address while it
+ * restarts. An app without a domain is not on the proxy network and keeps the option (its own --network decides). Swarm services ignore it.
+ */
+function assertNoProxyNetworkAddress(app: { domain: string | null; clusterId: string | null; source: string }, dockerOptions: string | null | undefined): void {
+  if (!app.domain || app.clusterId || app.source === "COMPOSE" || !dockerOptions?.trim()) return;
+  const flag = asksFixedAddress(tokenizeDockerOptions(dockerOptions));
+  if (flag) throw new BadRequestException(`dockerOptions contains a disallowed flag: ${flag} on a routed app (its first network is the proxy network, where addresses are Tugra's to give)`);
+}
 /** One externally-openable address of an app (always http or https). */
 export const AppLinkSchema = z.object({
   kind: z.enum(["primary", "alias", "service", "port"]),
@@ -230,6 +245,8 @@ interface ViewExtras {
   imageLive?: LiveImage | null;
   /** The app's live (non-terminal) move, when the caller loaded it; absent = no move. */
   move?: { id: string; phase: string } | null;
+  /** The detail view only: ports the stored compose file publishes on every address (see compose-open-ports.ts). */
+  composeOpenPorts?: ComposeOpenPort[];
 }
 
 export const AppViewSchema = z.object({
@@ -362,6 +379,7 @@ export const AppViewSchema = z.object({
     observedAt: z.string().nullable(),
   }),
   hostPort: z.number().nullable(),
+  hostPortBind: z.enum(["public", "loopback"]), // "loopback": the host port is published on the server's loopback address only
   containerPort: z.number().nullable(),
   extraPorts: z.array(z.object({ hostPort: z.number(), containerPort: z.number(), protocol: z.enum(["tcp", "udp"]), bind: z.enum(["public", "loopback"]).optional() })),
   networkAliases: z.array(z.string()),
@@ -380,6 +398,12 @@ export const AppViewSchema = z.object({
   gzip: z.boolean(),
   forwardAuth: z.string().nullable(),
   ipAllowlist: z.array(z.string()),
+  // The allowlist holds the Cloudflare lock but the serving container does not admit what it asks for (rendered before the lock was turned on,
+  // or with older Cloudflare ranges): the panel says so until a deploy, or the hub's refresh, applies it.
+  originLockOutdated: z.boolean(),
+  // Detail view of a compose app only: ports its stored compose file publishes on every address of the server. They are reached directly,
+  // around the proxy (allowlist, Cloudflare lock, auth) and past the host firewall, so the panel warns about them. Absent in lists.
+  composeOpenPorts: z.array(z.object({ service: z.string(), published: z.string(), target: z.string() })).optional(),
   basicAuthUsers: z.array(z.string()), // usernames only — password hashes are never returned
   pathPrefix: z.string().nullable(),
   stripPrefix: z.boolean(),
@@ -834,6 +858,7 @@ export class ApplicationsService {
         gitSshKeyEnc: sshKey ? this.crypto.encrypt(sshKey.privateKeyOpenSsh) : null,
         gitSshPublicKey: sshKey?.publicKey ?? null,
         hostPort: dto.hostPort ?? null,
+        hostPortLoopback: dto.hostPort != null && dto.hostPortBind === "loopback",
         // Defense in depth: the HTTP create path is zod-bounded (1..65535), but internal callers (the
         // importer) call create() directly with a raw value, so coerce an out-of-range/missing port to the
         // default 80 rather than persist a value that would break `docker run -p`/the Traefik port label.
@@ -985,6 +1010,10 @@ export class ApplicationsService {
     if (src.certPem) warnings.push("custom_cert_dropped");
     if (src.hostPort != null) warnings.push("host_port_reset");
     if (Array.isArray(src.portMappings) && src.portMappings.length > 0) warnings.push("port_mappings_copied");
+    // The Cloudflare lock only works where the server's own proxy takes the public ports. On a target where it does not, a copied lock
+    // would answer every visitor 403: the clone gets the rest of the allowlist without it, and the operator is told.
+    const dropLock = hasCloudflareLock(src.ipAllowlist) && server.proxyBind !== "public";
+    if (dropLock) warnings.push("cloudflare_lock_dropped");
 
     const icon = await this.prisma.appIcon.findUnique({ where: { appId: src.id } });
     const jsonOrNull = (v: unknown) => (v == null ? Prisma.JsonNull : (v as Prisma.InputJsonValue));
@@ -1113,7 +1142,7 @@ export class ApplicationsService {
           securityHeaders: src.securityHeaders,
           gzip: src.gzip,
           forwardAuth: src.forwardAuth,
-          ipAllowlist: src.ipAllowlist,
+          ipAllowlist: dropLock ? src.ipAllowlist.filter((e) => e !== CLOUDFLARE_ALLOWLIST_ENTRY) : src.ipAllowlist,
           basicAuthUsers: src.basicAuthUsers ?? Prisma.JsonNull, // clone the auth users (hashes only)
           pathPrefix: src.pathPrefix,
           stripPrefix: src.stripPrefix,
@@ -1416,7 +1445,7 @@ export class ApplicationsService {
     // Per-service domains are non-secret routing facts every viewer sees as links; reading them is not write-gated
     // (only the dedicated service-domains endpoint is). Only a compose app can have any.
     const serviceDomains = app.source === "COMPOSE" ? await this.loadServiceDomains(app.id) : [];
-    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id) });
+    return this.view(app, perms?.has("apps:config") ?? false, perms?.has("apps:deploy") ?? false, ctx, await this.serverIp(app.serverId), { serviceDomains, health: await this.loadHealth(app), imageLive: await this.loadImageLive(app), move: await findActiveMove(this.prisma, app.id), ...(app.source === "COMPOSE" ? { composeOpenPorts: composeOpenPorts(app.composeFile) } : {}) });
   }
 
   async deploy(userId: string, id: string, opts?: { noCache?: boolean }, idempotencyKey?: string) {
@@ -2816,6 +2845,7 @@ export class ApplicationsService {
       // deploy. If the owner revoked the override (or a path stored privileged options without the flag), the
       // deploy fails here instead of silently running --privileged/host binds again. No-op for COMPOSE/null.
       assertSafeDockerOptions(app.dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+      assertNoProxyNetworkAddress(app, app.dockerOptions); // a domained app's first network is the proxy's: no tenant-chosen address there
       if (app.source === "IMAGE" && app.image && foreignOwnedImage(app.image, app.id)) {
         throw new BadRequestException("this image is in a Tugra-owned local namespace (the private image of the hub or of another app): use an image from a registry");
       }
@@ -3100,6 +3130,7 @@ export class ApplicationsService {
                   buildLogHead: buildLog ? buildLog.slice(0, BUILD_LOG_HEAD_BYTES) : null,
                 markNonce,
                 inputFingerprint,
+                originLockRanges: originLockTagOf(app, spec),
                 };
                 const { count } = await this.prisma.deployment.updateMany({
                   where: { id: dep.id, status: "RUNNING", ownerId: this.lease.bootId },
@@ -3201,7 +3232,7 @@ export class ApplicationsService {
       await tx.application.update({
         where: { id: app.id },
         // A rolled-back deploy keeps the previous container running → app is still RUNNING.
-        data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? this.carryRecordAfter(app, dep, spec) : {}) },
+        data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
         if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // serving from now on
           else if (rolledBack) await this.clearServingFingerprint(tx, app.id); // the previous version runs again, with today's settings: no recorded spec describes it
@@ -3395,7 +3426,7 @@ export class ApplicationsService {
     // The main command always ran on the live server (swapAttempted), so — exactly like the live path — the app
     // reflects the verdict: ok or rolled back → RUNNING, else FAILED.
       await tx.application.update({ where: { id: app.id }, data: { status: ok || rolledBack ? AppStatus.RUNNING : AppStatus.FAILED } });
-      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } });
+      if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id, ...(plan.originLockRanges !== undefined ? { originLockRanges: plan.originLockRanges } : {}) } });
       else if (rolledBack) await this.clearServingFingerprint(tx, app.id);
       return true;
     });
@@ -3635,7 +3666,7 @@ export class ApplicationsService {
       });
       await tx.application.update({
         where: { id: app.id },
-        data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED, ...(ok ? this.carryRecordAfter(app, dep, spec) : {}) },
+        data: { status: ok ? AppStatus.RUNNING : refusedImageGone ? app.status : AppStatus.FAILED, ...(ok ? { ...this.carryRecordAfter(app, dep, spec), ...originLockRecordAfter(app, spec) } : {}) },
       });
         if (ok) await tx.application.update({ where: { id: app.id }, data: { servingDeploymentId: dep.id } }); // a rollback is serving from its end
       });
@@ -4672,6 +4703,7 @@ export class ApplicationsService {
     // never the request, so a member can't self-grant). The traefik.*/--name/--env-file blocks still apply.
     // Shell-injection itself is neutralized at deploy time by dockerOptionsArgs.
     assertSafeDockerOptions(dockerOptions, { allowPrivileged: app.allowPrivilegedDockerOptions });
+    assertNoProxyNetworkAddress(app, dockerOptions);
     // A DB-network-linked app manages its own --network; a conflicting one here would be ambiguous.
     if (app.dbNetwork && hasNetworkOpt(dockerOptions)) {
       throw new BadRequestException("this app is linked to the managed-DB network — remove --network here, or unlink the DB network first");
@@ -5268,6 +5300,19 @@ export class ApplicationsService {
     await this.audit.log({ actor: userId, action: "app.extra_ports.update", target: id, meta: { count: ports.length } });
   }
 
+  /**
+   * Publish the app's main host port on every interface or on the server's loopback address only. Classic single-server apps with a host port: a compose app
+   * declares its ports in its file, and a swarm service's ingress publish cannot bind one address. Applies on the next deploy.
+   */
+  async setHostPortBind(userId: string, id: string, bind: "public" | "loopback"): Promise<void> {
+    const app = await this.requireMutate(userId, id);
+    if (app.source === "COMPOSE") throw new BadRequestException("a compose app declares its ports in its compose file (publish them on the loopback address there)");
+    if (app.hostPort == null) throw new BadRequestException("the app publishes no host port");
+    if (bind === "loopback" && app.clusterId) throw new BadRequestException("a clustered app's host port is published by the swarm routing mesh on every node and cannot be limited to the loopback address");
+    await this.prisma.application.update({ where: { id }, data: { hostPortLoopback: bind === "loopback" } });
+    await this.audit.log({ actor: userId, action: "app.host_port.update", target: id, meta: { bind } });
+  }
+
   /** Replace the app's docker network aliases (extra DNS names on its user-defined network). Names are
    *  DTO-validated DNS labels, deduped there. Replace-set; empty clears. Applies on the next deploy. */
   async setNetworkAliases(userId: string, id: string, aliases: string[]): Promise<void> {
@@ -5766,6 +5811,11 @@ export class ApplicationsService {
       let managerId: string | null = null;
       if (cfg.clusterId) {
         if (app.source === "COMPOSE") throw new BadRequestException("compose apps can't be deployed as swarm services yet");
+        // The Cloudflare lock judges the hop that connects to the proxy; the swarm routing mesh replaces it, so a locked app on a cluster
+        // would answer every visitor 403. The operator removes the lock first (an explicit choice, never a silent one).
+        if (hasCloudflareLock(app.ipAllowlist)) throw new BadRequestException(CLOUDFLARE_LOCK_CLUSTER_REFUSAL);
+        // The swarm routing mesh publishes a port on every node's every address: a "this server only" host port cannot follow it there.
+        if (app.hostPortLoopback && app.hostPort != null) throw new BadRequestException("this app's host port is published on the loopback address only; a swarm service publishes it on every node. Publish it on every interface first");
         // A DB-network link is a node-local bridge (tugra-net) — meaningless on a multi-node overlay. Unlink
         // first so the operator explicitly re-decides DB connectivity for the swarm topology.
         if (app.dbNetwork) throw new BadRequestException("this app is linked to the node-local DB network (tugra-net) — unlink it (dbNetwork off) before deploying to a swarm");
@@ -6939,6 +6989,7 @@ export class ApplicationsService {
       registryAuth: this.appRegistryAuth(app),
       env: this.appEnv(app),
       hostPort: app.hostPort,
+      ...(app.hostPortLoopback && app.hostPort != null ? { hostPortLoopback: true } : {}),
       containerPort: web?.port ?? app.containerPort,
       extraPorts: app.source === "COMPOSE" ? null : parseExtraPorts(app.extraPorts),
       networkAliases: app.source === "COMPOSE" || app.clusterId ? [] : (app.networkAliases ?? []),
@@ -7095,6 +7146,7 @@ export class ApplicationsService {
         hostPort:
           app.hostPort ??
           (app.domain == null && app.source === "COMPOSE" ? primaryHostPort(app, this.composeWeb(app)) : null),
+        hostPortLoopback: app.hostPortLoopback && app.hostPort != null,
       },
       serverIp ?? null,
     );
@@ -7245,6 +7297,7 @@ export class ApplicationsService {
         hostPort:
           app.hostPort ??
           (app.domain == null && app.source === "COMPOSE" ? primaryHostPort(app, this.composeWeb(app)) : null),
+        hostPortLoopback: app.hostPortLoopback && app.hostPort != null,
       },
       serverIp ?? null,
     );
@@ -7369,6 +7422,7 @@ export class ApplicationsService {
       status: app.status,
       containerHealth: extras?.health ?? UNKNOWN_HEALTH(resolveHealthCheckType(app)),
       hostPort: app.hostPort,
+      hostPortBind: app.hostPortLoopback ? "loopback" : "public",
       containerPort: app.containerPort,
       extraPorts: parseExtraPorts(app.extraPorts),
       networkAliases: app.networkAliases ?? [],
@@ -7394,6 +7448,8 @@ export class ApplicationsService {
       gzip: app.gzip,
       forwardAuth: app.forwardAuth,
       ipAllowlist: app.ipAllowlist ?? [],
+      originLockOutdated: originLockOutdated(app),
+      ...(extras?.composeOpenPorts ? { composeOpenPorts: extras.composeOpenPorts } : {}),
       basicAuthUsers: (parseBasicAuthUsers(app.basicAuthUsers) ?? []).map((u) => u.user),
       pathPrefix: app.pathPrefix ?? null,
       stripPrefix: app.stripPrefix ?? true,

@@ -312,6 +312,7 @@ export function DomainOptionsCard({
   rateLimit,
   serverId,
   dnsChallenge = false,
+  originLockOutdated = false,
 }: {
   id: string;
   domain: string;
@@ -327,6 +328,8 @@ export function DomainOptionsCard({
   pathPrefix: string | null;
   stripPrefix: boolean;
   rateLimit: { average: number; burst: number; period: "1s" | "1m" | "1h" } | null;
+  /** The running container does not admit what the saved lock asks for yet (hub AppView.originLockOutdated). */
+  originLockOutdated?: boolean;
 }) {
   const t = useT();
   const qc = useQueryClient();
@@ -357,6 +360,12 @@ export function DomainOptionsCard({
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
     meta: { successMessage: t("apps.saved") },
+  });
+  // "Apply now": the app's normal deploy (rolling when it is eligible) renders the lock with the current Cloudflare ranges.
+  const applyLock = useMutation({
+    mutationFn: () => api.deployApp(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
+    meta: { successMessage: t("apps.cloudflareLockApplying") },
   });
 
   return (
@@ -410,6 +419,15 @@ export function DomainOptionsCard({
           {t("apps.cloudflareLock")}
         </label>
         <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t(cfLock ? "apps.cloudflareLockOnDesc" : "apps.cloudflareLockDesc")}</p>
+        {cfLock && <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>{t("apps.cloudflareLockShared")}</p>}
+        {cfLock && originLockOutdated && (
+          <div role="status" style={{ fontSize: 12, color: "var(--c-y, var(--c-tx2))", margin: "6px 0 0", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <span>{t("apps.cloudflareLockOutdated")}</span>
+            <Btn variant="primary" onClick={() => applyLock.mutate()} loading={applyLock.isPending} disabled={applyLock.isPending}>
+              {t("apps.cloudflareLockApply")}
+            </Btn>
+          </div>
+        )}
       </div>
       <div style={{ marginTop: 10 }}>
         <div style={{ fontSize: 12, color: "var(--c-tx3)", marginBottom: 4 }}>{t("apps.pathPrefix")}</div>

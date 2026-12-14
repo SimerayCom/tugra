@@ -1,3 +1,4 @@
+import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
 import { buildConfigSnapshot, diffSnapshots } from "./config-snapshot";
 import type { AppSpec } from "./deploy-script";
 
@@ -380,5 +381,21 @@ describe("a credential in a git URL never reaches a snapshot or a diff", () => {
     expect(JSON.stringify(changes)).not.toContain("TOKEN123");
     // the same repository, only the credential differed: no change at all
     expect(diffSnapshots(old, buildConfigSnapshot(spec({ source: "GIT", gitUrl: "https://github.com/acme/web.git" }))).find((c) => c.field === "gitUrl")).toBeUndefined();
+  });
+});
+
+describe("config snapshot: the Cloudflare lock", () => {
+  it("records the ranges tag only for a locked app, so every other snapshot is unchanged", () => {
+    expect(buildConfigSnapshot(spec())).not.toHaveProperty("originLock");
+    expect(buildConfigSnapshot(spec({ ipAllowlist: ["203.0.113.7"] }))).not.toHaveProperty("originLock");
+    expect(buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"] })).originLock).toBe(CLOUDFLARE_RANGES_TAG);
+  });
+
+  it("diffs the lock turned on and a release that refreshed the ranges", () => {
+    const open = buildConfigSnapshot(spec());
+    const locked = buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"] }));
+    expect(diffSnapshots(open, locked)).toEqual([{ field: "originLock", kind: "changed", before: "—", after: CLOUDFLARE_RANGES_TAG }]);
+    expect(diffSnapshots({ ...locked, originLock: "00000000" }, locked)).toEqual([{ field: "originLock", kind: "changed", before: "00000000", after: CLOUDFLARE_RANGES_TAG }]);
+    expect(diffSnapshots(locked, buildConfigSnapshot(spec({ ipAllowlist: ["cloudflare"] })))).toEqual([]);
   });
 });

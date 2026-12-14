@@ -165,6 +165,10 @@ export const SetProxyDynamicConfigSchema = z
   .strict();
 export type SetProxyDynamicConfigInput = z.infer<typeof SetProxyDynamicConfigSchema>;
 
+/** POST /servers/:id/proxy/network/migrate: the server's exact name confirms a step that detaches every routed app for a few seconds. */
+export const ProxyNetworkMigrateSchema = z.object({ confirm: z.string().min(1).max(200) }).strict();
+export type ProxyNetworkMigrateInput = z.infer<typeof ProxyNetworkMigrateSchema>;
+
 // Traffic Analytics (proxy access log) per-server toggle. The response says whether the proxy re-apply landed.
 export const SetTrafficAnalyticsSchema = z.object({ enabled: z.boolean() }).strict();
 export type SetTrafficAnalyticsInput = z.infer<typeof SetTrafficAnalyticsSchema>;

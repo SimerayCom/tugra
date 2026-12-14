@@ -8,6 +8,7 @@ import {
   OnModuleInit,
   UnauthorizedException,
 } from "@nestjs/common";
+import { lockedAppsWhere, proxyBindLockRefusal } from "../applications/origin-lock-guard";
 import { ModuleRef } from "@nestjs/core";
 import { Subject, type Observable } from "rxjs";
 import { z } from "zod";
@@ -744,8 +745,15 @@ export class ServersService implements OnModuleInit, OnModuleDestroy {
       data.dnsCredsEnc = creds && Object.keys(creds).length > 0 ? this.crypto.encrypt(JSON.stringify(creds)) : null;
       data.dnsCredential = { disconnect: true }; // typed creds replace the copied token: coverage is no longer knowable
     }
-    // Proxy bind mode — persisted here; applied when the proxy is (re)started.
-    if (cfg.proxyBind !== undefined) data.proxyBind = cfg.proxyBind;
+    // Proxy bind mode — persisted here; applied when the proxy is (re)started. Leaving "public" is refused while an app on the server
+    // is locked to Cloudflare: its gate judges the hop that connects to the proxy, which would then always be another proxy (403 for all).
+    if (cfg.proxyBind !== undefined) {
+      if (cfg.proxyBind !== "public") {
+        const locked = await this.prisma.application.findMany({ where: lockedAppsWhere(id), select: { name: true }, orderBy: { name: "asc" } });
+        if (locked.length) throw new BadRequestException(proxyBindLockRefusal(locked.map((a) => a.name)));
+      }
+      data.proxyBind = cfg.proxyBind;
+    }
 
     // Reuse a team DNS credential as the DNS-01 resolver token (cutover pre-issue). The token is decrypted here,
     // re-encrypted into dnsCredsEnc and NEVER returned/audited; the credential id is remembered for coverage checks.

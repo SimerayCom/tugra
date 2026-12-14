@@ -204,6 +204,16 @@ describe("PREFLIGHT checks (pure)", () => {
     expect(byId(cs, "preflight.proxy-bind")).toMatchObject({ status: "warn", code: "preflight.proxy-not-public" });
   });
 
+  it("refuses a swap-proxy run onto a target with apps locked to Cloudflare (its dark proxy would refuse every visitor), and one whose lock read failed", () => {
+    const sp = run({ topology: "swap-proxy" });
+    expect(byId(preflightChecks(sp, obs({ target: target({ cloudflareLocked: ["shop", "blog"] }) })), "preflight.cloudflare-lock")).toMatchObject({ status: "fail", code: "preflight.cloudflare-lock", params: { apps: ["shop", "blog"], count: 2 } });
+    expect(byId(preflightChecks(sp, obs({ target: target({ cloudflareLocked: null }) })), "preflight.cloudflare-lock")).toMatchObject({ status: "fail", code: "preflight.cloudflare-lock-unreadable" });
+    expect(byId(preflightChecks(sp, obs({ target: target({ cloudflareLocked: [] }) })), "preflight.cloudflare-lock")).toBeUndefined();
+    expect(byId(preflightChecks(sp, obs({ target: target() })), "preflight.cloudflare-lock")).toBeUndefined(); // the port cannot say: nothing is checked
+    // two-box keeps the target's proxy public: a locked app there is not affected
+    expect(byId(preflightChecks(run({ topology: "two-box" }), obs({ target: target({ cloudflareLocked: ["shop"] }) })), "preflight.cloudflare-lock")).toBeUndefined();
+  });
+
   it("an answered acmeEmail input satisfies the ACME check; the topology swap-proxy has no proxy-bind check", () => {
     const inputs = OwnerInputsSchema.parse({ acmeEmail: { value: "ops@acme-corp.dev", source: "request", setBy: "u1", at: "2026-11-23T00:00:00.000Z" } });
     const cs = preflightChecks(run({ inputs, topology: "swap-proxy" }), obs({ target: target({ acmeEmailOk: false, proxyBind: "none" }) }));

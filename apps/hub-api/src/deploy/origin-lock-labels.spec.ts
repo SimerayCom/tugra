@@ -28,7 +28,7 @@ describe("ipGateLabels", () => {
     expect(g.labels.join("\n")).not.toContain("ipstrategy");
     for (const h of ORIGIN_LOCK_REMOVED_HEADERS) expect(g.labels).toContain(`traefik.http.middlewares.${R}-cfh.headers.customrequestheaders.${h}=`);
     // CF-Connecting-IP is what a locked app reads: it must never be removed.
-    expect(g.labels.join("\n").toLowerCase()).not.toContain("cf-connecting-ip");
+    expect(g.labels.filter((l) => /\.customrequestheaders\.cf-connecting-ip=/i.test(l))).toEqual([]);
   });
 
   it("keeps an operator's own addresses next to the Cloudflare ranges", () => {

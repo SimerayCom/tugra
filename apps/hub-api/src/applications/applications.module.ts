@@ -35,6 +35,7 @@ import { PortAllocatorService } from "./port-allocator.service";
 import { ContainerLogStreamGuard } from "./log-stream.guard";
 import { AgentEndpointsService } from "./agent-endpoints.service";
 import { TemplateProvenanceBackfillService } from "./template-provenance-backfill.service";
+import { OriginLockRefreshService } from "./origin-lock-refresh.service";
 import { AGENT_ENDPOINTS_SERVICE, APPLICATIONS_SERVICE, PROXY_SERVICE } from "./applications.tokens";
 
 @Module({
@@ -56,6 +57,7 @@ import { AGENT_ENDPOINTS_SERVICE, APPLICATIONS_SERVICE, PROXY_SERVICE } from "./
     PanelDomainService,
     AgentEndpointsService,
     TemplateProvenanceBackfillService,
+    OriginLockRefreshService,
     AiService,
     PortAllocatorService,
     ContainerLogStreamGuard,

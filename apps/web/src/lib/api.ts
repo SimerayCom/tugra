@@ -1972,6 +1972,9 @@ export const api = {
   setAppExtraPorts(id: string, ports: { hostPort: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback" }[]) {
     return apiFetch<{ ok: true }>(`/apps/${id}/extra-ports`, { method: "PUT", body: JSON.stringify({ ports }) });
   },
+  setAppHostPortBind(id: string, bind: "public" | "loopback") {
+    return apiFetch<{ ok: true }>(`/apps/${id}/host-port`, { method: "PUT", body: JSON.stringify({ bind }) });
+  },
   setAppNetworkAliases(id: string, aliases: string[]) {
     return apiFetch<{ ok: true }>(`/apps/${id}/network-aliases`, { method: "PUT", body: JSON.stringify({ aliases }) });
   },
@@ -2020,6 +2023,7 @@ export const api = {
     composeFile?: string;
     composePath?: string;
     hostPort?: number;
+    hostPortBind?: "public" | "loopback";
     containerPort?: number;
     domain?: string;
     env?: Record<string, string>;

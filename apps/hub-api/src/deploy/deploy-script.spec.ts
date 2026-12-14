@@ -27,6 +27,7 @@ import {
   buildRemoveScript,
   buildBuildCachePruneScript,
   buildRunScript,
+  hostPortPublish,
   buildInvocationDirsRemoveScript,
   gitCloneSteps,
   stripHttpsUserinfo,
@@ -1469,6 +1470,7 @@ describe("deploy-script", () => {
     expect(s).toContain("chmod 600 /etc/tugra/env/abc.env");
     expect(s).not.toContain("-e 'FOO"); // secrets not on the command line
     expect(s).toContain("-p 8080:3000");
+    expect(s).not.toContain("127.0.0.1:8080");
     expect(s).not.toContain("tugra-proxy");
     const m = s.match(/printf %s '([A-Za-z0-9+/=]+)'/);
     expect(m).toBeTruthy();
@@ -3796,5 +3798,30 @@ describe("rolling deploy of an app that answers to network aliases (zero downtim
   it("an app without aliases is unchanged: no re-join step", () => {
     const s = buildRollingDeployScript({ ...base, domain: "api.example.com" }, "v2", { probe: { kind: "stableWait" }, ...gate });
     expect(s).not.toContain("network disconnect");
+  });
+});
+
+describe("host port on 127.0.0.1 only", () => {
+  const app: AppSpec = { id: "abc", image: "nginx:1.27", env: {}, hostPort: 8080, containerPort: 3000 };
+
+  it("publishes on 127.0.0.1 only when asked, and leaves the run line byte-identical otherwise", () => {
+    expect(hostPortPublish(app)).toBe("8080:3000");
+    expect(hostPortPublish({ ...app, hostPortLoopback: false })).toBe("8080:3000");
+    expect(hostPortPublish({ ...app, hostPortLoopback: true })).toBe("127.0.0.1:8080:3000");
+    expect(buildRunScript({ ...app, hostPortLoopback: false }, "v1")).toBe(buildRunScript(app, "v1"));
+    const lo = buildRunScript({ ...app, hostPortLoopback: true }, "v1");
+    expect(lo).toContain("-p 127.0.0.1:8080:3000");
+    expect(lo).not.toMatch(/-p 8080:3000/);
+  });
+
+  it("keeps the loopback publish on the db network and the shared apps network", () => {
+    expect(buildRunScript({ ...app, hostPortLoopback: true, dbNetwork: true }, "v1")).toContain("-p 127.0.0.1:8080:3000");
+    expect(buildRunScript({ ...app, hostPortLoopback: true, dockerOptions: "--network host" }, "v1")).toContain("-p 127.0.0.1:8080:3000");
+  });
+
+  it("publishes nothing for a domained app (it is reached through the proxy), loopback or not", () => {
+    const s = buildRunScript({ ...app, hostPortLoopback: true, domain: "x.example.com" }, "v1");
+    expect(s).not.toContain("-p 127.0.0.1:8080");
+    expect(s).not.toContain("-p 8080");
   });
 });

@@ -63,6 +63,8 @@ export interface DispatchPlan extends DeployOutcomePlan {
   markNonce?: string | null;
   /** The deploy's input fingerprint (deploy/input-fingerprint.ts), recorded on SUCCESS by an adopted deploy as the live path would. Absent on older rows. */
   inputFingerprint?: string | null;
+  /** The Cloudflare ranges tag the deploy's lock was rendered with (null = not locked), written to the app on SUCCESS. Absent on older rows. */
+  originLockRanges?: string | null;
 }
 
 export function isDispatchPlan(v: unknown): v is DispatchPlan {

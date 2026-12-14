@@ -6,6 +6,8 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
+import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
+import { OriginLockRefreshService } from "../src/applications/origin-lock-refresh.service";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Poll the shared mock-agent command buffer until `needle` appears. A deploy is fire-and-forget (the HTTP
@@ -1204,7 +1206,170 @@ describe("Applications / deploy (e2e)", () => {
     expect(sent).toContain("ipallowlist.sourcerange=173.245.48.0/20,");
     expect(sent).toContain(",203.0.113.7");
     expect(sent).toContain("headers.customrequestheaders.True-Client-IP=");
+    expect(sent).toContain("headers.customrequestheaders.CF_Connecting_IP=");
     expect(sent).toContain("-p 127.0.0.1:19090:9090 -p 19091:9091/udp");
+  });
+
+  it("publishes a domainless app's host port on 127.0.0.1 only when asked, and on every interface by default", async () => {
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "hp-lo", serverId, image: "nginx:alpine", exposeMode: "port", hostPort: 18181, containerPort: 80, hostPortBind: "loopback" })
+      .expect(201);
+    const appId = appRes.body.id as string;
+    expect(appRes.body.hostPortBind).toBe("loopback");
+    commands.length = 0;
+    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    await waitForCommand(commands, "18181:80");
+    expect(commands.join("\n")).toContain("-p 127.0.0.1:18181:80");
+
+    await request(app.getHttpServer()).put(`/apps/${appId}/host-port`).set("Authorization", `Bearer ${token}`).send({ bind: "0.0.0.0" }).expect(400);
+    await request(app.getHttpServer()).put(`/apps/${appId}/host-port`).set("Authorization", `Bearer ${token}`).send({ bind: "public" }).expect(200);
+    expect((await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200)).body.hostPortBind).toBe("public");
+    for (let i = 0; i < 80 && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) > 0; i++) await sleep(100);
+    commands.length = 0;
+    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    await waitForCommand(commands, "18181:80");
+    const sent = commands.join("\n");
+    expect(sent).toContain("-p 18181:80");
+    expect(sent).not.toContain("127.0.0.1:18181");
+
+    // an app without a host port has nothing to bind
+    const plain = await request(app.getHttpServer()).post("/apps").set("Authorization", `Bearer ${token}`).send({ name: "hp-none", serverId, image: "nginx:alpine" }).expect(201);
+    expect(plain.body.hostPortBind).toBe("public");
+    await request(app.getHttpServer()).put(`/apps/${plain.body.id}/host-port`).set("Authorization", `Bearer ${token}`).send({ bind: "loopback" }).expect(400);
+  });
+
+  it("names, in the app detail only, the ports a compose file publishes on every address of the server", async () => {
+    const compose = 'services:\n  web:\n    image: nginx:alpine\n    ports:\n      - "18282:80"\n      - "127.0.0.1:18283:80"\n';
+    const created = await request(app.getHttpServer()).post("/apps").set("Authorization", `Bearer ${token}`).send({ name: "open-ports", serverId, source: "COMPOSE", composeFile: compose }).expect(201);
+    const detail = await request(app.getHttpServer()).get(`/apps/${created.body.id}`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(detail.body.composeOpenPorts).toEqual([{ service: "web", published: "18282", target: "80" }]);
+    const list = await request(app.getHttpServer()).get("/apps").set("Authorization", `Bearer ${token}`).expect(200);
+    const rows = (Array.isArray(list.body) ? list.body : list.body.items) as { id: string; composeOpenPorts?: unknown }[];
+    const row = rows.find((a) => a.id === created.body.id);
+    expect(row).toBeDefined();
+    expect(row!.composeOpenPorts).toBeUndefined();
+  });
+
+  it("marks a lock turned on after the last deploy as outdated until a deploy applies it, and records the ranges it went live with", async () => {
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "cflock-late", serverId, image: "nginx:alpine", domain: "cf-late.example.com" })
+      .expect(201);
+    const appId = appRes.body.id as string;
+    const get = async () => (await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200)).body;
+    const deployed = async () => {
+      await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+      for (let i = 0; i < 80; i++) {
+        const row = await prisma.application.findUnique({ where: { id: appId }, select: { servingDeploymentId: true, status: true } });
+        const d = row?.servingDeploymentId ? await prisma.deployment.findUnique({ where: { id: row.servingDeploymentId }, select: { status: true } }) : null;
+        if (d?.status === "SUCCESS" && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0) return;
+        await sleep(100);
+      }
+      throw new Error("deploy did not finish");
+    };
+    await deployed();
+    expect((await get()).originLockOutdated).toBe(false);
+    expect((await prisma.application.findUnique({ where: { id: appId } }))!.originLockRanges).toBeNull();
+
+    await request(app.getHttpServer()).put(`/apps/${appId}/domain-options`).set("Authorization", `Bearer ${token}`).send({ ipAllowlist: ["cloudflare"] }).expect(200);
+    expect((await get()).originLockOutdated).toBe(true); // the running container is not locked yet: the panel says so
+
+    await deployed();
+    expect((await get()).originLockOutdated).toBe(false);
+    expect((await prisma.application.findUnique({ where: { id: appId } }))!.originLockRanges).toBe(CLOUDFLARE_RANGES_TAG);
+
+    // a release with other ranges: the record no longer matches, the app shows outdated (the refresh re-applies it)
+    await prisma.application.update({ where: { id: appId }, data: { originLockRanges: "00000000" } });
+    expect((await get()).originLockOutdated).toBe(true);
+  });
+
+  it("origin-lock refresh: a changed ranges tag only flags the app as outdated (no restart); Apply now is a normal deploy that clears it", async () => {
+    const refresh = app.get(OriginLockRefreshService);
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "cflock-refresh", serverId, image: "nginx:alpine", domain: "cf-refresh.example.com" })
+      .expect(201);
+    const appId = appRes.body.id as string;
+    const get = async () => (await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200)).body;
+    const settle = async () => {
+      for (let i = 0; i < 100; i++) {
+        const row = await prisma.application.findUnique({ where: { id: appId }, select: { servingDeploymentId: true } });
+        if (row?.servingDeploymentId && (await prisma.deployment.count({ where: { appId, status: { in: ["QUEUED", "RUNNING"] } } })) === 0) return;
+        await sleep(100);
+      }
+      throw new Error("deploy did not finish");
+    };
+    await request(app.getHttpServer()).put(`/apps/${appId}/domain-options`).set("Authorization", `Bearer ${token}`).send({ ipAllowlist: ["cloudflare"] }).expect(200);
+    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    await settle();
+    expect((await prisma.application.findUnique({ where: { id: appId } }))!.originLockRanges).toBe(CLOUDFLARE_RANGES_TAG);
+    // the other apps of this suite whose record is stale on purpose (the earlier lock tests) are not this test's business
+    await prisma.application.updateMany({ where: { originLockRanges: { not: null }, id: { not: appId } }, data: { originLockRanges: CLOUDFLARE_RANGES_TAG } });
+    const rows = () => prisma.deployment.count({ where: { appId } });
+    const before = { rows: await rows(), commands: commands.length };
+
+    // 1. the ranges did not change: nothing is sent, nothing is written, no warning
+    expect(await refresh.runOnce()).toEqual({ stale: 0 });
+    expect((await get()).originLockOutdated).toBe(false);
+    expect(await rows()).toBe(before.rows);
+    expect(commands.length).toBe(before.commands);
+
+    // 2. a release with other ranges: the app is flagged, and NOTHING restarts (no deployment row, no command to the agent)
+    await prisma.application.update({ where: { id: appId }, data: { originLockRanges: "00000000" } });
+    expect(await refresh.runOnce()).toEqual({ stale: 1 });
+    expect(await refresh.runOnce()).toEqual({ stale: 1 });
+    expect((await get()).originLockOutdated).toBe(true);
+    expect(await rows()).toBe(before.rows);
+    expect(commands.length).toBe(before.commands);
+    expect((await prisma.application.findUnique({ where: { id: appId } }))!.status).toBe("RUNNING");
+
+    // 3. Apply now = the normal deploy: the lock is rendered with today's ranges and the warning goes
+    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    await settle();
+    expect(commands.slice(before.commands).join("\n")).toContain("173.245.48.0/20");
+    expect((await prisma.application.findUnique({ where: { id: appId } }))!.originLockRanges).toBe(CLOUDFLARE_RANGES_TAG);
+    expect((await get()).originLockOutdated).toBe(false);
+    expect(await refresh.runOnce()).toEqual({ stale: 0 });
+  });
+
+  it("never lets a locked app reach a topology where the lock would refuse everyone, and drops it from a clone onto such a server", async () => {
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "cflock-topo", serverId, image: "nginx:alpine" })
+      .expect(201);
+    const appId = appRes.body.id as string;
+    await request(app.getHttpServer()).put(`/apps/${appId}/domain-options`).set("Authorization", `Bearer ${token}`).send({ ipAllowlist: ["cloudflare", "203.0.113.7"] }).expect(200);
+
+    // the server's proxy can no longer leave the public ports while the app is locked
+    const bind = await request(app.getHttpServer()).put(`/servers/${serverId}/network`).set("Authorization", `Bearer ${token}`).send({ proxyBind: "loopback" }).expect(400);
+    expect(String(bind.body.message)).toContain("cflock-topo");
+    expect((await prisma.server.findUnique({ where: { id: serverId }, select: { proxyBind: true } }))!.proxyBind).toBe("public");
+
+    // a clone on the same server keeps the lock; on a server whose proxy is dark it gets the rest of the allowlist and a warning
+    const same = await request(app.getHttpServer()).post(`/apps/${appId}/clone`).set("Authorization", `Bearer ${token}`).send({ name: "cflock-topo-same" }).expect(201);
+    expect(same.body.warnings).not.toContain("cloudflare_lock_dropped");
+    expect((await prisma.application.findUnique({ where: { id: same.body.app.id } }))!.ipAllowlist).toEqual(["cloudflare", "203.0.113.7"]);
+    const dark = await request(app.getHttpServer()).post("/servers").set("Authorization", `Bearer ${token}`).send({ name: "dark-node", teamId }).expect(201);
+    const darkId = dark.body.server.id as string;
+    try {
+      await prisma.server.update({ where: { id: darkId }, data: { proxyBind: "none" } });
+      const cross = await request(app.getHttpServer()).post(`/apps/${appId}/clone`).set("Authorization", `Bearer ${token}`).send({ name: "cflock-topo-dark", serverId: darkId }).expect(201);
+      expect(cross.body.warnings).toContain("cloudflare_lock_dropped");
+      expect((await prisma.application.findUnique({ where: { id: cross.body.app.id } }))!.ipAllowlist).toEqual(["203.0.113.7"]);
+      await prisma.application.deleteMany({ where: { id: cross.body.app.id } });
+    } finally {
+      await prisma.server.deleteMany({ where: { id: darkId } }).catch(() => undefined);
+    }
+
+    // removing the lock lifts the refusal
+    await prisma.application.updateMany({ where: { serverId, ipAllowlist: { has: "cloudflare" } }, data: { ipAllowlist: [] } });
+    await request(app.getHttpServer()).put(`/servers/${serverId}/network`).set("Authorization", `Bearer ${token}`).send({ proxyBind: "loopback" }).expect(200);
+    await request(app.getHttpServer()).put(`/servers/${serverId}/network`).set("Authorization", `Bearer ${token}`).send({ proxyBind: "public" }).expect(200);
   });
 
   it("sets domain options (redirect + security headers) applied as Traefik labels", async () => {

@@ -177,7 +177,7 @@
     "takeover_busy": "Another step is running. Wait for it.",
     "takeover_already_swapped": "The ports are already Tugra's. Check again or give back.",
     "takeover_plan_again": "This takeover was given back. Plan a new one.",
-    "takeover_tugra_proxy_in_use": "Tugra's proxy already runs on this server and serves other apps. Stop it or move those apps first.",
+    "takeover_tugra_proxy_in_use": "Tugra's proxy already runs on this server and serves other apps, or an app here is locked to Cloudflare. Stop the proxy or move those apps first; turn off Only through Cloudflare on a locked app first.",
     "takeover_box_blocked": "Something on this server would lose its address or its database at the switch. It is named on the page. Nothing was changed.",
     "takeover_proxy_routes": "Coolify's proxy serves a host from its own files, which Tugra does not carry (or those files could not be read). After the switch that host would get no answer. Nothing was stopped or changed. The takeover page names the files; carry the host to Tugra or remove its file in Coolify, then try again.",
     "takeover_volume_pin": "The data of an app could not be protected from Coolify's cleanup. Nothing was changed.",

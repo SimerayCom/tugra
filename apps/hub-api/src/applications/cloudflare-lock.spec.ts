@@ -66,3 +66,29 @@ describe("ApplicationsService.setDomainOptions: Cloudflare lock", () => {
     expect(t.update).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("ApplicationsService.setClusterConfig: Cloudflare lock", () => {
+  function clusterSvc(app: Row) {
+    const clusterFind = jest.fn().mockResolvedValue(null); // "cluster not found": proves the lock check let the app through
+    const s = Object.create(ApplicationsService.prototype) as ApplicationsService & Record<string, unknown>;
+    Object.assign(s, {
+      prisma: { cluster: { findUnique: clusterFind }, application: { update: jest.fn() } },
+      requireMutate: jest.fn().mockResolvedValue({ id: "a1", teamId: "t1", source: "IMAGE", dbNetwork: false, gpus: null, containerEntrypoint: null, containerCommand: null, ipAllowlist: [], ...app }),
+    });
+    return { s, clusterFind };
+  }
+
+  it("refuses to put a locked app on a cluster (the routing mesh would make the lock refuse everyone), before anything is read or written", async () => {
+    const t = clusterSvc({ ipAllowlist: ["cloudflare"] });
+    await expect(t.s.setClusterConfig("u1", "a1", { clusterId: "c1" })).rejects.toThrow(/locked to Cloudflare.*Remove the lock first/);
+    expect(t.clusterFind).not.toHaveBeenCalled();
+  });
+
+  it("lets an unlocked app (or one with only addresses) through to the cluster checks", async () => {
+    for (const ipAllowlist of [[], ["203.0.113.7"]]) {
+      const t = clusterSvc({ ipAllowlist });
+      await expect(t.s.setClusterConfig("u1", "a1", { clusterId: "c1" })).rejects.toThrow(/cluster not found/);
+      expect(t.clusterFind).toHaveBeenCalled();
+    }
+  });
+});

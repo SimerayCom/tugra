@@ -72,6 +72,7 @@ function facts(over: { app?: Record<string, unknown>; source?: Record<string, un
       domainKind: "none",
       certType: "http",
       tunnelExposed: false,
+      cloudflareLock: false,
       hasCustomCert: false,
       pushToRegistry: false,
       buildServerId: null,
@@ -166,6 +167,8 @@ describe("assemblePreflight — one case per hard blocker", () => {
     ["build_server_offline", { app: { buildServerId: "b1" }, db: { buildServerOnline: false } }, "build_server_offline"],
     ["link_probe_failed", { link: { ok: false, mbps: null, hint: "413" } }, "link_probe_failed"],
     ["privileged_not_owner", { app: { allowPrivilegedDockerOptions: true } }, "privileged_not_owner"],
+    ["cloudflare_lock_proxy (target proxy behind another)", { app: { cloudflareLock: true }, target: { proxyBind: "loopback" } }, "cloudflare_lock_proxy"],
+    ["cloudflare_lock_proxy (target proxy dark)", { app: { cloudflareLock: true }, target: { proxyBind: "none" } }, "cloudflare_lock_proxy"],
   ];
   it.each(cases)("%s", (_n, over, code) => {
     const r = assemblePreflight(facts(over));

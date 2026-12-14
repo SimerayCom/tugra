@@ -105,6 +105,11 @@ export interface TargetFacts {
   /** The proxy's ACME email is a real address (a placeholder counts as not ok). */
   acmeEmailOk: boolean;
   proxyBind: string | null;
+  /**
+   * Names of the target's apps locked to Cloudflare ("Only through Cloudflare"). A swap-proxy run makes the target's proxy dark (bind none),
+   * which would refuse every visitor of such an app. `undefined` = the port cannot say (nothing is checked); `null` = the read failed.
+   */
+  cloudflareLocked?: string[] | null;
   /** A usable team DNS credential exists (pinned or the server's own). */
   dnsCredential: boolean;
   /** Per primary host: the Cloudflare zone coverage and SSL mode (empty when no credential). */

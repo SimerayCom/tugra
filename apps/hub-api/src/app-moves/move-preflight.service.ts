@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { Application, Server } from "@prisma/client";
 import { createHash } from "node:crypto";
-import { AGENT_FEATURE_HUB_ORIGIN_ENV } from "@tugra/shared";
+import { AGENT_FEATURE_HUB_ORIGIN_ENV, hasCloudflareLock } from "@tugra/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { CryptoService } from "../crypto/crypto.service";
 import { AgentWsServer } from "../agent-gateway/agent-ws.server";
@@ -536,6 +536,7 @@ export class MovePreflightService {
       domainKind: app.domainKind,
       certType: app.certType,
       tunnelExposed: app.tunnelExposed,
+      cloudflareLock: hasCloudflareLock(app.ipAllowlist),
       hasCustomCert: !!app.certPem,
       pushToRegistry: !!app.pushToRegistry,
       buildServerId: app.buildServerId,

@@ -79,18 +79,42 @@ vulnerability**, see the [security policy](../SECURITY.md) — please don't open
   unchanged, so an app must not trust them unless the request provably came through the service that sets them. For a
   domain proxied by Cloudflare, turn on **Only through Cloudflare** in the app's domain options (the `cloudflare` entry of
   the IP allowlist; API `PUT /apps/:id/domain-options` with `"ipAllowlist": ["cloudflare"]`). The proxy then answers
-  403 to any hop outside Cloudflare's published edge ranges (the vendored list above, refreshed with each release and
-  applied on the app's next deploy), removes `True-Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`,
-  `Forwarded` and `X-Original-Forwarded-For`, and keys the app's rate limit on `CF-Connecting-IP`. The app reads the
-  visitor from `CF-Connecting-IP`; `X-Forwarded-For` carries the Cloudflare edge address. Other lines of the allowlist
-  stay admitted next to Cloudflare (and can send any header). The lock is refused for clustered apps (the swarm routing
-  mesh replaces the address), tunnel-exposed apps (`cloudflared` connects from inside the server) and servers whose proxy
-  does not take the public ports itself. Two limits: ports an app publishes on the host (extra ports, a domainless app's
-  host port) are reached directly, not through the proxy, so neither the allowlist nor the lock applies to them (publish
-  them on `127.0.0.1` with **This server only** when nothing outside needs them; Docker opens published ports even when
-  `ufw` blocks them); and if Docker on the server does not keep IPv6 client addresses (its default without IPv6 on the
-  bridge), requests Cloudflare sends to the server over IPv6 arrive from the bridge address and are refused, so point a
-  locked domain at the server's IPv4 address only (an A record, no AAAA).
+  403 to any hop outside Cloudflare's published edge ranges (the vendored list above), removes the client-address headers
+  Cloudflare passes through from the client (`True-Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `Fastly-Client-IP`,
+  `Forwarded`, `X-Original-Forwarded-For`, `Client-IP`, `X-Originating-IP`, `X-Remote-IP`, `X-Remote-Addr`,
+  `X-ProxyUser-Ip`, `X-Original-Client-IP`, `Forwarded-For`, `X-Forwarded`, `CF-Pseudo-IPv4`, `CF-Connecting-IPv6`, and
+  the underscore spellings `CF_Connecting_IP` and `True_Client_IP` that a CGI/WSGI/PHP layer would read as the trusted
+  header; with Cloudflare's Pseudo IPv4 on, its two headers are removed as well), and keys the app's rate limit on
+  `CF-Connecting-IP`. The app reads the visitor from `CF-Connecting-IP`; `X-Forwarded-For` carries the Cloudflare edge
+  address. Other lines of the allowlist stay admitted next to Cloudflare (and can send any header); requests from them
+  carry no `CF-Connecting-IP`, so behind the lock they share one rate-limit budget (only the sources the operator listed
+  can reach that budget, so nobody outside them can exhaust it).
+  - *What the lock does not stop.* Cloudflare's edge addresses are shared by all its customers: someone with their own
+    Cloudflare account can point a zone at the server and reach the app through Cloudflare. They cannot fake the
+    visitor's address (Cloudflare writes `CF-Connecting-IP`), but the owner's Cloudflare rules (WAF, rate limiting,
+    access policies) do not apply to them. Authenticated Origin Pulls closes that only when the origin requires
+    Cloudflare's client certificate, which Tugra's proxy does not do yet. For complete protection route the app through
+    the server's Cloudflare Tunnel (the tunnel carries only the owner's traffic; the lock itself is refused there).
+  - *Where it applies.* The lock is refused for clustered apps (the swarm routing mesh replaces the address),
+    tunnel-exposed apps (`cloudflared` connects from inside the server) and servers whose proxy does not take the public
+    ports itself. The other direction is refused too, with the locked apps named, so a lock never turns into a silent
+    403 for everyone: putting a locked app on a cluster, moving it to a server whose proxy is not public, changing the
+    server's proxy bind away from public, starting a Coolify takeover on the server (in place, or a swap-proxy run onto
+    it). A clone onto a server whose proxy is not public gets the allowlist without the lock and says so.
+  - *When Cloudflare's ranges change.* The ranges are baked into the app's proxy labels at deploy. Each release vendors
+    the current list (a weekly check fails when Cloudflare's published lists no longer match), and the hub records which
+    list every locked app's running container admits (compared as a set: the order of the ranges does not matter). Nothing
+    restarts by itself. Until the app is deployed again the old gate keeps refusing addresses outside the old list
+    (fail-closed), the panel marks the lock outdated and offers **Apply now**, which runs the app's normal deploy
+    (zero-downtime rolling when the app is eligible), and the hub logs the count shortly after a start and every 6 hours.
+  - *Two limits.* Ports an app publishes on the host (extra ports, a domainless app's host port) are reached directly,
+    not through the proxy, so neither the allowlist nor the lock applies to them (publish them on `127.0.0.1` with
+    **This server only** when nothing outside needs them, API `PUT /apps/:id/extra-ports` with `"bind": "loopback"` and
+    `PUT /apps/:id/host-port` with `{"bind": "loopback"}`; Docker opens published ports even when `ufw` blocks them; a
+    compose file's own `ports:` are the same, and the app page names the ones published on every address); and
+    if Docker on the server does not keep IPv6 client addresses (its default without IPv6 on the bridge), requests
+    Cloudflare sends to the server over IPv6 arrive from the bridge address and are refused, so point a locked domain at
+    the server's IPv4 address only (an A record, no AAAA).
 - **Two-factor auth & sessions.** TOTP 2FA with recovery codes; httpOnly session cookies with CSRF
   protection; `COOKIE_SECURE` + `HUB_TRUSTED_PROXY` for correct handling behind a TLS reverse proxy.
 - **SSRF protection.** Outbound targets (notifications, registries, git sources, monitors, update checks)

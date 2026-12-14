@@ -169,6 +169,19 @@ describe("plan", () => {
     d.box.tugraProxy = { state: "exited", published: false }; // stopped: nothing is served by it
     await expect(plan(d)).resolves.toMatchObject({ status: "PLANNED" });
   });
+  it("refuses to start while an app on the server is locked to Cloudflare (the dark proxy would refuse every visitor), even with the proxy stopped", async () => {
+    const e = build();
+    e.box.tugraProxy = { state: "exited", published: false };
+    e.box.lockedApps = ["shop"];
+    await expect(plan(e)).rejects.toMatchObject({ response: { code: "takeover_tugra_proxy_in_use" } });
+    await expect(e.svc.startRefusal(ACTOR, "srv1")).resolves.toBe("takeover_tugra_proxy_in_use");
+    const f = build();
+    f.box.tugraProxy = { state: "exited", published: false };
+    f.box.lockedAppNames = async () => {
+      throw new Error("db down");
+    };
+    await expect(plan(f)).rejects.toMatchObject({ response: { code: "takeover_tugra_proxy_in_use" } });
+  });
   it("an unknown op, an empty op and an unknown rebuild item are refused", async () => {
     const t = build();
     await expect(t.svc.plan(ACTOR, PlanSchema.parse({ serverId: "srv1", opId: "nope" }))).rejects.toBeInstanceOf(NotFoundException);

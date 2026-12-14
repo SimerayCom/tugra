@@ -16279,6 +16279,13 @@
                         "nullable": true,
                         "type": "number"
                       },
+                      "hostPortBind": {
+                        "type": "string",
+                        "enum": [
+                          "public",
+                          "loopback"
+                        ]
+                      },
                       "containerPort": {
                         "nullable": true,
                         "type": "number"
@@ -16407,6 +16414,32 @@
                         "type": "array",
                         "items": {
                           "type": "string"
+                        }
+                      },
+                      "originLockOutdated": {
+                        "type": "boolean"
+                      },
+                      "composeOpenPorts": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "service": {
+                              "type": "string"
+                            },
+                            "published": {
+                              "type": "string"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "service",
+                            "published",
+                            "target"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "basicAuthUsers": {
@@ -16739,6 +16772,7 @@
                       "status",
                       "containerHealth",
                       "hostPort",
+                      "hostPortBind",
                       "containerPort",
                       "extraPorts",
                       "networkAliases",
@@ -16756,6 +16790,7 @@
                       "gzip",
                       "forwardAuth",
                       "ipAllowlist",
+                      "originLockOutdated",
                       "basicAuthUsers",
                       "pathPrefix",
                       "stripPrefix",
@@ -16978,6 +17013,13 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 65535
+                  },
+                  "hostPortBind": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "loopback"
+                    ]
                   },
                   "containerPort": {
                     "type": "integer",
@@ -17815,6 +17857,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "hostPortBind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "loopback"
+                      ]
+                    },
                     "containerPort": {
                       "nullable": true,
                       "type": "number"
@@ -17943,6 +17992,32 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "originLockOutdated": {
+                      "type": "boolean"
+                    },
+                    "composeOpenPorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "service": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "service",
+                          "published",
+                          "target"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "basicAuthUsers": {
@@ -18275,6 +18350,7 @@
                     "status",
                     "containerHealth",
                     "hostPort",
+                    "hostPortBind",
                     "containerPort",
                     "extraPorts",
                     "networkAliases",
@@ -18292,6 +18368,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
                     "stripPrefix",
@@ -19397,6 +19474,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "hostPortBind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "loopback"
+                      ]
+                    },
                     "containerPort": {
                       "nullable": true,
                       "type": "number"
@@ -19525,6 +19609,32 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "originLockOutdated": {
+                      "type": "boolean"
+                    },
+                    "composeOpenPorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "service": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "service",
+                          "published",
+                          "target"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "basicAuthUsers": {
@@ -19857,6 +19967,7 @@
                     "status",
                     "containerHealth",
                     "hostPort",
+                    "hostPortBind",
                     "containerPort",
                     "extraPorts",
                     "networkAliases",
@@ -19874,6 +19985,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
                     "stripPrefix",
@@ -20984,6 +21096,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "hostPortBind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "loopback"
+                      ]
+                    },
                     "containerPort": {
                       "nullable": true,
                       "type": "number"
@@ -21112,6 +21231,32 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "originLockOutdated": {
+                      "type": "boolean"
+                    },
+                    "composeOpenPorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "service": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "service",
+                          "published",
+                          "target"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "basicAuthUsers": {
@@ -21444,6 +21589,7 @@
                     "status",
                     "containerHealth",
                     "hostPort",
+                    "hostPortBind",
                     "containerPort",
                     "extraPorts",
                     "networkAliases",
@@ -21461,6 +21607,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
                     "stripPrefix",
@@ -28155,6 +28302,117 @@
         ]
       }
     },
+    "/api/v1/apps/{id}/host-port": {
+      "put": {
+        "operationId": "ApplicationsController_setHostPortBind",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "bind": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "loopback"
+                    ]
+                  }
+                },
+                "required": [
+                  "bind"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/api/v1/apps/{id}/network-aliases": {
       "put": {
         "operationId": "ApplicationsController_setNetworkAliases",
@@ -33119,6 +33377,13 @@
                           "nullable": true,
                           "type": "number"
                         },
+                        "hostPortBind": {
+                          "type": "string",
+                          "enum": [
+                            "public",
+                            "loopback"
+                          ]
+                        },
                         "containerPort": {
                           "nullable": true,
                           "type": "number"
@@ -33247,6 +33512,32 @@
                           "type": "array",
                           "items": {
                             "type": "string"
+                          }
+                        },
+                        "originLockOutdated": {
+                          "type": "boolean"
+                        },
+                        "composeOpenPorts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "service": {
+                                "type": "string"
+                              },
+                              "published": {
+                                "type": "string"
+                              },
+                              "target": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "service",
+                              "published",
+                              "target"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "basicAuthUsers": {
@@ -33579,6 +33870,7 @@
                         "status",
                         "containerHealth",
                         "hostPort",
+                        "hostPortBind",
                         "containerPort",
                         "extraPorts",
                         "networkAliases",
@@ -33596,6 +33888,7 @@
                         "gzip",
                         "forwardAuth",
                         "ipAllowlist",
+                        "originLockOutdated",
                         "basicAuthUsers",
                         "pathPrefix",
                         "stripPrefix",
@@ -34564,6 +34857,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "hostPortBind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "loopback"
+                      ]
+                    },
                     "containerPort": {
                       "nullable": true,
                       "type": "number"
@@ -34692,6 +34992,32 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "originLockOutdated": {
+                      "type": "boolean"
+                    },
+                    "composeOpenPorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "service": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "service",
+                          "published",
+                          "target"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "basicAuthUsers": {
@@ -35024,6 +35350,7 @@
                     "status",
                     "containerHealth",
                     "hostPort",
+                    "hostPortBind",
                     "containerPort",
                     "extraPorts",
                     "networkAliases",
@@ -35041,6 +35368,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
                     "stripPrefix",
@@ -36079,6 +36407,13 @@
                         "nullable": true,
                         "type": "number"
                       },
+                      "hostPortBind": {
+                        "type": "string",
+                        "enum": [
+                          "public",
+                          "loopback"
+                        ]
+                      },
                       "containerPort": {
                         "nullable": true,
                         "type": "number"
@@ -36207,6 +36542,32 @@
                         "type": "array",
                         "items": {
                           "type": "string"
+                        }
+                      },
+                      "originLockOutdated": {
+                        "type": "boolean"
+                      },
+                      "composeOpenPorts": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "service": {
+                              "type": "string"
+                            },
+                            "published": {
+                              "type": "string"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "service",
+                            "published",
+                            "target"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "basicAuthUsers": {
@@ -36539,6 +36900,7 @@
                       "status",
                       "containerHealth",
                       "hostPort",
+                      "hostPortBind",
                       "containerPort",
                       "extraPorts",
                       "networkAliases",
@@ -36556,6 +36918,7 @@
                       "gzip",
                       "forwardAuth",
                       "ipAllowlist",
+                      "originLockOutdated",
                       "basicAuthUsers",
                       "pathPrefix",
                       "stripPrefix",
@@ -37679,6 +38042,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "hostPortBind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "loopback"
+                      ]
+                    },
                     "containerPort": {
                       "nullable": true,
                       "type": "number"
@@ -37807,6 +38177,32 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "originLockOutdated": {
+                      "type": "boolean"
+                    },
+                    "composeOpenPorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "service": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "service",
+                          "published",
+                          "target"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "basicAuthUsers": {
@@ -38139,6 +38535,7 @@
                     "status",
                     "containerHealth",
                     "hostPort",
+                    "hostPortBind",
                     "containerPort",
                     "extraPorts",
                     "networkAliases",
@@ -38156,6 +38553,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
                     "stripPrefix",
@@ -42249,6 +42647,13 @@
                       "nullable": true,
                       "type": "number"
                     },
+                    "hostPortBind": {
+                      "type": "string",
+                      "enum": [
+                        "public",
+                        "loopback"
+                      ]
+                    },
                     "containerPort": {
                       "nullable": true,
                       "type": "number"
@@ -42377,6 +42782,32 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "originLockOutdated": {
+                      "type": "boolean"
+                    },
+                    "composeOpenPorts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "service": {
+                            "type": "string"
+                          },
+                          "published": {
+                            "type": "string"
+                          },
+                          "target": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "service",
+                          "published",
+                          "target"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "basicAuthUsers": {
@@ -42709,6 +43140,7 @@
                     "status",
                     "containerHealth",
                     "hostPort",
+                    "hostPortBind",
                     "containerPort",
                     "extraPorts",
                     "networkAliases",
@@ -42726,6 +43158,7 @@
                     "gzip",
                     "forwardAuth",
                     "ipAllowlist",
+                    "originLockOutdated",
                     "basicAuthUsers",
                     "pathPrefix",
                     "stripPrefix",
@@ -66684,6 +67117,115 @@
         "responses": {
           "200": {
             "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid authentication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not permitted (scope or team permission).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded; see Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "pat": []
+          }
+        ],
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/api/v1/servers/{id}/proxy/network/migrate": {
+      "post": {
+        "operationId": "ServerOpsController_proxyNetworkMigrate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid or malformed request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing or invalid authentication.",

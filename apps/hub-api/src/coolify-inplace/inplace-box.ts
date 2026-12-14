@@ -1377,6 +1377,11 @@ export class Box implements InPlaceWorld {
   async runLive(runId: string): Promise<boolean> {
     return this.liveRuns.has(runId);
   }
+  /** Apps on the box locked to Cloudflare (the hub reads them from its database). */
+  lockedApps: string[] = [];
+  async lockedAppNames(): Promise<string[]> {
+    return [...this.lockedApps];
+  }
   busyExcept: Array<string | undefined> = [];
   async serverBusy(_s?: string, exceptRunId?: string): Promise<boolean> {
     this.busyExcept.push(exceptRunId);

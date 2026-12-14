@@ -7,7 +7,7 @@ import { api, ApiError } from "../../../../lib/api";
 import { subscribeToast, type ToastInput } from "../../../../lib/toast-bus";
 import type { GitSource } from "../../../../lib/types";
 import { ConfirmProvider } from "../../../../components/confirm";
-import { BuildConfigCard, CredentialsCard, BuildSecretsCard, BuildSettingsCard, DeployHooksCard, DeploySettingsCard, RestartPolicyCard, SourceCard, looksSensitiveKey } from "./app-detail-build-cards";
+import { BuildConfigCard, ContainerPortCard, CredentialsCard, BuildSecretsCard, BuildSettingsCard, DeployHooksCard, DeploySettingsCard, RestartPolicyCard, SourceCard, looksSensitiveKey } from "./app-detail-build-cards";
 
 afterEach(cleanup);
 let qc: QueryClient;
@@ -695,5 +695,34 @@ describe("BuildConfigCard — build server without a registry", () => {
     fireEvent.change(select, { target: { value: "b1" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(set).toHaveBeenCalledWith("a1", expect.objectContaining({ registryId: null, pushToRegistry: false, buildServerId: "b1" })));
+  });
+});
+
+describe("ContainerPortCard: host port on this server only", () => {
+  it("shows nothing about a host port when the app publishes none", () => {
+    wrap(<ContainerPortCard id="a1" containerPort={80} />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("warns that a public host port bypasses the proxy and the firewall, and switches it to 127.0.0.1", async () => {
+    const spy = vi.spyOn(api, "setAppHostPortBind").mockResolvedValue({ ok: true });
+    wrap(<ContainerPortCard id="a1" containerPort={80} hostPort={18080} hostPortBind="public" />);
+    expect(screen.getByText(/open to the internet on every address/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Host port 18080: this server only/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("a1", "loopback"));
+  });
+
+  it("says a loopback port is reachable only from the server, and can go back to public", async () => {
+    const spy = vi.spyOn(api, "setAppHostPortBind").mockResolvedValue({ ok: true });
+    wrap(<ContainerPortCard id="a1" containerPort={80} hostPort={18080} hostPortBind="loopback" />);
+    expect(screen.getByText(/published on 127\.0\.0\.1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("a1", "public"));
+  });
+
+  it("does not offer loopback on a clustered app (the swarm publishes on every node)", () => {
+    wrap(<ContainerPortCard id="a1" containerPort={80} hostPort={18080} hostPortBind="public" clustered />);
+    expect((screen.getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/cannot be limited to this server/)).toBeTruthy();
   });
 });

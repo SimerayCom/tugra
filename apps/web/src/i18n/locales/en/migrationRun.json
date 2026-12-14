@@ -1045,6 +1045,8 @@
     "preflight_acme-email-invalid": "The ACME email you gave is not usable (placeholder and test domains are refused).",
     "preflight_acme-email-missing": "No ACME email is set. Certificates cannot be issued without one.",
     "preflight_proxy-not-public": "The target proxy does not listen publicly yet (bind: {bind}).",
+    "preflight_cloudflare-lock": "{count} app(s) on the target are locked to Cloudflare ({apps}). This run turns the target's proxy dark behind Coolify's, so they would refuse every visitor. Turn off Only through Cloudflare on them first.",
+    "preflight_cloudflare-lock-unreadable": "Tugra could not read which apps on the target are locked to Cloudflare, so this run cannot start safely. Try again.",
     "preflight_dns-manual": "No DNS credential is set. You will change DNS records yourself.",
     "preflight_dns-credential": "A DNS credential is set; {hosts} hostnames were checked against its zones.",
     "preflight_dns-zone-missing": "{count} hostnames are in no zone the DNS credential covers: {hosts}.",

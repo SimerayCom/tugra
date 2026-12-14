@@ -2,6 +2,7 @@ import { cleanGitUrl } from "./git-url";
 import { createHash } from "node:crypto";
 import type { AppSpec } from "./deploy-script";
 import { flagsToken } from "../common/env-flags";
+import { CLOUDFLARE_RANGES_TAG, hasCloudflareLock } from "@tugra/shared";
 
 /**
  * A redacted, persistable snapshot of the config a deploy ran with — so the
@@ -51,6 +52,8 @@ export interface ConfigSnapshot {
   writablePaths?: string | null;
   replicas?: number | null;
   hostPort?: number | null;
+  /** "loopback" when the host port is published on 127.0.0.1 only; absent = every interface (so older snapshots read the same). */
+  hostPortBind?: "loopback";
   containerPort?: number | null;
   domain?: string | null;
   domainRedirect?: "www" | "root" | "both" | null;
@@ -78,6 +81,9 @@ export interface ConfigSnapshot {
   inlineDockerfile?: string;
   /** COMPOSE hook service (verbatim) and the hook commands as "<len>:<fp12>" (commands are never recorded). */
   composeHookService?: string;
+  /** Tag of the Cloudflare ranges the "Only through Cloudflare" lock admitted (@tugra/shared CLOUDFLARE_RANGES_TAG). Emitted only for a locked
+   *  app, so every other snapshot is unchanged; a diff shows the lock turned on or off and a release that refreshed the ranges. */
+  originLock?: string;
   preDeployHook?: string;
   postDeployHook?: string;
   /** config mount target → 12-hex fingerprint of its (placeholder) content — never stored verbatim. */
@@ -135,6 +141,7 @@ const SCALAR_FIELDS = [
   "writablePaths",
   "replicas",
   "hostPort",
+  "hostPortBind",
   "containerPort",
   "domain",
   "domainRedirect",
@@ -157,6 +164,7 @@ const SCALAR_FIELDS = [
   "composeHookService",
   "preDeployHook",
   "postDeployHook",
+  "originLock",
 ] as const;
 
 /** Defaults of the git/build toggles: a snapshot taken before they existed (undefined) must not diff as a change
@@ -227,6 +235,7 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.readOnlyRootfs && spec.writablePaths?.length ? { writablePaths: [...spec.writablePaths].sort().join(", ") } : {}),
     replicas: spec.replicas ?? null,
     hostPort: spec.hostPort ?? null,
+    ...(spec.hostPortLoopback && spec.hostPort != null ? { hostPortBind: "loopback" as const } : {}),
     containerPort: spec.containerPort ?? null,
     domain: spec.domain ?? null,
     domainRedirect: spec.domainRedirect ?? null,
@@ -244,6 +253,7 @@ export function buildConfigSnapshot(spec: AppSpec): ConfigSnapshot {
     ...(spec.source === "COMPOSE" && spec.composeHookService ? { composeHookService: spec.composeHookService } : {}),
     ...(spec.source === "COMPOSE" && spec.preDeployCommand?.trim() ? { preDeployHook: `${spec.preDeployCommand.trim().length}:${fingerprint(spec.preDeployCommand.trim())}` } : {}),
     ...(spec.source === "COMPOSE" && spec.postDeployCommand?.trim() ? { postDeployHook: `${spec.postDeployCommand.trim().length}:${fingerprint(spec.postDeployCommand.trim())}` } : {}),
+    ...(hasCloudflareLock(spec.ipAllowlist) ? { originLock: CLOUDFLARE_RANGES_TAG } : {}),
     ...(spec.networks && spec.networks.length ? { networks: [...spec.networks].sort() } : {}),
     ...(spec.extraDomains && spec.extraDomains.length ? { extraDomains: [...spec.extraDomains].sort() } : {}),
     ...(spec.serviceDomains && spec.serviceDomains.length

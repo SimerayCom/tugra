@@ -87,6 +87,8 @@ import {
   SetContainerPortSchema,
   SetExtraPortsInput,
   SetExtraPortsSchema,
+  SetHostPortBindInput,
+  SetHostPortBindSchema,
   SetNetworkAliasesInput,
   SetNetworkAliasesSchema,
   SetNetworksInput,
@@ -781,6 +783,18 @@ export class ApplicationsController {
     @Body(new ZodValidationPipe(SetExtraPortsSchema)) body: SetExtraPortsInput,
   ) {
     await this.apps.setExtraPorts(user.userId, id, body.ports);
+    return { ok: true };
+  }
+
+  @Put(":id/host-port")
+  @HttpCode(200)
+  @ApiZodBody(SetHostPortBindSchema)
+  async setHostPortBind(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(SetHostPortBindSchema)) body: SetHostPortBindInput,
+  ) {
+    await this.apps.setHostPortBind(user.userId, id, body.bind);
     return { ok: true };
   }
 

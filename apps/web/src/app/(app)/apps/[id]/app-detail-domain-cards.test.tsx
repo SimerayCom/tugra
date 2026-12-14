@@ -5,7 +5,7 @@ import React from "react";
 import { I18nProvider } from "../../../../i18n/provider";
 import { ToastProvider } from "../../../../components/toast";
 import { api } from "../../../../lib/api";
-import { NetworkingCard } from "./app-detail-domain-cards";
+import { DomainOptionsCard, NetworkingCard } from "./app-detail-domain-cards";
 
 afterEach(cleanup);
 let qc: QueryClient;
@@ -67,5 +67,38 @@ describe("NetworkingCard", () => {
     wrap(<NetworkingCard id="a1" internalHost={host} containerAlias={null} networks={[]} />);
     expect(screen.queryByText(/Networking is managed by the --network flag/)).toBeNull();
     expect(screen.getByLabelText("Stable name")).toHaveProperty("disabled", false);
+  });
+});
+
+describe("DomainOptionsCard: Only through Cloudflare", () => {
+  const props = { id: "a1", domain: "x.example.com", https: true, domainRedirect: null, securityHeaders: false, gzip: false, forwardAuth: null, pathPrefix: null, stripPrefix: true, rateLimit: null } as const;
+
+  it("says, with the lock on, that Cloudflare's addresses are shared and a tunnel is the complete protection", () => {
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
+    expect(screen.getByText(/shared by all its customers/)).toBeTruthy();
+    expect(screen.getByText(/Cloudflare Tunnel instead/)).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("never claims more than it does with the lock off, and hides the shared-address note", () => {
+    wrap(<DomainOptionsCard {...props} ipAllowlist={[]} />);
+    expect(screen.queryByText(/shared by all its customers/)).toBeNull();
+    expect(screen.getByText(/come from Cloudflare's addresses/)).toBeTruthy();
+  });
+
+  it("shows when the running app does not have the lock (or the current Cloudflare ranges) yet, and applies it through a normal deploy on the button", async () => {
+    const deploy = vi.spyOn(api, "deployApp").mockResolvedValue({} as never);
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} originLockOutdated />);
+    const note = screen.getByRole("status").textContent ?? "";
+    expect(note).toMatch(/does not have this lock yet, or still admits older Cloudflare addresses/);
+    expect(note).toMatch(/deploy/i);
+    expect(note).toMatch(/Nothing restarts by itself/);
+    fireEvent.click(screen.getByRole("button", { name: "Apply now" }));
+    await waitFor(() => expect(deploy).toHaveBeenCalledWith("a1"));
+  });
+
+  it("offers no Apply now button when the lock is current", () => {
+    wrap(<DomainOptionsCard {...props} ipAllowlist={["cloudflare"]} />);
+    expect(screen.queryByRole("button", { name: "Apply now" })).toBeNull();
   });
 });

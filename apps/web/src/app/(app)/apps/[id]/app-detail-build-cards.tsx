@@ -718,9 +718,14 @@ export function RestartPolicyCard({ id, restartPolicy, restartMaxRetries }: { id
   );
 }
 
-export function ContainerPortCard({ id, containerPort }: { id: string; containerPort: number | null }) {
+export function ContainerPortCard({ id, containerPort, hostPort = null, hostPortBind = "public", clustered = false }: { id: string; containerPort: number | null; /** The domainless app's published host port (null = none). */ hostPort?: number | null; hostPortBind?: "public" | "loopback"; clustered?: boolean }) {
   const t = useT();
   const qc = useQueryClient();
+  const bind = useMutation({
+    mutationFn: (loopback: boolean) => api.setAppHostPortBind(id, loopback ? "loopback" : "public"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["app", id] }),
+    meta: { successMessage: t("apps.saved") },
+  });
   const [val, setVal] = useState<string>(String(containerPort ?? 80));
   useEffect(() => setVal(String(containerPort ?? 80)), [containerPort]);
   const n = Number(val);
@@ -745,6 +750,22 @@ export function ContainerPortCard({ id, containerPort }: { id: string; container
       </div>
       {!valid && val.trim() !== "" && <div style={{ fontSize: 12, color: "var(--c-r)", marginTop: 8 }}>{t("apps.containerPortInvalid")}</div>}
       {save.isSuccess && <div style={{ fontSize: 12, color: "var(--c-am)", marginTop: 8 }}>{t("apps.containerPortRedeploy")}</div>}
+      {hostPort != null && (
+        <div style={{ marginTop: 12 }}>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: "var(--c-tx2)" }}>
+            <input
+              type="checkbox"
+              checked={hostPortBind === "loopback"}
+              disabled={bind.isPending || (clustered && hostPortBind !== "loopback")}
+              onChange={(e) => bind.mutate(e.target.checked)}
+            />
+            {t("apps.hostPortLoopback", { port: hostPort })}
+          </label>
+          <p style={{ fontSize: 11, color: "var(--c-tx3)", margin: "4px 0 0" }}>
+            {t(hostPortBind === "loopback" ? "apps.hostPortLoopbackOnDesc" : clustered ? "apps.hostPortLoopbackCluster" : "apps.hostPortPublicWarning")}
+          </p>
+        </div>
+      )}
     </SectionCard>
   );
 }

@@ -10,7 +10,7 @@ function make(over: { opMeta?: unknown; cancelRequestedAt?: Date | null; statusV
     metric: { findFirst: jest.fn().mockResolvedValue({ diskUsed: BigInt(30 * 1024 ** 3), diskTotal: BigInt(100 * 1024 ** 3), ts: new Date(Date.now() - 60_000) }) },
     backupDestination: { count: jest.fn().mockResolvedValue(2) },
     bulkOperation: { findUnique: jest.fn().mockResolvedValue({ meta: over.opMeta ?? {}, cancelRequestedAt: over.cancelRequestedAt ?? null }), findMany: jest.fn().mockResolvedValue([{ id: "op-9" }]) },
-    application: { findUnique: jest.fn() },
+    application: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     database: { findUnique: jest.fn() },
     deployment: { findMany: jest.fn() },
     bulkTask: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -157,6 +157,16 @@ describe("ImportPortService", () => {
     const t3 = await svc.target("u1", { serverId: "srv1", hosts: [] });
     expect(t3.disk).toBeNull();
     expect(t3.backupDestinations).toBeNull();
+  });
+
+  it("target names the apps locked to Cloudflare (a swap-proxy run would refuse them all), and says when that read failed", async () => {
+    const { svc, prisma } = make();
+    expect((await svc.target("u1", { serverId: "srv1", hosts: [] })).cloudflareLocked).toEqual([]);
+    prisma.application.findMany.mockResolvedValueOnce([{ name: "shop" }]);
+    expect((await svc.target("u1", { serverId: "srv1", hosts: [] })).cloudflareLocked).toEqual(["shop"]);
+    expect(prisma.application.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { serverId: "srv1", ipAllowlist: { has: "cloudflare" } } }));
+    prisma.application.findMany.mockRejectedValueOnce(new Error("db down"));
+    expect((await svc.target("u1", { serverId: "srv1", hosts: [] })).cloudflareLocked).toBeNull();
   });
 
   it("opSnapshot reads the op through the executor and its meta flags", async () => {

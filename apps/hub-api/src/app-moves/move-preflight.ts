@@ -23,6 +23,7 @@ import { rebaseSelfUrls } from "./rebase-self-urls";
 import { dns01Finding, evaluateFit, type FitApp, type FitFacts, type FitResult } from "./move-preflight-fit";
 import { DEFAULT_PART_MIB, MAX_PART_MIB, MIN_PART_MIB, clampPartMib } from "./part-size";
 import type { MoveAppPreflightResult } from "./dto";
+import { CLOUDFLARE_LOCK_MOVE_REFUSAL } from "../applications/origin-lock-guard";
 
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -65,6 +66,8 @@ export interface MoveAppFacts {
   domainKind: string;
   certType: string;
   tunnelExposed: boolean;
+  /** The stored IP allowlist holds the Cloudflare lock ("Only through Cloudflare"). */
+  cloudflareLock: boolean;
   hasCustomCert: boolean;
   pushToRegistry: boolean;
   buildServerId: string | null;
@@ -343,6 +346,8 @@ export function assemblePreflight(f: PreflightFacts): MoveAppPreflightResult {
   if (app.adoptedCompose) hard("adopted_compose", "A compose project adopted in place runs from files on this server and cannot be moved.");
   if (app.clusterId) hard("cluster_app", "Swarm/cluster apps cannot be moved with this tool.");
   if (target.swarmRole) hard("target_in_cluster", "The target server is a node of a cluster's swarm.");
+  // The lock judges the hop that connects to the proxy: on a target whose proxy does not take the public ports itself, it would refuse everyone.
+  if (app.cloudflareLock && target.proxyBind !== "public") hard("cloudflare_lock_proxy", CLOUDFLARE_LOCK_MOVE_REFUSAL);
   if (db.previewPrs.length) hard("previews_exist", "Delete the app's preview deployments first.", { prs: db.previewPrs, count: db.previewPrs.length });
   if (db.dbLinkCount > 0) hard("db_links_exist", "Unlink the app's managed databases first (their network routes are per-server).", { count: db.dbLinkCount });
   if (app.dbNetwork && !f.dbNetworkCarried) hard("db_network", "Disable the database network first (it is node-local).");

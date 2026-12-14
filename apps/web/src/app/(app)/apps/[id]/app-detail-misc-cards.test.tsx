@@ -6,7 +6,7 @@ import { I18nProvider } from "../../../../i18n/provider";
 import type { Application, AppLink } from "../../../../lib/types";
 import { ConfirmProvider } from "../../../../components/confirm";
 import { api, ApiError } from "../../../../lib/api";
-import { TaskRow, AdoptedStackCard, ComposeEditorCard, ComposePreviewPanel, GitComposeSourceCard, AppOverview, PreviewBadge, PreviewCard, WebhookEventHelp } from "./app-detail-misc-cards";
+import { TaskRow, AdoptedStackCard, ComposeEditorCard, ComposeOpenPortsNotice, formatComposeOpenPorts, ComposePreviewPanel, GitComposeSourceCard, AppOverview, PreviewBadge, PreviewCard, WebhookEventHelp } from "./app-detail-misc-cards";
 
 afterEach(cleanup);
 afterEach(() => vi.restoreAllMocks());
@@ -246,5 +246,30 @@ describe("AdoptedStackCard", () => {
     expect(screen.getByText("/srv/shop")).toBeTruthy();
     expect(screen.getByText("web, db")).toBeTruthy();
     expect(screen.getByText(/do not apply/)).toBeTruthy();
+  });
+});
+
+describe("ComposeOpenPortsNotice", () => {
+  it("names the ports a compose file publishes on every address, and why that bypasses the proxy and the firewall", () => {
+    render(
+      <I18nProvider>
+        <ComposeOpenPortsNotice ports={[{ service: "web", published: "8080", target: "80" }, { service: "api", published: "", target: "3000" }]} />
+      </I18nProvider>,
+    );
+    const text = screen.getByRole("status").textContent ?? "";
+    expect(text).toContain("web 8080→80, api (any free port)→3000");
+    expect(text).toMatch(/not through the proxy/);
+    expect(text).toMatch(/127\.0\.0\.1:HOST:CONTAINER/);
+  });
+
+  it("says nothing when there is nothing open (or the view did not carry it)", () => {
+    const { container } = render(
+      <I18nProvider>
+        <ComposeOpenPortsNotice ports={[]} />
+        <ComposeOpenPortsNotice ports={undefined} />
+      </I18nProvider>,
+    );
+    expect(container.textContent).toBe("");
+    expect(formatComposeOpenPorts([], "x")).toBe("");
   });
 });

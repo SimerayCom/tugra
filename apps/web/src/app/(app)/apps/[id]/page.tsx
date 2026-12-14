@@ -60,7 +60,7 @@ import { SourceCard, BuildSettingsCard, BuildArgsCard, BuildSecretsCard, DeployS
 import { ExtraDomainsCard, ServiceDomainsCard, DomainOptionsCard, CustomCertCard, RedirectsCard, BasicAuthCard, NetworkAliasesCard, NetworkingCard } from "./app-detail-domain-cards";
 import { VolumesCard, HostMountsCard, VolumeBackupsCard } from "./app-detail-storage-cards";
 import { ImageUpdateBadge, ImageUpdateCard } from "./image-update-card";
-import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
+import { ScheduledTasksCard, PreviewCard, AppDescriptionCard, ComposeEditorCard, ComposeOpenPortsNotice, AdoptedStackCard, GitComposeSourceCard, AppIconCard, AppOverview, ComposePreviewPanel, ContainerPickerModal, PreviewBadge, WebhookEventHelp } from "./app-detail-misc-cards";
 import { ArchivedDeployments, DeploymentsTab, MetricsTab, LogsTab, FilesTab } from "./app-detail-tabs";
 
 export default function AppDetailPage() {
@@ -338,7 +338,7 @@ export default function AppDetailPage() {
     serviceDomains: () => <ServiceDomainsCard id={id} />,
     domainOptions: () =>
       appData.domain ? (
-        <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} />
+        <DomainOptionsCard id={id} domain={appData.domain} https={appData.https} domainRedirect={appData.domainRedirect} securityHeaders={appData.securityHeaders} gzip={appData.gzip} forwardAuth={appData.forwardAuth} ipAllowlist={appData.ipAllowlist} pathPrefix={appData.pathPrefix} stripPrefix={appData.stripPrefix} rateLimit={appData.rateLimit} serverId={appData.serverId} dnsChallenge={appData.dnsChallenge} originLockOutdated={appData.originLockOutdated} />
       ) : null,
     customCert: () =>
       appData.domain ? (
@@ -399,7 +399,7 @@ export default function AppDetailPage() {
     watchPaths: () => <WatchPathsCard id={id} watchPaths={appData.watchPaths} />,
     basicAuth: () => <BasicAuthCard id={id} usernames={appData.basicAuthUsers} />,
     redirects: () => <RedirectsCard id={id} redirects={appData.redirects} />,
-    containerPort: () => <ContainerPortCard id={id} containerPort={appData.containerPort} />,
+    containerPort: () => <ContainerPortCard id={id} containerPort={appData.containerPort} hostPort={appData.domain ? null : appData.hostPort} hostPortBind={appData.hostPortBind} clustered={!!appData.clusterId} />,
     extraPorts: () => <ExtraPortsCard id={id} ports={appData.extraPorts} />,
     networking: () => <NetworkingCard id={id} internalHost={appData.internalHost} containerAlias={appData.containerAlias} networks={appData.networks} locked={appData.networkingLocked} />,
     networkAliases: () => <NetworkAliasesCard id={id} aliases={appData.networkAliases} />,
@@ -569,7 +569,10 @@ export default function AppDetailPage() {
         // just get the summary, with no sidebar.
         const overviewPanel =
           appData.source === "COMPOSE" && appData.composeFile ? (
-            <ComposeEditorCard id={id} composeFile={appData.composeFile} canWrite={appData.canWrite} onDeploy={() => deploy.mutate(undefined)} />
+            <>
+              <ComposeOpenPortsNotice ports={appData.composeOpenPorts} />
+              <ComposeEditorCard id={id} composeFile={appData.composeFile} canWrite={appData.canWrite} onDeploy={() => deploy.mutate(undefined)} />
+            </>
           ) : appData.source === "COMPOSE" && appData.composePath && !appData.canWrite ? (
             // Read-only users have no config groups, so surface the git source here; writers edit it in the
             // Build group's source card instead (and get the normal overview).

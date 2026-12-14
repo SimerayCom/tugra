@@ -101,6 +101,8 @@ export const CreateAppSchema = z
     environmentId: z.string().min(1).optional(),
     deploy: z.boolean().optional(), // kick off a best-effort first deploy after create
     hostPort: z.number().int().min(1).max(65535).optional(),
+    // Where hostPort is published: every interface (default) or 127.0.0.1 only ("This server only"). See SetHostPortBindSchema.
+    hostPortBind: z.enum(["public", "loopback"]).optional(),
     containerPort: z.number().int().min(1).max(65535).optional(),
     domain: z.string().min(1).optional(),
     https: z.boolean().optional(),
@@ -796,6 +798,12 @@ export const SetExtraPortsSchema = z.object({
     .refine((ps) => new Set(ps.map((p) => `${p.hostPort}/${p.protocol}`)).size === ps.length, { message: "a host port + protocol can't repeat" }),
 }).strict();
 export type SetExtraPortsInput = z.infer<typeof SetExtraPortsSchema>;
+
+// Which host address an app's main host port is published on: every interface ("public", what a published port always did) or
+// 127.0.0.1 only ("loopback"): reachable from the server itself (an SSH tunnel, a local service), never from outside. A public host
+// port bypasses the proxy (IP allowlist, Cloudflare lock, auth) and Docker opens it past the host firewall. Applies on the next deploy.
+export const SetHostPortBindSchema = z.object({ bind: z.enum(["public", "loopback"]) }).strict();
+export type SetHostPortBindInput = z.infer<typeof SetHostPortBindSchema>;
 
 // Docker network aliases: extra DNS names the container answers to on its user-defined network. Each must be
 // a DNS label (lowercase letters/digits/hyphen, not starting/ending with a hyphen) — the same shape Docker

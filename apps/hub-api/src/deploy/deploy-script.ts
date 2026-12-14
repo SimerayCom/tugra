@@ -34,6 +34,7 @@ import {
   type PanelResolver,
   type PanelProxyConfig,
 } from "./panel-router";
+import { proxyIpArgLines, proxyNetworkEnsureLines } from "./proxy-network";
 
 export const PROXY_NETWORK = "tugra-proxy";
 export { APPS_NETWORK };
@@ -225,6 +226,8 @@ export interface AppSpec {
    *  IMAGE rollback. `auth` is optional (a public image digest needs none). */
   registryPull?: { auth?: RegistryAuth | null; ref: string } | null;
   hostPort: number | null;
+  /** Publish hostPort on 127.0.0.1 only (classic docker-run). Absent/false = every interface, the run line byte-identical to before. */
+  hostPortLoopback?: boolean;
   containerPort: number | null;
   // Extra published ports beyond the ingress one — raw host:container TCP/UDP maps for apps that expose
   // more than one port (metrics, gRPC, a game server's UDP). Emitted as additional `-p` flags. DTO-validated
@@ -1869,6 +1872,11 @@ export function aliasAttachLines(app: AppSpec, name: string, onFail: string): st
   });
 }
 
+/** The `docker run -p` value of a domainless app's main port: `[127.0.0.1:]host:container`. Inputs are DTO-validated integers. */
+export function hostPortPublish(app: Pick<AppSpec, "hostPort" | "hostPortLoopback" | "containerPort">): string {
+  return `${app.hostPortLoopback ? "127.0.0.1:" : ""}${app.hostPort}:${app.containerPort ?? 80}`;
+}
+
 function runContainerArgs(app: AppSpec, version: string, name: string, opts: { noAliases?: boolean } = {}): string {
   const ref = runTag(app, version);
   const { flags: envArg, prefix: envPrefix } = envRunFlags(app);
@@ -1880,13 +1888,13 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
   } else if (app.dbNetwork) {
     // No ingress → run ON the DB network as the sole network (single --network works on any engine), so the
     // app resolves tugra_db_<id> by name. Keep the optional host-port publish.
-    netExpose = `--network ${DB_NET}` + (app.hostPort ? ` -p ${app.hostPort}:${app.containerPort ?? 80}` : "");
+    netExpose = `--network ${DB_NET}` + (app.hostPort ? ` -p ${hostPortPublish(app)}` : "");
   } else if (usesAppsNetwork(app)) {
     // No domain, no db link, no raw --network → the shared per-server bridge, so the container resolves by its
     // stable name/aliases instead of sitting on the default bridge (no DNS). Keep the optional host-port publish.
-    netExpose = `--network ${APPS_NETWORK}` + (app.hostPort ? ` -p ${app.hostPort}:${app.containerPort ?? 80}` : "");
+    netExpose = `--network ${APPS_NETWORK}` + (app.hostPort ? ` -p ${hostPortPublish(app)}` : "");
   } else {
-    netExpose = app.hostPort ? `-p ${app.hostPort}:${app.containerPort ?? 80}` : ""; // raw --network in dockerOptions: unchanged
+    netExpose = app.hostPort ? `-p ${hostPortPublish(app)}` : ""; // raw --network in dockerOptions: unchanged
   }
 
   // Optional resource limits + container health check.
@@ -2859,7 +2867,8 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
     LOG_ROTATION_ARGS,
     // Stamp the resolved proxy-level config hash so the NEXT deploy's reconcile gate can skip an unchanged proxy.
     `--label ${PROXY_CONFIGHASH_LABEL}=${shq(hash)}`,
-    `--network ${PROXY_NETWORK}`,
+    // The proxy's fixed address on a fixed proxy network (proxy-network.ts); empty on an older network, which keeps working as it did.
+    `--network ${PROXY_NETWORK} $TUGRA_PROXY_IP_ARG`,
     ...portPublish,
     "-v /var/run/docker.sock:/var/run/docker.sock:ro",
     "-v /etc/tugra/letsencrypt:/letsencrypt",
@@ -2979,6 +2988,7 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
     // confighash — otherwise the next reconcile's gate would see hash-match + running and skip it forever,
     // never completing the attach (a self-heal hole). Disarmed once every post-run step has succeeded.
     `trap 'rc=$?; if [ "$rc" -ne 0 ]; then docker rm -f ${PROXY_NAME} >/dev/null 2>&1 || true; fi' EXIT`,
+    ...proxyIpArgLines(),
     runArgs,
     ...panelConnectSteps,
     "trap - EXIT",
@@ -2986,8 +2996,9 @@ export function buildProxySetupScript(opts: ProxySetupOpts = {}): string {
 
   return [
     "set -e",
-    // Idempotent + harmless whether or not we recreate, so it can sit before the gate.
-    `docker network create ${PROXY_NETWORK} 2>/dev/null || true`,
+    // Idempotent + harmless whether or not we recreate, so it can sit before the gate. A missing network is created on the fixed
+    // subnet; an existing one is never touched (proxy-network.ts).
+    ...proxyNetworkEnsureLines(),
     ...gate,
     ...recreate,
   ].join("\n");

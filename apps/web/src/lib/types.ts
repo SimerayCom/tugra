@@ -2232,6 +2232,10 @@ export interface Application {
   move?: { id: string; phase: AppMovePhase } | null;
   previewExcludeKeys: string[];
   previewLimit: number | null;
+  /** Detail view of a compose app: ports its compose file publishes on every address of the server (absent in lists). */
+  composeOpenPorts?: { service: string; published: string; target: string }[];
+  /** Where the main host port is published: every interface, or 127.0.0.1 only ("loopback"). */
+  hostPortBind?: "public" | "loopback";
   extraPorts: { hostPort: number; containerPort: number; protocol: "tcp" | "udp"; bind?: "public" | "loopback" }[];
   networkAliases: string[];
   stopGracePeriodSec: number | null; // graceful-stop window; null = Docker's default (10s)
@@ -2335,6 +2339,8 @@ export interface Application {
   dnsChallenge: boolean;
   forwardAuth: string | null;
   ipAllowlist: string[];
+  /** The Cloudflare lock is on but the running container does not admit what it asks for yet (turned on since the last deploy, or older Cloudflare ranges). */
+  originLockOutdated?: boolean;
   basicAuthUsers: string[]; // usernames only (password hashes never returned)
   pathPrefix: string | null;
   stripPrefix: boolean;
@@ -2468,7 +2474,7 @@ export interface Deployment {
   rollbackPredatesMove?: boolean;
   runServerId?: string | null; // server the deploy ran on; null = the app's current server
   durationMs?: number | null; // wall-clock ms (start → terminal status); null for legacy/RUNNING rows
-  trigger?: string | null; // origin: "manual" | "webhook" | "preview" | "rollback" | "rollout"; null for legacy rows
+  trigger?: string | null; // origin: "manual" | "webhook" | "preview" | "rollback" | "rollout" | "move" | "origin-lock"; null for legacy rows
   commitSha?: string | null; // deployed git commit (GIT source); null otherwise
   commitMessage?: string | null; // first line of the deployed commit message (GIT source)
   configChanges?: ConfigChange[];

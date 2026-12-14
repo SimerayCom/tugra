@@ -26,6 +26,7 @@ const CLONE_WARNINGS = new Set([
   "privileged_options_dropped",
   "custom_labels_dropped",
   "gpus_unavailable_on_target",
+  "cloudflare_lock_dropped",
 ]);
 
 /**

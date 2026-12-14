@@ -39,6 +39,12 @@ describe("appUrl", () => {
   it("returns null when the app publishes no host port (nothing to reach)", () => {
     expect(appUrl({ domain: null, https: true, hostPort: null }, "203.0.113.7")).toBeNull();
   });
+
+  it("returns null for a host port published on 127.0.0.1 only (never reachable from outside), and keeps the domain", () => {
+    expect(appUrl({ domain: null, https: true, hostPort: 8080, hostPortLoopback: true }, "203.0.113.7")).toBeNull();
+    expect(appUrl({ domain: null, https: true, hostPort: 8080, hostPortLoopback: false }, "203.0.113.7")).toBe("http://203.0.113.7:8080");
+    expect(appUrl({ domain: "x.com", https: true, hostPort: 8080, hostPortLoopback: true }, "203.0.113.7")).toBe("https://x.com");
+  });
 });
 
 describe("primaryHostPort", () => {

@@ -529,3 +529,14 @@ describe("assertAllowedComposeKeys (the deploy-time key gate)", () => {
     expect(() => buildComposeUpScript(app(wrap("    restart: always")))).not.toThrow();
   });
 });
+
+describe("assertSafeCompose: no tenant-picked address on the proxy network", () => {
+  const svc = (nets: string) => `services:\n  web:\n    image: nginx\n    networks:\n${nets}\n`;
+  it.each(["ipv4_address: 10.231.0.2", "ipv6_address: fd00::2", "link_local_ips: [169.254.1.1]"])("refuses %s on tugra-proxy", (line) => {
+    expect(() => assertSafeCompose(svc(`      tugra-proxy:\n        ${line}`))).toThrow(/Tugra-managed network "tugra-proxy"/);
+  });
+  it("still lets a service pick its address on its own network, and join tugra-proxy without one", () => {
+    expect(() => assertSafeCompose(`services:\n  web:\n    image: nginx\n    networks:\n      back:\n        ipv4_address: 172.30.0.5\nnetworks:\n  back:\n    ipam:\n      config:\n        - subnet: 172.30.0.0/24\n`)).not.toThrow();
+    expect(() => assertSafeCompose(svc("      tugra-proxy: {}"))).not.toThrow(/Tugra-managed network/);
+  });
+});

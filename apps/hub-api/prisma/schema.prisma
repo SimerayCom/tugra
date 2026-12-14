@@ -1726,6 +1726,9 @@ model Application {
   customLabels                 Json?
   dbNetwork                    Boolean              @default(false) // opt-in: also attach this app to the node-local managed-DB network (tugra-net) so it resolves tugra_db_<id> by name
   hostPort                     Int?
+  // Publish hostPort on 127.0.0.1 only (reachable from the server itself, not from outside). false = every interface, what a published
+  // port always did. Classic docker-run apps only (a swarm ingress publish cannot bind one address). Applies on the next deploy.
+  hostPortLoopback             Boolean              @default(false)
   containerPort                Int?                 @default(80)
   // Extra published ports beyond the ingress one: [{hostPort, containerPort, protocol: "tcp"|"udp"}].
   // Emitted as additional docker -p flags (classic apps). Null/empty = just the single ingress port.
@@ -1743,6 +1746,10 @@ model Application {
   // IP allowlist (CIDRs/addresses) → a Traefik ipallowlist middleware admitting only these source ranges.
   // Empty = open to all (the default). Applies on the next deploy.
   ipAllowlist                  String[]             @default([])
+  // The tag of the Cloudflare edge ranges (@tugra/shared CLOUDFLARE_RANGES_TAG) the serving container's "Only through Cloudflare" lock was
+  // rendered with; null = the serving container is not locked (or predates this record). Written by the deploy/rollback that goes live; a
+  // release with refreshed ranges re-applies the locked apps whose tag differs (origin-lock-refresh). Bookkeeping, not deploy config.
+  originLockRanges             String?
   // HTTP Basic Auth users as [{user, hash}] — hash is a Traefik-compatible bcrypt htpasswd hash (the
   // plaintext password is never stored). Null/empty = no basic auth. Applies on the next deploy.
   basicAuthUsers               Json?

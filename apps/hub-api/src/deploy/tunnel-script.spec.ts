@@ -7,6 +7,7 @@ import {
   TUNNEL_ENV_PATH,
   DEFAULT_CLOUDFLARED_IMAGE,
 } from "./tunnel-script";
+import { proxyNetworkEnsureLines } from "./proxy-network";
 
 describe("buildTunnelSetupScript", () => {
   it("writes the connector token to a 0600 --env-file, never as a plaintext CLI arg", () => {
@@ -34,7 +35,7 @@ describe("buildTunnelSetupScript", () => {
 
   it("is idempotent: creates the network and removes any pre-existing connector before running", () => {
     const s = buildTunnelSetupScript({ token: "t" });
-    expect(s).toContain("docker network create tugra-proxy 2>/dev/null || true");
+    expect(s).toContain(proxyNetworkEnsureLines().join("\n")); // created on the fixed subnet when missing, never touched when present
     expect(s).toContain(`docker rm -f ${TUNNEL_CONTAINER_NAME} 2>/dev/null || true`);
     expect(s.indexOf("docker rm -f")).toBeLessThan(s.indexOf("docker run -d"));
   });

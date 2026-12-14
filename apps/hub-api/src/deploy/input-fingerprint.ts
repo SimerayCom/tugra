@@ -28,6 +28,8 @@ export const VOLATILE_APP_COLUMNS: ReadonlySet<string> = new Set([
   "imageCheckError",
   "imageCheckFailures",
   "imageUpdateNotifiedDigest",
+  // what the serving container's Cloudflare lock was rendered with: written by the deploy that goes live, so it is never an input of one
+  "originLockRanges",
 ]);
 
 /** Spec fields that differ per invocation without changing what a deploy builds or runs. */

@@ -320,6 +320,22 @@ export function AdoptedStackCard({ adopt }: { adopt: NonNullable<Application["co
 
 /** Edit a COMPOSE app's docker-compose.yml in place (writer only). Validation (safe compose) runs on
  *  save; changes apply on the next deploy, so Save persists and "Save & deploy" chains the deploy. */
+/** "web 8080→80" for each port a compose file publishes on every address of the server (hub AppView.composeOpenPorts). */
+export function formatComposeOpenPorts(ports: readonly { service: string; published: string; target: string }[], anyPort: string): string {
+  return ports.map((p) => `${p.service} ${p.published || anyPort}→${p.target}`).join(", ");
+}
+
+/** Warns about ports a compose file publishes on every address: reached around the proxy and past the host firewall. */
+export function ComposeOpenPortsNotice({ ports }: { ports: readonly { service: string; published: string; target: string }[] | undefined }) {
+  const t = useT();
+  if (!ports || ports.length === 0) return null;
+  return (
+    <div role="status" style={{ fontSize: 12, lineHeight: 1.5, color: "var(--c-tx2)", border: "1px solid var(--c-am)", borderRadius: "var(--r1)", padding: "8px 10px", marginBottom: 12 }}>
+      {t("apps.composeOpenPortsWarning", { ports: formatComposeOpenPorts(ports, t("apps.composeOpenPortAny")) })}
+    </div>
+  );
+}
+
 export function ComposeEditorCard({ id, composeFile, canWrite, onDeploy }: { id: string; composeFile: string; canWrite: boolean; onDeploy: () => void }) {
   const t = useT();
   const qc = useQueryClient();

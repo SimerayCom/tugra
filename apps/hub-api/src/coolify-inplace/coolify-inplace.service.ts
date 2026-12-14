@@ -427,8 +427,14 @@ export class CoolifyInPlaceService implements InPlaceRunPort {
     return this.fresh((row as Row).id);
   }
 
-  /** Tugra's own proxy already publishes ports on this server (or cannot be asked): the dark start of the test would take what it serves down. */
+  /**
+   * Tugra's own proxy already publishes ports on this server (or cannot be asked): the dark start of the test would take what it serves down.
+   * An app here locked to Cloudflare counts too, whatever the proxy's state: the dark proxy is reached only through Coolify's, so the lock
+   * would refuse every visitor (a read that fails counts as in use).
+   */
   private async tugraProxyInUse(userId: string, server: { id: string; proxyBind?: string }): Promise<boolean> {
+    const locked = await this.world.lockedAppNames(server.id).catch(() => null);
+    if (locked === null || locked.length > 0) return true;
     const tugraProxy = await this.world.proxyStatus(userId, server.id).catch(() => "unknown" as const);
     return server.proxyBind !== "none" && (tugraProxy === "running" || tugraProxy === "unknown");
   }

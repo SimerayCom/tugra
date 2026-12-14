@@ -55,6 +55,7 @@ import type {
   SessionState,
   TargetFacts,
 } from "./import-ports";
+import { lockedAppsWhere } from "../../../applications/origin-lock-guard";
 
 /** How long a discovered plan is reused (a perf rate limiter for parked PREFLIGHT ticks and dry-runs; never authority). */
 const PLAN_TTL_MS = 30_000;
@@ -331,12 +332,17 @@ export class ImportPortService implements ImportStepsPort {
     const metric = await this.prisma.metric.findFirst({ where: { serverId: input.serverId }, orderBy: { ts: "desc" }, select: { diskUsed: true, diskTotal: true, ts: true } }).catch(() => undefined);
     const disk = metric ? diskReadingOf(metric, Date.now()) : null; // no row and a failed read both say "no reading", which the gate warns about
     const backupDestinations = await this.prisma.backupDestination.count({ where: { teamId: server.teamId } }).catch(() => null);
+    const cloudflareLocked = await this.prisma.application
+      .findMany({ where: lockedAppsWhere(input.serverId), select: { name: true }, orderBy: { name: "asc" } })
+      .then((rows) => rows.map((r) => r.name))
+      .catch(() => null);
     return {
       serverName: server.name,
       agentOnline: this.agentWs.isOnline(input.serverId),
       capabilities: server.capabilities ?? [],
       acmeEmailOk,
       proxyBind: server.proxyBind,
+      cloudflareLocked,
       dnsCredential: !!credentialId,
       zones,
       disk,

@@ -255,6 +255,8 @@ export interface InPlaceWorld {
   startProxy(userId: string, serverId: string): Promise<void>;
   /** `running`, `stopped` or `absent`. */
   proxyStatus(userId: string, serverId: string): Promise<"running" | "stopped" | "absent">;
+  /** Names of the apps on this server locked to Cloudflare ("Only through Cloudflare"): the takeover's dark proxy would refuse them all. */
+  lockedAppNames(serverId: string): Promise<string[]>;
   /** Another takeover or a guided run that holds this server. The guided run `exceptRunId` (the one that carries the takeover) does not count. */
   serverBusy(serverId: string, exceptRunId?: string): Promise<boolean>;
   /** Is this guided run still going (it may still act on its takeover)? A run that ended, or does not exist any more, is not live. */

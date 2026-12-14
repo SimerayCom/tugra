@@ -493,6 +493,13 @@ function checkServiceNames(service: string, svc: Record<string, unknown>, final:
   if (nets && typeof nets === "object" && !Array.isArray(nets)) {
     for (const [net, conf] of Object.entries(nets as Record<string, unknown>)) {
       plain(`${where} network`, net);
+      // The proxy network (attached by the hub's override) has a fixed address for the proxy (proxy-network.ts): a service may join it
+      // through the override, never pick its own address there (it could sit on the proxy's while the proxy restarts).
+      if (conf && typeof conf === "object" && !Array.isArray(conf) && RESERVED_CONTAINER_NAME.test(net.trim())) {
+        for (const k of ["ipv4_address", "ipv6_address", "link_local_ips"]) {
+          if ((conf as Record<string, unknown>)[k] != null) violate(`${where} sets ${k} on the Tugra-managed network "${showKey(showName(net))}" (addresses there are Tugra's to give)`);
+        }
+      }
       const aliases = conf && typeof conf === "object" && !Array.isArray(conf) ? (conf as { aliases?: unknown }).aliases : undefined;
       for (const a of toArray(aliases)) answer(`${where} network alias on "${showKey(showName(net))}"`, a);
     }

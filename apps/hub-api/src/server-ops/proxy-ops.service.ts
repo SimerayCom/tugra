@@ -22,6 +22,11 @@ import {
   buildProxyStopScript,
 } from "../deploy/deploy-script";
 import { PROXY_DYNAMIC_NAME_RE } from "./dto";
+import { PROXY_NAME } from "../deploy/deploy-script";
+import { PROXYNET_MARK, buildProxyNetworkMigrateScript } from "../deploy/proxy-network";
+
+/** What the operator-started proxy network move did (see proxy-network.ts). */
+export type ProxyNetworkMigrateResult = "already" | "done";
 
 const MAX_DYNAMIC_CONFIGS = 25;
 
@@ -262,6 +267,26 @@ export class ProxyOpsService {
     if (!(await this.access.teamRole(userId, server.teamId))) {
       throw new ForbiddenException("not a member of this team");
     }
+  }
+
+  /**
+   * Move an existing server's `tugra-proxy` network onto the fixed proxy subnet (proxy-network.ts). Every routed app on the server stops
+   * answering for the few seconds the containers are detached and attached again, so it is a planned step: never run by a deploy or an
+   * upgrade, only by this call, and only with the server's exact name as confirmation. Refusals change nothing: an overlay (swarm) network,
+   * the fixed subnet already taken on the box. Same gate as the proxy's own start/stop (servers:ops).
+   */
+  async migrateNetwork(userId: string, serverId: string, confirmName: string): Promise<{ result: ProxyNetworkMigrateResult }> {
+    await this.requireWrite(userId, serverId);
+    const server = await this.prisma.server.findUnique({ where: { id: serverId }, select: { name: true } });
+    if (!server || confirmName !== server.name) throw new BadRequestException("type the server's name to confirm: every routed app on it is detached from the proxy for a few seconds");
+    const r = await this.agentWs.sendCommand(serverId, buildProxyNetworkMigrateScript(PROXY_NAME), "deploy", PROXY_TIMEOUT_MS);
+    const mark = new RegExp(`${PROXYNET_MARK}([a-z-]+)`).exec(r.output)?.[1] ?? null;
+    await this.audit.log({ actor: userId, action: "server.proxy.network.migrate", target: serverId, meta: { result: mark ?? `exit ${r.exitCode}` } });
+    if (r.exitCode === 0 && (mark === "already" || mark === "done")) return { result: mark };
+    if (mark === "not-bridge") throw new BadRequestException("the proxy network here is a swarm overlay; this move is for a single server's bridge network");
+    if (mark === "subnet-unavailable") throw new BadRequestException("the fixed proxy subnet is already used by another network on this server; nothing was changed");
+    if (mark === "restored") throw new BadRequestException("the fixed network could not be created; the old network was put back and every container attached again");
+    throw new BadRequestException(`the proxy network move failed (exit ${r.exitCode}): ${r.output.trim().slice(-300)}`);
   }
 
   private async requireWrite(userId: string, serverId: string): Promise<void> {

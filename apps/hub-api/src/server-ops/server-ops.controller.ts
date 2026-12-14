@@ -52,6 +52,8 @@ import {
   RebootRequestSchema,
   RebootStatusSchema,
   RebootViewSchema,
+  ProxyNetworkMigrateInput,
+  ProxyNetworkMigrateSchema,
   SetProxyDynamicConfigInput,
   SetProxyDynamicConfigSchema,
   SetTrafficAnalyticsInput,
@@ -163,6 +165,19 @@ export class ServerOpsController {
   @HttpCode(200)
   proxyRestart(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.proxy.restart(user.userId, id);
+  }
+
+  /** Planned maintenance: move the server's proxy network onto the fixed subnet (proxy-network.ts). Never run by a deploy. */
+  @Post("proxy/network/migrate")
+  @RequireScopes("deploy")
+  @HttpCode(200)
+  @ApiZodBody(ProxyNetworkMigrateSchema)
+  proxyNetworkMigrate(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(ProxyNetworkMigrateSchema)) body: ProxyNetworkMigrateInput,
+  ) {
+    return this.proxy.migrateNetwork(user.userId, id, body.confirm);
   }
 
   @Get("proxy/logs")

@@ -8,6 +8,7 @@
  * join Traefik's exact network, so that identifier is single-sourced.
  */
 import { PROXY_NETWORK, LOG_ROTATION_ARGS } from "./deploy-script";
+import { proxyNetworkEnsureLines } from "./proxy-network";
 
 export const TUNNEL_CONTAINER_NAME = "tugra-cfd";
 export const TUNNEL_ENV_DIR = "/etc/tugra/tunnel";
@@ -35,7 +36,7 @@ export function buildTunnelSetupScript(opts: { token: string; image?: string }):
   const envB64 = b64(`TUNNEL_TOKEN=${opts.token}\n`);
   return [
     "set -e",
-    `docker network create ${PROXY_NETWORK} 2>/dev/null || true`,
+    ...proxyNetworkEnsureLines(),
     `docker rm -f ${TUNNEL_CONTAINER_NAME} 2>/dev/null || true`,
     `mkdir -p ${TUNNEL_ENV_DIR}`,
     // base64-transported so the token survives without shell-quoting issues.

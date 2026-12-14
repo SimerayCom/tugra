@@ -12,11 +12,11 @@ import { isIpv6 } from "./observed-ip";
  * synthesized port with no published binding or no reachable host is a dead link.
  */
 export function appUrl(
-  app: { domain: string | null; https: boolean; hostPort: number | null },
+  app: { domain: string | null; https: boolean; hostPort: number | null; /** published on 127.0.0.1 only: never reachable from outside */ hostPortLoopback?: boolean },
   publicIp: string | null | undefined,
 ): string | null {
   if (app.domain) return `${app.https ? "https" : "http"}://${app.domain}`;
-  if (app.hostPort != null && publicIp) {
+  if (app.hostPort != null && !app.hostPortLoopback && publicIp) {
     const host = isIpv6(publicIp) ? `[${publicIp}]` : publicIp;
     return `http://${host}:${app.hostPort}`;
   }

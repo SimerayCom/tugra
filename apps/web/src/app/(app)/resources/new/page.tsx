@@ -147,6 +147,7 @@ function Wizard() {
   const [composeMode, setComposeMode] = useState<"paste" | "git">("paste");
   const [composePath, setComposePath] = useState("docker-compose.yml");
   const [hostPort, setHostPort] = useState("");
+  const [hostPortLoopback, setHostPortLoopback] = useState(false);
   const [containerPort, setContainerPort] = useState("");
   const [domain, setDomain] = useState("");
   const [version, setVersion] = useState("");
@@ -243,6 +244,7 @@ function Wizard() {
         buildCommand: buildType === "STATIC" ? buildCommand || undefined : undefined,
         outputDir: buildType === "STATIC" ? outputDir || undefined : undefined,
         hostPort: hostPort ? Number(hostPort) : undefined,
+        hostPortBind: hostPort && hostPortLoopback ? "loopback" : undefined,
         containerPort: containerPort ? Number(containerPort) : undefined,
         domain: domain || undefined,
         environmentId,
@@ -609,6 +611,12 @@ function Wizard() {
                     <>
                       <Field label={t("apps.hostPort")}>
                         <TextInput type="number" value={hostPort} onChange={(e) => setHostPort(e.target.value)} />
+                        {hostPort.trim() !== "" && (
+                          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--c-tx2)", marginTop: 6 }}>
+                            <input type="checkbox" checked={hostPortLoopback} onChange={(e) => setHostPortLoopback(e.target.checked)} />
+                            {t("apps.extraPortLoopback")}
+                          </label>
+                        )}
                       </Field>
                       <Field label={t("apps.containerPort")} hint={t("apps.containerPortHint")}>
                         <TextInput type="number" value={containerPort} onChange={(e) => setContainerPort(e.target.value)} placeholder="80" aria-label={t("apps.containerPort")} />

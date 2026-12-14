@@ -21,6 +21,7 @@ import { validRunCarry, type AppRunCarry } from "../deploy/run-carry";
 import { Prisma } from "@prisma/client";
 import { validateHostMounts } from "../deploy/docker-options-safety";
 import type { AlignResult, CarryResult, CoolifySettingsPort, DeployState, InPlaceWorld, PinExactTarget, WorldLogin, OpApp, OpDatabase, OpService, WorldApp, WorldDatabase, WorldServer, WorldService } from "./inplace-world";
+import { lockedAppsWhere } from "../applications/origin-lock-guard";
 
 /** Statuses of a guided run that holds its target server. */
 const LIVE_RUN = ["RUNNING", "WAITING", "PAUSED", "ABORTING", "ROLLING_BACK", "REVERSING"] as const;
@@ -380,6 +381,10 @@ export class InPlaceWorldService implements InPlaceWorld {
 
   async proxyStatus(userId: string, serverId: string): Promise<"running" | "stopped" | "absent"> {
     return (await this.proxyOps.status(userId, serverId)).status;
+  }
+
+  async lockedAppNames(serverId: string): Promise<string[]> {
+    return (await this.prisma.application.findMany({ where: lockedAppsWhere(serverId), select: { name: true }, orderBy: { name: "asc" } })).map((a) => a.name);
   }
 
   async serverBusy(serverId: string, exceptRunId?: string): Promise<boolean> {

@@ -162,7 +162,7 @@ export class ProjectsService {
     const [apps, dbs] = await Promise.all([
       this.prisma.application.findMany({
         where: { environmentId: { in: envIds } },
-        select: { id: true, name: true, status: true, environmentId: true, source: true, domain: true, https: true, hostPort: true, tags: true, serverId: true, iconUpdatedAt: true, iconKey: true, image: true, templateSlug: true },
+        select: { id: true, name: true, status: true, environmentId: true, source: true, domain: true, https: true, hostPort: true, hostPortLoopback: true, tags: true, serverId: true, iconUpdatedAt: true, iconKey: true, image: true, templateSlug: true },
       }),
       this.prisma.database.findMany({
         where: { environmentId: { in: envIds } },
@@ -191,7 +191,7 @@ export class ProjectsService {
         const resources: ProjectResource[] = [
           ...apps.filter((a) => a.environmentId === e.id).map((a) => ({
             id: a.id, name: a.name, kind: "app" as const, source: a.source, status: a.status,
-            url: appUrl({ domain: a.domain, https: a.https, hostPort: a.hostPort }, serverIp.get(a.serverId) ?? null),
+            url: appUrl({ domain: a.domain, https: a.https, hostPort: a.hostPort, hostPortLoopback: a.hostPortLoopback }, serverIp.get(a.serverId) ?? null),
             serverName: serverName.get(a.serverId) ?? null,
             tags: a.tags,
             engine: null,

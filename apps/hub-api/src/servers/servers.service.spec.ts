@@ -1092,10 +1092,37 @@ describe("ServersService.setNetwork", () => {
     const update = jest.fn().mockResolvedValue({});
     const prisma = {
       server: { findUnique: jest.fn().mockResolvedValue(row("s1", "teamA")), update },
+      application: { findMany: jest.fn().mockResolvedValue([]) },
       ...owner(Role.OWNER),
     } as unknown as PrismaService;
     await svcWith(prisma).setNetwork("u1", "s1", { proxyBind: "none" });
     expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { proxyBind: "none" } });
+  });
+
+  it.each(["loopback", "none"] as const)("refuses proxy bind %s while an app on the server is locked to Cloudflare, naming it, and writes nothing", async (bind) => {
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = jest.fn().mockResolvedValue([{ name: "shop" }, { name: "blog" }]);
+    const prisma = {
+      server: { findUnique: jest.fn().mockResolvedValue(row("s1", "teamA")), update },
+      application: { findMany },
+      ...owner(Role.OWNER),
+    } as unknown as PrismaService;
+    await expect(svcWith(prisma).setNetwork("u1", "s1", { proxyBind: bind })).rejects.toThrow(/locked to Cloudflare \(shop, blog\)/);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { serverId: "s1", ipAllowlist: { has: "cloudflare" } } }));
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("never asks about locked apps when the bind goes (or stays) public", async () => {
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = jest.fn().mockResolvedValue([{ name: "shop" }]);
+    const prisma = {
+      server: { findUnique: jest.fn().mockResolvedValue(row("s1", "teamA")), update },
+      application: { findMany },
+      ...owner(Role.OWNER),
+    } as unknown as PrismaService;
+    await svcWith(prisma).setNetwork("u1", "s1", { proxyBind: "public" });
+    expect(findMany).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ where: { id: "s1" }, data: { proxyBind: "public" } });
   });
 
   it("pins a manual public IP (ipSource=manual) so observations no longer clobber it", async () => {

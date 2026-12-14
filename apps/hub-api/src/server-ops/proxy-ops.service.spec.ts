@@ -415,3 +415,41 @@ describe("ProxyOpsService.setTrafficAnalytics", () => {
     expect(r).toEqual({ trafficAnalytics: true, apply: "failed", applyError: "swarm manager is offline" });
   });
 });
+
+describe("ProxyOpsService.migrateNetwork (planned, operator-started)", () => {
+  beforeEach(() => jest.clearAllMocks());
+  const named = (svc: ProxyOpsService) => {
+    ((svc as unknown as { prisma: { server: { findUnique: jest.Mock } } }).prisma.server.findUnique).mockResolvedValue({ ...server, name: "box" });
+    return svc;
+  };
+
+  it("needs the server's exact name, and sends nothing without it", async () => {
+    const send = jest.fn();
+    const svc = named(make(Role.OWNER, send));
+    for (const wrong of ["Box", "box ", "s1"]) await expect(svc.migrateNetwork("u1", "s1", wrong)).rejects.toThrow(/type the server's name/);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("forbids a viewer", async () => {
+    await expect(named(make(Role.VIEWER, jest.fn())).migrateNetwork("u1", "s1", "box")).rejects.toThrow(/insufficient role/);
+  });
+
+  it("runs the move through the deploy capability and reports done / already", async () => {
+    const send = jest.fn().mockResolvedValueOnce({ exitCode: 0, output: "TUGRA_PROXYNET=done\n" }).mockResolvedValueOnce({ exitCode: 0, output: "TUGRA_PROXYNET=already\n" });
+    const svc = named(make(Role.OWNER, send));
+    await expect(svc.migrateNetwork("u1", "s1", "box")).resolves.toEqual({ result: "done" });
+    expect(send).toHaveBeenCalledWith("s1", expect.stringContaining("TUGRA_PROXYNET=subnet-unavailable"), "deploy", expect.any(Number));
+    await expect(svc.migrateNetwork("u1", "s1", "box")).resolves.toEqual({ result: "already" });
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "server.proxy.network.migrate", meta: { result: "done" } }));
+  });
+
+  it.each([
+    ["TUGRA_PROXYNET=subnet-unavailable", 3, /already used by another network.*nothing was changed/],
+    ["TUGRA_PROXYNET=not-bridge", 3, /swarm overlay/],
+    ["TUGRA_PROXYNET=restored", 4, /old network was put back/],
+    ["boom", 1, /move failed \(exit 1\)/],
+  ])("says what happened when it did not move (%s)", async (out, exitCode, msg) => {
+    const svc = named(make(Role.OWNER, jest.fn().mockResolvedValue({ exitCode, output: out })));
+    await expect(svc.migrateNetwork("u1", "s1", "box")).rejects.toThrow(msg);
+  });
+});

@@ -1,5 +1,5 @@
 import { CLOUDFLARE_IP_RANGES } from "./cloudflare-ips";
-import { CLOUDFLARE_ALLOWLIST_ENTRY, ORIGIN_LOCK_REMOVED_HEADERS, expandIpAllowlist, hasCloudflareLock } from "./origin-lock";
+import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_RANGES_TAG, ORIGIN_LOCK_REMOVED_HEADERS, cloudflareRangesTag, expandIpAllowlist, hasCloudflareLock } from "./origin-lock";
 
 describe("origin lock allowlist entry", () => {
   it("is the one lower-case word stored and compared everywhere", () => {
@@ -33,6 +33,42 @@ describe("origin lock allowlist entry", () => {
     for (const h of ["true-client-ip", "x-client-ip", "x-cluster-client-ip", "fastly-client-ip", "forwarded"]) expect(lower).toContain(h);
     for (const h of ["cf-connecting-ip", "x-forwarded-for", "x-real-ip", "host"]) expect(lower).not.toContain(h);
     // Each name is a plain header token: it is interpolated into a Traefik label key.
-    for (const h of ORIGIN_LOCK_REMOVED_HEADERS) expect(h).toMatch(/^[A-Za-z][A-Za-z-]*$/);
+    for (const h of ORIGIN_LOCK_REMOVED_HEADERS) expect(h).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
+  });
+
+  it("also removes the rarer client-address headers and the underscore spellings Cloudflare never writes", () => {
+    const lower = new Set(ORIGIN_LOCK_REMOVED_HEADERS.map((h) => h.toLowerCase()));
+    for (const h of [
+      "client-ip",
+      "x-originating-ip",
+      "x-remote-ip",
+      "x-remote-addr",
+      "x-proxyuser-ip",
+      "x-original-client-ip",
+      "forwarded-for",
+      "x-forwarded",
+      "cf-pseudo-ipv4",
+      "cf-connecting-ipv6",
+      // A CGI/WSGI/PHP layer maps "-" to "_", so these two would land on the same variable as the trusted header.
+      "cf_connecting_ip",
+      "true_client_ip",
+    ])
+      expect(lower).toContain(h);
+    // Each name is listed once (two spellings that differ only in case would be one header to the proxy).
+    expect(lower.size).toBe(ORIGIN_LOCK_REMOVED_HEADERS.length);
+  });
+});
+
+describe("Cloudflare ranges tag", () => {
+  it("names the vendored list: stable for the same set (whatever the order or repeats), different when a range is added or removed", () => {
+    expect(CLOUDFLARE_RANGES_TAG).toMatch(/^[0-9a-f]{8}$/);
+    expect(cloudflareRangesTag()).toBe(CLOUDFLARE_RANGES_TAG);
+    expect(cloudflareRangesTag([...CLOUDFLARE_IP_RANGES])).toBe(CLOUDFLARE_RANGES_TAG);
+    expect(cloudflareRangesTag([...CLOUDFLARE_IP_RANGES, "198.51.100.0/24"])).not.toBe(CLOUDFLARE_RANGES_TAG);
+    expect(cloudflareRangesTag(CLOUDFLARE_IP_RANGES.slice(1))).not.toBe(CLOUDFLARE_RANGES_TAG);
+    // the same set in another order, or with a repeat, is the same ranges: no warning, no re-apply
+    expect(cloudflareRangesTag([...CLOUDFLARE_IP_RANGES].reverse())).toBe(CLOUDFLARE_RANGES_TAG);
+    expect(cloudflareRangesTag([...CLOUDFLARE_IP_RANGES, CLOUDFLARE_IP_RANGES[0]])).toBe(CLOUDFLARE_RANGES_TAG);
+    expect(cloudflareRangesTag([])).toMatch(/^[0-9a-f]{8}$/);
   });
 });

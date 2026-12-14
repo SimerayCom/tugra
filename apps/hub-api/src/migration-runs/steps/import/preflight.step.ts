@@ -517,6 +517,11 @@ export function preflightChecks(frozen: RunSnapshot, obs: PreflightObs): GateChe
         : { id: "preflight.acme-email", status: "warn", code: answered ? "preflight.acme-email-invalid" : "preflight.acme-email-missing", ownerInput: "acmeEmail", ...ev },
   );
   if (run.topology === "two-box" && t.proxyBind !== "public") c.push({ id: "preflight.proxy-bind", status: "warn", code: "preflight.proxy-not-public", params: { bind: t.proxyBind ?? "unknown" }, ...ev });
+  // swap-proxy turns the target's proxy dark (bind none) behind Coolify's: an app there locked to Cloudflare would refuse every visitor. A failed read
+  // refuses as well (the run cannot tell); the owner turns the lock off first.
+  if (run.topology === "swap-proxy" && t.cloudflareLocked !== undefined && (t.cloudflareLocked === null || t.cloudflareLocked.length > 0)) {
+    c.push({ id: "preflight.cloudflare-lock", status: "fail", code: t.cloudflareLocked === null ? "preflight.cloudflare-lock-unreadable" : "preflight.cloudflare-lock", params: { apps: (t.cloudflareLocked ?? []).slice(0, 10), count: t.cloudflareLocked?.length ?? 0 }, ...ev });
+  }
   if (!t.dnsCredential) {
     // an in-place takeover keeps every address and writes no DNS: there is nothing to do by hand
     if (!inPlace) c.push({ id: "preflight.dns", status: "warn", code: "preflight.dns-manual", ...ev });

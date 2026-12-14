@@ -109,6 +109,7 @@ export const APP_MOVE_BLOCKER_CODES = [
   "git_commit_missing",
   "git_unverified",
   "dns01_unavailable",
+  "cloudflare_lock_proxy",
   ...(Object.keys(APP_MOVE_ACK_BLOCKERS) as (keyof typeof APP_MOVE_ACK_BLOCKERS)[]),
 ] as const;
 export type AppMoveBlockerCode = (typeof APP_MOVE_BLOCKER_CODES)[number];
