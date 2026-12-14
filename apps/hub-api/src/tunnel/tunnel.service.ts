@@ -15,6 +15,7 @@ import { AgentWsServer } from "../agent-gateway/agent-ws.server";
 import { CloudflareApiClient, type IngressRule } from "./cloudflare-api.client";
 import { buildTunnelSetupScript, buildTunnelStopScript } from "../deploy/tunnel-script";
 import { PROXY_NAME } from "../deploy/deploy-script";
+import { hasCloudflareLock } from "@tugra/shared";
 // Lazy string-token lookup (ModuleRef) avoids a static tunnel→applications cycle.
 import type { ApplicationsService } from "../applications/applications.service";
 import { APPLICATIONS_SERVICE } from "../applications/applications.tokens";
@@ -250,6 +251,8 @@ export class TunnelService {
       const tunnel = await this.prisma.serverTunnel.findUnique({ where: { serverId: app.serverId } });
       if (!tunnel?.tunnelId) throw new BadRequestException("the app's server has no Cloudflare Tunnel configured");
       if (!app.domain) throw new BadRequestException("expose the app at a domain before routing it through the tunnel");
+      // The tunnel reaches the proxy from inside the server, never from a Cloudflare edge address, so the lock would refuse it.
+      if (hasCloudflareLock(app.ipAllowlist)) throw new BadRequestException("remove the Cloudflare lock from the app's IP allowlist before routing it through the tunnel");
     }
     await this.prisma.application.update({ where: { id: appId }, data: { tunnelExposed: exposed } });
     await this.syncIngress(app.serverId);

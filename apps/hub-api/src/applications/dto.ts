@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { guardedRecord } from "../common/zod-record";
 import { isIP as netIsIP } from "node:net";
+import { CLOUDFLARE_ALLOWLIST_ENTRY } from "@tugra/shared";
 import { MAX_REDIS_DB_INDEX } from "./db-link";
 // Cross-module dto import: reuse the label charset from the clusters domain so app placement rules and node
 // labels validate identically (dto files don't usually import each other — kept intentional + documented).
@@ -529,14 +530,19 @@ const IP_OR_CIDR = z.string().min(1).max(49).refine((s) => {
   return fam === 4 ? p <= 32 : p <= 128;
 }, "must be an IPv4/IPv6 address or CIDR");
 
+// One IP allowlist entry: an address, a CIDR, or `cloudflare` (Cloudflare's edge ranges, expanded at deploy time;
+// the origin lock). The entry is case-sensitive on purpose: one spelling is stored and compared everywhere.
+const IP_ALLOWLIST_ENTRY = z.union([z.literal(CLOUDFLARE_ALLOWLIST_ENTRY), IP_OR_CIDR]);
+
 export const SetDomainOptionsSchema = z
   .object({
     domainRedirect: z.enum(["www", "root", "both"]).nullable().optional(),
     securityHeaders: z.boolean().optional(),
     gzip: z.boolean().optional(),
     forwardAuth: z.string().url().nullable().optional(),
-    // IP allowlist (CIDRs/addresses); empty array clears it (open to all). Capped at 50 ranges.
-    ipAllowlist: z.array(IP_OR_CIDR).max(50).optional(),
+    // IP allowlist (CIDRs/addresses, and `cloudflare` for Cloudflare's edge only); empty array clears it (open to
+    // all). Capped at 50 entries.
+    ipAllowlist: z.array(IP_ALLOWLIST_ENTRY).max(50).optional(),
     // Path-prefix routing: must start with "/", only URL-path characters (it is interpolated into a Traefik
     // rule, so no whitespace/backtick/control chars). null/"" clears it (serve at host root).
     pathPrefix: z
@@ -780,6 +786,10 @@ export const SetExtraPortsSchema = z.object({
         hostPort: z.number().int().min(1).max(65535),
         containerPort: z.number().int().min(1).max(65535),
         protocol: z.enum(["tcp", "udp"]).default("tcp"),
+        // Which host address the port is published on: every interface (default, what a published port always did) or
+        // 127.0.0.1 only, so the port is reachable from the server itself (an SSH tunnel, a local agent) and not from outside.
+        // A public port bypasses the proxy (IP allowlist, Cloudflare lock, auth) and Docker opens it past the host firewall.
+        bind: z.enum(["public", "loopback"]).optional(),
       }).strict(),
     )
     .max(20)

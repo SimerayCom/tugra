@@ -336,6 +336,19 @@ describe("TunnelService.setAppExposed", () => {
     expect(t.audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "app.tunnel.update" }));
   });
 
+  it("refuses to route a Cloudflare-locked app through the tunnel (the lock would answer the tunnel 403) and writes nothing", async () => {
+    const t = make({ app: { ...app, ipAllowlist: ["cloudflare"] }, tunnel: liveTunnel });
+    await expect(t.service.setAppExposed("u1", "a1", true)).rejects.toThrow(/Cloudflare lock/);
+    expect(t.prisma.application.update).not.toHaveBeenCalled();
+  });
+
+  it("an address allowlist does not block the tunnel, and a locked app may always leave it", async () => {
+    const t = make({ app: { ...app, ipAllowlist: ["203.0.113.7"] }, tunnel: liveTunnel, apps: [{ domain: "a.example.com" }] });
+    await expect(t.service.setAppExposed("u1", "a1", true)).resolves.toEqual({ tunnelExposed: true });
+    const off = make({ app: { ...app, ipAllowlist: ["cloudflare"] }, tunnel: null });
+    await expect(off.service.setAppExposed("u1", "a1", false)).resolves.toEqual({ tunnelExposed: false });
+  });
+
   it("disabling needs no tunnel and still persists the toggle", async () => {
     const t = make({ app, tunnel: null });
     await expect(t.service.setAppExposed("u1", "a1", false)).resolves.toEqual({ tunnelExposed: false });

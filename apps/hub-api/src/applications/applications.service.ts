@@ -18,7 +18,7 @@ import { ModuleRef } from "@nestjs/core";
 import { z } from "zod";
 import { Application, AppStatus, Deployment, Prisma, Role } from "@prisma/client";
 import type { FsEntry, TeamPermission } from "@tugra/shared";
-import { AGENT_FEATURE_CMD_JOURNAL, isResourceIconKey } from "@tugra/shared";
+import { AGENT_FEATURE_CMD_JOURNAL, hasCloudflareLock, isResourceIconKey } from "@tugra/shared";
 import { APP_MOVE_TERMINAL, assertNoActiveMove, findActiveMove } from "../common/app-move-guard";
 import { AgentDisconnectedException, AgentOfflineException, AgentUpdateRequiredException } from "../agent-gateway/agent-offline.exception";
 import { DeployLeaseService } from "./deploy-lease.service";
@@ -185,6 +185,7 @@ import { appIdOfContainer, liveContainerOf, reduceHealth, UNKNOWN_HEALTH, CONTAI
 import { purgeMoveSource } from "../app-moves/app-move-archive";
 import { cpusetExceedsTarget, gpusUnavailableOnTarget, hasHostMounts, privilegedOptionsCarried } from "../app-moves/move-target-fit";
 import { cpusetMax } from "./dto";
+import { parseExtraPorts, storedExtraPorts, type ExtraPortInput } from "./extra-ports";
 import { computeImageUpdateView, isImageCheckSubject, ImageUpdateViewSchema, loadLiveImageMany, type LiveImage } from "./image-update";
 import { ImageUpdateService } from "./image-update.service";
 import { LogDrainPushService } from "../log-drains/log-drain-push.service";
@@ -362,7 +363,7 @@ export const AppViewSchema = z.object({
   }),
   hostPort: z.number().nullable(),
   containerPort: z.number().nullable(),
-  extraPorts: z.array(z.object({ hostPort: z.number(), containerPort: z.number(), protocol: z.enum(["tcp", "udp"]) })),
+  extraPorts: z.array(z.object({ hostPort: z.number(), containerPort: z.number(), protocol: z.enum(["tcp", "udp"]), bind: z.enum(["public", "loopback"]).optional() })),
   networkAliases: z.array(z.string()),
   stopGracePeriodSec: z.number().nullable(), // graceful-stop window; null = Docker default (10s)
   drainSec: z.number().nullable(), // ROLLING only: seconds both containers serve before the old is stopped
@@ -490,17 +491,6 @@ function parseBasicAuthUsers(raw: unknown): { user: string; hash: string }[] | n
       !!u && typeof u === "object" && typeof (u as { user?: unknown }).user === "string" && typeof (u as { hash?: unknown }).hash === "string",
   );
   return out.length ? out.map((u) => ({ user: u.user, hash: u.hash })) : null;
-}
-
-/** Safely read the stored extraPorts JSON into a typed list (JSON columns are untyped). Drops malformed
- *  entries + any non-tcp/udp protocol; returns [] when there are none. */
-function parseExtraPorts(raw: unknown): { hostPort: number; containerPort: number; protocol: "tcp" | "udp" }[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((p): p is { hostPort: number; containerPort: number; protocol: string } =>
-      !!p && typeof p === "object" && typeof (p as { hostPort?: unknown }).hostPort === "number" && typeof (p as { containerPort?: unknown }).containerPort === "number",
-    )
-    .map((p) => ({ hostPort: p.hostPort, containerPort: p.containerPort, protocol: p.protocol === "udp" ? "udp" as const : "tcp" as const }));
 }
 
 /** Safely read the stored rateLimit JSON into a typed value (JSON columns are untyped). Returns null when
@@ -5271,10 +5261,10 @@ export class ApplicationsService {
 
   /** Replace the app's extra published ports (raw host:container TCP/UDP maps beyond the ingress port).
    *  Classic (docker-run) apps only — a compose app declares its ports in its YAML. Applies on the next deploy. */
-  async setExtraPorts(userId: string, id: string, ports: { hostPort: number; containerPort: number; protocol: "tcp" | "udp" }[]): Promise<void> {
+  async setExtraPorts(userId: string, id: string, ports: ExtraPortInput[]): Promise<void> {
     const app = await this.requireMutate(userId, id);
     if (app.source === "COMPOSE") throw new BadRequestException("a compose app declares its ports in its compose file");
-    await this.prisma.application.update({ where: { id }, data: { extraPorts: ports as unknown as Prisma.InputJsonValue } });
+    await this.prisma.application.update({ where: { id }, data: { extraPorts: storedExtraPorts(ports) as unknown as Prisma.InputJsonValue } });
     await this.audit.log({ actor: userId, action: "app.extra_ports.update", target: id, meta: { count: ports.length } });
   }
 
@@ -6196,12 +6186,31 @@ export class ApplicationsService {
     if (opts.securityHeaders !== undefined) data.securityHeaders = opts.securityHeaders;
     if (opts.gzip !== undefined) data.gzip = opts.gzip;
     if (opts.forwardAuth !== undefined) data.forwardAuth = opts.forwardAuth;
-    if (opts.ipAllowlist !== undefined) data.ipAllowlist = opts.ipAllowlist;
+    if (opts.ipAllowlist !== undefined) {
+      if (hasCloudflareLock(opts.ipAllowlist) && !hasCloudflareLock(app.ipAllowlist)) await this.assertCanLockToCloudflare(app);
+      data.ipAllowlist = opts.ipAllowlist;
+    }
     if (opts.pathPrefix !== undefined) data.pathPrefix = opts.pathPrefix;
     if (opts.stripPrefix !== undefined) data.stripPrefix = opts.stripPrefix;
     if (opts.rateLimit !== undefined) data.rateLimit = opts.rateLimit === null ? Prisma.JsonNull : (opts.rateLimit as unknown as Prisma.InputJsonValue);
     await this.prisma.application.update({ where: { id }, data });
     await this.audit.log({ actor: userId, action: "app.domainOptions.update", target: id, ...(opts.dnsChallenge !== undefined ? { meta: { dnsChallenge: opts.dnsChallenge } } : {}) });
+  }
+
+  /**
+   * The Cloudflare lock admits only Cloudflare's edge addresses, judged on the hop that connects to the server's proxy. It is
+   * refused where that hop is never Cloudflare, since the app would then answer every visitor 403: a clustered app (the swarm
+   * routing mesh replaces the address), a tunnel-exposed app (cloudflared connects from inside the server) and a server whose
+   * proxy does not take the public :80/:443 itself (a front proxy on the box, or none). Only checked when the lock is turned on,
+   * so saving other options of an already locked app is never refused.
+   */
+  private async assertCanLockToCloudflare(app: Application): Promise<void> {
+    if (app.clusterId) throw new BadRequestException("the Cloudflare lock is not available for a clustered app: the swarm routing mesh hides the address a request comes from");
+    if (app.tunnelExposed) throw new BadRequestException("the Cloudflare lock is not available for a tunnel-exposed app: the tunnel already carries only Cloudflare traffic, and it reaches the proxy from inside the server");
+    const server = await this.prisma.server.findUnique({ where: { id: app.serverId }, select: { proxyBind: true } });
+    if (server && server.proxyBind !== "public") {
+      throw new BadRequestException("the Cloudflare lock needs the server's proxy to take the public ports 80 and 443 itself; behind another proxy on the server every request would come from that proxy");
+    }
   }
 
   /**

@@ -1165,6 +1165,48 @@ describe("Applications / deploy (e2e)", () => {
       .expect(400);
   });
 
+  it("locks an app to Cloudflare and publishes an extra port on 127.0.0.1, both reaching the deploy command", async () => {
+    const appRes = await request(app.getHttpServer())
+      .post("/apps")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ name: "cflock", serverId, image: "nginx:alpine", domain: "cf.example.com" })
+      .expect(201);
+    const appId = appRes.body.id;
+    for (const bad of [["Cloudflare"], ["cf"], ["cloudflare.com"]]) {
+      await request(app.getHttpServer()).put(`/apps/${appId}/domain-options`).set("Authorization", `Bearer ${token}`).send({ ipAllowlist: bad }).expect(400);
+    }
+    await request(app.getHttpServer())
+      .put(`/apps/${appId}/domain-options`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ ipAllowlist: ["cloudflare", "203.0.113.7"] })
+      .expect(200);
+    await request(app.getHttpServer())
+      .put(`/apps/${appId}/extra-ports`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ ports: [{ hostPort: 19090, containerPort: 9090, bind: "loopback" }, { hostPort: 19091, containerPort: 9091, protocol: "udp" }] })
+      .expect(200);
+    await request(app.getHttpServer())
+      .put(`/apps/${appId}/extra-ports`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ ports: [{ hostPort: 19092, containerPort: 9092, bind: "0.0.0.0" }] })
+      .expect(400);
+    const detail = await request(app.getHttpServer()).get(`/apps/${appId}`).set("Authorization", `Bearer ${token}`).expect(200);
+    expect(detail.body.ipAllowlist).toEqual(["cloudflare", "203.0.113.7"]);
+    expect(detail.body.extraPorts).toEqual([
+      { hostPort: 19090, containerPort: 9090, protocol: "tcp", bind: "loopback" },
+      { hostPort: 19091, containerPort: 9091, protocol: "udp" },
+    ]);
+
+    commands.length = 0;
+    await request(app.getHttpServer()).post(`/apps/${appId}/deploy`).set("Authorization", `Bearer ${token}`).expect(200);
+    await sleep(200);
+    const sent = commands.join("\n");
+    expect(sent).toContain("ipallowlist.sourcerange=173.245.48.0/20,");
+    expect(sent).toContain(",203.0.113.7");
+    expect(sent).toContain("headers.customrequestheaders.True-Client-IP=");
+    expect(sent).toContain("-p 127.0.0.1:19090:9090 -p 19091:9091/udp");
+  });
+
   it("sets domain options (redirect + security headers) applied as Traefik labels", async () => {
     const appRes = await request(app.getHttpServer())
       .post("/apps")

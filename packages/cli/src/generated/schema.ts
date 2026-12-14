@@ -19804,6 +19804,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -20182,6 +20184,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -20663,6 +20667,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -21099,6 +21105,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -25396,6 +25404,8 @@ export interface operations {
                          * @enum {string}
                          */
                         protocol?: "tcp" | "udp";
+                        /** @enum {string} */
+                        bind?: "public" | "loopback";
                     }[];
                 };
             };
@@ -27542,7 +27552,7 @@ export interface operations {
                     gzip?: boolean;
                     /** Format: uri */
                     forwardAuth?: string | null;
-                    ipAllowlist?: string[];
+                    ipAllowlist?: ("cloudflare" | string)[];
                     pathPrefix?: string | null;
                     stripPrefix?: boolean;
                     dnsChallenge?: boolean;
@@ -28369,6 +28379,8 @@ export interface operations {
                                 containerPort: number;
                                 /** @enum {string} */
                                 protocol: "tcp" | "udp";
+                                /** @enum {string} */
+                                bind?: "public" | "loopback";
                             }[];
                             networkAliases: string[];
                             stopGracePeriodSec: number | null;
@@ -28734,6 +28746,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -29168,6 +29182,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -29660,6 +29676,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;
@@ -31910,6 +31928,8 @@ export interface operations {
                             containerPort: number;
                             /** @enum {string} */
                             protocol: "tcp" | "udp";
+                            /** @enum {string} */
+                            bind?: "public" | "loopback";
                         }[];
                         networkAliases: string[];
                         stopGracePeriodSec: number | null;

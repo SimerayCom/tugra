@@ -1,0 +1,68 @@
+import { BadRequestException } from "@nestjs/common";
+import { ApplicationsService } from "./applications.service";
+import { SetDomainOptionsSchema } from "./dto";
+
+describe("SetDomainOptionsSchema ipAllowlist", () => {
+  const parse = (ipAllowlist: unknown) => SetDomainOptionsSchema.safeParse({ ipAllowlist });
+
+  it("accepts the cloudflare entry alone and next to addresses and CIDRs", () => {
+    for (const list of [["cloudflare"], ["cloudflare", "203.0.113.7", "2001:db8::/32"], ["198.51.100.0/24", "cloudflare"]]) {
+      expect(parse(list).success).toBe(true);
+    }
+  });
+
+  it("accepts only the one spelling, and still refuses everything that is not an address", () => {
+    for (const bad of ["Cloudflare", "CLOUDFLARE", " cloudflare", "cloudflare ", "cf", "cloudflare.com", "10.0.0.0/33", "*"]) {
+      expect(parse([bad]).success).toBe(false);
+    }
+  });
+});
+
+type Row = Record<string, unknown>;
+
+/** setDomainOptions with only what it touches: the access check, the adopted-app gate, prisma and the audit log. */
+function svc(app: Row, server: Row | null = { proxyBind: "public" }) {
+  const update = jest.fn().mockResolvedValue({});
+  const serverFind = jest.fn().mockResolvedValue(server);
+  const s = Object.create(ApplicationsService.prototype) as ApplicationsService & Record<string, unknown>;
+  Object.assign(s, {
+    prisma: { application: { update }, server: { findUnique: serverFind } },
+    audit: { log: jest.fn().mockResolvedValue(undefined) },
+    requireMutate: jest.fn().mockResolvedValue({ id: "a1", serverId: "s1", clusterId: null, tunnelExposed: false, ipAllowlist: [], ...app }),
+    assertNotAdopted: jest.fn(),
+  });
+  return { s, update, serverFind };
+}
+
+describe("ApplicationsService.setDomainOptions: Cloudflare lock", () => {
+  it("stores the lock for a single-server app on a public proxy", async () => {
+    const t = svc({});
+    await t.s.setDomainOptions("u1", "a1", { ipAllowlist: ["cloudflare", "203.0.113.7"] });
+    expect(t.update).toHaveBeenCalledWith({ where: { id: "a1" }, data: { ipAllowlist: ["cloudflare", "203.0.113.7"] } });
+  });
+
+  it.each([
+    ["a clustered app (the routing mesh hides the address)", { clusterId: "c1" }, { proxyBind: "public" }],
+    ["a tunnel-exposed app (cloudflared connects from inside)", { tunnelExposed: true }, { proxyBind: "public" }],
+    ["an app behind a loopback-bound proxy (a front proxy on the box)", {}, { proxyBind: "loopback" }],
+    ["an app on a server whose proxy publishes no port", {}, { proxyBind: "none" }],
+  ])("refuses %s and writes nothing", async (_why, app, server) => {
+    const t = svc(app, server);
+    await expect(t.s.setDomainOptions("u1", "a1", { ipAllowlist: ["cloudflare"] })).rejects.toBeInstanceOf(BadRequestException);
+    expect(t.update).not.toHaveBeenCalled();
+  });
+
+  it("never refuses an address allowlist, whatever the topology", async () => {
+    const t = svc({ clusterId: "c1", tunnelExposed: true }, { proxyBind: "none" });
+    await t.s.setDomainOptions("u1", "a1", { ipAllowlist: ["203.0.113.7"] });
+    expect(t.update).toHaveBeenCalled();
+    expect(t.serverFind).not.toHaveBeenCalled();
+  });
+
+  it("does not re-check an app that is already locked (saving other options or removing the lock is never refused)", async () => {
+    const t = svc({ ipAllowlist: ["cloudflare"], tunnelExposed: true });
+    await t.s.setDomainOptions("u1", "a1", { ipAllowlist: ["cloudflare"], gzip: true });
+    await t.s.setDomainOptions("u1", "a1", { ipAllowlist: [] });
+    expect(t.update).toHaveBeenCalledTimes(2);
+  });
+});

@@ -16300,6 +16300,13 @@
                                 "tcp",
                                 "udp"
                               ]
+                            },
+                            "bind": {
+                              "type": "string",
+                              "enum": [
+                                "public",
+                                "loopback"
+                              ]
                             }
                           },
                           "required": [
@@ -17828,6 +17835,13 @@
                             "enum": [
                               "tcp",
                               "udp"
+                            ]
+                          },
+                          "bind": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "loopback"
                             ]
                           }
                         },
@@ -19403,6 +19417,13 @@
                             "enum": [
                               "tcp",
                               "udp"
+                            ]
+                          },
+                          "bind": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "loopback"
                             ]
                           }
                         },
@@ -20983,6 +21004,13 @@
                             "enum": [
                               "tcp",
                               "udp"
+                            ]
+                          },
+                          "bind": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "loopback"
                             ]
                           }
                         },
@@ -28027,6 +28055,13 @@
                             "tcp",
                             "udp"
                           ]
+                        },
+                        "bind": {
+                          "type": "string",
+                          "enum": [
+                            "public",
+                            "loopback"
+                          ]
                         }
                       },
                       "required": [
@@ -31361,9 +31396,19 @@
                     "maxItems": 50,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 49
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "cloudflare"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 49
+                        }
+                      ]
                     }
                   },
                   "pathPrefix": {
@@ -33095,6 +33140,13 @@
                                   "tcp",
                                   "udp"
                                 ]
+                              },
+                              "bind": {
+                                "type": "string",
+                                "enum": [
+                                  "public",
+                                  "loopback"
+                                ]
                               }
                             },
                             "required": [
@@ -34532,6 +34584,13 @@
                             "enum": [
                               "tcp",
                               "udp"
+                            ]
+                          },
+                          "bind": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "loopback"
                             ]
                           }
                         },
@@ -36040,6 +36099,13 @@
                               "enum": [
                                 "tcp",
                                 "udp"
+                              ]
+                            },
+                            "bind": {
+                              "type": "string",
+                              "enum": [
+                                "public",
+                                "loopback"
                               ]
                             }
                           },
@@ -37633,6 +37699,13 @@
                             "enum": [
                               "tcp",
                               "udp"
+                            ]
+                          },
+                          "bind": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "loopback"
                             ]
                           }
                         },
@@ -42196,6 +42269,13 @@
                             "enum": [
                               "tcp",
                               "udp"
+                            ]
+                          },
+                          "bind": {
+                            "type": "string",
+                            "enum": [
+                              "public",
+                              "loopback"
                             ]
                           }
                         },

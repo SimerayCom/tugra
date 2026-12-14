@@ -23,6 +23,7 @@ export * from "./import-reasons";
 // Client-IP trust (X-Forwarded-For / Cloudflare) — shared by the hub and the web server. Node-only (node:net).
 export * from "./client-ip";
 export * from "./cloudflare-ips";
+export * from "./origin-lock";
 
 /**
  * Notification event types — single source of truth for the hub (Zod enum) and the web UI (served via

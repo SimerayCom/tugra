@@ -20,6 +20,8 @@ import { BUILD_KEY_RE } from "../common/env-key";
 import { assertScriptFits, mlEnvFlags, mlPrefix, mlPrelude, planEnv } from "./env-render";
 import { APPS_NETWORK, isUserNetworkNameAllowed } from "./network-names";
 import { customLabelArgs } from "./custom-labels";
+import { ipGateLabels, rateLimitSourceLabels } from "./origin-lock-labels";
+import { extraPortPublish, type ExtraPort } from "../applications/extra-ports";
 import { runCarryArgs } from "./run-carry";
 import { registryRepoOf, type PushAlias } from "./push-ref";
 import {
@@ -227,7 +229,8 @@ export interface AppSpec {
   // Extra published ports beyond the ingress one — raw host:container TCP/UDP maps for apps that expose
   // more than one port (metrics, gRPC, a game server's UDP). Emitted as additional `-p` flags. DTO-validated
   // integers + tcp/udp, safe to interpolate. Classic docker-run apps only (compose declares its own ports).
-  extraPorts?: { hostPort: number; containerPort: number; protocol: "tcp" | "udp" }[] | null;
+  // `bind: "loopback"` publishes on 127.0.0.1 only (see applications/extra-ports.ts); absent = every interface.
+  extraPorts?: ExtraPort[] | null;
   networkAliases?: string[] | null; // extra --network-alias names on the app's user-defined network
   /** Extra user Docker networks the container joins (attached after create via `docker network connect`).
    *  DTO-validated DNS labels, shell-quoted here too. Masked off for COMPOSE/swarm in toSpec. */
@@ -966,16 +969,18 @@ export function traefikLabels(app: TraefikLabelInput, opts: { router?: string; e
       `traefik.http.middlewares.${r}-rl.ratelimit.average=${app.rateLimit.average}`,
       `traefik.http.middlewares.${r}-rl.ratelimit.burst=${app.rateLimit.burst}`,
       `traefik.http.middlewares.${r}-rl.ratelimit.period=${app.rateLimit.period}`,
+      // Behind the Cloudflare lock every request comes from a Cloudflare edge address, so keying on it would put
+      // unrelated visitors in one bucket. CF-Connecting-IP is the visitor there, and the lock guarantees Cloudflare set it.
+      ...rateLimitSourceLabels(r, app.ipAllowlist),
     );
     mw.unshift(`${r}-rl`);
   }
-  const ipAllow = (app.ipAllowlist ?? []).filter(Boolean);
-  if (ipAllow.length) {
-    // Traefik v3: ipallowlist admits only these source ranges. Unshifted LAST so it sits at the FRONT of the
-    // chain — a disallowed client is rejected before forward-auth/security-headers even run.
-    labels.push(`traefik.http.middlewares.${r}-ip.ipallowlist.sourcerange=${ipAllow.join(",")}`);
-    mw.unshift(`${r}-ip`);
-  }
+  // Traefik v3: ipallowlist admits only these source ranges (the `cloudflare` entry = Cloudflare's edge, plus the
+  // removal of the client-address headers Cloudflare passes through; see origin-lock-labels.ts). Unshifted LAST so
+  // the gate sits at the FRONT of the chain — a disallowed client is rejected before forward-auth/security-headers run.
+  const ipGate = ipGateLabels(r, app.ipAllowlist);
+  labels.push(...ipGate.labels);
+  mw.unshift(...ipGate.middlewares);
   // Strip the path prefix before forwarding to the backend (app sees "/" not "/prefix"), unless opted out.
   // Pushed LAST so the auth/security middlewares above still see the full request path.
   if (app.pathPrefix && app.stripPrefix !== false) {
@@ -1929,9 +1934,9 @@ function runContainerArgs(app: AppSpec, version: string, name: string, opts: { n
     .map((m) => `-v ${shq(`${m.hostPath}:${m.containerPath}${m.readOnly ? ":ro" : ""}`)}`)
     .join(" ");
 
-  // Extra published ports (beyond the ingress hostPort) — raw host:container TCP/UDP maps.
+  // Extra published ports (beyond the ingress hostPort) — raw host:container TCP/UDP maps, on 127.0.0.1 when loopback-bound.
   const extraPortArgs = (app.extraPorts ?? [])
-    .map((p) => `-p ${p.hostPort}:${p.containerPort}${p.protocol === "udp" ? "/udp" : ""}`)
+    .map((p) => `-p ${extraPortPublish(p)}`)
     .join(" ");
 
   // Docker network aliases — extra DNS names other containers resolve this one by. Only emitted when the
