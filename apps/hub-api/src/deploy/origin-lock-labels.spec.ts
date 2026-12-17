@@ -77,10 +77,27 @@ describe("originLockFiles", () => {
 });
 
 describe("origin-lock files on the server (real sh)", () => {
-  /** Runs the steps with the proxy's dynamic dir pointed at a temp dir. */
-  function run(script: string, dir: string) {
-    execFileSync("sh", ["-c", script.split("/etc/tugra/proxy-dynamic").join(dir)], { stdio: "pipe" });
+  /** Runs the steps with the proxy's dynamic dir pointed at a temp dir. `labels`: what `docker ps` lists (one line per container); null: docker fails. */
+  function run(script: string, dir: string, labels: string[] | null = []) {
+    const bin = mkdtempSync(join(tmpdir(), "olk-bin-"));
+    writeFileSync(join(bin, "labels"), (labels ?? []).map((l) => `${l}\n`).join(""));
+    writeFileSync(join(bin, "docker"), `#!/bin/sh\n[ "$1 $2" = "ps -a" ] || exit 9\n${labels ? `cat "${join(bin, "labels")}"` : "echo partial; exit 1"}\n`, { mode: 0o755 });
+    execFileSync("sh", ["-c", script.split("/etc/tugra/proxy-dynamic").join(dir)], { stdio: "pipe", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   }
+
+  it("keeps a per-app file for as long as a container names it: after a settings change the old container still routes through it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "olk-"));
+    const script = buildOriginLockFilesScript(originLockFiles([])); // the operator's address was removed from a1's settings
+    const file = join(dir, "tugra-origin-a1.yml");
+    const middlewares = `${ipGateLabels("r", ["cloudflare", "203.0.113.7"], "a1").middlewares.join(",")},r-rl`;
+    writeFileSync(file, "in use");
+    run(script, dir, ["traefik.enable=true", `traefik.enable=true,traefik.http.routers.r.middlewares=${middlewares},x=y`]);
+    expect(readFileSync(file, "utf8")).toBe("in use");
+    run(script, dir, null); // the containers cannot be listed: nothing is removed on a guess
+    expect(readFileSync(file, "utf8")).toBe("in use");
+    run(script, dir, ["traefik.http.routers.r.middlewares=tugra-origin-a12-ip@file", "traefik.http.routers.r.middlewares=tugra-cloudflare-ip@file"]); // replaced by a deploy
+    expect(readdirSync(dir).filter((f) => f.startsWith("tugra-origin-"))).toEqual([]);
+  });
 
   it("writes the files in place, rewrites only what changed, and removes per-app files no locked app needs (keeping other servers' apps)", () => {
     const dir = mkdtempSync(join(tmpdir(), "olk-"));

@@ -1,5 +1,5 @@
 import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_RANGES_TAG, hasCloudflareLock } from "@tugra/shared";
-import { originLockFiles, type OriginLockFiles } from "../deploy/origin-lock-labels";
+import { originLockAppFile, originLockFiles, type OriginLockFiles } from "../deploy/origin-lock-labels";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -58,14 +58,23 @@ export function originLockOutdated(app: { clusterId: string | null; ipAllowlist?
 
 /**
  * The Cloudflare lock's files for one server (origin-lock-labels.ts): the shared file, the per-app files of its locked single-server apps
- * that also admit operator addresses, and the per-app file names of such apps on other servers (kept, never removed from here).
+ * that also admit operator addresses, and the per-app file names that are kept whatever the settings say: those of such apps on other
+ * servers, and those of every app with a deploy queued or running (it may start a container rendered with the settings from before a change,
+ * which the server cannot see yet). A file a container on the server still names is kept by the script itself (originLockWriteSteps).
  */
 export async function originLockFilesFor(prisma: Pick<PrismaService, "application">, serverId: string): Promise<OriginLockFiles> {
+  const deploying = await prisma.application.findMany({
+    where: { clusterId: null, deployments: { some: { status: { in: ["QUEUED", "RUNNING"] } } } },
+    select: { id: true },
+  });
   const locked = await prisma.application.findMany({
     where: { clusterId: null, ipAllowlist: { has: CLOUDFLARE_ALLOWLIST_ENTRY } },
     select: { id: true, serverId: true, ipAllowlist: true },
   });
-  return { ...originLockFiles(locked.filter((a) => a.serverId === serverId)), keep: originLockFiles(locked).apps.map((f) => f.name) };
+  return {
+    ...originLockFiles(locked.filter((a) => a.serverId === serverId)),
+    keep: [...new Set([...originLockFiles(locked).apps.map((f) => f.name), ...deploying.map((a) => originLockAppFile(a.id))])],
+  };
 }
 
 /**

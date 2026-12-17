@@ -45,7 +45,7 @@ describe("OriginLockRefreshService.runOnce (rewrites the proxy's files, never re
     const s1 = t.send.mock.calls.find((c) => c[0] === "s1")![1] as string;
     expect(s1).toContain("/etc/tugra/proxy-dynamic/tugra-cloudflare.yml");
     expect(s1).toContain("/etc/tugra/proxy-dynamic/tugra-origin-b.yml");
-    expect(s1).not.toMatch(/docker /);
+    expect(s1.match(/docker \S+/g)).toEqual(["docker ps"]); // containers are listed (which files are still named), never touched
     expect(t.send.mock.calls.find((c) => c[0] === "s2")![1]).not.toContain("tugra-origin-b.yml\n"); // b's file is s1's business only
     expect(t.rows.every((r) => r.originLockRanges === CLOUDFLARE_RANGES_TAG)).toBe(true);
     await expect(t.svc.runOnce()).resolves.toEqual({ stale: 0, refreshed: 0, failedServers: 0 });

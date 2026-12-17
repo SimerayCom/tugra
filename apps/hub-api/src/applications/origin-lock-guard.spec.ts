@@ -1,9 +1,27 @@
 import { CLOUDFLARE_RANGES_TAG } from "@tugra/shared";
-import { lockedAppsWhere, namedApps, originLockOutdated, originLockRecordAfter, originLockTagOf, proxyBindLockRefusal } from "./origin-lock-guard";
+import { lockedAppsWhere, namedApps, originLockFilesFor, originLockOutdated, originLockRecordAfter, originLockTagOf, proxyBindLockRefusal } from "./origin-lock-guard";
 
 describe("origin lock guard", () => {
   it("finds a server's locked apps by the stored entry", () => {
     expect(lockedAppsWhere("s1")).toEqual({ serverId: "s1", ipAllowlist: { has: "cloudflare" } });
+  });
+
+  it("keeps the files of other servers' locked apps and of every app with a deploy under way, whatever its settings say now", async () => {
+    const own = ["cloudflare", "203.0.113.7"];
+    const locked = [
+      { id: "here", serverId: "s1", ipAllowlist: own },
+      { id: "there", serverId: "s2", ipAllowlist: own },
+      { id: "plain", serverId: "s1", ipAllowlist: ["cloudflare"] },
+    ];
+    // "changing": its operator address was removed while its deploy runs with the settings from before
+    const findMany = jest.fn(async (q: { where: { deployments?: unknown } }) => (q.where.deployments ? [{ id: "changing" }, { id: "here" }] : locked));
+    const files = await originLockFilesFor({ application: { findMany } } as never, "s1");
+    expect(files.apps.map((f) => f.name)).toEqual(["tugra-origin-here.yml"]);
+    expect([...files.keep!].sort()).toEqual(["tugra-origin-changing.yml", "tugra-origin-here.yml", "tugra-origin-there.yml"]);
+    const deploying = findMany.mock.calls.map(([q]) => q.where).find((w) => w.deployments);
+    expect(deploying).toEqual({ clusterId: null, deployments: { some: { status: { in: ["QUEUED", "RUNNING"] } } } });
+    // asked first: a deploy that ends between the two reads has already started its container, which the server then shows
+    expect(findMany.mock.calls[0][0].where.deployments).toBeDefined();
   });
 
   it("names up to five apps in a refusal and counts the rest", () => {

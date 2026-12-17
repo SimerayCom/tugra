@@ -3024,8 +3024,11 @@ const ORIGIN_LOCK_APP_FILE_RE = new RegExp(`^${ORIGIN_LOCK_APP_FILE_PREFIX}[A-Za
 
 /**
  * Writes the Cloudflare lock's files into the proxy's /dynamic in place (the file provider watches it, so the new ranges apply at once
- * and nothing restarts), each only when its content differs, and removes the per-app files no locked app on this server needs any
- * more (a lock switched off, an app moved away). The proxy may be up or not: the directory is the host's.
+ * and nothing restarts), each only when its content differs, and removes the per-app files nothing uses any more (a lock switched off, an app
+ * moved away). "Uses" is read from the server, not only from the settings: a container keeps the labels it was started with, so after a
+ * settings change its router still names the old file until a deploy replaces it, and a router whose file is gone answers every visitor 404.
+ * A file is therefore removed only when no container names it (stopped ones count: a failed deploy starts the previous one again), and none
+ * is removed when the containers cannot be listed. The proxy may be up or not: the directory is the host's.
  */
 export function originLockWriteSteps(files: OriginLockFiles): string[] {
   const apps = files.apps.filter((f) => ORIGIN_LOCK_APP_FILE_RE.test(f.name));
@@ -3034,7 +3037,14 @@ export function originLockWriteSteps(files: OriginLockFiles): string[] {
     `mkdir -p ${PROXY_DYNAMIC_DIR}`,
     writeIfChanged(`${PROXY_DYNAMIC_DIR}/${ORIGIN_LOCK_SHARED_FILE}`, files.shared, "022"),
     ...apps.map((f) => writeIfChanged(`${PROXY_DYNAMIC_DIR}/${f.name}`, f.body, "022")),
-    `for f in ${PROXY_DYNAMIC_DIR}/${ORIGIN_LOCK_APP_FILE_PREFIX}*.yml; do [ -e "$f" ] || continue; case "\${f##*/}" in ${[...keep, "''"].join("|")}) ;; *) rm -f "$f" ;; esac; done`,
+    `if __olk_used=$(docker ps -a --no-trunc --format '{{.Labels}}' 2>/dev/null); then`,
+    `  for f in ${PROXY_DYNAMIC_DIR}/${ORIGIN_LOCK_APP_FILE_PREFIX}*.yml; do`,
+    `    [ -e "$f" ] || continue`,
+    `    case "\${f##*/}" in ${[...keep, "''"].join("|")}) continue ;; esac`,
+    `    __olk_mw="\${f##*/}"; __olk_mw="\${__olk_mw%.yml}-ip@file"`,
+    `    case "$__olk_used" in *"$__olk_mw"*) ;; *) rm -f "$f" ;; esac`,
+    `  done`,
+    `fi`,
   ];
 }
 

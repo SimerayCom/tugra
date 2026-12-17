@@ -12,7 +12,7 @@ import { CLOUDFLARE_ALLOWLIST_ENTRY, CLOUDFLARE_IP_RANGES, ORIGIN_LOCK_REMOVED_H
 export const ORIGIN_LOCK_SHARED_FILE = "tugra-cloudflare.yml";
 export const CLOUDFLARE_IP_MIDDLEWARE = "tugra-cloudflare-ip";
 export const CLOUDFLARE_HEADERS_MIDDLEWARE = "tugra-cloudflare-headers";
-/** File name prefix of the per-app files; the reconcile removes any of them that no locked app on the server needs any more. */
+/** File name prefix of the per-app files; the reconcile removes any of them that no setting asks for and no container names any more. */
 export const ORIGIN_LOCK_APP_FILE_PREFIX = "tugra-origin-";
 export const originLockAppFile = (appId: string): string => `${ORIGIN_LOCK_APP_FILE_PREFIX}${appId}.yml`;
 export const originLockAppMiddleware = (appId: string): string => `${ORIGIN_LOCK_APP_FILE_PREFIX}${appId}-ip`;
@@ -60,8 +60,8 @@ function allowListYaml(name: string, ranges: readonly string[]): string[] {
 export interface OriginLockFiles {
   shared: string;
   apps: Array<{ name: string; body: string }>;
-  /** Per-app file names a server keeps although none of its own apps needs them (a locked app of another server, which may be
-   *  moved back): only the files of apps no longer locked with operator addresses anywhere are removed. */
+  /** Per-app file names a server keeps although none of its own apps' settings ask for them (a locked app of another server, which may be
+   *  moved back; an app whose deploy is under way): see originLockFilesFor. */
   keep?: string[];
 }
 
