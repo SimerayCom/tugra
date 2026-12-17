@@ -7,15 +7,15 @@
  *
  * An existing network is NEVER touched by a deploy: re-creating it detaches every routed app at once, so it is a planned step the operator
  * starts (POST /servers/:id/proxy/network/migrate → buildProxyNetworkMigrateScript). Until then the server keeps working exactly as before.
- * The subnet is a fixed private /24 picked to stay clear of Docker's default pools, common cloud VPC ranges and Tailscale (100.64/10); when
+ * The subnet is a fixed private /21 picked to stay clear of Docker's default pools, common cloud VPC ranges and Tailscale (100.64/10); when
  * it is already taken on a box, the network is created the old way and the box is told apart by the label (no fixed address there).
  */
 import { PROXY_NETWORK } from "./deploy-script";
 
-export const PROXY_NET_SUBNET = "10.231.0.0/24";
+export const PROXY_NET_SUBNET = "10.231.0.0/21";
 export const PROXY_NET_GATEWAY = "10.231.0.1";
-/** Docker hands out dynamic addresses from here only; the proxy's fixed address lies outside it. */
-export const PROXY_NET_IP_RANGE = "10.231.0.128/25";
+/** Docker hands out dynamic addresses from here only (about as many as a Linux bridge has ports); the proxy's fixed address lies outside it. */
+export const PROXY_NET_IP_RANGE = "10.231.4.0/22";
 export const PROXY_FIXED_IP = "10.231.0.2";
 /** Marks a network created on the fixed subnet by Tugra (the version lets a later layout be told apart). */
 export const PROXY_NET_LABEL_KEY = "io.tugra.proxy-net";

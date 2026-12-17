@@ -53,7 +53,7 @@ describe("proxy network: created fixed when missing, never touched when present"
     setNet("absent");
     expect(run(ensure).status).toBe(0);
     expect(net()).toBe("fixed");
-    expect(calls()).toContain(`network create --subnet ${PROXY_NET_SUBNET} --gateway 10.231.0.1 --ip-range 10.231.0.128/25 --label io.tugra.proxy-net=fixed-v1 tugra-proxy`);
+    expect(calls()).toContain(`network create --subnet ${PROXY_NET_SUBNET} --gateway 10.231.0.1 --ip-range 10.231.4.0/22 --label io.tugra.proxy-net=fixed-v1 tugra-proxy`);
   });
 
   it("falls back to the old way when the fixed subnet is taken on the box", () => {
