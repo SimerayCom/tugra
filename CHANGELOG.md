@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0-beta.98] - 2026-12-18
+
 - **Added: lock an app to Cloudflare.** "Only through Cloudflare" in an app's domain options makes the proxy refuse every request that does not come from Cloudflare's published ranges and removes the client-address headers a visitor could forge. The ranges live in a file the proxy watches, so a new list applies without restarting an app or the proxy. What the lock does not stop is written in `docs/security.md`.
 - **Added: a fixed network and address for the ingress proxy on new servers.** The proxy's network gets a fixed subnet (`10.231.0.0/21`, the proxy at `10.231.0.2`) with room for about 1,000 routed containers, so an app can tell the proxy from its neighbours. An existing server keeps its network until the operator moves it with `POST /servers/:id/proxy/network/migrate`, which interrupts its routed apps for a few seconds. An app may no longer choose its own address on a Tugra network: `--ip` in the Docker options of an app with a domain, and `ipv4_address` on a Tugra network in any compose file, are refused with the reason.
 - **Added: publish a port on the server itself only.** An app's host port and extra ports can be bound to `127.0.0.1`. The app page also names the ports a compose file opens on every address, since those are reached without passing the proxy.
@@ -19,7 +21,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Fixed: an object restore counts as done only when its result names the requested bucket and its counts agree; a point-in-time restore checks file names, not only their number.
 - Fixed: a rightsizing suggestion must carry the whole measured load, and a smaller disk is refused before the server is shut down.
 - Fixed: a health check that looks for a text in the response no longer passes when the transfer broke off.
-- **Upgrade notes.** Seven additive database columns and one index are added; no existing row is rewritten. Going back to beta.97 works, but that release does not know the Cloudflare lock: turn the lock off first, or a locked app stops answering at its next deploy there.
+- **Upgrade notes (what changes for existing installs).** The upgrade adds seven database columns and one index and rewrites no existing row; no app is restarted by the upgrade.
+  - *Cloudflare lock and loopback ports.* Off for every app until an operator turns them on.
+  - *Proxy network.* Existing servers keep their proxy network; only a server that has none yet gets the fixed one. Moving an existing server is a separate step (`POST /servers/:id/proxy/network/migrate`) that interrupts its routed apps for a few seconds.
+  - *Fixed addresses.* An app that sets `--ip` (with a domain) or `ipv4_address` on a Tugra network is refused at its next deploy with the reason; the running version stays up.
+  - *Deploys.* A rolling deploy whose watch fails with nothing to return to is now FAILED (its container keeps running), and a reused `Idempotency-Key` with a different request gets 422. Scripts that retry with the same key and the same request are not affected.
+  - *Agents.* The agent is unchanged since beta.97; agents on beta.96 or beta.97 keep working.
+  - *Going back to beta.97.* Possible, but beta.97 does not know the Cloudflare lock: turn the lock off on every app first, or a locked app stops answering at its next deploy there.
 
 ## [0.1.0-beta.97] - 2026-12-17
 
